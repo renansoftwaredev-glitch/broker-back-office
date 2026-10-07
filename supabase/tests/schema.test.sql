@@ -108,17 +108,22 @@ select is(
      and (select coalesce(string_agg(g.rolname || ':' || x.privilege_type, ',' order by g.rolname, x.privilege_type), '')
           from aclexplode(c.relacl) x join pg_roles g on g.oid = x.grantee
           where g.rolname in ('anon', 'authenticated', 'service_role'))
-         <> 'authenticated:DELETE,authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,'
-         || 'service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'),
-  0::bigint, 'authenticated and service_role get select/insert/update/delete only, anon gets nothing');
+         <> case
+              when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map')
+                then 'authenticated:SELECT,'
+              when c.relname = 'sync_jobs' then 'authenticated:INSERT,authenticated:SELECT,'
+              else 'authenticated:DELETE,authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,'
+            end || 'service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'),
+  0::bigint, 'grant matrix: service_role full, authenticated read-only on tenancy and system tables (sync_jobs may also insert), anon nothing');
 select is(
   (select has_schema_privilege('anon', 'private', 'usage') or has_schema_privilege('authenticated', 'private', 'usage')),
   false, 'private schema is closed to API roles');
 
--- Grants work for identity columns (a throwaway policy stands in for Task 3's RLS)
-create policy tmp_all on agencies for all to authenticated using (true) with check (true);
+-- Grants work for identity columns (a throwaway policy lets the insert through; the real policies are tested in rls.test.sql)
+create policy tmp_all on locations for all to authenticated using (true) with check (true);
+grant select on fx to authenticated;
 set local role authenticated;
-select lives_ok($$insert into agencies (name) values ('via-authenticated')$$, 'authenticated can insert into an identity table');
+select lives_ok($$insert into locations (client_id, name) select a, 'via-authenticated' from fx$$, 'authenticated can insert into an identity table');
 reset role;
 set local role anon;
 select throws_ok($$select count(*) from agencies$$, '42501', null, 'anon cannot read public tables');

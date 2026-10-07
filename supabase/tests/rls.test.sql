@@ -1,21 +1,28 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(37);
+select plan(58);
 
 -- Fixtures (superuser; rolled back at the end). Two agencies, one client each (A and C),
 -- one row in every public table per client, two packs.
--- M  = member of agency 1 (owns client A)    M2 = member of agency 2 (owns client C)
+-- M  = owner of agency 1 (owns client A)   S = staff of agency 1   D = admin of agency 1
+-- M2 = owner of agency 2 (owns client C)
 -- O  = outsider, member of no agency
 -- Every public table needs a fixture row so the "member sees every table" check is a real positive control.
 insert into auth.users (id) values
   ('11111111-1111-1111-1111-111111111111'),
   ('22222222-2222-2222-2222-222222222222'),
-  ('33333333-3333-3333-3333-333333333333');
+  ('33333333-3333-3333-3333-333333333333'),
+  ('44444444-4444-4444-4444-444444444444'),
+  ('55555555-5555-5555-5555-555555555555');
 insert into agencies (name) values ('agency-1'), ('agency-2');
 insert into agency_members (agency_id, user_id, role)
-  select id, case name when 'agency-1' then '11111111-1111-1111-1111-111111111111'::uuid
-                       else '22222222-2222-2222-2222-222222222222'::uuid end, 'owner'
-  from agencies;
+  select a.id, v.u::uuid, v.r
+  from agencies a
+  join (values
+    ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'),
+    ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'),
+    ('agency-1', '55555555-5555-5555-5555-555555555555', 'admin'),
+    ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r) on v.n = a.name;
 insert into clients (agency_id, name) select id, case name when 'agency-1' then 'A' else 'C' end from agencies;
 insert into locations (client_id, name) select id, 'loc' from clients;
 insert into companies (client_id, name) select id, 'co' from clients;
@@ -35,7 +42,8 @@ insert into consents (client_id, contact_id, channel, purpose, status)
   select client_id, id, 'sms', 'marketing', 'granted' from contacts;
 insert into packs (key, version, archetype, name, definition) values ('p1', 1, 'a', 'P1', '{}'), ('p2', 1, 'a', 'P2', '{}');
 insert into ghl_connections (client_id, ghl_location_id) select id, 'loc-' || name from clients;
-insert into sync_jobs (client_id, direction, mode) select id, 'export', 'full' from clients;
+-- 'done', so a member can still enqueue a new job without hitting the one-active-job index
+insert into sync_jobs (client_id, direction, mode, status) select id, 'export', 'full', 'done' from clients;
 insert into sync_errors (client_id, job_id, record_type, message) select client_id, id, 'contact', 'boom' from sync_jobs;
 insert into sync_map (client_id, record_type, local_id, ghl_id) select id, 'contact', 1, 'g' || name from clients;
 
@@ -45,16 +53,33 @@ select
   (select id from clients where name = 'A') as a,
   (select id from clients where name = 'C') as c,
   (select id from contacts where first_name = 'cA') as ca,
-  (select id from contacts where first_name = 'cC') as cc;
+  (select id from contacts where first_name = 'cC') as cc,
+  (select count(*) from packs) as packs;
 grant select on fx to authenticated;
 
 -- Names of public tables that have at least one row visible to the current role, comma-separated.
 create function pg_temp.visible_tables() returns text language sql as $$
-  select coalesce(string_agg(tablename, ',' order by tablename), '')
-  from pg_tables
-  where schemaname = 'public'
-    and (xpath('/row/c/text()',
-               query_to_xml(format('select count(*) as c from public.%I', tablename), false, true, '')))[1]::text::bigint > 0
+  with t as materialized (select tablename::text as name from pg_tables where schemaname = 'public')
+  select coalesce(string_agg(name, ',' order by name), '')
+  from t
+  where (xpath('/row/c/text()',
+               query_to_xml(format('select count(*) as c from public.%I', name), false, true, '')))[1]::text::bigint > 0
+$$;
+
+-- Names of tables (every table with a client_id column, plus clients) that show a row of the given client
+-- to the current role, comma-separated. (materialized: build the table list before running the counts)
+create function pg_temp.rows_of_client(p_client bigint) returns text language sql as $$
+  with t as materialized (
+    select table_name::text as name, 'client_id' as col
+    from information_schema.columns
+    where table_schema = 'public' and column_name = 'client_id'
+    union all
+    select 'clients', 'id')
+  select coalesce(string_agg(name, ',' order by name), '')
+  from t
+  where (xpath('/row/c/text()',
+               query_to_xml(format('select count(*) as c from public.%I where %I = %s', name, col, p_client),
+                            false, true, '')))[1]::text::bigint > 0
 $$;
 
 -- ---------------------------------------------------------------- outsider O (MFA done, no agency)
@@ -95,8 +120,18 @@ select is(
 select is((select count(*) from contacts), 1::bigint, 'member sees only their own agency''s contacts');
 select is(
   (select array[(select count(*) from agencies), (select count(*) from agency_members), (select count(*) from clients)]),
-  array[1, 1, 1]::bigint[], 'member sees only their own agency, its members and its clients');
-select is((select count(*) from packs), 2::bigint, 'member with MFA can read all packs');
+  array[1, 3, 1]::bigint[], 'member sees only their own agency, its members and its clients');
+select is((select count(*) from packs), (select packs from fx), 'member with MFA can read all packs');
+
+-- isolation on every client table, not just a sample
+select is(
+  pg_temp.rows_of_client((select c from fx)), '',
+  'member sees no row of the other agency''s client in any table');
+select is(
+  pg_temp.rows_of_client((select a from fx)),
+  (select string_agg(tablename, ',' order by tablename) from pg_tables
+   where schemaname = 'public' and tablename not in ('agencies', 'agency_members', 'packs')),
+  'the same check finds the member''s own client in every client table');
 
 -- cross-tenant writes
 select throws_ok(
@@ -128,37 +163,81 @@ select isnt_empty(
 
 -- clients table (keyed by id and agency_id, not client_id)
 select lives_ok(
-  $$insert into clients (agency_id, name) select id, 'A2' from agencies where name = 'agency-1'$$,
-  'member can create a client in their own agency');
+  $$insert into clients (agency_id, name) select a.id, v.n from agencies a, (values ('A2'), ('A3')) v (n) where a.name = 'agency-1'$$,
+  'member can create clients in their own agency');
 select throws_ok(
   $$insert into clients (agency_id, name) select agency2, 'x' from fx$$,
   '42501', null, 'member cannot create a client in another agency');
 select throws_ok(
   $$update clients set agency_id = (select agency2 from fx) where id = (select a from fx)$$,
   '42501', null, 'member cannot move a client to another agency');
+select isnt_empty(
+  $$delete from clients where name = 'A3' returning id$$,
+  'an owner can delete a client');
 
--- agencies, agency_members and packs are read-only for authenticated
-select throws_ok(
-  $$insert into agencies (name) values ('mine')$$,
-  '42501', null, 'member cannot create an agency');
-select is_empty(
-  $$update agencies set name = 'renamed' returning id$$,
-  'member cannot rename an agency');
+-- agencies, agency_members and packs: select only, writes are not even granted
+select throws_ok($$insert into agencies (name) values ('mine')$$, '42501', null, 'member cannot create an agency');
+select throws_ok($$update agencies set name = 'renamed'$$, '42501', null, 'member cannot rename an agency');
+select throws_ok($$delete from agencies$$, '42501', null, 'member cannot delete an agency');
 select throws_ok(
   $$insert into agency_members (agency_id, user_id, role) select agency2, '11111111-1111-1111-1111-111111111111', 'owner' from fx$$,
   '42501', null, 'member cannot add themselves to another agency');
-select is_empty(
-  $$update agency_members set role = 'staff' returning id$$,
-  'member cannot change roles');
-select is_empty(
-  $$delete from agency_members returning id$$,
-  'member cannot remove members');
+select throws_ok($$update agency_members set role = 'staff'$$, '42501', null, 'member cannot change roles');
+select throws_ok($$delete from agency_members$$, '42501', null, 'member cannot remove members');
 select throws_ok(
   $$insert into packs (key, version, archetype, name, definition) values ('p3', 1, 'a', 'P3', '{}')$$,
   '42501', null, 'member cannot publish a pack');
+select throws_ok($$update packs set name = 'renamed'$$, '42501', null, 'member cannot edit a pack');
+select throws_ok($$delete from packs$$, '42501', null, 'member cannot delete packs');
+
+-- system-managed tables: members read them, the server writes them
+select throws_ok(
+  $$insert into sync_map (client_id, record_type, local_id, ghl_id) select a, 'contact', 2, 'forged' from fx$$,
+  '42501', null, 'member cannot write sync_map');
+select throws_ok(
+  $$insert into ghl_connections (client_id, ghl_location_id) select a, 'forged' from fx$$,
+  '42501', null, 'member cannot create a ghl connection');
+select throws_ok(
+  $$update ghl_connections set status = 'connected', requests_today = 0$$,
+  '42501', null, 'member cannot edit a ghl connection');
+select throws_ok($$delete from sync_errors$$, '42501', null, 'member cannot delete sync errors');
+
+-- sync_jobs: members may only enqueue
+select throws_ok(
+  $$insert into sync_jobs (client_id, direction, mode, status, created_by)
+    select a, 'export', 'full', 'running', '11111111-1111-1111-1111-111111111111' from fx$$,
+  '42501', null, 'member cannot insert a sync job that is already running');
+select throws_ok(
+  $$insert into sync_jobs (client_id, direction, mode, status, created_by)
+    select a, 'export', 'full', 'queued', '22222222-2222-2222-2222-222222222222' from fx$$,
+  '42501', null, 'member cannot enqueue a sync job in someone else''s name');
+select throws_ok(
+  $$insert into sync_jobs (client_id, direction, mode, status, created_by)
+    select c, 'export', 'full', 'queued', '11111111-1111-1111-1111-111111111111' from fx$$,
+  '42501', null, 'member cannot enqueue a sync job for another agency''s client');
+select lives_ok(
+  $$insert into sync_jobs (client_id, direction, mode, status, created_by)
+    select a, 'export', 'full', 'queued', '11111111-1111-1111-1111-111111111111' from fx$$,
+  'member can enqueue a sync job for their own client');
+select throws_ok($$update sync_jobs set status = 'done'$$, '42501', null, 'member cannot update a sync job');
+select throws_ok($$delete from sync_jobs$$, '42501', null, 'member cannot delete a sync job');
+
+-- ---------------------------------------------------------------- staff S and admin D of agency 1
+reset role;
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local role authenticated;
+
 select is_empty(
-  $$delete from packs returning id$$,
-  'member cannot delete packs');
+  $$delete from clients where name = 'A2' returning id$$,
+  'staff cannot delete a client');
+
+reset role;
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+set local role authenticated;
+
+select isnt_empty(
+  $$delete from clients where name = 'A2' returning id$$,
+  'an admin can delete a client');
 
 -- ---------------------------------------------------------------- member M2 of the other agency
 reset role;
@@ -173,21 +252,19 @@ select is(
 reset role;
 
 select is(
-  (select array[
-     has_function_privilege('anon', 'private.has_client_access(bigint)', 'execute'),
-     has_function_privilege('authenticated', 'private.has_client_access(bigint)', 'execute'),
-     has_function_privilege('anon', 'private.is_agency_member(bigint)', 'execute'),
-     has_function_privilege('authenticated', 'private.is_agency_member(bigint)', 'execute'),
-     has_function_privilege('anon', 'private.is_any_agency_member()', 'execute'),
-     has_function_privilege('authenticated', 'private.is_any_agency_member()', 'execute')]),
-  array[false, true, false, true, false, true],
+  (select array_agg(has_function_privilege(r.role, f.sig, 'execute') order by f.sig, r.role)
+   from (values ('private.accessible_client_ids()'), ('private.has_client_access(bigint)'),
+                ('private.is_agency_member(bigint)'), ('private.is_any_agency_member()'),
+                ('private.is_client_admin(bigint)')) f (sig)
+   cross join (values ('anon'), ('authenticated')) r (role)),
+  array[false, true, false, true, false, true, false, true, false, true],
   'access helpers are executable by authenticated only');
 select is(
   (select count(*) from pg_proc p
    where p.pronamespace = 'private'::regnamespace
-     and p.proname in ('has_client_access', 'is_agency_member', 'is_any_agency_member')
+     and p.proname in ('accessible_client_ids', 'has_client_access', 'is_agency_member', 'is_any_agency_member', 'is_client_admin')
      and p.prosecdef and p.provolatile = 's' and p.proconfig @> array['search_path=""']),
-  3::bigint, 'access helpers are stable security definer with an empty search_path');
+  5::bigint, 'access helpers are stable security definer with an empty search_path');
 select is(
   (select count(*) from pg_policies where schemaname = 'public' and roles <> '{authenticated}'),
   0::bigint, 'every policy is scoped to authenticated');
@@ -198,12 +275,20 @@ select is(
                      where p.schemaname = 'public' and p.tablename = c.relname and p.cmd = 'SELECT')),
   0::bigint, 'every public table has a select policy');
 select is(
-  (select count(*) from pg_class c cross join (values ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE')) v (cmd)
+  (select count(*) from pg_class c
    where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
-     and c.relname not in ('agencies', 'agency_members', 'packs')
-     and not exists (select 1 from pg_policies p
-                     where p.schemaname = 'public' and p.tablename = c.relname and p.cmd = v.cmd)),
-  0::bigint, 'every client table has select, insert, update and delete policies');
+     and (select coalesce(string_agg(distinct p.cmd, ',' order by p.cmd), '')
+          from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname)
+         <> case
+              when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map') then 'SELECT'
+              when c.relname = 'sync_jobs' then 'INSERT,SELECT'
+              else 'DELETE,INSERT,SELECT,UPDATE'
+            end),
+  0::bigint, 'every table has exactly the policy verbs it is meant to allow');
+select is(
+  (select count(*) from pg_policies
+   where schemaname = 'public' and tablename in ('agencies', 'agency_members', 'packs') and cmd <> 'SELECT'),
+  0::bigint, 'agencies, agency_members and packs have select policies only');
 select is(
   (select count(*) from pg_policies where schemaname = 'public' and cmd = 'UPDATE' and with_check is null),
   0::bigint, 'every update policy has a with check');
@@ -211,13 +296,32 @@ select is(
   (select count(*) from pg_policies where schemaname = 'public' and (qual ilike '%user_metadata%' or with_check ilike '%user_metadata%'))
   + (select count(*) from pg_proc p where p.pronamespace = 'private'::regnamespace and pg_get_functiondef(p.oid) ilike '%user_metadata%'),
   0::bigint, 'authorization never reads user_metadata');
+select is(
+  (select count(*) from pg_policies
+   where schemaname = 'public'
+     and tablename in (select table_name from information_schema.columns where table_schema = 'public' and column_name = 'client_id')
+     and (qual ilike '%has_client_access%' or with_check ilike '%has_client_access%')),
+  0::bigint, 'client table policies use the once-per-statement client list, not a per-row function call');
 
--- A table created after this migration starts closed (default privileges revoked)
+-- Objects created after this migration start closed (default privileges revoked)
 create table public.zz_default_privileges_probe (id int);
 select is(
   (select count(*) from aclexplode((select relacl from pg_class where oid = 'public.zz_default_privileges_probe'::regclass)) x
    join pg_roles g on g.oid = x.grantee where g.rolname in ('anon', 'authenticated', 'service_role')),
   0::bigint, 'new public tables start with no grants for API roles');
+-- PUBLIC keeps its implicit execute on new functions (a schema-scoped default cannot remove it), so each
+-- function migration must `revoke execute ... from public, anon` itself. This guard fails until it does.
+select is(
+  (select count(*) from pg_proc p
+   where p.pronamespace = 'public'::regnamespace and has_function_privilege('anon', p.oid, 'execute')),
+  0::bigint, 'no function in public is executable by anon');
+create function public.zz_default_privileges_fn() returns int language sql as 'select 1';
+select is(
+  (select count(*)
+   from aclexplode((select coalesce(proacl, acldefault('f', proowner)) from pg_proc
+                    where oid = 'public.zz_default_privileges_fn()'::regprocedure)) x
+   join pg_roles g on g.oid = x.grantee where g.rolname in ('anon', 'authenticated')),
+  0::bigint, 'new public functions get no explicit grant for anon or authenticated');
 
 select * from finish();
 rollback;
