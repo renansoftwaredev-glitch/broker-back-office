@@ -1,0 +1,128 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+select plan(24);
+
+-- Fixtures (superuser; rolled back at the end). Two clients, each with a
+-- contact, a pipeline with one stage, and a deal linked to its contact.
+insert into agencies (name) values ('agency-1');
+insert into clients (agency_id, name) select a.id, v.n from agencies a, (values ('A'), ('B')) v (n);
+insert into pipelines (client_id, key, name) select id, 'sales', 'Sales ' || name from clients;
+insert into pipeline_stages (client_id, pipeline_id, key, name) select client_id, id, 'new', 'New' from pipelines;
+insert into contacts (client_id, first_name) select id, 'c' || name from clients;
+insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, status)
+  select p.client_id, p.id, s.id, c.id, 'deal-of-' || c.first_name, 'open'
+  from pipelines p
+  join pipeline_stages s on s.pipeline_id = p.id
+  join contacts c on c.client_id = p.client_id;
+insert into tasks (client_id, contact_id, title) select client_id, id, 'task' from contacts;
+insert into activities (client_id, contact_id, type) select client_id, id, 'note' from contacts;
+insert into consents (client_id, contact_id, channel, purpose, status)
+  select client_id, id, 'sms', 'marketing', 'granted' from contacts;
+
+create temp table fx as
+select
+  (select id from clients where name = 'A') as a,
+  (select id from clients where name = 'B') as b,
+  (select id from contacts where first_name = 'cA') as ca,
+  (select id from contacts where first_name = 'cB') as cb,
+  (select id from pipelines where name = 'Sales A') as pa,
+  (select s.id from pipeline_stages s join pipelines p on p.id = s.pipeline_id where p.name = 'Sales A') as sa,
+  (select id from pipelines where name = 'Sales B') as pb,
+  (select s.id from pipeline_stages s join pipelines p on p.id = s.pipeline_id where p.name = 'Sales B') as sb;
+
+-- Tenant-safe foreign keys
+select throws_ok(
+  $$insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, status)
+    select a, pa, sa, cb, 'x', 'open' from fx$$,
+  '23503', null, 'cannot link a deal to another client''s contact');
+select throws_ok(
+  $$insert into opportunities (client_id, pipeline_id, stage_id, name, status)
+    select a, pa, sb, 'x', 'open' from fx$$,
+  '23503', null, 'stage must belong to the pipeline');
+select throws_ok(
+  $$insert into opportunities (client_id, pipeline_id, stage_id, name, status)
+    select a, pb, sb, 'x', 'open' from fx$$,
+  '23503', null, 'pipeline must belong to the client');
+select throws_ok(
+  $$insert into opportunities (client_id, pipeline_id, stage_id, name, status)
+    select a, pa, sa, 'x', 'bogus' from fx$$,
+  '23514', null, 'deal status must be open, won or lost');
+
+-- Contact delete: deals are unlinked, dependants cascade
+select lives_ok($$delete from contacts where id = (select ca from fx)$$, 'contact delete works');
+select is((select client_id from opportunities where name = 'deal-of-cA'), (select a from fx), 'deal keeps client_id after contact delete');
+select is((select contact_id from opportunities where name = 'deal-of-cA'), null, 'deal is unlinked');
+select is(
+  (select (select count(*) from tasks where client_id = (select a from fx))
+        + (select count(*) from activities where client_id = (select a from fx))
+        + (select count(*) from consents where client_id = (select a from fx))),
+  0::bigint, 'tasks, activities and consents cascade on contact delete');
+
+-- Client delete removes everything (used to roll back a failed client setup)
+select lives_ok($$delete from clients where id = (select b from fx)$$, 'client delete cascades through deals, contacts and pipelines');
+select is((select count(*) from contacts where client_id = (select b from fx)), 0::bigint, 'client delete leaves no contacts behind');
+
+-- Uniqueness rules
+select throws_ok(
+  $$insert into pipelines (client_id, key, name) select a, 'sales', 'dup' from fx$$,
+  '23505', null, 'pipeline key is unique per client');
+select lives_ok(
+  $$insert into sync_jobs (client_id, direction, mode, status) select a, 'export', 'full', 'queued' from fx$$,
+  'first sync job for a client is accepted');
+select throws_ok(
+  $$insert into sync_jobs (client_id, direction, mode, status) select a, 'import', 'full', 'running' from fx$$,
+  '23505', null, 'one active sync job per client');
+select lives_ok(
+  $$insert into sync_jobs (client_id, direction, mode, status) select a, 'import', 'full', 'done' from fx$$,
+  'finished sync jobs do not count as active');
+select throws_ok(
+  $$insert into contacts (client_id, first_name, phone) select a, 'p', '555-1234' from fx$$,
+  '23514', null, 'phone must be E.164');
+
+-- updated_at trigger
+select lives_ok(
+  $$insert into agencies (name, updated_at) values ('old', '2000-01-01')$$, 'insert with old updated_at');
+update agencies set name = 'new' where name = 'old';
+select ok((select updated_at > '2000-01-01' from agencies where name = 'new'), 'updated_at is maintained by trigger');
+
+-- Catalog guards over every public table
+select is(
+  (select count(*) from pg_class c
+   where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and not c.relrowsecurity),
+  0::bigint, 'RLS is enabled on every public table');
+select is(
+  (select count(*) from pg_class c
+   where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+     and (not exists (select 1 from pg_trigger t where t.tgrelid = c.oid and t.tgname = 'set_updated_at' and not t.tgisinternal)
+       or (select count(*) from pg_attribute a where a.attrelid = c.oid and a.attname in ('created_at', 'updated_at') and not a.attisdropped) <> 2)),
+  0::bigint, 'every public table has created_at, updated_at and the updated_at trigger');
+select is(
+  (select count(*) from pg_constraint k
+   where k.contype = 'f' and k.connamespace = 'public'::regnamespace
+     and not exists (select 1 from pg_index i where i.indrelid = k.conrelid
+                       and (i.indkey::smallint[])[0:cardinality(k.conkey) - 1] @> k.conkey)),
+  0::bigint, 'every foreign key is covered by an index');
+select is(
+  (select count(*) from pg_class c
+   where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+     and (select coalesce(string_agg(g.rolname || ':' || x.privilege_type, ',' order by g.rolname, x.privilege_type), '')
+          from aclexplode(c.relacl) x join pg_roles g on g.oid = x.grantee
+          where g.rolname in ('anon', 'authenticated', 'service_role'))
+         <> 'authenticated:DELETE,authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,'
+         || 'service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'),
+  0::bigint, 'authenticated and service_role get select/insert/update/delete only, anon gets nothing');
+select is(
+  (select has_schema_privilege('anon', 'private', 'usage') or has_schema_privilege('authenticated', 'private', 'usage')),
+  false, 'private schema is closed to API roles');
+
+-- Grants work for identity columns (a throwaway policy stands in for Task 3's RLS)
+create policy tmp_all on agencies for all to authenticated using (true) with check (true);
+set local role authenticated;
+select lives_ok($$insert into agencies (name) values ('via-authenticated')$$, 'authenticated can insert into an identity table');
+reset role;
+set local role anon;
+select throws_ok($$select count(*) from agencies$$, '42501', null, 'anon cannot read public tables');
+reset role;
+
+select * from finish();
+rollback;

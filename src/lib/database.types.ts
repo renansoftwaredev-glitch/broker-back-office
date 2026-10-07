@@ -1,0 +1,610 @@
+
+export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[]
+
+export type Database = {
+  
+  "graphql_public": {
+          Tables: {
+            [_ in never]: never
+          }
+          Views: {
+            [_ in never]: never
+          }
+          Functions: {
+            "graphql":
+{ Args: { "extensions"?: Json,"operationName"?: string,"query"?: string,"variables"?: Json }; Returns: Json
+                           }
+          }
+          Enums: {
+            [_ in never]: never
+          }
+          CompositeTypes: {
+            [_ in never]: never
+          }
+        },"public": {
+          Tables: {
+            "activities": {
+                  Row: {
+                    "actor_user_id": string | null,"body": NonNullable<Json>,"client_id": number,"contact_id": number | null,"created_at": string,"id": number,"opportunity_id": number | null,"type": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "actor_user_id"?: string | null,"body"?: NonNullable<Json>,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"id"?: never,"opportunity_id"?: number | null,"type": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "actor_user_id"?: string | null,"body"?: NonNullable<Json>,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"id"?: never,"opportunity_id"?: number | null,"type"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "activities_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "activities_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "activities_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"agencies": {
+                  Row: {
+                    "created_at": string,"id": number,"name": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"id"?: never,"name": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "created_at"?: string,"id"?: never,"name"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"agency_members": {
+                  Row: {
+                    "agency_id": number,"created_at": string,"id": number,"role": string,"updated_at": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "agency_id": number,"created_at"?: string,"id"?: never,"role": string,"updated_at"?: string,"user_id": string
+                  }
+                  Update: {
+                    "agency_id"?: number,"created_at"?: string,"id"?: never,"role"?: string,"updated_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "agency_members_agency_id_fkey"
+      columns: ["agency_id"]
+isOneToOne: false
+      referencedRelation: "agencies"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"clients": {
+                  Row: {
+                    "agency_id": number,"created_at": string,"id": number,"name": string,"pack_key": string | null,"pack_version": number | null,"status": string,"tag_options": (string)[],"timezone": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "agency_id": number,"created_at"?: string,"id"?: never,"name": string,"pack_key"?: string | null,"pack_version"?: number | null,"status"?: string,"tag_options"?: (string)[],"timezone"?: string,"updated_at"?: string
+                  }
+                  Update: {
+                    "agency_id"?: number,"created_at"?: string,"id"?: never,"name"?: string,"pack_key"?: string | null,"pack_version"?: number | null,"status"?: string,"tag_options"?: (string)[],"timezone"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "clients_agency_id_fkey"
+      columns: ["agency_id"]
+isOneToOne: false
+      referencedRelation: "agencies"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"companies": {
+                  Row: {
+                    "client_id": number,"created_at": string,"custom": NonNullable<Json>,"domain": string | null,"id": number,"name": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"custom"?: NonNullable<Json>,"domain"?: string | null,"id"?: never,"name": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"custom"?: NonNullable<Json>,"domain"?: string | null,"id"?: never,"name"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "companies_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"consents": {
+                  Row: {
+                    "captured_at": string,"channel": string,"client_id": number,"contact_id": number,"created_at": string,"evidence": string | null,"id": number,"purpose": string,"source": string | null,"status": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "captured_at"?: string,"channel": string,"client_id": number,"contact_id": number,"created_at"?: string,"evidence"?: string | null,"id"?: never,"purpose": string,"source"?: string | null,"status": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "captured_at"?: string,"channel"?: string,"client_id"?: number,"contact_id"?: number,"created_at"?: string,"evidence"?: string | null,"id"?: never,"purpose"?: string,"source"?: string | null,"status"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "consents_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "consents_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"contacts": {
+                  Row: {
+                    "client_id": number,"company_id": number | null,"created_at": string,"custom": NonNullable<Json>,"email": string | null,"first_name": string | null,"id": number,"last_name": string | null,"location_id": number | null,"owner_user_id": string | null,"phone": string | null,"source": string | null,"tags": (string)[],"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"company_id"?: number | null,"created_at"?: string,"custom"?: NonNullable<Json>,"email"?: string | null,"first_name"?: string | null,"id"?: never,"last_name"?: string | null,"location_id"?: number | null,"owner_user_id"?: string | null,"phone"?: string | null,"source"?: string | null,"tags"?: (string)[],"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"company_id"?: number | null,"created_at"?: string,"custom"?: NonNullable<Json>,"email"?: string | null,"first_name"?: string | null,"id"?: never,"last_name"?: string | null,"location_id"?: number | null,"owner_user_id"?: string | null,"phone"?: string | null,"source"?: string | null,"tags"?: (string)[],"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "contacts_client_id_company_id_fkey"
+      columns: ["client_id","company_id"]
+isOneToOne: false
+      referencedRelation: "companies"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "contacts_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "contacts_client_id_location_id_fkey"
+      columns: ["client_id","location_id"]
+isOneToOne: false
+      referencedRelation: "locations"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"field_definitions": {
+                  Row: {
+                    "client_id": number,"created_at": string,"id": number,"key": string,"label": string,"object": string,"options": Json | null,"position": number,"required": boolean,"type": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"id"?: never,"key": string,"label": string,"object": string,"options"?: Json | null,"position"?: number,"required"?: boolean,"type": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"id"?: never,"key"?: string,"label"?: string,"object"?: string,"options"?: Json | null,"position"?: number,"required"?: boolean,"type"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "field_definitions_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"ghl_connections": {
+                  Row: {
+                    "auth_type": string,"client_id": number,"created_at": string,"ghl_location_id": string,"id": number,"last_checked_at": string | null,"requests_day": string | null,"requests_today": number,"status": string,"updated_at": string,"vault_secret_id": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "auth_type"?: string,"client_id": number,"created_at"?: string,"ghl_location_id": string,"id"?: never,"last_checked_at"?: string | null,"requests_day"?: string | null,"requests_today"?: number,"status"?: string,"updated_at"?: string,"vault_secret_id"?: string | null
+                  }
+                  Update: {
+                    "auth_type"?: string,"client_id"?: number,"created_at"?: string,"ghl_location_id"?: string,"id"?: never,"last_checked_at"?: string | null,"requests_day"?: string | null,"requests_today"?: number,"status"?: string,"updated_at"?: string,"vault_secret_id"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "ghl_connections_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: true
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"locations": {
+                  Row: {
+                    "address": string | null,"client_id": number,"created_at": string,"id": number,"name": string,"phone": string | null,"timezone": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "address"?: string | null,"client_id": number,"created_at"?: string,"id"?: never,"name": string,"phone"?: string | null,"timezone"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "address"?: string | null,"client_id"?: number,"created_at"?: string,"id"?: never,"name"?: string,"phone"?: string | null,"timezone"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "locations_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"opportunities": {
+                  Row: {
+                    "client_id": number,"closed_at": string | null,"company_id": number | null,"contact_id": number | null,"created_at": string,"custom": NonNullable<Json>,"id": number,"location_id": number | null,"name": string,"owner_user_id": string | null,"pipeline_id": number,"stage_id": number,"status": string,"updated_at": string,"value_cents": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"closed_at"?: string | null,"company_id"?: number | null,"contact_id"?: number | null,"created_at"?: string,"custom"?: NonNullable<Json>,"id"?: never,"location_id"?: number | null,"name": string,"owner_user_id"?: string | null,"pipeline_id": number,"stage_id": number,"status"?: string,"updated_at"?: string,"value_cents"?: number
+                  }
+                  Update: {
+                    "client_id"?: number,"closed_at"?: string | null,"company_id"?: number | null,"contact_id"?: number | null,"created_at"?: string,"custom"?: NonNullable<Json>,"id"?: never,"location_id"?: number | null,"name"?: string,"owner_user_id"?: string | null,"pipeline_id"?: number,"stage_id"?: number,"status"?: string,"updated_at"?: string,"value_cents"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "opportunities_client_id_company_id_fkey"
+      columns: ["client_id","company_id"]
+isOneToOne: false
+      referencedRelation: "companies"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "opportunities_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "opportunities_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "opportunities_client_id_location_id_fkey"
+      columns: ["client_id","location_id"]
+isOneToOne: false
+      referencedRelation: "locations"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "opportunities_client_id_pipeline_id_fkey"
+      columns: ["client_id","pipeline_id"]
+isOneToOne: false
+      referencedRelation: "pipelines"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "opportunities_pipeline_id_stage_id_fkey"
+      columns: ["pipeline_id","stage_id"]
+isOneToOne: false
+      referencedRelation: "pipeline_stages"
+      referencedColumns: ["pipeline_id","id"]
+    }
+                  ]
+                },"packs": {
+                  Row: {
+                    "archetype": string,"created_at": string,"definition": NonNullable<Json>,"id": number,"key": string,"name": string,"published_at": string,"updated_at": string,"version": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "archetype": string,"created_at"?: string,"definition": NonNullable<Json>,"id"?: never,"key": string,"name": string,"published_at"?: string,"updated_at"?: string,"version": number
+                  }
+                  Update: {
+                    "archetype"?: string,"created_at"?: string,"definition"?: NonNullable<Json>,"id"?: never,"key"?: string,"name"?: string,"published_at"?: string,"updated_at"?: string,"version"?: number
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"pipeline_stages": {
+                  Row: {
+                    "client_id": number,"created_at": string,"id": number,"key": string,"kind": string,"name": string,"pipeline_id": number,"position": number,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"id"?: never,"key": string,"kind"?: string,"name": string,"pipeline_id": number,"position"?: number,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"id"?: never,"key"?: string,"kind"?: string,"name"?: string,"pipeline_id"?: number,"position"?: number,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "pipeline_stages_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "pipeline_stages_client_id_pipeline_id_fkey"
+      columns: ["client_id","pipeline_id"]
+isOneToOne: false
+      referencedRelation: "pipelines"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"pipelines": {
+                  Row: {
+                    "client_id": number,"created_at": string,"id": number,"key": string,"name": string,"position": number,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"id"?: never,"key": string,"name": string,"position"?: number,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"id"?: never,"key"?: string,"name"?: string,"position"?: number,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "pipelines_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"segments": {
+                  Row: {
+                    "client_id": number,"created_at": string,"filter": NonNullable<Json>,"id": number,"key": string | null,"name": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"filter"?: NonNullable<Json>,"id"?: never,"key"?: string | null,"name": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"filter"?: NonNullable<Json>,"id"?: never,"key"?: string | null,"name"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "segments_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"sync_errors": {
+                  Row: {
+                    "client_id": number,"created_at": string,"id": number,"job_id": number,"message": string,"record_id": string | null,"record_type": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"id"?: never,"job_id": number,"message": string,"record_id"?: string | null,"record_type": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"id"?: never,"job_id"?: number,"message"?: string,"record_id"?: string | null,"record_type"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "sync_errors_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "sync_errors_client_id_job_id_fkey"
+      columns: ["client_id","job_id"]
+isOneToOne: false
+      referencedRelation: "sync_jobs"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"sync_jobs": {
+                  Row: {
+                    "client_id": number,"counts": NonNullable<Json>,"created_at": string,"created_by": string | null,"cursor": Json | null,"direction": string,"error": string | null,"finished_at": string | null,"id": number,"locked_until": string | null,"mode": string,"started_at": string | null,"status": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"counts"?: NonNullable<Json>,"created_at"?: string,"created_by"?: string | null,"cursor"?: Json | null,"direction": string,"error"?: string | null,"finished_at"?: string | null,"id"?: never,"locked_until"?: string | null,"mode": string,"started_at"?: string | null,"status"?: string,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"counts"?: NonNullable<Json>,"created_at"?: string,"created_by"?: string | null,"cursor"?: Json | null,"direction"?: string,"error"?: string | null,"finished_at"?: string | null,"id"?: never,"locked_until"?: string | null,"mode"?: string,"started_at"?: string | null,"status"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "sync_jobs_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"sync_map": {
+                  Row: {
+                    "client_id": number,"created_at": string,"ghl_id": string,"id": number,"local_id": number,"record_type": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"ghl_id": string,"id"?: never,"local_id": number,"record_type": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"ghl_id"?: string,"id"?: never,"local_id"?: number,"record_type"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "sync_map_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"tasks": {
+                  Row: {
+                    "assignee_user_id": string | null,"client_id": number,"contact_id": number | null,"created_at": string,"done_at": string | null,"due_at": string | null,"id": number,"opportunity_id": number | null,"title": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "assignee_user_id"?: string | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"done_at"?: string | null,"due_at"?: string | null,"id"?: never,"opportunity_id"?: number | null,"title": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "assignee_user_id"?: string | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"done_at"?: string | null,"due_at"?: string | null,"id"?: never,"opportunity_id"?: number | null,"title"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "tasks_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "tasks_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "tasks_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                }
+          }
+          Views: {
+            [_ in never]: never
+          }
+          Functions: {
+            [_ in never]: never
+          }
+          Enums: {
+            [_ in never]: never
+          }
+          CompositeTypes: {
+            [_ in never]: never
+          }
+        }
+}
+
+type DatabaseWithoutInternals = Omit<Database, '__InternalSupabase'>
+
+type DefaultSchema = DatabaseWithoutInternals[Extract<keyof Database, "public">]
+
+export type Tables<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
+        DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])
+    : never = never
+> = DefaultSchemaTableNameOrOptions extends { schema: keyof DatabaseWithoutInternals }
+  ? (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
+      DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])[TableName] extends {
+      Row: infer R
+    }
+    ? R
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
+  ? (DefaultSchema["Tables"] & DefaultSchema["Views"])[DefaultSchemaTableNameOrOptions] extends {
+      Row: infer R
+    }
+    ? R
+    : never
+  : never
+
+export type TablesInsert<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof DefaultSchema["Tables"]
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
+    : never = never
+> = DefaultSchemaTableNameOrOptions extends { schema: keyof DatabaseWithoutInternals }
+  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
+      Insert: infer I
+    }
+    ? I
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
+  ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
+      Insert: infer I
+    }
+    ? I
+    : never
+  : never
+
+export type TablesUpdate<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof DefaultSchema["Tables"]
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
+    : never = never
+> = DefaultSchemaTableNameOrOptions extends { schema: keyof DatabaseWithoutInternals }
+  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
+      Update: infer U
+    }
+    ? U
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
+  ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
+      Update: infer U
+    }
+    ? U
+    : never
+  : never
+
+export type Enums<
+  DefaultSchemaEnumNameOrOptions extends
+    | keyof DefaultSchema["Enums"]
+    | { schema: keyof DatabaseWithoutInternals },
+  EnumName extends DefaultSchemaEnumNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
+    : never = never
+> = DefaultSchemaEnumNameOrOptions extends { schema: keyof DatabaseWithoutInternals }
+  ? DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"][EnumName]
+  : DefaultSchemaEnumNameOrOptions extends keyof DefaultSchema["Enums"]
+  ? DefaultSchema["Enums"][DefaultSchemaEnumNameOrOptions]
+  : never
+
+export type CompositeTypes<
+  PublicCompositeTypeNameOrOptions extends
+    | keyof DefaultSchema["CompositeTypes"]
+    | { schema: keyof DatabaseWithoutInternals },
+  CompositeTypeName extends PublicCompositeTypeNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
+    : never = never
+> = PublicCompositeTypeNameOrOptions extends { schema: keyof DatabaseWithoutInternals }
+  ? DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"][CompositeTypeName]
+  : PublicCompositeTypeNameOrOptions extends keyof DefaultSchema["CompositeTypes"]
+  ? DefaultSchema["CompositeTypes"][PublicCompositeTypeNameOrOptions]
+  : never
+
+export const Constants = {
+  "graphql_public": {
+          Enums: {
+            
+          }
+        },"public": {
+          Enums: {
+            
+          }
+        }
+} as const
