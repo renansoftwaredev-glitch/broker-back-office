@@ -99,11 +99,23 @@
     },
     "kpis": ["leads_by_source", "speed_to_lead", "calls_booked", "show_rate", "recovered_no_shows", "close_rate", "proposal_win_rate", "renewal_rate"],
     "roi_inputs": {
+      "inputs": [
+        { "name": "calls_booked_per_month", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "extra_show_rate", "conservative": 0.12, "base": 0.22, "source": "GrowthSpree 2026 (vendor): a 4-touch reminder sequence lifts show-up 12-22 points" },
+        { "name": "close_rate", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "deal_value", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "extra_wins_per_year", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "active_clients", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "extra_retention", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "monthly_retainer", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "office_hours_saved_per_month", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "hourly_value", "conservative": null, "base": null, "source": "set per client; owner time is worth money only if it is re-billed" }
+      ],
       "formulas": [
-        "show_rate_lift = calls_booked * extra_show_rate * close_rate * price",
-        "new_engagements = extra_wins_per_year * value / 12",
-        "retention = clients * extra_retention * retainer",
-        "hours_saved = hours * hourly_value"
+        "show_rate_lift = calls_booked_per_month * extra_show_rate * close_rate * deal_value",
+        "new_engagements = extra_wins_per_year * deal_value / 12",
+        "retention = active_clients * extra_retention * monthly_retainer",
+        "hours_saved = office_hours_saved_per_month * hourly_value"
       ]
     }
   }

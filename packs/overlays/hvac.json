@@ -29,9 +29,9 @@
         { "key": "tune_up_2_scheduled", "name": "Tune-Up 2 Scheduled", "kind": "open" },
         { "key": "tune_up_2_done", "name": "Tune-Up 2 Done", "kind": "open" },
         { "key": "renewal_due", "name": "Renewal Due (60 / 30 / 0 Days)", "kind": "open" },
-        { "key": "win_back", "name": "Win-Back", "kind": "open" },
         { "key": "renewed", "name": "Renewed", "kind": "won" },
-        { "key": "lapsed", "name": "Lapsed", "kind": "lost" }
+        { "key": "lapsed", "name": "Lapsed", "kind": "lost" },
+        { "key": "win_back", "name": "Win-Back", "kind": "open" }
       ]
     },
     {
@@ -101,19 +101,25 @@
     "kpis": ["call_answer_rate", "booking_rate", "cost_per_booked_job", "average_ticket", "close_rate_by_lead_type", "unsold_estimate_value", "active_memberships", "renewal_rate"],
     "roi_inputs": {
       "inputs": [
-        { "name": "inbound_calls_per_month", "conservative": 400, "base": 400 },
-        { "name": "share_of_calls_not_reaching_a_person", "conservative": 0.14, "base": 0.48 },
-        { "name": "value_of_a_recovered_job", "conservative": 250, "base": 350 },
-        { "name": "extra_replacement_jobs_per_month", "conservative": 0.25, "base": 0.5 },
-        { "name": "replacement_system_value", "conservative": 7500, "base": 7500 },
-        { "name": "maintenance_members", "conservative": 300, "base": 300 },
-        { "name": "extra_annual_renewal_rate", "conservative": 0.05, "base": 0.1 },
-        { "name": "annual_plan_value", "conservative": 175, "base": 262.5 }
+        { "name": "inbound_calls_per_month", "conservative": 400, "base": 400, "source": "assumption" },
+        { "name": "share_of_calls_not_reaching_a_person", "conservative": 0.14, "base": 0.48, "source": "CallRail Jan 2025: 14% missed (home services); Invoca 2026: only 52% reach a person" },
+        { "name": "share_of_calls_that_are_leads", "conservative": 0.38, "base": 0.38, "source": "Invoca 2026: 38% of digital-marketing calls are leads" },
+        { "name": "unanswered_callers_who_go_elsewhere", "conservative": 0.51, "base": 0.51, "source": "Invoca survey: 51% stop after one provider" },
+        { "name": "leads_that_convert_when_answered", "conservative": 0.45, "base": 0.45, "source": "Invoca 2026: 45% convert on the call" },
+        { "name": "value_of_a_recovered_job", "conservative": 250, "base": 350, "source": "HomeAdvisor via Search Sherpa: service call $100-$250; average repair ~$350" },
+        { "name": "extra_replacement_jobs_per_month", "conservative": 0.25, "base": 0.5, "source": "assumption" },
+        { "name": "replacement_system_value", "conservative": 7500, "base": 7500, "source": "HomeAdvisor via Search Sherpa (~$7,500)" },
+        { "name": "maintenance_members", "conservative": 300, "base": 300, "source": "assumption" },
+        { "name": "extra_annual_renewal_rate", "conservative": 0.05, "base": 0.1, "source": "assumption (Contracting Business: healthy programs renew 86%+; vendor blogs cite a 66% average)" },
+        { "name": "annual_plan_value", "conservative": 175, "base": 262.5, "source": "HomeAdvisor maintenance $175-$350 via Search Sherpa; base is the midpoint" },
+        { "name": "office_hours_saved_per_month", "conservative": 20, "base": 40, "source": "assumption" },
+        { "name": "cost_per_hour", "conservative": 20, "base": 25, "source": "assumption" }
       ],
       "formulas": [
-        "missed_calls_recovered = calls * missed * lead_share * lost_share * conversion * job_value",
-        "unsold_estimate_follow_up = extra_replacements * system_value",
-        "membership_renewals = members * extra_renewal_rate / 12 * plan_value"
+        "missed_calls_recovered = inbound_calls_per_month * share_of_calls_not_reaching_a_person * share_of_calls_that_are_leads * unanswered_callers_who_go_elsewhere * leads_that_convert_when_answered * value_of_a_recovered_job",
+        "unsold_estimate_follow_up = extra_replacement_jobs_per_month * replacement_system_value",
+        "membership_renewals = maintenance_members * extra_annual_renewal_rate / 12 * annual_plan_value",
+        "staff_hours_saved = office_hours_saved_per_month * cost_per_hour"
       ]
     }
   }

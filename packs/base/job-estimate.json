@@ -81,15 +81,25 @@
     "kpis": ["call_answer_rate", "booking_rate", "speed_to_lead", "cost_per_booked_job", "average_ticket", "close_rate", "unsold_estimate_value", "review_count"],
     "roi_inputs": {
       "inputs": [
-        { "name": "share_of_calls_that_are_leads", "value": 0.38, "source": "Invoca 2026" },
-        { "name": "unanswered_callers_who_go_elsewhere", "value": 0.51, "source": "Invoca" },
-        { "name": "leads_that_convert_when_answered", "value": 0.45, "source": "Invoca 2026" }
+        { "name": "inbound_calls_per_month", "conservative": 400, "base": 400, "source": "assumption (same figure as the HVAC and plumbing models)" },
+        { "name": "share_of_calls_not_reaching_a_person", "conservative": 0.14, "base": 0.48, "source": "CallRail Jan 2025: 14% missed (home services); Invoca 2026: only 52% of callers reach a person. The methods differ, so both are shown" },
+        { "name": "share_of_calls_that_are_leads", "conservative": 0.38, "base": 0.38, "source": "Invoca 2026: 38% of digital-marketing calls are leads" },
+        { "name": "unanswered_callers_who_go_elsewhere", "conservative": 0.51, "base": 0.51, "source": "Invoca survey: 51% stop after one provider" },
+        { "name": "leads_that_convert_when_answered", "conservative": 0.45, "base": 0.45, "source": "Invoca 2026: 45% convert on the call" },
+        { "name": "value_of_a_recovered_job", "conservative": null, "base": null, "source": "set per client (trade-specific; see the overlay)" },
+        { "name": "extra_jobs_closed_per_month", "conservative": null, "base": null, "source": "set per client (assumption in each trade model)" },
+        { "name": "average_job_value", "conservative": null, "base": null, "source": "set per client (trade-specific; see the overlay)" },
+        { "name": "maintenance_members", "conservative": null, "base": null, "source": "set per client (HVAC and plumbing overlays give figures)" },
+        { "name": "extra_annual_renewal_rate", "conservative": 0.05, "base": 0.1, "source": "assumption (HVAC research: healthy programs renew 86%+, vendor blogs cite a 66% average)" },
+        { "name": "annual_plan_value", "conservative": null, "base": null, "source": "set per client (HVAC and plumbing overlays give figures)" },
+        { "name": "office_hours_saved_per_month", "conservative": 20, "base": 40, "source": "assumption" },
+        { "name": "cost_per_hour", "conservative": 20, "base": 25, "source": "assumption" }
       ],
       "formulas": [
-        "missed_calls_recovered = calls * missed_share * lead_share * lost_share * conversion * job_value",
-        "estimate_follow_up = extra_jobs_per_month * job_value",
-        "membership_retention = members * extra_renewal_rate / 12 * plan_value",
-        "staff_hours_saved = hours * hourly_cost"
+        "missed_calls_recovered = inbound_calls_per_month * share_of_calls_not_reaching_a_person * share_of_calls_that_are_leads * unanswered_callers_who_go_elsewhere * leads_that_convert_when_answered * value_of_a_recovered_job",
+        "estimate_follow_up = extra_jobs_closed_per_month * average_job_value",
+        "membership_retention = maintenance_members * extra_annual_renewal_rate / 12 * annual_plan_value",
+        "staff_hours_saved = office_hours_saved_per_month * cost_per_hour"
       ]
     }
   }

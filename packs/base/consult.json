@@ -65,7 +65,7 @@
   "tags": ["new_lead", "qualified", "long_term_nurture", "past_client", "referral_partner", "review_requested", "do_not_contact"],
   "segments": [
     { "key": "new_leads_7d", "name": "New in the last 7 days", "filter": { "all": [{ "field": "created_at", "op": "newer_than_days", "value": 7 }] } },
-    { "key": "not_qualified", "name": "Not qualified", "filter": { "all": [{ "field": "custom.qualified", "op": "eq", "value": false }] } },
+    { "key": "disqualified", "name": "Disqualified", "filter": { "all": [{ "field": "custom.disqualification_reason", "op": "not_empty" }] } },
     { "key": "long_term_nurture", "name": "Long-term nurture", "filter": { "all": [{ "field": "tags", "op": "contains", "value": "long_term_nurture" }] } },
     { "key": "past_clients", "name": "Past clients", "filter": { "all": [{ "field": "tags", "op": "contains", "value": "past_client" }] } },
     { "key": "referral_partners", "name": "Referral partners", "filter": { "all": [{ "field": "tags", "op": "contains", "value": "referral_partner" }] } }
@@ -93,11 +93,25 @@
     },
     "kpis": ["speed_to_first_response", "answered_call_rate", "qualified_rate", "consults_held", "consult_to_signed_rate", "cost_per_signed_client", "referral_source_roi", "review_count"],
     "roi_inputs": {
+      "inputs": [
+        { "name": "inquiries_per_month", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "share_of_inquiries_missed", "conservative": null, "base": null, "source": "set per client; the law-firm overlay uses the Clio 2024 mystery shop" },
+        { "name": "share_lost_to_competitors", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "qualify_rate", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "close_rate", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "value_per_client", "conservative": null, "base": null, "source": "set per client; not sourced for law, insurance or mortgage, so replace with the client's own number" },
+        { "name": "extra_deals_per_period", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "value_per_deal", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "book_size", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "extra_retention_rate", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "office_hours_saved_per_month", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "cost_per_hour", "conservative": null, "base": null, "source": "set per client" }
+      ],
       "formulas": [
-        "missed_calls = inquiries * missed_share * share_lost_to_competitors * qualify_rate * close_rate * value_per_client",
+        "missed_calls_recovered = inquiries_per_month * share_of_inquiries_missed * share_lost_to_competitors * qualify_rate * close_rate * value_per_client",
         "extra_closings = extra_deals_per_period * value_per_deal",
-        "recurring_recapture = book_size * extra_retention_rate * value",
-        "hours_saved = hours * hourly_cost"
+        "recurring_recapture = book_size * extra_retention_rate * value_per_deal",
+        "hours_saved = office_hours_saved_per_month * cost_per_hour"
       ]
     }
   }

@@ -75,17 +75,20 @@
     "kpis": ["speed_to_first_response", "answered_call_rate", "qualified_rate", "consults_booked_and_show_rate", "consult_to_retained_rate", "cost_per_signed_case", "average_fee", "sol_risk_alerts"],
     "roi_inputs": {
       "inputs": [
-        { "name": "new_matter_calls_per_month", "conservative": 60, "base": 60 },
-        { "name": "share_of_calls_not_answered", "conservative": 0.3, "base": 0.6 },
-        { "name": "unanswered_callers_who_contact_another_firm", "conservative": 0.57, "base": 0.57 },
-        { "name": "callers_who_qualify", "conservative": 0.3, "base": 0.3 },
-        { "name": "qualified_callers_who_retain", "conservative": 0.25, "base": 0.35 },
-        { "name": "fee_per_retained_client", "conservative": 3000, "base": 5000, "note": "assumption: replace with the firm's own average fee" }
+        { "name": "new_matter_calls_per_month", "conservative": 60, "base": 60, "source": "assumption" },
+        { "name": "share_of_calls_not_answered", "conservative": 0.3, "base": 0.6, "source": "Clio 2024 mystery shop: only 40% of firms answered the phone (base is 60%); conservative 30% is an assumption" },
+        { "name": "unanswered_callers_who_contact_another_firm", "conservative": 0.57, "base": 0.57, "source": "Clio 2019 (pre-2024): 57% contact multiple firms" },
+        { "name": "callers_who_qualify", "conservative": 0.3, "base": 0.3, "source": "assumption" },
+        { "name": "qualified_callers_who_retain", "conservative": 0.25, "base": 0.35, "source": "assumption" },
+        { "name": "fee_per_retained_client", "conservative": 3000, "base": 5000, "source": "assumption (no fee or case value in the research; PI contingency cases can be far higher). Replace with the firm's own average fee" },
+        { "name": "extra_retained_clients_per_month", "conservative": 0.5, "base": 1, "source": "assumption (Hennessey 2025: median reply 13 minutes; 26% never replied in 7 days)" },
+        { "name": "intake_hours_saved_per_month", "conservative": 20, "base": 40, "source": "assumption" },
+        { "name": "intake_staff_cost_per_hour", "conservative": 25, "base": 30, "source": "assumption" }
       ],
       "formulas": [
-        "missed_calls_recovered = calls * missed * lost * qualified * retained * fee",
-        "faster_form_and_chat_response = extra_retained_clients * fee",
-        "intake_hours_saved = hours * hourly_cost"
+        "missed_calls_recovered = new_matter_calls_per_month * share_of_calls_not_answered * unanswered_callers_who_contact_another_firm * callers_who_qualify * qualified_callers_who_retain * fee_per_retained_client",
+        "faster_form_and_chat_response = extra_retained_clients_per_month * fee_per_retained_client",
+        "intake_hours_saved = intake_hours_saved_per_month * intake_staff_cost_per_hour"
       ]
     }
   }

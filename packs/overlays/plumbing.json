@@ -11,9 +11,7 @@
         { "key": "new_call", "name": "Emergency / Standard Call", "kind": "open" },
         { "key": "dispatched", "name": "Dispatched", "kind": "open" },
         { "key": "on_site", "name": "On Site", "kind": "open" },
-        { "key": "repair_approved", "name": "Repair Approved", "kind": "open" },
-        { "key": "completed", "name": "Completed", "kind": "open" },
-        { "key": "paid", "name": "Paid", "kind": "won" },
+        { "key": "repair_approved", "name": "Repair Approved", "kind": "won" },
         { "key": "lost", "name": "Lost", "kind": "lost" }
       ]
     },
@@ -25,10 +23,7 @@
         { "key": "camera_inspection", "name": "Camera Inspection", "kind": "open" },
         { "key": "options_presented", "name": "Options Presented", "kind": "open" },
         { "key": "financing", "name": "Financing", "kind": "open" },
-        { "key": "sold", "name": "Sold", "kind": "open" },
-        { "key": "permit", "name": "Permit", "kind": "open" },
-        { "key": "scheduled", "name": "Scheduled", "kind": "open" },
-        { "key": "done", "name": "Done", "kind": "won" },
+        { "key": "sold", "name": "Sold", "kind": "won" },
         { "key": "lost", "name": "Lost", "kind": "lost" }
       ]
     },
@@ -42,9 +37,9 @@
         { "key": "inspection_done", "name": "Annual Inspection Done", "kind": "open" },
         { "key": "flush_done", "name": "Water Heater Flush Done", "kind": "open" },
         { "key": "renewal_due", "name": "Renewal Due (60 / 30 / 0 Days)", "kind": "open" },
-        { "key": "win_back", "name": "Win-Back", "kind": "open" },
         { "key": "renewed", "name": "Renewed", "kind": "won" },
-        { "key": "lapsed", "name": "Lapsed", "kind": "lost" }
+        { "key": "lapsed", "name": "Lapsed", "kind": "lost" },
+        { "key": "win_back", "name": "Win-Back", "kind": "open" }
       ]
     },
     {
@@ -104,18 +99,25 @@
     "kpis": ["call_answer_rate", "emergency_calls_dispatched_after_hours", "time_to_dispatch", "average_ticket", "large_ticket_close_rate", "camera_inspection_to_sale_rate", "active_memberships", "callback_rate"],
     "roi_inputs": {
       "inputs": [
-        { "name": "inbound_calls_per_month", "conservative": 400, "base": 400 },
-        { "name": "share_of_calls_not_reaching_a_person", "conservative": 0.14, "base": 0.26 },
-        { "name": "value_of_a_recovered_job", "conservative": 250, "base": 350 },
-        { "name": "extra_large_jobs_per_month", "conservative": 0.25, "base": 0.5 },
-        { "name": "large_job_value", "conservative": 2500, "base": 4000 },
-        { "name": "maintenance_members", "conservative": 150, "base": 150 },
-        { "name": "annual_plan_value", "conservative": 175, "base": 262.5 }
+        { "name": "inbound_calls_per_month", "conservative": 400, "base": 400, "source": "assumption" },
+        { "name": "share_of_calls_not_reaching_a_person", "conservative": 0.14, "base": 0.26, "source": "CallRail 2025: 14% missed (home services); plumbing 74% answer rate (Invoca via a secondary source), so 26%" },
+        { "name": "share_of_calls_that_are_leads", "conservative": 0.38, "base": 0.38, "source": "Invoca 2026" },
+        { "name": "unanswered_callers_who_go_elsewhere", "conservative": 0.51, "base": 0.51, "source": "Invoca survey" },
+        { "name": "leads_that_convert_when_answered", "conservative": 0.45, "base": 0.45, "source": "Invoca 2026" },
+        { "name": "value_of_a_recovered_job", "conservative": 250, "base": 350, "source": "assumption (no plumbing ticket in the research; HVAC repair figures used as a proxy)" },
+        { "name": "extra_large_jobs_per_month", "conservative": 0.25, "base": 0.5, "source": "assumption" },
+        { "name": "large_job_value", "conservative": 2500, "base": 4000, "source": "assumption (not sourced)" },
+        { "name": "maintenance_members", "conservative": 150, "base": 150, "source": "assumption" },
+        { "name": "extra_annual_renewal_rate", "conservative": 0.05, "base": 0.1, "source": "assumption" },
+        { "name": "annual_plan_value", "conservative": 175, "base": 262.5, "source": "HVAC maintenance range used as a proxy (HomeAdvisor via Search Sherpa)" },
+        { "name": "office_hours_saved_per_month", "conservative": 20, "base": 40, "source": "assumption" },
+        { "name": "cost_per_hour", "conservative": 20, "base": 25, "source": "assumption" }
       ],
       "formulas": [
-        "missed_calls_recovered = calls * missed * lead_share * lost_share * conversion * job_value",
-        "large_ticket_follow_up = extra_large_jobs * large_job_value",
-        "membership_renewals = members * extra_renewal_rate / 12 * plan_value"
+        "missed_calls_recovered = inbound_calls_per_month * share_of_calls_not_reaching_a_person * share_of_calls_that_are_leads * unanswered_callers_who_go_elsewhere * leads_that_convert_when_answered * value_of_a_recovered_job",
+        "large_ticket_follow_up = extra_large_jobs_per_month * large_job_value",
+        "membership_renewals = maintenance_members * extra_annual_renewal_rate / 12 * annual_plan_value",
+        "staff_hours_saved = office_hours_saved_per_month * cost_per_hour"
       ]
     }
   }

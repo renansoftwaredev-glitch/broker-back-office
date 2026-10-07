@@ -21,12 +21,13 @@
       "key": "delivery",
       "name": "Production",
       "stages": [
+        { "key": "deposit_collected", "name": "Deposit / ACV Check Collected", "kind": "open" },
         { "key": "material_ordered", "name": "Material Ordered", "kind": "open" },
         { "key": "permit", "name": "Permit", "kind": "open" },
         { "key": "production_scheduled", "name": "Production Scheduled", "kind": "open" },
         { "key": "installed", "name": "Installed", "kind": "open" },
         { "key": "final_inspection", "name": "Final Inspection", "kind": "open" },
-        { "key": "invoiced", "name": "Invoiced", "kind": "open" },
+        { "key": "invoiced", "name": "Invoiced / Depreciation (RCV) Released", "kind": "open" },
         { "key": "paid", "name": "Paid", "kind": "won" },
         { "key": "cancelled", "name": "Cancelled", "kind": "lost" }
       ]
@@ -42,11 +43,7 @@
         { "key": "adjuster_meeting", "name": "Adjuster Meeting", "kind": "open" },
         { "key": "scope_received", "name": "Scope / Estimate Received", "kind": "open" },
         { "key": "supplement_submitted", "name": "Supplement Submitted", "kind": "open" },
-        { "key": "contract_signed", "name": "Contract / Contingency Signed", "kind": "open" },
-        { "key": "acv_check_collected", "name": "ACV Check Collected", "kind": "open" },
-        { "key": "production", "name": "Production", "kind": "open" },
-        { "key": "depreciation_released", "name": "Depreciation (RCV) Released", "kind": "open" },
-        { "key": "closed", "name": "Closed", "kind": "won" },
+        { "key": "contract_signed", "name": "Contract / Contingency Signed", "kind": "won" },
         { "key": "claim_denied", "name": "Claim Denied", "kind": "lost" },
         { "key": "lost", "name": "Lost", "kind": "lost" }
       ]
@@ -95,15 +92,16 @@
     "kpis": ["leads_per_storm_event", "speed_to_lead", "inspection_set_rate", "inspection_to_signed_rate", "retail_vs_insurance_mix", "average_job_size", "supplement_dollars_recovered", "days_from_claim_to_production"],
     "roi_inputs": {
       "inputs": [
-        { "name": "extra_jobs_per_month_from_first_response", "conservative": 0.25, "base": 0.5 },
-        { "name": "extra_jobs_per_month_from_proposal_follow_up", "conservative": 0.2, "base": 0.4 },
-        { "name": "average_roof_job_value", "conservative": 9605, "base": 9605 },
-        { "name": "office_hours_saved_per_month", "conservative": 20, "base": 40 }
+        { "name": "extra_signed_jobs_per_month_from_first_response", "conservative": 0.25, "base": 0.5, "source": "assumption (Roofr 2026: 74% of homeowners rank responsiveness above price)" },
+        { "name": "extra_signed_jobs_per_month_from_proposal_follow_up", "conservative": 0.2, "base": 0.4, "source": "assumption" },
+        { "name": "average_roof_job_value", "conservative": 9605, "base": 9605, "source": "HomeAdvisor 2025 via Search Sherpa; Fixr says ~$21,050 (sources conflict, not used)" },
+        { "name": "office_hours_saved_per_month", "conservative": 20, "base": 40, "source": "assumption" },
+        { "name": "cost_per_hour", "conservative": 20, "base": 25, "source": "assumption" }
       ],
       "formulas": [
-        "speed_to_lead = extra_jobs * job_value",
-        "unsold_proposal_follow_up = extra_jobs * job_value",
-        "staff_hours_saved = hours * hourly_cost"
+        "speed_to_lead = extra_signed_jobs_per_month_from_first_response * average_roof_job_value",
+        "unsold_proposal_follow_up = extra_signed_jobs_per_month_from_proposal_follow_up * average_roof_job_value",
+        "staff_hours_saved = office_hours_saved_per_month * cost_per_hour"
       ]
     }
   }

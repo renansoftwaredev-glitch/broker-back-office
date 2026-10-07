@@ -39,8 +39,7 @@
         { "key": "plan_presented", "name": "Quote / Plan Presented", "kind": "open" },
         { "key": "follow_up", "name": "Follow-Up", "kind": "open" },
         { "key": "financing_or_question", "name": "Financing or Question", "kind": "open" },
-        { "key": "scheduled", "name": "Scheduled", "kind": "open" },
-        { "key": "completed", "name": "Completed", "kind": "won" },
+        { "key": "scheduled", "name": "Scheduled / Booked", "kind": "won" },
         { "key": "declined", "name": "Declined", "kind": "lost" }
       ]
     }
@@ -96,11 +95,28 @@
     },
     "kpis": ["new_clients_per_month", "call_answer_rate", "lead_to_booked_rate", "show_rate", "rebook_rate", "average_ticket", "reactivated_clients", "reviews_per_month"],
     "roi_inputs": {
+      "inputs": [
+        { "name": "inbound_calls_per_month", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "share_of_calls_missed", "conservative": null, "base": null, "source": "set per client; research ranges (vendor figures): dental 20-38%, vet 25-30%" },
+        { "name": "share_of_missed_calls_from_new_clients", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "share_of_missed_callers_who_do_not_call_back", "conservative": null, "base": null, "source": "set per client; vendor figure in the dental and vet notes: about 85%" },
+        { "name": "share_of_missed_calls_the_ai_books", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "value_per_new_client", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "appointments_per_month", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "no_show_rate", "conservative": null, "base": null, "source": "set per client; research ranges (vendor figures): PT 15-31%, vet 10-15%, salons about 20% without reminders" },
+        { "name": "share_of_no_shows_prevented", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "average_ticket", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "lapsed_clients", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "monthly_reactivation_rate", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "visit_value", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "office_hours_saved_per_month", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "cost_per_hour", "conservative": null, "base": null, "source": "set per client" }
+      ],
       "formulas": [
-        "missed_calls_recovered = inbound_calls * missed_share * new_client_share * no_callback_share * ai_booking_share * value_per_new_client",
-        "no_show_reduction = appointments * no_show_rate * reduction * ticket",
-        "reactivation = lapsed_clients * monthly_reactivation_rate * visit_value",
-        "staff_hours_saved = hours * hourly_cost"
+        "missed_calls_recovered = inbound_calls_per_month * share_of_calls_missed * share_of_missed_calls_from_new_clients * share_of_missed_callers_who_do_not_call_back * share_of_missed_calls_the_ai_books * value_per_new_client",
+        "no_show_savings = appointments_per_month * no_show_rate * share_of_no_shows_prevented * average_ticket",
+        "reactivation_revenue = lapsed_clients * monthly_reactivation_rate * visit_value",
+        "staff_hours_saved = office_hours_saved_per_month * cost_per_hour"
       ]
     }
   }

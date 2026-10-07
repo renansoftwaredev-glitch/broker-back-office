@@ -45,6 +45,52 @@ describe.each(packs.map((p) => [p.key, p] as const))("pack %s", (_key, p) => {
     }
   });
 
+  test("relative-day segment filters target a date field or created_at", () => {
+    const types = new Map(p.fields.filter((f) => f.object === "contact").map((f) => [f.key, f.type]));
+    for (const segment of p.segments) {
+      for (const c of segment.filter.all) {
+        if (c.op !== "older_than_days" && c.op !== "newer_than_days") continue;
+        const ok = c.field === "created_at" || types.get(c.field.replace(/^custom\./, "")) === "date";
+        expect(ok, `${segment.key}: ${c.op} on ${c.field}`).toBe(true);
+      }
+    }
+  });
+
+  test("no segment tests a boolean field for false (nothing sets false, so it would never match)", () => {
+    const booleans = new Set(p.fields.filter((f) => f.type === "boolean").map((f) => f.key));
+    for (const segment of p.segments) {
+      for (const c of segment.filter.all) {
+        const key = c.field.replace(/^custom\./, "");
+        expect(c.field.startsWith("custom.") && booleans.has(key) && c.value === false, `${segment.key} tests ${c.field} for false`).toBe(false);
+      }
+    }
+  });
+
+  // Controller ruling 16: a sales pipeline is one opportunity lifecycle and ends at the sale (its won stage).
+  // Follow-on work (production, delivery, payment) is a new opportunity in a delivery pipeline.
+  test("sales pipelines end at the sale", () => {
+    const saleStages: Record<string, string[]> = {
+      new_client: ["active"],
+      high_value_follow_up: ["scheduled"],
+      acquisition: ["joined"],
+      sales: ["won", "sold", "signed", "repair_approved"],
+      unsold_estimates: ["sold"],
+      large_ticket: ["sold"],
+      insurance_claim: ["contract_signed"],
+      intake: ["signed", "engagement_signed"],
+      special_orders: ["confirmed"],
+    };
+    for (const pipeline of p.pipelines) {
+      const allowed = saleStages[pipeline.key];
+      if (!allowed) continue;
+      const notLost = pipeline.stages.filter((s) => s.kind !== "lost");
+      expect(allowed, `${pipeline.key} won stage`).toContain(notLost.find((s) => s.kind === "won")?.key);
+      expect(notLost.at(-1)?.kind, `${pipeline.key} has stages after the sale`).toBe("won");
+    }
+  });
+
+  // The 8 to 20 range is the field-count guideline from the Task 5 dispatch: practical packs, not every research field.
+  // It is checked on the loaded (merged) pack, so an overlay's fields count together with its base's.
   test("has 8 to 20 fields; dropdowns have options and other types have none", () => {
     expect(p.fields.length).toBeGreaterThanOrEqual(8);
     expect(p.fields.length).toBeLessThanOrEqual(20);
@@ -61,5 +107,34 @@ describe.each(packs.map((p) => [p.key, p] as const))("pack %s", (_key, p) => {
     expect(p.compliance_flags.length).toBeGreaterThan(0);
     for (const name of [...p.tags, ...p.compliance_flags]) expect(name).toMatch(/^[a-z0-9_]+$/);
     expect(Object.keys(p.extensions)).toEqual(expect.arrayContaining(["ai_scripts", "kpis", "roi_inputs", "modules"]));
+  });
+});
+
+describe.each(packs.map((p) => [p.key, p] as const))("pack %s roi_inputs", (_key, p) => {
+  const roi = p.extensions.roi_inputs as { inputs: Record<string, unknown>[]; formulas: string[] };
+
+  test("every input has the same shape and a source", () => {
+    expect(roi.inputs.length).toBeGreaterThan(0);
+    for (const input of roi.inputs) {
+      expect(Object.keys(input).sort(), String(input.name)).toEqual(["base", "conservative", "name", "source"]);
+      expect(input.name).toMatch(/^[a-z][a-z0-9_]*$/);
+      expect(typeof input.source === "string" && input.source.length > 0, `${input.name} source`).toBe(true);
+      for (const v of [input.conservative, input.base]) expect(v === null || typeof v === "number", `${input.name} value`).toBe(true);
+    }
+    const names = roi.inputs.map((i) => i.name);
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  test("every variable used in a formula has an input row", () => {
+    const names = new Set(roi.inputs.map((i) => i.name));
+    expect(roi.formulas.length).toBeGreaterThan(0);
+    for (const formula of roi.formulas) {
+      const [driver, expression, ...rest] = formula.split(" = ");
+      expect(rest, formula).toEqual([]);
+      expect(driver, formula).toMatch(/^[a-z][a-z0-9_]*$/);
+      const variables = expression?.match(/[a-z][a-z0-9_]*/g) ?? [];
+      expect(variables.length, formula).toBeGreaterThan(0);
+      for (const v of variables) expect(names.has(v), `${formula}: no input "${v}"`).toBe(true);
+    }
   });
 });

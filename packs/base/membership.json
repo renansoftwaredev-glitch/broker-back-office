@@ -131,11 +131,26 @@
     },
     "kpis": ["cost_per_acquired_member", "lead_to_booked_rate", "show_rate", "close_rate", "monthly_churn", "visits_per_member_per_week", "failed_payment_rate", "recovered_revenue"],
     "roi_inputs": {
+      "inputs": [
+        { "name": "new_leads_per_month", "conservative": null, "base": null, "source": "set per client; research: 3-6 of every 100 paid leads become members" },
+        { "name": "extra_lead_conversion", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "monthly_price", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "active_members", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "uncollected_share", "conservative": null, "base": null, "source": "set per client; research: failed payments drive up to 1 in 3 gym cancellations (ABC Fitness 2025)" },
+        { "name": "recovered_share", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "monthly_churn", "conservative": 0.034, "base": 0.034, "source": "HFA 2025: 66.4% annual retention, about 3.4% a month by simple compounding (inference)" },
+        { "name": "relative_churn_reduction", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "extra_months_kept", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "rejoins_per_month", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "office_hours_saved_per_month", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "cost_per_hour", "conservative": null, "base": null, "source": "set per client" }
+      ],
       "formulas": [
-        "faster_lead_response = leads * extra_conversion * monthly_price * 12",
-        "failed_payment_recovery = members * price * uncollected_share * recovered_share",
-        "churn_saves = members * monthly_churn * relative_reduction * extra_months_kept * price",
-        "win_back = rejoins * extra_months_kept * price"
+        "faster_lead_response = new_leads_per_month * extra_lead_conversion * monthly_price * 12",
+        "failed_payment_recovery = active_members * monthly_price * uncollected_share * recovered_share",
+        "churn_saves = active_members * monthly_churn * relative_churn_reduction * extra_months_kept * monthly_price",
+        "win_back = rejoins_per_month * extra_months_kept * monthly_price",
+        "staff_hours_saved = office_hours_saved_per_month * cost_per_hour"
       ]
     }
   }
