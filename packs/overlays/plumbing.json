@@ -1,0 +1,122 @@
+{
+  "key": "plumbing",
+  "version": 1,
+  "name": "Plumbing",
+  "base": "job-estimate",
+  "pipelines": [
+    {
+      "key": "sales",
+      "name": "Service calls",
+      "stages": [
+        { "key": "new_call", "name": "Emergency / Standard Call", "kind": "open" },
+        { "key": "dispatched", "name": "Dispatched", "kind": "open" },
+        { "key": "on_site", "name": "On Site", "kind": "open" },
+        { "key": "repair_approved", "name": "Repair Approved", "kind": "open" },
+        { "key": "completed", "name": "Completed", "kind": "open" },
+        { "key": "paid", "name": "Paid", "kind": "won" },
+        { "key": "lost", "name": "Lost", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "large_ticket",
+      "name": "Large-ticket jobs",
+      "stages": [
+        { "key": "estimate_requested", "name": "Water Heater / Repipe / Sewer Estimate", "kind": "open" },
+        { "key": "camera_inspection", "name": "Camera Inspection", "kind": "open" },
+        { "key": "options_presented", "name": "Options Presented", "kind": "open" },
+        { "key": "financing", "name": "Financing", "kind": "open" },
+        { "key": "sold", "name": "Sold", "kind": "open" },
+        { "key": "permit", "name": "Permit", "kind": "open" },
+        { "key": "scheduled", "name": "Scheduled", "kind": "open" },
+        { "key": "done", "name": "Done", "kind": "won" },
+        { "key": "lost", "name": "Lost", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "memberships",
+      "name": "Maintenance memberships",
+      "stages": [
+        { "key": "offered", "name": "Offered", "kind": "open" },
+        { "key": "enrolled", "name": "Enrolled", "kind": "open" },
+        { "key": "inspection_scheduled", "name": "Annual Inspection Scheduled", "kind": "open" },
+        { "key": "inspection_done", "name": "Annual Inspection Done", "kind": "open" },
+        { "key": "flush_done", "name": "Water Heater Flush Done", "kind": "open" },
+        { "key": "renewal_due", "name": "Renewal Due (60 / 30 / 0 Days)", "kind": "open" },
+        { "key": "win_back", "name": "Win-Back", "kind": "open" },
+        { "key": "renewed", "name": "Renewed", "kind": "won" },
+        { "key": "lapsed", "name": "Lapsed", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "unsold_estimates",
+      "name": "Unsold estimates",
+      "stages": [
+        { "key": "estimate_open", "name": "Estimate Open", "kind": "open" },
+        { "key": "follow_up_24h", "name": "Follow-Up 1 (24 Hours)", "kind": "open" },
+        { "key": "follow_up_3d", "name": "Follow-Up 2 (3 Days)", "kind": "open" },
+        { "key": "follow_up_7d", "name": "Follow-Up 3 (7 Days)", "kind": "open" },
+        { "key": "nurture_30_90d", "name": "Nurture (30 / 60 / 90 Days)", "kind": "open" },
+        { "key": "re_engaged", "name": "Re-engaged", "kind": "open" },
+        { "key": "sold", "name": "Sold", "kind": "won" },
+        { "key": "lost", "name": "Lost", "kind": "lost" }
+      ]
+    }
+  ],
+  "fields": [
+    { "object": "contact", "key": "water_heater_type", "label": "Water heater type", "type": "dropdown", "options": ["Tank", "Tankless", "Hybrid"], "required": false },
+    { "object": "contact", "key": "water_heater_install_year", "label": "Water heater install year", "type": "number", "required": false },
+    { "object": "contact", "key": "pipe_material", "label": "Pipe material", "type": "dropdown", "options": ["Copper", "PEX", "Galvanized", "Polybutylene", "Cast iron"], "required": false },
+    { "object": "contact", "key": "sewer_type", "label": "Sewer type", "type": "dropdown", "options": ["Municipal", "Septic"], "required": false },
+    { "object": "contact", "key": "shut_off_location", "label": "Main shut-off location", "type": "text", "required": false },
+    { "object": "contact", "key": "membership_plan", "label": "Maintenance plan", "type": "text", "required": false },
+    { "object": "contact", "key": "membership_renewal_date", "label": "Plan renewal date", "type": "date", "required": false },
+    { "object": "contact", "key": "visits_remaining", "label": "Plan visits remaining", "type": "number", "required": false },
+    { "object": "opportunity", "key": "emergency_type", "label": "Emergency type", "type": "dropdown", "options": ["Leak", "Clog", "No hot water", "Sewer backup"], "required": false },
+    { "object": "opportunity", "key": "camera_inspection_done", "label": "Camera inspection done", "type": "boolean", "required": false }
+  ],
+  "tags": ["maintenance_member", "emergency_call", "water_heater_candidate", "large_ticket_estimate"],
+  "segments": [
+    { "key": "maintenance_members", "name": "Maintenance plan members", "filter": { "all": [{ "field": "custom.membership_plan", "op": "not_empty" }] } },
+    { "key": "plan_past_renewal", "name": "Plan past its renewal date", "filter": { "all": [{ "field": "custom.membership_plan", "op": "not_empty" }, { "field": "custom.membership_renewal_date", "op": "older_than_days", "value": 1 }] } },
+    { "key": "serviced_no_plan", "name": "Past customers without a plan", "filter": { "all": [{ "field": "custom.membership_plan", "op": "is_empty" }, { "field": "custom.last_service_date", "op": "older_than_days", "value": 180 }] } },
+    { "key": "septic_customers", "name": "Septic customers", "filter": { "all": [{ "field": "custom.sewer_type", "op": "eq", "value": "Septic" }] } }
+  ],
+  "compliance_flags": ["membership_auto_renewal"],
+  "extensions": {
+    "modules": {
+      "core": ["crm", "inbox", "ai_agents", "campaigns", "attribution", "website_forms", "calendar", "billing", "integrations"]
+    },
+    "ai_scripts": {
+      "jobs": [
+        "Triage emergencies: leak type, whether water is shut off, and the address",
+        "Page the on-call plumber and confirm an arrival window to the caller",
+        "Book standard calls",
+        "Follow up on water-heater, repipe and sewer estimates with financing links",
+        "Remind members of annual inspections"
+      ],
+      "never": [
+        "Diagnose or quote a repair price before a plumber sees the job",
+        "Give instructions beyond locating the main shut-off if safe, per the tenant's approved script",
+        "State financing payments without Reg Z disclosures",
+        "Make outbound AI calls without consent"
+      ]
+    },
+    "kpis": ["call_answer_rate", "emergency_calls_dispatched_after_hours", "time_to_dispatch", "average_ticket", "large_ticket_close_rate", "camera_inspection_to_sale_rate", "active_memberships", "callback_rate"],
+    "roi_inputs": {
+      "inputs": [
+        { "name": "inbound_calls_per_month", "conservative": 400, "base": 400 },
+        { "name": "share_of_calls_not_reaching_a_person", "conservative": 0.14, "base": 0.26 },
+        { "name": "value_of_a_recovered_job", "conservative": 250, "base": 350 },
+        { "name": "extra_large_jobs_per_month", "conservative": 0.25, "base": 0.5 },
+        { "name": "large_job_value", "conservative": 2500, "base": 4000 },
+        { "name": "maintenance_members", "conservative": 150, "base": 150 },
+        { "name": "annual_plan_value", "conservative": 175, "base": 262.5 }
+      ],
+      "formulas": [
+        "missed_calls_recovered = calls * missed * lead_share * lost_share * conversion * job_value",
+        "large_ticket_follow_up = extra_large_jobs * large_job_value",
+        "membership_renewals = members * extra_renewal_rate / 12 * plan_value"
+      ]
+    }
+  }
+}

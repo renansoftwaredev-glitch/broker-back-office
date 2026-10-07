@@ -1,0 +1,92 @@
+{
+  "key": "law-firm",
+  "version": 1,
+  "name": "Law firm",
+  "base": "consult",
+  "pipelines": [
+    {
+      "key": "intake",
+      "name": "Intake",
+      "stages": [
+        { "key": "new_inquiry", "name": "New Inquiry", "kind": "open" },
+        { "key": "contact_attempted", "name": "Contact Attempted", "kind": "open" },
+        { "key": "contacted", "name": "Contacted", "kind": "open" },
+        { "key": "intake_screening", "name": "Intake Screening", "kind": "open" },
+        { "key": "conflict_check", "name": "Conflict Check Pending", "kind": "open" },
+        { "key": "conflict_cleared", "name": "Conflict Cleared", "kind": "open" },
+        { "key": "consult_scheduled", "name": "Consultation Scheduled", "kind": "open" },
+        { "key": "consult_held", "name": "Consultation Held", "kind": "open" },
+        { "key": "engagement_sent", "name": "Fee Agreement / Engagement Letter Sent", "kind": "open" },
+        { "key": "engagement_signed", "name": "Retained (Signed)", "kind": "won" },
+        { "key": "lost", "name": "Lost / Declined", "kind": "lost" }
+      ]
+    }
+  ],
+  "fields": [
+    { "object": "opportunity", "key": "practice_area", "label": "Practice area", "type": "dropdown", "options": ["Personal injury", "Family", "Estate planning", "Immigration", "Criminal defense", "Other"], "required": false },
+    { "object": "opportunity", "key": "case_type", "label": "Case type", "type": "text", "required": false },
+    { "object": "opportunity", "key": "incident_date", "label": "Incident / arrest / event date", "type": "date", "required": false },
+    { "object": "opportunity", "key": "statute_of_limitations_date", "label": "Statute of limitations date", "type": "date", "required": false },
+    { "object": "opportunity", "key": "jurisdiction", "label": "Jurisdiction (state and county)", "type": "text", "required": false },
+    { "object": "opportunity", "key": "court_date", "label": "Court date", "type": "date", "required": false },
+    { "object": "opportunity", "key": "conflict_status", "label": "Conflict check status", "type": "dropdown", "options": ["Not started", "Pending", "Cleared", "Conflict found"], "required": false },
+    { "object": "opportunity", "key": "adverse_parties", "label": "Adverse / opposing parties", "type": "text", "required": false },
+    { "object": "opportunity", "key": "fee_type", "label": "Fee type", "type": "dropdown", "options": ["Contingency", "Flat fee", "Hourly", "Hybrid"], "required": false },
+    { "object": "opportunity", "key": "retainer_amount", "label": "Retainer amount", "type": "money", "required": false },
+    { "object": "contact", "key": "disclaimer_acknowledged", "label": "'Not yet a client' disclaimer acknowledged", "type": "boolean", "required": false }
+  ],
+  "tags": ["prospective_client", "conflict_pending", "conflict_found", "declined_referred_out"],
+  "segments": [
+    { "key": "prospective_clients", "name": "Prospective clients", "filter": { "all": [{ "field": "tags", "op": "contains", "value": "prospective_client" }] } },
+    { "key": "past_clients_review_not_requested", "name": "Past clients, review not requested", "filter": { "all": [{ "field": "tags", "op": "contains", "value": "past_client" }, { "field": "custom.review_requested_date", "op": "is_empty" }] } }
+  ],
+  "compliance_flags": [
+    "ai_no_legal_advice",
+    "prospective_client_disclaimer",
+    "confidential_intake",
+    "conflict_check_required_before_consult",
+    "no_cold_outbound_ai_voice",
+    "aba_rule_7_3",
+    "advertising_disclaimer_by_state",
+    "review_request_no_incentives",
+    "referral_fee_rules",
+    "aba_formal_opinion_512"
+  ],
+  "extensions": {
+    "modules": {
+      "core": ["crm", "inbox", "ai_agents", "campaigns", "attribution", "website_forms", "calendar", "billing", "integrations"]
+    },
+    "ai_scripts": {
+      "jobs": [
+        "Open every call and chat with a disclaimer: AI assistant, not an attorney, no attorney-client relationship yet",
+        "Run practice-area intake and collect opposing-party names for the conflict check",
+        "Capture incident and court dates and raise statute-of-limitations alerts",
+        "Book consults and explain the fee structure and next steps from approved copy",
+        "Escalate crises (arrests in progress, safety threats) to a human at once"
+      ],
+      "never": [
+        "Give legal advice, evaluate the merits of a case or predict outcomes",
+        "Say or imply the caller is a client",
+        "Make live or AI outbound solicitation calls to cold prospects",
+        "Offer anything of value for a recommendation",
+        "Use intake data for model training"
+      ]
+    },
+    "kpis": ["speed_to_first_response", "answered_call_rate", "qualified_rate", "consults_booked_and_show_rate", "consult_to_retained_rate", "cost_per_signed_case", "average_fee", "sol_risk_alerts"],
+    "roi_inputs": {
+      "inputs": [
+        { "name": "new_matter_calls_per_month", "conservative": 60, "base": 60 },
+        { "name": "share_of_calls_not_answered", "conservative": 0.3, "base": 0.6 },
+        { "name": "unanswered_callers_who_contact_another_firm", "conservative": 0.57, "base": 0.57 },
+        { "name": "callers_who_qualify", "conservative": 0.3, "base": 0.3 },
+        { "name": "qualified_callers_who_retain", "conservative": 0.25, "base": 0.35 },
+        { "name": "fee_per_retained_client", "conservative": 3000, "base": 5000, "note": "assumption: replace with the firm's own average fee" }
+      ],
+      "formulas": [
+        "missed_calls_recovered = calls * missed * lost * qualified * retained * fee",
+        "faster_form_and_chat_response = extra_retained_clients * fee",
+        "intake_hours_saved = hours * hourly_cost"
+      ]
+    }
+  }
+}

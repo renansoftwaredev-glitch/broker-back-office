@@ -1,0 +1,110 @@
+{
+  "key": "roofing",
+  "version": 1,
+  "name": "Roofing",
+  "base": "job-estimate",
+  "pipelines": [
+    {
+      "key": "sales",
+      "name": "Retail sales",
+      "stages": [
+        { "key": "new_lead", "name": "New Lead", "kind": "open" },
+        { "key": "inspection_booked", "name": "Inspection Booked", "kind": "open" },
+        { "key": "inspected", "name": "Inspected (Photos / Drone / Measurements)", "kind": "open" },
+        { "key": "proposal_sent", "name": "Proposal Sent", "kind": "open" },
+        { "key": "follow_up", "name": "Follow-Up", "kind": "open" },
+        { "key": "signed", "name": "Signed", "kind": "won" },
+        { "key": "lost", "name": "Lost", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "delivery",
+      "name": "Production",
+      "stages": [
+        { "key": "material_ordered", "name": "Material Ordered", "kind": "open" },
+        { "key": "permit", "name": "Permit", "kind": "open" },
+        { "key": "production_scheduled", "name": "Production Scheduled", "kind": "open" },
+        { "key": "installed", "name": "Installed", "kind": "open" },
+        { "key": "final_inspection", "name": "Final Inspection", "kind": "open" },
+        { "key": "invoiced", "name": "Invoiced", "kind": "open" },
+        { "key": "paid", "name": "Paid", "kind": "won" },
+        { "key": "cancelled", "name": "Cancelled", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "insurance_claim",
+      "name": "Insurance claim",
+      "stages": [
+        { "key": "storm_lead", "name": "Storm Lead", "kind": "open" },
+        { "key": "free_inspection", "name": "Free Inspection", "kind": "open" },
+        { "key": "damage_found", "name": "Damage Found", "kind": "open" },
+        { "key": "claim_filed", "name": "Claim Filed", "kind": "open" },
+        { "key": "adjuster_meeting", "name": "Adjuster Meeting", "kind": "open" },
+        { "key": "scope_received", "name": "Scope / Estimate Received", "kind": "open" },
+        { "key": "supplement_submitted", "name": "Supplement Submitted", "kind": "open" },
+        { "key": "contract_signed", "name": "Contract / Contingency Signed", "kind": "open" },
+        { "key": "acv_check_collected", "name": "ACV Check Collected", "kind": "open" },
+        { "key": "production", "name": "Production", "kind": "open" },
+        { "key": "depreciation_released", "name": "Depreciation (RCV) Released", "kind": "open" },
+        { "key": "closed", "name": "Closed", "kind": "won" },
+        { "key": "claim_denied", "name": "Claim Denied", "kind": "lost" },
+        { "key": "lost", "name": "Lost", "kind": "lost" }
+      ]
+    }
+  ],
+  "fields": [
+    { "object": "opportunity", "key": "job_type", "label": "Job type", "type": "dropdown", "options": ["Retail", "Insurance", "Repair", "Commercial"], "required": false },
+    { "object": "opportunity", "key": "roof_type", "label": "Roof type", "type": "dropdown", "options": ["Asphalt 3-tab", "Architectural shingle", "Metal", "Tile", "Slate", "Flat (TPO / EPDM)"], "required": false },
+    { "object": "opportunity", "key": "squares", "label": "Squares", "type": "number", "required": false },
+    { "object": "opportunity", "key": "damage_type", "label": "Damage type", "type": "multi-select", "options": ["Hail", "Wind", "Leak", "Age"], "required": false },
+    { "object": "opportunity", "key": "date_of_loss", "label": "Storm / date of loss", "type": "date", "required": false },
+    { "object": "opportunity", "key": "insurance_carrier", "label": "Insurance carrier", "type": "text", "required": false },
+    { "object": "opportunity", "key": "claim_number", "label": "Claim number", "type": "text", "required": false },
+    { "object": "opportunity", "key": "adjuster_contact", "label": "Adjuster name / phone / email", "type": "text", "required": false },
+    { "object": "opportunity", "key": "adjuster_meeting_date", "label": "Adjuster meeting date", "type": "date", "required": false },
+    { "object": "opportunity", "key": "deductible_amount", "label": "Deductible", "type": "money", "required": false },
+    { "object": "opportunity", "key": "supplement_amount", "label": "Supplement amount", "type": "money", "required": false }
+  ],
+  "tags": ["storm_lead", "insurance_claim", "retail_job", "warranty_registered", "referral_given"],
+  "segments": [
+    { "key": "storm_leads", "name": "Storm leads", "filter": { "all": [{ "field": "tags", "op": "contains", "value": "storm_lead" }] } },
+    { "key": "claims_in_progress", "name": "Insurance claims in progress", "filter": { "all": [{ "field": "tags", "op": "contains", "value": "insurance_claim" }] } },
+    { "key": "past_customers_2_years", "name": "Past customers 2+ years", "filter": { "all": [{ "field": "custom.last_service_date", "op": "older_than_days", "value": 730 }] } }
+  ],
+  "compliance_flags": ["roofing_deductible_rebate_ban", "storm_outreach_consent", "door_to_door_cancellation_forms"],
+  "extensions": {
+    "modules": {
+      "core": ["crm", "inbox", "ai_agents", "campaigns", "attribution", "website_forms", "integrations"],
+      "optional": ["calendar", "billing"]
+    },
+    "ai_scripts": {
+      "jobs": [
+        "Answer storm-surge calls and texts and book free inspections",
+        "Collect the claim number, carrier and adjuster details and send the claim-authorization form",
+        "Remind the homeowner and crew of the adjuster meeting",
+        "Give status updates on scope, supplements, production and depreciation release",
+        "Follow up on retail proposals; ask for reviews and referrals and register warranties"
+      ],
+      "never": [
+        "Offer to waive, rebate, pay or cover the homeowner's deductible, in any wording",
+        "Promise that a claim will be approved or what the insurer will pay",
+        "Text or call storm leads who have not given consent",
+        "State financing payments without Reg Z disclosures"
+      ]
+    },
+    "kpis": ["leads_per_storm_event", "speed_to_lead", "inspection_set_rate", "inspection_to_signed_rate", "retail_vs_insurance_mix", "average_job_size", "supplement_dollars_recovered", "days_from_claim_to_production"],
+    "roi_inputs": {
+      "inputs": [
+        { "name": "extra_jobs_per_month_from_first_response", "conservative": 0.25, "base": 0.5 },
+        { "name": "extra_jobs_per_month_from_proposal_follow_up", "conservative": 0.2, "base": 0.4 },
+        { "name": "average_roof_job_value", "conservative": 9605, "base": 9605 },
+        { "name": "office_hours_saved_per_month", "conservative": 20, "base": 40 }
+      ],
+      "formulas": [
+        "speed_to_lead = extra_jobs * job_value",
+        "unsold_proposal_follow_up = extra_jobs * job_value",
+        "staff_hours_saved = hours * hourly_cost"
+      ]
+    }
+  }
+}

@@ -1,0 +1,110 @@
+{
+  "key": "b2b",
+  "version": 1,
+  "name": "B2B services and coaching",
+  "archetype": "b2b",
+  "pipelines": [
+    {
+      "key": "sales",
+      "name": "Sales",
+      "stages": [
+        { "key": "new_lead", "name": "New Lead", "kind": "open" },
+        { "key": "contacted", "name": "Contacted", "kind": "open" },
+        { "key": "qualified", "name": "Qualified", "kind": "open" },
+        { "key": "call_booked", "name": "Call Booked", "kind": "open" },
+        { "key": "no_show_recovery", "name": "No-Show Recovery", "kind": "open" },
+        { "key": "call_held", "name": "Call Held", "kind": "open" },
+        { "key": "proposal_sent", "name": "Proposal Sent", "kind": "open" },
+        { "key": "contract_sent", "name": "Contract Sent", "kind": "open" },
+        { "key": "won", "name": "Won", "kind": "won" },
+        { "key": "lost", "name": "Lost", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "delivery",
+      "name": "Onboarding and delivery",
+      "stages": [
+        { "key": "kickoff_scheduled", "name": "Kickoff Scheduled", "kind": "open" },
+        { "key": "onboarding", "name": "Onboarding", "kind": "open" },
+        { "key": "active", "name": "Active", "kind": "open" },
+        { "key": "completed", "name": "Completed", "kind": "won" },
+        { "key": "cancelled", "name": "Cancelled", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "renewals",
+      "name": "Renewals and upsell",
+      "stages": [
+        { "key": "renewal_upcoming", "name": "Renewal Upcoming", "kind": "open" },
+        { "key": "renewal_discussion", "name": "Renewal Discussion", "kind": "open" },
+        { "key": "upsell_offered", "name": "Upsell Offered", "kind": "open" },
+        { "key": "renewed", "name": "Renewed", "kind": "won" },
+        { "key": "churned", "name": "Churned", "kind": "lost" }
+      ]
+    }
+  ],
+  "fields": [
+    { "object": "contact", "key": "linkedin_url", "label": "LinkedIn URL", "type": "url", "required": false },
+    { "object": "contact", "key": "time_zone", "label": "Time zone", "type": "text", "required": false },
+    { "object": "contact", "key": "referral_source", "label": "Referred by / affiliate", "type": "text", "required": false },
+    { "object": "contact", "key": "buying_role", "label": "Buying role", "type": "dropdown", "options": ["Economic buyer", "Champion", "User", "Procurement", "Legal"], "required": false },
+    { "object": "company", "key": "hq_state", "label": "HQ state", "type": "text", "required": false },
+    { "object": "opportunity", "key": "call_outcome", "label": "Call outcome", "type": "dropdown", "options": ["Interested", "Needs follow-up", "Not a fit", "No-show", "Closed on call"], "required": false },
+    { "object": "opportunity", "key": "lost_reason", "label": "Lost reason", "type": "dropdown", "options": ["Price", "Timing", "No budget", "Chose a competitor", "No decision", "Not a fit"], "required": false },
+    { "object": "opportunity", "key": "pricing_model", "label": "Pricing model", "type": "dropdown", "options": ["One-time", "Payment plan", "Monthly retainer", "Setup fee + retainer"], "required": false },
+    { "object": "opportunity", "key": "proposal_url", "label": "Proposal URL", "type": "url", "required": false },
+    { "object": "opportunity", "key": "proposal_status", "label": "Proposal status", "type": "dropdown", "options": ["Not sent", "Sent", "Viewed", "Accepted", "Declined"], "required": false },
+    { "object": "opportunity", "key": "contract_signed_date", "label": "Contract signed on", "type": "date", "required": false },
+    { "object": "opportunity", "key": "renewal_date", "label": "Renewal date", "type": "date", "required": false },
+    { "object": "opportunity", "key": "monthly_recurring_revenue", "label": "Monthly recurring revenue", "type": "money", "required": false },
+    { "object": "opportunity", "key": "deposit_paid", "label": "Deposit / setup fee paid", "type": "boolean", "required": false }
+  ],
+  "tags": ["lead", "prospect", "client", "past_client", "referral_partner", "outbound_prospect", "webinar_attendee", "do_not_contact"],
+  "segments": [
+    { "key": "new_leads_7d", "name": "New in the last 7 days", "filter": { "all": [{ "field": "created_at", "op": "newer_than_days", "value": 7 }] } },
+    { "key": "referred_leads", "name": "Referred leads", "filter": { "all": [{ "field": "custom.referral_source", "op": "not_empty" }] } },
+    { "key": "outbound_prospects", "name": "Outbound prospects", "filter": { "all": [{ "field": "tags", "op": "contains", "value": "outbound_prospect" }] } },
+    { "key": "clients", "name": "Clients", "filter": { "all": [{ "field": "tags", "op": "contains", "value": "client" }] } },
+    { "key": "past_clients", "name": "Past clients", "filter": { "all": [{ "field": "tags", "op": "contains", "value": "past_client" }] } },
+    { "key": "referral_partners", "name": "Referral partners", "filter": { "all": [{ "field": "tags", "op": "contains", "value": "referral_partner" }] } }
+  ],
+  "compliance_flags": [
+    "tcpa_outbound_consent",
+    "can_spam",
+    "bulk_sender_authentication",
+    "shared_suppression_list",
+    "linkedin_no_automation",
+    "ccpa_b2b_contacts",
+    "earnings_claims_ban"
+  ],
+  "extensions": {
+    "modules": {
+      "core": ["crm", "inbox", "ai_agents", "campaigns", "calendar", "billing"],
+      "optional": ["attribution", "website_forms", "integrations"]
+    },
+    "ai_scripts": {
+      "jobs": [
+        "Reply to DMs, forms and emails within minutes",
+        "Qualify budget, urgency, fit and decision-maker; book only qualified leads",
+        "Run the 4-touch reminder sequence and recover no-shows within 48 hours",
+        "Follow up after calls and proposals",
+        "Collect onboarding information and flag at-risk clients"
+      ],
+      "never": [
+        "Make income or earnings promises",
+        "Automate LinkedIn actions; the AI drafts and a human sends",
+        "Send cold email without CAN-SPAM elements or from the primary domain",
+        "Take card numbers; send a Stripe Checkout link"
+      ]
+    },
+    "kpis": ["leads_by_source", "speed_to_lead", "calls_booked", "show_rate", "recovered_no_shows", "close_rate", "proposal_win_rate", "renewal_rate"],
+    "roi_inputs": {
+      "formulas": [
+        "show_rate_lift = calls_booked * extra_show_rate * close_rate * price",
+        "new_engagements = extra_wins_per_year * value / 12",
+        "retention = clients * extra_retention * retainer",
+        "hours_saved = hours * hourly_value"
+      ]
+    }
+  }
+}

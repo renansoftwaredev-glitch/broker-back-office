@@ -1,0 +1,96 @@
+{
+  "key": "job-estimate",
+  "version": 1,
+  "name": "Job / estimate business",
+  "archetype": "job-estimate",
+  "pipelines": [
+    {
+      "key": "sales",
+      "name": "Sales",
+      "stages": [
+        { "key": "new_lead", "name": "New Lead", "kind": "open" },
+        { "key": "contacted", "name": "Contacted", "kind": "open" },
+        { "key": "qualified", "name": "Qualified", "kind": "open" },
+        { "key": "appointment_booked", "name": "Appointment / Inspection Booked", "kind": "open" },
+        { "key": "estimate_sent", "name": "Estimate Sent", "kind": "open" },
+        { "key": "follow_up", "name": "Follow-Up", "kind": "open" },
+        { "key": "won", "name": "Won", "kind": "won" },
+        { "key": "lost", "name": "Lost", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "delivery",
+      "name": "Job delivery",
+      "stages": [
+        { "key": "scheduled", "name": "Scheduled", "kind": "open" },
+        { "key": "in_progress", "name": "In Progress", "kind": "open" },
+        { "key": "completed", "name": "Completed", "kind": "open" },
+        { "key": "invoiced", "name": "Invoiced", "kind": "open" },
+        { "key": "paid", "name": "Paid", "kind": "won" },
+        { "key": "cancelled", "name": "Cancelled", "kind": "lost" }
+      ]
+    }
+  ],
+  "fields": [
+    { "object": "opportunity", "key": "service_address", "label": "Service address", "type": "text", "required": false },
+    { "object": "contact", "key": "property_type", "label": "Property type", "type": "dropdown", "options": ["Single-family", "Townhome", "Condo", "Multi-family", "Commercial"], "required": false },
+    { "object": "contact", "key": "owner_or_renter", "label": "Owner or renter", "type": "dropdown", "options": ["Owner", "Renter"], "required": false },
+    { "object": "contact", "key": "last_service_date", "label": "Last service", "type": "date", "required": false },
+    { "object": "contact", "key": "review_requested_date", "label": "Review requested on", "type": "date", "required": false },
+    { "object": "contact", "key": "review_left", "label": "Review left", "type": "boolean", "required": false },
+    { "object": "opportunity", "key": "financing_status", "label": "Financing status", "type": "dropdown", "options": ["Not offered", "Applied", "Approved", "Declined", "Funded"], "required": false },
+    { "object": "opportunity", "key": "estimate_sent_date", "label": "Estimate sent on", "type": "date", "required": false },
+    { "object": "opportunity", "key": "lost_reason", "label": "Lost reason", "type": "dropdown", "options": ["Price", "Timing", "Went with competitor", "Financing declined", "No response"], "required": false }
+  ],
+  "tags": ["new_lead", "estimate_sent", "repeat_customer", "referral", "review_requested", "reviewed", "do_not_contact"],
+  "segments": [
+    { "key": "new_leads_7d", "name": "New in the last 7 days", "filter": { "all": [{ "field": "created_at", "op": "newer_than_days", "value": 7 }] } },
+    { "key": "past_customers_12_months", "name": "Past customers 12+ months", "filter": { "all": [{ "field": "custom.last_service_date", "op": "older_than_days", "value": 365 }] } },
+    { "key": "review_not_requested", "name": "Served, review not requested", "filter": { "all": [{ "field": "custom.last_service_date", "op": "not_empty" }, { "field": "custom.review_requested_date", "op": "is_empty" }] } },
+    { "key": "repeat_customers", "name": "Repeat customers", "filter": { "all": [{ "field": "tags", "op": "contains", "value": "repeat_customer" }] } }
+  ],
+  "compliance_flags": [
+    "tcpa_outbound_consent",
+    "dnc_scrub",
+    "voice_ai_outbound",
+    "review_requests",
+    "reg_z_financing_copy",
+    "license_display_in_ads",
+    "ftc_cooling_off_rule"
+  ],
+  "extensions": {
+    "modules": {
+      "core": ["crm", "inbox", "ai_agents", "campaigns", "attribution", "website_forms", "integrations"],
+      "optional": ["calendar", "billing"]
+    },
+    "ai_scripts": {
+      "jobs": [
+        "Answer every call, including after hours and peak season",
+        "Text back missed calls and reply to web leads within a minute",
+        "Qualify (address, issue, owner or renter, urgency) and book appointment windows",
+        "Follow up on open estimates at 24 hours, 3 days, 7 days, then 30, 60 and 90 days",
+        "Request a review from every customer"
+      ],
+      "never": [
+        "Quote a monthly payment or finance charge without Reg Z disclosures",
+        "Call leads with an AI voice without prior express written consent",
+        "Take card numbers; send a payment link",
+        "Write or gate reviews"
+      ]
+    },
+    "kpis": ["call_answer_rate", "booking_rate", "speed_to_lead", "cost_per_booked_job", "average_ticket", "close_rate", "unsold_estimate_value", "review_count"],
+    "roi_inputs": {
+      "inputs": [
+        { "name": "share_of_calls_that_are_leads", "value": 0.38, "source": "Invoca 2026" },
+        { "name": "unanswered_callers_who_go_elsewhere", "value": 0.51, "source": "Invoca" },
+        { "name": "leads_that_convert_when_answered", "value": 0.45, "source": "Invoca 2026" }
+      ],
+      "formulas": [
+        "missed_calls_recovered = calls * missed_share * lead_share * lost_share * conversion * job_value",
+        "estimate_follow_up = extra_jobs_per_month * job_value",
+        "membership_retention = members * extra_renewal_rate / 12 * plan_value",
+        "staff_hours_saved = hours * hourly_cost"
+      ]
+    }
+  }
+}

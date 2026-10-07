@@ -1,0 +1,120 @@
+{
+  "key": "hvac",
+  "version": 1,
+  "name": "HVAC",
+  "base": "job-estimate",
+  "pipelines": [
+    {
+      "key": "sales",
+      "name": "Service and install",
+      "stages": [
+        { "key": "new_lead", "name": "New Lead", "kind": "open" },
+        { "key": "diagnostic_booked", "name": "Dispatched / Diagnostic Booked", "kind": "open" },
+        { "key": "diagnostic_complete", "name": "Diagnostic Complete", "kind": "open" },
+        { "key": "estimate_presented", "name": "Repair Quoted / Replacement Estimate", "kind": "open" },
+        { "key": "options_presented", "name": "Options Presented (Good / Better / Best)", "kind": "open" },
+        { "key": "financing_pending", "name": "Financing Pending", "kind": "open" },
+        { "key": "sold", "name": "Sold", "kind": "won" },
+        { "key": "lost", "name": "Lost", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "memberships",
+      "name": "Maintenance memberships",
+      "stages": [
+        { "key": "offered", "name": "Offered", "kind": "open" },
+        { "key": "enrolled", "name": "Enrolled", "kind": "open" },
+        { "key": "tune_up_1_scheduled", "name": "Tune-Up 1 Scheduled", "kind": "open" },
+        { "key": "tune_up_1_done", "name": "Tune-Up 1 Done", "kind": "open" },
+        { "key": "tune_up_2_scheduled", "name": "Tune-Up 2 Scheduled", "kind": "open" },
+        { "key": "tune_up_2_done", "name": "Tune-Up 2 Done", "kind": "open" },
+        { "key": "renewal_due", "name": "Renewal Due (60 / 30 / 0 Days)", "kind": "open" },
+        { "key": "win_back", "name": "Win-Back", "kind": "open" },
+        { "key": "renewed", "name": "Renewed", "kind": "won" },
+        { "key": "lapsed", "name": "Lapsed", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "unsold_estimates",
+      "name": "Unsold estimates",
+      "stages": [
+        { "key": "estimate_open", "name": "Estimate Open", "kind": "open" },
+        { "key": "follow_up_24h", "name": "Follow-Up 1 (24 Hours)", "kind": "open" },
+        { "key": "follow_up_3d", "name": "Follow-Up 2 (3 Days)", "kind": "open" },
+        { "key": "follow_up_7d", "name": "Follow-Up 3 (7 Days)", "kind": "open" },
+        { "key": "nurture_30_90d", "name": "Nurture (30 / 60 / 90 Days)", "kind": "open" },
+        { "key": "re_engaged", "name": "Re-engaged", "kind": "open" },
+        { "key": "sold", "name": "Sold", "kind": "won" },
+        { "key": "lost", "name": "Lost", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "financing",
+      "name": "Financing",
+      "stages": [
+        { "key": "application_sent", "name": "Application Sent", "kind": "open" },
+        { "key": "counter_offer", "name": "Counter Offer", "kind": "open" },
+        { "key": "approved", "name": "Approved", "kind": "open" },
+        { "key": "funded", "name": "Funded", "kind": "won" },
+        { "key": "declined", "name": "Declined", "kind": "lost" }
+      ]
+    }
+  ],
+  "fields": [
+    { "object": "contact", "key": "equipment_type", "label": "Equipment type", "type": "multi-select", "options": ["AC", "Heat pump", "Furnace", "Boiler", "Mini-split", "Water heater"], "required": false },
+    { "object": "contact", "key": "equipment_brand", "label": "Equipment brand", "type": "dropdown", "options": ["Carrier", "Trane", "Lennox", "Goodman", "Rheem", "Other"], "required": false },
+    { "object": "contact", "key": "equipment_install_year", "label": "Equipment install year", "type": "number", "required": false },
+    { "object": "contact", "key": "fuel_type", "label": "Fuel type", "type": "dropdown", "options": ["Gas", "Electric", "Oil", "Propane"], "required": false },
+    { "object": "contact", "key": "refrigerant", "label": "Refrigerant", "type": "dropdown", "options": ["R-22", "R-410A", "R-454B", "R-32"], "required": false },
+    { "object": "contact", "key": "warranty_expiry_date", "label": "Warranty expires", "type": "date", "required": false },
+    { "object": "contact", "key": "membership_plan", "label": "Maintenance plan", "type": "text", "required": false },
+    { "object": "contact", "key": "membership_renewal_date", "label": "Plan renewal date", "type": "date", "required": false },
+    { "object": "contact", "key": "home_sq_ft", "label": "Home size (sq ft)", "type": "number", "required": false },
+    { "object": "opportunity", "key": "emergency", "label": "Emergency call", "type": "boolean", "required": false }
+  ],
+  "tags": ["maintenance_member", "financing_applicant", "replacement_candidate", "emergency_call"],
+  "segments": [
+    { "key": "maintenance_members", "name": "Maintenance plan members", "filter": { "all": [{ "field": "custom.membership_plan", "op": "not_empty" }] } },
+    { "key": "members_service_due", "name": "Members, last service 5+ months ago", "filter": { "all": [{ "field": "custom.membership_plan", "op": "not_empty" }, { "field": "custom.last_service_date", "op": "older_than_days", "value": 150 }] } },
+    { "key": "plan_past_renewal", "name": "Plan past its renewal date", "filter": { "all": [{ "field": "custom.membership_plan", "op": "not_empty" }, { "field": "custom.membership_renewal_date", "op": "older_than_days", "value": 1 }] } },
+    { "key": "serviced_no_plan", "name": "Past customers without a plan", "filter": { "all": [{ "field": "custom.membership_plan", "op": "is_empty" }, { "field": "custom.last_service_date", "op": "older_than_days", "value": 180 }] } }
+  ],
+  "compliance_flags": ["membership_auto_renewal"],
+  "extensions": {
+    "modules": {
+      "core": ["crm", "inbox", "ai_agents", "campaigns", "attribution", "website_forms", "calendar", "billing", "integrations"]
+    },
+    "ai_scripts": {
+      "jobs": [
+        "Answer peak-season and after-hours calls and book diagnostics into dispatch windows",
+        "Offer the maintenance membership on inbound calls and schedule spring and fall tune-ups",
+        "Follow up on replacement estimates with good, better, best options and a financing link",
+        "Tell homeowners their technician's arrival window"
+      ],
+      "never": [
+        "State a monthly payment or 'as low as' price without Reg Z disclosures",
+        "Diagnose equipment or promise a repair price before the diagnostic",
+        "Treat a gas smell or carbon-monoxide alarm as routine; escalate to the on-call technician at once",
+        "Make outbound AI calls without consent"
+      ]
+    },
+    "kpis": ["call_answer_rate", "booking_rate", "cost_per_booked_job", "average_ticket", "close_rate_by_lead_type", "unsold_estimate_value", "active_memberships", "renewal_rate"],
+    "roi_inputs": {
+      "inputs": [
+        { "name": "inbound_calls_per_month", "conservative": 400, "base": 400 },
+        { "name": "share_of_calls_not_reaching_a_person", "conservative": 0.14, "base": 0.48 },
+        { "name": "value_of_a_recovered_job", "conservative": 250, "base": 350 },
+        { "name": "extra_replacement_jobs_per_month", "conservative": 0.25, "base": 0.5 },
+        { "name": "replacement_system_value", "conservative": 7500, "base": 7500 },
+        { "name": "maintenance_members", "conservative": 300, "base": 300 },
+        { "name": "extra_annual_renewal_rate", "conservative": 0.05, "base": 0.1 },
+        { "name": "annual_plan_value", "conservative": 175, "base": 262.5 }
+      ],
+      "formulas": [
+        "missed_calls_recovered = calls * missed * lead_share * lost_share * conversion * job_value",
+        "unsold_estimate_follow_up = extra_replacements * system_value",
+        "membership_renewals = members * extra_renewal_rate / 12 * plan_value"
+      ]
+    }
+  }
+}

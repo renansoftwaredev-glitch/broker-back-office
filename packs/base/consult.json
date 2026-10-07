@@ -1,0 +1,104 @@
+{
+  "key": "consult",
+  "version": 1,
+  "name": "High-ticket consult business",
+  "archetype": "consult",
+  "pipelines": [
+    {
+      "key": "intake",
+      "name": "Intake",
+      "stages": [
+        { "key": "new_lead", "name": "New Lead", "kind": "open" },
+        { "key": "contact_attempted", "name": "Contact Attempted", "kind": "open" },
+        { "key": "contacted", "name": "Contacted", "kind": "open" },
+        { "key": "qualified", "name": "Qualified", "kind": "open" },
+        { "key": "consult_scheduled", "name": "Consult Scheduled", "kind": "open" },
+        { "key": "consult_held", "name": "Consult Held", "kind": "open" },
+        { "key": "proposal_sent", "name": "Proposal / Agreement Sent", "kind": "open" },
+        { "key": "signed", "name": "Signed / Closed", "kind": "won" },
+        { "key": "lost", "name": "Lost", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "nurture",
+      "name": "Long-cycle nurture",
+      "stages": [
+        { "key": "nurture_started", "name": "Nurture Started", "kind": "open" },
+        { "key": "nurturing", "name": "Nurturing", "kind": "open" },
+        { "key": "ready_to_talk", "name": "Ready to Talk", "kind": "open" },
+        { "key": "converted", "name": "Converted", "kind": "won" },
+        { "key": "dropped", "name": "Dropped", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "past_client",
+      "name": "Past client / referral",
+      "stages": [
+        { "key": "review_requested", "name": "Review Requested", "kind": "open" },
+        { "key": "referral_asked", "name": "Referral Asked", "kind": "open" },
+        { "key": "anniversary_touches", "name": "Anniversary Touches", "kind": "open" },
+        { "key": "referral_received", "name": "Referral Received", "kind": "won" },
+        { "key": "no_referral", "name": "No Referral", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "referral_partner",
+      "name": "Referral partners",
+      "stages": [
+        { "key": "partner_identified", "name": "Partner Identified", "kind": "open" },
+        { "key": "intro_made", "name": "Intro Made", "kind": "open" },
+        { "key": "active_referrer", "name": "Active Referrer", "kind": "won" },
+        { "key": "inactive", "name": "Inactive", "kind": "lost" }
+      ]
+    }
+  ],
+  "fields": [
+    { "object": "contact", "key": "qualified", "label": "Qualified", "type": "boolean", "required": false },
+    { "object": "contact", "key": "disqualification_reason", "label": "Disqualification reason", "type": "dropdown", "options": ["Not a fit", "Outside service area", "Budget", "Not ready", "Other"], "required": false },
+    { "object": "contact", "key": "communication_preference", "label": "Communication preference", "type": "multi-select", "options": ["Phone", "Text", "Email"], "required": false },
+    { "object": "contact", "key": "review_requested_date", "label": "Review requested on", "type": "date", "required": false },
+    { "object": "opportunity", "key": "consult_date", "label": "Consultation date", "type": "date", "required": false },
+    { "object": "opportunity", "key": "system_of_record_id", "label": "Case / file / system ID", "type": "text", "required": false },
+    { "object": "opportunity", "key": "referral_partner", "label": "Referral partner", "type": "text", "required": false },
+    { "object": "opportunity", "key": "lost_reason", "label": "Lost reason", "type": "dropdown", "options": ["Not a fit", "No response", "Chose another provider", "Price", "Not ready", "Declined by us", "Referred out"], "required": false }
+  ],
+  "tags": ["new_lead", "qualified", "long_term_nurture", "past_client", "referral_partner", "review_requested", "do_not_contact"],
+  "segments": [
+    { "key": "new_leads_7d", "name": "New in the last 7 days", "filter": { "all": [{ "field": "created_at", "op": "newer_than_days", "value": 7 }] } },
+    { "key": "not_qualified", "name": "Not qualified", "filter": { "all": [{ "field": "custom.qualified", "op": "eq", "value": false }] } },
+    { "key": "long_term_nurture", "name": "Long-term nurture", "filter": { "all": [{ "field": "tags", "op": "contains", "value": "long_term_nurture" }] } },
+    { "key": "past_clients", "name": "Past clients", "filter": { "all": [{ "field": "tags", "op": "contains", "value": "past_client" }] } },
+    { "key": "referral_partners", "name": "Referral partners", "filter": { "all": [{ "field": "tags", "op": "contains", "value": "referral_partner" }] } }
+  ],
+  "compliance_flags": ["tcpa_outbound_consent", "voice_ai_outbound", "consent_evidence_required", "review_requests"],
+  "extensions": {
+    "modules": {
+      "core": ["crm", "inbox", "ai_agents", "campaigns", "integrations"],
+      "optional": ["attribution", "website_forms", "calendar", "billing"]
+    },
+    "ai_scripts": {
+      "jobs": [
+        "Answer every call and form within minutes, 24/7",
+        "Run structured intake: collect, do not advise",
+        "Capture consent with evidence",
+        "Book consults and explain next steps and fees from approved copy",
+        "Nurture not-ready leads and request reviews and referrals"
+      ],
+      "never": [
+        "Give legal, coverage, tax or lending advice",
+        "Imply a client relationship has formed",
+        "Quote rates or payments without required disclosures",
+        "Place AI outbound calls without prior express consent"
+      ]
+    },
+    "kpis": ["speed_to_first_response", "answered_call_rate", "qualified_rate", "consults_held", "consult_to_signed_rate", "cost_per_signed_client", "referral_source_roi", "review_count"],
+    "roi_inputs": {
+      "formulas": [
+        "missed_calls = inquiries * missed_share * share_lost_to_competitors * qualify_rate * close_rate * value_per_client",
+        "extra_closings = extra_deals_per_period * value_per_deal",
+        "recurring_recapture = book_size * extra_retention_rate * value",
+        "hours_saved = hours * hourly_cost"
+      ]
+    }
+  }
+}

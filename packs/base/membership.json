@@ -1,0 +1,142 @@
+{
+  "key": "membership",
+  "version": 1,
+  "name": "Membership business",
+  "archetype": "membership",
+  "pipelines": [
+    {
+      "key": "acquisition",
+      "name": "Acquisition",
+      "stages": [
+        { "key": "new_lead", "name": "New Lead", "kind": "open" },
+        { "key": "contacted", "name": "Contacted", "kind": "open" },
+        { "key": "tour_trial_booked", "name": "Tour / Trial / Intro Booked", "kind": "open" },
+        { "key": "showed", "name": "Showed", "kind": "open" },
+        { "key": "offer_presented", "name": "Offer Presented", "kind": "open" },
+        { "key": "joined", "name": "Joined", "kind": "won" },
+        { "key": "no_show", "name": "No-Show", "kind": "lost" },
+        { "key": "lost", "name": "Lost", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "onboarding_90",
+      "name": "Onboarding 90",
+      "stages": [
+        { "key": "joined", "name": "Joined", "kind": "open" },
+        { "key": "first_visit_done", "name": "First Visit Done", "kind": "open" },
+        { "key": "intro_session_booked", "name": "Intro Session Booked", "kind": "open" },
+        { "key": "eight_visits_30_days", "name": "8 Visits in 30 Days", "kind": "open" },
+        { "key": "habit_formed", "name": "Habit Formed (12 Weeks)", "kind": "open" },
+        { "key": "graduated", "name": "Graduated", "kind": "won" },
+        { "key": "cancelled", "name": "Cancelled", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "failed_payment_recovery",
+      "name": "Failed payment recovery",
+      "stages": [
+        { "key": "payment_failed", "name": "Payment Failed", "kind": "open" },
+        { "key": "auto_retry", "name": "Auto-Retry", "kind": "open" },
+        { "key": "member_notified", "name": "Member Notified", "kind": "open" },
+        { "key": "card_updated_or_promise", "name": "Card Updated / Promise to Pay", "kind": "open" },
+        { "key": "recovered", "name": "Recovered", "kind": "won" },
+        { "key": "collections", "name": "Collections", "kind": "lost" },
+        { "key": "cancelled", "name": "Cancelled", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "cancellation_save",
+      "name": "Cancellation save",
+      "stages": [
+        { "key": "cancel_request_received", "name": "Cancel Request Received", "kind": "open" },
+        { "key": "save_offer_made", "name": "Save Offer Made", "kind": "open" },
+        { "key": "frozen", "name": "Frozen", "kind": "open" },
+        { "key": "saved", "name": "Saved", "kind": "won" },
+        { "key": "cancelled", "name": "Cancelled (Compliant)", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "win_back",
+      "name": "Win-back",
+      "stages": [
+        { "key": "lapsed_30", "name": "Lapsed 30 Days", "kind": "open" },
+        { "key": "lapsed_90", "name": "Lapsed 90 Days", "kind": "open" },
+        { "key": "lapsed_180", "name": "Lapsed 180 Days", "kind": "open" },
+        { "key": "re_engaged", "name": "Re-engaged (Guest Pass / Class)", "kind": "open" },
+        { "key": "rejoined", "name": "Rejoined", "kind": "won" },
+        { "key": "do_not_contact", "name": "Do Not Contact", "kind": "lost" }
+      ]
+    }
+  ],
+  "fields": [
+    { "object": "contact", "key": "membership_status", "label": "Membership status", "type": "dropdown", "options": ["Lead", "Trial", "Active", "Frozen", "Past due", "Cancelled", "Lapsed"], "required": false },
+    { "object": "contact", "key": "membership_plan", "label": "Membership plan", "type": "text", "required": false },
+    { "object": "contact", "key": "join_date", "label": "Join date", "type": "date", "required": false },
+    { "object": "contact", "key": "contract_type", "label": "Contract type", "type": "dropdown", "options": ["Month-to-month", "12-month", "Paid in full"], "required": false },
+    { "object": "contact", "key": "monthly_dues", "label": "Monthly dues", "type": "money", "required": false },
+    { "object": "contact", "key": "billing_status", "label": "Billing status", "type": "dropdown", "options": ["Current", "Failed", "Retrying", "Collections"], "required": false },
+    { "object": "contact", "key": "failed_payment_count", "label": "Failed payments", "type": "number", "required": false },
+    { "object": "contact", "key": "first_visit_date", "label": "First visit", "type": "date", "required": false },
+    { "object": "contact", "key": "last_visit_date", "label": "Last visit", "type": "date", "required": false },
+    { "object": "contact", "key": "visits_last_30_days", "label": "Visits in the last 30 days", "type": "number", "required": false },
+    { "object": "contact", "key": "freeze_end_date", "label": "Freeze ends", "type": "date", "required": false },
+    { "object": "contact", "key": "cancel_request_date", "label": "Cancel request date", "type": "date", "required": false },
+    { "object": "contact", "key": "cancel_reason", "label": "Cancel reason", "type": "dropdown", "options": ["Price", "Moved", "Injury or health", "Schedule", "Not using it", "Unhappy with service", "Other"], "required": false },
+    { "object": "contact", "key": "goals", "label": "Goals", "type": "multi-select", "options": ["Weight loss", "Strength", "Stress relief", "Sport", "Self-defense", "Confidence"], "required": false },
+    { "object": "contact", "key": "waiver_signed", "label": "Waiver signed", "type": "boolean", "required": false },
+    { "object": "opportunity", "key": "offer_presented", "label": "Offer presented", "type": "text", "required": false },
+    { "object": "opportunity", "key": "trial_start_date", "label": "Trial start", "type": "date", "required": false },
+    { "object": "opportunity", "key": "lost_reason", "label": "Lost reason", "type": "dropdown", "options": ["No show", "Not interested", "Price", "Joined competitor", "Intro expired"], "required": false }
+  ],
+  "tags": ["lead", "trial", "member", "frozen", "past_due", "cancel_requested", "lapsed", "referral", "do_not_contact"],
+  "segments": [
+    { "key": "new_leads_7d", "name": "New in the last 7 days", "filter": { "all": [{ "field": "created_at", "op": "newer_than_days", "value": 7 }] } },
+    { "key": "active_no_visit_14_days", "name": "Active members, no visit in 14 days", "filter": { "all": [{ "field": "custom.membership_status", "op": "eq", "value": "Active" }, { "field": "custom.last_visit_date", "op": "older_than_days", "value": 14 }] } },
+    { "key": "failed_payments", "name": "Failed payments", "filter": { "all": [{ "field": "custom.billing_status", "op": "eq", "value": "Failed" }] } },
+    { "key": "past_due_members", "name": "Past due members", "filter": { "all": [{ "field": "custom.membership_status", "op": "eq", "value": "Past due" }] } },
+    { "key": "frozen_members", "name": "Frozen members", "filter": { "all": [{ "field": "custom.membership_status", "op": "eq", "value": "Frozen" }] } },
+    { "key": "lapsed_members", "name": "Lapsed members", "filter": { "all": [{ "field": "custom.membership_status", "op": "eq", "value": "Lapsed" }] } }
+  ],
+  "compliance_flags": [
+    "tcpa_outbound_consent",
+    "voice_ai_outbound",
+    "cancel_channel_parity",
+    "cancel_request_timestamp",
+    "save_offer_non_blocking",
+    "renewal_reminder_and_price_change_notice",
+    "cooling_off_period_days",
+    "refund_sla_days",
+    "affirmative_auto_renew_consent"
+  ],
+  "extensions": {
+    "modules": {
+      "core": ["crm", "inbox", "ai_agents", "campaigns", "attribution"],
+      "optional": ["website_forms", "calendar", "billing", "integrations"]
+    },
+    "ai_scripts": {
+      "jobs": [
+        "Reply to every inquiry within a minute, 24/7, on SMS, chat, Facebook and Instagram",
+        "Book tours, guest passes, trials and intro classes",
+        "Run first-90-day nudges and flag members with no visit in 7 to 14 days",
+        "Text card-update links after a failed payment",
+        "Run win-back offers and request reviews and referrals"
+      ],
+      "never": [
+        "Refuse, stall or bury a cancellation; always offer a direct cancel path and log a timestamped request",
+        "Require a phone call, visit or letter to cancel",
+        "Take card numbers by voice or chat; send an update link",
+        "Give medical or injury advice",
+        "Call with an AI voice without consent"
+      ]
+    },
+    "kpis": ["cost_per_acquired_member", "lead_to_booked_rate", "show_rate", "close_rate", "monthly_churn", "visits_per_member_per_week", "failed_payment_rate", "recovered_revenue"],
+    "roi_inputs": {
+      "formulas": [
+        "faster_lead_response = leads * extra_conversion * monthly_price * 12",
+        "failed_payment_recovery = members * price * uncollected_share * recovered_share",
+        "churn_saves = members * monthly_churn * relative_reduction * extra_months_kept * price",
+        "win_back = rejoins * extra_months_kept * price"
+      ]
+    }
+  }
+}

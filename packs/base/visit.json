@@ -1,0 +1,90 @@
+{
+  "key": "visit",
+  "version": 1,
+  "name": "Visit / transaction business (restaurant, retail)",
+  "archetype": "visit",
+  "pipelines": [
+    {
+      "key": "special_orders",
+      "name": "Catering, events and special orders",
+      "stages": [
+        { "key": "new_inquiry", "name": "New Inquiry", "kind": "open" },
+        { "key": "details_collected", "name": "Details Collected", "kind": "open" },
+        { "key": "quote_sent", "name": "Quote Sent", "kind": "open" },
+        { "key": "follow_up", "name": "Follow-Up", "kind": "open" },
+        { "key": "deposit_paid", "name": "Deposit Paid", "kind": "open" },
+        { "key": "confirmed", "name": "Confirmed", "kind": "open" },
+        { "key": "fulfilled", "name": "Fulfilled", "kind": "won" },
+        { "key": "lost", "name": "Lost", "kind": "lost" }
+      ]
+    }
+  ],
+  "fields": [
+    { "object": "contact", "key": "first_visit_date", "label": "First visit / purchase", "type": "date", "required": false },
+    { "object": "contact", "key": "last_visit_date", "label": "Last visit / purchase", "type": "date", "required": false },
+    { "object": "contact", "key": "visit_count", "label": "Visits / orders", "type": "number", "required": false },
+    { "object": "contact", "key": "average_check", "label": "Average check / order value", "type": "money", "required": false },
+    { "object": "contact", "key": "lifetime_spend", "label": "Lifetime spend", "type": "money", "required": false },
+    { "object": "contact", "key": "median_days_between_visits", "label": "Median days between visits", "type": "number", "required": false },
+    { "object": "contact", "key": "lifecycle_stage", "label": "Lifecycle stage", "type": "dropdown", "options": ["New", "Returning", "Regular", "VIP", "At risk", "Lapsed"], "required": false },
+    { "object": "contact", "key": "loyalty_member", "label": "Loyalty member", "type": "boolean", "required": false },
+    { "object": "contact", "key": "birthday", "label": "Birthday", "type": "date", "required": false },
+    { "object": "contact", "key": "age_verified_21", "label": "Age 21+ verified", "type": "boolean", "required": false },
+    { "object": "contact", "key": "last_review_rating", "label": "Last review rating", "type": "number", "required": false },
+    { "object": "contact", "key": "feedback_flag", "label": "Unresolved complaint", "type": "boolean", "required": false },
+    { "object": "contact", "key": "guest_notes", "label": "Guest notes and preferences", "type": "text", "required": false },
+    { "object": "opportunity", "key": "deal_type", "label": "Deal type", "type": "dropdown", "options": ["Catering", "Private event", "Large group", "Wholesale", "Special order"], "required": false },
+    { "object": "opportunity", "key": "event_date", "label": "Event / pickup date", "type": "date", "required": false },
+    { "object": "opportunity", "key": "guest_count", "label": "Guest count / quantity", "type": "number", "required": false },
+    { "object": "opportunity", "key": "deposit_paid_amount", "label": "Deposit paid", "type": "money", "required": false },
+    { "object": "opportunity", "key": "lost_reason", "label": "Lost reason", "type": "dropdown", "options": ["Price", "Date unavailable", "Chose another vendor", "No response", "Other"], "required": false }
+  ],
+  "tags": ["regular", "vip", "at_risk", "lapsed", "loyalty_member", "catering_inquiry", "birthday_club", "do_not_contact"],
+  "segments": [
+    { "key": "regulars", "name": "Regulars", "filter": { "all": [{ "field": "custom.lifecycle_stage", "op": "eq", "value": "Regular" }] } },
+    { "key": "vips", "name": "VIPs", "filter": { "all": [{ "field": "custom.lifecycle_stage", "op": "eq", "value": "VIP" }] } },
+    { "key": "at_risk", "name": "At risk", "filter": { "all": [{ "field": "custom.lifecycle_stage", "op": "eq", "value": "At risk" }] } },
+    { "key": "one_time_guests", "name": "One-time guests", "filter": { "all": [{ "field": "custom.visit_count", "op": "eq", "value": 1 }] } },
+    { "key": "no_visit_90_days", "name": "No visit in 90+ days", "filter": { "all": [{ "field": "custom.last_visit_date", "op": "older_than_days", "value": 90 }] } },
+    { "key": "not_in_loyalty", "name": "Not in the loyalty program", "filter": { "all": [{ "field": "custom.loyalty_member", "op": "eq", "value": false }] } }
+  ],
+  "compliance_flags": [
+    "tcpa_outbound_consent",
+    "tcpa_revocation_any_method",
+    "quiet_hours",
+    "a2p_10dlc_shaft_age_gate",
+    "pci_no_card_data",
+    "loyalty_privacy_notice",
+    "review_requests"
+  ],
+  "extensions": {
+    "modules": {
+      "core": ["crm", "inbox", "ai_agents", "campaigns", "attribution", "integrations"],
+      "optional": ["website_forms", "calendar", "billing"]
+    },
+    "ai_scripts": {
+      "jobs": [
+        "Answer questions about hours, menu or inventory, parking and order status",
+        "Capture opt-in with compliant wording",
+        "Route complaints to the manager before they become reviews",
+        "Request a review from every customer and draft review responses",
+        "Send win-back and birthday offers; produce a pre-shift VIP digest"
+      ],
+      "never": [
+        "Hear, read or store a card number; send a secure pay link",
+        "Gate review requests on sentiment or hide negative reviews",
+        "Send alcohol content to contacts without date-of-birth age verification",
+        "Text outside quiet hours"
+      ]
+    },
+    "kpis": ["new_guests", "repeat_rate", "regulars_and_vips", "at_risk_guests", "average_check", "campaign_revenue", "loyalty_enrollment", "review_rating"],
+    "roi_inputs": {
+      "formulas": [
+        "recovered_calls_or_carts = volume * missed_or_abandoned_share * recovery_rate * order_value",
+        "second_purchase = new_enrollees * extra_return_rate * check",
+        "win_back = lapsed * win_back_rate * check",
+        "customer_lifetime_value = average_check * visits_per_year * expected_active_years * gross_margin"
+      ]
+    }
+  }
+}
