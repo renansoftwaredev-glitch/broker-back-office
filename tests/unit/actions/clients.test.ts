@@ -1,8 +1,9 @@
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 const supabase = vi.hoisted(() => ({
   user: { id: "user-1" } as { id: string } | null,
   memberships: [{ agency_id: 7 }] as { agency_id: number }[],
+  membershipError: null as { code?: string; message?: string } | null,
   rpcResult: { data: 42, error: null } as { data: number | null; error: { code?: string; message?: string } | null },
   rpc: vi.fn(),
 }));
@@ -10,7 +11,7 @@ const supabase = vi.hoisted(() => ({
 vi.mock("@/lib/supabase/server", () => ({
   createServerSupabase: async () => ({
     auth: { getUser: async () => ({ data: { user: supabase.user } }) },
-    from: () => ({ select: () => ({ eq: async () => ({ data: supabase.memberships, error: null }) }) }),
+    from: () => ({ select: () => ({ eq: async () => ({ data: supabase.membershipError ? null : supabase.memberships, error: supabase.membershipError }) }) }),
     rpc: supabase.rpc,
   }),
 }));
@@ -28,9 +29,14 @@ const valid = {
 beforeEach(() => {
   supabase.user = { id: "user-1" };
   supabase.memberships = [{ agency_id: 7 }];
+  supabase.membershipError = null;
   supabase.rpcResult = { data: 42, error: null };
   supabase.rpc.mockReset();
   supabase.rpc.mockImplementation(async () => supabase.rpcResult);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks(); // puts back the console.error spy
 });
 
 test("creates the client in the caller's agency with one database call", async () => {
@@ -102,8 +108,18 @@ test.each([
 });
 
 test("an unknown database error does not leak its text", async () => {
-  vi.spyOn(console, "error").mockImplementation(() => {});
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
   supabase.rpcResult = { data: null, error: { code: "XX000", message: 'relation "secret_table" exploded' } };
   const result = await createClientWithPack(valid);
   expect(result).toEqual({ ok: false, error: "Could not create the client. Please try again." });
+  expect(log).toHaveBeenCalledOnce(); // the real error is logged server-side
+});
+
+test("a failed agency lookup returns a plain message and never calls the database", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  supabase.membershipError = { code: "XX000", message: 'permission denied for table "agency_members"' };
+  const result = await createClientWithPack(valid);
+  expect(result).toEqual({ ok: false, error: "Could not create the client. Please try again." });
+  expect(supabase.rpc).not.toHaveBeenCalled();
+  expect(log).toHaveBeenCalledOnce();
 });

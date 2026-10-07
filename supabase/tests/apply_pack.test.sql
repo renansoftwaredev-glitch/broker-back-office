@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(33);
+select plan(43);
 
 -- Fixtures (superuser; rolled back at the end).
 -- M  = staff of agency 1 (a non-admin must be able to apply packs)   M2 = owner of agency 2
@@ -20,7 +20,9 @@ insert into clients (agency_id, name, tag_options)
   from agencies a
   join (values ('agency-1', 'A', '{}'), ('agency-1', 'T', '{vip,hot}'), ('agency-2', 'C', '{}')) v (an, n, t) on v.an = a.name;
 
--- Two versions of one pack. v2 = v1 + one field (refrigerant_type) + one stage in an existing pipeline.
+-- Two versions of one pack. v2 = v1 + a pipeline (service, between the two old ones) + a stage in the middle of an
+-- existing pipeline (financing) + a field listed before the old ones (refrigerant_type). In array order every one of
+-- them would tie with a row the client already has, so the tests show that new rows go after the existing ones.
 -- v1 holds a duplicate tag, to check that tags are de-duplicated.
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack', $json$
@@ -49,18 +51,23 @@ insert into packs (key, version, archetype, name, definition) values
        {"key": "financing", "name": "Financing", "kind": "open"},
        {"key": "sold", "name": "Sold", "kind": "won"},
        {"key": "lost", "name": "Lost", "kind": "lost"}]},
+     {"key": "service", "name": "Service", "stages": [
+       {"key": "booked", "name": "Booked", "kind": "open"},
+       {"key": "done", "name": "Done", "kind": "won"},
+       {"key": "cancelled", "name": "Cancelled", "kind": "lost"}]},
      {"key": "memberships", "name": "Memberships", "stages": [
        {"key": "offered", "name": "Offered", "kind": "open"},
        {"key": "enrolled", "name": "Enrolled", "kind": "won"},
        {"key": "lapsed", "name": "Lapsed", "kind": "lost"}]}],
    "fields": [
+     {"object": "contact", "key": "refrigerant_type", "label": "Refrigerant type", "type": "text", "required": false},
      {"object": "contact", "key": "system_type", "label": "System type", "type": "dropdown", "options": ["furnace", "ac"], "required": true},
-     {"object": "opportunity", "key": "install_date", "label": "Install date", "type": "date", "required": false},
-     {"object": "contact", "key": "refrigerant_type", "label": "Refrigerant type", "type": "text", "required": false}],
+     {"object": "opportunity", "key": "install_date", "label": "Install date", "type": "date", "required": false}],
    "tags": ["vip", "emergency", "vip"],
    "segments": [
      {"key": "cold_leads", "name": "Cold leads", "filter": {"all": [{"field": "tags", "op": "contains", "value": "emergency"}]}}]}
-  $json$::jsonb);
+  $json$::jsonb),
+  ('otherpack', 1, 'job-estimate', 'Other pack', '{}');
 
 create temp table fx as
 select
@@ -118,17 +125,43 @@ select is(
   (select label from field_definitions where client_id = (select a from fx) and key = 'system_type'),
   'Relabelled', 're-apply never relabels a field');
 
--- a newer version adds only what is missing
+-- a newer version adds only what is missing, after what the client already has
 select is(
   (select apply_pack(a, 'testpack', 2) from fx),
-  '{"pipelines": 0, "stages": 1, "fields": 1, "segments": 0, "tags": 0}'::jsonb,
-  'newer version adds only the missing field and stage');
+  '{"pipelines": 1, "stages": 4, "fields": 1, "segments": 0, "tags": 0}'::jsonb,
+  'newer version adds only the missing pipeline, stages and field');
 select is(
-  (select array_agg(s.key order by s.position) from pipeline_stages s join pipelines p on p.id = s.pipeline_id
-   where s.client_id = (select a from fx) and p.key = 'sales' and s.key = 'financing'),
-  array['financing'], 'the new stage joins the existing pipeline');
+  (select array_agg(key || ':' || position order by position, id) from pipelines where client_id = (select a from fx)),
+  array['sales:0', 'memberships:1', 'service:2'], 'a new pipeline goes after the existing ones');
+select is(
+  (select array_agg(s.key || ':' || s.position order by s.position, s.id)
+   from pipeline_stages s join pipelines p on p.id = s.pipeline_id
+   where s.client_id = (select a from fx) and p.key = 'sales'),
+  array['new_lead:0', 'quoted:1', 'sold:2', 'lost:3', 'financing:4'],
+  'a new stage goes after the existing stages of its pipeline');
+select is(
+  (select array_agg(s.key || ':' || s.position order by s.position, s.id)
+   from pipeline_stages s join pipelines p on p.id = s.pipeline_id
+   where s.client_id = (select a from fx) and p.key = 'service'),
+  array['booked:0', 'done:1', 'cancelled:2'], 'the stages of a new pipeline keep the pack order');
+select is(
+  (select array_agg(key || ':' || position order by position, id)
+   from field_definitions where client_id = (select a from fx) and object = 'contact'),
+  array['system_type:0', 'refrigerant_type:1'], 'a new field goes after the existing fields of its object');
+select is(
+  (select array_agg(key || ':' || position order by position, id)
+   from field_definitions where client_id = (select a from fx) and object = 'opportunity'),
+  array['install_date:1'], 'existing fields keep their position');
 select is(
   (select pack_version from clients where id = (select a from fx)), 2, 'client moves to the new pack version');
+
+-- an older version never lowers the pack version
+select is(
+  (select apply_pack(a, 'testpack', 1) from fx),
+  '{"pipelines": 0, "stages": 0, "fields": 0, "segments": 0, "tags": 0}'::jsonb,
+  're-applying v1 after v2 adds nothing');
+select is(
+  (select pack_version from clients where id = (select a from fx)), 2, 're-applying v1 keeps pack version 2');
 
 -- tags union with the ones the client already has
 select is(
@@ -142,6 +175,11 @@ select throws_ok(
   $$select apply_pack((select a from fx), 'nope', 1)$$, 'P0001', 'pack not found', 'unknown pack key raises');
 select throws_ok(
   $$select apply_pack((select a from fx), 'testpack', 9)$$, 'P0001', 'pack not found', 'unknown pack version raises');
+select throws_ok(
+  $$select apply_pack((select a from fx), 'otherpack', 1)$$, 'P0001', 'client already uses pack testpack',
+  'a client that uses one pack cannot take another');
+select is(
+  (select pack_key from clients where id = (select a from fx)), 'testpack', 'the refused pack leaves the client as it was');
 select throws_ok(
   $$select apply_pack((select c from fx), 'testpack', 1)$$, 'P0001', 'client not found',
   'a client of another agency is not found');
@@ -174,15 +212,17 @@ select is(
   (select count(*) from clients where name = 'Ghost'), 0::bigint, 'a bad pack key leaves no client behind');
 select throws_ok(
   $$select create_client_with_pack((select agency1 from fx), 'BadPhone', 'UTC', '{"name": "HQ", "phone": "555"}', 'testpack', 1)$$,
-  '23514', null, 'a bad location phone raises');
+  '23514', 'new row for relation "locations" violates check constraint "locations_phone_check"',
+  'a bad location phone raises');
 select is(
   (select count(*) from clients where name = 'BadPhone'), 0::bigint, 'a bad location leaves no client behind');
 select throws_ok(
   $$select create_client_with_pack((select agency1 from fx), 'NoLocation', 'UTC', '{}', 'testpack', 1)$$,
-  '23502', null, 'a location without a name raises');
+  '23502', 'null value in column "name" of relation "locations" violates not-null constraint',
+  'a location without a name raises');
 select throws_ok(
   $$select create_client_with_pack((select agency2 from fx), 'Intruder', 'UTC', '{"name": "HQ"}', 'testpack', 1)$$,
-  '42501', null, 'cannot create a client in another agency');
+  '42501', 'new row violates row-level security policy for table "clients"', 'cannot create a client in another agency');
 
 -- without MFA nothing works
 reset role;
@@ -193,7 +233,7 @@ select throws_ok(
   $$select apply_pack((select a from fx), 'testpack', 1)$$, 'P0001', 'client not found', 'apply_pack needs MFA');
 select throws_ok(
   $$select create_client_with_pack((select agency1 from fx), 'NoMfa', 'UTC', '{"name": "HQ"}', 'testpack', 1)$$,
-  '42501', null, 'create_client_with_pack needs MFA');
+  '42501', 'new row violates row-level security policy for table "clients"', 'create_client_with_pack needs MFA');
 
 -- ---------------------------------------------------------------- catalog guards
 reset role;
@@ -204,6 +244,22 @@ select is(
                 ('public.create_client_with_pack(bigint, text, text, jsonb, text, integer)')) f (sig)
    cross join (values ('anon'), ('authenticated')) r (role)),
   array[false, true, false, true], 'both functions are executable by authenticated only');
+-- create_client_with_pack reads the new id with currval: authenticated may select the sequence, never draw from it
+select is(
+  (select array[has_sequence_privilege('authenticated', 'public.clients_id_seq', 'select'),
+                has_sequence_privilege('authenticated', 'public.clients_id_seq', 'usage'),
+                has_sequence_privilege('authenticated', 'public.clients_id_seq', 'update'),
+                has_sequence_privilege('anon', 'public.clients_id_seq', 'select'),
+                has_sequence_privilege('anon', 'public.clients_id_seq', 'usage'),
+                has_sequence_privilege('anon', 'public.clients_id_seq', 'update')]),
+  array[true, false, false, false, false, false], 'authenticated can only select clients_id_seq; anon has no access');
+create table public.zz_sequence_probe (id int generated always as identity);
+select is(
+  (select array[has_sequence_privilege('anon', 'public.zz_sequence_probe_id_seq', 'update'),
+                has_sequence_privilege('authenticated', 'public.zz_sequence_probe_id_seq', 'update'),
+                has_sequence_privilege('authenticated', 'public.zz_sequence_probe_id_seq', 'usage'),
+                has_sequence_privilege('authenticated', 'public.zz_sequence_probe_id_seq', 'select')]),
+  array[false, false, false, false], 'new sequences start closed for API roles');
 select is(
   (select count(*) from pg_proc
    where oid in ('public.apply_pack(bigint, text, integer)'::regprocedure,
