@@ -36,8 +36,8 @@ Module key: 1 CRM · 2 Inbox · 3 AI agents · 4 Campaigns · 5 Attribution · 6
 
 | Industry | Archetype | Rank | Core modules | Top pain point | Headline ROI driver (conservative – base, per month) | Compliance | Integration difficulty | File |
 |---|---|---|---|---|---|---|---|---|
-| HVAC | Job / estimate | 1 | 1–9 (all) | Only ~52% of home-services callers reach a person (Invoca); HVAC may be ~34% (secondary) | Missed calls recovered $1,220–$5,860; total $3,720–$11,270 | Medium | Medium | [hvac.md](job-estimate/hvac.md) |
-| Plumbing | Job / estimate | 2 | 1–9 (all) | Time-critical emergency and after-hours calls | Missed / after-hours calls $1,220–$3,170; total $2,350–$6,500 | Medium | Medium | [plumbing.md](job-estimate/plumbing.md) |
+| HVAC | Job / estimate | 1 | 1–9 (all) | Only ~52% of home-services callers reach a person (Invoca); HVAC may be ~34% (secondary) | Missed calls recovered $1,200–$5,750; total $3,700–$11,160 | Medium | Medium | [hvac.md](job-estimate/hvac.md) |
+| Plumbing | Job / estimate | 2 | 1–9 (all) | Time-critical emergency and after-hours calls | Missed / after-hours calls $1,200–$3,110; total $2,330–$6,440 | Medium | Medium | [plumbing.md](job-estimate/plumbing.md) |
 | Law firm | High-ticket consult | 3 | 1–9 (all) | Only 40% of firms answer the phone and 33% answer email (Clio 2024) | Missed calls recovered $2,310–$10,770 (fee is an assumption); total $4,310–$16,970 | High | Low (Clio open) | [law-firm.md](high-ticket-consult/law-firm.md) |
 | Med spa | Appointment | 4 | 1–6, 8, 9 (7 sync) | New-client visits −11% in 2025; 37% cancel after only one rebook (Zenoti) | AI booking / faster response $1,170–$4,660; total $3,560–$10,310 | High (HIPAA if medical) | Medium | [med-spa.md](appointment-based/med-spa.md) |
 | Dental | Appointment | 5 | 1–6, 9 (7 sync) | 20–38% of calls missed; 85% of those callers don't retry (vendor) | Missed calls recovered $1,780–$6,830; total $3,780–$11,630 | High (HIPAA) | Low | [dental.md](appointment-based/dental.md) |
@@ -47,7 +47,7 @@ Module key: 1 CRM · 2 Inbox · 3 AI agents · 4 Campaigns · 5 Attribution · 6
 | Chiropractic + PT | Appointment | 9 | 1–4, 6, 9 (5 and 8 for chiro; 7 sync) | 70% of PT patients don't finish the plan of care; no-shows 15–31% | New-patient capture $1,000–$2,480; total $2,360–$6,750 (+$450–$890 PT plan-of-care) | High (HIPAA + PI solicitation) | High | [chiropractic-physical-therapy.md](appointment-based/chiropractic-physical-therapy.md) |
 | Restaurant | Hospitality / retail | 10 | 1–5, 9 | QSR misses 40% of calls, fast casual ~25% (vendor) | Missed calls recovered $680–$2,200; total $2,250–$6,500 | Medium | Medium (Toast gated) | [restaurant.md](hospitality-retail/restaurant.md) |
 | Real estate | High-ticket consult | 11 | 1–5, 7, 9 | Only 7% of agents use chatbots for lead capture; long nurture cycles | Extra closings $480–$970 per agent; total $990–$2,060 per agent | Medium | Low (FUB open) | [real-estate.md](high-ticket-consult/real-estate.md) |
-| Auto repair | Job / estimate | 12 | 1–5, 7, 9 | Up to 21% of service calls missed (Marchex) | Missed calls recovered $1,750–$3,020; total $4,040–$7,310 | Medium | Medium | [auto-repair.md](job-estimate/auto-repair.md) |
+| Auto repair | Job / estimate | 12 | 1–5, 7, 9 | Up to 21% of service calls missed (Marchex) | Missed calls recovered $1,720–$2,960; total $4,010–$7,250 | Medium | Medium | [auto-repair.md](job-estimate/auto-repair.md) |
 | Boutique studio | Membership | 13 | 1–7, 9 | 57% of fitness inquiries get no reply; intro-offer drop-off | Intro-offer conversion $1,060–$2,880; total $2,160–$5,810 | Medium | Medium | [boutique-studio.md](membership/boutique-studio.md) |
 | Insurance agency | High-ticket consult | 14 | 1–4, 6, 9 | Renewal shopping after 21–24% premium increases | Renewal + cross-sell + service deflection; total $1,140–$2,900 (commission is an assumption) | Medium | High | [insurance-agency.md](high-ticket-consult/insurance-agency.md) |
 | Veterinary | Appointment | 15 | 1–4, 6, 9 (7 sync) | 25–30% of calls unanswered; 85% don't call back (vendor) | Missed calls recovered $910–$3,750; total $3,510–$9,010 | Medium (state vet-records law) | High | [veterinary.md](appointment-based/veterinary.md) |
@@ -101,3 +101,8 @@ Archetype base packs:
 21. **Salon / barber.** Many shops, but low tickets ($77–$114), and the booking incumbents already bundle reminders. Ship it as a light self-serve tier.
 22. **Marketing agency (as an end customer).** GHL's home turf and the most crowded segment. Its white-label features ship much earlier as the channel.
 23. **Residential solar.** High tickets, but the market is forecast to shrink ~19% in 2026, and solar has the heaviest TCPA litigation and state sales laws. Ship last, compliance engine first.
+
+
+## Corrections (2026-10-07 fact-check)
+
+- Index ROI figures follow the recomputed §3 models (callback share 51% → 50% [assumption]): HVAC $1,220–$5,860 / $3,720–$11,270 → $1,200–$5,750 / $3,700–$11,160; plumbing $1,220–$3,170 / $2,350–$6,500 → $1,200–$3,110 / $2,330–$6,440; auto repair $1,750–$3,020 / $4,040–$7,310 → $1,720–$2,960 / $4,010–$7,250.

@@ -165,7 +165,7 @@ Base fields are in `_shared.md`. Coach adds:
   - Store the refund-guarantee terms on the deal.
 - **FTC context:**
   - Jan 13, 2025: the FTC proposed expanding the Business Opportunity Rule to "business coaching" and a new Earnings Claim Rule (written substantiation; ban on gag clauses). A Jan 20, 2025 regulatory freeze left its status uncertain; it was not confirmed as of Oct 2026.
-  - **Air AI:** sued Aug 25, 2025 over false earnings and refund claims for "business coaching" + AI services. The Mar 24, 2026 settlement imposed an $18M judgment (largely suspended; $50,000 paid) and a ban on selling business opportunities.
+  - **Air AI:** sued Aug 25, 2025 over false earnings and refund claims for "business coaching" + AI services. The Mar 24, 2026 settlement is a proposed stipulated order (in force once the court signs it): an $18M judgment (largely suspended; $50,000 paid) and a ban on selling business opportunities.
   - **Click Profit:** AI "passive income"; owners banned (Aug 2025 proposed settlement).
   - **Growth Cave:** $50M action.
 - **Health coaches:**
@@ -212,3 +212,8 @@ Base fields are in `_shared.md`. Coach adds:
 - https://webiis10.mondaq.com/unitedstates/advertising-marketing-branding/1660472/ftc-shuts-down-ai-driven-business-opportunity-scheme-continues-sweep-of-deceptive-income-claims
 - https://www.ftc.gov/business-guidance/resources/health-products-compliance-guidance
 - https://www.atg.wa.gov/protecting-washingtonians-personal-health-data-and-privacy
+
+
+## Corrections (2026-10-07 fact-check)
+
+- Air AI: "settlement imposed" → proposed stipulated order, in force once the court signs it.

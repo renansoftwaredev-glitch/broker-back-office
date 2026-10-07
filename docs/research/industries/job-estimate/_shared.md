@@ -42,12 +42,12 @@ Default sync: webhooks for contacts, jobs and estimates, plus a nightly reconcil
 ## Shared pain points
 
 1. **Unanswered calls**, the largest and best-documented pain.
-   - Invoca 2026 (70M+ calls): only **52%** of home-services callers reach a person. The range by sub-industry is 32–74%.
-   - 66% of callers hang up when nobody answers, and 51% stop after one provider.
+   - Invoca 2026 (70M+ calls across 10 industries; home services is nine sub-industries within it): only **52%** of home-services callers reach a person. The range by sub-industry is 32–74%.
+   - A separate Invoca survey of 134 US and UK home-services buyers found "51% would stop after one bad experience" ([Invoca Buyer Experience Report 2026](https://www.invoca.com/uk/reports/home-services-buyer-experience-report-2026)). It does not measure callbacks after an unanswered call, and its "hang up 66%" figure has no "unanswered" context, so neither is used as a callback rate.
    - CallRail (Jan 2025) measured a **14%** missed rate.
    - The methods differ, so both figures are shown.
 2. **Speed to lead on expensive leads.**
-   - HVAC ~$128 CPL; roofing Google ~$228; solar ~$206; cleaning ~$47.
+   - HVAC ~$128 CPL (Google search ads for AC installation and repair, Apr 2024–Mar 2025; [LocaliQ](https://localiq.com/blog/home-services-search-advertising-benchmarks/)); roofing Google ~$228; solar ~$206; cleaning ~$47.
    - HBR (2011): responding within an hour made a lead ~7x as likely to qualify, and 60x vs 24h+. This is old, cited via a secondary source.
 3. **Unsold-estimate follow-up.**
 4. **Membership / recurring retention.**
@@ -76,7 +76,7 @@ Default sync: webhooks for contacts, jobs and estimates, plus a nightly reconcil
 
 ## Shared ROI drivers (formulas)
 
-- **Missed calls recovered** = calls × missed share × lead share (38%, Invoca) × share lost if unanswered (51%, Invoca) × conversion when answered (45%, Invoca) × job value
+- **Missed calls recovered** = calls × missed share × lead share (38%, Invoca) × share lost if unanswered (50% **[assumption]**; no source measures callbacks) × conversion when answered (45%, Invoca) × job value
 - **Estimate / proposal follow-up** = extra jobs closed per month × job value
 - **Membership / recurring retention** = members × extra renewal rate ÷ 12 × plan value, or churn saves
 - **Staff hours** = hours × hourly cost
@@ -130,7 +130,7 @@ Price benchmarks from the notes:
 | Consent capture | SMS / voice consent with timestamp and source; STOP handling; DNC scrub before any outbound | Notes (all packs) |
 | AI outbound voice | AI voices are "artificial voice" under the TCPA (FCC Feb 8, 2024); prior express written consent for telemarketing | Hunton |
 | TCPA litigation | 1,052 class actions in H1 2025 vs 539 in H1 2024 (+95.2%); September 2025 filings +283% | TCPAWorld |
-| Reviews | FTC rule effective Oct 21, 2024: no fake / AI reviews, no sentiment-conditioned incentives, no suppression; up to ~$52,000 per violation | FTC; DWT |
+| Reviews | FTC rule effective Oct 21, 2024: no fake / AI reviews, no sentiment-conditioned incentives, no suppression; up to $53,088 per violation ([16 CFR 1.98(d)](https://www.ecfr.gov/api/renderer/v1/content/enhanced/current/title-16?part=1&section=1.98)) | FTC; DWT |
 | Financing copy | Reg Z trigger terms ("monthly payment", term, finance charge) require APR and repayment disclosures, including in AI-written ads | Wipfli |
 | License display | California B&P 7030.5: license number on all ads and commercial vehicles (radio ads under 30s exempt); penalties $100–$5,000 (2020 bulletin). Other states not confirmed | CSLB; Gravel2Gavel |
 | Door-to-door | FTC Cooling-Off Rule: home sales $25+ (temporary locations $130+) cancellable until midnight of the 3rd business day, with written notice + 2 cancellation forms. Emergency repairs are exempt, but extra items sold during them are covered | FTC |
@@ -171,3 +171,12 @@ Note: the job-estimate notes could not confirm the FTC click-to-cancel status. T
 - https://consumer.ftc.gov/articles/buyers-remorse-ftcs-cooling-rule-may-help
 - https://www.ftc.gov/legal-library/browse/rules/negative-option-rule
 - https://www.lw.com/en/insights/eighth-circuit-vacates-ftc-click-to-cancel-rule
+
+
+## Corrections (2026-10-07 fact-check)
+
+- "70M+ calls" (Invoca) → 70M+ calls across 10 industries; home services is nine sub-industries within it.
+- "66% of callers hang up when nobody answers, and 51% stop after one provider" → removed as a callback rate. Source is a separate Invoca survey (134 US/UK buyers): "51% would stop after one bad experience"; "hang up 66%" has no "unanswered" context.
+- Missed-call formula, share lost if unanswered: 51% (Invoca) → 50% [assumption].
+- HVAC ~$128 CPL → Google search-ad leads for AC installation and repair, Apr 2024–Mar 2025 (LocaliQ).
+- FTC review-rule penalty: ~$52,000 → $53,088 per violation.

@@ -40,7 +40,7 @@ One independent single-location shop at the Tekmetric median: about 97 cars a mo
 | Inbound calls per month | 400 | 400 | assumption |
 | Share of calls missed | 11% | 14% | Marchex: major operators miss ~11–14% (up to 21%; ≤10% is healthy) |
 | Share of calls that are booking opportunities | 30% | 30% | assumption |
-| Unanswered callers who go elsewhere | 51% | 51% | Invoca home-services survey: 51% stop after one provider (cross-industry proxy) |
+| Unanswered callers who go elsewhere | 50% | 50% | assumption (no source measures callbacks; see [hvac.md](hvac.md) §3) |
 | Recovered opportunities the AI books | 40% | 50% | assumption |
 | Average repair order | $650 | $704 | Tekmetric Shop Index via search summary: median $649.88, average $704.25 (not independently verified) |
 | Declined jobs recaptured per month | 2 | 4 | assumption |
@@ -54,15 +54,15 @@ One independent single-location shop at the Tekmetric median: about 97 cars a mo
 
 | Driver | Formula | Conservative | Base |
 |---|---|---|---|
-| Missed calls recovered | calls × missed × opportunity share × lost share × AI booking × ARO | $1,750 | $3,020 |
+| Missed calls recovered | calls × missed × opportunity share × lost share × AI booking × ARO | $1,720 | $2,960 |
 | Declined-work recapture | recaptured jobs × declined-job value | $600 | $1,200 |
 | Service reminders / win-back | returning customers × ARO | $1,300 | $2,110 |
 | Staff hours saved | hours × hourly cost | $200 | $500 |
 | Software consolidation | replaced subscription | $190 | $480 |
-| **Total per month** | | **$4,040** | **$7,310** |
+| **Total per month** | | **$4,010** | **$7,250** |
 | Suggested Growth tier price (inference, see §4) | | $697 | $697 |
-| **Net gain per month** | | **$3,343** | **$6,613** |
-| Return on Growth price | | 5.8x | 10.5x |
+| **Net gain per month** | | **$3,313** | **$6,553** |
+| Return on Growth price | | 5.8x | 10.4x |
 
 Sanity check: 97 cars × $650 is about $63,000 a month. The base total is about 12% of that.
 
@@ -192,3 +192,10 @@ Base fields are in `_shared.md`. **Vehicle = custom object (one customer to many
 - https://terms.law/Demand-Letters/Consumer/california-auto-repair-fraud-demand.html
 - https://dcba.lacounty.gov/portfolio/car-repairs/
 - https://clicksgeek.com/lead-generation-service-cost/
+
+
+## Corrections (2026-10-07 fact-check)
+
+- §3 unanswered callers who go elsewhere: 51% (Invoca home-services survey) → 50% [assumption].
+- §3 recomputed: missed calls recovered $1,750 / $3,020 → $1,720 / $2,960 (400 × 11% × 30% × 50% × 40% × $650 = $1,716; 400 × 14% × 30% × 50% × 50% × $704 = $2,957).
+- §3 total per month $4,040 / $7,310 → $4,010 / $7,250; net gain $3,343 / $6,613 → $3,313 / $6,553; return on Growth price 5.8x / 10.5x → 5.8x / 10.4x.

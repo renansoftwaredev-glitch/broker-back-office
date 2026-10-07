@@ -178,7 +178,7 @@ Prime cost (food + labor) is a standard owner KPI, but no source was gathered.
 - Guarantee allergen safety beyond the restaurant's approved statement (inference).
 - Send alcohol promotions to contacts without DOB age verification.
 - Text cannabis- or CBD-infused product promotions.
-- Send marketing texts after 8pm in FL / OK, or after 9pm federally.
+- Send marketing texts after 8pm in FL / MD, or after 9pm federally (OK is also 9pm).
 - Gate review requests or offer rewards for positive reviews.
 
 ## 10. Compliance flags
@@ -238,3 +238,8 @@ Prime cost (food + labor) is a standard owner KPI, but no source was gathered.
 - https://helpdesk.resy.com/en_us/data-transfer-instructions-BkD17zouu.md
 - https://www.stackmatix.com/blog/restaurant-marketing-agency
 - https://clicksgeek.com/local-marketing-services-pricing/
+
+
+## Corrections (2026-10-07 fact-check)
+
+- Quiet hours: 8pm cutoff "FL / OK" → FL / MD; Oklahoma is 8am–9pm ([LeadGen Economy](https://www.leadgen-economy.com/blog/state-mini-tcpa-laws-ftsa-otsa/)).

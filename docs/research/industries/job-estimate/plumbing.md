@@ -40,7 +40,7 @@ One residential plumbing contractor on Housecall Pro, Jobber or ServiceTitan, wi
 | Inbound calls per month | 400 | 400 | assumption |
 | Share of calls not reaching a person | 14% | 26% | CallRail 2025: 14% (home services); plumbing 74% answer rate (Invoca via secondary) → 26% |
 | Share of calls that are leads | 38% | 38% | Invoca 2026 |
-| Unanswered callers who go elsewhere | 51% | 51% | Invoca survey |
+| Unanswered callers who go elsewhere | 50% | 50% | assumption (no source measures callbacks; see [hvac.md](hvac.md) §3) |
 | Leads that convert when answered | 45% | 45% | Invoca 2026 |
 | Value of a recovered job | $250 | $350 | assumption (no plumbing ticket in the notes; HVAC repair figures used as a proxy) |
 | Extra large jobs (water heater, repipe, sewer) per month | 0.25 | 0.5 | assumption |
@@ -55,13 +55,13 @@ One residential plumbing contractor on Housecall Pro, Jobber or ServiceTitan, wi
 
 | Driver | Formula | Conservative | Base |
 |---|---|---|---|
-| Missed / after-hours calls recovered | calls × missed × lead share × lost share × conversion × job value | $1,220 | $3,170 |
+| Missed / after-hours calls recovered | calls × missed × lead share × lost share × conversion × job value | $1,200 | $3,110 |
 | Large-ticket estimate follow-up | extra large jobs × value | $620 | $2,000 |
 | Membership renewals | members × extra renewal ÷ 12 × plan value | $110 | $330 |
 | Staff hours saved | hours × hourly cost | $400 | $1,000 |
-| **Total per month** | | **$2,350** | **$6,500** |
+| **Total per month** | | **$2,330** | **$6,440** |
 | Suggested Growth tier price (inference, see §4) | | $1,497 | $1,497 |
-| **Net gain per month** | | **$853** | **$5,003** |
+| **Net gain per month** | | **$833** | **$4,943** |
 | Return on Growth price | | 1.6x | 4.3x |
 
 - Plumbing has fewer verified numbers than HVAC. Ticket, large-job value and plan value are all assumptions or HVAC proxies.
@@ -163,3 +163,10 @@ The FTC Cooling-Off Rule exempts emergency repairs, but **extra items sold durin
 - https://supergood.ai/api-report-card/jobber
 - https://consumer.ftc.gov/articles/buyers-remorse-ftcs-cooling-rule-may-help
 - https://www.wipfli.com/insights/articles/fi-understand-triggering-terms-to-keep-your-advertising-in-compliance
+
+
+## Corrections (2026-10-07 fact-check)
+
+- §3 unanswered callers who go elsewhere: 51% (Invoca survey) → 50% [assumption].
+- §3 recomputed: missed / after-hours calls recovered $1,220 / $3,170 → $1,200 / $3,110 (400 × 14% × 38% × 50% × 45% × $250 = $1,197; 400 × 26% × 38% × 50% × 45% × $350 = $3,112).
+- §3 total per month $2,350 / $6,500 → $2,330 / $6,440; net gain $853 / $5,003 → $833 / $4,943; return on Growth price unchanged (1.6x / 4.3x).

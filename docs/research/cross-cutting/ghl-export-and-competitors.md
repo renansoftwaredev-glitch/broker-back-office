@@ -192,9 +192,9 @@ Positioning gap (inference): **first-party, maintained, versioned industry packs
 | AI voice: multi-agent | $5,000–$25,000 | $1,000–$3,000 | Ciela (platform cost floor ~$0.07/min; >80% gross margin on retainer) |
 | General AI automation | Most $1,500–$3,000 (range $1,500–$15,000) | Most $500–$1,500 (range $300–$5,000) | [DigitalAgencyNetwork et al., 3P](https://digitalagencynetwork.com/ai-agency-pricing/) |
 | Database reactivation | Pay-per-appointment, setup + per-appointment, or setup + revenue share | — | [Ciela](https://ciela.ai/blogs/database-reactivation-ai-offer-for-agencies) |
-| Self-serve AI receptionists (what SMBs compare to) | $0–$499 (Smith.ai $95; AgentZap $499) | $25–$300 | [AgentZap, 3P](https://agentzap.ai/blog/ai-receptionist-pricing-complete-cost-guide-2025) |
+| Self-serve AI receptionists (what SMBs compare to) | $0–$499 (Smith.ai $95; AgentZap $499) | $25–$899 | [AgentZap, vendor](https://agentzap.ai/blog/ai-receptionist-pricing-complete-cost-guide-2025) |
 
-Agency retainers for a single voice agent ($300–$800/mo) sit far above self-serve receptionists ($25–$300/mo). The value must be framed as done-for-you integration + CRM + outcomes. Flat fees with usage caps are preferred over per-minute billing for SMBs (Ciela).
+Agency retainers for a single voice agent ($300–$800/mo) sit above the usual self-serve price (AgentZap, a vendor: most small businesses pay $109–$299/mo for 24/7 with booking; full range $25–$899/mo). The value must be framed as done-for-you integration + CRM + outcomes. Flat fees with usage caps are preferred over per-minute billing for SMBs (Ciela).
 
 ## 7. GHL weak spots → positioning
 
@@ -222,3 +222,9 @@ Sources: [The Stack Insiders](https://www.thestackinsiders.com/blog/gohighlevel-
 - No independent GHL uptime or deliverability data; G2 / Capterra ratings not retrieved.
 - Typical SaaS-mode resale tiers (e.g., $97 / $297 / $497 client plans) not sourced.
 - No primary survey of done-for-you CRM or website package prices; per-location vs flat pricing prevalence not quantified.
+
+
+## Corrections (2026-10-07 fact-check)
+
+- Self-serve AI receptionist price: $25–$300/mo → $25–$899/mo (AgentZap, vendor); source relabeled from "3P" to vendor.
+- "Agency retainers ($300–$800/mo) sit far above self-serve ($25–$300/mo)" → "sit above the usual self-serve price" (most small businesses pay $109–$299/mo; full range $25–$899/mo). "Far above" no longer holds against the full range.

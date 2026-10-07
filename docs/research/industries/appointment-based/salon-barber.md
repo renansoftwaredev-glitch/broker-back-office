@@ -79,7 +79,7 @@ Benchmarks:
 
 - **No sourced salon or barbershop agency pricing.**
 - The notes' inference is a low-touch, lower-priced self-serve tier, because a typical salon earns well under $1M at a $77–$114 ticket.
-- Self-serve AI receptionists sell for $25–$300/mo.
+- Self-serve AI receptionists sell for $25–$899/mo ([AgentZap](https://agentzap.ai/blog/ai-receptionist-pricing-complete-cost-guide-2025), vendor).
 - GoHighLevel's snapshot ecosystem already includes a salon niche product (SalonOps), price not given.
 
 ## 5. Pipelines
@@ -197,3 +197,8 @@ These tools already bundle reminders and marketing. Win on AI answering, DMs, re
 - https://www.twilio.com/en-us/legal/messaging-policy
 - https://djholtlaw.com/medspa-compliance-2025-your-essential-guide-to-avoiding-costly-penalties/
 - https://www.ftc.gov/news-events/news/press-releases/2024/08/federal-trade-commission-announces-final-rule-banning-fake-reviews-testimonials
+
+
+## Corrections (2026-10-07 fact-check)
+
+- Self-serve AI receptionists: $25–$300/mo → $25–$899/mo (AgentZap, vendor).

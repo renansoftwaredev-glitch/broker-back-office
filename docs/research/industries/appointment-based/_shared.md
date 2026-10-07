@@ -109,7 +109,7 @@ Price benchmarks from the notes:
 | Chiro | $1,500–$8,000/mo; most single clinics $1,000–$2,500; budget from $749 | WebTonic; Search Sherpa; Perfect Patients |
 | Salon, vet | No sourced agency pricing | — |
 | AI voice agent packages | Starter receptionist $1,500–$2,500 setup + $300–$450/mo; booking agent $2,500–$4,000 + $450–$650/mo; full front desk $4,000–$5,000 + $650–$800/mo | Ciela AI (vendor) |
-| Self-serve AI receptionists | $25–$300/mo; setup $0–$499 | Search summaries (Ringly, AgentZap, AIRA) |
+| Self-serve AI receptionists | $25–$899/mo; setup $0–$499 | [AgentZap](https://agentzap.ai/blog/ai-receptionist-pricing-complete-cost-guide-2025) (vendor); Ringly and AIRA figures not rechecked |
 
 Per-location pricing is standard in multi-location dental and should apply across these packs.
 
@@ -144,7 +144,7 @@ Per-location pricing is standard in multi-location dental and should apply acros
 | `hipaa=true` | Dental, med spa (medical services), chiro, PT | BAAs with SMS, voice, LLM and hosting vendors. Run in the healthcare cell. No PHI in Stripe, SendGrid, Postmark or Resend |
 | `sms_mode` transactional vs marketing | All | The TCPA healthcare exemption covers HIPAA providers only, and only if messages are free, non-marketing, ≤160 characters, ≤1/day and ≤3/week. Adding a promotion removes the exemption, so the campaign builder must block promo content in reminder templates |
 | `voice_ai_outbound` | All | Blocked without a consent record (FCC Feb 8, 2024: AI voices are "artificial voice") |
-| `review_requests` | All | Send to everyone; no sentiment-conditioned incentives; no AI or staff-written reviews (FTC rule effective Oct 21, 2024; penalties up to ~$52,000 per violation) |
+| `review_requests` | All | Send to everyone; no sentiment-conditioned incentives; no AI or staff-written reviews (FTC rule effective Oct 21, 2024; penalties up to $53,088 per violation, [16 CFR 1.98(d)](https://www.ecfr.gov/api/renderer/v1/content/enhanced/current/title-16?part=1&section=1.98)) |
 | `before_after_media` | Med spa, salon | Photo consent required; typical-results disclaimer attached (FTC Endorsement Guides 2023) |
 | Consent record | All | Store timestamp, source, disclosures, IP/device and staff/user ID |
 
@@ -210,3 +210,9 @@ Do not sell on reminders alone. Sell on:
 - https://supergood.ai/api-report-card/idexx-cornerstone
 - https://supergood.ai/api-report-card/boulevard
 - https://codes.findlaw.com/ca/health-and-safety-code/hsc-sect-1339-75/
+
+
+## Corrections (2026-10-07 fact-check)
+
+- Self-serve AI receptionists: $25–$300/mo → $25–$899/mo (AgentZap, vendor).
+- FTC review-rule penalty: ~$52,000 → $53,088 per violation.

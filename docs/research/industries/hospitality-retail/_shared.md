@@ -103,7 +103,7 @@ Setup fees and per-location price lists were not found.
 - **Hear, read or store a card number.** Send a secure pay link (Stripe Checkout / POS checkout) by SMS, or hand off to a PCI-certified DTMF / tokenizing IVR. Never record or transcribe card digits.
 - Gate review requests on sentiment, condition incentives on positive reviews, or hide negative reviews.
 - Send alcohol content to contacts without DOB age verification.
-- Text outside quiet hours (8pm cutoff for FL / OK).
+- Text outside quiet hours (8pm cutoff for FL / MD; 9pm federal and in OK).
 
 ## Base compliance flags
 
@@ -111,7 +111,7 @@ Setup fees and per-location price lists were not found.
 |---|---|---|
 | A2P 10DLC / CTIA SHAFT | Alcohol campaigns need a robust 21+ age gate with **date-of-birth entry** (yes / no is not enough). Twilio rejects with error 30956 otherwise. Cannabis cannot send US SMS at all; carriers do not allow CBD messaging. T-Mobile Sev-0 fines $500–$2,000 per violation since Feb 15, 2024 | Klaviyo; SimpleTexting; Twilio; SendHub; Talkdesk |
 | TCPA revocation | Opt-out by any reasonable method, honored within 10 business days (April 2025). STOP, QUIT, END, REVOKE, OPT-OUT, CANCEL, UNSUBSCRIBE. The "revoke-all" portion was delayed (see the cross-cutting compliance file for the current Jan 31, 2027 date) | Vida; Kixie; Hunton |
-| Quiet hours | Federal 8am–9pm local; Florida and Oklahoma 8am–8pm; 12+ states have mini-TCPAs | Vida; Referrizer; Byte Back |
+| Quiet hours | Federal 8am–9pm local; Florida and Maryland 8am–8pm, Oklahoma 8am–9pm; 12+ states have mini-TCPAs | Vida; Referrizer; Byte Back; [LeadGen Economy](https://www.leadgen-economy.com/blog/state-mini-tcpa-laws-ftsa-otsa/) |
 | PCI DSS | AI bots handling card data are in scope. Tokenization or pay-links keep the CRM out of scope. PCI DSS v4.0.1 future-dated requirements mandatory since March 31, 2025 (vendor sources) | Hostie; Shuttle; Revmo |
 | Loyalty privacy | CCPA treats loyalty programs as "financial incentives" needing a notice. Colorado's "bona fide loyalty program" rules require separate consent for selling or targeted-ad use of loyalty data | BakerHostetler; IAPP |
 | Reviews | FTC 16 CFR Part 465: no fake reviews, no sentiment-conditioned incentives, no undisclosed insider reviews, no suppression | FTC; Hogan Lovells |
@@ -148,3 +148,8 @@ Most single-location independents are probably below CCPA thresholds, but multi-
 - https://www.bakerlaw.com/insights/privacy-vs-perks-comparing-the-ccpas-notice-of-financial-incentive-and-the-colorado-privacy-acts-bona-fide-loyalty-program-rules
 - https://iapp.org/resources/article/comparison-ccpas-notice-of-financial-incentive-and-colorado-privacy-acts-bona-fide-loyalty-program-rules/
 - https://www.hoganlovells.com/en/publications/ftc-publishes-final-rule-banning-fake-consumer-reviews-and-testimonials
+
+
+## Corrections (2026-10-07 fact-check)
+
+- Quiet hours: "Florida and Oklahoma 8am–8pm" → Florida and Maryland 8am–8pm, Oklahoma 8am–9pm (federal is 8am–9pm).

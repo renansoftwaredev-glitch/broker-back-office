@@ -11,7 +11,7 @@ Archetype: job / estimate (base pack: [_shared.md](_shared.md)). Build priority:
 | Job values | Replacement ~$7,500; repair ~$350; service call $100–$250; maintenance $175–$350 | HomeAdvisor via Search Sherpa |
 | Work mix | ~88% of jobs are repairs. 58% of calls come from active failures and 47% from routine maintenance. Repair revenue share rose from 21.6% (Q4 2021) to 31.3% (Q4 2025) | Housecall Pro via WebTonic (secondary) |
 | Customer lifetime value | Not in the notes. Repeat customers drove 58% of completed work and 39% of revenue (ServiceTitan, **2022 data**) | WebTonic |
-| Lead costs | AC install / repair leads $127.74 average (LocaliQ, 3,211 campaigns): $383 per booked job at a 1-in-3 close, $639 at 1-in-5. Shared leads ~$45–$85; LSA ~$51 | Search Sherpa; Clicks Geek |
+| Lead costs | Google search-ad leads for AC installation and repair average $127.74 (LocaliQ, 3,211 campaigns, Apr 2024–Mar 2025, [LocaliQ](https://localiq.com/blog/home-services-search-advertising-benchmarks/)): $383 per booked job at a 1-in-3 close, $639 at 1-in-5. Shared leads ~$45–$85; LSA ~$51 | Search Sherpa; Clicks Geek |
 
 ## 2. What they need and why
 
@@ -21,10 +21,10 @@ Archetype: job / estimate (base pack: [_shared.md](_shared.md)). Build priority:
 | 2 Conversations inbox | Core | Calls and texts dominate. One inbox for office staff and techs' customer threads. |
 | 3 AI agents | Core | Only ~52% of home-services callers reach a person (Invoca). HVAC's own rate may be ~34% (secondary reading). The AI receptionist answers the overflow and after-hours calls. The back-office agent chases unsold estimates. |
 | 4 Campaigns | Core | Tune-up and renewal reminders, unsold-estimate drips with financing, reviews. |
-| 5 Attribution | Core | At ~$128 a lead, the owner needs cost per booked job by channel. |
+| 5 Attribution | Core | At ~$128 a Google search-ad lead (AC install / repair), the owner needs cost per booked job by channel. |
 | 6 Website / forms | Core | Service-request and replacement-quote forms. |
 | 7 Calendar | Core | Books appointment windows; dispatch stays in the FSM. |
-| 8 Billing | Core | Monthly or annual maintenance plans and deposits. Healthy programs renew 86%+. |
+| 8 Billing | Core | Monthly or annual maintenance plans and deposits. A vendor quoted by Contracting Business puts retention at roughly 65% to 75% (vendor-biased). |
 | 9 Integrations | Core | ServiceTitan / Housecall Pro / Jobber / FieldEdge sync; financing lender portals. |
 
 ## 3. Money it saves or earns
@@ -38,13 +38,13 @@ One residential HVAC contractor running Housecall Pro, Jobber or ServiceTitan, w
 | Inbound calls per month | 400 | 400 | assumption |
 | Share of calls not reaching a person | 14% | 48% | CallRail Jan 2025: 14% missed (home services); Invoca 2026: only 52% reach a person |
 | Share of calls that are leads | 38% | 38% | Invoca 2026: 38% of digital-marketing calls are leads |
-| Unanswered callers who go elsewhere | 51% | 51% | Invoca survey: 51% stop after one provider |
+| Unanswered callers who go elsewhere | 50% | 50% | assumption (no source measures callbacks; Invoca's "51% would stop after one bad experience" is a different measure, n = 134; [CallRail](https://www.callrail.com/blog/callrail-releases-benchmark-report), vendor, says up to 85%) |
 | Leads that convert when answered | 45% | 45% | Invoca 2026: 45% convert on the call |
 | Value of a recovered job | $250 | $350 | HomeAdvisor via Search Sherpa: service call $100–$250; average repair ~$350 |
 | Extra replacement jobs closed per month from estimate follow-up | 0.25 | 0.5 | assumption |
 | Replacement system value | $7,500 | $7,500 | HomeAdvisor via Search Sherpa (~$7,500) |
 | Maintenance members | 300 | 300 | assumption |
-| Extra annual renewal rate | 5% | 10% | assumption (Contracting Business: healthy programs renew 86%+; vendor blogs cite a 66% average) |
+| Extra annual renewal rate | 5% | 10% | assumption (a vendor quoted by Contracting Business puts retention at roughly 65% to 75%, vendor-biased; vendor blogs cite a 66% average) |
 | Annual plan value | $175 | $262.50 | HomeAdvisor maintenance $175–$350 (via Search Sherpa); base = midpoint |
 | Office hours saved per month | 20 | 40 | assumption |
 | Cost per hour | $20 | $25 | assumption |
@@ -53,13 +53,13 @@ One residential HVAC contractor running Housecall Pro, Jobber or ServiceTitan, w
 
 | Driver | Formula | Conservative | Base |
 |---|---|---|---|
-| Missed calls recovered | calls × missed × lead share × lost share × conversion × job value | $1,220 | $5,860 |
+| Missed calls recovered | calls × missed × lead share × lost share × conversion × job value | $1,200 | $5,750 |
 | Unsold-estimate follow-up | extra replacements × system value | $1,880 | $3,750 |
 | Membership renewals | members × extra renewal rate ÷ 12 × plan value | $220 | $660 |
 | Staff hours saved | hours × hourly cost | $400 | $1,000 |
-| **Total per month** | | **$3,720** | **$11,270** |
+| **Total per month** | | **$3,700** | **$11,160** |
 | Suggested Growth tier price (inference, see §4) | | $1,497 | $1,497 |
-| **Net gain per month** | | **$2,223** | **$9,773** |
+| **Net gain per month** | | **$2,203** | **$9,663** |
 | Return on Growth price | | 2.5x | 7.5x |
 
 Sanity check: NAICS 238220 averages about $3.5M revenue per establishment (computed, skewed by large firms). The base total is under 4% of that.
@@ -137,7 +137,7 @@ API grades come from supergood.ai, which sells unofficial API access. The access
 - Unsold-estimate value.
 - Active memberships.
 - Membership closing ratio: techs ≥30%; CSRs can exceed 60% on inbound.
-- Renewal rate (86%+ healthy).
+- Renewal rate (no sourced "healthy" benchmark; a vendor quoted by Contracting Business cites roughly 65% to 75%, vendor-biased).
 - Revenue per membership.
 - Labor % of revenue.
 - Lead turnover %.
@@ -159,7 +159,7 @@ API grades come from supergood.ai, which sells unofficial API access. The access
 
 - State a monthly payment or "as low as" price without Reg Z disclosures.
 - Diagnose equipment or promise a repair price before the diagnostic.
-- Handle a gas smell or carbon-monoxide alarm as routine. Escalate to the on-call tech at once and tell the caller to follow emergency-service instructions (inference; not in the notes).
+- Handle a gas smell or carbon-monoxide alarm as routine. Tell the caller to leave the building and call 911 from outside, end the call, then text the on-call tech an alert. Never transfer the caller live: PHMSA lists using a phone near a gas leak as something to avoid ([PHMSA](https://primis.phmsa.dot.gov/stakeholder-comms/emergencyresponse/)). The exact script needs owner, counsel and insurer sign-off (inference; not in the notes).
 - Make outbound AI calls without consent.
 
 ## 10. Compliance flags
@@ -209,3 +209,13 @@ API grades come from supergood.ai, which sells unofficial API access. The access
 - https://cslb.ca.gov/Resources/IndustryBulletins/2020/20-21_Advertising_on_Vehicles.pdf
 - https://www.wipfli.com/insights/articles/fi-understand-triggering-terms-to-keep-your-advertising-in-compliance
 - https://consumer.ftc.gov/articles/buyers-remorse-ftcs-cooling-rule-may-help
+
+
+## Corrections (2026-10-07 fact-check)
+
+- Lead cost $127.74 → scoped as Google search-ad leads for AC installation and repair, Apr 2024–Mar 2025 (LocaliQ).
+- "Healthy programs renew 86%+" (cited to Contracting Business; not in the article) → removed; replaced with a vendor quote there of roughly 65% to 75% retention (vendor-biased). Same in the §3 renewal-rate assumption and the §8 KPI.
+- §3 unanswered callers who go elsewhere: 51% (Invoca) → 50% [assumption].
+- §3 recomputed (400 calls, 38% leads, 45% conversion, job value $250 / $350): missed calls recovered $1,220 / $5,860 → $1,200 / $5,750 (400 × 14% × 38% × 50% × 45% × $250 = $1,197; 400 × 48% × 38% × 50% × 45% × $350 = $5,746).
+- §3 total per month $3,720 / $11,270 → $3,700 / $11,160; net gain $2,223 / $9,773 → $2,203 / $9,663; return on Growth price unchanged (2.5x / 7.5x); base total still under 4% of $3.5M revenue.
+- §9 gas smell or CO alarm: "escalate to the on-call tech at once" → caller leaves and calls 911 from outside, the AI ends the call and texts the tech; no live transfer (PHMSA).
