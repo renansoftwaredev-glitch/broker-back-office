@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { loadAllPacks } from "@/lib/packs/load";
 import { segmentFilterSchema } from "@/lib/segments/schema";
@@ -136,5 +138,27 @@ describe.each(packs.map((p) => [p.key, p] as const))("pack %s roi_inputs", (_key
       expect(variables.length, formula).toBeGreaterThan(0);
       for (const v of variables) expect(names.has(v), `${formula}: no input "${v}"`).toBe(true);
     }
+  });
+});
+
+// docs/offers/starter/FACT-CHECK.md: figures that the research copied wrongly and that must not return to the pack JSON.
+describe("fact-check corrections", () => {
+  const files = ["base", "overlays"].flatMap((dir) =>
+    readdirSync(join("packs", dir)).filter((f) => f.endsWith(".json")).map((f) => [`${dir}/${f}`, readFileSync(join("packs", dir, f), "utf8")] as const),
+  );
+
+  test.each(["51%", "86%", "52,000", "$25–$300", "$25-$300"])("no pack JSON contains %s", (banned) => {
+    for (const [name, text] of files) expect(text, name).not.toContain(banned);
+  });
+
+  test("missed-caller loss is the 0.50 assumption and the plumbing ticket is the sourced $341", () => {
+    const input = (key: string, name: string) =>
+      (packs.find((p) => p.key === key)!.extensions.roi_inputs as { inputs: { name: string; conservative: number | null; base: number | null; source: string }[] }).inputs.find((i) => i.name === name)!;
+    for (const key of ["job-estimate", "hvac", "plumbing"]) {
+      const loss = input(key, "unanswered_callers_who_go_elsewhere");
+      expect([loss.conservative, loss.base], key).toEqual([0.5, 0.5]);
+      expect(loss.source, key).toMatch(/^assumption/);
+    }
+    expect(input("plumbing", "value_of_a_recovered_job").base).toBe(341);
   });
 });
