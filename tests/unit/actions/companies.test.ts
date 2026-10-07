@@ -51,11 +51,23 @@ test("updates only the given fields, scoped to the client", async () => {
   expect(call.filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "id", 8]]));
 });
 
-test("custom replaces the stored values on update and is validated", async () => {
-  fake.ok("field_definitions.select", [industry]);
-  expect(await updateCompany({ client_id: 7, id: 8, custom: {} })).toMatchObject({ ok: false, fieldErrors: { "custom.industry": "Required" } });
-  await updateCompany({ client_id: 7, id: 8, custom: { industry: "Legal" } });
-  expect(fake.one("companies.update").payload).toEqual({ custom: { industry: "Legal" } });
+test("custom is merged over the stored values on update; null removes a key", async () => {
+  fake.ok("field_definitions.select", [industry, { key: "employees", type: "number", options: null, required: false }]);
+  fake.ok("companies.select", { custom: { industry: "HVAC", employees: 12 } });
+  await updateCompany({ client_id: 7, id: 8, custom: { employees: "15" } });
+  expect(fake.one("companies.update").payload).toEqual({ custom: { industry: "HVAC", employees: 15 } });
+  await updateCompany({ client_id: 7, id: 8, custom: { employees: null } });
+  expect(fake.all("companies.update")[1]?.payload).toEqual({ custom: { industry: "HVAC" } });
+  expect(await updateCompany({ client_id: 7, id: 8, custom: { industry: null } })).toMatchObject({
+    ok: false,
+    fieldErrors: { "custom.industry": "Required" },
+  });
+  expect(fake.all("companies.update")).toHaveLength(2);
+});
+
+test("update of a company that is not there is not found, before any validation", async () => {
+  fake.ok("companies.select", null);
+  expect(await updateCompany({ client_id: 7, id: 8, custom: {} })).toEqual({ ok: false, error: "Company not found." });
 });
 
 test("update: nothing to change, not found, and database errors", async () => {

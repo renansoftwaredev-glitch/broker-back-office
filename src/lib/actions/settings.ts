@@ -68,11 +68,15 @@ export async function upsertFieldDefinition(input: z.input<typeof fieldSchema>):
     const { data, supabase } = await begin(fieldSchema, input);
     const { data: siblings, error: listError } = await supabase
       .from("field_definitions")
-      .select("id, key, position")
+      .select("id, key, type, position")
       .eq("client_id", data.client_id)
       .eq("object", data.object);
     if (listError) throw dbFailure(listError, "save the field");
     const existing = siblings?.find((s) => s.key === data.key);
+    // Stored custom values follow the type (a number field holds numbers, money holds cents), so it cannot change.
+    if (existing && existing.type !== data.type) {
+      throw invalid({ type: "A field's type cannot be changed. Add a new field instead." });
+    }
     const options = hasOptions(data.type) ? (data.options ?? null) : null;
     const attributes = { label: data.label, type: data.type, options, required: data.required };
     const { data: rows, error } = existing

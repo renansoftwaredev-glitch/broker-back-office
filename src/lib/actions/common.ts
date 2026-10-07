@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { normalizePhone } from "@/lib/contacts/phone";
 import type { Json } from "@/lib/database.types";
-import { validateCustom } from "@/lib/fields/validate";
+import { mergeCustom, validateCustom } from "@/lib/fields/validate";
 import { createServerSupabase } from "@/lib/supabase/server";
 import type { ActionResult } from "./result";
 
@@ -144,28 +144,50 @@ export async function checkTeam(supabase: Supabase, userId: string, clientId: nu
   if (Object.keys(errors).length > 0) throw invalid(errors);
 }
 
+const RECORDS = {
+  contact: { table: "contacts", label: "Contact" },
+  company: { table: "companies", label: "Company" },
+  opportunity: { table: "opportunities", label: "Opportunity" },
+} as const;
+
+type References = {
+  clientId: number;
+  object: keyof typeof RECORDS;
+  /** The custom values from the input; undefined leaves the stored values alone. */
+  custom?: Record<string, unknown>;
+  /** Users that must belong to the client's agency team, keyed by the input field they came from. */
+  people?: Record<string, string | null | undefined>;
+  /** The id of the record being updated. Its `custom` is then merged over the stored values (ruling 22). */
+  updating?: number;
+};
+
 // Validates `custom` against the client's field definitions for `object` (spec section 5) and checks that every
 // user in `people` is a team member. Throws one field-error response covering all problems; otherwise returns the
-// custom value to store (undefined when `custom` was not given, so an update leaves the stored value alone).
+// custom value to store (undefined when `custom` was not given).
 export async function checkReferences(
   supabase: Supabase,
   userId: string,
-  clientId: number,
-  object: "contact" | "company" | "opportunity",
-  custom: Record<string, unknown> | undefined,
-  people: Record<string, string | null | undefined> = {},
+  { clientId, object, custom, people = {}, updating }: References,
 ): Promise<Record<string, Json> | undefined> {
   const fieldErrors: Record<string, string> = {};
   let value: Record<string, Json> | undefined;
   if (custom) {
+    let stored: Record<string, unknown> = {};
+    if (updating !== undefined) {
+      const { table, label } = RECORDS[object];
+      const { data: row, error } = await supabase.from(table).select("custom").eq("client_id", clientId).eq("id", updating).maybeSingle();
+      if (error) throw dbFailure(error, `check the ${object}`);
+      if (!row) throw fail(`${label} not found.`);
+      stored = typeof row.custom === "object" && row.custom !== null && !Array.isArray(row.custom) ? row.custom : {};
+    }
     const { data: defs, error } = await supabase
       .from("field_definitions")
       .select("key, type, options, required")
       .eq("client_id", clientId)
       .eq("object", object);
     if (error) throw dbFailure(error, "check the custom fields");
-    const result = validateCustom(defs ?? [], custom);
-    if (result.ok) value = result.value as Record<string, Json>; // validateCustom only produces JSON values
+    const result = updating === undefined ? validateCustom(defs ?? [], custom) : mergeCustom(defs ?? [], stored, custom);
+    if (result.ok) value = result.value as Record<string, Json>; // validation only produces JSON values
     else for (const [key, message] of Object.entries(result.errors)) fieldErrors[`custom.${key}`] = message;
   }
   Object.assign(fieldErrors, await teamErrors(supabase, userId, clientId, people));

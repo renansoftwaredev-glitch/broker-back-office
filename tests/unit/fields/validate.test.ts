@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { validateCustom, type FieldDefinition } from "@/lib/fields/validate";
+import { mergeCustom, validateCustom, type FieldDefinition } from "@/lib/fields/validate";
 
 const def = (key: string, type: string, extra: Partial<FieldDefinition> = {}): FieldDefinition => ({ key, type, ...extra });
 const dd = (key: string, options: string[]) => def(key, "dropdown", { options });
@@ -74,7 +74,7 @@ describe("boolean", () => {
 
 describe("phone, email, url, text", () => {
   test("phone becomes E.164", () =>
-    expect(validateCustom([def("p", "phone")], { p: "(555) 123-4567" })).toEqual({ ok: true, value: { p: "+15551234567" } }));
+    expect(validateCustom([def("p", "phone")], { p: "(212) 555-1234" })).toEqual({ ok: true, value: { p: "+12125551234" } }));
   test("bad phone", () =>
     expect(validateCustom([def("p", "phone")], { p: "call me" })).toEqual({ ok: false, errors: { p: "Phone not valid" } }));
   test("email", () => {
@@ -122,5 +122,44 @@ describe("required, optional and unknown keys", () => {
     const result = validateCustom([def("__proto__", "text")], JSON.parse('{"__proto__": "x"}'));
     expect(result.ok && Object.getPrototypeOf(result.value)).toBe(Object.prototype);
     expect(result.ok && Object.keys(result.value)).toEqual(["__proto__"]);
+  });
+});
+
+describe("mergeCustom (an update's partial custom values over the stored ones)", () => {
+  const defs = [def("name", "text", { required: true }), money("job_value"), dd("kind", ["a", "b"]), def("note", "text")];
+  const stored = { name: "Ann", job_value: 750050, kind: "a" }; // job_value is stored as cents
+
+  test("unsent keys stay as stored, sent keys are converted", () =>
+    expect(mergeCustom(defs, stored, { note: " hi " })).toEqual({
+      ok: true,
+      value: { name: "Ann", job_value: 750050, kind: "a", note: "hi" },
+    }));
+  test("stored money is not converted again, a sent money value is", () => {
+    expect(mergeCustom(defs, stored, { kind: "b" })).toMatchObject({ ok: true, value: { job_value: 750050 } });
+    expect(mergeCustom(defs, stored, { job_value: "12.50" })).toMatchObject({ ok: true, value: { job_value: 1250 } });
+  });
+  test.each([null, "", "  "])("%j removes a key", (blank) =>
+    expect(mergeCustom(defs, stored, { kind: blank })).toEqual({ ok: true, value: { name: "Ann", job_value: 750050 } }));
+  test("undefined means not sent", () =>
+    expect(mergeCustom(defs, stored, { kind: undefined })).toEqual({ ok: true, value: stored }));
+  test("removing a required key is rejected", () =>
+    expect(mergeCustom(defs, stored, { name: null })).toEqual({ ok: false, errors: { name: "Required" } }));
+  test("a required key missing from the stored values is rejected even when it was not sent", () =>
+    expect(mergeCustom(defs, { kind: "a" }, { note: "x" })).toEqual({ ok: false, errors: { name: "Required" } }));
+  test("sending the missing required key fixes it", () =>
+    expect(mergeCustom(defs, { kind: "a" }, { name: "Bo" })).toEqual({ ok: true, value: { kind: "a", name: "Bo" } }));
+  test("a bad sent value and an unknown sent key are reported; a valid sibling is not blamed", () =>
+    expect(mergeCustom(defs, stored, { kind: "z", shoe: 9, name: "Bo" })).toEqual({
+      ok: false,
+      errors: { kind: "Must be one of: a, b", shoe: "Unknown field" },
+    }));
+  test("stored values that no longer match the definitions do not block an edit of other keys", () =>
+    expect(mergeCustom(defs, { name: "Ann", old_field: 1, kind: "gone" }, { note: "x" })).toEqual({
+      ok: true,
+      value: { name: "Ann", old_field: 1, kind: "gone", note: "x" },
+    }));
+  test("a stale stored key can be removed by sending null, but not set", () => {
+    expect(mergeCustom(defs, { name: "Ann", old_field: 1 }, { old_field: null })).toEqual({ ok: true, value: { name: "Ann" } });
+    expect(mergeCustom(defs, { name: "Ann" }, { old_field: 2 })).toEqual({ ok: false, errors: { old_field: "Unknown field" } });
   });
 });

@@ -36,7 +36,7 @@ test("creates a contact for the client and returns its id", async () => {
     first_name: " Ann ",
     last_name: "Lee",
     email: "ann@example.com",
-    phone: "(555) 123-4567",
+    phone: "(212) 555-1234",
     source: "web form",
     tags: ["vip", "vip", " hot "],
     location_id: 2,
@@ -49,7 +49,7 @@ test("creates a contact for the client and returns its id", async () => {
     first_name: "Ann",
     last_name: "Lee",
     email: "ann@example.com",
-    phone: "+15551234567",
+    phone: "+12125551234",
     source: "web form",
     tags: ["vip", "hot"],
     location_id: 2,
@@ -179,12 +179,13 @@ test("a failed field-definition lookup returns a plain message and writes nothin
 // ---------------------------------------------------------------- updateContact
 
 test("updates only the given fields, scoped to the client", async () => {
-  const result = await updateContact({ client_id: 7, id: 5, last_name: "Park", phone: "555.123.4567" });
+  const result = await updateContact({ client_id: 7, id: 5, last_name: "Park", phone: "212.555.1234" });
   expect(result).toEqual({ ok: true, data: { id: 5 } });
   const call = fake.one("contacts.update");
-  expect(call.payload).toEqual({ last_name: "Park", phone: "+15551234567" });
+  expect(call.payload).toEqual({ last_name: "Park", phone: "+12125551234" });
   expect(call.filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "id", 5]]));
   expect(fake.all("field_definitions.select")).toHaveLength(0); // custom untouched, so no lookup
+  expect(fake.all("contacts.select")).toHaveLength(0); // and the stored values are not read
 });
 
 test("null and blank clear a field", async () => {
@@ -192,13 +193,41 @@ test("null and blank clear a field", async () => {
   expect(fake.one("contacts.update").payload).toEqual({ phone: null, email: null, first_name: null, owner_user_id: null });
 });
 
-test("custom replaces the stored custom values and is validated like a create", async () => {
+test("custom is merged over the stored values: unsent keys stay, and stored money is not converted again", async () => {
   fake.ok("field_definitions.select", [systemType, jobValue]);
-  await updateContact({ client_id: 7, id: 5, custom: { system_type: "furnace", job_value: 12 } });
-  expect(fake.one("contacts.update").payload).toEqual({ custom: { system_type: "furnace", job_value: 1200 } });
-  const refused = await updateContact({ client_id: 7, id: 5, custom: { job_value: 12 } });
-  expect(refused).toMatchObject({ ok: false, fieldErrors: { "custom.system_type": "Required" } });
+  fake.ok("contacts.select", { custom: { system_type: "ac", job_value: 750050 } });
+  await updateContact({ client_id: 7, id: 5, custom: { job_value: "12.50" } });
+  expect(fake.one("contacts.update").payload).toEqual({ custom: { system_type: "ac", job_value: 1250 } });
+  expect(fake.one("contacts.select").filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "id", 5]]));
+  await updateContact({ client_id: 7, id: 5, custom: { system_type: "furnace" } });
+  expect(fake.all("contacts.update")[1]?.payload).toEqual({ custom: { system_type: "furnace", job_value: 750050 } });
+});
+
+test("a custom key set to null is removed; removing a required key is refused", async () => {
+  fake.ok("field_definitions.select", [systemType, jobValue]);
+  fake.ok("contacts.select", { custom: { system_type: "ac", job_value: 750050 } });
+  await updateContact({ client_id: 7, id: 5, custom: { job_value: null } });
+  expect(fake.one("contacts.update").payload).toEqual({ custom: { system_type: "ac" } });
+  const refused = await updateContact({ client_id: 7, id: 5, custom: { system_type: null } });
+  expect(refused).toEqual({
+    ok: false,
+    error: "Check the highlighted fields.",
+    fieldErrors: { "custom.system_type": "Required" },
+  });
   expect(fake.all("contacts.update")).toHaveLength(1);
+});
+
+test("a bad or unknown custom value on update is refused, and a contact that is not there is not found", async () => {
+  fake.ok("field_definitions.select", [systemType]);
+  fake.ok("contacts.select", { custom: { system_type: "ac" } });
+  const result = await updateContact({ client_id: 7, id: 5, custom: { system_type: "boat", shoe_size: 9 } });
+  expect(result).toMatchObject({
+    ok: false,
+    fieldErrors: { "custom.system_type": "Must be one of: furnace, ac", "custom.shoe_size": "Unknown field" },
+  });
+  fake.ok("contacts.select", null);
+  expect(await updateContact({ client_id: 7, id: 5, custom: {} })).toEqual({ ok: false, error: "Contact not found." });
+  expect(fake.all("contacts.update")).toHaveLength(0);
 });
 
 test("the client and the id cannot be changed", async () => {

@@ -26,21 +26,30 @@ export async function createContact(input: z.input<typeof createSchema>): Promis
   return attempt(async () => {
     const { data, supabase, userId } = await begin(createSchema, input);
     // A contact with no custom input still has its required fields enforced.
-    const custom = await checkReferences(supabase, userId, data.client_id, "contact", data.custom ?? {}, {
-      owner_user_id: data.owner_user_id,
+    const custom = await checkReferences(supabase, userId, {
+      clientId: data.client_id,
+      object: "contact",
+      custom: data.custom ?? {},
+      people: { owner_user_id: data.owner_user_id },
     });
     const { data: rows, error } = await supabase.from("contacts").insert({ ...data, custom }).select("id");
     return writtenId(rows, error, "save the contact", "Contact not found.");
   });
 }
 
-// Sends only the fields given; null or "" clears one. `custom`, when given, replaces the stored custom values
-// as a whole (the form submits every custom field), so required fields are enforced.
+// Sends only the fields given; null or "" clears one. `custom`, when given, is merged over the stored values
+// (a key set to null is removed) and the merged result is validated, so required fields are enforced.
 export async function updateContact(input: z.input<typeof updateSchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(updateSchema, input);
     const { client_id, id, custom: customValues, ...rest } = data;
-    const custom = await checkReferences(supabase, userId, client_id, "contact", customValues, { owner_user_id: rest.owner_user_id });
+    const custom = await checkReferences(supabase, userId, {
+      clientId: client_id,
+      object: "contact",
+      custom: customValues,
+      people: { owner_user_id: rest.owner_user_id },
+      updating: id,
+    });
     const { data: rows, error } = await supabase
       .from("contacts")
       .update(changes({ ...rest, custom }))

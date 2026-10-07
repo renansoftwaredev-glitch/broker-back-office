@@ -115,16 +115,16 @@ select is(
 
 -- guard rails
 select throws_ok(
-  $$select move_opportunity((select opp from fx), (select s_service from fx))$$, 'P0001',
+  $$select move_opportunity((select opp from fx), (select s_service from fx))$$, 'CR002',
   'stage does not belong to the opportunity''s pipeline', 'a stage of another pipeline raises');
 select throws_ok(
-  $$select move_opportunity((select opp from fx), (select s_other_client from fx))$$, 'P0001',
+  $$select move_opportunity((select opp from fx), (select s_other_client from fx))$$, 'CR002',
   'stage does not belong to the opportunity''s pipeline', 'a stage of another client raises');
 select throws_ok(
-  $$select move_opportunity((select opp from fx), null)$$, 'P0001',
+  $$select move_opportunity((select opp from fx), null)$$, 'CR002',
   'stage does not belong to the opportunity''s pipeline', 'a null stage raises');
 select throws_ok(
-  $$select move_opportunity((select opp from fx), 0)$$, 'P0001',
+  $$select move_opportunity((select opp from fx), 0)$$, 'CR002',
   'stage does not belong to the opportunity''s pipeline', 'a stage that does not exist raises');
 select is(
   (select array[stage_id::text, status] from opportunities where id = (select opp from fx)),
@@ -132,9 +132,9 @@ select is(
 select is(
   (select count(*) from activities where opportunity_id = (select opp from fx)), 4::bigint, 'refused moves write no activity');
 select throws_ok(
-  $$select move_opportunity(0, (select s_won from fx))$$, 'P0001', 'opportunity not found', 'an opportunity that does not exist raises');
+  $$select move_opportunity(0, (select s_won from fx))$$, 'CR001', 'opportunity not found', 'an opportunity that does not exist raises');
 select throws_ok(
-  $$select move_opportunity((select opp_c from fx), (select s_other_client from fx))$$, 'P0001', 'opportunity not found',
+  $$select move_opportunity((select opp_c from fx), (select s_other_client from fx))$$, 'CR001', 'opportunity not found',
   'a deal of another agency is not found, even with its own stage');
 
 -- ---------------------------------------------------------------- member of another agency
@@ -143,7 +143,7 @@ set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","a
 set local role authenticated;
 
 select throws_ok(
-  $$select move_opportunity((select opp from fx), (select s_quoted from fx))$$, 'P0001', 'opportunity not found',
+  $$select move_opportunity((select opp from fx), (select s_quoted from fx))$$, 'CR001', 'opportunity not found',
   'a member of another agency cannot move the deal');
 select lives_ok(
   $$select move_opportunity((select opp_c from fx), (select s_other_won from fx))$$, 'but can move their own agency''s deals');
@@ -160,7 +160,7 @@ select is(
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
 set local role authenticated;
 select throws_ok(
-  $$select move_opportunity((select opp from fx), (select s_quoted from fx))$$, 'P0001', 'opportunity not found',
+  $$select move_opportunity((select opp from fx), (select s_quoted from fx))$$, 'CR001', 'opportunity not found',
   'moving a deal needs MFA');
 
 reset role;

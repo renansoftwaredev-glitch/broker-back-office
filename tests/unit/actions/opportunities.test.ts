@@ -111,12 +111,25 @@ test("updates only the given fields; stage, pipeline and status can only change 
   expect(call.filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "id", 21]]));
 });
 
-test("update validates custom and owner like create", async () => {
-  fake.ok("field_definitions.select", [{ key: "install_date", type: "date", options: null, required: true }]);
-  expect(await updateOpportunity({ client_id: 7, id: 21, custom: {} })).toMatchObject({
+test("update merges custom over the stored values and validates the result; null removes a key", async () => {
+  const defs = [
+    { key: "install_date", type: "date", options: null, required: true },
+    { key: "lost_reason", type: "text", options: null, required: false },
+  ];
+  fake.ok("field_definitions.select", defs);
+  fake.ok("opportunities.select", { custom: { install_date: "2026-11-02", lost_reason: "price" } });
+  await updateOpportunity({ client_id: 7, id: 21, custom: { lost_reason: "timing" } });
+  expect(fake.one("opportunities.update").payload).toEqual({ custom: { install_date: "2026-11-02", lost_reason: "timing" } });
+  await updateOpportunity({ client_id: 7, id: 21, custom: { lost_reason: null } });
+  expect(fake.all("opportunities.update")[1]?.payload).toEqual({ custom: { install_date: "2026-11-02" } });
+  expect(await updateOpportunity({ client_id: 7, id: 21, custom: { install_date: null } })).toMatchObject({
     ok: false,
     fieldErrors: { "custom.install_date": "Required" },
   });
+  expect(fake.all("opportunities.update")).toHaveLength(2);
+});
+
+test("update validates the owner like create", async () => {
   fake.ok("clients.select", { agency_id: 3 });
   fake.ok("agency_members.select", []);
   expect(await updateOpportunity({ client_id: 7, id: 21, owner_user_id: STRANGER })).toMatchObject({
@@ -141,13 +154,21 @@ test("moves a deal with one database call", async () => {
 });
 
 test.each([
-  [{ code: "P0001", message: "opportunity not found" }, "Opportunity not found."],
-  [{ code: "P0001", message: "stage does not belong to the opportunity's pipeline" }, "That stage is not in this opportunity's pipeline."],
+  [{ code: "CR001", message: "opportunity not found" }, "Opportunity not found."],
+  [{ code: "CR002", message: "stage does not belong to the opportunity's pipeline" }, "That stage is not in this opportunity's pipeline."],
   [{ code: "42501", message: "permission denied for function move_opportunity" }, /do not have access/],
   [{ code: "23503", message: "violates foreign key constraint" }, /linked record/],
 ])("maps database error %j to a plain message", async (dbError, expected) => {
   fake.fail("rpc.move_opportunity", dbError);
   expect(await moveOpportunity(21, 12)).toMatchObject({ ok: false, error: typeof expected === "string" ? expected : expect.stringMatching(expected) });
+});
+
+test("the errors are told apart by code, not by message text", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  fake.fail("rpc.move_opportunity", { code: "P0001", message: "opportunity not found" });
+  expect(await moveOpportunity(21, 12)).toEqual({ ok: false, error: "Could not move the opportunity. Please try again." });
+  fake.fail("rpc.move_opportunity", { code: "CR001", message: "any wording at all" });
+  expect(await moveOpportunity(21, 12)).toEqual({ ok: false, error: "Opportunity not found." });
 });
 
 test("an unknown database error does not leak its text", async () => {

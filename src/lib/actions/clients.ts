@@ -2,14 +2,12 @@
 
 import { z } from "zod";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { timeZone } from "./common";
 import type { ActionResult } from "./result";
-
-// Intl lists canonical zones only, and "UTC" (the clients.timezone default) is not one of them.
-const timeZones = new Set([...Intl.supportedValuesOf("timeZone"), "UTC"]);
 
 const createClientSchema = z.object({
   name: z.string().trim().min(1, "Enter a name"),
-  timezone: z.string().refine((tz) => timeZones.has(tz), "Choose a valid time zone"),
+  timezone: timeZone,
   location: z.object({
     name: z.string().trim().min(1, "Enter a location name"),
     address: z.string().trim().optional(),

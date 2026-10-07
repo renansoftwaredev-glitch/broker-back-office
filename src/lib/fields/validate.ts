@@ -105,3 +105,28 @@ export function validateCustom(defs: FieldDefinition[], input: Record<string, un
   // fromEntries defines own properties, so a field called "__proto__" cannot change the prototype
   return Object.keys(errors).length ? { ok: false, errors } : { ok: true, value: Object.fromEntries(entries) };
 }
+
+// An update's partial `custom` laid over the stored values (controller ruling 22): unsent keys stay, a key sent
+// as null (or blank) is removed, and required fields must be present in the result.
+// Only the sent values are validated and converted. Stored values are already in stored form (money is cents),
+// so validating them again would multiply money by 100, and one stale stored value would block every edit.
+export function mergeCustom(
+  defs: FieldDefinition[],
+  stored: Record<string, unknown>,
+  patch: Record<string, unknown>,
+): CustomResult {
+  const sent = Object.entries(patch).filter(([, value]) => value !== undefined);
+  const sentValues = Object.fromEntries(sent.filter(([, value]) => !isBlank(value)));
+  const checked = validateCustom(defs.filter((def) => Object.hasOwn(sentValues, def.key)), sentValues);
+  const errors = checked.ok ? {} : { ...checked.errors };
+
+  const merged = new Map(Object.entries(stored));
+  for (const [key] of sent) merged.delete(key);
+  if (checked.ok) for (const [key, value] of Object.entries(checked.value)) merged.set(key, value);
+
+  // Sent values were judged above; every other required field must already be stored.
+  for (const def of defs) {
+    if (def.required && !Object.hasOwn(sentValues, def.key) && isBlank(merged.get(def.key))) errors[def.key] = "Required";
+  }
+  return Object.keys(errors).length ? { ok: false, errors } : { ok: true, value: Object.fromEntries(merged) };
+}

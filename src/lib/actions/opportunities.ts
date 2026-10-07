@@ -29,8 +29,11 @@ const moveSchema = z.object({ id: recordId(), stage_id: recordId() });
 export async function createOpportunity(input: z.input<typeof createSchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(createSchema, input);
-    const custom = await checkReferences(supabase, userId, data.client_id, "opportunity", data.custom ?? {}, {
-      owner_user_id: data.owner_user_id,
+    const custom = await checkReferences(supabase, userId, {
+      clientId: data.client_id,
+      object: "opportunity",
+      custom: data.custom ?? {},
+      people: { owner_user_id: data.owner_user_id },
     });
     const { data: stage, error: stageError } = await supabase
       .from("pipeline_stages")
@@ -47,12 +50,19 @@ export async function createOpportunity(input: z.input<typeof createSchema>): Pr
   });
 }
 
-// Sends only the fields given. `custom`, when given, replaces the stored custom values as a whole.
+// Sends only the fields given. `custom`, when given, is merged over the stored values (a key set to null is
+// removed) and the merged result is validated.
 export async function updateOpportunity(input: z.input<typeof updateSchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(updateSchema, input);
     const { client_id, id, custom: customValues, ...rest } = data;
-    const custom = await checkReferences(supabase, userId, client_id, "opportunity", customValues, { owner_user_id: rest.owner_user_id });
+    const custom = await checkReferences(supabase, userId, {
+      clientId: client_id,
+      object: "opportunity",
+      custom: customValues,
+      people: { owner_user_id: rest.owner_user_id },
+      updating: id,
+    });
     const { data: rows, error } = await supabase
       .from("opportunities")
       .update(changes({ ...rest, custom }))
@@ -69,10 +79,9 @@ export async function moveOpportunity(id: number, stageId: number): Promise<Acti
   return attempt(async () => {
     const { data, supabase } = await begin(moveSchema, { id, stage_id: stageId });
     const { error } = await supabase.rpc("move_opportunity", { p_opportunity_id: data.id, p_stage_id: data.stage_id });
-    if (error?.message === "opportunity not found") throw fail("Opportunity not found.");
-    if (error?.message === "stage does not belong to the opportunity's pipeline") {
-      throw fail("That stage is not in this opportunity's pipeline.");
-    }
+    // SQLSTATEs raised by move_opportunity (migration 20261007225722)
+    if (error?.code === "CR001") throw fail("Opportunity not found.");
+    if (error?.code === "CR002") throw fail("That stage is not in this opportunity's pipeline.");
     if (error) throw dbFailure(error, "move the opportunity");
     return { ok: true, data: { id: data.id } };
   });

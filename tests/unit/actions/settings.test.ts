@@ -67,13 +67,28 @@ test("the first field of an object gets position 0", async () => {
 });
 
 test("an existing key is updated in place: label, type, options and required change, the key and position do not", async () => {
-  fake.ok("field_definitions.select", [{ id: 1, key: "a", position: 0 }, { id: 2, key: "system_type", position: 1 }]);
+  fake.ok("field_definitions.select", [
+    { id: 1, key: "a", type: "text", position: 0 },
+    { id: 2, key: "system_type", type: "dropdown", position: 1 },
+  ]);
   fake.ok("field_definitions.update", [{ id: 2 }]);
   expect(await upsertFieldDefinition({ ...newField, label: "Equipment" })).toEqual({ ok: true, data: { id: 2 } });
   expect(fake.all("field_definitions.insert")).toHaveLength(0);
   const call = fake.one("field_definitions.update");
   expect(call.payload).toEqual({ label: "Equipment", type: "dropdown", options: ["furnace", "ac"], required: true });
   expect(call.filters).toEqual(expect.arrayContaining([["eq", "id", 2], ["eq", "client_id", 7]]));
+});
+
+test("a field keeps its type, because stored values already follow it (number to money would break integer cents)", async () => {
+  fake.ok("field_definitions.select", [{ id: 2, key: "system_type", type: "number", position: 1 }]);
+  const result = await upsertFieldDefinition({ ...newField, type: "money", options: undefined });
+  expect(result).toEqual({
+    ok: false,
+    error: "Check the highlighted fields.",
+    fieldErrors: { type: "A field's type cannot be changed. Add a new field instead." },
+  });
+  expect(fake.all("field_definitions.update")).toHaveLength(0);
+  expect(fake.all("field_definitions.insert")).toHaveLength(0);
 });
 
 test("options are required for dropdown and multi-select, and dropped for other types", async () => {
@@ -246,13 +261,13 @@ test("setTagOptions refuses blank tags and reports a client the caller cannot se
 
 test("a new location is inserted with its phone in E.164", async () => {
   fake.ok("locations.insert", [{ id: 12 }]);
-  const result = await upsertLocation({ client_id: 7, name: " Main office ", address: "1 Main St", phone: "(555) 123-4567", timezone: "America/Chicago" });
+  const result = await upsertLocation({ client_id: 7, name: " Main office ", address: "1 Main St", phone: "(212) 555-1234", timezone: "America/Chicago" });
   expect(result).toEqual({ ok: true, data: { id: 12 } });
   expect(fake.one("locations.insert").payload).toEqual({
     client_id: 7,
     name: "Main office",
     address: "1 Main St",
-    phone: "+15551234567",
+    phone: "+12125551234",
     timezone: "America/Chicago",
   });
 });
