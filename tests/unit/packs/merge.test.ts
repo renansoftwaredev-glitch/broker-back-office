@@ -89,6 +89,17 @@ describe("mergePack", () => {
     expect(overlay).toEqual(overlayBefore);
   });
 
+  test("an overlay segment may use a custom field defined by the overlay or the base", () => {
+    const custom = (key: string) => ({ key: `by_${key}`, name: key, filter: { all: [{ field: `custom.${key}`, op: "not_empty" as const }] } });
+    const m = mergePack(base, ov({ fields: [f("system_age")], segments: [custom("system_age"), custom("address")] }));
+    expect(m.segments.map((s) => s.key)).toEqual(["cold", "hot", "by_system_age", "by_address"]);
+  });
+
+  test("rejects an overlay segment that uses a custom field nobody defines", () => {
+    const bad = { key: "bad", name: "Bad", filter: { all: [{ field: "custom.nope", op: "not_empty" as const }] } };
+    expect(() => mergePack(base, ov({ segments: [bad] }))).toThrow(/Invalid merged pack hvac[\s\S]*nope/);
+  });
+
   test("rejects an overlay that targets a different base", () => {
     expect(() => mergePack(base, ov({ base: "visit" }))).toThrow(/targets base "visit"/);
   });
@@ -155,8 +166,36 @@ describe("loadAllPacks", () => {
   test("throws on duplicate pack key and version across files", () => {
     const root = makeRoot({
       "base/job-estimate.json": base,
-      "overlays/clash.json": ov({ key: "job-estimate", version: 1 }),
+      "overlays/first.json": ov(),
+      "overlays/second.json": ov({ name: "HVAC again" }),
     });
-    expect(() => loadAllPacks(root)).toThrow(/duplicate pack job-estimate v1/);
+    expect(() => loadAllPacks(root)).toThrow(/second\.json: duplicate pack hvac v1/);
+  });
+
+  test("a base file must have key equal to its archetype", () => {
+    const root = makeRoot({
+      "base/job-estimate.json": base,
+      "base/mismatch.json": { ...visit, key: "restaurant" },
+    });
+    expect(() => loadAllPacks(root)).toThrow(/mismatch\.json[\s\S]*key "restaurant"[\s\S]*archetype "visit"/);
+  });
+
+  test("an overlay key may not equal a base key", () => {
+    const root = makeRoot({
+      "base/job-estimate.json": base,
+      "base/visit.json": visit,
+      "overlays/clash.json": ov({ key: "visit" }),
+      "overlays/self-clash.json": ov({ key: "job-estimate", version: 2 }),
+      "overlays/fine.json": ov(),
+    });
+    expect.assertions(3);
+    try {
+      loadAllPacks(root);
+    } catch (e) {
+      const msg = (e as Error).message;
+      expect(msg).toMatch(/clash\.json: overlay key "visit" is already a base key/);
+      expect(msg).toMatch(/self-clash\.json: overlay key "job-estimate" is already a base key/);
+      expect(msg).not.toContain("fine.json");
+    }
   });
 });

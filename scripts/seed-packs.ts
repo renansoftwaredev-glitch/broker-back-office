@@ -19,10 +19,7 @@ async function main() {
   const db = createClient<Database>(url, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } });
   // JSON round trip so the comparison sees exactly what jsonb stores (no undefined keys).
   const packs = loadAllPacks(process.argv[2]).map((p) => ({ pack: p, definition: JSON.parse(JSON.stringify(p)) as NonNullable<Json> }));
-  if (!packs.length) {
-    console.log("No packs found; nothing to seed");
-    return;
-  }
+  if (!packs.length) throw new Error(`No packs found in ${process.argv[2] ?? "./packs"}; refusing to seed nothing`);
 
   const { data: existing, error } = await db
     .from("packs")

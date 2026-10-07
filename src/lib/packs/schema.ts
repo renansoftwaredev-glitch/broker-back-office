@@ -52,13 +52,31 @@ const lists = {
   extensions: z.record(z.string(), z.unknown()),
 };
 
-export const packSchema = z.strictObject({
-  key: packKey,
-  version: z.number().int().min(1),
-  name: text,
-  archetype: z.enum(["appointment", "membership", "job-estimate", "consult", "visit", "b2b"]),
-  ...lists,
-});
+export const packSchema = z
+  .strictObject({
+    key: packKey,
+    version: z.number().int().min(1),
+    name: text,
+    archetype: z.enum(["appointment", "membership", "job-estimate", "consult", "visit", "b2b"]),
+    ...lists,
+  })
+  .check((ctx) => {
+    // Segments filter contacts, so custom.<key> must name a contact field of this pack.
+    const contactFields = new Set(ctx.value.fields.filter((f) => f.object === "contact").map((f) => f.key));
+    ctx.value.segments.forEach((segment, i) =>
+      segment.filter.all.forEach((condition, j) => {
+        if (!condition.field.startsWith("custom.")) return;
+        const key = condition.field.slice("custom.".length);
+        if (contactFields.has(key)) return;
+        ctx.issues.push({
+          code: "custom",
+          message: `segment "${segment.key}" uses ${condition.field}, but the pack defines no contact field "${key}"`,
+          input: ctx.value,
+          path: ["segments", i, "filter", "all", j, "field"],
+        });
+      }),
+    );
+  });
 
 export const overlaySchema = z.strictObject({
   key: packKey,

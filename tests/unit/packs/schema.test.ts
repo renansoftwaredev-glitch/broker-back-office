@@ -88,6 +88,25 @@ describe("packSchema", () => {
     const seg = { key: "s", name: "S", filter: { all: [{ field: "password", op: "eq", value: "x" }] } };
     expect(packSchema.safeParse(pack({ segments: [seg] })).success).toBe(false);
   });
+
+  describe("segments using custom fields", () => {
+    const segOn = (field: string) => ({ key: "s", name: "S", filter: { all: [{ field, op: "not_empty" }] } });
+
+    test("accepts custom.<key> when the pack defines that contact field", () => {
+      expect(packSchema.safeParse(pack({ segments: [segOn("custom.address")] })).success).toBe(true);
+    });
+
+    test("rejects custom.<key> when the pack defines no field with that key", () => {
+      const r = packSchema.safeParse(pack({ segments: [segOn("custom.missing")] }));
+      expect(r.success).toBe(false);
+      expect(JSON.stringify(r.error?.issues)).toContain("missing");
+    });
+
+    test("rejects custom.<key> when the field belongs to another object (segments filter contacts)", () => {
+      const opp = { ...field("deal_size"), object: "opportunity" };
+      expect(packSchema.safeParse(pack({ fields: [opp], segments: [segOn("custom.deal_size")] })).success).toBe(false);
+    });
+  });
 });
 
 describe("overlaySchema", () => {
@@ -126,8 +145,28 @@ describe("segmentFilterSchema", () => {
     expect(segmentFilterSchema.safeParse({ all: [{ field: f, op: "eq", value: "x" }] }).success).toBe(false);
   });
 
-  test.each(["eq", "neq", "contains", "gte", "lte", "older_than_days", "newer_than_days", "is_empty", "not_empty"])("accepts op %s", (op) => {
-    expect(segmentFilterSchema.safeParse({ all: [{ field: "email", op }] }).success).toBe(true);
+  const ok = (condition: Record<string, unknown>) => segmentFilterSchema.safeParse({ all: [condition] }).success;
+
+  test.each(["eq", "neq", "gte", "lte"])("op %s needs a value", (op) => {
+    expect(ok({ field: "email", op })).toBe(false);
+    expect(ok({ field: "email", op, value: "x" })).toBe(true);
+  });
+
+  test.each(["is_empty", "not_empty"])("op %s needs no value", (op) => {
+    expect(ok({ field: "email", op })).toBe(true);
+  });
+
+  test("contains needs a value and is only valid for tags", () => {
+    expect(ok({ field: "tags", op: "contains", value: "vip" })).toBe(true);
+    expect(ok({ field: "tags", op: "contains" })).toBe(false);
+    for (const field of ["email", "phone", "source", "created_at", "custom.notes"]) {
+      expect(ok({ field, op: "contains", value: "x" })).toBe(false);
+    }
+  });
+
+  test.each(["older_than_days", "newer_than_days"])("%s needs a positive integer", (op) => {
+    for (const value of [1, 30, 365]) expect(ok({ field: "created_at", op, value })).toBe(true);
+    for (const value of [0, -5, 1.5, "30", true, undefined]) expect(ok({ field: "created_at", op, value })).toBe(false);
   });
 
   test("rejects unknown op, missing all, and non-array all", () => {
@@ -138,7 +177,7 @@ describe("segmentFilterSchema", () => {
 
   test("accepts string, number and boolean values", () => {
     for (const value of ["x", 30, true]) {
-      expect(segmentFilterSchema.safeParse({ all: [{ field: "created_at", op: "older_than_days", value }] }).success).toBe(true);
+      expect(segmentFilterSchema.safeParse({ all: [{ field: "created_at", op: "eq", value }] }).success).toBe(true);
     }
   });
 });

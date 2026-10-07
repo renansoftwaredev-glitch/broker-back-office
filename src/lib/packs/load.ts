@@ -34,6 +34,7 @@ export function loadAllPacks(rootDir: string = join(process.cwd(), "packs")): Pa
     const file = join("base", name);
     try {
       const pack = packSchema.parse(read(join(rootDir, file)));
+      if (pack.key !== pack.archetype) throw new Error(`base pack key "${pack.key}" must equal its archetype "${pack.archetype}"`);
       bases.set(pack.key, pack);
       add(pack);
     } catch (e) {
@@ -45,6 +46,7 @@ export function loadAllPacks(rootDir: string = join(process.cwd(), "packs")): Pa
     const file = join("overlays", name);
     try {
       const overlay = overlaySchema.parse(read(join(rootDir, file)));
+      if (bases.has(overlay.key)) throw new Error(`overlay key "${overlay.key}" is already a base key`);
       const base = bases.get(overlay.base);
       if (!base) throw new Error(`unknown base "${overlay.base}"`);
       add(mergePack(base, overlay));
