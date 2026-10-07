@@ -32,7 +32,7 @@ npm run dev
 | Script | Does |
 | --- | --- |
 | `npm run dev` / `build` | Next.js dev server / production build |
-| `npm run typecheck` | `tsc --noEmit` (run `npm run build` or `npx next typegen` once first so route types exist) |
+| `npm run typecheck` | `next typegen && tsc --noEmit` |
 | `npm run lint` | ESLint |
 | `npm test` | Vitest unit tests (`tests/unit`) |
 | `npm run test:db` | pgTAP database tests (`supabase test db`, needs local Supabase) |
