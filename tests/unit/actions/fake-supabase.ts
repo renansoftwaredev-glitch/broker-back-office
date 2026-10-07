@@ -47,8 +47,8 @@ class FakeSupabase {
     return Promise.resolve(this.results.get(call.key) ?? { data: null, error: null });
   }
 
-  from(table: string) {
-    const call: Call = { key: `${table}.select`, filters: [] };
+  // A query builder: every method records itself on `call` (a write also names the call), and awaiting it runs the call.
+  private query(table: string | null, call: Call) {
     const query: unknown = new Proxy(
       {},
       {
@@ -58,7 +58,7 @@ class FakeSupabase {
             return (resolve: (r: Result) => unknown, reject: (e: unknown) => unknown) => this.run(call).then(resolve, reject);
           }
           return (...args: unknown[]) => {
-            if (WRITES.has(prop)) {
+            if (table && WRITES.has(prop)) {
               call.key = `${table}.${prop}`;
               call.payload = args[0];
               call.options = args[1]; // upsert's { onConflict }
@@ -73,8 +73,13 @@ class FakeSupabase {
     return query;
   }
 
+  from(table: string) {
+    return this.query(table, { key: `${table}.select`, filters: [] });
+  }
+
+  // rpc results can be chained too (.order, .range, ...); those land in `filters` like any other.
   rpc(name: string, args: unknown) {
-    return this.run({ key: `rpc.${name}`, payload: args, filters: [] });
+    return this.query(null, { key: `rpc.${name}`, payload: args, filters: [] });
   }
 
   client() {

@@ -484,6 +484,29 @@ isOneToOne: false
             "apply_pack":
 { Args: { "p_client_id": number,"p_pack_key": string,"p_pack_version": number }; Returns: Json
                            },
+"contacts_in_segment":
+{ Args: { "p_client_id": number,"p_filter": Json }; Returns: {
+              "client_id": number,
+"company_id": number | null,
+"created_at": string,
+"custom": NonNullable<Json>,
+"email": string | null,
+"first_name": string | null,
+"id": number,
+"last_name": string | null,
+"location_id": number | null,
+"owner_user_id": string | null,
+"phone": string | null,
+"source": string | null,
+"tags": (string)[],
+"updated_at": string
+            }[]
+                          SetofOptions: {
+        from: "*"
+        to: "contacts"
+        isOneToOne: false
+        isSetofReturn: true
+      } },
 "create_client_with_pack":
 { Args: { "p_agency_id": number,"p_location": Json,"p_name": string,"p_pack_key": string,"p_pack_version": number,"p_timezone": string }; Returns: number
                            },
