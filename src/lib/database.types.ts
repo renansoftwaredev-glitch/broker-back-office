@@ -481,7 +481,12 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
-            [_ in never]: never
+            "apply_pack":
+{ Args: { "p_client_id": number,"p_pack_key": string,"p_pack_version": number }; Returns: Json
+                           },
+"create_client_with_pack":
+{ Args: { "p_agency_id": number,"p_location": Json,"p_name": string,"p_pack_key": string,"p_pack_version": number,"p_timezone": string }; Returns: number
+                           }
           }
           Enums: {
             [_ in never]: never

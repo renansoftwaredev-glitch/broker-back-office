@@ -1,0 +1,72 @@
+"use server";
+
+import { z } from "zod";
+import { createServerSupabase } from "@/lib/supabase/server";
+import type { ActionResult } from "./result";
+
+// Intl lists canonical zones only, and "UTC" (the clients.timezone default) is not one of them.
+const timeZones = new Set([...Intl.supportedValuesOf("timeZone"), "UTC"]);
+
+const createClientSchema = z.object({
+  name: z.string().trim().min(1, "Enter a name"),
+  timezone: z.string().refine((tz) => timeZones.has(tz), "Choose a valid time zone"),
+  location: z.object({
+    name: z.string().trim().min(1, "Enter a location name"),
+    address: z.string().trim().optional(),
+    // Same format as the locations.phone check: E.164, or blank.
+    phone: z.string().trim().regex(/^(\+[1-9][0-9]{1,14})?$/, "Use international format, for example +14155550123").optional(),
+  }),
+  packKey: z.string().regex(/^[a-z0-9_-]+$/, "Choose a pack"),
+  packVersion: z.number().int("Choose a pack version").min(1, "Choose a pack version"),
+});
+
+// Plain messages only: the database error text is never passed on to the user.
+function describeError(error: { code?: string; message?: string }): string {
+  if (error.message === "pack not found") return "That pack does not exist.";
+  if (error.code === "42501") return "You cannot create clients in this agency. Sign in again with MFA and retry.";
+  if (error.code === "23514") return "Use international format for the phone number, for example +14155550123.";
+  console.error("create_client_with_pack failed", error);
+  return "Could not create the client. Please try again.";
+}
+
+// Creates a client in the caller's agency with its first location and the chosen pack, in one database call.
+export async function createClientWithPack(
+  input: z.input<typeof createClientSchema>,
+): Promise<ActionResult<{ clientId: number }>> {
+  const parsed = createClientSchema.safeParse(input);
+  if (!parsed.success) {
+    const fieldErrors: Record<string, string> = {};
+    for (const issue of parsed.error.issues) fieldErrors[issue.path.join(".")] ??= issue.message;
+    return { ok: false, error: "Check the highlighted fields.", fieldErrors };
+  }
+  const { name, timezone, location, packKey, packVersion } = parsed.data;
+
+  const supabase = await createServerSupabase();
+  const { data: auth } = await supabase.auth.getUser();
+  if (!auth.user) return { ok: false, error: "Sign in to create a client." };
+
+  // Row-level security shows the caller only their own agencies, and none until they have completed MFA.
+  const { data: memberships, error: membershipError } = await supabase
+    .from("agency_members")
+    .select("agency_id")
+    .eq("user_id", auth.user.id);
+  if (membershipError) return { ok: false, error: describeError(membershipError) };
+  const [membership, otherMembership] = memberships;
+  if (!membership) {
+    return { ok: false, error: "No agency found for your account. If you belong to one, complete MFA and retry." };
+  }
+  if (otherMembership) {
+    return { ok: false, error: "Your account belongs to more than one agency, which is not supported yet." };
+  }
+
+  const { data: clientId, error } = await supabase.rpc("create_client_with_pack", {
+    p_agency_id: membership.agency_id,
+    p_name: name,
+    p_timezone: timezone,
+    p_location: { name: location.name, address: location.address || null, phone: location.phone || null },
+    p_pack_key: packKey,
+    p_pack_version: packVersion,
+  });
+  if (error) return { ok: false, error: describeError(error) };
+  return { ok: true, data: { clientId } };
+}
