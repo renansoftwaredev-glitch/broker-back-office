@@ -45,3 +45,6 @@ next-env.d.ts
 /tests/e2e/.auth/
 /test-results/
 /playwright-report/
+
+# vitest cache
+/.vitest/

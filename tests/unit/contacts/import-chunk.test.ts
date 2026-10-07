@@ -1,0 +1,128 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+vi.mock("@/lib/supabase/server", async () => {
+  const { fake } = await import("../actions/fake-supabase");
+  return { createServerSupabase: async () => fake.client() };
+});
+
+import { importCsvChunk } from "@/lib/actions/import";
+import { fake } from "../actions/fake-supabase";
+
+const clientId = 7;
+const systemType = { key: "system_type", type: "dropdown", options: ["furnace", "ac"], required: true };
+
+beforeEach(() => {
+  fake.reset();
+  fake.ok("field_definitions.select", []);
+  fake.ok("rpc.import_contacts", [{ idx: 1, contact_id: 10, created: true }]);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+test('invalid phone becomes null with a row warning, row still imported', async () => {
+  const r = await importCsvChunk(clientId, [{ email: 'a@x.com', phone: 'call me' }]);
+  expect(r).toMatchObject({ ok: true, data: { created: 1, warnings: [{ row: 1, message: 'Phone not valid, left empty' }] } });
+  expect(fake.one("rpc.import_contacts").payload).toEqual({
+    p_client_id: clientId,
+    p_rows: [{ first_name: null, last_name: null, email: "a@x.com", phone: null, source: null, tags: [], custom: {} }],
+  });
+});
+
+test("sends the prepared rows in one call and counts created and updated from the result", async () => {
+  fake.ok("rpc.import_contacts", [
+    { idx: 1, contact_id: 10, created: true },
+    { idx: 2, contact_id: 10, created: false },
+    { idx: 3, contact_id: 11, created: false },
+  ]);
+  const r = await importCsvChunk(clientId, [
+    { email: "a@x.com", phone: "(212) 555-1234", tags: ["vip"] },
+    { email: "A@x.com", first_name: " Ann " },
+    { phone: "212.555.9999" },
+  ]);
+  expect(r).toEqual({ ok: true, data: { created: 1, updated: 2, warnings: [] } });
+  const { payload } = fake.one("rpc.import_contacts");
+  expect(payload).toMatchObject({ p_client_id: clientId, p_rows: [{ phone: "+12125551234", tags: ["vip"] }, { first_name: "Ann" }, { phone: "+12125559999" }] });
+});
+
+test("ids and other keys inside a row are dropped", async () => {
+  await importCsvChunk(clientId, [{ email: "a@x.com", client_id: 99, id: 5, owner_user_id: "x" } as never]);
+  const rows = (fake.one("rpc.import_contacts").payload as { p_rows: object[] }).p_rows;
+  expect(Object.keys(rows[0]!).sort()).toEqual(["custom", "email", "first_name", "last_name", "phone", "source", "tags"]);
+});
+
+test("custom values are checked against the client's contact fields; an invalid row is skipped and not sent", async () => {
+  fake.ok("field_definitions.select", [systemType]);
+  const r = await importCsvChunk(clientId, [
+    { email: "a@x.com", custom: { system_type: "boiler" } },
+    { email: "b@x.com", custom: { system_type: "ac" } },
+  ]);
+  expect(fake.one("field_definitions.select").filters).toEqual(
+    expect.arrayContaining([["eq", "client_id", clientId], ["eq", "object", "contact"]]),
+  );
+  expect(r).toMatchObject({ ok: true, data: { created: 1, warnings: [{ row: 1 }] } });
+  expect(r.ok && r.data.warnings[0]!.message).toContain("system_type");
+  expect((fake.one("rpc.import_contacts").payload as { p_rows: object[] }).p_rows).toMatchObject([{ email: "b@x.com", custom: { system_type: "ac" } }]);
+});
+
+test("when every row is skipped nothing is sent", async () => {
+  const r = await importCsvChunk(clientId, [{ phone: "call me" }, {}]);
+  expect(r).toMatchObject({ ok: true, data: { created: 0, updated: 0, warnings: [{ row: 1 }, { row: 1 }, { row: 2 }] } });
+  expect(fake.all("rpc.import_contacts")).toHaveLength(0);
+});
+
+test("an empty chunk imports nothing", async () => {
+  expect(await importCsvChunk(clientId, [])).toEqual({ ok: true, data: { created: 0, updated: 0, warnings: [] } });
+  expect(fake.all("rpc.import_contacts")).toHaveLength(0);
+});
+
+test("500 rows are accepted, 501 are refused before any query", async () => {
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ email: `p${i}@x.com` }));
+  expect(await importCsvChunk(clientId, rows(500))).toMatchObject({ ok: true });
+  fake.reset();
+  const r = await importCsvChunk(clientId, rows(501));
+  expect(r).toMatchObject({ ok: false, fieldErrors: { rows: expect.stringContaining("500") } });
+  expect(fake.calls).toEqual([]);
+});
+
+test.each([
+  ["a client id that is not a positive integer", 0, [{ email: "a@x.com" }]],
+  ["a row that is not an object", clientId, ["a@x.com"]],
+  ["tags that are not a list", clientId, [{ tags: "vip" }]],
+  ["a custom value that is not an object", clientId, [{ custom: "x" }]],
+])("refuses %s", async (_name, id, rows) => {
+  const r = await importCsvChunk(id, rows as never);
+  expect(r).toMatchObject({ ok: false, error: "Check the highlighted fields." });
+  expect(fake.calls).toEqual([]);
+});
+
+test("needs a signed-in user", async () => {
+  fake.user = null;
+  expect(await importCsvChunk(clientId, [{ email: "a@x.com" }])).toEqual({ ok: false, error: "Sign in to continue." });
+  expect(fake.all("rpc.import_contacts")).toHaveLength(0);
+});
+
+test("a client the user cannot reach gets the access message", async () => {
+  fake.fail("rpc.import_contacts", { code: "42501", message: 'new row violates row-level security policy for table "contacts"' });
+  const r = await importCsvChunk(clientId, [{ email: "a@x.com" }]);
+  expect(r).toEqual({ ok: false, error: "You do not have access to this client. Sign in again with MFA and retry." });
+});
+
+test("any other database error is a plain message with no SQL text, and the row values stay out of the log", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  fake.fail("rpc.import_contacts", { code: "XX000", message: 'relation "public.contacts" exploded' });
+  const r = await importCsvChunk(clientId, [{ email: "secret@x.com" }]);
+  expect(r).toEqual({ ok: false, error: "Could not import the contacts. Please try again." });
+  expect(JSON.stringify(log.mock.calls)).not.toContain("secret@x.com");
+});
+
+test("a failed field-definition lookup stops the import", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  fake.fail("field_definitions.select", { code: "XX000", message: "boom" });
+  expect(await importCsvChunk(clientId, [{ email: "a@x.com" }])).toEqual({
+    ok: false,
+    error: "Could not check the custom fields. Please try again.",
+  });
+  expect(fake.all("rpc.import_contacts")).toHaveLength(0);
+});

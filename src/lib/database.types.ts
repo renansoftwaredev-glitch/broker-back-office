@@ -487,6 +487,11 @@ isOneToOne: false
 "create_client_with_pack":
 { Args: { "p_agency_id": number,"p_location": Json,"p_name": string,"p_pack_key": string,"p_pack_version": number,"p_timezone": string }; Returns: number
                            },
+"import_contacts":
+{ Args: { "p_client_id": number,"p_rows": Json }; Returns: {
+              "contact_id": number,"created": boolean,"idx": number
+            }[]
+                           },
 "move_opportunity":
 { Args: { "p_opportunity_id": number,"p_stage_id": number }; Returns: undefined
                            }

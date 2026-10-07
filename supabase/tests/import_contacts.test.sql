@@ -1,0 +1,157 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+select plan(38);
+
+-- Fixtures (superuser; rolled back at the end).
+-- M  = staff of agency 1 (clients A and B)   M2 = owner of agency 2 (client C)
+-- Client A has four contacts: PhoneOnly (phone), Existing (email, tags, custom, no last name), Priority X (email only),
+-- Priority Y (phone only). Client C has one contact whose email and phone are also used in A.
+insert into auth.users (id) values
+  ('11111111-1111-1111-1111-111111111111'),
+  ('22222222-2222-2222-2222-222222222222');
+insert into agencies (name) values ('agency-1'), ('agency-2');
+insert into agency_members (agency_id, user_id, role)
+  select a.id, v.u::uuid, v.r
+  from agencies a
+  join (values
+    ('agency-1', '11111111-1111-1111-1111-111111111111', 'staff'),
+    ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r) on v.n = a.name;
+insert into clients (agency_id, name)
+  select a.id, v.cn from agencies a
+  join (values ('agency-1', 'A'), ('agency-1', 'B'), ('agency-2', 'C')) v (an, cn) on v.an = a.name;
+insert into contacts (client_id, first_name, phone)
+  select id, 'PhoneOnly', '+15551234567' from clients where name = 'A';
+insert into contacts (client_id, first_name, email, tags, custom)
+  select id, 'Existing', 'fill@x.com', '{a,b}', '{"k1":1,"k2":2}' from clients where name = 'A';
+insert into contacts (client_id, first_name, email)
+  select id, 'Priority X', 'x@x.com' from clients where name = 'A';
+insert into contacts (client_id, first_name, phone)
+  select id, 'Priority Y', '+12125551234' from clients where name = 'A';
+insert into contacts (client_id, first_name, email, phone)
+  select id, 'Other agency', 'john@x.com', '+15551234567' from clients where name = 'C';
+
+create temp table fx as
+select
+  (select id from clients where name = 'A') as a,
+  (select id from clients where name = 'B') as b,
+  (select id from clients where name = 'C') as c;
+grant select on fx to authenticated, anon;
+
+-- ---------------------------------------------------------------- member M (staff, MFA done)
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local role authenticated;
+
+select is((select count(*) from import_contacts((select a from fx), '[]'::jsonb)), 0::bigint,
+  'an empty array imports nothing and returns no rows');
+
+-- same email (any case) in one batch
+create temp table r1 as
+  select * from import_contacts((select a from fx), '[{"email":"John@X.com"},{"email":"john@x.com","first_name":"John"}]'::jsonb);
+select is((select count(*) from r1 where created), 1::bigint, 'same email in one batch -> one contact');
+select is((select array_agg(idx || ':' || created order by idx) from r1), array['1:true', '2:false'],
+  'rows are numbered from 1 in input order; the second only updated');
+select is((select count(distinct contact_id) from r1), 1::bigint, 'both rows report the same contact');
+select is((select first_name from contacts where client_id = (select a from fx) and lower(email) = 'john@x.com'), 'John',
+  'second row fills empty name');
+select is((select email from contacts where client_id = (select a from fx) and lower(email) = 'john@x.com'), 'John@X.com',
+  'the email is stored as first given');
+
+-- phone match, and the contact keeps its id
+create temp table r2 as
+  select * from import_contacts((select a from fx), '[{"phone":"+15551234567"}]'::jsonb);
+select is((select count(*) from r2 where created), 0::bigint, 'phone match updates existing');
+select is((select contact_id from r2), (select id from contacts where first_name = 'PhoneOnly'), 'and reports the existing contact');
+select is((select count(*) from contacts where client_id = (select a from fx) and phone = '+15551234567'), 1::bigint,
+  'no second contact with that phone in the client');
+
+-- other clients get their own contacts
+select is((select count(*) from import_contacts((select b from fx), '[{"email":"john@x.com"}]'::jsonb) where created), 1::bigint,
+  'other client gets its own contact');
+select is((select count(*) from contacts where client_id = (select a from fx) and lower(email) = 'john@x.com'), 1::bigint,
+  'and the first client still has just its own');
+select is((select count(*) from import_contacts((select b from fx), '[{"phone":"+15551234567"}]'::jsonb) where created), 1::bigint,
+  'a phone used in another client does not match');
+
+-- matched rows only fill gaps
+select lives_ok($$select * from import_contacts((select a from fx), '[{"email":"FILL@x.com","first_name":"Changed","last_name":"Filled"}]'::jsonb)$$,
+  'a row matching by email in another case is accepted');
+select is((select first_name from contacts where email = 'fill@x.com'), 'Existing', 'a filled column is never overwritten');
+select is((select last_name from contacts where email = 'fill@x.com'), 'Filled', 'an empty column is filled');
+
+create temp table r_tags as select * from import_contacts((select a from fx), '[{"email":"fill@x.com","tags":["b"," c ","c","","d"]}]'::jsonb);
+select is((select tags from contacts where email = 'fill@x.com'), array['a', 'b', 'c', 'd'], 'tags are unioned without duplicates, trimmed, blanks dropped');
+
+create temp table r_custom as select * from import_contacts((select a from fx), '[{"email":"fill@x.com","custom":{"k2":9,"k3":"x"}}]'::jsonb);
+select is((select custom from contacts where email = 'fill@x.com'), '{"k1":1,"k2":9,"k3":"x"}'::jsonb,
+  'custom is merged and incoming keys win');
+
+-- match order: email first, then phone
+create temp table r3 as
+  select * from import_contacts((select a from fx), '[{"email":"x@x.com","phone":"+12125551234","first_name":"Ignored"}]'::jsonb);
+select is((select contact_id from r3), (select id from contacts where first_name = 'Priority X'), 'email is matched before phone');
+select is((select phone from contacts where first_name = 'Priority X'), '+12125551234', 'the email match gets the missing phone');
+select is((select email from contacts where first_name = 'Priority Y'), null, 'the phone-only contact is left alone');
+
+create temp table r4 as
+  select * from import_contacts((select a from fx), '[{"email":"new@x.com","phone":"+15551234567"}]'::jsonb);
+select is((select array[contact_id::text, created::text] from r4),
+  array[(select id::text from contacts where first_name = 'PhoneOnly'), 'false'], 'phone is matched when the email matches nothing');
+select is((select email from contacts where first_name = 'PhoneOnly'), 'new@x.com', 'and the phone match gets the new email');
+
+-- rows created earlier in the same call are matched
+create temp table r5 as
+  select * from import_contacts((select a from fx), '[{"phone":"+14155550123"},{"phone":"+14155550123","last_name":"Ng"}]'::jsonb);
+select is((select count(*) from r5 where created), 1::bigint, 'same phone twice in one batch -> one contact');
+select is((select last_name from contacts where phone = '+14155550123' and client_id = (select a from fx)), 'Ng', 'second row fills the empty last name');
+
+-- no dedupe key
+select is((select count(*) from import_contacts((select a from fx), '[{"first_name":"Anon"},{"first_name":"Anon"}]'::jsonb) where created), 2::bigint,
+  'rows with neither email nor phone are always new contacts');
+select is((select count(*) from contacts where first_name = 'Anon' and client_id = (select a from fx)), 2::bigint, 'and both are stored');
+create temp table r_blank as select * from import_contacts((select a from fx), '[{"email":"  ","phone":"","first_name":" Blank "}]'::jsonb);
+select is((select array[first_name, coalesce(email, 'null'), coalesce(phone, 'null')] from contacts where first_name = 'Blank'),
+  array['Blank', 'null', 'null'], 'blank text is stored as null and trimmed');
+
+-- bad input leaves nothing behind
+select throws_ok(
+  $$select * from import_contacts((select a from fx), '[{"email":"atomic@x.com"},{"phone":"bad"}]'::jsonb)$$, '23514', null,
+  'a row the table refuses fails the whole call');
+select is((select count(*) from contacts where email = 'atomic@x.com'), 0::bigint, 'and the rows before it are not kept');
+select throws_ok($$select * from import_contacts((select a from fx), '{"a":1}'::jsonb)$$, '22023', 'rows must be a JSON array', 'rows must be an array');
+select throws_ok($$select * from import_contacts((select a from fx), null)$$, '22023', 'rows must be a JSON array', 'rows must not be null');
+
+-- another agency's client: row-level security refuses, and its contact is untouched
+select throws_ok(
+  $$select * from import_contacts((select c from fx), '[{"email":"john@x.com","first_name":"Hacked"}]'::jsonb)$$, '42501', null,
+  'a member cannot import into another agency''s client');
+
+reset role;
+select is((select first_name from contacts where client_id = (select c from fx)), 'Other agency', 'and that client''s contact is unchanged');
+
+-- ---------------------------------------------------------------- no MFA, no login
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local role authenticated;
+select throws_ok($$select * from import_contacts((select a from fx), '[{"email":"mfa@x.com"}]'::jsonb)$$, '42501', null, 'importing needs MFA');
+
+reset role;
+set local role anon;
+select throws_ok($$select * from import_contacts(1, '[]'::jsonb)$$, '42501', null, 'anon cannot call it');
+
+-- ---------------------------------------------------------------- catalog guards
+reset role;
+
+select is(
+  (select array_agg(has_function_privilege(r.role, 'public.import_contacts(bigint, jsonb)', 'execute') order by r.role)
+   from (values ('anon'), ('authenticated')) r (role)),
+  array[false, true], 'import_contacts is executable by authenticated only');
+select is(
+  (select count(*) from pg_proc
+   where oid = 'public.import_contacts(bigint, jsonb)'::regprocedure
+     and (prosecdef or proconfig is null or not proconfig @> array['search_path=""'])),
+  0::bigint, 'import_contacts is security invoker with an empty search_path');
+select is(
+  (select pg_get_function_result('public.import_contacts(bigint, jsonb)'::regprocedure)),
+  'TABLE(idx integer, contact_id bigint, created boolean)', 'import_contacts returns idx, contact_id and created');
+
+select * from finish();
+rollback;
