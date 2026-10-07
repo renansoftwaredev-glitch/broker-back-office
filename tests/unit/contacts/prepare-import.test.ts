@@ -3,6 +3,8 @@ import { prepareImportRows } from "@/lib/contacts/prepare-import";
 
 const systemType = { key: "system_type", type: "dropdown", options: ["furnace", "ac"], required: true };
 const jobValue = { key: "job_value", type: "money", options: null, required: false };
+const optIn = { key: "opt_in", type: "boolean", options: null, required: false };
+const rooms = { key: "rooms", type: "number", options: null, required: false };
 
 test("trims text, normalizes the phone and leaves the email's case alone", () => {
   const { rows, warnings } = prepareImportRows(
@@ -11,14 +13,14 @@ test("trims text, normalizes the phone and leaves the email's case alone", () =>
   );
   expect(warnings).toEqual([]);
   expect(rows).toEqual([
-    { first_name: "Ann", last_name: "Lee", email: "Ann@Example.com", phone: "+12125551234", source: "web", tags: ["a"], custom: {} },
+    { first_name: "Ann", last_name: "Lee", email: "Ann@Example.com", phone: "+12125551234", source: "web", tags: ["a"], custom: {}, missing_required: [] },
   ]);
 });
 
 test("blank and missing fields become null; tags and custom default to empty", () => {
   const { rows } = prepareImportRows([{ first_name: "  ", email: "a@x.com", phone: "", last_name: null }], []);
   expect(rows).toEqual([
-    { first_name: null, last_name: null, email: "a@x.com", phone: null, source: null, tags: [], custom: {} },
+    { first_name: null, last_name: null, email: "a@x.com", phone: null, source: null, tags: [], custom: {}, missing_required: [] },
   ]);
 });
 
@@ -74,16 +76,31 @@ test("a row with an invalid custom value is skipped, and the warning names the f
   expect(warnings[0]!.message).toContain("system_type");
 });
 
-test("a missing required field and an unknown field both skip the row", () => {
+// Required fields matter only when a row creates a contact, which the database decides (ruling 25).
+test("a missing required field does not skip the row: it is listed, for the database to check on create", () => {
   const { rows, warnings } = prepareImportRows(
-    [{ email: "a@x.com" }, { email: "b@x.com", custom: { system_type: "ac", colour: "red" } }],
-    [systemType],
+    [{ email: "a@x.com" }, { email: "b@x.com", custom: { system_type: "ac" } }, { email: "c@x.com", custom: { system_type: " " } }],
+    [systemType, jobValue],
   );
-  expect(rows).toEqual([]);
-  expect(warnings).toEqual([
-    { row: 1, message: "Row skipped. system_type: Required" },
-    { row: 2, message: "Row skipped. colour: Unknown field" },
+  expect(warnings).toEqual([]);
+  expect(rows.map((r) => [r.email, r.missing_required])).toEqual([
+    ["a@x.com", ["system_type"]],
+    ["b@x.com", []],
+    ["c@x.com", ["system_type"]],
   ]);
+  expect(rows[0]!.custom).toEqual({});
+});
+
+test("an unknown custom field skips the row", () => {
+  const { rows, warnings } = prepareImportRows([{ email: "b@x.com", custom: { system_type: "ac", colour: "red" } }], [systemType]);
+  expect(rows).toEqual([]);
+  expect(warnings).toEqual([{ row: 1, message: "Row skipped. colour: Unknown field" }]);
+});
+
+test("rowNumbers gives the row of each prepared row, for warnings found after the database ran", () => {
+  const { rows, rowNumbers } = prepareImportRows([{ email: "a@x.com" }, {}, { email: "c@x.com", custom: { nope: "x" } }, { email: "d@x.com" }], []);
+  expect(rows.map((r) => r.email)).toEqual(["a@x.com", "d@x.com"]);
+  expect(rowNumbers).toEqual([1, 4]);
 });
 
 test("every custom problem of a row is reported in one warning", () => {
@@ -114,5 +131,72 @@ test("a row with no data left is skipped (for example a line of commas)", () => 
 });
 
 test("no rows, no output", () => {
-  expect(prepareImportRows([], [])).toEqual({ rows: [], warnings: [] });
+  expect(prepareImportRows([], [])).toEqual({ rows: [], warnings: [], rowNumbers: [] });
+});
+
+test("a row may have 50 tags but not 51", () => {
+  const tags = (n: number) => Array.from({ length: n }, (_, i) => `t${i}`);
+  const { rows, warnings } = prepareImportRows([{ email: "a@x.com", tags: tags(50) }, { email: "b@x.com", tags: tags(51) }], []);
+  expect(rows.map((r) => r.email)).toEqual(["a@x.com"]);
+  expect(warnings).toEqual([{ row: 2, message: "Row skipped. tags: Use 50 tags or fewer" }]);
+});
+
+test("repeated tags count once toward the 50", () => {
+  const { rows } = prepareImportRows([{ email: "a@x.com", tags: Array.from({ length: 60 }, () => "same") }], []);
+  expect(rows[0]!.tags).toEqual(["same"]);
+});
+
+// What spreadsheets write in a CSV (import only; the contact form stays strict).
+test.each([
+  ["TRUE", true], ["true", true], ["Yes", true], [" YES ", true],
+  ["FALSE", false], ["False", false], ["No", false], ["no", false],
+])("a boolean field accepts %j", (text, value) => {
+  const { rows, warnings } = prepareImportRows([{ email: "a@x.com", custom: { opt_in: text } }], [optIn]);
+  expect(warnings).toEqual([]);
+  expect(rows[0]!.custom).toEqual({ opt_in: value });
+});
+
+test("any other boolean text is refused, naming the field", () => {
+  const { rows, warnings } = prepareImportRows([{ email: "a@x.com", custom: { opt_in: "maybe" } }], [optIn]);
+  expect(rows).toEqual([]);
+  expect(warnings).toEqual([{ row: 1, message: "Row skipped. opt_in: Choose yes or no" }]);
+});
+
+test.each([
+  ["$7,500.50", 750050],
+  ["$ 7 500", 750000],
+  ["1,250", 125000],
+  ["1,234,567.8", 123456780],
+  ["  $12.5 ", 1250],
+])("a money field accepts %j", (text, cents) => {
+  const { rows, warnings } = prepareImportRows([{ email: "a@x.com", custom: { job_value: text } }], [jobValue]);
+  expect(warnings).toEqual([]);
+  expect(rows[0]!.custom).toEqual({ job_value: cents });
+});
+
+test.each([["-$5"], ["-5"], ["$-5"], ["1,5"], ["1,23,456"], ["12,34"], ["$abc"], ["1.234,50"]])("a money field still refuses %j", (text) => {
+  const { rows, warnings } = prepareImportRows([{ email: "a@x.com", custom: { job_value: text } }], [jobValue]);
+  expect(rows).toEqual([]);
+  expect(warnings[0]!.message).toContain("job_value");
+});
+
+test.each([
+  ["1,234.5", 1234.5],
+  ["$3", 3],
+  ["2 000", 2000],
+  ["-5", -5], // as before: a number field may be negative
+])("a number field accepts %j", (text, n) => {
+  const { rows } = prepareImportRows([{ email: "a@x.com", custom: { rooms: text } }], [rooms]);
+  expect(rows[0]!.custom).toEqual({ rooms: n });
+});
+
+test("a number field refuses a decimal comma", () => {
+  const { rows } = prepareImportRows([{ email: "a@x.com", custom: { rooms: "1,5" } }], [rooms]);
+  expect(rows).toEqual([]);
+});
+
+test("other field types are not rewritten", () => {
+  const note = { key: "note", type: "text", options: null, required: false };
+  const { rows } = prepareImportRows([{ email: "a@x.com", custom: { note: "$1,000 yes" } }], [note]);
+  expect(rows[0]!.custom).toEqual({ note: "$1,000 yes" });
 });

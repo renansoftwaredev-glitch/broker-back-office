@@ -31,7 +31,21 @@ export async function importCsvChunk(
 
     const { data: results, error } = await supabase.rpc("import_contacts", { p_client_id: data.clientId, p_rows: prepared.rows });
     if (error) throw dbFailure(error, "import the contacts");
-    const created = (results ?? []).filter((result) => result.created).length;
-    return { ok: true, data: { created, updated: (results ?? []).length - created, warnings: prepared.warnings } };
+
+    // A row the database matched is updated; a row that would have created a contact but lacks a required field
+    // comes back as (idx, null, false) and is reported against its row in the file.
+    let created = 0;
+    let updated = 0;
+    const warnings = [...prepared.warnings];
+    for (const result of results ?? []) {
+      if (result.created) created++;
+      else if (result.contact_id !== null) updated++;
+      else {
+        const missing = prepared.rows[result.idx - 1]!.missing_required;
+        warnings.push({ row: prepared.rowNumbers[result.idx - 1]!, message: `New contact not created: missing required field ${missing.join(", ")}` });
+      }
+    }
+    warnings.sort((a, b) => a.row - b.row);
+    return { ok: true, data: { created, updated, warnings } };
   });
 }

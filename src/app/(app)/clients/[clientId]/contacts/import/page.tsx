@@ -11,7 +11,7 @@ import { createBrowserSupabase } from "@/lib/supabase/browser";
 const CHUNK_SIZE = 500;
 const PREVIEW_ROWS = 20;
 
-type Target = { value: string; label: string; list?: boolean };
+type Target = { value: string; label: string; list?: boolean; required?: boolean };
 type Warning = { row: number; message: string };
 type Result = { created: number; updated: number; warnings: Warning[]; processed: number; error: string | null };
 
@@ -43,14 +43,14 @@ export default function ImportContactsPage() {
     let current = true;
     createBrowserSupabase()
       .from("field_definitions")
-      .select("key, label, type")
+      .select("key, label, type, required")
       .eq("client_id", clientId)
       .eq("object", "contact")
       .order("position")
       .then(({ data, error }) => {
         if (!current) return;
         if (error) return setMessage("Could not load this client's custom fields. Reload the page to try again.");
-        setFields((data ?? []).map((def) => ({ value: `custom:${def.key}`, label: def.label, list: def.type === "multi-select" })));
+        setFields((data ?? []).map((def) => ({ value: `custom:${def.key}`, label: def.label, list: def.type === "multi-select", required: def.required })));
       });
     return () => {
       current = false;
@@ -65,6 +65,8 @@ export default function ImportContactsPage() {
     return Object.fromEntries(headers.map((header) => [header, chosen[header] ?? guess(header)]));
   }, [headers, chosen, targets]);
   const mapped = headers.filter((header) => mapping[header]);
+  // Required custom fields only matter for rows that create a contact; the rest of the rows still update.
+  const unmappedRequired = fields.filter((t) => t.required && !mapped.some((header) => mapping[header] === t.value));
 
   function toImportRow(record: Record<string, string>): ImportRow {
     const row: ImportRow = {};
@@ -139,7 +141,8 @@ export default function ImportContactsPage() {
         <input id="csv-file" type="file" accept=".csv,text/csv" onChange={onFile} disabled={busy} />
         <p className="text-sm text-muted-foreground">
           The first row must hold the column names. A contact whose email (or, failing that, phone) is already in this client is updated:
-          empty fields are filled and tags are added; nothing is overwritten. Tags and multi-select fields take values separated by a comma or semicolon.
+          empty name, email, phone and source fields are filled, tags are added, and values for mapped custom fields replace the existing
+          ones. Tags and multi-select fields take values separated by a comma or semicolon.
         </p>
       </div>
 
@@ -164,12 +167,19 @@ export default function ImportContactsPage() {
                 >
                   <option value="">Do not import</option>
                   {targets.map((t) => (
-                    <option key={t.value} value={t.value}>{t.label}</option>
+                    <option key={t.value} value={t.value}>{t.label}{t.required ? " (required for new contacts)" : ""}</option>
                   ))}
                 </select>
               </div>
             ))}
           </section>
+
+          {unmappedRequired.length > 0 && (
+            <p role="status">
+              No column is matched to {unmappedRequired.map((t) => t.label).join(", ")}, which {unmappedRequired.length === 1 ? "is" : "are"} required.
+              Rows that would create a new contact will be skipped; rows that match an existing contact are still updated.
+            </p>
+          )}
 
           <section aria-labelledby="preview-heading" className="flex flex-col gap-2">
             <h2 id="preview-heading" className="text-lg font-medium">Preview</h2>

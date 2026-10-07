@@ -26,7 +26,7 @@ test('invalid phone becomes null with a row warning, row still imported', async 
   expect(r).toMatchObject({ ok: true, data: { created: 1, warnings: [{ row: 1, message: 'Phone not valid, left empty' }] } });
   expect(fake.one("rpc.import_contacts").payload).toEqual({
     p_client_id: clientId,
-    p_rows: [{ first_name: null, last_name: null, email: "a@x.com", phone: null, source: null, tags: [], custom: {} }],
+    p_rows: [{ first_name: null, last_name: null, email: "a@x.com", phone: null, source: null, tags: [], custom: {}, missing_required: [] }],
   });
 });
 
@@ -49,7 +49,7 @@ test("sends the prepared rows in one call and counts created and updated from th
 test("ids and other keys inside a row are dropped", async () => {
   await importCsvChunk(clientId, [{ email: "a@x.com", client_id: 99, id: 5, owner_user_id: "x" } as never]);
   const rows = (fake.one("rpc.import_contacts").payload as { p_rows: object[] }).p_rows;
-  expect(Object.keys(rows[0]!).sort()).toEqual(["custom", "email", "first_name", "last_name", "phone", "source", "tags"]);
+  expect(Object.keys(rows[0]!).sort()).toEqual(["custom", "email", "first_name", "last_name", "missing_required", "phone", "source", "tags"]);
 });
 
 test("custom values are checked against the client's contact fields; an invalid row is skipped and not sent", async () => {
@@ -64,6 +64,34 @@ test("custom values are checked against the client's contact fields; an invalid 
   expect(r).toMatchObject({ ok: true, data: { created: 1, warnings: [{ row: 1 }] } });
   expect(r.ok && r.data.warnings[0]!.message).toContain("system_type");
   expect((fake.one("rpc.import_contacts").payload as { p_rows: object[] }).p_rows).toMatchObject([{ email: "b@x.com", custom: { system_type: "ac" } }]);
+});
+
+// Required fields apply only to rows that create a contact (ruling 25); import_contacts decides which rows those are.
+test("a row without a required field is sent with the field listed, and updates a matching contact without a warning", async () => {
+  fake.ok("field_definitions.select", [systemType]);
+  fake.ok("rpc.import_contacts", [{ idx: 1, contact_id: 10, created: false }]);
+  const r = await importCsvChunk(clientId, [{ email: "a@x.com" }]);
+  expect(r).toEqual({ ok: true, data: { created: 0, updated: 1, warnings: [] } });
+  expect(fake.one("rpc.import_contacts").payload).toMatchObject({ p_rows: [{ email: "a@x.com", custom: {}, missing_required: ["system_type"] }] });
+});
+
+test("a new contact that the database did not create gets a warning naming the missing fields, with the file's row number", async () => {
+  fake.ok("field_definitions.select", [systemType, { key: "zone", type: "text", options: null, required: true }]);
+  // row 1 is invalid and never sent; row 2 is sent as idx 1 and not created; row 3 is sent as idx 2 and created
+  fake.ok("rpc.import_contacts", [
+    { idx: 1, contact_id: null, created: false },
+    { idx: 2, contact_id: 11, created: true },
+  ]);
+  const r = await importCsvChunk(clientId, [
+    { email: "a@x.com", custom: { system_type: "boiler" } },
+    { email: "b@x.com" },
+    { email: "c@x.com", custom: { system_type: "ac", zone: "north" } },
+  ]);
+  expect(r).toMatchObject({ ok: true, data: { created: 1, updated: 0 } });
+  expect(r.ok && r.data.warnings).toEqual([
+    { row: 1, message: expect.stringContaining("system_type") },
+    { row: 2, message: "New contact not created: missing required field system_type, zone" },
+  ]);
 });
 
 test("when every row is skipped nothing is sent", async () => {

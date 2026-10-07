@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(38);
+select plan(48);
 
 -- Fixtures (superuser; rolled back at the end).
 -- M  = staff of agency 1 (clients A and B)   M2 = owner of agency 2 (client C)
@@ -112,6 +112,23 @@ create temp table r_blank as select * from import_contacts((select a from fx), '
 select is((select array[first_name, coalesce(email, 'null'), coalesce(phone, 'null')] from contacts where first_name = 'Blank'),
   array['Blank', 'null', 'null'], 'blank text is stored as null and trimmed');
 
+-- missing_required: a required custom field matters only when a row would create a contact (ruling 25)
+create temp table r6 as
+  select * from import_contacts((select a from fx), jsonb_build_array(
+    jsonb_build_object('email', 'req@x.com', 'missing_required', jsonb_build_array('system_type')),
+    jsonb_build_object('email', 'req@x.com', 'first_name', 'Later'),
+    jsonb_build_object('email', 'fill@x.com', 'source', 'csv', 'missing_required', jsonb_build_array('zone')),
+    jsonb_build_object('first_name', 'EmptyList', 'missing_required', jsonb_build_array())));
+select is((select array[(contact_id is null)::text, created::text] from r6 where idx = 1), array['true', 'false'],
+  'a new contact missing a required field is not created and comes back as (idx, null, false)');
+select is((select array_agg(first_name) from contacts where email = 'req@x.com'), array['Later'],
+  'nothing was stored for it, so a later row with that email creates the contact');
+select is((select created from r6 where idx = 2), true, 'and that later row is reported as created');
+select is((select array[created::text, (contact_id = (select id from contacts where email = 'fill@x.com'))::text] from r6 where idx = 3),
+  array['false', 'true'], 'a row that matches a contact updates it even when a required field is missing');
+select is((select source from contacts where email = 'fill@x.com'), 'csv', 'and the update is applied');
+select is((select created from r6 where idx = 4), true, 'an empty missing_required list does not stop a create');
+
 -- bad input leaves nothing behind
 select throws_ok(
   $$select * from import_contacts((select a from fx), '[{"email":"atomic@x.com"},{"phone":"bad"}]'::jsonb)$$, '23514', null,
@@ -124,6 +141,22 @@ select throws_ok($$select * from import_contacts((select a from fx), null)$$, '2
 select throws_ok(
   $$select * from import_contacts((select c from fx), '[{"email":"john@x.com","first_name":"Hacked"}]'::jsonb)$$, '42501', null,
   'a member cannot import into another agency''s client');
+-- a client the caller cannot see is refused before any work (and before the lock), even with no rows to import
+select throws_ok($$select * from import_contacts((select c from fx), '[]'::jsonb)$$, '42501', 'client not found',
+  'a client the caller cannot see raises before doing any work');
+select throws_ok($$select * from import_contacts(0, '[]'::jsonb)$$, '42501', 'client not found', 'so does a client that does not exist');
+
+-- overlapping imports into one client wait for each other: the transaction holds an advisory lock on the client
+select is(
+  (select count(*) from pg_locks l cross join (select hashtextextended('import_contacts:' || a, 0) as k from fx) f
+   where l.locktype = 'advisory' and l.pid = pg_backend_pid() and l.objsubid = 1
+     and l.classid::bigint = ((f.k >> 32) & 4294967295) and l.objid::bigint = (f.k & 4294967295)),
+  1::bigint, 'an import holds the client''s advisory lock until its transaction ends');
+select is(
+  (select count(*) from pg_locks l cross join (select hashtextextended('import_contacts:' || c, 0) as k from fx) f
+   where l.locktype = 'advisory' and l.pid = pg_backend_pid() and l.objsubid = 1
+     and l.classid::bigint = ((f.k >> 32) & 4294967295) and l.objid::bigint = (f.k & 4294967295)),
+  0::bigint, 'and a client the caller cannot see is refused before that lock is taken');
 
 reset role;
 select is((select first_name from contacts where client_id = (select c from fx)), 'Other agency', 'and that client''s contact is unchanged');
