@@ -96,7 +96,7 @@ Every number is labeled: a link = sourced, **[assumption]** = chosen input, **[c
 | 25 clients ($11.88 each) | $146.92 | 70.4% |
 | Peak month: 1,600 AI minutes, GHL | $176.06 | 64.6% |
 | Peak month: 1,600 AI minutes, Retell | $267.33 | 46.2% |
-| GHL AI Employee $50 plan instead (100 min included, then about $0.07/min) | about $99 for AI vs $97 | same; Unlimited is safer at peak |
+| GHL AI Employee $50 plan instead (100 min included, then about $0.07/min: engine $0.045 + TTS $0.015 + LLM [assumption: ~$0.01/min]) | about $99 for AI vs $97 | same; Unlimited is safer at peak |
 
 **Alternatives at the same 800 minutes [computed]:**
 
@@ -105,7 +105,7 @@ Every number is labeled: a link = sourced, **[assumption]** = chosen input, **[c
 | Retell ($104 voice + $2 number + $0.90 transfers) + GHL texts, CRM and Conversation AI pay-per-use (~$0.005 per reply, [NetPartners](https://netpartners.marketing/gohighlevel-voice-ai-conversation-ai-pricing-2026/), affiliate) | $163.33 | 67.1% |
 | Vapi ($66–$103 voice + $29 Core) + same GHL texts and CRM | $151–$189 | 62–70% |
 
-One-time costs per client, paid from the $497 setup: A2P brand + first campaign $22.50 (sole prop / low volume) or $64 (standard) through GHL ([GHL Scale Up](https://www.ghlscaleup.com/blog/a2p-10dlc-fees-explained)); build time [assumption: 4–6 hours after the first client].
+One-time costs per client, paid from the $497 setup: A2P brand + first campaign $22.50 (sole prop / low-volume standard) or $64 (high-volume standard) through GHL ([GHL Scale Up](https://www.ghlscaleup.com/blog/a2p-10dlc-fees-explained), secondary); build time [assumption: 4–6 hours after the first client].
 
 ## 6. Reliability plan (whatever the stack)
 

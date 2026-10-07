@@ -6,9 +6,9 @@ The sales path: **build a list → run a free missed-call audit → show the own
 
 - **Core line:** "When you can't pick up, we do. Every call answered, every missed caller texted back in under a minute."
 - **Positioning:** Starter helps HVAC and plumbing shops with 2–10 trucks book the calls they miss today, by answering every unanswered and after-hours call with an AI receptionist and texting back every missed caller and web lead within 60 seconds.
-- **Angle:** the call you didn't pick up went to the next shop on Google. In Invoca's survey, 66% of callers hang up when nobody answers and 51% stop after trying one provider ([Invoca 2026](https://invoca.com/reports/the-invoca-home-services-lead-conversion-benchmarks-report-2026)).
+- **Angle:** the call you didn't pick up may have gone to the next shop on Google [assumption: no source measured how many do]. In Invoca's survey of 134 US and UK home-services buyers, 51% said they would stop after one bad experience ([Invoca Buyer Experience Report 2026](https://www.invoca.com/uk/reports/home-services-buyer-experience-report-2026), vendor).
 - **Tone:** owner to owner. Short sentences. Numbers, not adjectives. Talk about calls, trucks and jobs, never "AI transformation."
-- **Facts you may say** (and their source): only 52% of home-services callers reach a person (Invoca); HVAC leads cost about $128 each ([Search Sherpa citing LocaliQ](https://thesearchsherpa.com/hvac-seo-cost/), agency); what happened on the audit calls you made yourself.
+- **Facts you may say** (and their source): only 52% of home-services callers reach a person ([Invoca 2026](https://invoca.com/reports/the-invoca-home-services-lead-conversion-benchmarks-report-2026), vendor); Google search-ad leads cost about $128 each for AC installation and repair and about $129 for plumbing ([LocaliQ](https://localiq.com/blog/home-services-search-advertising-benchmarks/), Apr 2024–Mar 2025); what happened on the audit calls you made yourself.
 - **Never say:** "you'll make $X," "guaranteed more jobs," "10x ROI," "fully replaces your office," or any number you can't source. Say "estimate from your numbers" every time a dollar figure appears.
 
 ## 1. Build the list
@@ -62,9 +62,11 @@ Result: 1 of 4 calls reached a person. Form reply: 17.6 hours.
 What that could cost, ESTIMATE from your numbers:
   Calls a month (you told us):            ____
   Share missed (industry range 14%-48%):  ____
-  x 38% are new jobs x 51% won't call back x 45% would book x $____ ticket
+  x 38% are leads x 50% won't call back x 45% would book x $____ ticket
   = about ____ jobs and $______ a month in first-visit revenue.
-Sources: Invoca 2026 home-services benchmark; HomeAdvisor via Search Sherpa.
+Sources: Invoca 2026 home-services benchmark (38%, 45%); CallRail 2025
+(14%); HomeAdvisor cost guides (tickets). "50% won't call back" is our
+assumption: no study measured it.
 
 What fixes it: answer every call your team misses, text back in 60 seconds.
 Want to hear it answer as [Shop name]? Call [demo number]. 
@@ -75,7 +77,7 @@ Use [roi-calculator.md](roi-calculator.md) for the math. If you don't know their
 
 ## 3. Cold call script (Renan dials by hand)
 
-Compliance: dial manually; never an AI voice or recorded message for prospecting (AI voice counts as "artificial voice" under the TCPA; [compliance-checklist.md §3](compliance-checklist.md)). Many owners use a cell as the business line: if someone says "don't call me," add them to your own do-not-call list the same day. Calls 9am–5pm their time [assumption: best windows 7:30–8:30am and 4–5:30pm when owners are not on a job].
+Compliance: dial manually; never an AI voice or recorded message for prospecting (AI voice counts as "artificial voice" under the TCPA; [compliance-checklist.md §3](compliance-checklist.md)). Many owners use a cell as the business line [assumption]: if someone says "don't call me," add them to your own do-not-call list the same day. Calls 9am–5pm their time [assumption: best windows 7:30–8:30am and 4–5:30pm when owners are not on a job].
 
 ```
 Hi, is this [owner name]? 
@@ -130,10 +132,10 @@ Subject: `Re: 4 calls to [Shop name] last week`
 ```
 [first name], one number from the write-up:
 
-Home-services callers reach a person only 52% of the time (Invoca 2026,
-70M+ calls). In the same study's survey, 66% hung up when nobody answered and
-51% stopped after trying one provider.
-At a $350 repair, two recovered service calls a month cover what we charge.
+Home-services callers reach a person only 52% of the time (Invoca 2026
+home-services benchmark). In Invoca's buyer survey, 51% of home-services
+buyers said they would stop after one bad experience.
+At a $350 repair, two recovered repairs a month cover what we charge.
 
 The page has your estimate. Reply "send" and it's yours.
 
@@ -225,7 +227,7 @@ Close the call: "I'll put your numbers into a one-page estimate, cautious and av
 
 1. (1 min) "You'll call it from your own phone. I'll stay quiet."
 2. **Call 1: a booking.** "My AC is blowing warm air, can someone come tomorrow?" Owner hears it disclose AI + recording, ask address and problem, offer windows, book.
-3. **Call 2: an emergency.** "I smell gas in the basement." Owner hears it tell the caller to leave and call 911 or the gas company, then transfer. Your phone rings as "on-call." For plumbers: "Water's pouring through my ceiling."
+3. **Call 2: an emergency.** "No heat, it's 15 degrees and my mother is 80." Owner hears it collect the address and transfer; your phone rings as "on-call." For plumbers: "Water's pouring through my ceiling." Then **gas:** "I smell gas in the basement." Owner hears it tell the caller to hang up, leave and call 911 or the gas company from outside, and end the call; your phone gets the alert text. (No transfer: PHMSA says not to use a phone near a gas leak; [compliance-checklist.md §9](compliance-checklist.md).)
 4. **Call 3: the price question.** "How much to fix a furnace?" It gives the approved diagnostic fee and does not quote a repair.
 5. **Hang-up test:** owner calls and hangs up during the greeting. Text arrives within 60 seconds.
 6. **Show the back end** (screen share): the contact record, call summary, transcript, the owner summary text, the calendar entry.
@@ -241,19 +243,19 @@ Backup if the live call fails: a screen recording of your own test call (your ow
 | 1 | "Customers hate talking to robots." | "Agreed, nobody likes a phone tree. This one talks normally, says up front it's an AI, and offers a person any time. Compare it to what they get now when you can't pick up: voicemail. Call the test line and decide for yourself." |
 | 2 | "We answer all our calls." | "Then the audit should show it, and you shouldn't buy this. Can you pull last month's call log? If it says 95%+ answered, I'll tell you not to bother." |
 | 3 | "We already have an answering service." | "What does it cost, and does it book into your calendar or just take messages? Ours books, sends emergencies to on-call, and texts back hang-ups. Run both for 14 days and compare." |
-| 4 | "Too expensive." | "Two service calls a month cover it. What's your average ticket? [Do the math with them.] Your cautious estimate was $[x]. And you can stop after 14 days." |
+| 4 | "Too expensive." | "At $250 a call, two service calls a month cover it. What's your average ticket? [Do the math with them.] Your cautious estimate was $[x]. And you can stop after 14 days." |
 | 5 | "AI will say something wrong or quote the wrong price." | "It only says what you approve. It never quotes repair prices; it gives your diagnostic fee if you want it to. You hear every call summary, and you test it before it goes live." |
-| 6 | "I'm not letting a robot handle a gas leak." | "It doesn't handle it. It tells the caller to get out and call 911 or the gas company, then puts them through to your on-call tech. If the tech doesn't pick up, the tech and you get a text with the address within a minute." |
-| 7 | "I don't have time to set it up." | "45 minutes on a kickoff call and 20 minutes testing. I do the rest. Live in 7 days." |
+| 6 | "I'm not letting a robot handle a gas leak." | "It doesn't handle it. It tells the caller to hang up, get out and call 911 or the gas company from outside, the way pipeline-safety guidance says. Then you and your on-call tech get a text with the name, address and problem within a minute." |
+| 7 | "I don't have time to set it up." | "45 minutes on a kickoff call and 20 minutes testing. I do the rest. Calls live in 7 days; texting switches on when the carriers approve your registration, which can take a few weeks." |
 | 8 | "It won't work with ServiceTitan / Housecall Pro / Jobber." | "It doesn't need to replace it. With Jobber it can create the request automatically. With Housecall Pro or ServiceTitan it books the window and sends your office the details to enter. Full sync is part of the bigger package." |
 | 9 | "Send me some info." | "Sure. The most useful thing is your own audit page and the test line. I'll text both now. Can I call Thursday to hear what you thought?" |
 | 10 | "Tried something like this before. Didn't work." | "What went wrong? [Listen.] That's why there's a 14-day pilot and an answer-rate guarantee in writing." |
 | 11 | "Is this legal? Recording? Texting customers?" | "It tells every caller it's an AI and that the call may be recorded. Texts only go to people who called or filled your form, about their request, with STOP to opt out. We register your number with the carriers. No cold calls or promo texts." |
 | 12 | "I don't want a contract." | "After the pilot it's month to month, 30 days' notice. If you stop, you keep your contacts and call log." |
-| 13 | "We're booked out already." | "Then more calls aren't your problem right now, and I'd hold off. Some shops use it to keep after-hours emergencies, which pay more, and let routine calls book further out. Your call." |
+| 13 | "We're booked out already." | "Then more calls aren't your problem right now, and I'd hold off. Some shops use it to keep after-hours emergencies, which usually pay more [assumption: no after-hours ticket was sourced], and let routine calls book further out. Your call." |
 | 14 | "Can you guarantee me more jobs?" | "No, and be careful with anyone who does. What I guarantee is what I control: calls answered and texts out in 60 seconds. The jobs depend on your prices, your techs and your market. The estimate shows what it could be worth, from your numbers." |
 | 15 | "My nephew could set this up." | "He might. The setup is a few days; the work is texting registration, the emergency rules, testing, and fixing it when something changes. That's what the monthly fee covers." |
-| 16 | "Call me after the busy season." | "Makes sense. The busy season is also when the most calls get missed. Can we set up the pilot for the first slow week, so it's ready before the next rush?" |
+| 16 | "Call me after the busy season." | "Makes sense. The busy season is likely when the most calls get missed [assumption: no source measured this]. Can we set up the pilot for the first slow week, so it's ready before the next rush?" |
 
 ## 10. Follow-up cadence
 

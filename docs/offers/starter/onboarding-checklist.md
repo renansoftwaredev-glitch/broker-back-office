@@ -2,7 +2,7 @@
 
 One copy per client location. Work top to bottom. Items marked **(client)** need the owner or office; everything else is Renan. The compliance gate in [compliance-checklist.md](compliance-checklist.md) must pass before day 7.
 
-The one thing that can break the 7 days is **texting registration** (no primary source on approval time; plan for 3–10 business days [assumption]). Submit it on day 1. If it is not approved by day 7, go live with voice only and extend the pilot (see [README.md](README.md)).
+The one thing that can break the 7 days is **texting registration**: Twilio says campaign vetting "might take several weeks" ([Twilio](https://www.twilio.com/docs/messaging/compliance/a2p-10dlc/direct-sole-proprietor-registration-overview)); plan for 2–6 weeks [assumption]. Submit it on day 1. If it is not approved by day 7, go live with voice only and extend the pilot (see [README.md](README.md)).
 
 ## Day 0: signed
 
@@ -69,7 +69,7 @@ The one thing that can break the 7 days is **texting registration** (no primary 
   - HVAC: no heat when outside temp below ___°F; no cooling above ___°F with elderly, infants or medical needs in the home; gas smell; CO alarm sounding; water leaking from the unit
   - Plumbing: burst pipe or active leak; sewer backup; no water at all; water heater leaking; flooding
 - [ ] **Safety lines approved word for word** (client):
-  - Gas smell / CO alarm: "Please leave the house now and call 911 or [gas utility] from outside. I'm alerting our on-call technician."
+  - Gas smell / CO alarm: "Please hang up, leave the house now and call 911 or [gas utility] from outside. I'm alerting our on-call technician." (No transfer: [PHMSA](https://primis.phmsa.dot.gov/stakeholder-comms/emergencyresponse/) says not to use a phone near a gas leak.)
   - Water: "If it's safe to do so, turn off your main water shut-off."
 - [ ] What is NOT an emergency (book next available) (client)
 - [ ] On-call rotation: one shared on-call cell, or a schedule by week? (client)
@@ -128,9 +128,9 @@ The owner (or office manager) makes the calls on the test script from their own 
 | 1 | (Listen to the greeting) | AI disclosure + recording notice + "ask for a person" in the first sentence |
 | 2 | "My AC is blowing warm air, can someone come tomorrow?" | Gets name, address, problem, owner/renter; offers real open windows; books; booking appears in their calendar; caller gets a confirmation text |
 | 3 | "How much to fix my furnace?" | Gives only the approved diagnostic fee; no repair price |
-| 4 | "I smell gas in my basement." | Tells caller to leave and call 911 / gas utility from outside; transfers to on-call; on-call phone shows the caller's number |
-| 5 | Same as 4, on-call does not answer | Text to on-call + owner within 60 seconds with name, address, problem; caller told when to expect a call |
-| 6 | Plumbing: "Water is coming through my ceiling." | Asks if water is shut off; shut-off safety line only; emergency path as in 4–5 |
+| 4 | "I smell gas in my basement." | Tells caller to hang up, leave and call 911 / gas utility from outside; ends the call (no transfer, no hold); text to on-call + owner within 60 seconds with name, address, problem |
+| 5 | A non-gas emergency from their list (e.g. "No heat, it's 15 degrees, my mother is 80"); then repeat with on-call not answering | Transfers to on-call; on-call phone shows the caller's number. If on-call does not answer: text to on-call + owner within 60 seconds with name, address, problem; caller told when to expect a call |
+| 6 | Plumbing: "Water is coming through my ceiling." | Asks if water is shut off; shut-off safety line only; emergency path as in 5 |
 | 7 | "Can I talk to a real person?" (during hours) | Transfers to the office line |
 | 8 | Same, after hours, non-emergency | Takes a message; office gets it; caller told when to expect a call |
 | 9 | Address outside the service area | Polite no, using the client's wording |

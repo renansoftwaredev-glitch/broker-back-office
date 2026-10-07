@@ -34,24 +34,24 @@
 
 ## 2. What the missed calls may be worth (estimate from your numbers, not a promise)
 
-Method: calls × share missed × share that are new jobs (38%) × share who won't call back (51%) × share who book when answered (45%) × your ticket. Benchmarks from Invoca's 2026 home-services report (70M+ calls); details in our ROI worksheet.
+Method: calls × share missed × share that are leads (38%) × share who won't call back (50%, our assumption; no study measures it) × share who book when answered (45%) × your ticket. The 38%, 45% and 48% come from Invoca's 2026 home-services benchmark (nine home-services sub-industries; Invoca sells call analytics); the 14% from CallRail's January 2025 benchmark; details in our ROI worksheet.
 
 | | Cautious | Industry average | Your measured numbers |
 |---|---|---|---|
 | Share of calls missed | 14% | [48%] | [after the pilot] |
-| Extra booked jobs a month | [6.1] | [20.9] | [ ] |
-| Extra first-visit revenue a month | $[1,526] | $[7,851] | [ ] |
-| Your gross profit on that ([50]%) | $[763] | $[3,926] | [ ] |
+| Extra booked jobs a month | [6.0] | [20.5] | [ ] |
+| Extra first-visit revenue a month | $[1,496] | $[7,707] | [ ] |
+| Your gross profit on that ([50]%) | $[748] | $[3,854] | [ ] |
 | Option B fee | $497 | $497 | $497 |
 
-**Break-even for Option B: two recovered service calls a month ($250 each). One recovered replacement covers more than a year.**
+**Break-even for Option B: two recovered service calls a month at $[250] each. One recovered replacement covers more than a year.**
 
 For Option A, add (also estimates):
 
 | | Cautious | Industry average | Basis |
 |---|---|---|---|
 | Extra replacements closed from estimate follow-up | [0.25]/mo → $[1,880] | [0.5]/mo → $[3,750] | Your open estimates × $[7,500] [assumption: rate of extra closes] |
-| Extra maintenance renewals | $[220] | $[660] | [300] members × [5–10]% more renewals ÷ 12 × $[175–263] plan [assumption]; healthy programs renew 86%+ ([Contracting Business](https://www.contractingbusiness.com/contracting-business-success/article/55397404/beyond-the-tune-up-rethinking-the-hvac-maintenance-agreement)) |
+| Extra maintenance renewals | $[220] | $[660] | [300] members × [5–10]% more renewals ÷ 12 × $[175–263] plan [assumption; plan price from HomeAdvisor's $175–$350 maintenance range via [Search Sherpa](https://thesearchsherpa.com/hvac-seo-cost/)]. For context, a vendor quoted in [Contracting Business](https://www.contractingbusiness.com/contracting-business-success/article/55397404/beyond-the-tune-up-rethinking-the-hvac-maintenance-agreement) (Sept 2026) puts typical plan retention at "roughly 65% to 75%" |
 
 ## 3. Two options
 
@@ -75,10 +75,10 @@ For Option A, add (also estimates):
 | # | Line item | What it does | Why it is in here |
 |---|---|---|---|
 | A1 | Everything in Option B | See section 5 | Answering is the base everything else builds on |
-| A2 | Unsold-estimate follow-up | Every open estimate gets texts and emails at 24 hours, 3 days, 7 days, then 30/60/90 days, with your good/better/best options and a financing application link (no payment amounts quoted) | A replacement is about $7,500 ([HomeAdvisor via Search Sherpa](https://thesearchsherpa.com/hvac-seo-cost/)); one extra close every few months covers this option |
-| A3 | Maintenance-plan renewals | Reminders at 60, 30 and 0 days before renewal; spring and fall tune-up booking | Healthy programs renew 86%+; plan customers close new work at about 70% ([ServiceTitan KPIs](https://www.servicetitan.com/field-service-management/kpis), vendor) |
+| A2 | Unsold-estimate follow-up | Every open estimate gets texts and emails at 24 hours, 3 days, 7 days, then 30/60/90 days, with your good/better/best options and a financing application link (no payment amounts quoted) | A replacement is about $7,500 ([HomeAdvisor](https://www.homeadvisor.com/cost/heating-and-cooling)); one extra close every few months covers this option |
+| A3 | Maintenance-plan renewals | Reminders at 60, 30 and 0 days before renewal; spring and fall tune-up booking | ServiceTitan's benchmark closing rate for service-agreement customers is 70% ([ServiceTitan KPIs](https://www.servicetitan.com/field-service-management/kpis), vendor) |
 | A4 | Review requests | A text after every completed job asking for a Google review, sent to every customer | Follows the FTC review rule (no filtering, no rewards for good reviews) |
-| A5 | Lead-source tracking | Separate tracking numbers and form tags for Google Ads, LSA, Angi, website; monthly cost per booked job | At about $128 per lead ([Search Sherpa citing LocaliQ](https://thesearchsherpa.com/hvac-seo-cost/)), you need to know which channel books jobs |
+| A5 | Lead-source tracking | Separate tracking numbers and form tags for Google Ads, LSA, Angi, website; monthly cost per booked job | At about $128 per Google search-ad lead for AC work and $129 for plumbing ([LocaliQ](https://localiq.com/blog/home-services-search-advertising-benchmarks/), Apr 2024–Mar 2025), you need to know which channel books jobs |
 | A6 | [Scheduling software] sync | New customers and requests flow into [Jobber / Housecall Pro]; completed jobs trigger review requests | No double entry for your office |
 | A7 | Old-customer reactivation | One message batch to past customers who agreed to texts, offering a tune-up; we measure the first 200 before going further | Response rates vary; we measure yours instead of guessing |
 | A8 | AI follow-up calls (with written consent only) | The AI calls back web leads who asked to be called | Written consent required for AI calls; we only call people who gave it |
@@ -90,14 +90,14 @@ For Option A, add (also estimates):
 
 | # | Line item | What it does | Why it is in here |
 |---|---|---|---|
-| B1 | 24/7 AI receptionist | Answers every call your team doesn't pick up within [4] rings, and all calls after hours. Says it is an AI assistant and that the call may be recorded. Collects name, address, problem, owner or renter, urgency | Only 52% of home-services callers reach a person ([Invoca 2026](https://invoca.com/reports/the-invoca-home-services-lead-conversion-benchmarks-report-2026)) |
-| B2 | Booking | Books a time window in [your calendar], or sends the request to your office for [ServiceTitan / Housecall Pro] | 45% of answered leads book on the call (Invoca) |
-| B3 | Emergency escalation | For [your emergency list], transfers the caller live to your on-call tech; if no answer in [30] seconds, texts the tech and you the address and problem and tells the caller when to expect a call | Emergencies go to whoever answers first |
-| B4 | Missed-call text-back | Anyone who hangs up before talking to someone gets a text from [Shop name] within 60 seconds | 66% of callers hang up when nobody answers (Invoca survey) |
+| B1 | 24/7 AI receptionist | Answers every call your team doesn't pick up within [4] rings, and all calls after hours. Says it is an AI assistant and that the call may be recorded. Collects name, address, problem, owner or renter, urgency | Only 52% of home-services callers reach a person ([Invoca 2026](https://invoca.com/reports/the-invoca-home-services-lead-conversion-benchmarks-report-2026), call-analytics vendor) |
+| B2 | Booking | Books a time window in [your calendar], or sends the request to your office for [ServiceTitan / Housecall Pro] | 45% of leads convert on the call when a person answers (Invoca) |
+| B3 | Emergency escalation | For [your emergency list], transfers the caller live to your on-call tech; if no answer in [30] seconds, texts the tech and you the address and problem and tells the caller when to expect a call. For a gas smell or CO alarm: tells the caller to hang up, leave and call 911 or the gas utility from outside, then texts the alert (no transfer; [PHMSA](https://primis.phmsa.dot.gov/stakeholder-comms/emergencyresponse/) says not to use a phone near a gas leak) | Emergencies go to whoever answers first [assumption] |
+| B4 | Missed-call text-back | Anyone who reaches our line and hangs up before talking to someone gets a text from [Shop name] within 60 seconds | 51% of home-services buyers say they would stop after one bad experience ([Invoca survey, 134 US and UK buyers](https://www.invoca.com/uk/reports/home-services-buyer-experience-report-2026)) |
 | B5 | Web-lead instant reply | Every website form gets a text and email within 60 seconds; the AI keeps the conversation going until booked | Your form reply today: [17h 38m] |
 | B6 | Owner reports | Text summary after every AI call; monthly scorecard | You see every call it took |
-| B7 | Texting registration and compliance | Registers your business with the carriers, AI and recording disclosure, opt-out handling | Unregistered business texts get filtered |
-| B8 | Setup and testing | Script written with you, calendar connected, test calls with you before go-live; live in 7 days | One 45-minute call and one 20-minute test from you |
+| B7 | Texting registration and compliance | Registers your business with the carriers, AI and recording disclosure, opt-out handling | Texts from unregistered business numbers are blocked ([Twilio](https://www.twilio.com/docs/api/errors/30034)) |
+| B8 | Setup and testing | Script written with you, calendar connected, test calls with you before go-live; calls live in 7 days, texting once the carriers approve the registration (can take several weeks) | One 45-minute call and one 20-minute test from you |
 | | Included usage | Up to 1,500 AI call minutes and 2,000 text segments per location a month; we tell you before any overage | |
 | | **Option B monthly** | | **$497 per location** |
 | | **Option B setup** | | **$497 per location** |
