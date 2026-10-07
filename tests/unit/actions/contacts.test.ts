@@ -1,0 +1,255 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+vi.mock("@/lib/supabase/server", async () => {
+  const { fake } = await import("./fake-supabase");
+  return { createServerSupabase: async () => fake.client() };
+});
+
+import { createContact, deleteContact, updateContact } from "@/lib/actions/contacts";
+import { fake } from "./fake-supabase";
+
+const ME = "11111111-1111-1111-1111-111111111111";
+const COLLEAGUE = "22222222-2222-2222-2222-222222222222";
+const STRANGER = "33333333-3333-3333-3333-333333333333";
+
+const systemType = { key: "system_type", type: "dropdown", options: ["furnace", "ac"], required: true };
+const jobValue = { key: "job_value", type: "money", options: null, required: false };
+
+beforeEach(() => {
+  fake.reset();
+  fake.user = { id: ME };
+  fake.ok("field_definitions.select", []);
+  fake.ok("contacts.insert", [{ id: 5 }]);
+  fake.ok("contacts.update", [{ id: 5 }]);
+  fake.ok("contacts.delete", [{ id: 5 }]);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+// ---------------------------------------------------------------- createContact
+
+test("creates a contact for the client and returns its id", async () => {
+  const result = await createContact({
+    client_id: 7,
+    first_name: " Ann ",
+    last_name: "Lee",
+    email: "ann@example.com",
+    phone: "(555) 123-4567",
+    source: "web form",
+    tags: ["vip", "vip", " hot "],
+    location_id: 2,
+    company_id: 3,
+    custom: {},
+  });
+  expect(result).toEqual({ ok: true, data: { id: 5 } });
+  expect(fake.one("contacts.insert").payload).toEqual({
+    client_id: 7,
+    first_name: "Ann",
+    last_name: "Lee",
+    email: "ann@example.com",
+    phone: "+15551234567",
+    source: "web form",
+    tags: ["vip", "hot"],
+    location_id: 2,
+    company_id: 3,
+    custom: {},
+  });
+});
+
+test("blank optional fields become null and fields outside the schema are dropped", async () => {
+  await createContact({ client_id: 7, first_name: "  ", email: "", phone: "", id: 99, created_at: "2000-01-01", actor_user_id: STRANGER } as never);
+  const payload = fake.one("contacts.insert").payload;
+  expect(payload).toEqual({ client_id: 7, first_name: null, email: null, phone: null, custom: {} });
+  expect(payload).not.toHaveProperty("id");
+  expect(payload).not.toHaveProperty("created_at");
+});
+
+test("custom values are checked against the client's contact fields and stored in their stored form", async () => {
+  fake.ok("field_definitions.select", [systemType, jobValue]);
+  const result = await createContact({ client_id: 7, first_name: "Ann", custom: { system_type: "ac", job_value: "7500.50" } });
+  expect(result).toEqual({ ok: true, data: { id: 5 } });
+  expect(fake.one("field_definitions.select").filters).toEqual(
+    expect.arrayContaining([["eq", "client_id", 7], ["eq", "object", "contact"]]),
+  );
+  expect(fake.one("contacts.insert").payload).toMatchObject({ custom: { system_type: "ac", job_value: 750050 } });
+});
+
+test.each([
+  ["a missing required field", {}, { "custom.system_type": "Required" }],
+  ["a bad dropdown value", { system_type: "boat" }, { "custom.system_type": "Must be one of: furnace, ac" }],
+  ["an unknown key", { system_type: "ac", shoe_size: 9 }, { "custom.shoe_size": "Unknown field" }],
+])("refuses %s and writes nothing", async (_label, custom, fieldErrors) => {
+  fake.ok("field_definitions.select", [systemType]);
+  const result = await createContact({ client_id: 7, first_name: "Ann", custom });
+  expect(result).toEqual({ ok: false, error: "Check the highlighted fields.", fieldErrors });
+  expect(fake.all("contacts.insert")).toHaveLength(0);
+});
+
+test("a contact is created with no custom input still has its required fields enforced", async () => {
+  fake.ok("field_definitions.select", [systemType]);
+  const result = await createContact({ client_id: 7, first_name: "Ann" });
+  expect(result).toMatchObject({ ok: false, fieldErrors: { "custom.system_type": "Required" } });
+});
+
+test("bad phone, email and ids are field errors, found before anything touches the database", async () => {
+  const result = await createContact({ client_id: 0, phone: "call me", email: "not-an-email", tags: [""], owner_user_id: "nope" });
+  expect(result).toEqual({
+    ok: false,
+    error: "Check the highlighted fields.",
+    fieldErrors: expect.objectContaining({
+      client_id: expect.any(String),
+      phone: "Phone not valid",
+      email: "Email not valid",
+      "tags.0": expect.any(String),
+      owner_user_id: "Not a team member",
+    }),
+  });
+  expect(fake.calls).toHaveLength(0);
+});
+
+test("an owner who is not on the client's agency team is refused", async () => {
+  fake.ok("clients.select", { agency_id: 3 });
+  fake.ok("agency_members.select", [{ user_id: COLLEAGUE }]);
+  const result = await createContact({ client_id: 7, first_name: "Ann", owner_user_id: STRANGER });
+  expect(result).toEqual({ ok: false, error: "Check the highlighted fields.", fieldErrors: { owner_user_id: "Not a team member" } });
+  expect(fake.all("contacts.insert")).toHaveLength(0);
+});
+
+test("an owner on the team is accepted; the lookup is scoped to the client's agency", async () => {
+  fake.ok("clients.select", { agency_id: 3 });
+  fake.ok("agency_members.select", [{ user_id: COLLEAGUE }]);
+  const result = await createContact({ client_id: 7, first_name: "Ann", owner_user_id: COLLEAGUE });
+  expect(result).toEqual({ ok: true, data: { id: 5 } });
+  expect(fake.one("clients.select").filters).toContainEqual(["eq", "id", 7]);
+  expect(fake.one("agency_members.select").filters).toEqual(
+    expect.arrayContaining([["eq", "agency_id", 3], ["in", "user_id", [COLLEAGUE]]]),
+  );
+  expect(fake.one("contacts.insert").payload).toMatchObject({ owner_user_id: COLLEAGUE });
+});
+
+test("owning a contact yourself needs no team lookup", async () => {
+  await createContact({ client_id: 7, first_name: "Ann", owner_user_id: ME });
+  expect(fake.all("clients.select")).toHaveLength(0);
+  expect(fake.all("agency_members.select")).toHaveLength(0);
+  expect(fake.one("contacts.insert").payload).toMatchObject({ owner_user_id: ME });
+});
+
+test("a client the caller cannot see is reported as not found", async () => {
+  fake.ok("clients.select", null);
+  const result = await createContact({ client_id: 7, first_name: "Ann", owner_user_id: COLLEAGUE });
+  expect(result).toEqual({ ok: false, error: "Client not found." });
+});
+
+test("fails when signed out, before any query", async () => {
+  fake.user = null;
+  expect(await createContact({ client_id: 7, first_name: "Ann" })).toEqual({ ok: false, error: "Sign in to continue." });
+  expect(fake.calls).toHaveLength(0);
+});
+
+test.each([
+  [{ code: "42501", message: 'new row violates row-level security policy for table "contacts"' }, /do not have access/],
+  [{ code: "23503", message: 'violates foreign key constraint "contacts_client_id_company_id_fkey"' }, /linked record/],
+])("maps database error %j to a plain message", async (dbError, expected) => {
+  fake.fail("contacts.insert", dbError);
+  expect(await createContact({ client_id: 7, first_name: "Ann" })).toMatchObject({ ok: false, error: expect.stringMatching(expected) });
+});
+
+test("an unknown database error does not leak its text and is logged", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  fake.fail("contacts.insert", { code: "XX000", message: 'relation "secret_table" exploded' });
+  expect(await createContact({ client_id: 7, first_name: "Ann" })).toEqual({
+    ok: false,
+    error: "Could not save the contact. Please try again.",
+  });
+  expect(log).toHaveBeenCalledOnce();
+});
+
+test("a failed field-definition lookup returns a plain message and writes nothing", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  fake.fail("field_definitions.select", { code: "XX000", message: "boom" });
+  expect(await createContact({ client_id: 7, first_name: "Ann" })).toEqual({
+    ok: false,
+    error: "Could not check the custom fields. Please try again.",
+  });
+  expect(fake.all("contacts.insert")).toHaveLength(0);
+});
+
+// ---------------------------------------------------------------- updateContact
+
+test("updates only the given fields, scoped to the client", async () => {
+  const result = await updateContact({ client_id: 7, id: 5, last_name: "Park", phone: "555.123.4567" });
+  expect(result).toEqual({ ok: true, data: { id: 5 } });
+  const call = fake.one("contacts.update");
+  expect(call.payload).toEqual({ last_name: "Park", phone: "+15551234567" });
+  expect(call.filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "id", 5]]));
+  expect(fake.all("field_definitions.select")).toHaveLength(0); // custom untouched, so no lookup
+});
+
+test("null and blank clear a field", async () => {
+  await updateContact({ client_id: 7, id: 5, phone: null, email: "", first_name: "  ", owner_user_id: null });
+  expect(fake.one("contacts.update").payload).toEqual({ phone: null, email: null, first_name: null, owner_user_id: null });
+});
+
+test("custom replaces the stored custom values and is validated like a create", async () => {
+  fake.ok("field_definitions.select", [systemType, jobValue]);
+  await updateContact({ client_id: 7, id: 5, custom: { system_type: "furnace", job_value: 12 } });
+  expect(fake.one("contacts.update").payload).toEqual({ custom: { system_type: "furnace", job_value: 1200 } });
+  const refused = await updateContact({ client_id: 7, id: 5, custom: { job_value: 12 } });
+  expect(refused).toMatchObject({ ok: false, fieldErrors: { "custom.system_type": "Required" } });
+  expect(fake.all("contacts.update")).toHaveLength(1);
+});
+
+test("the client and the id cannot be changed", async () => {
+  await updateContact({ client_id: 7, id: 5, first_name: "A", created_at: "2000-01-01" } as never);
+  expect(fake.one("contacts.update").payload).toEqual({ first_name: "A" });
+});
+
+test("an owner outside the team is refused on update too", async () => {
+  fake.ok("clients.select", { agency_id: 3 });
+  fake.ok("agency_members.select", []);
+  const result = await updateContact({ client_id: 7, id: 5, owner_user_id: STRANGER });
+  expect(result).toMatchObject({ ok: false, fieldErrors: { owner_user_id: "Not a team member" } });
+  expect(fake.all("contacts.update")).toHaveLength(0);
+});
+
+test("a contact that does not exist, or belongs to another client, is not found", async () => {
+  fake.ok("contacts.update", []);
+  expect(await updateContact({ client_id: 7, id: 5, first_name: "A" })).toEqual({ ok: false, error: "Contact not found." });
+});
+
+test("an update that changes nothing is refused instead of sent", async () => {
+  expect(await updateContact({ client_id: 7, id: 5 })).toEqual({ ok: false, error: "Nothing to change." });
+  expect(fake.all("contacts.update")).toHaveLength(0);
+});
+
+test("update maps database errors without leaking text", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  fake.fail("contacts.update", { code: "XX000", message: "secret" });
+  expect(await updateContact({ client_id: 7, id: 5, first_name: "A" })).toEqual({
+    ok: false,
+    error: "Could not save the contact. Please try again.",
+  });
+});
+
+// ---------------------------------------------------------------- deleteContact
+
+test("deletes a contact for good", async () => {
+  expect(await deleteContact(5)).toEqual({ ok: true, data: { id: 5 } });
+  const call = fake.one("contacts.delete");
+  expect(call.filters).toContainEqual(["eq", "id", 5]);
+  expect(fake.all("contacts.update")).toHaveLength(0); // a hard delete, not an archive flag
+});
+
+test("deleting a contact that is not there is not found", async () => {
+  fake.ok("contacts.delete", []);
+  expect(await deleteContact(5)).toEqual({ ok: false, error: "Contact not found." });
+});
+
+test("delete refuses a bad id and a signed-out caller before any query", async () => {
+  expect(await deleteContact(0)).toMatchObject({ ok: false, fieldErrors: { id: expect.any(String) } });
+  fake.user = null;
+  expect(await deleteContact(5)).toEqual({ ok: false, error: "Sign in to continue." });
+  expect(fake.calls).toHaveLength(0);
+});

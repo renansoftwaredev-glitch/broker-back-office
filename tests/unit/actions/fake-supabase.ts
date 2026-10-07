@@ -1,0 +1,89 @@
+// A stand-in for the Supabase client the actions get from createServerSupabase.
+// Every query is recorded; its result is whatever the test registered for "<table>.<operation>"
+// (operation = select, insert, update, upsert or delete) or "rpc.<function name>".
+// Filters (.eq, .in, .order, ...) are recorded and otherwise ignored: the test decides what comes back.
+
+export type DbError = { code?: string; message?: string };
+export type Result = { data: unknown; error: DbError | null };
+export type Call = { key: string; payload?: unknown; options?: unknown; filters: unknown[][] };
+
+const WRITES = new Set(["insert", "update", "upsert", "delete"]);
+
+class FakeSupabase {
+  user: { id: string } | null = { id: "user-1" };
+  calls: Call[] = [];
+  private results = new Map<string, Result>();
+
+  reset() {
+    this.user = { id: "user-1" };
+    this.calls = [];
+    this.results.clear();
+  }
+
+  /** The query for `key` succeeds with `data`. */
+  ok(key: string, data: unknown) {
+    this.results.set(key, { data, error: null });
+  }
+
+  /** The query for `key` fails with a database error. */
+  fail(key: string, error: DbError) {
+    this.results.set(key, { data: null, error });
+  }
+
+  /** Every recorded call for `key`, oldest first. */
+  all(key: string): Call[] {
+    return this.calls.filter((c) => c.key === key);
+  }
+
+  /** The only call for `key`; throws when there is none or several. */
+  one(key: string): Call {
+    const calls = this.all(key);
+    if (calls.length !== 1) throw new Error(`expected one ${key} call, got ${calls.length}`);
+    return calls[0]!;
+  }
+
+  private run(call: Call): Promise<Result> {
+    this.calls.push(call);
+    return Promise.resolve(this.results.get(call.key) ?? { data: null, error: null });
+  }
+
+  from(table: string) {
+    const call: Call = { key: `${table}.select`, filters: [] };
+    const query: unknown = new Proxy(
+      {},
+      {
+        get: (_target, prop) => {
+          if (typeof prop === "symbol") return undefined;
+          if (prop === "then") {
+            return (resolve: (r: Result) => unknown, reject: (e: unknown) => unknown) => this.run(call).then(resolve, reject);
+          }
+          return (...args: unknown[]) => {
+            if (WRITES.has(prop)) {
+              call.key = `${table}.${prop}`;
+              call.payload = args[0];
+              call.options = args[1]; // upsert's { onConflict }
+            } else if (prop !== "select") {
+              call.filters.push([prop, ...args]); // .select() only picks columns, or the returned rows after a write
+            }
+            return query;
+          };
+        },
+      },
+    );
+    return query;
+  }
+
+  rpc(name: string, args: unknown) {
+    return this.run({ key: `rpc.${name}`, payload: args, filters: [] });
+  }
+
+  client() {
+    return {
+      auth: { getUser: async () => ({ data: { user: this.user } }) },
+      from: (table: string) => this.from(table),
+      rpc: (name: string, args: unknown) => this.rpc(name, args),
+    };
+  }
+}
+
+export const fake = new FakeSupabase();

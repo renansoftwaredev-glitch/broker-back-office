@@ -1,0 +1,166 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+vi.mock("@/lib/supabase/server", async () => {
+  const { fake } = await import("./fake-supabase");
+  return { createServerSupabase: async () => fake.client() };
+});
+
+import { createOpportunity, moveOpportunity, updateOpportunity } from "@/lib/actions/opportunities";
+import { fake } from "./fake-supabase";
+
+const ME = "11111111-1111-1111-1111-111111111111";
+const STRANGER = "33333333-3333-3333-3333-333333333333";
+const base = { client_id: 7, pipeline_id: 4, stage_id: 11, name: " Roof repair " };
+
+beforeEach(() => {
+  fake.reset();
+  fake.user = { id: ME };
+  fake.ok("field_definitions.select", []);
+  fake.ok("pipeline_stages.select", { kind: "open" });
+  fake.ok("opportunities.insert", [{ id: 21 }]);
+  fake.ok("opportunities.update", [{ id: 21 }]);
+  fake.ok("rpc.move_opportunity", null);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+// ---------------------------------------------------------------- createOpportunity
+
+test("creates a deal in an open stage of the pipeline", async () => {
+  const result = await createOpportunity({ ...base, value_cents: 750050, contact_id: 5, owner_user_id: ME, custom: {} });
+  expect(result).toEqual({ ok: true, data: { id: 21 } });
+  expect(fake.one("pipeline_stages.select").filters).toEqual(
+    expect.arrayContaining([["eq", "id", 11], ["eq", "pipeline_id", 4], ["eq", "client_id", 7]]),
+  );
+  expect(fake.one("opportunities.insert").payload).toEqual({
+    client_id: 7,
+    pipeline_id: 4,
+    stage_id: 11,
+    name: "Roof repair",
+    value_cents: 750050,
+    contact_id: 5,
+    owner_user_id: ME,
+    custom: {},
+  });
+});
+
+test("the value is whole cents and not negative", async () => {
+  for (const value_cents of [-1, 10.5, 1e20]) {
+    expect(await createOpportunity({ ...base, value_cents })).toMatchObject({ ok: false, fieldErrors: { value_cents: expect.any(String) } });
+  }
+  expect(fake.all("opportunities.insert")).toHaveLength(0);
+});
+
+test.each([
+  ["a stage that is not in this pipeline", null, "Choose a stage from this pipeline"],
+  ["a won stage", { kind: "won" }, "New opportunities start in an open stage"],
+  ["a lost stage", { kind: "lost" }, "New opportunities start in an open stage"],
+])("refuses %s, so status and closed_at always match the stage", async (_label, stage, message) => {
+  fake.ok("pipeline_stages.select", stage);
+  const result = await createOpportunity(base);
+  expect(result).toEqual({ ok: false, error: "Check the highlighted fields.", fieldErrors: { stage_id: message } });
+  expect(fake.all("opportunities.insert")).toHaveLength(0);
+});
+
+test("custom values are checked against the client's opportunity fields", async () => {
+  fake.ok("field_definitions.select", [{ key: "install_date", type: "date", options: null, required: true }]);
+  expect(await createOpportunity({ ...base, custom: {} })).toMatchObject({ ok: false, fieldErrors: { "custom.install_date": "Required" } });
+  expect(fake.one("field_definitions.select").filters).toContainEqual(["eq", "object", "opportunity"]);
+  expect(await createOpportunity({ ...base, custom: { install_date: "2026-11-02" } })).toEqual({ ok: true, data: { id: 21 } });
+});
+
+test("an owner outside the agency team is refused", async () => {
+  fake.ok("clients.select", { agency_id: 3 });
+  fake.ok("agency_members.select", []);
+  const result = await createOpportunity({ ...base, owner_user_id: STRANGER });
+  expect(result).toMatchObject({ ok: false, fieldErrors: { owner_user_id: "Not a team member" } });
+  expect(fake.all("opportunities.insert")).toHaveLength(0);
+});
+
+test("a contact of another client is a plain message, not SQL text", async () => {
+  fake.fail("opportunities.insert", { code: "23503", message: 'violates foreign key constraint "opportunities_client_id_contact_id_fkey"' });
+  expect(await createOpportunity({ ...base, contact_id: 99 })).toEqual({
+    ok: false,
+    error: "A linked record does not exist for this client.",
+  });
+});
+
+test("create fails when signed out", async () => {
+  fake.user = null;
+  expect(await createOpportunity(base)).toEqual({ ok: false, error: "Sign in to continue." });
+});
+
+// ---------------------------------------------------------------- updateOpportunity
+
+test("updates only the given fields; stage, pipeline and status can only change through moveOpportunity", async () => {
+  const result = await updateOpportunity({
+    client_id: 7,
+    id: 21,
+    name: "Roof replacement",
+    value_cents: 900000,
+    stage_id: 12,
+    pipeline_id: 5,
+    status: "won",
+    closed_at: "2026-01-01T00:00:00Z",
+  } as never);
+  expect(result).toEqual({ ok: true, data: { id: 21 } });
+  const call = fake.one("opportunities.update");
+  expect(call.payload).toEqual({ name: "Roof replacement", value_cents: 900000 });
+  expect(call.filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "id", 21]]));
+});
+
+test("update validates custom and owner like create", async () => {
+  fake.ok("field_definitions.select", [{ key: "install_date", type: "date", options: null, required: true }]);
+  expect(await updateOpportunity({ client_id: 7, id: 21, custom: {} })).toMatchObject({
+    ok: false,
+    fieldErrors: { "custom.install_date": "Required" },
+  });
+  fake.ok("clients.select", { agency_id: 3 });
+  fake.ok("agency_members.select", []);
+  expect(await updateOpportunity({ client_id: 7, id: 21, owner_user_id: STRANGER })).toMatchObject({
+    ok: false,
+    fieldErrors: { owner_user_id: "Not a team member" },
+  });
+  expect(fake.all("opportunities.update")).toHaveLength(0);
+});
+
+test("update: nothing to change and not found", async () => {
+  expect(await updateOpportunity({ client_id: 7, id: 21 })).toEqual({ ok: false, error: "Nothing to change." });
+  fake.ok("opportunities.update", []);
+  expect(await updateOpportunity({ client_id: 7, id: 21, name: "x" })).toEqual({ ok: false, error: "Opportunity not found." });
+});
+
+// ---------------------------------------------------------------- moveOpportunity
+
+test("moves a deal with one database call", async () => {
+  expect(await moveOpportunity(21, 12)).toEqual({ ok: true, data: { id: 21 } });
+  expect(fake.calls).toHaveLength(1);
+  expect(fake.one("rpc.move_opportunity").payload).toEqual({ p_opportunity_id: 21, p_stage_id: 12 });
+});
+
+test.each([
+  [{ code: "P0001", message: "opportunity not found" }, "Opportunity not found."],
+  [{ code: "P0001", message: "stage does not belong to the opportunity's pipeline" }, "That stage is not in this opportunity's pipeline."],
+  [{ code: "42501", message: "permission denied for function move_opportunity" }, /do not have access/],
+  [{ code: "23503", message: "violates foreign key constraint" }, /linked record/],
+])("maps database error %j to a plain message", async (dbError, expected) => {
+  fake.fail("rpc.move_opportunity", dbError);
+  expect(await moveOpportunity(21, 12)).toMatchObject({ ok: false, error: typeof expected === "string" ? expected : expect.stringMatching(expected) });
+});
+
+test("an unknown database error does not leak its text", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  fake.fail("rpc.move_opportunity", { code: "XX000", message: 'relation "secret_table" exploded' });
+  expect(await moveOpportunity(21, 12)).toEqual({ ok: false, error: "Could not move the opportunity. Please try again." });
+  expect(log).toHaveBeenCalledOnce();
+});
+
+test("move refuses bad ids and a signed-out caller before any query", async () => {
+  expect(await moveOpportunity(0, 12)).toMatchObject({ ok: false, fieldErrors: { id: expect.any(String) } });
+  expect(await moveOpportunity(21, 1.5)).toMatchObject({ ok: false, fieldErrors: { stage_id: expect.any(String) } });
+  fake.user = null;
+  expect(await moveOpportunity(21, 12)).toEqual({ ok: false, error: "Sign in to continue." });
+  expect(fake.calls).toHaveLength(0);
+});
