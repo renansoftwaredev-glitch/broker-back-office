@@ -1,0 +1,77 @@
+import { z } from "zod";
+import { segmentFilterSchema } from "@/lib/segments/schema";
+
+const key = z.string().regex(/^[a-z0-9_]+$/);
+const packKey = z.string().regex(/^[a-z0-9_-]+$/);
+const text = z.string().min(1);
+
+// Array of keyed items whose keys must be unique within the list.
+function uniqueKeys<T extends z.ZodType<{ key: string }>>(item: T, label: string) {
+  return z.array(item).check((ctx) => {
+    const seen = new Set<string>();
+    ctx.value.forEach((x, i) => {
+      if (seen.has(x.key)) {
+        ctx.issues.push({ code: "custom", message: `duplicate ${label} key "${x.key}"`, input: ctx.value, path: [i] });
+      }
+      seen.add(x.key);
+    });
+  });
+}
+
+const stageSchema = z.strictObject({ key, name: text, kind: z.enum(["open", "won", "lost"]) });
+
+const pipelineSchema = z.strictObject({
+  key,
+  name: text,
+  stages: uniqueKeys(stageSchema, "stage"),
+}).check((ctx) => {
+  const count = (kind: string) => ctx.value.stages.filter((s) => s.kind === kind).length;
+  if (count("open") < 1) ctx.issues.push({ code: "custom", message: "pipeline needs at least one open stage", input: ctx.value });
+  if (count("won") !== 1) ctx.issues.push({ code: "custom", message: "pipeline needs exactly one won stage", input: ctx.value });
+  if (count("lost") < 1) ctx.issues.push({ code: "custom", message: "pipeline needs at least one lost stage", input: ctx.value });
+});
+
+// Same list as field_definitions.type in the core schema migration.
+const fieldSchema = z.strictObject({
+  object: z.enum(["contact", "company", "opportunity"]),
+  key,
+  label: text,
+  type: z.enum(["text", "number", "money", "date", "boolean", "dropdown", "multi-select", "phone", "email", "url"]),
+  options: z.array(z.string()).optional(),
+  required: z.boolean(),
+});
+
+const segmentSchema = z.strictObject({ key, name: text, filter: segmentFilterSchema });
+
+const lists = {
+  pipelines: uniqueKeys(pipelineSchema, "pipeline"),
+  fields: uniqueKeys(fieldSchema, "field"),
+  tags: z.array(text),
+  segments: uniqueKeys(segmentSchema, "segment"),
+  compliance_flags: z.array(text),
+  extensions: z.record(z.string(), z.unknown()),
+};
+
+export const packSchema = z.strictObject({
+  key: packKey,
+  version: z.number().int().min(1),
+  name: text,
+  archetype: z.enum(["appointment", "membership", "job-estimate", "consult", "visit", "b2b"]),
+  ...lists,
+});
+
+export const overlaySchema = z.strictObject({
+  key: packKey,
+  version: z.number().int().min(1),
+  name: text,
+  base: packKey,
+  pipelines: lists.pipelines.optional(),
+  fields: lists.fields.optional(),
+  tags: lists.tags.optional(),
+  segments: lists.segments.optional(),
+  compliance_flags: lists.compliance_flags.optional(),
+  extensions: lists.extensions.optional(),
+});
+
+export type PackDefinition = z.infer<typeof packSchema>;
+export type PackOverlay = z.infer<typeof overlaySchema>;
