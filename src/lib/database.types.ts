@@ -89,6 +89,26 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"client_billing": {
+                  Row: {
+                    "billing_status": string,"client_id": number,"created_at": string,"monthly_fee_cents": number,"notes": string | null,"setup_fee_cents": number,"started_on": string | null,"term_ends_on": string | null,"term_months": number | null,"updated_at": string,"went_live_on": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "billing_status"?: string,"client_id": number,"created_at"?: string,"monthly_fee_cents"?: number,"notes"?: string | null,"setup_fee_cents"?: number,"started_on"?: string | null,"term_ends_on"?: string | null,"term_months"?: number | null,"updated_at"?: string,"went_live_on"?: string | null
+                  }
+                  Update: {
+                    "billing_status"?: string,"client_id"?: number,"created_at"?: string,"monthly_fee_cents"?: number,"notes"?: string | null,"setup_fee_cents"?: number,"started_on"?: string | null,"term_ends_on"?: string | null,"term_months"?: number | null,"updated_at"?: string,"went_live_on"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "client_billing_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: true
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"clients": {
                   Row: {
                     "agency_id": number,"created_at": string,"id": number,"name": string,"pack_key": string | null,"pack_version": number | null,"status": string,"tag_options": (string)[],"timezone": string,"updated_at": string
