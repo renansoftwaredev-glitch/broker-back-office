@@ -32,8 +32,7 @@ beforeEach(() => {
   mocks.getLocation.mockReset().mockResolvedValue({ id: "loc123", name: "Acme HVAC" });
   mocks.createGhlClient.mockReset().mockReturnValue({ getLocation: mocks.getLocation });
   fake.ok("clients.select", { id: 7 });
-  adminFake.ok("rpc.ghl_token_store", "secret-uuid-1");
-  adminFake.ok("ghl_connections.upsert", [{ id: 1 }]);
+  adminFake.ok("rpc.ghl_connection_save", null);
 });
 
 afterEach(() => {
@@ -42,7 +41,7 @@ afterEach(() => {
 
 // ---------------------------------------------------------------- saveGhlConnection
 
-test("saves the connection: checks the caller's access, checks the token with GHL, stores it in Vault, marks it connected", async () => {
+test("saves the connection: checks the caller's access, checks the token with GHL, then saves token and connection in one call", async () => {
   const result = await connect();
   expect(result).toEqual({ ok: true, data: { locationName: "Acme HVAC" } });
 
@@ -50,29 +49,18 @@ test("saves the connection: checks the caller's access, checks the token with GH
   expect(fake.calls.map((c) => c.key)).toEqual(["clients.select"]);
   expect(fake.one("clients.select").filters).toContainEqual(["eq", "id", 7]);
 
-  expect(mocks.createGhlClient).toHaveBeenCalledWith(expect.objectContaining({ token: TOKEN, locationId: "loc123" }));
-  // everything written goes through the service role, for the client that was checked
-  expect(adminFake.one("rpc.ghl_token_store").payload).toEqual({ p_client_id: 7, p_token: TOKEN });
-  const upsert = adminFake.one("ghl_connections.upsert");
-  expect(upsert.payload).toEqual([
-    expect.objectContaining({
-      client_id: 7,
-      ghl_location_id: "loc123",
-      auth_type: "pit",
-      vault_secret_id: "secret-uuid-1",
-      status: "connected",
-      last_checked_at: expect.any(String),
-    }),
-  ]);
-  expect(upsert.options).toEqual({ onConflict: "client_id" });
+  // GHL is asked with the token and location from the form; the base URL is the client's own default (GHL_BASE_URL)
+  expect(mocks.createGhlClient).toHaveBeenCalledWith({ token: TOKEN, locationId: "loc123" });
+  // the service role makes one call, which writes the Vault secret and the connection row in one transaction
+  expect(adminFake.calls.map((c) => c.key)).toEqual(["rpc.ghl_connection_save"]);
+  expect(adminFake.one("rpc.ghl_connection_save").payload).toEqual({ p_client_id: 7, p_location_id: "loc123", p_token: TOKEN });
 });
 
 test("the token is stored in Vault only: not in the connection row, the result or the logs", async () => {
   const logs = [vi.spyOn(console, "log"), vi.spyOn(console, "info"), vi.spyOn(console, "warn"), vi.spyOn(console, "error")];
   const result = await connect();
   expect(JSON.stringify(result)).not.toContain(TOKEN);
-  expect(JSON.stringify(adminFake.one("ghl_connections.upsert"))).not.toContain(TOKEN);
-  expect(JSON.stringify(fake.calls)).not.toContain(TOKEN);
+  expect(JSON.stringify(fake.calls)).not.toContain(TOKEN); // the member's client never sees it
   for (const spy of logs) expect(spy).not.toHaveBeenCalled();
 });
 
@@ -119,23 +107,16 @@ test("needs a signed-in user", async () => {
   expect(mocks.createGhlClient).not.toHaveBeenCalled();
 });
 
-test("a failing Vault write is a plain error, the token is not logged, and no connection is written", async () => {
+test("a failing save is a plain error and the token is not logged", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
-  adminFake.fail("rpc.ghl_token_store", { code: "XX000", message: `could not store ${TOKEN}` });
+  adminFake.fail("rpc.ghl_connection_save", { code: "XX000", message: `could not store ${TOKEN}` });
   expect(await connect()).toEqual({ ok: false, error: "Could not save the GHL connection. Please try again." });
-  expect(adminFake.all("ghl_connections.upsert")).toHaveLength(0);
   expect(JSON.stringify(log.mock.calls)).not.toContain(TOKEN);
 });
 
 test("a client deleted meanwhile (CR003) is 'Client not found'", async () => {
-  adminFake.fail("rpc.ghl_token_store", { code: "CR003", message: "client not found" });
+  adminFake.fail("rpc.ghl_connection_save", { code: "CR003", message: "client not found" });
   expect(await connect()).toEqual({ ok: false, error: "Client not found" });
-});
-
-test("a failing connection write is a plain error", async () => {
-  vi.spyOn(console, "error").mockImplementation(() => {});
-  adminFake.fail("ghl_connections.upsert", { code: "XX000", message: "boom" });
-  expect(await connect()).toEqual({ ok: false, error: "Could not save the GHL connection. Please try again." });
 });
 
 // ---------------------------------------------------------------- startSyncJob

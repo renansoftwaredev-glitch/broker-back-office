@@ -4,13 +4,16 @@
 //   * 429  -> GhlRateLimitError (Retry-After); not retried here, the worker pauses the job.
 //   * 401, 403 -> GhlAuthError; not retried.
 //   * other 4xx -> GhlRequestError; not retried.
-//   * 5xx and network errors -> retried 3 times (500, 1000, 2000 ms), then GhlRequestError (status 0 for a network error).
+//   * 5xx, network errors and timeouts -> retried 3 times (500, 1000, 2000 ms), then GhlRequestError (status 0 when
+//     GHL could not be reached), but ONLY for calls that give the same result when repeated: reads, the contact upsert
+//     (GHL matches the existing contact), adding tags, and updateOpportunity (PUT).
+//     The creates (custom field, pipeline, opportunity, task, note) are tried once: after a 5xx or a timeout GHL may
+//     have made the record anyway, a retry would make a second one, and sync_map is written only once an answer arrives.
+//     The caller gets the error and reports that record as failed.
 // The client never logs, and a thrown error carries only the status and GHL's own error text (with the token cut out):
 // never the request, its headers, or a response body that holds contact data.
 //
 // Endpoints and fields were checked against https://marketplace.gohighlevel.com/docs/ghl/... (October 2026).
-// A POST that gets a 5xx is retried like any call, so GHL may have created the record already; the export keeps
-// sync_map so a re-run finds it by name or email instead of creating it twice.
 
 import { createThrottle, type Throttle } from "./throttle";
 import {
@@ -36,7 +39,10 @@ import {
 
 const RETRY_DELAYS_MS = [500, 1000, 2000];
 const DEFAULT_RETRY_AFTER_MS = 10_000;
-const REQUEST_TIMEOUT_MS = 20_000; // 4 attempts plus the waits stay inside the 90 s job lock
+// A retried call can take 4 x 20 s + 3.5 s of waits = 83.5 s (a create: 20 s), plus a wait for the throttle. That is inside the
+// 90 s job lock for one call, but not for a call that starts at the end of a 45 s batch: the worker must extend
+// locked_until while it works, it cannot count on the first lock.
+const REQUEST_TIMEOUT_MS = 20_000;
 const MAX_DETAIL_LENGTH = 300;
 const MAX_PAGE_SIZE = 100;
 
@@ -64,6 +70,7 @@ function decodeCursor(cursor: string | null | undefined): unknown {
 export function createGhlClient(opts: {
   token: string;
   locationId: string;
+  /** Default: the GHL_BASE_URL environment variable (a local mock in tests), else GHL's own address. */
   baseUrl?: string;
   fetchFn?: typeof fetch;
   throttle?: Throttle;
@@ -72,21 +79,24 @@ export function createGhlClient(opts: {
   const { token, locationId } = opts;
   // A header value cannot hold line breaks or spaces; fetch would refuse it with an error that quotes the value.
   if (!/^[\x21-\x7e]+$/.test(token)) throw new Error("The GHL token is empty or has characters that cannot be sent");
-  const baseUrl = (opts.baseUrl ?? GHL_DEFAULT_BASE_URL).replace(/\/+$/, "");
+  // `||`, not `??`: an empty GHL_BASE_URL line in .env.local means "not set".
+  const baseUrl = (opts.baseUrl || process.env.GHL_BASE_URL || GHL_DEFAULT_BASE_URL).replace(/\/+$/, "");
   const fetchFn = opts.fetchFn ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
   const sleep = opts.sleep ?? defaultSleep;
   const throttle = opts.throttle ?? createThrottle({ sleep });
   const loc = enc(locationId);
 
-  // GHL's error text, without the token (alone or as "Bearer <token>") and cut to a sensible length.
+  // Text from GHL that may end up in an error: without the token (alone or as "Bearer <token>"), then cut to a sensible
+  // length (in that order, so a cut can never leave the front of a token behind).
+  const clean = (text: string) => text.replaceAll(`Bearer ${token}`, "[redacted]").replaceAll(token, "[redacted]").slice(0, MAX_DETAIL_LENGTH);
+
+  // GHL's error message and error code, both cleaned.
   function describe(body: unknown): { detail: string; code?: string } {
     if (typeof body !== "object" || body === null) return { detail: "" };
     const { message, error, code } = body as Record<string, unknown>;
     const text = Array.isArray(message) ? message.filter((m) => typeof m === "string").join("; ") : typeof message === "string" ? message : "";
-    return {
-      detail: text.replaceAll(`Bearer ${token}`, "[redacted]").replaceAll(token, "[redacted]").slice(0, MAX_DETAIL_LENGTH),
-      code: typeof error === "string" ? error : typeof code === "string" ? code : undefined,
-    };
+    const ghlCode = typeof error === "string" ? error : typeof code === "string" ? code : undefined;
+    return { detail: clean(text), code: ghlCode === undefined ? undefined : clean(ghlCode) };
   }
 
   function retryAfterMs(res: Response): number {
@@ -110,7 +120,13 @@ export function createGhlClient(opts: {
     throw new GhlRequestError(res.status, detail, code);
   }
 
-  async function request<T>(method: string, path: string, { query, body }: { query?: Query; body?: unknown } = {}): Promise<T> {
+  // `retry`: whether a 5xx, network error or timeout is tried again. Default: a GET only; a call that changes GHL
+  // opts in only when repeating it gives the same result.
+  async function request<T>(
+    method: string,
+    path: string,
+    { query, body, retry = method === "GET" }: { query?: Query; body?: unknown; retry?: boolean } = {},
+  ): Promise<T> {
     const url = new URL(baseUrl + path);
     for (const [key, value] of Object.entries(query ?? {})) if (value !== undefined) url.searchParams.set(key, String(value));
     const headers = new Headers({ Authorization: `Bearer ${token}`, Version: GHL_API_VERSION, Accept: "application/json" });
@@ -124,13 +140,13 @@ export function createGhlClient(opts: {
         res = await fetchFn(url.href, { method, headers, body: payload, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
       } catch {
         // Nothing of the error is kept: a network error can quote the request it failed to send.
-        if (attempt < RETRY_DELAYS_MS.length) {
+        if (retry && attempt < RETRY_DELAYS_MS.length) {
           await sleep(RETRY_DELAYS_MS[attempt]!);
           continue;
         }
         throw new GhlRequestError(0, "could not reach GHL");
       }
-      if (res.status >= 500 && attempt < RETRY_DELAYS_MS.length) {
+      if (retry && res.status >= 500 && attempt < RETRY_DELAYS_MS.length) {
         await res.body?.cancel().catch(() => {}); // free the connection before trying again
         await sleep(RETRY_DELAYS_MS[attempt]!);
         continue;
@@ -173,7 +189,7 @@ export function createGhlClient(opts: {
     async upsertContact(input: UpsertContactInput): Promise<{ id: string; isNew: boolean }> {
       const body: Record<string, unknown> = { ...input, locationId };
       delete body.tags; // the type leaves tags out; this covers a caller that casts around it
-      const r = await request<{ new?: boolean; contact?: GhlContact }>("POST", "/contacts/upsert", { body });
+      const r = await request<{ new?: boolean; contact?: GhlContact }>("POST", "/contacts/upsert", { body, retry: true });
       return { id: need(r.contact?.id, "contact id"), isNew: r.new === true };
     },
 
@@ -181,7 +197,7 @@ export function createGhlClient(opts: {
     // docs: ghl/contacts/add-tags. Sends nothing when there are no tags.
     async addContactTags(contactId: string, tags: string[]): Promise<void> {
       if (tags.length === 0) return;
-      await request("POST", `/contacts/${enc(contactId)}/tags`, { body: { tags } });
+      await request("POST", `/contacts/${enc(contactId)}/tags`, { body: { tags }, retry: true });
     },
 
     // POST /contacts/search { locationId, pageLimit, searchAfter } -> { contacts: [{ id, ..., searchAfter }], total }
@@ -193,6 +209,7 @@ export function createGhlClient(opts: {
       if (after !== undefined && (!Array.isArray(after) || after.length === 0)) throw new Error("invalid GHL cursor");
       const r = await request<{ contacts?: GhlContact[]; total?: number }>("POST", "/contacts/search", {
         body: { locationId, pageLimit: size, ...(after ? { searchAfter: after } : {}) },
+        retry: true, // a search only reads
       });
       const contacts = r.contacts ?? [];
       let next: string | null = null;
@@ -236,7 +253,7 @@ export function createGhlClient(opts: {
     // PUT /opportunities/:id { pipelineStageId, name, status, monetaryValue, ... } -> { opportunity }
     // docs: ghl/opportunities/update-opportunity. The contact and the location cannot be changed.
     async updateOpportunity(id: string, input: Partial<Omit<OpportunityInput, "contactId">>): Promise<GhlOpportunity> {
-      const r = await request<{ opportunity?: GhlOpportunity }>("PUT", `/opportunities/${enc(id)}`, { body: input });
+      const r = await request<{ opportunity?: GhlOpportunity }>("PUT", `/opportunities/${enc(id)}`, { body: input, retry: true });
       return need(r.opportunity, "opportunity");
     },
 

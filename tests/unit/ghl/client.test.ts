@@ -1,6 +1,6 @@
 import { inspect } from "node:util";
 import { afterEach, expect, test, vi } from "vitest";
-import { createGhlClient } from "@/lib/ghl/client";
+import { createGhlClient, type GhlClient } from "@/lib/ghl/client";
 import { GHL_API_VERSION, GhlAuthError, GhlRateLimitError, GhlRequestError } from "@/lib/ghl/types";
 
 const TOKEN = "pit-secret-token-123";
@@ -41,6 +41,7 @@ function setup(responses: (Response | Error)[] = []) {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 // ---------------------------------------------------------------- transport
@@ -177,6 +178,16 @@ test("other 4xx throw GhlRequestError with the status and GHL's message, without
   expect(fetchFn).toHaveBeenCalledTimes(1);
 });
 
+test("GHL's error code is cut to 300 characters and the token is cut out of it", async () => {
+  const { client } = setup([json({ message: "bad", error: `Invalid token ${TOKEN} / Bearer ${TOKEN} ${"x".repeat(500)}` }, { status: 422 })]);
+  const error = (await client.getLocation().catch((e: unknown) => e)) as GhlRequestError;
+  expect(error).toBeInstanceOf(GhlRequestError);
+  expect(error.ghlCode).not.toContain(TOKEN);
+  expect(error.ghlCode).toContain("[redacted]");
+  expect(error.ghlCode!.length).toBeLessThanOrEqual(300);
+  expect(error.message.length).toBeLessThan(400);
+});
+
 test("an error body that is not JSON still gives a status error", async () => {
   const { client } = setup([new Response("<html>Bad gateway</html>", { status: 404 })]);
   await expect(client.getLocation()).rejects.toMatchObject({ status: 404 });
@@ -194,7 +205,7 @@ test("a success body without the expected object is an error", async () => {
 
 test("the Authorization header and the token never appear in a thrown error or in the logs", async () => {
   const log = [vi.spyOn(console, "log"), vi.spyOn(console, "info"), vi.spyOn(console, "warn"), vi.spyOn(console, "error"), vi.spyOn(console, "debug")];
-  const echo = { message: `Invalid token ${TOKEN} for Bearer ${TOKEN}`, error: "Unauthorized" };
+  const echo = { message: `Invalid token ${TOKEN} for Bearer ${TOKEN}`, error: `Invalid token ${TOKEN} (Bearer ${TOKEN})` };
   const failures: (() => Response | Error)[] = [
     () => json(echo, { status: 401 }),
     () => json(echo, { status: 403 }),
@@ -208,13 +219,61 @@ test("the Authorization header and the token never appear in a thrown error or i
     const { client } = setup([fail(), fail(), fail(), fail()]);
     const error = (await client.getLocation().catch((e: unknown) => e)) as Error;
     expect(error).toBeInstanceOf(Error);
-    for (const text of [error.message, String(error), error.stack ?? "", inspect(error, { depth: 5 })]) {
+    for (const text of [error.message, String(error), error.stack ?? "", inspect(error, { depth: 5 }), (error as { ghlCode?: string }).ghlCode ?? ""]) {
       expect(text).not.toContain(TOKEN);
       expect(text).not.toContain("Bearer");
       expect(text).not.toMatch(/authorization/i);
     }
   }
   for (const spy of log) expect(spy).not.toHaveBeenCalled();
+});
+
+// ---------------------------------------------------------------- what is retried
+
+// A create that fails with a 5xx, a network error or a timeout may have been done by GHL anyway; the record is only
+// mapped in sync_map after an answer arrives, so a retry could make a second one. Creates are tried once.
+const creates: [string, (c: GhlClient) => Promise<unknown>][] = [
+  ["createCustomField", (c) => c.createCustomField({ name: "Plan", dataType: "TEXT", model: "contact" })],
+  ["createPipeline", (c) => c.createPipeline({ name: "Sales", stages: [{ name: "New" }] })],
+  ["createOpportunity", (c) => c.createOpportunity({ pipelineId: "p1", contactId: "c1", name: "Deal", status: "open" })],
+  ["createTask", (c) => c.createTask("c1", { title: "Call", dueDate: "2026-10-08T15:00:00.000Z", completed: false })],
+  ["createNote", (c) => c.createNote("c1", "Called back")],
+];
+
+test.each(creates)("%s is tried once: a 5xx is not retried", async (_name, call) => {
+  const { client, fetchFn, sleeps } = setup([json({ message: "down" }, { status: 503 })]);
+  await expect(call(client)).rejects.toMatchObject({ status: 503 });
+  expect(fetchFn).toHaveBeenCalledTimes(1);
+  expect(sleeps).toEqual([]);
+});
+
+test.each(creates)("%s is tried once: a network error or timeout is not retried", async (_name, call) => {
+  const { client, fetchFn, sleeps } = setup([new TypeError("fetch failed")]);
+  await expect(call(client)).rejects.toMatchObject({ status: 0 });
+  expect(fetchFn).toHaveBeenCalledTimes(1);
+  expect(sleeps).toEqual([]);
+});
+
+// Reads, the upsert (GHL matches an existing contact), adding a tag that is already there, and a PUT give the same
+// result when repeated, so they are retried.
+const repeatable: [string, (c: GhlClient) => Promise<unknown>, unknown][] = [
+  ["getLocation", (c) => c.getLocation(), { location: { id: "loc1", name: "A" } }],
+  ["listCustomFields", (c) => c.listCustomFields("contact"), { customFields: [] }],
+  ["upsertContact", (c) => c.upsertContact({ email: "a@x.com" }), { new: true, contact: { id: "c1" } }],
+  ["addContactTags", (c) => c.addContactTags("c1", ["a"]), { tags: ["a"] }],
+  ["searchContacts", (c) => c.searchContacts({ limit: 10 }), { contacts: [], total: 0 }],
+  ["listPipelines", (c) => c.listPipelines(), { pipelines: [] }],
+  ["updateOpportunity", (c) => c.updateOpportunity("o1", { status: "won" }), { opportunity: { id: "o1" } }],
+  ["searchOpportunities", (c) => c.searchOpportunities({ limit: 10 }), { opportunities: [], meta: { total: 0 } }],
+  ["listTasks", (c) => c.listTasks("c1"), { tasks: [] }],
+  ["listNotes", (c) => c.listNotes("c1"), { notes: [] }],
+];
+
+test.each(repeatable)("%s is retried after a 5xx or a network error", async (_name, call, ok) => {
+  const { client, fetchFn, sleeps } = setup([json({}, { status: 503 }), new TypeError("fetch failed"), json(ok)]);
+  await call(client);
+  expect(fetchFn).toHaveBeenCalledTimes(3);
+  expect(sleeps).toEqual([500, 1000]);
 });
 
 // ---------------------------------------------------------------- endpoints
@@ -376,4 +435,19 @@ test("createNote and listNotes use /contacts/:id/notes", async () => {
   expect(await client.createNote("c1", "Called back")).toEqual(note); // also accepts an unwrapped note
   expect(await client.listNotes("c1")).toEqual([note]);
   expect(calls[2]!.url.pathname).toBe("/contacts/c1/notes");
+});
+
+test("the base URL is the option, else GHL_BASE_URL, else the real GHL address", async () => {
+  const originOf = async (opts: { baseUrl?: string }) => {
+    const fetchFn = vi.fn<typeof fetch>(async () => json({ location: { id: "loc1", name: "A" } }));
+    await createGhlClient({ token: TOKEN, locationId: "loc1", fetchFn, ...opts }).getLocation();
+    return new URL(String(fetchFn.mock.calls[0]![0])).origin;
+  };
+  vi.stubEnv("GHL_BASE_URL", "https://mock.ghl.test");
+  expect(await originOf({})).toBe("https://mock.ghl.test");
+  expect(await originOf({ baseUrl: "https://other.test" })).toBe("https://other.test");
+  vi.stubEnv("GHL_BASE_URL", ""); // an empty line in .env.local counts as unset
+  expect(await originOf({})).toBe("https://services.leadconnectorhq.com");
+  vi.stubEnv("GHL_BASE_URL", undefined);
+  expect(await originOf({})).toBe("https://services.leadconnectorhq.com");
 });

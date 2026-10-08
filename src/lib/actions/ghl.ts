@@ -14,7 +14,8 @@ import type { ActionResult } from "./result";
 //   * what a member may do on their own (queue a job) runs with their own client, and the database checks access;
 //   * what only the server may do (store the token, write the connection, cancel a job) runs with the service role,
 //     after a read through the member's own client has shown that they can reach the client or job.
-// The token goes to GHL once to be checked and to Vault once to be kept. It is never returned, logged or stored in a table.
+// The token goes to GHL once to be checked and to Vault once to be kept (in the same database call that writes the
+// connection row, so the two cannot get out of step). It is never returned, logged or stored in a table.
 
 const connectSchema = z.object({
   clientId: recordId(),
@@ -57,32 +58,23 @@ export async function saveGhlConnection(
 
     let location;
     try {
-      const ghl = createGhlClient({ token: data.token, locationId: data.locationId, baseUrl: process.env.GHL_BASE_URL || undefined });
-      location = await ghl.getLocation();
+      location = await createGhlClient({ token: data.token, locationId: data.locationId }).getLocation();
     } catch (cause) {
       throw ghlFailure(cause);
     }
 
-    // From here on the service role writes, always for the client that was just checked.
-    const admin = createAdminSupabase();
-    const { data: secretId, error: storeError } = await admin.rpc("ghl_token_store", { p_client_id: data.clientId, p_token: data.token });
-    if (storeError?.code === "CR003") throw fail("Client not found");
-    if (storeError || !secretId) {
-      console.error("could not store the GHL token", { code: storeError?.code }); // the code only: never the message
+    // From here on the service role writes, for the client that was just checked. One database call keeps the token in
+    // Vault and upserts the connection (status connected), in one transaction: a failure leaves neither half behind.
+    const { error: saveError } = await createAdminSupabase().rpc("ghl_connection_save", {
+      p_client_id: data.clientId,
+      p_location_id: data.locationId,
+      p_token: data.token,
+    });
+    if (saveError?.code === "CR003") throw fail("Client not found");
+    if (saveError) {
+      console.error("could not save the GHL connection", { code: saveError.code }); // the code only: never the message
       throw fail("Could not save the GHL connection. Please try again.");
     }
-    const { error: saveError } = await scopedDb(admin, data.clientId).upsert(
-      "ghl_connections",
-      {
-        ghl_location_id: data.locationId,
-        auth_type: "pit",
-        vault_secret_id: secretId,
-        status: "connected",
-        last_checked_at: new Date().toISOString(),
-      },
-      { onConflict: "client_id" },
-    );
-    if (saveError) throw dbFailure(saveError, "save the GHL connection");
     return { ok: true, data: { locationName: location.name } };
   });
 }

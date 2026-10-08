@@ -33,9 +33,17 @@ export function scopedDb(admin: SupabaseClient<Database>, clientId: number) {
     insert: <T extends ScopedTable>(name: T, rows: NewRow<T> | NewRow<T>[]) =>
       table(name).insert(withClient(rows) as never),
 
-    /** Inserts or updates rows (by `options.onConflict`) with client_id set to this client. */
-    upsert: <T extends ScopedTable>(name: T, rows: NewRow<T> | NewRow<T>[], options?: { onConflict?: string; ignoreDuplicates?: boolean }) =>
-      table(name).upsert(withClient(rows) as never, options),
+    /**
+     * Inserts or updates rows with client_id set to this client. `onConflict` is required and must name client_id:
+     * a conflict key without it could match, and so overwrite, a row of another client. Throws otherwise.
+     */
+    upsert: <T extends ScopedTable>(name: T, rows: NewRow<T> | NewRow<T>[], options: { onConflict: string; ignoreDuplicates?: boolean }) => {
+      if (typeof options?.onConflict !== "string") throw new Error("scopedDb.upsert needs options.onConflict");
+      if (!options.onConflict.split(",").some((column) => column.trim() === "client_id")) {
+        throw new Error("scopedDb.upsert: onConflict must include client_id");
+      }
+      return table(name).upsert(withClient(rows) as never, options);
+    },
 
     /** Updates this client's rows. A client_id in `values` is dropped: a row never moves to another client. */
     update: <T extends ScopedTable>(name: T, values: Changes<T>) => {

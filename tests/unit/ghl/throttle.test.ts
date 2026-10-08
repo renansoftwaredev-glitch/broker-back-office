@@ -1,5 +1,9 @@
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { createThrottle } from "@/lib/ghl/throttle";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 // A clock the test moves by hand; sleeping moves it forward by exactly the time asked.
 function fakeClock() {
@@ -61,7 +65,17 @@ test("calls made at the same moment share the limit", async () => {
   const clock = fakeClock();
   const throttle = createThrottle({ max: 2, windowMs: 1_000, now: clock.now, sleep: clock.sleep });
   await Promise.all([throttle.take(), throttle.take(), throttle.take(), throttle.take(), throttle.take()]);
-  // 2 go at once, 2 more after a second, the fifth after another second
-  expect(clock.sleeps.length).toBeGreaterThanOrEqual(2);
+  // Calls 1 and 2 go at t = 0. Call 3 finds the window full and sleeps 1 000 ms; this fake clock jumps at once, so calls 4
+  // and 5 start at t = 1 000, find the window free and go. Call 3 then wakes at t = 1 000 into a full window (4 and 5
+  // just went) and sleeps another 1 000 ms. Never more than 2 calls in any 1 000 ms.
+  expect(clock.sleeps).toEqual([1_000, 1_000]);
   expect(clock.time).toBe(2_000);
+});
+
+test("the default clock is performance.now (monotonic), not the wall clock", async () => {
+  const now = vi.spyOn(performance, "now");
+  const wall = vi.spyOn(Date, "now");
+  await createThrottle({ max: 1 }).take();
+  expect(now).toHaveBeenCalled();
+  expect(wall).not.toHaveBeenCalled();
 });
