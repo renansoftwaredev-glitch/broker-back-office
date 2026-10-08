@@ -22,6 +22,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <span className="font-semibold">AI CRM</span>
           <AppLink href="/clients">Clients</AppLink>
           <AppLink href="/tasks">My tasks</AppLink>
+          <AppLink href="/packs">Packs</AppLink>
           <span className="ml-auto">
             <SignOutButton />
           </span>

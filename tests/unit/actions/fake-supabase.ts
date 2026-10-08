@@ -4,7 +4,7 @@
 // Filters (.eq, .in, .order, ...) are recorded and otherwise ignored: the test decides what comes back.
 
 export type DbError = { code?: string; message?: string };
-export type Result = { data: unknown; error: DbError | null };
+export type Result = { data: unknown; error: DbError | null; count?: number };
 export type Call = { key: string; payload?: unknown; options?: unknown; filters: unknown[][] };
 
 const WRITES = new Set(["insert", "update", "upsert", "delete"]);
@@ -13,16 +13,28 @@ class FakeSupabase {
   user: { id: string } | null = { id: "user-1" };
   calls: Call[] = [];
   private results = new Map<string, Result>();
+  private queued = new Map<string, Result[]>();
 
   reset() {
     this.user = { id: "user-1" };
     this.calls = [];
     this.results.clear();
+    this.queued.clear();
   }
 
   /** The query for `key` succeeds with `data`. */
   ok(key: string, data: unknown) {
     this.results.set(key, { data, error: null });
+  }
+
+  /** The next query for `key` succeeds with `data`, then the one after it, and so on; once these run out, `ok` applies. */
+  okOnce(key: string, data: unknown) {
+    this.queued.set(key, [...(this.queued.get(key) ?? []), { data, error: null }]);
+  }
+
+  /** The query for `key` is a count query ({ count: "exact", head: true }) that finds `count` rows. */
+  count(key: string, count: number) {
+    this.results.set(key, { data: null, error: null, count });
   }
 
   /** The query for `key` fails with a database error. */
@@ -44,7 +56,7 @@ class FakeSupabase {
 
   private run(call: Call): Promise<Result> {
     this.calls.push(call);
-    return Promise.resolve(this.results.get(call.key) ?? { data: null, error: null });
+    return Promise.resolve(this.queued.get(call.key)?.shift() ?? this.results.get(call.key) ?? { data: null, error: null });
   }
 
   // A query builder: every method records itself on `call` (a write also names the call), and awaiting it runs the call.

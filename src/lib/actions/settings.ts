@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import {
-  attempt, begin, changes, dbFailure, fail, invalid, optionalText, phone, recordId, requiredText, tagList, timeZone, writtenId,
+  attempt, begin, changes, dbFailure, fail, idOnly, invalid, optionalText, phone, recordId, requiredText, tagList, timeZone, writtenId,
 } from "./common";
 import type { ActionResult } from "./result";
 
@@ -169,6 +169,44 @@ export async function reorderStages(input: z.input<typeof reorderStagesSchema>):
       if (error) throw dbFailure(error, "reorder the stages");
     }
     return { ok: true, data: { count: ordered.length } };
+  });
+}
+
+// Deletes a stage that holds no deals. A pipeline keeps at least one open stage, exactly one won stage and at least one
+// lost stage (the pack rule), so the last stage of a kind stays. Two people deleting at once could still both pass the check.
+export async function deleteStage(id: number): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(idOnly, { id });
+    const { data: stage, error: stageError } = await supabase
+      .from("pipeline_stages")
+      .select("id, client_id, pipeline_id, kind")
+      .eq("id", data.id)
+      .maybeSingle();
+    if (stageError) throw dbFailure(stageError, "delete the stage");
+    if (!stage) throw fail("Stage not found.");
+    const { count, error: countError } = await supabase
+      .from("opportunities")
+      .select("id", { count: "exact", head: true })
+      .eq("client_id", stage.client_id)
+      .eq("stage_id", stage.id);
+    if (countError) throw dbFailure(countError, "delete the stage");
+    if (count) throw fail(`Move the ${count} ${count === 1 ? "deal" : "deals"} out of this stage first.`);
+    const { data: siblings, error: listError } = await supabase
+      .from("pipeline_stages")
+      .select("id, kind")
+      .eq("client_id", stage.client_id)
+      .eq("pipeline_id", stage.pipeline_id);
+    if (listError) throw dbFailure(listError, "delete the stage");
+    if ((siblings ?? []).filter((s) => s.kind === stage.kind).length <= 1) {
+      throw fail(
+        stage.kind === "won"
+          ? "This is the pipeline's only won stage, so it cannot be deleted. Rename it instead."
+          : `This is the pipeline's last ${stage.kind} stage, so it cannot be deleted. Add another ${stage.kind} stage first, or rename this one.`,
+      );
+    }
+    const { data: rows, error } = await supabase.from("pipeline_stages").delete().eq("id", stage.id).eq("client_id", stage.client_id).select("id");
+    if (error?.code === "23503") throw fail("Move the deals out of this stage first."); // a deal arrived after the count
+    return writtenId(rows, error, "delete the stage", "Stage not found.");
   });
 }
 

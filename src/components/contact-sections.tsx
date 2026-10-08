@@ -51,15 +51,7 @@ export function CustomFields({ defs, values }: { defs: FieldDef[]; values: Recor
   );
 }
 
-// A form (or other detail) that starts closed, so the page is not a long stack of open forms. Native <details>: keyboard operable.
-export function Collapsible({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <details className="rounded-lg border p-4">
-      <summary className="cursor-pointer font-medium">{title}</summary>
-      <div className="mt-4">{children}</div>
-    </details>
-  );
-}
+export { Collapsible } from "@/components/collapsible";
 
 type TaskRow = { id: number; title: string; due_at: string | null; done_at: string | null };
 
