@@ -1,0 +1,857 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trifecta Direction</title>
+<meta name="description" content="Visual direction mockup for Trifecta: dashboard, contacts, pipeline board and contact detail for a demo HVAC client. All people, numbers and emails are synthetic.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Petrona:wght@500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  // Token names mirror src/app/globals.css (shadcn). New tokens: success, destructive-soft, brand, sidebar-muted, brief.
+  const v = (n) => `var(--${n})`;
+  tailwind.config = {
+    darkMode: 'class',
+    theme: {
+      extend: {
+        colors: {
+          background: v('background'), foreground: v('foreground'),
+          card: { DEFAULT: v('card'), foreground: v('card-foreground') },
+          popover: { DEFAULT: v('popover'), foreground: v('popover-foreground') },
+          primary: { DEFAULT: v('primary'), foreground: v('primary-foreground') },
+          secondary: { DEFAULT: v('secondary'), foreground: v('secondary-foreground') },
+          muted: { DEFAULT: v('muted'), foreground: v('muted-foreground') },
+          accent: { DEFAULT: v('accent'), foreground: v('accent-foreground') },
+          destructive: { DEFAULT: v('destructive'), soft: v('destructive-soft') },
+          success: { DEFAULT: v('success'), soft: v('success-soft') },
+          brand: { DEFAULT: v('brand'), soft: v('brand-soft') },
+          border: v('border'), input: v('input'), ring: v('ring'),
+          chart: { 1: v('chart-1'), 2: v('chart-2'), 3: v('chart-3'), 4: v('chart-4'), 5: v('chart-5') },
+          sidebar: {
+            DEFAULT: v('sidebar'), foreground: v('sidebar-foreground'), muted: v('sidebar-muted'),
+            primary: v('sidebar-primary'), accent: v('sidebar-accent'),
+            'accent-foreground': v('sidebar-accent-foreground'), border: v('sidebar-border'),
+          },
+          brief: { DEFAULT: v('brief'), border: v('brief-border') },
+        },
+        fontFamily: {
+          sans: ['Geist', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+          display: ['Petrona', 'Georgia', 'serif'],
+        },
+        borderRadius: { lg: 'var(--radius)', md: 'calc(var(--radius) * 0.8)', sm: 'calc(var(--radius) * 0.6)', xl: 'calc(var(--radius) * 1.4)' },
+      },
+    },
+  };
+</script>
+<style>
+  :root {
+    --background: oklch(0.982 0.004 260);
+    --foreground: oklch(0.205 0.032 262);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0.205 0.032 262);
+    --popover: oklch(1 0 0);
+    --popover-foreground: oklch(0.205 0.032 262);
+    --primary: oklch(0.255 0.045 262);
+    --primary-hover: oklch(0.31 0.05 262);
+    --primary-foreground: oklch(0.985 0.003 260);
+    --secondary: oklch(0.955 0.007 260);
+    --secondary-foreground: oklch(0.255 0.045 262);
+    --muted: oklch(0.962 0.006 260);
+    --muted-foreground: oklch(0.48 0.024 262);
+    --accent: oklch(0.952 0.009 260);
+    --accent-foreground: oklch(0.205 0.032 262);
+    --destructive: oklch(0.515 0.175 27);
+    --destructive-soft: oklch(0.962 0.022 27);
+    --success: oklch(0.47 0.105 158);
+    --success-soft: oklch(0.958 0.03 158);
+    --brand: oklch(0.53 0.1 72);
+    --brand-soft: oklch(0.962 0.025 82);
+    --border: oklch(0.912 0.008 262);
+    --input: oklch(0.64 0.02 262);
+    --ring: oklch(0.53 0.1 72);
+    --chart-1: oklch(0.33 0.07 262);
+    --chart-2: oklch(0.5 0.06 250);
+    --chart-3: oklch(0.62 0.04 245);
+    --chart-4: oklch(0.72 0.1 78);
+    --chart-5: oklch(0.53 0.1 72);
+    --sidebar: oklch(0.205 0.035 263);
+    --sidebar-foreground: oklch(0.86 0.016 262);
+    --sidebar-muted: oklch(0.7 0.022 262);
+    --sidebar-primary: oklch(0.82 0.09 82);
+    --sidebar-primary-foreground: oklch(0.205 0.035 263);
+    --sidebar-accent: oklch(0.27 0.04 263);
+    --sidebar-accent-foreground: oklch(0.985 0.003 260);
+    --sidebar-border: oklch(0.3 0.035 263);
+    --sidebar-ring: oklch(0.82 0.09 82);
+    --brief: oklch(0.205 0.035 263);
+    --brief-border: oklch(0.205 0.035 263);
+    --radius: 0.5rem;
+    --row-hover: oklch(0.975 0.006 260);
+    --selection: oklch(0.89 0.06 82);
+    --shadow-xs: 0 1px 2px oklch(0.205 0.032 262 / 0.05);
+    --shadow-sm: 0 1px 2px oklch(0.205 0.032 262 / 0.04), 0 2px 8px -2px oklch(0.205 0.032 262 / 0.07);
+    --shadow-md: 0 2px 4px -1px oklch(0.205 0.032 262 / 0.06), 0 10px 24px -6px oklch(0.205 0.032 262 / 0.12);
+    --edge: inset 0 1px 0 oklch(1 0 0 / 0.12);
+    color-scheme: light;
+  }
+  .dark {
+    --background: oklch(0.165 0.026 263);
+    --foreground: oklch(0.955 0.006 260);
+    --card: oklch(0.205 0.03 263);
+    --card-foreground: oklch(0.955 0.006 260);
+    --popover: oklch(0.23 0.032 263);
+    --popover-foreground: oklch(0.955 0.006 260);
+    --primary: oklch(0.955 0.006 260);
+    --primary-hover: oklch(0.9 0.01 260);
+    --primary-foreground: oklch(0.205 0.032 262);
+    --secondary: oklch(0.265 0.032 263);
+    --secondary-foreground: oklch(0.955 0.006 260);
+    --muted: oklch(0.185 0.028 263);
+    --muted-foreground: oklch(0.74 0.02 262);
+    --accent: oklch(0.27 0.034 263);
+    --accent-foreground: oklch(0.955 0.006 260);
+    --destructive: oklch(0.71 0.15 25);
+    --destructive-soft: oklch(0.27 0.05 25);
+    --success: oklch(0.78 0.12 158);
+    --success-soft: oklch(0.27 0.045 158);
+    --brand: oklch(0.82 0.09 82);
+    --brand-soft: oklch(0.28 0.04 80);
+    --border: oklch(0.3 0.03 263);
+    --input: oklch(0.52 0.03 263);
+    --ring: oklch(0.82 0.09 82);
+    --chart-1: oklch(0.82 0.04 255);
+    --chart-2: oklch(0.68 0.06 255);
+    --chart-3: oklch(0.56 0.06 258);
+    --chart-4: oklch(0.82 0.09 82);
+    --chart-5: oklch(0.68 0.1 75);
+    --sidebar: oklch(0.135 0.024 263);
+    --sidebar-muted: oklch(0.68 0.022 262);
+    --sidebar-accent: oklch(0.215 0.032 263);
+    --sidebar-border: oklch(0.24 0.03 263);
+    --brief: oklch(0.235 0.034 263);
+    --brief-border: oklch(0.82 0.09 82 / 0.28);
+    --row-hover: oklch(0.225 0.03 263);
+    --selection: oklch(0.42 0.06 80);
+    --shadow-xs: 0 1px 2px oklch(0 0 0 / 0.3);
+    --shadow-sm: 0 1px 2px oklch(0 0 0 / 0.3), 0 2px 8px -2px oklch(0 0 0 / 0.35);
+    --shadow-md: 0 2px 4px -1px oklch(0 0 0 / 0.35), 0 10px 24px -6px oklch(0 0 0 / 0.5);
+    --edge: inset 0 1px 0 oklch(1 0 0 / 0.05);
+    color-scheme: dark;
+  }
+  html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+  body { font-feature-settings: "cv11", "ss01"; }
+  ::selection { background: var(--selection); color: var(--foreground); }
+  input, textarea { caret-color: var(--brand); }
+  * { scrollbar-width: thin; scrollbar-color: oklch(0.6 0.02 262 / 0.35) transparent; }
+  .tnum { font-variant-numeric: tabular-nums; }
+  .font-display { font-optical-sizing: auto; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .sidebar :focus-visible, .brief-card :focus-visible { outline-color: var(--sidebar-ring); }
+  [hidden] { display: none !important; }
+  .board-fade { mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent); }
+</style>
+<style type="text/tailwindcss">
+  @layer components {
+    .card { @apply bg-card text-card-foreground border border-border rounded-lg; box-shadow: var(--shadow-sm), var(--edge); }
+    .h1 { @apply font-display text-[30px] leading-9 font-medium tracking-[-0.012em] text-foreground; }
+    .h2 { @apply font-display text-[18px] leading-6 font-semibold tracking-[-0.005em] text-foreground; }
+    .meta { @apply text-[13px] leading-5 text-muted-foreground; }
+    .crumbs { @apply flex items-center gap-1.5 text-[13px] text-muted-foreground mb-2; }
+    .crumbs a { @apply hover:text-foreground underline-offset-4 hover:underline; }
+    .btn { @apply inline-flex items-center justify-center gap-2 h-9 px-3.5 rounded-md text-sm font-medium whitespace-nowrap transition-colors duration-150 select-none; }
+    .btn svg { @apply size-4 shrink-0; }
+    .btn-primary { @apply bg-primary text-primary-foreground; box-shadow: var(--shadow-xs), var(--edge); }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-outline { @apply bg-card text-foreground border border-border hover:bg-accent; box-shadow: var(--shadow-xs); }
+    .btn-ghost { @apply text-foreground hover:bg-accent; }
+    .btn-sm { @apply h-8 px-3 text-[13px]; }
+    .btn-icon { @apply w-9 px-0; }
+    .btn-icon.btn-sm { @apply w-8; }
+    .input { @apply h-9 w-full rounded-md border border-input bg-card px-3 text-sm text-foreground placeholder:text-muted-foreground; }
+    .kbd { @apply inline-flex items-center h-5 px-1.5 rounded-sm border border-border bg-muted text-[12px] font-medium text-muted-foreground; }
+    .navlabel { @apply px-3 mb-1.5 text-[12px] font-medium text-sidebar-muted; }
+    .navitem { @apply flex items-center gap-3 h-9 px-3 rounded-md text-[14px] text-sidebar-foreground transition-colors duration-150; }
+    .navitem:hover { @apply bg-sidebar-accent text-sidebar-accent-foreground; }
+    .navitem svg { @apply size-[18px] shrink-0 text-sidebar-muted; }
+    .navitem .count { @apply ml-auto text-[12px] tabular-nums text-sidebar-muted; }
+    .navitem[aria-current="page"] { @apply bg-sidebar-accent text-sidebar-accent-foreground font-medium; box-shadow: inset 0 0 0 1px var(--sidebar-border); }
+    .navitem[aria-current="page"] svg { @apply text-sidebar-primary; }
+    .status { @apply inline-flex items-center gap-1 h-6 pl-1.5 pr-2 rounded-full text-[12px] font-medium whitespace-nowrap; }
+    .status svg { @apply size-3.5; }
+    .status-won { @apply bg-success-soft text-success; }
+    .status-lost { @apply bg-destructive-soft text-destructive; }
+    .status-open { @apply bg-secondary text-secondary-foreground; }
+    .tag { @apply inline-flex items-center gap-1 h-6 px-2 rounded-sm border border-border bg-muted text-[12px] text-foreground whitespace-nowrap; }
+    .avatar { @apply inline-flex items-center justify-center rounded-full bg-secondary text-secondary-foreground font-medium shrink-0; }
+    .link { @apply text-foreground font-medium underline decoration-border underline-offset-4 hover:decoration-foreground; }
+    .tab { @apply relative inline-flex items-center gap-2 h-10 text-sm text-muted-foreground hover:text-foreground; }
+    .tab .n { @apply text-[12px] tabular-nums text-muted-foreground; }
+    .tab[aria-selected="true"] { @apply text-foreground font-medium; }
+    .tab[aria-selected="true"]::after { content: ""; @apply absolute left-0 right-0 -bottom-px h-0.5 rounded-full bg-brand; }
+    .th { @apply h-10 px-3 text-left text-[12.5px] font-medium text-muted-foreground whitespace-nowrap; }
+    .td { @apply px-3 text-sm; }
+    .dl-row { @apply grid grid-cols-[100px_1fr] gap-3 py-2 text-[13px]; }
+    .dl-row dt { @apply text-muted-foreground; }
+    .dl-row dd { @apply text-foreground; }
+    .seg { @apply inline-flex h-9 p-0.5 rounded-md bg-secondary border border-border; }
+    .seg button { @apply inline-flex items-center gap-1.5 px-3 rounded-[5px] text-[13px] text-muted-foreground; }
+    .seg button svg { @apply size-4; }
+    .seg button[aria-pressed="true"] { @apply bg-card text-foreground font-medium; box-shadow: var(--shadow-xs); }
+  }
+</style>
+</head>
+<body class="bg-background text-foreground font-sans antialiased">
+<div class="flex h-screen overflow-hidden">
+
+  <!-- Sidebar -->
+  <aside class="sidebar w-64 shrink-0 bg-sidebar text-sidebar-foreground flex flex-col border-r border-sidebar-border" aria-label="Main">
+    <div class="h-16 px-6 flex items-center border-b border-sidebar-border">
+      <a href="#dashboard" class="rounded-sm" aria-label="Trifecta home"><img src="../../public/brand/logo-horizontal-white.png" alt="Trifecta" class="h-[34px] w-auto"></a>
+    </div>
+
+    <div class="px-3 pt-4">
+      <button class="w-full flex items-center gap-3 rounded-lg p-2.5 text-left bg-sidebar-accent hover:bg-[oklch(0.3_0.04_263)] transition-colors" style="box-shadow: inset 0 0 0 1px var(--sidebar-border)" aria-label="Switch client. Current client: Smith Heating and Air">
+        <span class="size-9 rounded-md grid place-items-center font-display text-[15px] font-semibold text-sidebar-primary bg-sidebar" style="box-shadow: inset 0 0 0 1px oklch(0.82 0.09 82 / 0.35)">SH</span>
+        <span class="min-w-0 flex-1">
+          <span class="block text-[14px] font-semibold text-sidebar-accent-foreground truncate">Smith Heating &amp; Air</span>
+          <span class="block text-[12px] text-sidebar-muted truncate">Chicago · HVAC pack v1</span>
+        </span>
+        <svg data-i="updown" class="size-4 text-sidebar-muted"></svg>
+      </button>
+    </div>
+
+    <nav class="flex-1 overflow-y-auto px-3 pt-6 space-y-6">
+      <div>
+        <p class="navlabel">Workspace</p>
+        <ul class="space-y-0.5">
+          <li><a class="navitem" href="#dashboard" data-nav="dashboard"><svg data-i="dashboard"></svg>Dashboard</a></li>
+          <li><a class="navitem" href="#contacts" data-nav="contacts"><svg data-i="users"></svg>Contacts<span class="count">1,284</span></a></li>
+          <li><a class="navitem" href="#pipeline" data-nav="pipeline"><svg data-i="kanban"></svg>Pipelines<span class="count">58</span></a></li>
+          <li><a class="navitem" href="#dashboard" data-nav="tasks"><svg data-i="tasks"></svg>Tasks<span class="count">9</span></a></li>
+          <li><a class="navitem" href="#dashboard"><svg data-i="sync"></svg>Imports &amp; sync</a></li>
+          <li><a class="navitem" href="#dashboard"><svg data-i="settings"></svg>Settings</a></li>
+        </ul>
+      </div>
+      <div>
+        <p class="navlabel">Agency</p>
+        <ul class="space-y-0.5">
+          <li><a class="navitem" href="#dashboard"><svg data-i="building"></svg>All clients<span class="count">14</span></a></li>
+          <li><a class="navitem" href="#dashboard"><svg data-i="checksq"></svg>My tasks<span class="count">21</span></a></li>
+          <li><a class="navitem" href="#dashboard"><svg data-i="package"></svg>Industry packs</a></li>
+        </ul>
+      </div>
+    </nav>
+
+    <div class="p-3">
+      <div class="rounded-lg p-3.5" style="box-shadow: inset 0 0 0 1px var(--sidebar-border)">
+        <p class="flex items-center gap-2 text-[13px] font-medium text-sidebar-accent-foreground"><svg data-i="won" class="size-4 text-sidebar-primary"></svg>GHL sync healthy</p>
+        <p class="mt-1 text-[12px] leading-[18px] text-sidebar-muted">Full export · last run 8:02 AM<br>0 record errors</p>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Main column -->
+  <div class="flex-1 min-w-0 flex flex-col">
+    <header class="h-16 shrink-0 flex items-center justify-between gap-6 px-8 bg-card border-b border-border">
+      <button class="flex items-center gap-2.5 h-9 w-[440px] px-3 rounded-md border border-border bg-muted text-sm text-muted-foreground hover:bg-accent transition-colors" aria-label="Search contacts, deals and tasks">
+        <svg data-i="search" class="size-4"></svg>
+        <span class="flex-1 text-left">Search contacts, deals and tasks</span>
+        <kbd class="kbd">Ctrl K</kbd>
+      </button>
+      <div class="flex items-center gap-1">
+        <button class="btn btn-ghost btn-icon" aria-label="Help and shortcuts"><svg data-i="help" class="!size-[18px] text-muted-foreground"></svg></button>
+        <button class="btn btn-ghost btn-icon relative" aria-label="Notifications, 2 unread"><svg data-i="bell" class="!size-[18px] text-muted-foreground"></svg><span class="absolute top-1 right-1 min-w-4 h-4 ring-2 ring-[var(--card)] px-1 rounded-full bg-primary text-primary-foreground text-[10.5px] font-semibold leading-4 text-center tnum">2</span></button>
+        <span class="mx-3 h-6 w-px bg-border" aria-hidden="true"></span>
+        <button class="flex items-center gap-2.5 h-10 pl-1 pr-2 rounded-md hover:bg-accent transition-colors" aria-label="Account menu for Jordan Ellis">
+          <span class="avatar size-8 text-[12px] bg-primary text-primary-foreground">JE</span>
+          <span class="text-left leading-tight"><span class="block text-[13px] font-medium">Jordan Ellis</span><span class="block text-[12px] text-muted-foreground">Agency owner</span></span>
+          <svg data-i="down" class="size-4 text-muted-foreground"></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="flex-1 min-h-0 overflow-hidden">
+
+      <!-- ============ DASHBOARD ============ -->
+      <section data-view="dashboard" class="h-full overflow-y-auto px-8 py-7" aria-labelledby="dash-title">
+        <div class="flex items-end justify-between gap-6">
+          <div>
+            <h1 id="dash-title" class="h1">Good morning, Jordan</h1>
+            <p class="meta mt-1">Smith Heating &amp; Air · Wednesday, October 7 · 8:14 AM in Chicago</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button class="btn btn-outline"><svg data-i="calendar"></svg>October 2026<svg data-i="down" class="text-muted-foreground"></svg></button>
+            <button class="btn btn-primary"><svg data-i="plus"></svg>New<svg data-i="down" class="opacity-70"></svg></button>
+          </div>
+        </div>
+
+        <!-- KPI band: one ledger, four cells -->
+        <section class="card mt-5 grid grid-cols-4 divide-x divide-[var(--border)]" aria-label="Key numbers">
+          <div class="px-6 py-5">
+            <div class="flex items-center justify-between"><h2 class="text-[13px] font-medium text-muted-foreground">Open pipeline value</h2><a href="#pipeline" class="text-muted-foreground hover:text-foreground rounded-sm" aria-label="Open pipelines"><svg data-i="arrowupright" class="size-4"></svg></a></div>
+            <p class="mt-2.5 text-[30px] leading-none font-semibold tracking-[-0.02em]">$184,250</p>
+            <p class="mt-2.5 text-[13px] text-muted-foreground"><span class="inline-flex items-center gap-1 font-medium text-success"><svg data-i="up" class="size-3.5"></svg>+$22,400</span> since Sep 30 · 58 deals</p>
+          </div>
+          <div class="px-6 py-5">
+            <div class="flex items-center justify-between"><h2 class="text-[13px] font-medium text-muted-foreground">Won this month</h2><a href="#pipeline" class="text-muted-foreground hover:text-foreground rounded-sm" aria-label="Open won deals"><svg data-i="arrowupright" class="size-4"></svg></a></div>
+            <p class="mt-2.5 text-[30px] leading-none font-semibold tracking-[-0.02em]">$38,960</p>
+            <p class="mt-2.5 text-[13px] text-muted-foreground">7 deals · average $5,566</p>
+          </div>
+          <div class="px-6 py-5">
+            <div class="flex items-center justify-between"><h2 class="text-[13px] font-medium text-muted-foreground">Tasks due today</h2><a href="#dashboard" class="text-muted-foreground hover:text-foreground rounded-sm" aria-label="Open tasks"><svg data-i="arrowupright" class="size-4"></svg></a></div>
+            <p class="mt-2.5 text-[30px] leading-none font-semibold tracking-[-0.02em]">9</p>
+            <p class="mt-2.5 text-[13px] text-muted-foreground">6 today · <span class="inline-flex items-center gap-1 font-medium text-destructive"><svg data-i="alert" class="size-3.5"></svg>3 overdue</span></p>
+          </div>
+          <div class="px-6 py-5">
+            <div class="flex items-center justify-between"><h2 class="text-[13px] font-medium text-muted-foreground">New leads this week</h2><a href="#contacts" class="text-muted-foreground hover:text-foreground rounded-sm" aria-label="Open new leads"><svg data-i="arrowupright" class="size-4"></svg></a></div>
+            <p class="mt-2.5 text-[30px] leading-none font-semibold tracking-[-0.02em]">23</p>
+            <p class="mt-2.5 text-[13px] text-muted-foreground">Google Ads 11 · Referral 6 · Website 6</p>
+          </div>
+        </section>
+
+        <div class="mt-5 grid grid-cols-12 gap-5">
+          <div class="col-span-8 space-y-5">
+            <!-- Pipeline by stage -->
+            <section class="card px-6 py-5" aria-labelledby="stage-title">
+              <div class="flex items-start justify-between gap-4">
+                <div>
+                  <h2 id="stage-title" class="h2">Service and install</h2>
+                  <p class="meta mt-0.5">Open value by stage · 18 deals · $88,904</p>
+                </div>
+                <div class="flex items-center gap-2">
+                  <button class="btn btn-outline btn-sm">Service and install<svg data-i="down" class="text-muted-foreground"></svg></button>
+                  <a href="#pipeline" class="btn btn-ghost btn-sm">View board<svg data-i="right"></svg></a>
+                </div>
+              </div>
+              <ol id="stage-bars" class="mt-3"></ol>
+            </section>
+
+            <!-- Assistant brief -->
+            <section class="brief-card rounded-lg bg-brief border border-brief-border px-6 py-5 text-sidebar-foreground" style="box-shadow: var(--shadow-md)" aria-labelledby="brief-title">
+              <div class="flex items-center justify-between gap-4">
+                <div class="flex items-center gap-3">
+                  <img src="../../public/brand/logo-mark-white.png" alt="" class="h-[18px] w-auto">
+                  <h2 id="brief-title" class="font-display text-[18px] font-semibold text-sidebar-accent-foreground">Today's brief</h2>
+                </div>
+                <p class="text-[12px] text-sidebar-muted">Assistant preview · from pipeline and task data · 7:02 AM</p>
+              </div>
+              <ul class="mt-2">
+                <li class="flex items-center justify-between gap-6 py-2.5 border-b border-sidebar-border">
+                  <p class="text-[14px] leading-[22px]"><span class="font-medium text-sidebar-accent-foreground">2 proposals have gone 5+ days without a reply.</span> <span class="text-[13px]">Carla Mendes, Owen Fitzgerald · $25,300</span></p>
+                  <a href="#pipeline" class="shrink-0 inline-flex items-center gap-1 text-[13px] font-medium text-sidebar-primary hover:underline underline-offset-4 rounded-sm">Open deals<svg data-i="right" class="size-4"></svg></a>
+                </li>
+                <li class="flex items-center justify-between gap-6 py-2.5 border-b border-sidebar-border">
+                  <p class="text-[14px] leading-[22px]"><span class="font-medium text-sidebar-accent-foreground">19 maintenance plans are past their renewal date.</span> <span class="text-[13px]">Saved segment, ready to work</span></p>
+                  <a href="#contacts" class="shrink-0 inline-flex items-center gap-1 text-[13px] font-medium text-sidebar-primary hover:underline underline-offset-4 rounded-sm">View segment<svg data-i="right" class="size-4"></svg></a>
+                </li>
+                <li class="flex items-center justify-between gap-6 pt-2.5">
+                  <p class="text-[14px] leading-[22px]"><span class="font-medium text-sidebar-accent-foreground">Robert Hanlon's financing has been pending 6 days.</span> <span class="text-[13px]">Documents task overdue</span></p>
+                  <a href="#contact" class="shrink-0 inline-flex items-center gap-1 text-[13px] font-medium text-sidebar-primary hover:underline underline-offset-4 rounded-sm">Open deal<svg data-i="right" class="size-4"></svg></a>
+                </li>
+              </ul>
+            </section>
+          </div>
+
+          <!-- Due today -->
+          <section class="card col-span-4 flex flex-col" aria-labelledby="due-title">
+            <div class="flex items-center justify-between px-5 pt-4 pb-3">
+              <h2 id="due-title" class="h2">Due today</h2>
+              <a href="#dashboard" class="text-[13px] link">All tasks</a>
+            </div>
+            <ul id="due-list" class="flex-1"></ul>
+          </section>
+        </div>
+      </section>
+
+      <!-- ============ CONTACTS ============ -->
+      <section data-view="contacts" hidden class="h-full flex flex-col px-8 pt-7 pb-6" aria-labelledby="contacts-title">
+        <nav class="crumbs" aria-label="Breadcrumb"><a href="#dashboard">Smith Heating &amp; Air</a><svg data-i="right" class="size-3.5"></svg><span class="text-foreground">Contacts</span></nav>
+        <div class="flex items-end justify-between gap-6">
+          <div>
+            <h1 id="contacts-title" class="h1">Contacts</h1>
+            <p class="meta mt-1">1,284 people · 23 added this week</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button class="btn btn-outline"><svg data-i="upload"></svg>Import CSV</button>
+            <button class="btn btn-primary"><svg data-i="plus"></svg>Add contact</button>
+          </div>
+        </div>
+
+        <div class="mt-4 flex items-center justify-between border-b border-border" role="tablist" aria-label="Saved segments">
+          <div class="flex items-center gap-6 whitespace-nowrap">
+            <button class="tab" role="tab" aria-selected="true">All contacts<span class="n">1,284</span></button>
+            <button class="tab" role="tab" aria-selected="false">Maintenance plan members<span class="n">312</span></button>
+            <button class="tab" role="tab" aria-selected="false">Members, last service 5+ months ago<span class="n">47</span></button>
+            <button class="tab" role="tab" aria-selected="false">Plan past its renewal date<span class="n">19</span></button>
+            <button class="tab" aria-haspopup="menu">1 more<svg data-i="down" class="size-4"></svg></button>
+          </div>
+          <button class="btn btn-ghost btn-sm text-muted-foreground"><svg data-i="plus"></svg>Save segment</button>
+        </div>
+
+        <div class="card mt-5 flex-1 min-h-0 flex flex-col overflow-hidden">
+          <div class="flex items-center justify-between gap-4 px-4 py-3 border-b border-border">
+            <div class="flex items-center gap-2">
+              <label class="relative block w-72">
+                <span class="sr-only">Search contacts</span>
+                <svg data-i="search" class="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none"></svg>
+                <input id="contact-search" class="input pl-9" type="search" placeholder="Name, email or phone">
+              </label>
+              <button class="btn btn-outline btn-sm">Tag<svg data-i="down" class="text-muted-foreground"></svg></button>
+              <button class="btn btn-outline btn-sm">Source<svg data-i="down" class="text-muted-foreground"></svg></button>
+              <button class="btn btn-outline btn-sm">Owner<svg data-i="down" class="text-muted-foreground"></svg></button>
+              <button class="btn btn-outline btn-sm">Added: any time<svg data-i="down" class="text-muted-foreground"></svg></button>
+            </div>
+            <button class="btn btn-ghost btn-sm text-muted-foreground"><svg data-i="columns"></svg>Columns</button>
+          </div>
+          <div class="flex-1 min-h-0 overflow-auto">
+            <table class="w-full border-separate border-spacing-0">
+              <thead class="sticky top-0 z-10 bg-card">
+                <tr>
+                  <th class="th w-12 pl-4 border-b border-border"><input type="checkbox" class="size-4 align-middle accent-[var(--primary)]" aria-label="Select all contacts"></th>
+                  <th class="th border-b border-border">Name</th>
+                  <th class="th border-b border-border">Phone</th>
+                  <th class="th border-b border-border">Source</th>
+                  <th class="th border-b border-border">Tags</th>
+                  <th class="th border-b border-border text-right">Open value</th>
+                  <th class="th border-b border-border" aria-sort="descending"><span class="inline-flex items-center gap-1 text-foreground">Last activity<svg data-i="sortdown" class="size-3.5"></svg></span></th>
+                  <th class="th border-b border-border pr-4">Owner</th>
+                </tr>
+              </thead>
+              <tbody id="contact-rows"></tbody>
+            </table>
+          </div>
+          <div class="flex items-center justify-between px-4 h-12 border-t border-border text-[13px] text-muted-foreground">
+            <span class="tnum">Showing 1–25 of 1,284</span>
+            <div class="flex items-center gap-1">
+              <button class="btn btn-ghost btn-sm btn-icon" aria-label="Previous page" disabled><svg data-i="left" class="opacity-40"></svg></button>
+              <span class="tnum px-2">Page 1 of 52</span>
+              <button class="btn btn-ghost btn-sm btn-icon" aria-label="Next page"><svg data-i="right"></svg></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ PIPELINE BOARD ============ -->
+      <section data-view="pipeline" hidden class="h-full flex flex-col pt-7" aria-labelledby="pipe-title">
+        <div class="px-8">
+          <nav class="crumbs" aria-label="Breadcrumb"><a href="#dashboard">Smith Heating &amp; Air</a><svg data-i="right" class="size-3.5"></svg><span class="text-foreground">Pipelines</span></nav>
+          <div class="flex items-end justify-between gap-6">
+            <div>
+              <div class="flex items-center gap-1.5">
+                <h1 id="pipe-title" class="h1">Service and install</h1>
+                <button class="btn btn-ghost btn-icon btn-sm text-muted-foreground" aria-label="Switch pipeline (4 pipelines)"><svg data-i="updown"></svg></button>
+              </div>
+              <p class="meta mt-1"><span class="tnum">18 open deals · $88,904 open value</span> · Won in October: <span class="tnum">4 deals, $33,750</span></p>
+            </div>
+            <div class="flex items-center gap-2">
+              <div class="seg" role="group" aria-label="View">
+                <button aria-pressed="true"><svg data-i="kanban"></svg>Board</button>
+                <button aria-pressed="false"><svg data-i="list"></svg>List</button>
+              </div>
+              <button class="btn btn-outline"><svg data-i="filter"></svg>Filters</button>
+              <button class="btn btn-primary"><svg data-i="plus"></svg>Add opportunity</button>
+            </div>
+          </div>
+          <!-- Stage rail: the whole pipeline at a glance; brass marks the columns on screen -->
+          <nav id="stage-rail" class="card mt-5 grid grid-cols-8 overflow-hidden" aria-label="Jump to stage"></nav>
+        </div>
+        <div class="board-fade flex-1 min-h-0 mt-4 overflow-x-auto overflow-y-hidden">
+          <div id="board" class="h-full flex gap-3 px-8 pb-6"></div>
+        </div>
+      </section>
+
+      <!-- ============ CONTACT DETAIL ============ -->
+      <section data-view="contact" hidden class="h-full flex flex-col px-8 pt-7" aria-labelledby="person-title">
+        <nav class="crumbs" aria-label="Breadcrumb"><a href="#contacts">Contacts</a><svg data-i="right" class="size-3.5"></svg><span class="text-foreground">Margaret Kowalski</span></nav>
+        <div class="flex items-start justify-between gap-6">
+          <div class="flex items-center gap-4">
+            <span class="size-14 rounded-lg grid place-items-center bg-primary text-primary-foreground font-display text-[20px] font-semibold" aria-hidden="true">MK</span>
+            <div>
+              <h1 id="person-title" class="h1">Margaret Kowalski</h1>
+              <p class="meta mt-0.5">Customer since 2019 · Owner: Jordan Ellis</p>
+              <div class="mt-2 flex items-center gap-1.5">
+                <span class="tag">Maintenance member</span>
+                <span class="tag">Replacement candidate</span>
+                <button class="btn btn-ghost h-6 px-1.5 text-[12px] text-muted-foreground" aria-label="Add tag"><svg data-i="plus" class="!size-3.5"></svg>Tag</button>
+              </div>
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            <button class="btn btn-outline"><svg data-i="phone"></svg>Log call</button>
+            <button class="btn btn-outline"><svg data-i="checksq"></svg>Add task</button>
+            <button class="btn btn-primary"><svg data-i="plus"></svg>Add opportunity</button>
+            <button class="btn btn-outline btn-icon" aria-label="More actions"><svg data-i="more"></svg></button>
+          </div>
+        </div>
+
+        <div class="mt-6 flex-1 min-h-0 grid grid-cols-[316px_1fr_328px] gap-6">
+          <!-- About -->
+          <div class="min-h-0 overflow-y-auto pb-6">
+            <section class="card px-5 py-4" aria-labelledby="about-title">
+              <h2 id="about-title" class="h2">About</h2>
+              <dl class="mt-2 divide-y divide-[var(--border)]">
+                <div class="dl-row"><dt>Email</dt><dd class="truncate">mkowalski@example.com</dd></div>
+                <div class="dl-row"><dt>Phone</dt><dd class="tnum">(312) 555-0148</dd></div>
+                <div class="dl-row"><dt>Address</dt><dd>2418 W Cortland St<br>Chicago, IL 60647</dd></div>
+                <div class="dl-row"><dt>Source</dt><dd>Referral</dd></div>
+                <div class="dl-row"><dt>Added</dt><dd>Oct 2, 2026</dd></div>
+              </dl>
+              <h3 class="mt-4 text-[13px] font-semibold text-foreground">HVAC details</h3>
+              <dl class="mt-1 divide-y divide-[var(--border)]">
+                <div class="dl-row"><dt>Property</dt><dd>Single-family · Owner</dd></div>
+                <div class="dl-row"><dt>Equipment</dt><dd>Furnace, Central AC</dd></div>
+                <div class="dl-row"><dt>Brand</dt><dd>Carrier</dd></div>
+                <div class="dl-row"><dt>Installed</dt><dd class="tnum">2011 · 15 years old</dd></div>
+                <div class="dl-row"><dt>Fuel</dt><dd>Natural gas</dd></div>
+                <div class="dl-row"><dt>Refrigerant</dt><dd>R-410A</dd></div>
+                <div class="dl-row"><dt>Warranty</dt><dd class="flex items-center gap-1.5"><svg data-i="alert" class="size-3.5 text-destructive"></svg>Expired Mar 2021</dd></div>
+                <div class="dl-row"><dt>Plan</dt><dd>Gold · renews Nov 20</dd></div>
+                <div class="dl-row"><dt>Home size</dt><dd class="tnum">2,150 sq ft</dd></div>
+                <div class="dl-row"><dt>Last service</dt><dd class="tnum">Sep 14, 2026</dd></div>
+              </dl>
+            </section>
+          </div>
+
+          <!-- Timeline -->
+          <div class="min-h-0 overflow-y-auto pb-6 space-y-5">
+            <section class="brief-card rounded-lg bg-brief border border-brief-border px-5 py-4 text-sidebar-foreground" style="box-shadow: var(--shadow-md)" aria-labelledby="pbrief-title">
+              <div class="flex items-center justify-between gap-3">
+                <div class="flex items-center gap-2.5"><img src="../../public/brand/logo-mark-white.png" alt="" class="h-4 w-auto"><h2 id="pbrief-title" class="font-display text-[16px] font-semibold text-sidebar-accent-foreground">Brief</h2></div>
+                <p class="text-[12px] text-sidebar-muted">Assistant preview · from 12 timeline events</p>
+              </div>
+              <p class="mt-2 text-[14px] leading-[22px]">Install is set for <span class="text-sidebar-accent-foreground font-medium">Thursday, Oct 8, 8–10 AM</span>. The $9,800 full-system replacement of her 2011 Carrier furnace and AC was funded yesterday. Call before arriving: dog on premises, side gate unlocked. Gold plan renews Nov 20.</p>
+            </section>
+
+            <section class="card" aria-label="Add to timeline">
+              <div class="flex items-center gap-5 px-4 border-b border-border" role="tablist">
+                <button class="tab h-10" role="tab" aria-selected="true"><svg data-i="note" class="size-4"></svg>Note</button>
+                <button class="tab h-10" role="tab" aria-selected="false"><svg data-i="phone" class="size-4"></svg>Call</button>
+                <button class="tab h-10" role="tab" aria-selected="false"><svg data-i="checksq" class="size-4"></svg>Task</button>
+              </div>
+              <div class="p-4">
+                <label for="note" class="sr-only">Note</label>
+                <textarea id="note" rows="2" class="w-full resize-none rounded-md border border-input bg-card px-3 py-2 text-sm placeholder:text-muted-foreground" placeholder="Write a note for the team"></textarea>
+                <div class="mt-3 flex items-center justify-between">
+                  <p class="text-[12px] text-muted-foreground">Visible to the agency team only</p>
+                  <button class="btn btn-primary btn-sm">Save note</button>
+                </div>
+              </div>
+            </section>
+
+            <section aria-labelledby="tl-title">
+              <h2 id="tl-title" class="sr-only">Timeline</h2>
+              <ol id="timeline" class="space-y-5"></ol>
+            </section>
+          </div>
+
+          <!-- Right rail -->
+          <div class="min-h-0 overflow-y-auto pb-6 space-y-5">
+            <section class="card" aria-labelledby="opp-title">
+              <div class="flex items-center justify-between px-5 pt-4 pb-2"><h2 id="opp-title" class="h2">Opportunities</h2><button class="btn btn-ghost btn-sm btn-icon" aria-label="Add opportunity"><svg data-i="plus"></svg></button></div>
+              <ul>
+                <li class="px-5 py-3 border-t border-border">
+                  <div class="flex items-start justify-between gap-3"><a href="#pipeline" class="text-sm font-medium hover:underline underline-offset-4">Full system replacement</a><span class="text-sm font-semibold tnum">$9,800</span></div>
+                  <div class="mt-1.5 flex items-center justify-between gap-2"><span class="text-[12.5px] text-muted-foreground">Service and install · Sold</span><span class="status status-won"><svg data-i="won"></svg>Won</span></div>
+                </li>
+                <li class="px-5 py-3 border-t border-border">
+                  <div class="flex items-start justify-between gap-3"><a href="#pipeline" class="text-sm font-medium hover:underline underline-offset-4">Gold plan renewal</a><span class="text-sm font-semibold tnum">$189</span></div>
+                  <div class="mt-1.5 flex items-center justify-between gap-2"><span class="text-[12.5px] text-muted-foreground truncate">Memberships · Renewal due</span><span class="status status-open"><svg data-i="open"></svg>Open</span></div>
+                </li>
+              </ul>
+            </section>
+
+            <section class="card" aria-labelledby="task-title">
+              <div class="flex items-center justify-between px-5 pt-4 pb-2"><h2 id="task-title" class="h2">Tasks</h2><button class="btn btn-ghost btn-sm btn-icon" aria-label="Add task"><svg data-i="plus"></svg></button></div>
+              <ul>
+                <li class="flex items-start gap-3 px-5 py-3 border-t border-border">
+                  <input type="checkbox" class="mt-0.5 size-4 accent-[var(--primary)]" aria-label="Mark done: Order equipment for Thursday install">
+                  <div class="min-w-0 flex-1"><p class="text-sm font-medium">Order equipment for Thursday install</p><p class="mt-0.5 text-[12.5px] text-muted-foreground flex items-center gap-1"><svg data-i="clock" class="size-3.5"></svg>Today, 9:00 AM · Jordan Ellis</p></div>
+                </li>
+                <li class="flex items-start gap-3 px-5 py-3 border-t border-border">
+                  <input type="checkbox" class="mt-0.5 size-4 accent-[var(--primary)]" aria-label="Mark done: Install full system replacement">
+                  <div class="min-w-0 flex-1"><p class="text-sm font-medium">Install: full system replacement</p><p class="mt-0.5 text-[12.5px] text-muted-foreground flex items-center gap-1"><svg data-i="calendar" class="size-3.5"></svg>Thu, Oct 8, 8:00 AM · Marco Ruiz</p></div>
+                </li>
+                <li class="flex items-start gap-3 px-5 py-3 border-t border-border">
+                  <input type="checkbox" checked class="mt-0.5 size-4 accent-[var(--primary)]" aria-label="Done: Send replacement quote">
+                  <div class="min-w-0 flex-1"><p class="text-sm text-muted-foreground line-through decoration-[var(--input)]">Send replacement quote</p><p class="mt-0.5 text-[12.5px] text-muted-foreground">Done Oct 5 · Marco Ruiz</p></div>
+                </li>
+              </ul>
+            </section>
+
+            <section class="card" aria-labelledby="consent-title">
+              <div class="flex items-center justify-between px-5 pt-4 pb-2"><h2 id="consent-title" class="h2">Consent</h2><button class="btn btn-ghost btn-sm" >Record</button></div>
+              <ul class="text-[13px]">
+                <li class="flex items-center justify-between gap-3 px-5 py-2.5 border-t border-border"><span><span class="font-medium">Text · marketing</span><span class="block text-[12.5px] text-muted-foreground">Website form, Oct 2</span></span><span class="status status-won"><svg data-i="check"></svg>Granted</span></li>
+                <li class="flex items-center justify-between gap-3 px-5 py-2.5 border-t border-border"><span><span class="font-medium">Email · marketing</span><span class="block text-[12.5px] text-muted-foreground">Imported from GHL, Oct 2</span></span><span class="status status-won"><svg data-i="check"></svg>Granted</span></li>
+                <li class="flex items-center justify-between gap-3 px-5 py-2.5 border-t border-border"><span><span class="font-medium">Phone · marketing</span><span class="block text-[12.5px] text-muted-foreground">GHL do-not-disturb, Oct 2</span></span><span class="status status-lost"><svg data-i="x"></svg>Revoked</span></li>
+              </ul>
+            </section>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- Mockup-only view switcher (hidden in captures) -->
+<div id="mockbar" class="fixed bottom-5 right-5 z-50 flex items-center gap-1 p-1 rounded-lg bg-sidebar text-sidebar-foreground text-[13px] border border-sidebar-border" style="box-shadow: var(--shadow-md)">
+  <span class="px-2.5 text-sidebar-muted">Direction mockup</span>
+  <a class="px-2.5 h-8 inline-flex items-center rounded-md hover:bg-sidebar-accent" href="#dashboard">Dashboard</a>
+  <a class="px-2.5 h-8 inline-flex items-center rounded-md hover:bg-sidebar-accent" href="#contacts">Contacts</a>
+  <a class="px-2.5 h-8 inline-flex items-center rounded-md hover:bg-sidebar-accent" href="#pipeline">Pipeline</a>
+  <a class="px-2.5 h-8 inline-flex items-center rounded-md hover:bg-sidebar-accent" href="#contact">Contact</a>
+  <button id="theme" class="px-2.5 h-8 inline-flex items-center gap-1.5 rounded-md hover:bg-sidebar-accent" aria-label="Toggle dark theme"><svg data-i="moon" class="size-4"></svg>Theme</button>
+</div>
+
+<script>
+// ---------- Icons (Lucide geometry, ISC licence; inlined so the file needs only Tailwind + Google Fonts) ----------
+const I = {
+  dashboard:'<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>',
+  users:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  kanban:'<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 7v7"/><path d="M12 7v4"/><path d="M16 7v9"/>',
+  tasks:'<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>',
+  sync:'<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  settings:'<path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>',
+  building:'<path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/><path d="M10 6h4"/><path d="M10 10h4"/><path d="M10 14h4"/><path d="M10 18h4"/>',
+  package:'<path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+  checksq:'<rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9 12 2 2 4-4"/>',
+  search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  bell:'<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+  help:'<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
+  updown:'<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>',
+  down:'<path d="m6 9 6 6 6-6"/>',
+  right:'<path d="m9 18 6-6-6-6"/>',
+  left:'<path d="m15 18-6-6 6-6"/>',
+  plus:'<path d="M5 12h14"/><path d="M12 5v14"/>',
+  upload:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
+  download:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
+  filter:'<path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/>',
+  check:'<path d="M20 6 9 17l-5-5"/>',
+  x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  open:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/>',
+  won:'<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+  lost:'<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>',
+  clock:'<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  alert:'<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  phone:'<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
+  note:'<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/>',
+  move:'<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  more:'<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+  calendar:'<rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/>',
+  flame:'<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>',
+  list:'<path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/>',
+  up:'<path d="M22 7 13.5 15.5 8.5 10.5 2 17"/><path d="M16 7h6v6"/>',
+  arrowupright:'<path d="M7 7h10v10"/><path d="M7 17 17 7"/>',
+  sortdown:'<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
+  columns:'<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/>',
+  moon:'<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+  inbox:'<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+};
+const icon = (n, cls = 'size-4') => `<svg data-i="${n}" class="${cls}"></svg>`;
+function paintIcons(root = document) {
+  root.querySelectorAll('svg[data-i]:not([data-done])').forEach(s => {
+    s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor');
+    s.setAttribute('stroke-width', '1.75'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round');
+    s.setAttribute('aria-hidden', 'true'); s.innerHTML = I[s.dataset.i] || ''; s.dataset.done = '1';
+  });
+}
+const initials = n => n.split(' ').map(w => w[0]).slice(0, 2).join('');
+const owners = { JE: 'Jordan Ellis', MR: 'Marco Ruiz', TG: 'Tasha Greene' };
+
+// ---------- Synthetic demo data (Smith Heating & Air, Chicago). No real people. 555-01xx numbers are reserved for fiction. ----------
+const contacts = [
+  ['Margaret Kowalski','mkowalski@example.com','(312) 555-0148','Referral',['Maintenance member','Replacement candidate'],'$189','Today, 8:12 AM','JE'],
+  ['Devon Washington','dwashington@example.net','(773) 555-0193','Google Ads',['Replacement candidate'],'$14,200','Today, 7:40 AM','MR'],
+  ['Elena Ruiz','elena.ruiz@example.com','(773) 555-0154','Google Business Profile',['Emergency call'],'$425','Today, 6:58 AM','TG'],
+  ['Priya Natarajan','priya.n@example.com','(773) 555-0126','Website form',['Maintenance member'],'$640','Yesterday','TG'],
+  ['Tomas Brzezinski','tbrzezinski@example.org','(312) 555-0171','Phone call',['Emergency call'],'$180','Yesterday','MR'],
+  ['Robert Hanlon','rhanlon@example.net','(312) 555-0187','Google Ads',['Financing applicant'],'$11,480','Yesterday','TG'],
+  ['Linda Okafor','lokafor@example.com','(773) 555-0110','Referral',[],'$1,250','Oct 5','JE'],
+  ["Kevin O'Malley",'komalley@example.org','(312) 555-0139','Website form',['Maintenance member'],'','Oct 5','JE'],
+  ['Grace Lindqvist','glindqvist@example.com','(773) 555-0162','Referral',['Replacement candidate','Financing applicant'],'$9,350','Oct 4','MR'],
+  ['Marcus Bell','mbell@example.net','(312) 555-0118','Google Ads',[],'$2,100','Oct 3','TG'],
+  ['Samuel Adeyemi','sadeyemi@example.org','(312) 555-0176','Phone call',['Replacement candidate'],'$3,600','Oct 2','MR'],
+  ['Hannah Cho','hcho@example.com','(773) 555-0145','Referral',['Maintenance member'],'','Sep 30','JE'],
+  ['Aisha Rahman','arahman@example.net','(773) 555-0131','Website form',[],'$4,800','Sep 29','MR'],
+  ['Victor Delgado','vdelgado@example.com','(312) 555-0122','Google Ads',[],'$890','Sep 28','TG'],
+];
+document.getElementById('contact-rows').innerHTML = contacts.map(([n,e,p,s,t,val,a,o], i) => `
+  <tr class="group hover:bg-[var(--row-hover)] transition-colors">
+    <td class="td pl-4 h-[52px] border-b border-border"><input type="checkbox" class="size-4 align-middle accent-[var(--primary)]" aria-label="Select ${n}"></td>
+    <td class="td border-b border-border"><a href="#contact" class="flex items-center gap-3 rounded-sm w-max">
+      <span class="avatar size-8 text-[12px]">${initials(n)}</span>
+      <span class="leading-tight"><span class="block text-sm font-medium group-hover:underline underline-offset-4">${n}</span><span class="block text-[12.5px] text-muted-foreground">${e}</span></span></a></td>
+    <td class="td border-b border-border tnum whitespace-nowrap">${p}</td>
+    <td class="td border-b border-border text-[13px] whitespace-nowrap">${s}</td>
+    <td class="td border-b border-border"><div class="flex gap-1.5">${t.length ? t.slice(0, 1).map(x => x === 'Emergency call'
+        ? `<span class="tag text-destructive">${icon('flame','size-3.5')}Emergency call</span>` : `<span class="tag">${x}</span>`).join('') + (t.length > 1 ? `<span class="tag text-muted-foreground" title="${t.slice(1).join(', ')}" aria-label="and ${t.slice(1).join(', ')}">+${t.length - 1}</span>` : '') : '<span class="text-muted-foreground" aria-label="No tags">—</span>'}</div></td>
+    <td class="td border-b border-border text-right tnum font-medium">${val || '<span class="text-muted-foreground font-normal" aria-label="None">—</span>'}</td>
+    <td class="td border-b border-border text-[13px] text-muted-foreground whitespace-nowrap">${a}</td>
+    <td class="td border-b border-border pr-4"><span class="avatar size-6 text-[11px]" title="${owners[o]}" aria-label="${owners[o]}">${o}</span></td>
+  </tr>`).join('');
+
+// Pipeline: Service and install (stage names from packs/overlays/hvac.json)
+const stages = [
+  { name: 'New Lead', kind: 'open', total: '$7,514', raw: 7514, cards: [
+    ['No heat — furnace short-cycling','Elena Ruiz','$425','TG','2h in stage',['due','Today, 11:00 AM'],true],
+    ['Ductless mini-split for attic office','Aisha Rahman','$4,800','MR','1d in stage',['due','Tomorrow, 9:00 AM']],
+    ['Smart thermostat and zoning upgrade','Linda Okafor','$1,250','JE','2d in stage',['none','No next task']],
+    ['Whole-home humidifier install','Victor Delgado','$890','TG','3d in stage',['due','Oct 9, 2:00 PM']],
+    ['CO alarm and furnace safety check','Teresa Nowak','$149','MR','4d in stage',['due','Oct 8, 10:00 AM']] ]},
+  { name: 'Dispatched / Diagnostic Booked', short: 'Dispatched', kind: 'open', total: '$970', raw: 970, cards: [
+    ['Furnace igniter — no heat','Brian Kaczmarek','$310','TG','1d in stage',['overdue','Overdue · Oct 6'],true],
+    ['AC diagnostic and service call','Tomas Brzezinski','$180','MR','1d in stage',['due','Today, 1:30 PM']],
+    ['Boiler losing pressure','Daniel Moretti','$260','JE','2d in stage',['due','Tomorrow, 8:00 AM']],
+    ['Heat pump defrost fault','Olivia Brennan','$220','MR','3d in stage',['due','Oct 9, 1:00 PM']] ]},
+  { name: 'Diagnostic Complete', short: 'Diagnostic done', kind: 'open', total: '$0', raw: 0, cards: [] },
+  { name: 'Repair Quoted / Replacement Estimate', short: 'Quoted', kind: 'open', total: '$20,090', raw: 20090, cards: [
+    ['96% furnace and 3-ton AC','Nadia Haddad','$13,750','JE','2d in stage',['due','Tomorrow, 3:00 PM']],
+    ['Water heater and flue liner','Samuel Adeyemi','$3,600','MR','3d in stage',['due','Today, 4:30 PM']],
+    ['Evaporator coil replacement','Marcus Bell','$2,100','TG','4d in stage',['none','No next task']],
+    ['Blower motor replacement','Priya Natarajan','$640','TG','5d in stage',['due','Today, 10:30 AM']] ]},
+  { name: 'Options Presented (Good / Better / Best)', short: 'Options presented', kind: 'open', total: '$39,500', raw: 39500, cards: [
+    ['Dual-fuel heat pump system','Carla Mendes','$16,400','JE','6d in stage',['none','No next task']],
+    ['Full system, Good / Better / Best','Devon Washington','$14,200','MR','4d in stage',['overdue','Overdue · Oct 6']],
+    ['Mini-split, three heads','Owen Fitzgerald','$8,900','TG','5d in stage',['none','No next task']] ]},
+  { name: 'Financing Pending', short: 'Financing', kind: 'open', total: '$20,830', raw: 20830, cards: [
+    ['Furnace and AC replacement','Robert Hanlon','$11,480','TG','6d in stage',['overdue','Overdue · Oct 6']],
+    ['Heat pump conversion','Grace Lindqvist','$9,350','MR','2d in stage',['due','Oct 8, 9:00 AM']] ]},
+  { name: 'Sold', kind: 'won', total: '$33,750', raw: 33750, note: 'won in October', cards: [
+    ['Heat pump and air handler','Ivan Petrov','$12,600','JE','Won Oct 3',null],
+    ['Full system replacement','Margaret Kowalski','$9,800','JE','Won Oct 6',null],
+    ['Furnace replacement','Ben Achterberg','$7,100','MR','Won Oct 1',null],
+    ['Tankless water heater','Lucia Romano','$4,250','TG','Won Oct 2',null] ]},
+  { name: 'Lost', kind: 'lost', total: '$8,380', raw: 8380, note: 'lost in October', cards: [
+    ['AC replacement','Kyle Brandt','$7,900','MR','Lost · Price',null],
+    ['Duct cleaning','Megan Shaw','$480','TG','Lost · No response',null] ]},
+];
+const kindIcon = { won: 'won', lost: 'lost' };
+const nextTask = ([k, txt]) => k === 'overdue'
+  ? `<span class="inline-flex items-center gap-1 font-medium text-destructive">${icon('alert','size-3.5')}${txt}</span>`
+  : k === 'none' ? `<span class="inline-flex items-center gap-1">${icon('alert','size-3.5')}${txt}</span>`
+  : `<span class="inline-flex items-center gap-1">${icon('calendar','size-3.5')}${txt}</span>`;
+
+document.getElementById('board').innerHTML = stages.map((s) => `
+  <section class="w-[256px] shrink-0 flex flex-col rounded-lg bg-muted border border-border" aria-label="${s.name}, ${s.cards.length} deals, ${s.total}">
+    <header class="px-3.5 pt-3 pb-3">
+      <div class="flex items-start justify-between gap-2 min-h-10">
+        <h2 class="text-[13.5px] leading-5 font-semibold flex items-start gap-1.5">${s.kind !== 'open' ? icon(kindIcon[s.kind], 'size-4 mt-0.5 shrink-0 ' + (s.kind === 'won' ? 'text-success' : 'text-destructive')) : ''}${s.name}</h2>
+        <span class="shrink-0 h-5 min-w-5 px-1.5 rounded-sm bg-card border border-border text-[12px] font-medium leading-[18px] text-center tnum" aria-hidden="true">${s.cards.length}</span>
+      </div>
+      <p class="mt-1 flex items-baseline gap-1.5"><span class="text-[15px] font-semibold tnum">${s.total}</span><span class="text-[12px] text-muted-foreground">${s.note || 'open value'}</span></p>
+    </header>
+    <div class="flex-1 min-h-0 overflow-y-auto px-2 pb-2 space-y-2">
+      ${s.cards.length ? s.cards.map(([t, c, val, o, age, nt, emergency]) => `
+      <article tabindex="0" class="group rounded-md bg-card border border-border p-3 cursor-grab hover:border-[var(--input)] transition-[border-color,box-shadow] duration-150" style="box-shadow: var(--shadow-xs)" aria-label="${t}, ${c}, ${val}">
+        <div class="flex items-start justify-between gap-2">
+          <h3 class="text-[13.5px] leading-5 font-medium">${t}</h3>
+          <button class="-mr-1 -mt-0.5 size-6 shrink-0 grid place-items-center rounded-sm text-muted-foreground hover:bg-accent" aria-label="Move or edit ${t}">${icon('more','size-4')}</button>
+        </div>
+        <p class="text-[12.5px] text-muted-foreground">${c}</p>
+        <div class="mt-2.5 flex items-center justify-between">
+          <span class="text-[14px] font-semibold tnum">${val}</span>
+          <span class="flex items-center gap-1.5">${emergency ? `<span class="tag h-5 px-1.5 text-destructive">${icon('flame','size-3')}Emergency</span>` : ''}<span class="avatar size-[22px] text-[10.5px]" title="${owners[o]}" aria-label="Owner ${owners[o]}">${o}</span></span>
+        </div>
+        <div class="mt-2.5 pt-2.5 border-t border-border flex items-center justify-between gap-2 text-[12px] text-muted-foreground">
+          ${nt ? `${nextTask(nt)}<span class="tnum">${age.replace(' in stage','')}</span>` :
+            `<span class="status ${s.kind === 'won' ? 'status-won' : 'status-lost'} h-5">${icon(kindIcon[s.kind],'size-3.5')}${s.kind === 'won' ? 'Won' : 'Lost'}</span><span>${age.replace(/^(Won|Lost) ?·? ?/, '')}</span>`}
+        </div>
+      </article>`).join('') : `
+      <div class="h-full min-h-[220px] grid place-items-center rounded-md border border-dashed border-[var(--input)] px-6 text-center">
+        <div>
+          <span class="mx-auto mb-3 size-9 grid place-items-center rounded-md bg-card border border-border text-muted-foreground">${icon('inbox','size-[18px]')}</span>
+          <p class="text-[13px] font-medium">No deals at this stage</p>
+          <p class="mt-1 text-[12.5px] leading-[18px] text-muted-foreground">Drag a deal here, or use “Move to stage” on any card.</p>
+        </div>
+      </div>`}
+    </div>
+  </section>`).join('');
+
+document.getElementById('stage-rail').innerHTML = stages.map((s, i) => `
+  <a href="#pipeline" class="relative px-3.5 py-2.5 ${i ? 'border-l border-border' : ''} hover:bg-[var(--row-hover)] transition-colors" ${i < 4 ? 'aria-current="true"' : ''}>
+    <span class="flex items-center gap-1 text-[12px] text-muted-foreground truncate">${s.kind !== 'open' ? icon(kindIcon[s.kind], 'size-3.5 shrink-0 ' + (s.kind === 'won' ? 'text-success' : 'text-destructive')) : ''}${s.short || s.name}</span>
+    <span class="mt-0.5 block text-[13.5px] tnum"><span class="font-semibold">${s.total}</span><span class="text-muted-foreground"> · ${s.cards.length}</span></span>
+    ${i < 4 ? '<span class="absolute left-0 right-0 bottom-0 h-0.5 bg-brand" aria-hidden="true"></span>' : ''}
+  </a>`).join('');
+
+// Dashboard: stage bars (single series, one hue, value-proportional, direct labels)
+const max = Math.max(...stages.filter(s => s.kind === 'open').map(s => s.raw));
+document.getElementById('stage-bars').innerHTML = stages.filter(s => s.kind === 'open').map(s => `
+  <li class="grid grid-cols-[250px_1fr_124px] items-center gap-4 h-8" title="${s.name}: ${s.total}, ${s.cards.length} deals">
+    <span class="text-[13px] truncate">${s.name}</span>
+    <span class="relative h-full flex items-center border-l border-border">
+      ${s.raw ? `<span class="block h-3 rounded-r-[4px] bg-chart-2" style="width:${Math.max(1.2, s.raw / max * 100)}%"></span>` : ''}
+    </span>
+    <span class="text-right text-[13px] tnum"><span class="font-medium">${s.total}</span><span class="text-muted-foreground"> · ${s.cards.length} ${s.cards.length === 1 ? 'deal' : 'deals'}</span></span>
+  </li>`).join('');
+
+// Dashboard: due today
+const due = [
+  ['Call back about furnace igniter','Brian Kaczmarek','Oct 6, 4:00 PM',true],
+  ['Follow up on system options','Devon Washington','Oct 6, 5:30 PM',true],
+  ['Collect financing documents','Robert Hanlon','Oct 6',true],
+  ['Order equipment for install','Margaret Kowalski','9:00 AM'],
+  ['Follow up on blower motor quote','Priya Natarajan','10:30 AM'],
+  ['Call to schedule no-heat visit','Elena Ruiz','11:00 AM'],
+  ['Call ahead before AC diagnostic','Tomas Brzezinski','1:30 PM'],
+  ['Gold plan renewal reminder',"Kevin O'Malley",'3:00 PM'],
+  ['Estimate follow-up 2 (3 days)','Samuel Adeyemi','4:30 PM'],
+];
+document.getElementById('due-list').innerHTML = due.map(([t, c, when, overdue]) => `
+  <li class="flex items-start gap-3 px-5 py-2 border-t border-border">
+    <input type="checkbox" class="mt-[3px] size-4 shrink-0 accent-[var(--primary)]" aria-label="Mark done: ${t}">
+    <div class="min-w-0 flex-1">
+      <p class="text-[13.5px] leading-5 font-medium truncate">${t}</p>
+      <p class="text-[12.5px] leading-4 text-muted-foreground truncate">${c}</p>
+    </div>
+    <span class="shrink-0 pt-px text-[12.5px] tnum ${overdue ? 'text-destructive font-medium inline-flex items-center gap-1' : 'text-muted-foreground'}">${overdue ? icon('alert','size-3.5') + 'Overdue' : when}</span>
+  </li>`).join('');
+
+// Contact timeline
+const tl = [
+  ['Today', [
+    ['phone','Call logged','Jordan Ellis','8:12 AM','Confirmed the Thursday install, 8–10 AM. Side gate will be unlocked and the dog will be inside. Wants the old furnace hauled away.'],
+    ['checksq','Task created','Jordan Ellis','8:03 AM','Order equipment for Thursday install · due 9:00 AM'] ]],
+  ['Yesterday', [
+    ['move','Stage changed','Marco Ruiz','4:41 PM','<span class="font-medium">Full system replacement</span> moved from Financing Pending to Sold', 'won'],
+    ['sync','Financing updated','System','4:37 PM','Application moved from Approved to Funded · 60-month plan'] ]],
+  ['Oct 5', [
+    ['note','Note','Marco Ruiz','2:15 PM','Called about the furnace short-cycling. Gold plan member since 2023. Prefers morning appointments and has a dog, so call before arriving.'] ]],
+  ['Oct 2', [
+    ['download','Imported from GHL','System','9:20 AM','14 fields, 3 notes and 1 opportunity mapped from the client’s GHL sub-account'] ]],
+];
+document.getElementById('timeline').innerHTML = tl.map(([day, items]) => `
+  <li>
+    <h3 class="mb-2 text-[12.5px] font-medium text-muted-foreground">${day}</h3>
+    <ol class="card divide-y divide-[var(--border)]">
+      ${items.map(([ic, kind, who, time, body, badge]) => `
+      <li class="flex gap-3.5 px-4 py-3.5">
+        <span class="mt-0.5 size-8 shrink-0 grid place-items-center rounded-md bg-secondary text-secondary-foreground">${icon(ic,'size-4')}</span>
+        <div class="min-w-0 flex-1">
+          <p class="flex items-center justify-between gap-3 text-[13px]"><span><span class="font-medium">${kind}</span><span class="text-muted-foreground"> · ${who}</span></span><span class="text-muted-foreground tnum">${time}</span></p>
+          <p class="mt-1 text-sm leading-[22px] text-foreground">${body}</p>
+          ${badge ? `<p class="mt-2 flex items-center gap-2"><span class="status status-won">${icon('won')}Won</span><span class="text-[13px] font-semibold tnum">$9,800</span></p>` : ''}
+        </div>
+      </li>`).join('')}
+    </ol>
+  </li>`).join('');
+
+paintIcons();
+
+// ---------- View + theme switching ----------
+const params = new URLSearchParams(location.search);
+if (params.get('theme') === 'dark') document.documentElement.classList.add('dark');
+if (params.has('capture')) document.getElementById('mockbar').hidden = true;
+document.getElementById('theme').onclick = () => document.documentElement.classList.toggle('dark');
+const navFor = { dashboard: 'dashboard', contacts: 'contacts', contact: 'contacts', pipeline: 'pipeline' };
+function show() {
+  const view = (location.hash || '#dashboard').slice(1);
+  document.querySelectorAll('[data-view]').forEach(s => s.hidden = s.dataset.view !== view);
+  document.querySelectorAll('[data-nav]').forEach(a => a.dataset.nav === navFor[view] ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+}
+addEventListener('hashchange', show); show();
+</script>
+</body>
+</html>
