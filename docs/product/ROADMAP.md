@@ -1,6 +1,6 @@
 # Trifecta Product Roadmap
 
-Last updated: 2026-10-07
+Last updated: 2026-10-08
 
 Goal: be better than GoHighLevel for the niches we serve, starting with HVAC, plumbing, roofing and law firms. We win on focus, not breadth: built-in industry packs, AI at the center, clean data, built-in compliance, ROI proof, and predictable pricing.
 
@@ -13,10 +13,12 @@ Business model: a client stops paying for the separate tools they use today and 
 | # | Sub-project | Status |
 |---|---|---|
 | 1 | Core CRM + industry pack engine + GHL import/export | In progress (`feat/core-crm`, plan `docs/superpowers/plans/2026-10-07-core-crm.md`) |
+| 1a | GHL parity pack (roles, trash, smart lists, search, deal views, bulk actions, CSV export, merge, deal import) | Approved; plan `docs/superpowers/plans/2026-10-08-ghl-parity-pack.md` (Tasks 19–39), after core Task 18 |
 | 1b | Guided client onboarding, Phase 1 (industry → pack, contacts, setup checklist) | Proposed, awaiting approval |
-| 1c | Design pass: premium Trifecta look (GHL-familiar layout, own branding) | Direction mockup in progress (`docs/design/`) |
+| 1c | Design pass: premium Trifecta look (GHL-familiar layout, own branding, brass accent) | Direction approved (`docs/design/`); runs before/alongside parity Tasks 19–22 |
 | 2 | Business Breakdown & Proposal Generator | Requirements below; spec not started |
 | 3 | Conversations inbox + AI receptionist + instant text-back | Not started |
+| 3b | Hiring pack (gap G1): applicant pipeline, application form, AI screening texts, interview booking | Approved to follow #3 (Renan, 2026-10-08); employment-law review first |
 | 4 | Automation engine (workflows) + integrations hub + custom objects | Not started (added 2026-10-07, see below) |
 | 5 | Campaigns: reminders, reactivation, reviews, AI campaign builder (built on #4) | Not started |
 | 6 | Reporting and attribution dashboard | Not started |
