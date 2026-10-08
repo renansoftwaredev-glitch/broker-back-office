@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(16);
+select plan(18);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -72,6 +72,22 @@ reset role;
 select is(
   (select indisunique from pg_index where indexrelid = 'public.ghl_connections_location_idx'::regclass),
   true, 'ghl_connections.ghl_location_id has a unique index');
+
+-- CR004 race (P4): the check "no job is queued or running" must hold until the location is changed. A job insert takes a KEY SHARE lock
+-- on the client row (its foreign key); FOR NO KEY UPDATE does not conflict with that, FOR UPDATE does. So the save must lock the
+-- client row FOR UPDATE: a concurrent job insert then waits for the save, or the save waits for the job. One transaction cannot
+-- race itself, so the test reads the lock mode the save leaves on the row (pgrowlocks).
+create extension if not exists pgrowlocks with schema extensions;
+insert into clients (agency_id, name) select id, 'C' from agencies where name = 'agency-1';
+create temp table fc as select id from clients where name = 'C';
+grant select on fc to service_role;
+select is((select count(*) from extensions.pgrowlocks('public.clients') r join clients c on c.ctid = r.locked_row where c.id = (select id from fc))::int,
+  0, 'before the save nothing holds a lock on the client row');
+set local role service_role;
+select public.ghl_connection_save((select id from fc), 'loc-c', 'tok-c');
+reset role;
+select is((select r.modes from extensions.pgrowlocks('public.clients') r join clients c on c.ctid = r.locked_row where c.id = (select id from fc)),
+  array['For Update'], 'the save locks the client row FOR UPDATE, which a concurrent job insert cannot slip past');
 
 select * from finish();
 rollback;
