@@ -1,0 +1,155 @@
+{
+  "key": "ai-agency",
+  "version": 1,
+  "name": "AI agency",
+  "base": "b2b",
+  "pipelines": [
+    {
+      "key": "sales",
+      "name": "Sales",
+      "stages": [
+        { "key": "sourced", "name": "Sourced", "kind": "open" },
+        { "key": "contacted", "name": "Contacted", "kind": "open" },
+        { "key": "replied", "name": "Replied / Interested", "kind": "open" },
+        { "key": "demo_done", "name": "Demo done", "kind": "open" },
+        { "key": "discovery_held", "name": "Discovery held", "kind": "open" },
+        { "key": "breakdown_delivered", "name": "Breakdown delivered", "kind": "open" },
+        { "key": "proposal_sent", "name": "Proposal sent", "kind": "open" },
+        { "key": "contract_out", "name": "Contract out", "kind": "open" },
+        { "key": "won", "name": "Won", "kind": "won" },
+        { "key": "lost", "name": "Lost / Nurture", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "delivery",
+      "name": "Onboarding",
+      "stages": [
+        { "key": "paid", "name": "Paid", "kind": "open" },
+        { "key": "intake_sent", "name": "Intake sent", "kind": "open" },
+        { "key": "intake_complete", "name": "Intake complete", "kind": "open" },
+        { "key": "compliance_submitted", "name": "Compliance submitted (A2P / consent)", "kind": "open" },
+        { "key": "build", "name": "Build", "kind": "open" },
+        { "key": "internal_test", "name": "Internal test", "kind": "open" },
+        { "key": "client_test", "name": "Client test", "kind": "open" },
+        { "key": "soft_launch", "name": "Soft launch", "kind": "open" },
+        { "key": "live", "name": "Live", "kind": "won" },
+        { "key": "stalled", "name": "Stalled", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "renewals",
+      "name": "Renewals and growth",
+      "stages": [
+        { "key": "upcoming", "name": "Upcoming", "kind": "open" },
+        { "key": "renewal_sent", "name": "Renewal sent", "kind": "open" },
+        { "key": "upsell_offered", "name": "Upsell offered", "kind": "open" },
+        { "key": "renewed", "name": "Renewed", "kind": "won" },
+        { "key": "churned", "name": "Churned", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "support",
+      "name": "Support",
+      "stages": [
+        { "key": "new", "name": "New", "kind": "open" },
+        { "key": "triaged", "name": "Triaged", "kind": "open" },
+        { "key": "in_progress", "name": "In progress", "kind": "open" },
+        { "key": "waiting_on_client", "name": "Waiting on client", "kind": "open" },
+        { "key": "resolved", "name": "Resolved", "kind": "won" },
+        { "key": "closed_unresolved", "name": "Closed unresolved", "kind": "lost" }
+      ]
+    }
+  ],
+  "fields": [
+    { "object": "opportunity", "key": "industry", "label": "Industry", "type": "dropdown", "options": ["HVAC", "Plumbing", "Roofing", "Law firm", "Other"], "required": false },
+    { "object": "opportunity", "key": "locations", "label": "Locations", "type": "number", "required": false },
+    { "object": "opportunity", "key": "monthly_inbound_calls", "label": "Monthly inbound calls", "type": "number", "required": false },
+    { "object": "opportunity", "key": "average_job_value", "label": "Average job value", "type": "money", "required": false },
+    { "object": "opportunity", "key": "software_spend", "label": "Current software spend per month", "type": "money", "required": false },
+    { "object": "opportunity", "key": "setup_fee", "label": "Setup fee", "type": "money", "required": false },
+    { "object": "opportunity", "key": "monthly_fee", "label": "Monthly fee", "type": "money", "required": false },
+    { "object": "opportunity", "key": "term_months", "label": "Term (months)", "type": "number", "required": false },
+    { "object": "opportunity", "key": "a2p_status", "label": "A2P status", "type": "dropdown", "options": ["Not started", "Submitted", "Approved", "Rejected"], "required": false },
+    { "object": "opportunity", "key": "go_live_date", "label": "Go-live date", "type": "date", "required": false },
+    { "object": "opportunity", "key": "health", "label": "Health", "type": "dropdown", "options": ["Healthy", "Watch", "At risk"], "required": false },
+    { "object": "contact", "key": "lead_source_detail", "label": "Lead source detail", "type": "text", "required": false }
+  ],
+  "tags": ["cold_email", "cold_call", "referral", "inbound", "partner", "event"],
+  "checklists": {
+    "sales": {
+      "discovery_held": [
+        { "title": "Record call volume, share of calls missed, after-hours handling, who answers, booking system and emergency rules", "due_in_days": 0 },
+        { "title": "Fill the deal's industry, locations, monthly inbound calls and average job value", "due_in_days": 0 },
+        { "title": "Estimate missed-call revenue: calls × miss rate × booking rate × average job value", "due_in_days": 1 },
+        { "title": "Write the business breakdown and review it", "due_in_days": 2 },
+        { "title": "Send the breakdown and book the proposal call", "due_in_days": 2 }
+      ],
+      "proposal_sent": [
+        { "title": "Check in on the proposal by text or email", "due_in_days": 2 },
+        { "title": "Call about the proposal", "due_in_days": 4 },
+        { "title": "Send the last follow-up with the ROI reminder", "due_in_days": 7 }
+      ],
+      "contract_out": [
+        { "title": "Check the contract covers term, minimum, scope, cancellation, recording consent and A2P responsibility", "due_in_days": 0 },
+        { "title": "Chase the e-signature", "due_in_days": 2 },
+        { "title": "Countersign the contract", "due_in_days": 3 },
+        { "title": "Confirm the first payment arrived", "due_in_days": 3 },
+        { "title": "Create the client's deal in the Onboarding pipeline", "due_in_days": 3 }
+      ]
+    },
+    "delivery": {
+      "paid": [
+        { "title": "Send the intake form", "due_in_days": 0 }
+      ],
+      "intake_sent": [
+        { "title": "Chase the intake form if it is not back", "due_in_days": 2 },
+        { "title": "List what is still missing: EIN, hours, emergency rules, transfer numbers, FAQs, booking access", "due_in_days": 4 }
+      ],
+      "intake_complete": [
+        { "title": "Check the legal name and EIN match the IRS record (A2P rejects mismatches)", "due_in_days": 0 },
+        { "title": "Check the website shows opt-in wording and a privacy policy", "due_in_days": 1 },
+        { "title": "Submit the A2P 10DLC brand and campaign", "due_in_days": 1 },
+        { "title": "Agree the answer mode: missed calls only, all calls, or after hours only", "due_in_days": 1 },
+        { "title": "Import the client's contacts from their CSV", "due_in_days": 2 }
+      ],
+      "compliance_submitted": [
+        { "title": "Check the A2P campaign status (day 1)", "due_in_days": 1 },
+        { "title": "Check the A2P campaign status (day 3)", "due_in_days": 3 },
+        { "title": "Check the A2P campaign status (day 7)", "due_in_days": 7 },
+        { "title": "Add the recording notice and AI disclosure to the greeting", "due_in_days": 1 },
+        { "title": "Check the client's state for all-party call-recording consent", "due_in_days": 1 },
+        { "title": "Approve the text consent and opt-out wording", "due_in_days": 2 }
+      ],
+      "build": [
+        { "title": "Set up the phone number and call forwarding", "due_in_days": 1 },
+        { "title": "Connect the client's calendar", "due_in_days": 1 },
+        { "title": "Apply the industry call-flow template", "due_in_days": 1 },
+        { "title": "Build the knowledge base from the client's website and edit it", "due_in_days": 2 },
+        { "title": "Load FAQs, prices and service area", "due_in_days": 2 },
+        { "title": "Set the greeting, voice, booking rules, transfer rules and text follow-ups", "due_in_days": 2 }
+      ],
+      "internal_test": [
+        { "title": "Run the test calls: booking, emergency, price question, wrong number, angry caller, after hours, spam", "due_in_days": 1 },
+        { "title": "Confirm the calendar entry, text, transfer and recording notice from each test", "due_in_days": 1 }
+      ],
+      "client_test": [
+        { "title": "Send the client a test recording to approve", "due_in_days": 0 },
+        { "title": "Verify call forwarding with a test call", "due_in_days": 1 },
+        { "title": "Get the client's approval to launch", "due_in_days": 3 }
+      ],
+      "soft_launch": [
+        { "title": "Turn on missed-call or after-hours answering only", "due_in_days": 0 },
+        { "title": "Train the client's staff to read call summaries", "due_in_days": 2 },
+        { "title": "Send the how-to guide and video", "due_in_days": 2 },
+        { "title": "Review the first days' calls before full go-live", "due_in_days": 3 }
+      ],
+      "live": [
+        { "title": "Day 1 check-in", "due_in_days": 1 },
+        { "title": "Day 3 check-in", "due_in_days": 3 },
+        { "title": "Day 7 snapshot: three numbers and one call transcript", "due_in_days": 7 },
+        { "title": "Day 14 check-in", "due_in_days": 14 },
+        { "title": "Day 30 report", "due_in_days": 30 }
+      ]
+    }
+  }
+}

@@ -13,7 +13,7 @@ const pack = (key: string) => {
 
 test("all wave 1 packs load and validate", () => {
   const keys = packs.map((p) => p.key).sort();
-  expect(keys).toEqual(["appointment", "b2b", "consult", "hvac", "job-estimate", "law-firm", "membership", "plumbing", "roofing", "visit"]);
+  expect(keys).toEqual(["ai-agency", "appointment", "b2b", "consult", "hvac", "job-estimate", "law-firm", "membership", "plumbing", "roofing", "visit"]);
 });
 
 test("each overlay keeps its base archetype", () => {
@@ -93,9 +93,10 @@ describe.each(packs.map((p) => [p.key, p] as const))("pack %s", (_key, p) => {
 
   // The 8 to 20 range is the field-count guideline from the Task 5 dispatch: practical packs, not every research field.
   // It is checked on the loaded (merged) pack, so an overlay's fields count together with its base's.
+  // Spec §5 (owner-approved) adds 12 fields to b2b's 14 for ai-agency.
   test("has 8 to 20 fields; dropdowns have options and other types have none", () => {
     expect(p.fields.length).toBeGreaterThanOrEqual(8);
-    expect(p.fields.length).toBeLessThanOrEqual(20);
+    expect(p.fields.length).toBeLessThanOrEqual(p.key === "ai-agency" ? 26 : 20);
     for (const f of p.fields) {
       const choice = f.type === "dropdown" || f.type === "multi-select";
       expect(Boolean(f.options?.length), `${f.key} options`).toBe(choice);
@@ -224,4 +225,15 @@ test("the other job-estimate packs keep the base delivery pipeline without a per
   for (const key of ["job-estimate", "hvac"]) {
     expect(pack(key).pipelines.find((p) => p.key === "delivery")?.stages.map((s) => s.key), key).toEqual(["scheduled", "in_progress", "completed", "invoiced", "paid", "cancelled"]);
   }
+});
+
+test("ai-agency: four pipelines, checklists on every open Onboarding stage and Live, and on three Sales stages", () => {
+  const p = pack("ai-agency");
+  expect(p.pipelines.map((x) => x.name)).toEqual(["Sales", "Onboarding", "Renewals and growth", "Support"]);
+  expect(Object.keys(p.checklists!).sort()).toEqual(["delivery", "sales"]);
+  expect(Object.keys(p.checklists!.sales!).sort()).toEqual(["contract_out", "discovery_held", "proposal_sent"]);
+  const onboarding = p.pipelines.find((x) => x.key === "delivery")!.stages;
+  expect(Object.keys(p.checklists!.delivery!).sort()).toEqual(onboarding.filter((s) => s.kind === "open" || s.key === "live").map((s) => s.key).sort());
+  expect(p.checklists!.delivery!.live!.map((i) => i.due_in_days)).toEqual([1, 3, 7, 14, 30]);
+  for (const stages of Object.values(p.checklists!)) for (const items of Object.values(stages)) expect(new Set(items.map((i) => i.title)).size).toBe(items.length);
 });
