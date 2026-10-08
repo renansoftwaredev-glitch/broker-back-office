@@ -43,9 +43,22 @@ afterAll(async () => {
 
 test("concurrent presses add each checklist task once", async () => {
   const deal = await newDeal("Concurrent");
-  const results = await Promise.all(Array.from({ length: 5 }, () => press(deal)));
+  const results = await Promise.all(Array.from({ length: 20 }, () => press(deal)));
   expect(results.every((r) => r.error === null)).toBe(true);
   expect(results.reduce((n, r) => n + r.data!.length, 0)).toBe(items.length);
+  expect(await taskCount(deal)).toBe(items.length);
+});
+
+// Pins today's behaviour: a task that was deleted has no row left to conflict with, so the next press adds it again. Deleting becomes a
+// soft delete in the parity plan (deleted_at); that change must make this test fail so it is decided on purpose.
+test("a deleted checklist task is added again", async () => {
+  const deal = await newDeal("Deleted task");
+  expect((await press(deal)).data).toHaveLength(items.length);
+  const removed = must(await fx.admin.from("tasks").delete().eq("opportunity_id", deal).eq("checklist_item", 1).select("id"), "delete a task");
+  expect(removed).toHaveLength(1);
+  const again = await press(deal);
+  expect(again.error).toBeNull();
+  expect(again.data).toHaveLength(1);
   expect(await taskCount(deal)).toBe(items.length);
 });
 

@@ -73,7 +73,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                 ["Added", when(deal.created_at)],
               ]}
             />
-            <MoveStageForm id={id} stages={stages} current={deal.stage_id} />
+            <MoveStageForm id={id} stages={stages.map(({ id, name }) => ({ id, name }))} current={deal.stage_id} />
           </Section>
 
           <EditOpportunity clientId={clientId} id={id} fields={fieldDefs} values={values} />
@@ -87,7 +87,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
 
         <div className="flex min-w-0 flex-col gap-6">
           <Section id="tasks" title="Tasks">
-            {checklist.length > 0 && <ChecklistButton opportunityId={id} count={checklist.length} />}
+            {checklist.length > 0 && <ChecklistButton key={deal.stage_id} opportunityId={id} stageId={deal.stage_id} count={checklist.length} />}
             <TaskList tasks={rows(taskRows, "load the tasks")} timeZone={client.timezone} empty="No tasks for this opportunity." />
             <Collapsible flat title="New task">
               <TaskForm clientId={clientId} contactId={deal.contact_id} opportunityId={id} timeZone={client.timezone} userId={userId} />

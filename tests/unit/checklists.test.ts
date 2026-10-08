@@ -19,6 +19,23 @@ test("items keep their position as checklist_item; 0 days is today", () => {
   ]);
 });
 
+test("a due date across the spring-forward change uses the new offset", () => {
+  const now = new Date("2026-03-07T18:00:00Z"); // noon on Mar 7 in Chicago; clocks go forward on Mar 8
+  expect(checklistTasks([{ title: "a", due_in_days: 0 }, { title: "b", due_in_days: 1 }], now, "America/Chicago").map((t) => t.due_at)).toEqual([
+    "2026-03-08T05:59:00.000Z", // Mar 7, 23:59 CST (UTC-6)
+    "2026-03-09T04:59:00.000Z", // Mar 8, 23:59 CDT (UTC-5)
+  ]);
+});
+
+test("due dates roll over the end of the year", () => {
+  const now = new Date("2026-12-31T20:00:00Z"); // 14:00 on Dec 31 in Chicago, 05:00 on Jan 1 in Tokyo
+  expect(checklistTasks([{ title: "a", due_in_days: 0 }, { title: "b", due_in_days: 1 }], now, "America/Chicago").map((t) => t.due_at)).toEqual([
+    "2027-01-01T05:59:00.000Z", // Dec 31, 23:59 CST
+    "2027-01-02T05:59:00.000Z", // Jan 1, 23:59 CST
+  ]);
+  expect(checklistTasks([{ title: "a", due_in_days: 0 }], now, "Asia/Tokyo")[0]!.due_at).toBe("2027-01-01T14:59:00.000Z"); // Jan 1, 23:59 JST
+});
+
 test("an empty list makes no tasks", () => expect(checklistTasks([], new Date(), "UTC")).toEqual([]));
 
 test("the conflict target names the columns of tasks_checklist_once, in order", () =>

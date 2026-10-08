@@ -1,5 +1,4 @@
-import { z } from "zod";
-import { type ChecklistItem, checklistItemSchema } from "@/lib/packs/schema";
+import { type ChecklistItem, checklistListSchema } from "@/lib/packs/schema";
 import { addDays, localDate, wallClockToIso } from "@/lib/time";
 
 // The columns of tasks_checklist_once, in order: what "the same task on the same deal" means to the database.
@@ -22,6 +21,6 @@ export function checklistTasks(items: ChecklistItem[], now: Date, timeZone: stri
 // The database only checks that a stage's checklist is an array, and a member can write any JSON there, so read it like input:
 // anything that is not a whole valid list (1 to 30 items, as the pack format allows) is no checklist at all.
 export function checklistOf(raw: unknown): ChecklistItem[] {
-  const parsed = z.array(checklistItemSchema).min(1).max(30).safeParse(raw);
+  const parsed = checklistListSchema.safeParse(raw);
   return parsed.success ? parsed.data : [];
 }

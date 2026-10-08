@@ -49,6 +49,8 @@ export const checklistItemSchema = z.strictObject({
   due_in_days: z.number().int().min(0).max(365),
 });
 export type ChecklistItem = z.infer<typeof checklistItemSchema>;
+// A stage's whole checklist: 1 to 30 items. Used for the pack format and for reading a stage's stored checklist.
+export const checklistListSchema = z.array(checklistItemSchema).min(1).max(30);
 
 const lists = {
   pipelines: uniqueKeys(pipelineSchema, "pipeline"),
@@ -58,7 +60,7 @@ const lists = {
   compliance_flags: z.array(text),
   extensions: z.record(z.string(), z.unknown()),
   // pipeline key -> stage key -> tasks to add to a deal at that stage.
-  checklists: z.record(key, z.record(key, z.array(checklistItemSchema).min(1).max(30))).optional(),
+  checklists: z.record(key, z.record(key, checklistListSchema)).optional(),
 };
 
 export const packSchema = z
