@@ -1,25 +1,45 @@
 import { describe, expect, it } from "vitest";
 import { stageChangeText } from "@/lib/format";
-import { type BoardCard, moveCard, statusLabel } from "@/lib/pipelines/board";
+import { type BoardCard, type Moves, moveCard, statusLabel, stillPending, withMoves, without } from "@/lib/pipelines/board";
 
 const card = (id: number, stage_id: number): BoardCard => ({ id, name: `Deal ${id}`, value: "$1.00", status: "open", stage_id, contact: null });
+const sold = { id: 12, name: "Sold", kind: "won" };
+const fresh = { id: 10, name: "New", kind: "open" };
 
 describe("moveCard", () => {
-  it("moves one deal and sets its status from the stage kind", () => {
-    const moved = moveCard([card(1, 10), card(2, 10)], 1, { id: 12, name: "Sold", kind: "won" });
-    expect(moved[0]).toMatchObject({ id: 1, stage_id: 12, status: "won" });
-    expect(moved[1]).toEqual(card(2, 10));
+  it("sets the stage, and the status from the stage kind", () => {
+    expect(moveCard(card(1, 10), sold)).toMatchObject({ id: 1, stage_id: 12, status: "won" });
   });
 
   it("reopens a closed deal when it moves to an open stage", () => {
-    const closed = { ...card(1, 12), status: "won" };
-    expect(moveCard([closed], 1, { id: 10, name: "New", kind: "open" })[0]).toMatchObject({ stage_id: 10, status: "open" });
+    expect(moveCard({ ...card(1, 12), status: "won" }, fresh)).toMatchObject({ stage_id: 10, status: "open" });
   });
 
-  it("does not change the list it was given", () => {
-    const before = [card(1, 10)];
-    moveCard(before, 1, { id: 12, name: "Sold", kind: "won" });
-    expect(before[0]).toEqual(card(1, 10));
+  it("does not change the card it was given", () => {
+    const before = card(1, 10);
+    moveCard(before, sold);
+    expect(before).toEqual(card(1, 10));
+  });
+});
+
+describe("moves laid over the server's cards", () => {
+  const server = [card(1, 10), card(2, 10), card(3, 10)];
+  const moves: Moves = { 1: { stage: sold, pending: true }, 2: { stage: sold, pending: false } };
+
+  it("shows each moved card in its new stage and leaves the others as the server has them", () => {
+    const shown = withMoves(server, moves);
+    expect(shown.map((c) => c.stage_id)).toEqual([12, 12, 10]);
+    expect(shown[2]).toBe(server[2]);
+  });
+
+  it("keeps only the moves still on their way once new server data arrives", () => {
+    expect(Object.keys(stillPending(moves))).toEqual(["1"]);
+  });
+
+  it("drops one failed move without touching the others (no copy of an older state is put back)", () => {
+    const left = without(moves, 1);
+    expect(Object.keys(left)).toEqual(["2"]);
+    expect(withMoves(server, left).map((c) => c.stage_id)).toEqual([10, 12, 10]);
   });
 });
 

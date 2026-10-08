@@ -42,6 +42,12 @@ export async function deleteClientsNamed(name: string) {
   if (error) throw error;
 }
 
+// Deletes the opportunities with exactly this name, as another team member could while a board is open.
+export async function deleteOpportunitiesNamed(name: string) {
+  const { error } = await adminClient().from("opportunities").delete().eq("name", name);
+  if (error) throw error;
+}
+
 // Recreates the user with a fresh random password and makes them an owner of the single agency
 // (created only if none exists, so scripts/add-member.ts keeps working against this database).
 export async function createMember(email: string) {

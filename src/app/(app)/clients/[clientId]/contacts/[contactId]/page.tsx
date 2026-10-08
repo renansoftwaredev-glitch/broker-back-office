@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { ConsentForm, NoteForm, TaskForm } from "@/components/contact-forms";
-import { CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
+import { Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { DeleteContactButton } from "@/components/delete-contact-button";
 import { EditContact } from "@/components/edit-contact";
 import { OpportunityForm, type StageGroup } from "@/components/opportunity-form";
@@ -135,7 +135,9 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
         {stageGroups.length === 0 ? (
           <p>This client has no pipelines yet, so a deal cannot be added.</p>
         ) : (
-          <OpportunityForm clientId={clientId} fields={toFieldDefs(rows(opportunityDefs, "load the opportunity fields"))} create={{ contactId, groups: stageGroups }} />
+          <Collapsible title="New opportunity">
+            <OpportunityForm clientId={clientId} fields={toFieldDefs(rows(opportunityDefs, "load the opportunity fields"))} create={{ contactId, groups: stageGroups }} />
+          </Collapsible>
         )}
       </Section>
 

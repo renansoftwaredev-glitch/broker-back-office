@@ -1,6 +1,6 @@
 import { expect, type Locator, test, type Page } from "@playwright/test";
 import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
-import { createMember, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
+import { createMember, deleteClientsNamed, deleteOpportunitiesNamed, deleteUserByEmail, enrollTotp } from "./users";
 
 const memberEmail = "e2e-pipelines@example.com"; // this spec's own member, with its own TOTP factor
 const stamp = Date.now();
@@ -9,6 +9,7 @@ const otherClientName = `E2E Other ${stamp}`;
 const wonDeal = "Furnace replacement";
 const keyboardDeal = "Duct cleaning";
 const failingDeal = "Thermostat upgrade";
+const missingDeal = "Water heater swap";
 let member: Credentials;
 let contactUrl = ""; // the first client's contact page, set by the first test
 let pipelinesUrl = "";
@@ -35,7 +36,9 @@ async function createClientWithContact(page: Page, name: string, contact: string
   return new URL(page.url()).pathname;
 }
 
+// The add form sits in a disclosure that starts closed; opened once, it stays open for the next deal.
 async function addOpportunity(page: Page, name: string, dollars: string, stage: string) {
+  if (!(await page.getByLabel("Opportunity name").isVisible())) await page.getByText("New opportunity", { exact: true }).click();
   await page.getByLabel("Opportunity name").fill(name);
   await page.getByLabel("Value (USD)", { exact: true }).fill(dollars);
   await page.getByLabel("Pipeline and stage").selectOption({ label: stage });
@@ -50,13 +53,16 @@ async function addTask(page: Page, title: string, due?: string) {
   await expect(page.getByText(title)).toBeVisible();
 }
 
-// A drag before React has attached its handlers does nothing, so wait for a draggable card to be live.
-async function boardReady(page: Page) {
-  await page.waitForFunction(() => {
-    const card = document.querySelector("[draggable=true]");
-    return !!card && Object.keys(card).some((key) => key.startsWith("__reactProps$"));
+// True when the stage shown in a closed <select> fits its box (a select cuts off what does not fit).
+const showsAllText = (select: Locator) =>
+  select.evaluate((element) => {
+    const el = element as HTMLSelectElement;
+    const style = getComputedStyle(el);
+    const context = document.createElement("canvas").getContext("2d")!;
+    context.font = style.font;
+    const room = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 20; // 20: the arrow
+    return context.measureText(el.selectedOptions[0]?.text ?? "").width <= room;
   });
-}
 
 // A real mouse drag in small steps: a native drag starts only after the pointer has moved a little, and a drop target
 // needs more than one move over it.
@@ -93,9 +99,13 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
   test("creates opportunities on a contact", async ({ page }) => {
     contactUrl = await createClientWithContact(page, clientName, "Pat");
     pipelinesUrl = contactUrl.replace(/\/contacts\/\d+$/, "/pipelines");
+    // the page is not a stack of forms: this one starts closed, and empty custom fields are behind a toggle
+    await expect(page.getByLabel("Opportunity name")).toBeHidden();
+    await expect(page.getByRole("region", { name: "Custom fields" }).getByRole("button", { name: /^Show \d+ empty fields$/ })).toBeVisible();
     await addOpportunity(page, wonDeal, "4500.00", "Financing Pending"); // next to the Sold column, so a test mouse can drag it there
     await addOpportunity(page, keyboardDeal, "250", "New Lead");
     await addOpportunity(page, failingDeal, "99.50", "New Lead");
+    await addOpportunity(page, missingDeal, "10", "New Lead");
     await expect(page.getByRole("row", { name: new RegExp(`${wonDeal}.*Financing Pending.*Open.*\\$4,500\\.00`) })).toBeVisible();
     // a won stage is not offered for a new deal
     await expect(page.getByLabel("Pipeline and stage").locator("option", { hasText: /^Sold$/ })).toHaveCount(0);
@@ -105,8 +115,11 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await open(page, contactUrl);
     await page.getByRole("link", { name: "Pipelines", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${pipelinesUrl}$`));
-    await boardReady(page);
+    await expect(page.getByRole("link", { name: "Pipelines", exact: true })).toHaveAttribute("aria-current", "page");
+    await hydrated(page);
     await expect(card(page, "Financing Pending", wonDeal)).toBeVisible();
+    // only the board scrolls sideways, never the page (the hidden "Stage for" labels of off-screen columns stay inside it)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
     // mouse: take the card by its edge (not the stage list inside it) and drop it on the Sold column next to it
     await dragTo(page, card(page, "Financing Pending", wonDeal), column(page, "Sold"));
@@ -114,30 +127,60 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await expect(page.getByRole("status")).toHaveText(`Moved ${wonDeal} to Sold.`);
     await expect(card(page, "Financing Pending", wonDeal)).toHaveCount(0);
     await page.reload(); // the move was saved, not only drawn
+    await hydrated(page);
     await expect(card(page, "Sold", wonDeal)).toContainText("Status: Won");
     await expect(card(page, "Sold", wonDeal)).toContainText("$4,500.00");
 
-    // keyboard: the labelled stage list, one arrow key down
-    await boardReady(page);
+    // keyboard: arrowing through the stage list changes nothing until Move is pressed
     const stage = page.getByLabel(`Stage for ${keyboardDeal}`);
     await stage.focus();
     await page.keyboard.press("ArrowDown");
-    await expect(card(page, "Dispatched / Diagnostic Booked", keyboardDeal)).toContainText("Status: Open");
-    await expect(page.getByRole("status")).toHaveText(`Moved ${keyboardDeal} to Dispatched / Diagnostic Booked.`);
-    await expect(stage).toBeFocused(); // the card was redrawn in another column; focus stays on its stage list
+    await page.keyboard.press("ArrowDown");
+    await expect(stage.locator("option:checked")).toHaveText("Diagnostic Complete");
+    await page.keyboard.press("ArrowUp");
     await expect(stage.locator("option:checked")).toHaveText("Dispatched / Diagnostic Booked");
+    await page.waitForTimeout(500); // a move, if one were sent, would have arrived by now
+    await expect(card(page, "New Lead", keyboardDeal)).toBeVisible();
+    await expect(page.getByRole("status")).toHaveText("");
+    expect(await showsAllText(stage)).toBe(true); // the long stage name is not cut off
+
+    // Move sends one move; while it is pending the card's controls are off, then focus comes back to the stage list
+    await page.route("**/pipelines", async (route) => {
+      if (route.request().method() === "POST") await new Promise((resolve) => setTimeout(resolve, 800));
+      await route.continue();
+    });
+    await page.getByRole("button", { name: `Move ${keyboardDeal}`, exact: true }).click();
+    await expect(card(page, "Dispatched / Diagnostic Booked", keyboardDeal)).toContainText("Status: Open");
+    await expect(stage).toBeDisabled();
+    await expect(page.getByRole("button", { name: `Moving ${keyboardDeal}`, exact: true })).toBeDisabled();
+    await expect(page.getByRole("status")).toHaveText(`Moved ${keyboardDeal} to Dispatched / Diagnostic Booked.`);
+    await expect(stage).toBeEnabled();
+    await expect(stage).toBeFocused(); // the card was redrawn in another column; focus is back on its stage list
+    await page.unroute("**/pipelines");
   });
 
   test("a move that fails is undone and the error is shown", async ({ page }) => {
+    // the request never reaches the server
     await page.goto(pipelinesUrl);
-    await boardReady(page);
+    await hydrated(page);
     await page.route("**/pipelines", (route) => (route.request().method() === "POST" ? route.abort() : route.continue()));
     await page.getByLabel(`Stage for ${failingDeal}`).selectOption({ label: "Sold" });
+    await page.getByRole("button", { name: `Move ${failingDeal}`, exact: true }).click();
     await expect(page.getByRole("alert").filter({ hasText: "Could not reach the server" })).toBeVisible();
-    await expect(card(page, "New Lead", failingDeal)).toBeVisible(); // back where it was
+    await expect(card(page, "New Lead", failingDeal)).toContainText("Status: Open"); // back where it was
     await expect(column(page, "Sold").getByText(failingDeal)).toHaveCount(0);
-    await expect(card(page, "New Lead", failingDeal)).toContainText("Status: Open");
+    await expect(page.getByLabel(`Stage for ${failingDeal}`)).toBeEnabled();
     await page.unroute("**/pipelines");
+
+    // the server answers "no": another team member deleted the deal while this board was open
+    await expect(card(page, "New Lead", missingDeal)).toBeVisible();
+    await deleteOpportunitiesNamed(missingDeal);
+    await page.getByLabel(`Stage for ${missingDeal}`).selectOption({ label: "Sold" });
+    await page.getByRole("button", { name: `Move ${missingDeal}`, exact: true }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Opportunity not found." })).toBeVisible();
+    await expect(column(page, "Sold").getByText(missingDeal)).toHaveCount(0); // never closed
+    await expect(column(page, "New Lead").getByText(missingDeal)).toHaveCount(0); // and re-read from the server, so gone
+    await expect(card(page, "New Lead", failingDeal)).toBeVisible();
   });
 
   test("the list view shows every deal with its status, and the deal page shows and edits it", async ({ page }) => {
@@ -154,15 +197,27 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await expect(page.getByRole("heading", { name: wonDeal })).toBeVisible();
     await expect(page.getByText("Status", { exact: true }).locator("xpath=following-sibling::dd[1]")).toHaveText("Won");
 
+    // empty custom fields are behind a toggle; the filled ones show
+    const fields = page.getByRole("region", { name: "Custom fields" });
+    const toggle = fields.getByRole("button");
+    await expect(toggle).toHaveText(/^Show \d+ empty fields$/);
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(fields.getByText("Service address")).toBeHidden();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(fields.getByText("Service address")).toBeVisible();
+
     await page.getByText("Edit opportunity", { exact: true }).click();
     await expect(page.getByLabel("Value (USD)", { exact: true })).toHaveValue("4500.00"); // cents shown as dollars
     await page.getByLabel("Value (USD)", { exact: true }).fill("5000");
+    await page.getByLabel("Service address").fill("12 Elm Street");
     await page.getByRole("button", { name: "Save changes" }).click();
     await expect(page.getByText("$5,000.00")).toBeVisible();
+    await expect(fields.getByText("12 Elm Street")).toBeVisible();
 
     // moving back to an open stage reopens it
     await page.getByLabel("Move to stage").selectOption({ label: "New Lead" });
-    await page.getByRole("button", { name: "Move" }).click();
+    await page.getByRole("button", { name: "Move", exact: true }).click();
     await expect(page.getByText("Status", { exact: true }).locator("xpath=following-sibling::dd[1]")).toHaveText("Open");
   });
 
@@ -172,7 +227,10 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await expect(timeline).toContainText("Stage change");
     await expect(timeline).toContainText(`${wonDeal}: Moved from Financing Pending to Sold`);
     await expect(timeline).toContainText("Moved from Sold to New Lead"); // the move back on the deal page
-    await expect(timeline).toContainText("Moved from New Lead to Dispatched / Diagnostic Booked");
+    // arrowing through the stage list sent nothing: exactly one move for the keyboard deal
+    const keyboardMoves = timeline.getByRole("listitem").filter({ hasText: `${keyboardDeal}: Moved` });
+    await expect(keyboardMoves).toHaveCount(1);
+    await expect(keyboardMoves).toContainText("Moved from New Lead to Dispatched / Diagnostic Booked");
   });
 
   test("My tasks lists my open tasks across clients, filters by client and completes them", async ({ page }) => {

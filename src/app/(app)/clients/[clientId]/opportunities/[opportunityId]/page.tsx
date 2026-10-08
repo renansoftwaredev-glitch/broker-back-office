@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { TaskForm } from "@/components/contact-forms";
-import { CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
+import { Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { MoveStageForm } from "@/components/move-stage-form";
 import { EditOpportunity } from "@/components/opportunity-form";
 import { getClient, getUserId, one, parseId, row, rows } from "@/lib/data/load";
@@ -80,7 +80,9 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
 
       <Section id="tasks" title="Tasks">
         <TaskList tasks={rows(taskRows, "load the tasks")} timeZone={client.timezone} empty="No tasks for this opportunity." />
-        <TaskForm clientId={clientId} contactId={deal.contact_id} opportunityId={id} timeZone={client.timezone} userId={userId} />
+        <Collapsible title="New task">
+          <TaskForm clientId={clientId} contactId={deal.contact_id} opportunityId={id} timeZone={client.timezone} userId={userId} />
+        </Collapsible>
       </Section>
 
       <Section id="history" title="History">

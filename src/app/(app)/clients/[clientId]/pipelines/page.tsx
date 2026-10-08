@@ -47,10 +47,11 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
       .select("id, name, value_cents, status, stage_id, contact_id, contacts(first_name, last_name, email, phone)")
       .match({ client_id: clientId, pipeline_id: pipeline.id })
       .order("id", { ascending: false })
-      .limit(DEAL_LIMIT),
+      .limit(DEAL_LIMIT + 1), // one more than shown, to know whether there are more
   ]);
   const stages = rows(stageRows, "load the stages");
-  const deals = rows(dealRows, "load the opportunities").map((deal) => {
+  const found = rows(dealRows, "load the opportunities");
+  const deals = found.slice(0, DEAL_LIMIT).map((deal) => {
     const contact = one(deal.contacts);
     return { ...deal, contact: contact ? contactName(contact) : null };
   });
@@ -89,7 +90,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
         </nav>
       </div>
       <p className="text-sm text-muted-foreground">Add a deal from a contact&apos;s page.</p>
-      {deals.length === DEAL_LIMIT && <p className="text-sm">Showing the newest {DEAL_LIMIT} deals.</p>}
+      {found.length > DEAL_LIMIT && <p className="text-sm">Showing the newest {DEAL_LIMIT} deals.</p>}
 
       {list ? (
         deals.length === 0 ? (
@@ -123,6 +124,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
         )
       ) : (
         <PipelineBoard
+          key={pipeline.id}
           clientId={clientId}
           stages={stages}
           cards={deals.map((deal) => ({

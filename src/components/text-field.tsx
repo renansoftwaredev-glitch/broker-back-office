@@ -6,7 +6,7 @@ import type { ComponentProps, ReactNode } from "react";
 type FieldProps = { label: string; id: string; errorId?: string; error?: string | null };
 
 const control =
-  "rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
+  "rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring";
 
 function Field({ label, id, errorId, error, children }: FieldProps & { children: (a11y: Record<string, unknown>) => ReactNode }) {
   const describedBy = error ? `${id}-error` : errorId;

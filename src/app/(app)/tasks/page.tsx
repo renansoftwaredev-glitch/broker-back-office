@@ -28,10 +28,11 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
   if (clientId) tasksQuery = tasksQuery.eq("client_id", clientId);
   const [clientRows, taskRows] = await Promise.all([
     supabase.from("clients").select("id, name").order("name"),
-    tasksQuery.order("due_at", { ascending: true, nullsFirst: false }).order("id").limit(TASK_LIMIT),
+    tasksQuery.order("due_at", { ascending: true, nullsFirst: false }).order("id").limit(TASK_LIMIT + 1), // one more than shown, to know whether there are more
   ]);
   const clients = rows(clientRows, "load the clients");
-  const tasks = rows(taskRows, "load the tasks");
+  const found = rows(taskRows, "load the tasks");
+  const tasks = found.slice(0, TASK_LIMIT);
 
   return (
     <div className="flex flex-col gap-4">
@@ -63,10 +64,10 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
                   <DoneButton taskId={task.id} title={task.title} />
                 </div>
                 <p className="text-sm text-muted-foreground">
-                  {task.due_at && client ? (
+                  {task.due_at ? (
                     <>
                       {overdue && <strong className="text-foreground">Overdue, </strong>}
-                      Due {formatDateTime(task.due_at, client.timezone)}
+                      Due {formatDateTime(task.due_at, client?.timezone ?? "UTC")}
                     </>
                   ) : (
                     "No due date"
@@ -82,7 +83,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
           })}
         </ul>
       )}
-      {tasks.length === TASK_LIMIT && <p className="text-sm">Showing the first {TASK_LIMIT} tasks.</p>}
+      {found.length > TASK_LIMIT && <p className="text-sm">Showing the first {TASK_LIMIT} tasks.</p>}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { DoneButton } from "@/components/contact-forms";
+import { EmptyFields } from "@/components/empty-fields";
 import { formatCustomValue, formatDateTime, stageChangeText } from "@/lib/format";
 
 // Read-only pieces of the contact page (server components).
@@ -37,8 +38,27 @@ function fieldValue(def: FieldDef, value: unknown): ReactNode {
   return text;
 }
 
+// The fields that have a value; the empty ones are listed behind a "Show N empty fields" button.
 export function CustomFields({ defs, values }: { defs: FieldDef[]; values: Record<string, unknown> }) {
-  return <Details items={defs.map((def) => [def.label, fieldValue(def, values[def.key])])} />;
+  const isEmpty = (def: FieldDef) => formatCustomValue(def.type, values[def.key]) === "";
+  const filled = defs.filter((def) => !isEmpty(def));
+  const empty = defs.filter(isEmpty);
+  return (
+    <div className="flex flex-col gap-3">
+      {filled.length > 0 && <Details items={filled.map((def) => [def.label, fieldValue(def, values[def.key])])} />}
+      {empty.length > 0 && <EmptyFields labels={empty.map((def) => def.label)} />}
+    </div>
+  );
+}
+
+// A form (or other detail) that starts closed, so the page is not a long stack of open forms. Native <details>: keyboard operable.
+export function Collapsible({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <details className="rounded-lg border p-4">
+      <summary className="cursor-pointer font-medium">{title}</summary>
+      <div className="mt-4">{children}</div>
+    </details>
+  );
 }
 
 type TaskRow = { id: number; title: string; due_at: string | null; done_at: string | null };
