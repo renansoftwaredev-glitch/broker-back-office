@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2, Check, ChevronsUpDown, LayoutDashboard, ListChecks, type LucideIcon, Package, Settings, SquareKanban, Users } from "lucide-react";
+import { Building2, Check, ChevronsUpDown, Gauge, LayoutDashboard, ListChecks, type LucideIcon, Package, Settings, SquareKanban, Users } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -59,6 +59,7 @@ export function SidebarContent({ clients, rail }: { clients: SidebarClient[]; ra
           },
         ];
   const agency: Item[] = [
+    { href: "/hq", label: "HQ", icon: Gauge, current: mark("/hq") },
     { href: "/clients", label: "All clients", icon: Building2, current: mark("/clients") },
     { href: "/tasks", label: "My tasks", icon: ListChecks, current: mark("/tasks") },
     { href: "/packs", label: "Industry packs", icon: Package, current: mark("/packs", true) },
@@ -78,7 +79,7 @@ export function SidebarContent({ clients, rail }: { clients: SidebarClient[]; ra
 
 function Logo({ rail }: { rail: boolean }) {
   return (
-    <Link href="/clients" className={cn("flex h-9 shrink-0 items-center rounded-md", rail && "max-xl:justify-center")}>
+    <Link href="/hq" className={cn("flex h-9 shrink-0 items-center rounded-md", rail && "max-xl:justify-center")}>
       <Image
         src="/brand/logo-horizontal-white.png"
         alt="Trifecta home"

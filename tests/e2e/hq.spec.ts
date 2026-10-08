@@ -1,0 +1,105 @@
+import { expect, type Page, test } from "@playwright/test";
+import { type Credentials, loginWithMfa } from "./helpers";
+import { addMemberToAgency, createMemberInEmptyAgency, deleteAgency, deleteUserByEmail, enrollTotp, seedHqClients } from "./users";
+
+const ownerEmail = "e2e-hq-owner@example.com"; // this spec's own owner, in an agency of their own, with their own TOTP factor
+const staffEmail = "e2e-hq-staff@example.com"; // a staff member of that agency, with a TOTP factor of their own
+let owner: Credentials;
+let staff: Credentials;
+let agencyId = 0;
+let seeded = { alpha: 0, beta: 0, gamma: 0 };
+
+const row = (page: Page, name: string) => page.getByRole("row").filter({ hasText: name });
+const clientsTable = (page: Page) => page.getByRole("table", { name: "Clients" });
+
+test.describe.serial("agency hq", () => {
+  test.beforeAll(async () => {
+    const created = await createMemberInEmptyAgency(ownerEmail); // names the agency, so global setup removes it after a crashed run
+    agencyId = created.agencyId;
+    owner = { email: ownerEmail, password: created.password, totpSecret: await enrollTotp(ownerEmail, created.password) };
+    const { password } = await addMemberToAgency(staffEmail, agencyId, "staff");
+    staff = { email: staffEmail, password, totpSecret: await enrollTotp(staffEmail, password) };
+    seeded = await seedHqClients(agencyId);
+  });
+  test.afterAll(async () => {
+    await deleteAgency(agencyId);
+    await deleteUserByEmail(staffEmail);
+    await deleteUserByEmail(ownerEmail);
+  });
+
+  test("owner: tiles, table order and flags", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await page.goto("/hq");
+    await expect(page.getByRole("heading", { level: 1, name: "Agency HQ" })).toBeVisible();
+    await expect(page.getByText("3 active clients", { exact: true })).toBeVisible();
+    const tiles = page.getByRole("region", { name: "Agency numbers" });
+    for (const [name, value] of [
+      ["Monthly recurring revenue", "$797.00"],
+      ["Renewals in the next 30 days", "1"],
+      ["Clients needing attention", "2"],
+      ["Won for clients this month", "$2,000.00"],
+      ["New leads this week", "3"],
+    ] as const)
+      await expect(tiles.getByRole("link", { name: new RegExp(`^${name} ${value.replace(/[$.]/g, "\\$&")}\\.`) })).toBeVisible();
+    const names = await clientsTable(page).getByRole("rowheader").allInnerTexts();
+    expect(names).toEqual(["HQ Alpha", "HQ Beta", "HQ Gamma"]); // 3 flags, 2 flags, none
+    for (const flag of ["Renewal due", "Overdue work", "Sync failed"]) await expect(row(page, "HQ Alpha")).toContainText(flag);
+    await expect(row(page, "HQ Alpha").locator("ul svg")).toHaveCount(3); // words plus an icon
+    for (const text of ["No new leads", "Payment problem", "Past due"]) await expect(row(page, "HQ Beta")).toContainText(text);
+    await expect(row(page, "HQ Gamma").getByRole("link", { name: "No billing record" })).toHaveAttribute("href", `/clients/${seeded.gamma}/settings/billing`);
+    await expect(row(page, "HQ Gamma").getByRole("cell").last()).toHaveText("None"); // the Flags cell; the Pack cell says None too
+    await expect(row(page, "HQ Alpha").getByRole("link", { name: "HQ Alpha" })).toHaveAttribute("href", `/clients/${seeded.alpha}`);
+    await expect(row(page, "HQ Alpha")).toContainText("$497.00");
+    await expect(row(page, "HQ Alpha")).toContainText("$1,000.00"); // open pipeline
+    await expect(row(page, "HQ Alpha")).toContainText("Failed"); // last sync
+    await expect(row(page, "HQ Beta")).toContainText("Never");
+    await expect(page.locator("body")).not.toContainText("NaN");
+  });
+
+  test("tiles link to the list behind them", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await page.goto("/hq");
+    await page.getByRole("link", { name: /^Clients needing attention 2\./ }).click();
+    await expect(page).toHaveURL(/\/hq\?show=attention#clients$/);
+    await expect(page.getByText("Showing clients that need attention.")).toBeVisible();
+    await expect(clientsTable(page).locator("tbody tr")).toHaveCount(2);
+    await page.getByRole("link", { name: "Show all clients" }).click();
+    await expect(clientsTable(page).locator("tbody tr")).toHaveCount(3);
+    await page.getByRole("link", { name: /^Renewals in the next 30 days 1\./ }).click();
+    await expect(page).toHaveURL(/\/hq\?show=renewals#clients$/);
+    await expect(clientsTable(page).getByRole("rowheader")).toHaveText(["HQ Alpha"]);
+    await page.goto("/hq?show=billed");
+    await expect(clientsTable(page).getByRole("rowheader")).toHaveText(["HQ Alpha", "HQ Beta"]); // Gamma has no billing record
+  });
+
+  test("staff: no money tiles, no billing columns, no billing flags", async ({ page }) => {
+    await loginWithMfa(page, staff);
+    await page.goto("/hq");
+    const tiles = page.getByRole("region", { name: "Agency numbers" });
+    await expect(tiles.getByRole("link")).toHaveCount(3);
+    await expect(tiles.getByRole("link", { name: /^Clients needing attention 2\./ })).toBeVisible();
+    for (const header of ["Billing", "Monthly fee"]) await expect(page.getByRole("columnheader", { name: header })).toHaveCount(0);
+    for (const text of ["$797.00", "$497.00", "Past due", "Payment problem", "Renewal due", "No billing record", "Monthly recurring revenue"])
+      await expect(page.locator("main")).not.toContainText(text);
+    await expect(row(page, "HQ Alpha")).toContainText("Overdue work");
+    await expect(row(page, "HQ Beta")).toContainText("No new leads");
+    // A money filter in the address changes nothing for staff, and the page does not claim to be filtered.
+    await page.goto("/hq?show=billed");
+    await expect(clientsTable(page).getByRole("rowheader")).toHaveCount(3);
+    await expect(page.locator("main")).not.toContainText("Showing");
+  });
+
+  test("the sidebar's Agency section starts with HQ, and the table scrolls inside its card at 375 px", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await page.goto("/hq");
+    const agency = page.getByRole("navigation", { name: "Main" }).getByRole("list", { name: "Agency" });
+    await expect(agency.getByRole("link").first()).toHaveText("HQ");
+    await expect(agency.getByRole("link", { name: "HQ", exact: true })).toHaveAttribute("aria-current", "page");
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.reload();
+    await expect(clientsTable(page)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    const card = page.locator(".overflow-x-auto").filter({ has: clientsTable(page) });
+    expect(await card.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true); // the table is wider than the card, so the card scrolls
+  });
+});

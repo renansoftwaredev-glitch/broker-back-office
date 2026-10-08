@@ -4,7 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import { Secret, TOTP } from "otpauth";
 import type { Database } from "../../src/lib/database.types";
 import { findUserByEmail } from "../../scripts/shared";
-import { wallClockToIso } from "../../src/lib/time";
+import { addDays, localDate, wallClockToIso } from "../../src/lib/time";
 
 const need = (name: string) => {
   const value = process.env[name];
@@ -171,6 +171,98 @@ export async function seedChecklistDeals(clientId: number): Promise<{ live: numb
     return must(await admin.from("opportunities").insert(row).select("id").single(), `make deal ${name}`).id;
   };
   return { live: await deal("delivery", "live", "Checklist live", true), sourced: await deal("sales", "sourced", "Checklist sourced", false) };
+}
+
+// The user (recreated with a fresh random password) as an admin or staff member of this agency. The agency must already exist.
+export async function addMemberToAgency(email: string, agencyId: number, role: "admin" | "staff"): Promise<{ email: string; password: string }> {
+  const admin = adminClient();
+  await deleteUserByEmail(email);
+  const password = randomPassword();
+  const { data: created, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+  if (error) throw error;
+  const { error: memberError } = await admin.from("agency_members").insert({ agency_id: agencyId, user_id: created.user.id, role });
+  if (memberError) throw memberError;
+  return { email, password };
+}
+
+// Three clients for the Agency HQ page, in three time zones. "Today" below is each client's own local date; every time is relative to now.
+//   HQ Alpha (Chicago): billing active, $497.00 a month, started 90 days ago, live 60 days ago, term ends in 10 days; two leads and one imported
+//     contact; one open deal ($1,000.00) and one won now ($2,000.00); a task 5 days overdue; sync done, then failed.
+//   HQ Beta (Tokyo): added 90 days ago, billing past due, $300.00 a month, no contacts.
+//   HQ Gamma (UTC): no billing record, one lead.
+// Returns the client ids.
+export async function seedHqClients(agencyId: number): Promise<{ alpha: number; beta: number; gamma: number }> {
+  const admin = adminClient();
+  const DAY = 86_400_000;
+  const now = new Date();
+  const at = (offsetMs = 0) => new Date(now.getTime() + offsetMs).toISOString();
+  const must = <T>(result: { data: T; error: { message: string } | null }, what: string): NonNullable<T> => {
+    if (result.error || result.data === null || result.data === undefined) throw new Error(`Could not ${what}: ${result.error?.message ?? "no row"}`);
+    return result.data as NonNullable<T>;
+  };
+  const client = async (name: string, timezone: string, created_at?: string) =>
+    must(await admin.from("clients").insert({ agency_id: agencyId, name, timezone, ...(created_at ? { created_at } : {}) }).select("id").single(), `make ${name}`).id;
+  const billing = async (client_id: number, timezone: string, billing_status: string, monthly_fee_cents: number, started: number, live: number, ends: number) => {
+    const day = (offset: number) => addDays(localDate(now, timezone), offset);
+    must(
+      await admin
+        .from("client_billing")
+        .insert({ client_id, billing_status, monthly_fee_cents, started_on: day(started), went_live_on: day(live), term_ends_on: day(ends) })
+        .select("client_id")
+        .single(),
+      "make the billing record",
+    );
+  };
+
+  const alpha = await client("HQ Alpha", "America/Chicago");
+  const beta = await client("HQ Beta", "Asia/Tokyo", at(-90 * DAY));
+  const gamma = await client("HQ Gamma", "UTC");
+  await billing(alpha, "America/Chicago", "active", 49_700, -90, -60, 10);
+  await billing(beta, "Asia/Tokyo", "past_due", 30_000, -100, -90, 200);
+
+  must(
+    await admin
+      .from("contacts")
+      .insert([
+        { client_id: alpha, first_name: "Ann", last_name: "Alpha" },
+        { client_id: alpha, first_name: "Ben", last_name: "Alpha" },
+        { client_id: alpha, first_name: "Imp", last_name: "Alpha", imported_at: at() }, // made by an import, so not a new lead
+        { client_id: gamma, first_name: "Gus", last_name: "Gamma" },
+      ])
+      .select("id"),
+    "make the contacts",
+  );
+
+  const pipeline = must(await admin.from("pipelines").insert({ client_id: alpha, key: "sales", name: "Sales" }).select("id").single(), "make the pipeline");
+  const stages = must(
+    await admin
+      .from("pipeline_stages")
+      .insert([
+        { client_id: alpha, pipeline_id: pipeline.id, key: "new", name: "New", kind: "open" },
+        { client_id: alpha, pipeline_id: pipeline.id, key: "won", name: "Won", kind: "won" },
+      ])
+      .select("id, key"),
+    "make the stages",
+  );
+  const stage = (key: string) => stages.find((s) => s.key === key)!.id;
+  must(
+    await admin
+      .from("opportunities")
+      .insert([
+        { client_id: alpha, pipeline_id: pipeline.id, stage_id: stage("new"), name: "Alpha open", value_cents: 100_000, status: "open" },
+        { client_id: alpha, pipeline_id: pipeline.id, stage_id: stage("won"), name: "Alpha won", value_cents: 200_000, status: "won", closed_at: at() },
+      ])
+      .select("id"),
+    "make the deals",
+  );
+
+  must(await admin.from("tasks").insert({ client_id: alpha, title: "Alpha overdue", due_at: at(-5 * DAY) }).select("id").single(), "make the task");
+
+  // The newest job decides the status, so the failed one goes in second.
+  for (const status of ["done", "failed"]) {
+    must(await admin.from("sync_jobs").insert({ client_id: alpha, direction: "export", mode: "full", status }).select("id").single(), `make a ${status} sync job`);
+  }
+  return { alpha, beta, gamma };
 }
 
 // Deletes one agency; its members' memberships and all its clients' data go with it (on delete cascade).

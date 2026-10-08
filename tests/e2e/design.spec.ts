@@ -77,7 +77,7 @@ test("a form error names the problem with an icon", async ({ page }) => {
 
 // The address of every link on a client page carries ids only: each path segment is a number or one of the app's route words, and each
 // query key is one of the app's own. Returns what is wrong with `href`, or null. (A name, an email or a phone number cannot pass.)
-const ROUTE_WORDS = new Set(["clients", "contacts", "pipelines", "settings", "tasks", "opportunities", "packs", "import", "sync", "ghl", "fields", "locations", "tags"]);
+const ROUTE_WORDS = new Set(["hq", "clients", "contacts", "pipelines", "settings", "tasks", "opportunities", "packs", "import", "sync", "ghl", "fields", "locations", "tags"]);
 const QUERY_KEYS = new Set(["view", "search", "segment", "tag", "page", "pipeline", "client"]);
 function hrefProblem(href: string): string | null {
   const [path = "", query, ...more] = href.split("?");
@@ -94,7 +94,7 @@ function hrefProblem(href: string): string | null {
 }
 
 test("the link allow-list lets ids and route words through and refuses anything else", () => {
-  for (const ok of ["/clients", "/clients/12/contacts", "/clients/12/contacts/345", "/clients/12/settings/locations", "/tasks?client=12", "/clients/12/pipelines?view=list", "/clients/12/contacts?search=1&page=2&tag=vip&segment=3&pipeline=4"])
+  for (const ok of ["/hq", "/clients", "/clients/12/contacts", "/clients/12/contacts/345", "/clients/12/settings/locations", "/tasks?client=12", "/clients/12/pipelines?view=list", "/clients/12/contacts?search=1&page=2&tag=vip&segment=3&pipeline=4"])
     expect(hrefProblem(ok), ok).toBeNull();
   for (const bad of ["/clients/12/contacts/dana", "/clients/dana-design", "/clients/12/contacts/dana@example.com", "/clients/12/other", "/clients/12/contacts?q=dana", "/clients/12/contacts?tag=Dana%20Design", "/clients/12/contacts?search=dana@x.com", "/tasks?client=12?x=1", "https://example.com/clients", "clients/12"])
     expect(hrefProblem(bad), bad).not.toBeNull();
@@ -421,9 +421,9 @@ test.describe.serial("design pass", () => {
     await expect(nav.getByRole("link", { name: "Contacts", exact: true })).toHaveAttribute("aria-current", "page");
     await expect(nav.getByRole("link", { name: "Dashboard", exact: true })).not.toHaveAttribute("aria-current", /.*/);
     await expect(nav.getByRole("list", { name: "Workspace" }).getByRole("link")).toHaveCount(4);
-    await expect(nav.getByRole("list", { name: "Agency" }).getByRole("link")).toHaveCount(3);
+    await expect(nav.getByRole("list", { name: "Agency" }).getByRole("link")).toHaveCount(4);
     await expect(page.getByRole("img", { name: "Trifecta home" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Trifecta home" })).toHaveAttribute("href", "/clients");
+    await expect(page.getByRole("link", { name: "Trifecta home" })).toHaveAttribute("href", "/hq");
     // the link to a section is "true" below it; the dashboard link is "page" on the dashboard itself, where the breadcrumb ends
     await page.goto(`/clients/${clientA}/settings/locations`);
     await expect(nav.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("aria-current", "true");

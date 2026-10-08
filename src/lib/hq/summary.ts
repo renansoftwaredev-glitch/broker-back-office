@@ -54,7 +54,7 @@ export function parseShow(raw: string | string[] | undefined): HqShow | null {
 }
 
 // The clients a filter keeps. The money filters (renewals, billed) keep everyone when the viewer may not see money: staff have no billing data.
-export function filterHq(clients: HqClient[], show: HqShow | null, money: boolean): HqClient[] {
+export function filterHq<T extends HqClient>(clients: T[], show: HqShow | null, money: boolean): T[] {
   if (show === "attention") return clients.filter((client) => client.flags.length > 0);
   if (!money) return clients;
   if (show === "renewals") return clients.filter((client) => client.flags.includes("renewal_due"));
