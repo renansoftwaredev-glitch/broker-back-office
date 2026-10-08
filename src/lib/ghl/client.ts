@@ -259,7 +259,16 @@ export function createGhlClient(opts: {
 
     // GET /opportunities/search?locationId=&limit=&status=all&startAfter=&startAfterId= -> { opportunities, meta: { total, startAfter, startAfterId } }
     // docs: ghl/opportunities/search-opportunity. The next page needs meta.startAfter and meta.startAfterId together.
-    async searchOpportunities({ startAfterId, limit }: { startAfterId?: string | null; limit: number }): Promise<GhlOpportunityPage> {
+    // `contactId` (optional, listed on the same page, camelCase like locationId) limits the search to one contact's opportunities.
+    async searchOpportunities({
+      startAfterId,
+      limit,
+      contactId,
+    }: {
+      startAfterId?: string | null;
+      limit: number;
+      contactId?: string;
+    }): Promise<GhlOpportunityPage> {
       const size = pageSize(limit);
       const after = decodeCursor(startAfterId) as { startAfter?: number | string; startAfterId?: string } | undefined;
       if (after !== undefined && (typeof after !== "object" || after === null || typeof after.startAfterId !== "string")) throw new Error("invalid GHL cursor");
@@ -267,7 +276,7 @@ export function createGhlClient(opts: {
         opportunities?: GhlOpportunity[];
         meta?: { total?: number; startAfter?: number | string | null; startAfterId?: string | null };
       }>("GET", "/opportunities/search", {
-        query: { locationId, limit: size, status: "all", startAfter: after?.startAfter, startAfterId: after?.startAfterId },
+        query: { locationId, limit: size, status: "all", contactId, startAfter: after?.startAfter, startAfterId: after?.startAfterId },
       });
       const opportunities = r.opportunities ?? [];
       let next: string | null = null;

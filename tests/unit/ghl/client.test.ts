@@ -410,6 +410,12 @@ test("searchOpportunities pages with startAfter and startAfterId from meta", asy
   expect(second.nextStartAfterId).toBeNull();
 });
 
+test("searchOpportunities can be scoped to one contact (contactId)", async () => {
+  const { client, calls } = setup([json({ opportunities: [{ id: "o1" }], meta: { total: 1 } })]);
+  await client.searchOpportunities({ limit: 100, contactId: "c9" });
+  expect(Object.fromEntries(calls[0]!.url.searchParams)).toEqual({ locationId: "loc1", limit: "100", status: "all", contactId: "c9" });
+});
+
 test("searchOpportunities: a full page without a cursor in meta is an error", async () => {
   const { client } = setup([json({ opportunities: [{ id: "o1" }], meta: { total: 5 } })]);
   await expect(client.searchOpportunities({ limit: 1 })).rejects.toBeInstanceOf(GhlRequestError);

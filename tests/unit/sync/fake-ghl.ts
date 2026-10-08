@@ -1,0 +1,184 @@
+// An in-memory stand-in for the GHL client, for the sync tests. It keeps what GHL would hold, records every call
+// (`calls` has the method names, `args` the arguments) and can be told to fail.
+import {
+  GhlAuthError,
+  GhlRateLimitError,
+  GhlRequestError,
+  type GhlContact,
+  type GhlCustomField,
+  type GhlModel,
+  type GhlNote,
+  type GhlOpportunity,
+  type GhlPipeline,
+  type GhlTask,
+  type UpsertContactInput,
+} from "@/lib/ghl/types";
+import type { ExportGhl } from "@/lib/sync/export-common";
+
+type Args = unknown[];
+
+export class FakeGhl implements ExportGhl {
+  calls: string[] = [];
+  args: Record<string, Args[]> = {};
+  fields: (GhlCustomField & { model: GhlModel })[] = [];
+  pipelines: GhlPipeline[] = [];
+  contacts = new Map<string, GhlContact>();
+  opportunities = new Map<string, GhlOpportunity>();
+  tasks = new Map<string, GhlTask>();
+  notes = new Map<string, GhlNote>();
+  /** Runs at the start of every call (a test advances its clock here). */
+  onCall: (() => void) | null = null;
+  /** When true, searchOpportunities ignores `contactId` (as if GHL did not know the parameter). */
+  ignoreContactFilter = false;
+
+  private next = 0;
+  private failingEmails = new Map<string, { status: number; code?: string }>();
+  private revokeAt: number | null = null;
+  private rateLimitAt: number | null = null;
+  private createThenFail = new Set<string>();
+
+  private id(prefix: string) {
+    return `${prefix}${++this.next}`;
+  }
+
+  // ---------------------------------------------------------------- how a test steers it
+
+  /** Upserting a contact with this email fails with an HTTP `status` error (and GHL's error `code`, if given). */
+  failContact(email: string, status: number, code?: string) {
+    this.failingEmails.set(email.toLowerCase(), { status, code });
+  }
+  clearFailures() {
+    this.failingEmails.clear();
+    this.createThenFail.clear();
+  }
+  /** After `n` more calls every call is answered 401, until restoreToken(). */
+  revokeAfter(n: number) {
+    this.revokeAt = this.calls.length + n;
+  }
+  restoreToken() {
+    this.revokeAt = null;
+  }
+  /** After `n` more calls every call is answered 429, until clearFailures(). */
+  rateLimitAfter(n: number) {
+    this.rateLimitAt = this.calls.length + n;
+  }
+  /** The next `method` call (createOpportunity) makes the record and then fails with a 503, as when GHL answers too late. */
+  failAfterCreating(method: string) {
+    this.createThenFail.add(method);
+  }
+
+  seedContact(input: { email: string; phone?: string }): string {
+    const id = this.id("c");
+    this.contacts.set(id, { id, tags: [], ...input });
+    return id;
+  }
+  seedOpportunity(input: { name: string; contactId: string }): string {
+    const id = this.id("o");
+    this.opportunities.set(id, { id, ...input });
+    return id;
+  }
+
+  /** The arguments of every call to `method`. */
+  argsOf(method: string): Args[] {
+    return this.args[method] ?? [];
+  }
+  count(method: string): number {
+    return this.calls.filter((c) => c === method).length;
+  }
+
+  private enter(method: string, args: Args) {
+    this.calls.push(method);
+    (this.args[method] ??= []).push(args);
+    this.onCall?.();
+    if (this.revokeAt !== null && this.calls.length > this.revokeAt) throw new GhlAuthError(401, "token revoked");
+    if (this.rateLimitAt !== null && this.calls.length > this.rateLimitAt) throw new GhlRateLimitError(5000);
+  }
+
+  private failIfAsked(method: string) {
+    if (this.createThenFail.delete(method)) throw new GhlRequestError(503, "GHL answered too late");
+  }
+
+  // ---------------------------------------------------------------- the client's methods
+
+  listCustomFields: ExportGhl["listCustomFields"] = async (model) => {
+    this.enter("listCustomFields", [model]);
+    return this.fields.filter((f) => f.model === model).map((f) => ({ ...f }));
+  };
+
+  createCustomField: ExportGhl["createCustomField"] = async (input) => {
+    this.enter("createCustomField", [input]);
+    const field = { id: this.id("f"), name: input.name, dataType: input.dataType, model: input.model, picklistOptions: input.options ? [...input.options] : undefined };
+    this.fields.push(field);
+    return { ...field };
+  };
+
+  listPipelines: ExportGhl["listPipelines"] = async () => {
+    this.enter("listPipelines", []);
+    return structuredClone(this.pipelines);
+  };
+
+  createPipeline: ExportGhl["createPipeline"] = async (input) => {
+    this.enter("createPipeline", [input]);
+    const pipeline = { id: this.id("p"), name: input.name, stages: input.stages.map((s) => ({ id: this.id("s"), name: s.name })) };
+    this.pipelines.push(pipeline);
+    return structuredClone(pipeline);
+  };
+
+  upsertContact: ExportGhl["upsertContact"] = async (input: UpsertContactInput) => {
+    this.enter("upsertContact", [input]);
+    const email = input.email?.toLowerCase();
+    const failure = email ? this.failingEmails.get(email) : undefined;
+    if (failure) throw new GhlRequestError(failure.status, "invalid contact", failure.code);
+    const found = [...this.contacts.values()].find((c) => (email && c.email?.toLowerCase() === email) || (input.phone && c.phone === input.phone));
+    if (found) {
+      Object.assign(found, input);
+      return { id: found.id, isNew: false };
+    }
+    const id = this.id("c");
+    this.contacts.set(id, { id, tags: [], ...input });
+    return { id, isNew: true };
+  };
+
+  addContactTags: ExportGhl["addContactTags"] = async (contactId, tags) => {
+    this.enter("addContactTags", [contactId, tags]);
+    const contact = this.contacts.get(contactId);
+    if (!contact) throw new GhlRequestError(404, "contact not found");
+    contact.tags = [...new Set([...(contact.tags ?? []), ...tags])];
+  };
+
+  createOpportunity: ExportGhl["createOpportunity"] = async (input) => {
+    this.enter("createOpportunity", [input]);
+    const opportunity = { id: this.id("o"), ...input };
+    this.opportunities.set(opportunity.id, opportunity);
+    this.failIfAsked("createOpportunity");
+    return { ...opportunity };
+  };
+
+  updateOpportunity: ExportGhl["updateOpportunity"] = async (id, input) => {
+    this.enter("updateOpportunity", [id, input]);
+    const opportunity = this.opportunities.get(id);
+    if (!opportunity) throw new GhlRequestError(404, "opportunity not found");
+    Object.assign(opportunity, input);
+    return { ...opportunity };
+  };
+
+  searchOpportunities: ExportGhl["searchOpportunities"] = async (input) => {
+    this.enter("searchOpportunities", [input]);
+    const all = [...this.opportunities.values()].filter((o) => this.ignoreContactFilter || !input.contactId || o.contactId === input.contactId);
+    return { opportunities: all.map((o) => ({ ...o })), total: all.length, nextStartAfterId: null };
+  };
+
+  createTask: ExportGhl["createTask"] = async (contactId, input) => {
+    this.enter("createTask", [contactId, input]);
+    const task = { id: this.id("t"), contactId, ...input };
+    this.tasks.set(task.id, task);
+    return { ...task };
+  };
+
+  createNote: ExportGhl["createNote"] = async (contactId, body) => {
+    this.enter("createNote", [contactId, body]);
+    const note = { id: this.id("n"), contactId, body };
+    this.notes.set(note.id, note);
+    return { ...note };
+  };
+}
