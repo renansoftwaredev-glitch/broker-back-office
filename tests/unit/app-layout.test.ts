@@ -33,7 +33,7 @@ test("a failed clients read still renders the shell, with no clients, and logs o
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   const tree = await AppLayout({ children: "page" });
   expect(find(tree, AppSidebar)?.props.clients).toEqual([]);
-  expect(find(tree, TopBar)?.props).toMatchObject({ email: "me@example.com", clients: [] });
+  expect(find(tree, TopBar)?.props).toMatchObject({ email: "me@example.com", clients: [], demo: false });
   expect(log).toHaveBeenCalledOnce();
   expect(log).toHaveBeenCalledWith("could not load the sidebar", { code: "XX000" });
   expect(JSON.stringify(log.mock.calls)).not.toContain("permission denied"); // the message can carry row values
@@ -54,4 +54,12 @@ test("with both reads working, nothing is logged and the clients come with their
   const tree = await AppLayout({ children: "page" });
   expect(find(tree, AppSidebar)?.props.clients).toEqual([{ id: 3, name: "Acme", city: "Chicago", pack: "HVAC pack v1" }]);
   expect(log).not.toHaveBeenCalled();
+});
+
+test("the top bar is told when the user's agency is the demo workspace, and only then", async () => {
+  const client = { id: 3, name: "Acme (Demo)", timezone: "America/Chicago", pack_key: "hvac", pack_version: 1, status: "active" };
+  read.clients = { data: [{ ...client, agencies: { is_demo: true } }], error: null };
+  expect(find(await AppLayout({ children: "page" }), TopBar)?.props.demo).toBe(true);
+  read.clients = { data: [{ ...client, agencies: { is_demo: false } }], error: null };
+  expect(find(await AppLayout({ children: "page" }), TopBar)?.props.demo).toBe(false);
 });

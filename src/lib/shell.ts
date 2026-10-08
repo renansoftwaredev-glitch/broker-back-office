@@ -17,6 +17,12 @@ export function toSidebarClients(clients: ClientRow[], packs: { key: string; nam
   }));
 }
 
+// True when the user's agency is the demo workspace (agencies.is_demo), read from the client list's `agencies(is_demo)` embed. A to-one
+// embed arrives as an object; the generated types also allow a list. An agency with no clients has no row to carry the flag, which is
+// fine: the demo seed always makes clients.
+export const inDemoAgency = (clients: { agencies?: { is_demo: boolean } | { is_demo: boolean }[] | null }[]): boolean =>
+  clients.some((client) => [client.agencies ?? []].flat().some((agency) => agency.is_demo));
+
 // The id in a client page's address (/clients/12, /clients/12/contacts/7), whether or not the user's client list holds it yet.
 export function clientIdIn(pathname: string): number | undefined {
   const id = Number(/^\/clients\/(\d+)(?:\/|$)/.exec(pathname)?.[1]);

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { clientIdIn, currentClient, monogram, type SidebarClient, toSidebarClients } from "@/lib/shell";
+import { describe, expect, it, test } from "vitest";
+import { clientIdIn, currentClient, inDemoAgency, monogram, type SidebarClient, toSidebarClients } from "@/lib/shell";
 
 const clients: SidebarClient[] = [
   { id: 4, name: "Smith Heating", city: "Chicago", pack: "HVAC pack v1" },
@@ -51,5 +51,16 @@ describe("monogram", () => {
     expect(monogram("acme")).toBe("A");
     expect(monogram("  E2E   Design 123 Smith")).toBe("ED");
     expect(monogram("")).toBe("");
+  });
+});
+
+describe("inDemoAgency", () => {
+  test("is true when a client's agency is flagged, whether the embed arrives as an object or a list", () => {
+    expect(inDemoAgency([{ agencies: { is_demo: true } }])).toBe(true);
+    expect(inDemoAgency([{ agencies: [{ is_demo: true }] }])).toBe(true);
+  });
+  test("is false for an ordinary agency, no embed and no clients", () => {
+    expect(inDemoAgency([{ agencies: { is_demo: false } }, { agencies: null }, {}])).toBe(false);
+    expect(inDemoAgency([])).toBe(false);
   });
 });

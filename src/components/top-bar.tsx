@@ -6,18 +6,21 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { SidebarContent } from "@/components/app-sidebar";
 import { SignOutButton } from "@/components/sign-out-button";
+import { StatusBadge } from "@/components/status-badge";
 import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { setTheme } from "@/lib/actions/theme";
 import { clientIdIn, monogram, type SidebarClient } from "@/lib/shell";
 
-export function TopBar({ email, clients }: { email: string; clients: SidebarClient[] }) {
+// `demo`: the user's agency is the demo workspace. The neutral badge says so in words on every page, so nobody takes the sample data for real.
+export function TopBar({ email, clients, demo }: { email: string; clients: SidebarClient[]; demo: boolean }) {
   return (
     <header className="flex h-16 shrink-0 items-center gap-3 border-b bg-card px-4 text-card-foreground md:px-8">
       <MobileNav clients={clients} />
       <SearchEntry />
-      <div className="ml-auto shrink-0">
+      <div className="ml-auto flex shrink-0 items-center gap-2">
+        {demo && <StatusBadge status="Demo data" />}
         <UserMenu email={email} />
       </div>
     </header>

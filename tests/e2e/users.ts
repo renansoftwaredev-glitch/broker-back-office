@@ -278,7 +278,8 @@ export async function deleteAgency(id: number) {
 }
 
 // Recreates the user with a fresh random password and makes them a member of the single agency, an owner unless `role` says otherwise
-// (the agency is created only if none exists, so scripts/add-member.ts keeps working against this database).
+// (the agency is created only if none exists, so scripts/add-member.ts keeps working against this database). A demo agency made by
+// `npm run demo:seed` (is_demo) is not "the agency" here, so the demo can stay in the local database while the suite runs.
 // `createdAgencyId` is the agency's id when this call created it, so whoever started the run can remove it again.
 export async function createMember(email: string, role: "owner" | "admin" | "staff" = "owner"): Promise<{ email: string; password: string; createdAgencyId: number | null }> {
   const admin = adminClient();
@@ -287,7 +288,7 @@ export async function createMember(email: string, role: "owner" | "admin" | "sta
   const { data: created, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
   if (error) throw error;
 
-  const { data: agencies, error: agencyError } = await admin.from("agencies").select("id").limit(2);
+  const { data: agencies, error: agencyError } = await admin.from("agencies").select("id").eq("is_demo", false).limit(2);
   if (agencyError) throw agencyError;
   if (agencies.length > 1) throw new Error("More than one agency exists; the e2e suite expects a single agency.");
   let agencyId = agencies[0]?.id;
@@ -302,10 +303,11 @@ export async function createMember(email: string, role: "owner" | "admin" | "sta
   return { email, password, createdAgencyId };
 }
 
-// A client made straight in the database, as if another person had created it in another session. Goes into the single agency.
+// A client made straight in the database, as if another person had created it in another session. Goes into the single agency
+// (not a demo agency).
 export async function createClientAsAdmin(name: string): Promise<number> {
   const admin = adminClient();
-  const { data: agencies, error } = await admin.from("agencies").select("id").limit(2);
+  const { data: agencies, error } = await admin.from("agencies").select("id").eq("is_demo", false).limit(2);
   if (error) throw error;
   if (agencies.length !== 1) throw new Error("The e2e suite expects a single agency.");
   const { data: client, error: insertError } = await admin.from("clients").insert({ agency_id: agencies[0]!.id, name, timezone: "America/Chicago" }).select("id").single();
@@ -315,11 +317,12 @@ export async function createClientAsAdmin(name: string): Promise<number> {
 
 const EMPTY_AGENCY = "E2E Empty Agency";
 const STAFF_AGENCY = "E2E Staff Agency";
+const DEMO_AGENCY = "E2E Demo Agency";
 
 // Removes the agencies a crashed run may have left behind (exactly these names, nothing else). Global setup calls it before createMember,
 // which refuses to run while a second agency exists.
 export async function deleteStaleEmptyAgency() {
-  const { error } = await adminClient().from("agencies").delete().in("name", [EMPTY_AGENCY, STAFF_AGENCY]);
+  const { error } = await adminClient().from("agencies").delete().in("name", [EMPTY_AGENCY, STAFF_AGENCY, DEMO_AGENCY]);
   if (error) throw error;
 }
 
@@ -349,6 +352,24 @@ export async function setMonthlyFee(clientId: number, cents: number) {
   const { data, error } = await adminClient().from("client_billing").update({ monthly_fee_cents: cents }).eq("client_id", clientId).select("client_id");
   if (error) throw error;
   if (data.length !== 1) throw new Error(`Client ${clientId} has no billing record`);
+}
+
+// A member of a demo agency of their own (is_demo, as the demo script sets it) with one client, "E2E Demo client". The app shell reads the
+// flag with the client list, so the agency needs a client for the badge to show. Names the agency, so global setup removes it after a
+// crashed run; otherwise remove it with deleteAgency(agencyId).
+export async function createMemberInDemoAgency(email: string): Promise<{ email: string; password: string; agencyId: number; clientId: number }> {
+  const admin = adminClient();
+  await deleteUserByEmail(email);
+  const password = randomPassword();
+  const { data: created, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+  if (error) throw error;
+  const { data: agency, error: agencyError } = await admin.from("agencies").insert({ name: DEMO_AGENCY, is_demo: true }).select("id").single();
+  if (agencyError) throw agencyError;
+  const { error: memberError } = await admin.from("agency_members").insert({ agency_id: agency.id, user_id: created.user.id, role: "owner" });
+  if (memberError) throw memberError;
+  const { data: client, error: clientError } = await admin.from("clients").insert({ agency_id: agency.id, name: "E2E Demo client", timezone: "UTC" }).select("id").single();
+  if (clientError) throw clientError;
+  return { email, password, agencyId: agency.id, clientId: client.id };
 }
 
 // A member of an agency of their own that has no clients, for the screens an empty agency shows. The suite expects a single agency
