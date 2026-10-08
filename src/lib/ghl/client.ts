@@ -1,0 +1,298 @@
+// GHL (HighLevel) REST client for one sub-account (location), authenticated with a Private Integration Token.
+//
+// Every call: waits for the throttle, sends `Authorization: Bearer <token>` and `Version: v3`, times out after 20 s.
+//   * 429  -> GhlRateLimitError (Retry-After); not retried here, the worker pauses the job.
+//   * 401, 403 -> GhlAuthError; not retried.
+//   * other 4xx -> GhlRequestError; not retried.
+//   * 5xx and network errors -> retried 3 times (500, 1000, 2000 ms), then GhlRequestError (status 0 for a network error).
+// The client never logs, and a thrown error carries only the status and GHL's own error text (with the token cut out):
+// never the request, its headers, or a response body that holds contact data.
+//
+// Endpoints and fields were checked against https://marketplace.gohighlevel.com/docs/ghl/... (October 2026).
+// A POST that gets a 5xx is retried like any call, so GHL may have created the record already; the export keeps
+// sync_map so a re-run finds it by name or email instead of creating it twice.
+
+import { createThrottle, type Throttle } from "./throttle";
+import {
+  GHL_API_VERSION,
+  GHL_DEFAULT_BASE_URL,
+  GhlAuthError,
+  GhlRateLimitError,
+  GhlRequestError,
+  type GhlContact,
+  type GhlContactPage,
+  type GhlCustomField,
+  type GhlDataType,
+  type GhlLocation,
+  type GhlModel,
+  type GhlNote,
+  type GhlOpportunity,
+  type GhlOpportunityPage,
+  type GhlPipeline,
+  type GhlTask,
+  type OpportunityInput,
+  type UpsertContactInput,
+} from "./types";
+
+const RETRY_DELAYS_MS = [500, 1000, 2000];
+const DEFAULT_RETRY_AFTER_MS = 10_000;
+const REQUEST_TIMEOUT_MS = 20_000; // 4 attempts plus the waits stay inside the 90 s job lock
+const MAX_DETAIL_LENGTH = 300;
+const MAX_PAGE_SIZE = 100;
+
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const enc = encodeURIComponent;
+
+type Query = Record<string, string | number | undefined>;
+
+// A 2xx answer that lacks what the call needs. The status is the real one (200 or 201).
+function need<T>(value: T | null | undefined, what: string): T {
+  if (value === null || value === undefined) throw new GhlRequestError(200, `unexpected response: no ${what}`);
+  return value;
+}
+
+// A cursor is opaque to callers: JSON of what GHL needs for the next page.
+function decodeCursor(cursor: string | null | undefined): unknown {
+  if (cursor === null || cursor === undefined || cursor === "") return undefined;
+  try {
+    return JSON.parse(cursor);
+  } catch {
+    throw new Error("invalid GHL cursor");
+  }
+}
+
+export function createGhlClient(opts: {
+  token: string;
+  locationId: string;
+  baseUrl?: string;
+  fetchFn?: typeof fetch;
+  throttle?: Throttle;
+  sleep?: (ms: number) => Promise<void>;
+}) {
+  const { token, locationId } = opts;
+  // A header value cannot hold line breaks or spaces; fetch would refuse it with an error that quotes the value.
+  if (!/^[\x21-\x7e]+$/.test(token)) throw new Error("The GHL token is empty or has characters that cannot be sent");
+  const baseUrl = (opts.baseUrl ?? GHL_DEFAULT_BASE_URL).replace(/\/+$/, "");
+  const fetchFn = opts.fetchFn ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
+  const sleep = opts.sleep ?? defaultSleep;
+  const throttle = opts.throttle ?? createThrottle({ sleep });
+  const loc = enc(locationId);
+
+  // GHL's error text, without the token (alone or as "Bearer <token>") and cut to a sensible length.
+  function describe(body: unknown): { detail: string; code?: string } {
+    if (typeof body !== "object" || body === null) return { detail: "" };
+    const { message, error, code } = body as Record<string, unknown>;
+    const text = Array.isArray(message) ? message.filter((m) => typeof m === "string").join("; ") : typeof message === "string" ? message : "";
+    return {
+      detail: text.replaceAll(`Bearer ${token}`, "[redacted]").replaceAll(token, "[redacted]").slice(0, MAX_DETAIL_LENGTH),
+      code: typeof error === "string" ? error : typeof code === "string" ? code : undefined,
+    };
+  }
+
+  function retryAfterMs(res: Response): number {
+    const raw = res.headers.get("Retry-After");
+    const seconds = raw === null || raw.trim() === "" ? NaN : Number(raw);
+    return Number.isFinite(seconds) && seconds >= 0 ? Math.ceil(seconds * 1000) : DEFAULT_RETRY_AFTER_MS;
+  }
+
+  async function read<T>(res: Response): Promise<T> {
+    const text = await res.text().catch(() => "");
+    let body: unknown;
+    try {
+      body = text ? JSON.parse(text) : undefined;
+    } catch {
+      if (res.ok) throw new GhlRequestError(res.status, "the response was not JSON");
+    }
+    if (res.ok) return (body ?? {}) as T;
+    const { detail, code } = describe(body);
+    if (res.status === 401 || res.status === 403) throw new GhlAuthError(res.status, detail);
+    if (res.status === 429) throw new GhlRateLimitError(retryAfterMs(res));
+    throw new GhlRequestError(res.status, detail, code);
+  }
+
+  async function request<T>(method: string, path: string, { query, body }: { query?: Query; body?: unknown } = {}): Promise<T> {
+    const url = new URL(baseUrl + path);
+    for (const [key, value] of Object.entries(query ?? {})) if (value !== undefined) url.searchParams.set(key, String(value));
+    const headers = new Headers({ Authorization: `Bearer ${token}`, Version: GHL_API_VERSION, Accept: "application/json" });
+    if (body !== undefined) headers.set("Content-Type", "application/json");
+    const payload = body === undefined ? undefined : JSON.stringify(body);
+
+    for (let attempt = 0; ; attempt++) {
+      await throttle.take(); // retries count against the limit too
+      let res: Response;
+      try {
+        res = await fetchFn(url.href, { method, headers, body: payload, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+      } catch {
+        // Nothing of the error is kept: a network error can quote the request it failed to send.
+        if (attempt < RETRY_DELAYS_MS.length) {
+          await sleep(RETRY_DELAYS_MS[attempt]!);
+          continue;
+        }
+        throw new GhlRequestError(0, "could not reach GHL");
+      }
+      if (res.status >= 500 && attempt < RETRY_DELAYS_MS.length) {
+        await res.body?.cancel().catch(() => {}); // free the connection before trying again
+        await sleep(RETRY_DELAYS_MS[attempt]!);
+        continue;
+      }
+      return read<T>(res);
+    }
+  }
+
+  const pageSize = (limit: number) => Math.min(Math.max(1, Math.floor(limit)), MAX_PAGE_SIZE);
+
+  return {
+    // GET /locations/:locationId -> { location: { id, name, timezone, ... } }
+    // docs: ghl/locations/get-location. PIT scope locations.readonly. A token for another location answers 401 or 403.
+    async getLocation(): Promise<GhlLocation> {
+      const r = await request<{ location?: GhlLocation }>("GET", `/locations/${loc}`);
+      return need(r.location, "location");
+    },
+
+    // GET /locations/:locationId/customFields?model=contact|opportunity -> { customFields: [{ id, name, fieldKey, dataType, model, picklistOptions }] }
+    // docs: ghl/locations/get-custom-fields
+    async listCustomFields(model: GhlModel): Promise<GhlCustomField[]> {
+      const r = await request<{ customFields?: GhlCustomField[] }>("GET", `/locations/${loc}/customFields`, { query: { model } });
+      return r.customFields ?? [];
+    },
+
+    // POST /locations/:locationId/customFields { name, dataType, model, options } -> { customField: { id, ... } }
+    // docs: ghl/locations/create-custom-field. The live docs do not list `options`; it is the long-standing field for the
+    // choices of SINGLE_OPTIONS and MULTIPLE_OPTIONS, and the response returns them as picklistOptions.
+    async createCustomField(input: { name: string; dataType: GhlDataType; model: GhlModel; options?: readonly string[] }): Promise<GhlCustomField> {
+      const { options, ...rest } = input;
+      const body = options && options.length > 0 ? { ...rest, options } : rest;
+      const r = await request<{ customField?: GhlCustomField }>("POST", `/locations/${loc}/customFields`, { body });
+      return need(r.customField, "customField");
+    },
+
+    // POST /contacts/upsert { locationId, email, phone, firstName, lastName, companyName, source, customFields: [{ id, field_value }] }
+    //   -> { new, contact: { id, ... }, traceId }. docs: ghl/contacts/upsert-contact. GHL matches by email, then phone,
+    //   following the location's "allow duplicate contact" setting.
+    // Tags are never sent: the upsert overwrites a contact's tags, and the export only ever adds them (addContactTags).
+    async upsertContact(input: UpsertContactInput): Promise<{ id: string; isNew: boolean }> {
+      const body: Record<string, unknown> = { ...input, locationId };
+      delete body.tags; // the type leaves tags out; this covers a caller that casts around it
+      const r = await request<{ new?: boolean; contact?: GhlContact }>("POST", "/contacts/upsert", { body });
+      return { id: need(r.contact?.id, "contact id"), isNew: r.new === true };
+    },
+
+    // POST /contacts/:contactId/tags { tags } -> { tags } (all the contact's tags). Adds only; GHL has a separate call to remove.
+    // docs: ghl/contacts/add-tags. Sends nothing when there are no tags.
+    async addContactTags(contactId: string, tags: string[]): Promise<void> {
+      if (tags.length === 0) return;
+      await request("POST", `/contacts/${enc(contactId)}/tags`, { body: { tags } });
+    },
+
+    // POST /contacts/search { locationId, pageLimit, searchAfter } -> { contacts: [{ id, ..., searchAfter }], total }
+    // docs: ghl/contacts/search-contacts-advanced. The docs show no body schema; these names are from GHL's own OpenAPI
+    // file and its issue tracker. `searchAfter` is the array a contact carries in the previous page's last contact.
+    async searchContacts({ startAfterId, limit }: { startAfterId?: string | null; limit: number }): Promise<GhlContactPage> {
+      const size = pageSize(limit);
+      const after = decodeCursor(startAfterId);
+      if (after !== undefined && (!Array.isArray(after) || after.length === 0)) throw new Error("invalid GHL cursor");
+      const r = await request<{ contacts?: GhlContact[]; total?: number }>("POST", "/contacts/search", {
+        body: { locationId, pageLimit: size, ...(after ? { searchAfter: after } : {}) },
+      });
+      const contacts = r.contacts ?? [];
+      let next: string | null = null;
+      if (contacts.length >= size) {
+        const cursor = contacts[contacts.length - 1]!.searchAfter;
+        if (!Array.isArray(cursor) || cursor.length === 0) throw new GhlRequestError(200, "unexpected response: no pagination cursor");
+        next = JSON.stringify(cursor);
+        if (next === startAfterId) throw new GhlRequestError(200, "pagination did not advance");
+      }
+      return { contacts, total: r.total ?? contacts.length, nextStartAfterId: next };
+    },
+
+    // GET /opportunities/pipelines?locationId= -> { pipelines: [{ id, name, stages: [{ id, name, position }] }] }
+    // docs: ghl/opportunities/get-pipelines
+    async listPipelines(): Promise<GhlPipeline[]> {
+      const r = await request<{ pipelines?: GhlPipeline[] }>("GET", "/opportunities/pipelines", { query: { locationId } });
+      return r.pipelines ?? [];
+    },
+
+    // POST /opportunities/pipelines { locationId, name, stages: [{ name, position }] } -> the pipeline { id, name, stages }
+    // docs: ghl/opportunities/create-pipeline (new in 2026). Names are unique per location (case-insensitive) and stage
+    // names per pipeline. There is deliberately no update or delete here: an update replaces all stages and a delete
+    // removes the pipeline's opportunities.
+    async createPipeline(input: { name: string; stages: { name: string }[] }): Promise<GhlPipeline> {
+      const stages = input.stages.map((stage, position) => ({ name: stage.name, position }));
+      const r = await request<GhlPipeline & { pipeline?: GhlPipeline }>("POST", "/opportunities/pipelines", {
+        body: { name: input.name, locationId, stages },
+      });
+      const pipeline = r.pipeline ?? r;
+      need(pipeline.id, "pipeline id");
+      return pipeline;
+    },
+
+    // POST /opportunities/ { locationId, pipelineId, pipelineStageId, contactId, name, status, monetaryValue } -> { opportunity: { id, ... } }
+    // docs: ghl/opportunities/create-opportunity. contactId is required by GHL. monetaryValue is in dollars, not cents.
+    async createOpportunity(input: OpportunityInput): Promise<GhlOpportunity> {
+      const r = await request<{ opportunity?: GhlOpportunity }>("POST", "/opportunities/", { body: { ...input, locationId } });
+      return need(r.opportunity, "opportunity");
+    },
+
+    // PUT /opportunities/:id { pipelineStageId, name, status, monetaryValue, ... } -> { opportunity }
+    // docs: ghl/opportunities/update-opportunity. The contact and the location cannot be changed.
+    async updateOpportunity(id: string, input: Partial<Omit<OpportunityInput, "contactId">>): Promise<GhlOpportunity> {
+      const r = await request<{ opportunity?: GhlOpportunity }>("PUT", `/opportunities/${enc(id)}`, { body: input });
+      return need(r.opportunity, "opportunity");
+    },
+
+    // GET /opportunities/search?locationId=&limit=&status=all&startAfter=&startAfterId= -> { opportunities, meta: { total, startAfter, startAfterId } }
+    // docs: ghl/opportunities/search-opportunity. The next page needs meta.startAfter and meta.startAfterId together.
+    async searchOpportunities({ startAfterId, limit }: { startAfterId?: string | null; limit: number }): Promise<GhlOpportunityPage> {
+      const size = pageSize(limit);
+      const after = decodeCursor(startAfterId) as { startAfter?: number | string; startAfterId?: string } | undefined;
+      if (after !== undefined && (typeof after !== "object" || after === null || typeof after.startAfterId !== "string")) throw new Error("invalid GHL cursor");
+      const r = await request<{
+        opportunities?: GhlOpportunity[];
+        meta?: { total?: number; startAfter?: number | string | null; startAfterId?: string | null };
+      }>("GET", "/opportunities/search", {
+        query: { locationId, limit: size, status: "all", startAfter: after?.startAfter, startAfterId: after?.startAfterId },
+      });
+      const opportunities = r.opportunities ?? [];
+      let next: string | null = null;
+      if (opportunities.length >= size) {
+        const meta = r.meta;
+        if (!meta?.startAfterId) throw new GhlRequestError(200, "unexpected response: no pagination cursor");
+        next = JSON.stringify({ startAfter: meta.startAfter ?? undefined, startAfterId: meta.startAfterId });
+        if (next === startAfterId) throw new GhlRequestError(200, "pagination did not advance");
+      }
+      return { opportunities, total: r.meta?.total ?? opportunities.length, nextStartAfterId: next };
+    },
+
+    // POST /contacts/:contactId/tasks { title, body, dueDate (ISO 8601), completed } -> { task: { id, ... } }
+    // docs: ghl/contacts/create-task. title, dueDate and completed are required by GHL.
+    async createTask(contactId: string, input: { title: string; body?: string; dueDate: string; completed: boolean }): Promise<GhlTask> {
+      const r = await request<{ task?: GhlTask }>("POST", `/contacts/${enc(contactId)}/tasks`, { body: input });
+      return need(r.task, "task");
+    },
+
+    // GET /contacts/:contactId/tasks -> { tasks: [{ id, title, body, dueDate, completed, contactId }] } (no paging)
+    // docs: ghl/contacts/get-all-tasks
+    async listTasks(contactId: string): Promise<GhlTask[]> {
+      const r = await request<{ tasks?: GhlTask[] }>("GET", `/contacts/${enc(contactId)}/tasks`);
+      return r.tasks ?? [];
+    },
+
+    // POST /contacts/:contactId/notes { body } -> { note: { id, body, contactId, dateAdded } }
+    // docs: ghl/contacts/create-note. Reads the note whether GHL wraps it or not (the docs page and the OpenAPI file differ).
+    async createNote(contactId: string, body: string): Promise<GhlNote> {
+      const r = await request<GhlNote & { note?: GhlNote }>("POST", `/contacts/${enc(contactId)}/notes`, { body: { body } });
+      const note = r.note ?? r;
+      need(note.id, "note id");
+      return note;
+    },
+
+    // GET /contacts/:contactId/notes -> { notes: [{ id, body, userId, dateAdded, contactId }] } (no paging)
+    // docs: ghl/contacts/get-all-notes
+    async listNotes(contactId: string): Promise<GhlNote[]> {
+      const r = await request<{ notes?: GhlNote[] }>("GET", `/contacts/${enc(contactId)}/notes`);
+      return r.notes ?? [];
+    },
+  };
+}
+
+export type GhlClient = ReturnType<typeof createGhlClient>;

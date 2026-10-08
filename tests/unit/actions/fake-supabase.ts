@@ -9,7 +9,8 @@ export type Call = { key: string; payload?: unknown; options?: unknown; filters:
 
 const WRITES = new Set(["insert", "update", "upsert", "delete"]);
 
-class FakeSupabase {
+// Exported so a test that needs two clients at once (the signed-in user's and the service role's) can make a second one.
+export class FakeSupabase {
   user: { id: string } | null = { id: "user-1" };
   calls: Call[] = [];
   private results = new Map<string, Result>();

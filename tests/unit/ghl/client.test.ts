@@ -1,0 +1,379 @@
+import { inspect } from "node:util";
+import { afterEach, expect, test, vi } from "vitest";
+import { createGhlClient } from "@/lib/ghl/client";
+import { GHL_API_VERSION, GhlAuthError, GhlRateLimitError, GhlRequestError } from "@/lib/ghl/types";
+
+const TOKEN = "pit-secret-token-123";
+const BASE = "https://ghl.test";
+
+type Call = { url: URL; method: string; headers: Headers; body: unknown; signal: AbortSignal | null | undefined };
+
+const json = (body: unknown, init: ResponseInit = {}) =>
+  new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" }, ...init });
+
+// A client whose fetch answers from `responses` in order (an Error is thrown as a network failure; once the
+// list runs out every call gets `{}`), and whose sleep records the wait instead of waiting.
+function setup(responses: (Response | Error)[] = []) {
+  const queue = [...responses];
+  const calls: Call[] = [];
+  const sleeps: number[] = [];
+  const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({
+      url: new URL(String(input)),
+      method: init?.method ?? "GET",
+      headers: new Headers(init?.headers),
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+      signal: init?.signal,
+    });
+    const next = queue.shift();
+    if (next instanceof Error) throw next;
+    return next ?? json({});
+  });
+  const client = createGhlClient({
+    token: TOKEN,
+    locationId: "loc1",
+    baseUrl: BASE,
+    fetchFn: fetchFn as unknown as typeof fetch,
+    sleep: async (ms) => void sleeps.push(ms),
+  });
+  return { client, calls, sleeps, fetchFn };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+// ---------------------------------------------------------------- transport
+
+test("sends auth and version headers", async () => {
+  const { client, calls } = setup([json({ location: { id: "loc1", name: "Acme" } })]);
+  await client.getLocation();
+  const { headers, url, method } = calls[0]!;
+  expect(headers.get("Authorization")).toBe(`Bearer ${TOKEN}`);
+  expect(headers.get("Version")).toBe("v3");
+  expect(GHL_API_VERSION).toBe("v3");
+  expect(headers.get("Accept")).toBe("application/json");
+  expect(method).toBe("GET");
+  expect(url.href).toBe(`${BASE}/locations/loc1`);
+});
+
+test("a request with a body is sent as JSON", async () => {
+  const { client, calls } = setup([json({ tags: ["a"] })]);
+  await client.addContactTags("c1", ["a"]);
+  expect(calls[0]!.headers.get("Content-Type")).toBe("application/json");
+});
+
+test("every attempt waits for the throttle", async () => {
+  const take = vi.fn(async () => {});
+  const client = createGhlClient({
+    token: TOKEN,
+    locationId: "loc1",
+    baseUrl: BASE,
+    throttle: { take },
+    sleep: async () => {},
+    fetchFn: vi.fn()
+      .mockResolvedValueOnce(json({}, { status: 500 }))
+      .mockResolvedValueOnce(json({ location: { id: "loc1", name: "A" } })) as unknown as typeof fetch,
+  });
+  await client.getLocation();
+  expect(take).toHaveBeenCalledTimes(2);
+});
+
+test("every request carries a timeout signal", async () => {
+  const { client, calls } = setup([json({ location: { id: "loc1", name: "A" } })]);
+  await client.getLocation();
+  expect(calls[0]!.signal).toBeInstanceOf(AbortSignal);
+});
+
+test("ids from GHL are escaped in the path", async () => {
+  const { client, calls } = setup([json({ tags: [] })]);
+  await client.addContactTags("a/b?c", ["x"]);
+  expect(calls[0]!.url.pathname).toBe("/contacts/a%2Fb%3Fc/tags");
+});
+
+test("a token with line breaks or spaces is refused without echoing it", () => {
+  for (const token of ["", "has space", `bad\nvalue-${TOKEN}`]) {
+    let message = "";
+    try {
+      createGhlClient({ token, locationId: "loc1" });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).not.toBe("");
+    expect(message).not.toContain(TOKEN);
+  }
+});
+
+// ---------------------------------------------------------------- errors and retries
+
+test("429 throws GhlRateLimitError with Retry-After", async () => {
+  const { client, fetchFn, sleeps } = setup([json({ message: "slow down" }, { status: 429, headers: { "Retry-After": "30" } })]);
+  await expect(client.getLocation()).rejects.toMatchObject({ retryAfterMs: 30_000 });
+  await expect(setup([json({}, { status: 429 })]).client.getLocation()).rejects.toBeInstanceOf(GhlRateLimitError);
+  expect(fetchFn).toHaveBeenCalledTimes(1); // never retried here: the worker pauses the job
+  expect(sleeps).toEqual([]);
+});
+
+test("429 without a usable Retry-After waits 10 s", async () => {
+  for (const headers of [undefined, { "Retry-After": "soon" }, { "Retry-After": "-5" }]) {
+    const { client } = setup([json({}, { status: 429, headers })]);
+    await expect(client.getLocation()).rejects.toMatchObject({ retryAfterMs: 10_000 });
+  }
+});
+
+test("retries 5xx three times then throws", async () => {
+  const { client, fetchFn, sleeps } = setup([
+    json({ message: "down" }, { status: 503 }),
+    json({}, { status: 500 }),
+    json({}, { status: 502 }),
+    json({ message: "still down", error: "Service Unavailable" }, { status: 503 }),
+  ]);
+  const error = await client.getLocation().catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(GhlRequestError);
+  expect(error).toMatchObject({ status: 503, ghlCode: "Service Unavailable" });
+  expect(fetchFn).toHaveBeenCalledTimes(4);
+  expect(sleeps).toEqual([500, 1000, 2000]);
+});
+
+test("a 5xx that clears on retry returns the data", async () => {
+  const { client, fetchFn, sleeps } = setup([json({}, { status: 500 }), json({ location: { id: "loc1", name: "Acme" } })]);
+  expect(await client.getLocation()).toMatchObject({ id: "loc1", name: "Acme" });
+  expect(fetchFn).toHaveBeenCalledTimes(2);
+  expect(sleeps).toEqual([500]);
+});
+
+test("network errors are retried three times, then reported as status 0", async () => {
+  const net = () => new TypeError(`fetch failed: Authorization: Bearer ${TOKEN}`);
+  const { client, fetchFn, sleeps } = setup([net(), net(), net(), net()]);
+  const error = await client.getLocation().catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(GhlRequestError);
+  expect(error).toMatchObject({ status: 0 });
+  expect(fetchFn).toHaveBeenCalledTimes(4);
+  expect(sleeps).toEqual([500, 1000, 2000]);
+});
+
+test("401 throws GhlAuthError without retry", async () => {
+  const { client, fetchFn, sleeps } = setup([json({ message: "Invalid JWT", error: "Unauthorized" }, { status: 401 })]);
+  const error = await client.getLocation().catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(GhlAuthError);
+  expect(error).toMatchObject({ status: 401 });
+  expect(fetchFn).toHaveBeenCalledTimes(1);
+  expect(sleeps).toEqual([]);
+});
+
+test("403 throws GhlAuthError without retry", async () => {
+  const { client, fetchFn } = setup([json({ message: "This token does not have access to this location" }, { status: 403 })]);
+  await expect(client.getLocation()).rejects.toBeInstanceOf(GhlAuthError);
+  expect(fetchFn).toHaveBeenCalledTimes(1);
+});
+
+test("other 4xx throw GhlRequestError with the status and GHL's message, without retry", async () => {
+  const { client, fetchFn } = setup([json({ message: ["email must be an email", "phone invalid"], error: "Unprocessable Entity" }, { status: 422 })]);
+  const error = await client.getLocation().catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(GhlRequestError);
+  expect(error).toMatchObject({ status: 422, ghlCode: "Unprocessable Entity" });
+  expect((error as Error).message).toContain("422");
+  expect((error as Error).message).toContain("email must be an email; phone invalid");
+  expect(fetchFn).toHaveBeenCalledTimes(1);
+});
+
+test("an error body that is not JSON still gives a status error", async () => {
+  const { client } = setup([new Response("<html>Bad gateway</html>", { status: 404 })]);
+  await expect(client.getLocation()).rejects.toMatchObject({ status: 404 });
+});
+
+test("a success body that is not JSON is an error", async () => {
+  const { client } = setup([new Response("<html>hello</html>", { status: 200 })]);
+  await expect(client.getLocation()).rejects.toBeInstanceOf(GhlRequestError);
+});
+
+test("a success body without the expected object is an error", async () => {
+  const { client } = setup([json({})]);
+  await expect(client.getLocation()).rejects.toBeInstanceOf(GhlRequestError);
+});
+
+test("the Authorization header and the token never appear in a thrown error or in the logs", async () => {
+  const log = [vi.spyOn(console, "log"), vi.spyOn(console, "info"), vi.spyOn(console, "warn"), vi.spyOn(console, "error"), vi.spyOn(console, "debug")];
+  const echo = { message: `Invalid token ${TOKEN} for Bearer ${TOKEN}`, error: "Unauthorized" };
+  const failures: (() => Response | Error)[] = [
+    () => json(echo, { status: 401 }),
+    () => json(echo, { status: 403 }),
+    () => json(echo, { status: 422 }),
+    () => json(echo, { status: 429, headers: { "Retry-After": "5" } }),
+    () => json(echo, { status: 500 }),
+    () => new TypeError(`fetch failed (Authorization: Bearer ${TOKEN})`),
+    () => new Response(`Authorization: Bearer ${TOKEN}`, { status: 200 }),
+  ];
+  for (const fail of failures) {
+    const { client } = setup([fail(), fail(), fail(), fail()]);
+    const error = (await client.getLocation().catch((e: unknown) => e)) as Error;
+    expect(error).toBeInstanceOf(Error);
+    for (const text of [error.message, String(error), error.stack ?? "", inspect(error, { depth: 5 })]) {
+      expect(text).not.toContain(TOKEN);
+      expect(text).not.toContain("Bearer");
+      expect(text).not.toMatch(/authorization/i);
+    }
+  }
+  for (const spy of log) expect(spy).not.toHaveBeenCalled();
+});
+
+// ---------------------------------------------------------------- endpoints
+
+test("getLocation reads GET /locations/:id", async () => {
+  const { client } = setup([json({ location: { id: "loc1", name: "Acme", timezone: "America/Chicago" } })]);
+  expect(await client.getLocation()).toEqual({ id: "loc1", name: "Acme", timezone: "America/Chicago" });
+});
+
+test("listCustomFields reads GET /locations/:id/customFields?model=", async () => {
+  const fields = [{ id: "f1", name: "Plan", fieldKey: "contact.plan", dataType: "TEXT", model: "contact" }];
+  const { client, calls } = setup([json({ customFields: fields }), json({})]);
+  expect(await client.listCustomFields("contact")).toEqual(fields);
+  expect(calls[0]!.url.pathname).toBe("/locations/loc1/customFields");
+  expect(calls[0]!.url.searchParams.get("model")).toBe("contact");
+  expect(await client.listCustomFields("opportunity")).toEqual([]); // no list in the answer
+  expect(calls[1]!.url.searchParams.get("model")).toBe("opportunity");
+});
+
+test("createCustomField posts name, dataType, model and options", async () => {
+  const { client, calls } = setup([
+    json({ customField: { id: "f2", name: "Plan", dataType: "SINGLE_OPTIONS" } }, { status: 201 }),
+    json({ customField: { id: "f3", name: "Notes", dataType: "TEXT" } }, { status: 201 }),
+  ]);
+  expect(await client.createCustomField({ name: "Plan", dataType: "SINGLE_OPTIONS", model: "contact", options: ["Gold", "Silver"] })).toMatchObject({ id: "f2" });
+  expect(calls[0]).toMatchObject({ method: "POST", body: { name: "Plan", dataType: "SINGLE_OPTIONS", model: "contact", options: ["Gold", "Silver"] } });
+  expect(calls[0]!.url.pathname).toBe("/locations/loc1/customFields");
+  await client.createCustomField({ name: "Notes", dataType: "TEXT", model: "opportunity" });
+  expect(calls[1]!.body).toEqual({ name: "Notes", dataType: "TEXT", model: "opportunity" }); // no empty options key
+});
+
+test("upsertContact posts to /contacts/upsert with the location, and never sends tags", async () => {
+  const { client, calls } = setup([json({ new: true, contact: { id: "c1" }, traceId: "t" }), json({ new: false, contact: { id: "c2" } })]);
+  const input = { email: "a@x.com", firstName: "A", customFields: [{ id: "f1", field_value: "Gold" }], tags: ["vip"], locationId: "other" };
+  expect(await client.upsertContact(input as never)).toEqual({ id: "c1", isNew: true });
+  expect(calls[0]).toMatchObject({ method: "POST", body: { email: "a@x.com", firstName: "A", customFields: [{ id: "f1", field_value: "Gold" }], locationId: "loc1" } });
+  expect(calls[0]!.body).not.toHaveProperty("tags"); // upsert would overwrite the contact's tags; they go through addContactTags
+  expect(calls[0]!.url.pathname).toBe("/contacts/upsert");
+  expect(await client.upsertContact({ phone: "+12125551234" })).toEqual({ id: "c2", isNew: false });
+});
+
+test("upsertContact fails when GHL returns no contact id", async () => {
+  await expect(setup([json({ new: true, contact: {} })]).client.upsertContact({ email: "a@x.com" })).rejects.toBeInstanceOf(GhlRequestError);
+});
+
+test("addContactTags posts the tags, and skips the call when there are none", async () => {
+  const { client, calls } = setup([json({ tags: ["a", "b"] })]);
+  await client.addContactTags("c1", ["a", "b"]);
+  expect(calls[0]).toMatchObject({ method: "POST", body: { tags: ["a", "b"] } });
+  expect(calls[0]!.url.pathname).toBe("/contacts/c1/tags");
+  await client.addContactTags("c1", []);
+  expect(calls).toHaveLength(1);
+});
+
+test("searchContacts pages with the searchAfter cursor of the last contact", async () => {
+  const page1 = [
+    { id: "c1", searchAfter: [1000, "c1"] },
+    { id: "c2", searchAfter: [2000, "c2"] },
+  ];
+  const { client, calls } = setup([json({ contacts: page1, total: 3 }), json({ contacts: [{ id: "c3", searchAfter: [3000, "c3"] }], total: 3 })]);
+  const first = await client.searchContacts({ limit: 2 });
+  expect(calls[0]).toMatchObject({ method: "POST", body: { locationId: "loc1", pageLimit: 2 } });
+  expect(calls[0]!.body).not.toHaveProperty("searchAfter");
+  expect(calls[0]!.url.pathname).toBe("/contacts/search");
+  expect(first).toMatchObject({ contacts: page1, total: 3 });
+  expect(first.nextStartAfterId).toEqual(expect.any(String));
+
+  const second = await client.searchContacts({ startAfterId: first.nextStartAfterId, limit: 2 });
+  expect(calls[1]!.body).toMatchObject({ locationId: "loc1", pageLimit: 2, searchAfter: [2000, "c2"] });
+  expect(second.contacts).toHaveLength(1);
+  expect(second.nextStartAfterId).toBeNull(); // a short page is the last page
+});
+
+test("searchContacts: the page size is limited to 100, and a full page without a cursor is an error", async () => {
+  const { client, calls } = setup([json({ contacts: [], total: 0 })]);
+  await client.searchContacts({ limit: 5000 });
+  expect(calls[0]!.body).toMatchObject({ pageLimit: 100 });
+  const full = setup([json({ contacts: [{ id: "c1" }], total: 9 })]);
+  await expect(full.client.searchContacts({ limit: 1 })).rejects.toBeInstanceOf(GhlRequestError);
+});
+
+test("searchContacts refuses a cursor it did not issue", async () => {
+  const { client, fetchFn } = setup();
+  await expect(client.searchContacts({ startAfterId: "not json", limit: 10 })).rejects.toThrow(/cursor/);
+  expect(fetchFn).not.toHaveBeenCalled();
+});
+
+test("listPipelines reads GET /opportunities/pipelines?locationId=", async () => {
+  const pipelines = [{ id: "p1", name: "Sales", stages: [{ id: "s1", name: "New", position: 0 }] }];
+  const { client, calls } = setup([json({ pipelines })]);
+  expect(await client.listPipelines()).toEqual(pipelines);
+  expect(calls[0]!.url.pathname).toBe("/opportunities/pipelines");
+  expect(calls[0]!.url.searchParams.get("locationId")).toBe("loc1");
+});
+
+test("createPipeline posts the name and the stages in order", async () => {
+  const created = { id: "p2", name: "Service", stages: [{ id: "s1", name: "Booked", position: 0 }] };
+  const { client, calls } = setup([json(created), json({ pipeline: created })]);
+  expect(await client.createPipeline({ name: "Service", stages: [{ name: "Booked" }, { name: "Done" }] })).toEqual(created);
+  expect(calls[0]).toMatchObject({
+    method: "POST",
+    body: { name: "Service", locationId: "loc1", stages: [{ name: "Booked", position: 0 }, { name: "Done", position: 1 }] },
+  });
+  expect(calls[0]!.url.pathname).toBe("/opportunities/pipelines");
+  expect(await client.createPipeline({ name: "Service", stages: [{ name: "Booked" }] })).toEqual(created); // also accepts a wrapped answer
+});
+
+test("createOpportunity posts to /opportunities/ and updateOpportunity puts to /opportunities/:id", async () => {
+  const { client, calls } = setup([json({ opportunity: { id: "o1" } }, { status: 201 }), json({ opportunity: { id: "o1", status: "won" } })]);
+  const input = { pipelineId: "p1", pipelineStageId: "s1", contactId: "c1", name: "Deal", status: "open" as const, monetaryValue: 250.5 };
+  expect(await client.createOpportunity(input)).toEqual({ id: "o1" });
+  expect(calls[0]).toMatchObject({ method: "POST", body: { ...input, locationId: "loc1" } });
+  expect(calls[0]!.url.pathname).toBe("/opportunities/");
+
+  expect(await client.updateOpportunity("o1", { status: "won" })).toMatchObject({ id: "o1", status: "won" });
+  expect(calls[1]).toMatchObject({ method: "PUT", body: { status: "won" } });
+  expect(calls[1]!.url.pathname).toBe("/opportunities/o1");
+});
+
+test("searchOpportunities pages with startAfter and startAfterId from meta", async () => {
+  const page1 = [{ id: "o1" }, { id: "o2" }];
+  const { client, calls } = setup([
+    json({ opportunities: page1, meta: { total: 3, startAfter: 1700000000000, startAfterId: "o2" } }),
+    json({ opportunities: [{ id: "o3" }], meta: { total: 3, startAfter: 1700000009000, startAfterId: "o3" } }),
+  ]);
+  const first = await client.searchOpportunities({ limit: 2 });
+  expect(calls[0]!.method).toBe("GET");
+  expect(calls[0]!.url.pathname).toBe("/opportunities/search");
+  expect(Object.fromEntries(calls[0]!.url.searchParams)).toEqual({ locationId: "loc1", limit: "2", status: "all" });
+  expect(first).toMatchObject({ opportunities: page1, total: 3 });
+
+  const second = await client.searchOpportunities({ startAfterId: first.nextStartAfterId, limit: 2 });
+  expect(Object.fromEntries(calls[1]!.url.searchParams)).toEqual({ locationId: "loc1", limit: "2", status: "all", startAfter: "1700000000000", startAfterId: "o2" });
+  expect(second.nextStartAfterId).toBeNull();
+});
+
+test("searchOpportunities: a full page without a cursor in meta is an error", async () => {
+  const { client } = setup([json({ opportunities: [{ id: "o1" }], meta: { total: 5 } })]);
+  await expect(client.searchOpportunities({ limit: 1 })).rejects.toBeInstanceOf(GhlRequestError);
+});
+
+test("createTask and listTasks use /contacts/:id/tasks", async () => {
+  const task = { id: "t1", title: "Call", dueDate: "2026-10-08T15:00:00.000Z", completed: false };
+  const { client, calls } = setup([json({ task }, { status: 201 }), json({ tasks: [task] })]);
+  expect(await client.createTask("c1", { title: "Call", dueDate: "2026-10-08T15:00:00.000Z", completed: false })).toEqual(task);
+  expect(calls[0]).toMatchObject({ method: "POST", body: { title: "Call", dueDate: "2026-10-08T15:00:00.000Z", completed: false } });
+  expect(calls[0]!.url.pathname).toBe("/contacts/c1/tasks");
+  expect(await client.listTasks("c1")).toEqual([task]);
+  expect(calls[1]).toMatchObject({ method: "GET" });
+  expect(calls[1]!.url.pathname).toBe("/contacts/c1/tasks");
+});
+
+test("createNote and listNotes use /contacts/:id/notes", async () => {
+  const note = { id: "n1", body: "Called back", contactId: "c1" };
+  const { client, calls } = setup([json({ note }, { status: 201 }), json(note, { status: 201 }), json({ notes: [note] })]);
+  expect(await client.createNote("c1", "Called back")).toEqual(note);
+  expect(calls[0]).toMatchObject({ method: "POST", body: { body: "Called back" } });
+  expect(calls[0]!.url.pathname).toBe("/contacts/c1/notes");
+  expect(await client.createNote("c1", "Called back")).toEqual(note); // also accepts an unwrapped note
+  expect(await client.listNotes("c1")).toEqual([note]);
+  expect(calls[2]!.url.pathname).toBe("/contacts/c1/notes");
+});

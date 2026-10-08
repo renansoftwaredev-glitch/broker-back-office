@@ -484,6 +484,29 @@ isOneToOne: false
             "apply_pack":
 { Args: { "p_client_id": number,"p_pack_key": string,"p_pack_version": number }; Returns: Json
                            },
+"claim_sync_job":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "client_id": number,
+"counts": NonNullable<Json>,
+"created_at": string,
+"created_by": string | null,
+"cursor": Json | null,
+"direction": string,
+"error": string | null,
+"finished_at": string | null,
+"id": number,
+"locked_until": string | null,
+"mode": string,
+"started_at": string | null,
+"status": string,
+"updated_at": string
+            }
+                          SetofOptions: {
+        from: "*"
+        to: "sync_jobs"
+        isOneToOne: true
+        isSetofReturn: false
+      } },
 "contacts_in_segment":
 { Args: { "p_client_id": number,"p_filter": Json }; Returns: {
               "client_id": number,
@@ -509,6 +532,12 @@ isOneToOne: false
       } },
 "create_client_with_pack":
 { Args: { "p_agency_id": number,"p_location": Json,"p_name": string,"p_pack_key": string,"p_pack_version": number,"p_timezone": string }; Returns: number
+                           },
+"ghl_token_read":
+{ Args: { "p_client_id": number }; Returns: string
+                           },
+"ghl_token_store":
+{ Args: { "p_client_id": number,"p_token": string }; Returns: string
                            },
 "import_contacts":
 { Args: { "p_client_id": number,"p_rows": Json }; Returns: {

@@ -1,0 +1,142 @@
+// What the GHL (HighLevel) API client takes and returns. Only the fields the sync reads or writes are named;
+// anything else GHL sends is ignored. Endpoint notes live next to each method in client.ts.
+
+export const GHL_API_VERSION = "v3";
+export const GHL_DEFAULT_BASE_URL = "https://services.leadconnectorhq.com";
+
+// ---------------------------------------------------------------- errors
+// Three separate classes, not a hierarchy: a catch for one kind of failure must not catch another.
+// None of them carries the request, the token or the response body; only the status and GHL's own error text.
+
+/** 401 or 403: GHL does not accept the token (revoked, wrong location, missing scope). */
+export class GhlAuthError extends Error {
+  constructor(
+    readonly status: number,
+    detail = "",
+  ) {
+    super(`GHL rejected the token (HTTP ${status})${detail ? `: ${detail}` : ""}`);
+    this.name = "GhlAuthError";
+  }
+}
+
+/** 429: too many requests. `retryAfterMs` is GHL's Retry-After in milliseconds (10 000 when GHL gave none). */
+export class GhlRateLimitError extends Error {
+  constructor(readonly retryAfterMs: number) {
+    super(`GHL rate limit reached; retry after ${Math.ceil(retryAfterMs / 1000)} s`);
+    this.name = "GhlRateLimitError";
+  }
+}
+
+/** Any other failure. `status` is the HTTP status, or 0 when GHL could not be reached. */
+export class GhlRequestError extends Error {
+  constructor(
+    readonly status: number,
+    detail = "",
+    readonly ghlCode?: string,
+  ) {
+    super(`GHL request failed (${status ? `HTTP ${status}` : "no response"})${detail ? `: ${detail}` : ""}`);
+    this.name = "GhlRequestError";
+  }
+}
+
+// ---------------------------------------------------------------- shapes
+
+export type GhlModel = "contact" | "opportunity";
+
+export type GhlDataType =
+  | "TEXT"
+  | "LARGE_TEXT"
+  | "NUMERICAL"
+  | "PHONE"
+  | "MONETORY" // GHL's spelling
+  | "CHECKBOX"
+  | "SINGLE_OPTIONS"
+  | "MULTIPLE_OPTIONS"
+  | "FLOAT"
+  | "TIME"
+  | "DATE"
+  | "TEXTBOX_LIST";
+
+export type GhlLocation = { id: string; name: string; timezone?: string | null };
+
+export type GhlCustomField = {
+  id: string;
+  name: string;
+  fieldKey?: string;
+  /** A GHL type this code may not know (the list is longer than GhlDataType), hence string. */
+  dataType: string;
+  model?: string;
+  picklistOptions?: string[];
+};
+
+/** A custom field value on the way in. A multi-select value is an array of the chosen options. */
+export type GhlFieldValue = string | number | boolean | string[];
+
+/** What upsertContact accepts. `tags` is left out on purpose: GHL's upsert overwrites a contact's tags; use addContactTags. */
+export type UpsertContactInput = {
+  firstName?: string | null;
+  lastName?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  companyName?: string | null;
+  source?: string | null;
+  customFields?: { id: string; field_value: GhlFieldValue }[];
+};
+
+export type GhlDndChannel = "Call" | "Email" | "SMS" | "WhatsApp" | "GMB" | "FB";
+
+export type GhlContact = {
+  id: string;
+  firstName?: string | null;
+  lastName?: string | null;
+  name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  companyName?: string | null;
+  source?: string | null;
+  tags?: string[];
+  /** On the way out a value is under `value` (on the way in it is `field_value`). */
+  customFields?: { id: string; value?: unknown }[];
+  /** "Do not disturb" for every channel. */
+  dnd?: boolean;
+  /** Per channel; a status of "active" means do not disturb. */
+  dndSettings?: Partial<Record<GhlDndChannel, { status?: string; message?: string; code?: string }>>;
+  dateAdded?: string;
+  /** The cursor GHL sorts this contact by; searchContacts turns the last one into the next page's cursor. */
+  searchAfter?: unknown[];
+};
+
+export type GhlStage = { id: string; name: string; position?: number };
+export type GhlPipeline = { id: string; name: string; stages: GhlStage[] };
+
+export type OpportunityStatus = "open" | "won" | "lost" | "abandoned";
+
+export type OpportunityInput = {
+  pipelineId: string;
+  pipelineStageId?: string;
+  contactId: string;
+  name: string;
+  status: OpportunityStatus;
+  monetaryValue?: number;
+};
+
+export type GhlOpportunity = {
+  id: string;
+  name?: string;
+  status?: string;
+  monetaryValue?: number | null;
+  pipelineId?: string;
+  pipelineStageId?: string;
+  contactId?: string;
+  contact?: { id?: string };
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+export type GhlTask = { id: string; title: string; body?: string | null; dueDate?: string | null; completed?: boolean; contactId?: string };
+export type GhlNote = { id: string; body: string; contactId?: string; userId?: string; dateAdded?: string };
+
+// One page of search results. `nextStartAfterId` is null on the last page; otherwise it is an opaque cursor to pass back
+// as `startAfterId` (it is not a GHL id: GHL pages contacts by an array and opportunities by a time plus an id).
+export type GhlContactPage = { contacts: GhlContact[]; total: number; nextStartAfterId: string | null };
+export type GhlOpportunityPage = { opportunities: GhlOpportunity[]; total: number; nextStartAfterId: string | null };
