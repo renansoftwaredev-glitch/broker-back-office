@@ -5,13 +5,11 @@ import { OBJECTS, fieldTypeLabel, stageKindLabel } from "@/lib/settings/labels";
 
 // Read-only sections of a pack's detail page (server components). The pack's own names are shown, not its keys, where it has them.
 
-const th = "border-b px-2 py-2 text-left font-medium";
-const td = "border-b px-2 py-2 align-top";
 
 function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
     <section aria-labelledby={`${id}-heading`} className="flex flex-col gap-3">
-      <h2 id={`${id}-heading`} className="text-lg font-semibold">{title}</h2>
+      <h2 id={`${id}-heading`} className="section-title">{title}</h2>
       {children}
     </section>
   );
@@ -50,23 +48,23 @@ export function PackFields({ fields }: Pick<PackDefinition, "fields">) {
           <div key={object} className="flex flex-col gap-2">
             <h3 className="font-medium">{label} fields</h3>
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-sm">
+              <table className="data-table">
                 <caption className="sr-only">{label} fields</caption>
                 <thead>
                   <tr>
                     {["Label", "Key", "Type", "Options", "Required"].map((heading) => (
-                      <th key={heading} scope="col" className={th}>{heading}</th>
+                      <th key={heading} scope="col">{heading}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
                   {inObject.map((field) => (
                     <tr key={field.key}>
-                      <th scope="row" className={`${td} text-left font-normal`}>{field.label}</th>
-                      <td className={td}><code>{field.key}</code></td>
-                      <td className={td}>{fieldTypeLabel(field.type)}</td>
-                      <td className={td}>{field.options?.join(", ") || "None"}</td>
-                      <td className={td}>{field.required ? "Yes" : "No"}</td>
+                      <th scope="row">{field.label}</th>
+                      <td><code>{field.key}</code></td>
+                      <td>{fieldTypeLabel(field.type)}</td>
+                      <td>{field.options?.join(", ") || "None"}</td>
+                      <td>{field.required ? "Yes" : "No"}</td>
                     </tr>
                   ))}
                 </tbody>

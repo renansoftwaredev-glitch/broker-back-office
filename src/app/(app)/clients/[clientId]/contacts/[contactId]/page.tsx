@@ -16,8 +16,6 @@ export const metadata = { title: "Contact" };
 
 const TIMELINE_LIMIT = 100;
 const CHANNEL = { sms: "Text message", email: "Email", voice: "Voice call" } as const;
-const th = "border-b px-2 py-2 text-left font-medium";
-const td = "border-b px-2 py-2";
 
 export default async function ContactPage({ params }: PageProps<"/clients/[clientId]/contacts/[contactId]">) {
   const route = await params;
@@ -71,7 +69,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
       <div className="flex flex-col gap-2">
         <AppLink href={`/clients/${clientId}/contacts`} className="text-sm">Back to contacts</AppLink>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h1 className="text-2xl font-semibold">{name}</h1>
+          <h1 className="page-title">{name}</h1>
           <DeleteContactButton clientId={clientId} contactId={contactId} name={name} />
         </div>
       </div>
@@ -115,22 +113,22 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
         {opportunityRows.length === 0 ? (
           <p>No opportunities for this contact.</p>
         ) : (
-          <table className="w-full border-collapse text-sm">
+          <table className="data-table">
             <caption className="sr-only">Opportunities</caption>
             <thead>
               <tr>
-                {["Name", "Stage", "Status", "Value"].map((heading) => <th key={heading} scope="col" className={th}>{heading}</th>)}
+                {["Name", "Stage", "Status", "Value"].map((heading) => <th key={heading} scope="col" className={heading === "Value" ? "num" : undefined}>{heading}</th>)}
               </tr>
             </thead>
             <tbody>
               {opportunityRows.map((o) => (
                 <tr key={o.id}>
-                  <th scope="row" className={`${td} text-left font-normal`}>
+                  <th scope="row">
                     <AppLink href={`/clients/${clientId}/opportunities/${o.id}`}>{o.name}</AppLink>
                   </th>
-                  <td className={td}>{stageNames.get(o.stage_id)}</td>
-                  <td className={td}>{statusLabel(o.status)}</td>
-                  <td className={td}>{formatMoney(o.value_cents)}</td>
+                  <td>{stageNames.get(o.stage_id)}</td>
+                  <td>{statusLabel(o.status)}</td>
+                  <td className="num">{formatMoney(o.value_cents)}</td>
                 </tr>
               ))}
             </tbody>
@@ -149,21 +147,21 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
         {inForce.length === 0 ? (
           <p>No consent has been recorded for this contact.</p>
         ) : (
-          <table className="w-full border-collapse text-sm">
+          <table className="data-table">
             <caption className="sr-only">Consent in force</caption>
             <thead>
               <tr>
-                {["Channel", "Purpose", "Status", "Source", "Recorded"].map((heading) => <th key={heading} scope="col" className={th}>{heading}</th>)}
+                {["Channel", "Purpose", "Status", "Source", "Recorded"].map((heading) => <th key={heading} scope="col">{heading}</th>)}
               </tr>
             </thead>
             <tbody>
               {inForce.map((c) => (
                 <tr key={c.id}>
-                  <td className={td}>{CHANNEL[c.channel as keyof typeof CHANNEL] ?? c.channel}</td>
-                  <td className={td}>{c.purpose}</td>
-                  <td className={td}>{c.status}</td>
-                  <td className={td}>{c.source}</td>
-                  <td className={td}>{when(c.captured_at)}</td>
+                  <td>{CHANNEL[c.channel as keyof typeof CHANNEL] ?? c.channel}</td>
+                  <td>{c.purpose}</td>
+                  <td>{c.status}</td>
+                  <td>{c.source}</td>
+                  <td>{when(c.captured_at)}</td>
                 </tr>
               ))}
             </tbody>

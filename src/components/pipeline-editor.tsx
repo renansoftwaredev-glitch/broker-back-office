@@ -25,7 +25,7 @@ export function PipelineEditor({ clientId, pipeline, stages }: { clientId: numbe
   const heading = `pipeline-${pipeline.id}`;
   return (
     <section aria-labelledby={heading} className="flex flex-col gap-3">
-      <h2 ref={title} id={heading} tabIndex={-1} className="rounded-sm text-lg font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring">
+      <h2 ref={title} id={heading} tabIndex={-1} className="section-title rounded-sm">
         {pipeline.name}
       </h2>
       <Collapsible title={`Rename pipeline ${pipeline.name}`}>

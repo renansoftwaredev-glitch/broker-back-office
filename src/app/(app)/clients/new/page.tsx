@@ -16,7 +16,7 @@ export default async function NewClientPage() {
   const timeZones = [...Intl.supportedValuesOf("timeZone"), "UTC"];
   return (
     <div className="flex max-w-xl flex-col gap-4">
-      <h1 className="text-2xl font-semibold">New client</h1>
+      <h1 className="page-title">New client</h1>
       <NewClientForm packs={packs} timeZones={timeZones} />
     </div>
   );

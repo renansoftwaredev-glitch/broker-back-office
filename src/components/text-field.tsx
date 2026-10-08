@@ -1,3 +1,4 @@
+import { CircleAlert } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 
 // Labelled form fields. `id` doubles as the form field name.
@@ -6,7 +7,7 @@ import type { ComponentProps, ReactNode } from "react";
 type FieldProps = { label: string; id: string; errorId?: string; error?: string | null };
 
 const control =
-  "rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring";
+  "rounded-md border border-input bg-card px-3 text-sm placeholder:text-muted-foreground disabled:bg-muted aria-invalid:border-destructive";
 
 function Field({ label, id, errorId, error, children }: FieldProps & { children: (a11y: Record<string, unknown>) => ReactNode }) {
   const describedBy = error ? `${id}-error` : errorId;
@@ -48,7 +49,8 @@ export function TextAreaField({ label, id, errorId, error, ...props }: FieldProp
 export function FormError({ id, message }: { id: string; message: string | null }) {
   if (!message) return null;
   return (
-    <p id={id} role="alert" className="text-sm text-destructive">
+    <p id={id} role="alert" className="flex items-start gap-1.5 text-sm text-destructive">
+      <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
       {message}
     </p>
   );

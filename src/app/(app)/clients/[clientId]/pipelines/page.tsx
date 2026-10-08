@@ -13,8 +13,6 @@ const VIEWS = [
   { label: "Board", list: false },
   { label: "List", list: true },
 ];
-const th = "border-b px-2 py-2 text-left font-medium";
-const td = "border-b px-2 py-2";
 const param = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
 
 // One pipeline at a time, as a board or a list. The pipeline and the view are ids and words, so they live in the URL.
@@ -34,7 +32,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
   if (!pipeline) {
     return (
       <div className="flex flex-col gap-4">
-        <h1 className="text-2xl font-semibold">Pipelines</h1>
+        <h1 className="page-title">Pipelines</h1>
         <p>This client has no pipelines yet. They come from its industry pack.</p>
       </div>
     );
@@ -60,7 +58,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-2xl font-semibold">Pipelines</h1>
+      <h1 className="page-title">Pipelines</h1>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <nav aria-label="Pipelines">
           <ul className="flex flex-wrap gap-x-4 gap-y-1">
@@ -97,25 +95,25 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
           <p>No deals in this pipeline yet.</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-sm">
+            <table className="data-table">
               <caption className="sr-only">Opportunities in {pipeline.name}</caption>
               <thead>
                 <tr>
-                  {["Name", "Contact", "Stage", "Status", "Value"].map((heading) => <th key={heading} scope="col" className={th}>{heading}</th>)}
+                  {["Name", "Contact", "Stage", "Status", "Value"].map((heading) => <th key={heading} scope="col" className={heading === "Value" ? "num" : undefined}>{heading}</th>)}
                 </tr>
               </thead>
               <tbody>
                 {deals.map((deal) => (
                   <tr key={deal.id}>
-                    <th scope="row" className={`${td} text-left font-normal`}>
+                    <th scope="row">
                       <AppLink href={`/clients/${clientId}/opportunities/${deal.id}`}>{deal.name}</AppLink>
                     </th>
-                    <td className={td}>
+                    <td>
                       {deal.contact_id && deal.contact ? <AppLink href={`/clients/${clientId}/contacts/${deal.contact_id}`}>{deal.contact}</AppLink> : "None"}
                     </td>
-                    <td className={td}>{stageName.get(deal.stage_id)}</td>
-                    <td className={td}>{statusLabel(deal.status)}</td>
-                    <td className={td}>{formatMoney(deal.value_cents)}</td>
+                    <td>{stageName.get(deal.stage_id)}</td>
+                    <td>{statusLabel(deal.status)}</td>
+                    <td className="num">{formatMoney(deal.value_cents)}</td>
                   </tr>
                 ))}
               </tbody>

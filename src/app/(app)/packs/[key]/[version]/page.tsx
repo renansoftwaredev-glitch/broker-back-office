@@ -34,7 +34,7 @@ export default async function PackPage({ params }: PageProps<"/packs/[key]/[vers
         <span aria-hidden="true">/</span>
         <span>{pack.name}</span>
       </nav>
-      <h1 className="text-2xl font-semibold">{pack.name}</h1>
+      <h1 className="page-title">{pack.name}</h1>
       <Details
         items={[
           ["Key", <code key="key">{route.key}</code>],

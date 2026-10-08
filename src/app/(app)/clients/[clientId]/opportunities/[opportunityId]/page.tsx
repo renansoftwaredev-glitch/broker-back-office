@@ -52,7 +52,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     <div className="flex flex-col gap-8">
       <div className="flex flex-col gap-2">
         <AppLink href={`/clients/${clientId}/pipelines?pipeline=${deal.pipeline_id}`} className="w-fit text-sm">Back to pipeline</AppLink>
-        <h1 className="text-2xl font-semibold">{deal.name}</h1>
+        <h1 className="page-title">{deal.name}</h1>
       </div>
 
       <Section id="details" title="Details">

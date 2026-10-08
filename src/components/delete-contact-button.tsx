@@ -25,9 +25,9 @@ export function DeleteContactButton({ clientId, contactId, name }: { clientId: n
       <dialog
         ref={dialog}
         aria-labelledby="delete-title"
-        className="m-auto w-full max-w-md rounded-lg border bg-background p-6 text-foreground backdrop:bg-black/50"
+        className="m-auto w-full max-w-md rounded-lg border bg-popover p-6 text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]"
       >
-        <h2 id="delete-title" className="text-lg font-semibold">Delete {name}?</h2>
+        <h2 id="delete-title" className="section-title">Delete {name}?</h2>
         <p className="mt-2">Their notes, tasks and consent history are deleted too. This cannot be undone.</p>
         <div className="mt-2">
           <FormError id="delete-error" message={error} />

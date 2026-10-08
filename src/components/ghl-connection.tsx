@@ -63,7 +63,7 @@ export function GhlConnection({
 
   return (
     <section aria-labelledby="ghl-heading" className="flex max-w-xl flex-col gap-4">
-      <h2 id="ghl-heading" className="text-lg font-semibold">GoHighLevel connection</h2>
+      <h2 id="ghl-heading" className="section-title">GoHighLevel connection</h2>
       <p>
         Status: <span className={`inline-block rounded-full border px-2 py-0.5 text-xs font-medium ${badge.className}`}>{badge.text}</span>
         {checkedAt && <span className="ml-2 text-sm text-muted-foreground">Last checked {checkedAt}</span>}

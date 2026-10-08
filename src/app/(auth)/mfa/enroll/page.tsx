@@ -57,7 +57,7 @@ export default function EnrollMfaPage() {
 
   return (
     <>
-      <h1 className="text-2xl font-semibold">Set up your authenticator</h1>
+      <h1 className="page-title">Set up your authenticator</h1>
       <p className="text-sm text-muted-foreground">
         Scan the QR code with an authenticator app, or type the setup key into it. Then enter the 6-digit code the app shows.
       </p>

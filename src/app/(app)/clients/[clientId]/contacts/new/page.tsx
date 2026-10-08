@@ -18,7 +18,7 @@ export default async function NewContactPage({ params }: PageProps<"/clients/[cl
     <div className="flex flex-col gap-4">
       <div>
         <AppLink href={`/clients/${clientId}/contacts`} className="text-sm">Back to contacts</AppLink>
-        <h1 className="mt-2 text-2xl font-semibold">Add contact</h1>
+        <h1 className="mt-2 page-title">Add contact</h1>
       </div>
       <ContactForm clientId={clientId} fields={fields} tagOptions={client.tag_options} />
     </div>

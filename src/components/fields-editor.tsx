@@ -16,7 +16,7 @@ export function FieldsEditor({ clientId, object, title, fields }: { clientId: nu
   const takenKeys = fields.map((f) => f.key);
   return (
     <section aria-labelledby={`${object}-fields`} className="flex flex-col gap-3">
-      <h2 id={`${object}-fields`} className="text-lg font-semibold">{title}</h2>
+      <h2 id={`${object}-fields`} className="section-title">{title}</h2>
       <p role="status" className="sr-only">{announcement}</p>
       <FormError id={`${object}-fields-error`} message={error} />
       {fields.length === 0 ? (

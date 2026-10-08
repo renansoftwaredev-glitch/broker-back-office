@@ -57,7 +57,7 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-semibold">Contacts</h1>
+        <h1 className="page-title">Contacts</h1>
         <div className="flex gap-2">
           <Link href={`${base}/new`} className={buttonVariants()}>
             Add contact

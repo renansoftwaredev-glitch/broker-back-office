@@ -1,5 +1,6 @@
 "use client";
 
+import { ChevronRight } from "lucide-react";
 import { createContext, type ReactNode, useContext, useRef } from "react";
 
 const CloseContext = createContext<() => void>(() => {});
@@ -13,8 +14,11 @@ export function Collapsible({ title, children }: { title: string; children: Reac
     details.current?.querySelector("summary")?.focus();
   };
   return (
-    <details ref={details} className="rounded-lg border p-4">
-      <summary className="cursor-pointer font-medium">{title}</summary>
+    <details ref={details} className="card group p-4">
+      <summary className="flex cursor-pointer list-none items-center gap-2 font-medium [&::-webkit-details-marker]:hidden">
+        <ChevronRight aria-hidden="true" className="size-4 shrink-0 group-open:rotate-90" />
+        {title}
+      </summary>
       <div className="mt-4">
         <CloseContext value={close}>{children}</CloseContext>
       </div>

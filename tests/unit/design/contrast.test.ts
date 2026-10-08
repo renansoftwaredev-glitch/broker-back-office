@@ -62,7 +62,8 @@ const PAIRS: [string, string, number][] = [
   ["success", "success-soft", TEXT], ["destructive", "destructive-soft", TEXT], ["destructive", "card", TEXT],
   ["primary-foreground", "destructive", TEXT], ["brand", "card", TEXT],
   ["sidebar-foreground", "sidebar", TEXT], ["sidebar-muted", "sidebar", TEXT], ["sidebar-primary", "sidebar", TEXT],
-  ["sidebar-accent-foreground", "sidebar-accent", TEXT],
+  ["sidebar-accent-foreground", "sidebar-accent", TEXT], ["sidebar-primary", "sidebar-accent", TEXT], ["sidebar-muted", "sidebar-accent", TEXT],
+  ["muted-foreground", "accent", TEXT], ["muted-foreground", "popover", TEXT], ["brand", "brand-soft", TEXT],
   ["ring", "card", UI], ["ring", "background", UI], ["ring", "muted", UI],
   ["sidebar-ring", "sidebar", UI], ["sidebar-ring", "sidebar-accent", UI], ["input", "card", UI], ["chart-2", "card", UI],
 ];
@@ -72,4 +73,10 @@ const CASES: [Theme, string, string, number][] = (["light", "dark"] as const).fl
 
 test.each(CASES)("%s: %s on %s is at least %d:1", (theme, fg, bg, min) => {
   expect(ratio(theme, fg, bg)).toBeGreaterThanOrEqual(min);
+});
+
+// Tailwind's own shadow-lg/xl/2xl are untinted black. Anything that uses them (the shadcn dialogs, menus, selects and sheets added later)
+// gets the ink-tinted popover shadow instead.
+test.each(["lg", "xl", "2xl"])("shadow-%s maps to the ink-tinted --elev-md", (size) => {
+  expect(css).toMatch(new RegExp(String.raw`--shadow-${size}:\s*var\(--elev-md\)`));
 });

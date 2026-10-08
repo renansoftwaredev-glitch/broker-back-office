@@ -134,7 +134,7 @@ export default function ImportContactsPage() {
 
   return (
     <div className="flex w-full max-w-4xl flex-col gap-6">
-      <h1 className="text-2xl font-semibold">Import contacts from CSV</h1>
+      <h1 className="page-title">Import contacts from CSV</h1>
 
       <div className="flex flex-col gap-2">
         <label htmlFor="csv-file" className="font-medium">CSV file</label>
@@ -151,7 +151,7 @@ export default function ImportContactsPage() {
       {headers.length > 0 && (
         <>
           <section aria-labelledby="mapping-heading" className="flex flex-col gap-3">
-            <h2 id="mapping-heading" className="text-lg font-medium">Match columns to contact fields</h2>
+            <h2 id="mapping-heading" className="section-title">Match columns to contact fields</h2>
             {headers.map((header, index) => (
               <div key={header} className="flex flex-wrap items-center gap-2">
                 <label htmlFor={`map-${index}`} className="w-64 break-words">
@@ -182,19 +182,19 @@ export default function ImportContactsPage() {
           )}
 
           <section aria-labelledby="preview-heading" className="flex flex-col gap-2">
-            <h2 id="preview-heading" className="text-lg font-medium">Preview</h2>
+            <h2 id="preview-heading" className="section-title">Preview</h2>
             {mapped.length === 0 ? (
               <p>Choose at least one column to import.</p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-sm">
+                <table className="data-table">
                   <caption className="mb-1 text-left text-muted-foreground">
                     First {Math.min(PREVIEW_ROWS, records.length)} of {records.length} rows
                   </caption>
                   <thead>
                     <tr>
                       {mapped.map((header) => (
-                        <th key={header} scope="col" className="border-b px-2 py-1 text-left">
+                        <th key={header} scope="col">
                           {targets.find((t) => t.value === mapping[header])?.label}
                         </th>
                       ))}
@@ -204,7 +204,7 @@ export default function ImportContactsPage() {
                     {records.slice(0, PREVIEW_ROWS).map((record, index) => (
                       <tr key={index}>
                         {mapped.map((header) => (
-                          <td key={header} className="border-b px-2 py-1">{record[header]}</td>
+                          <td key={header}>{record[header]}</td>
                         ))}
                       </tr>
                     ))}
@@ -230,7 +230,7 @@ export default function ImportContactsPage() {
 
       {result && (
         <section aria-labelledby="summary-heading" role="status" className="flex flex-col gap-2">
-          <h2 id="summary-heading" className="text-lg font-medium">{result.error ? "Import stopped" : "Import finished"}</h2>
+          <h2 id="summary-heading" className="section-title">{result.error ? "Import stopped" : "Import finished"}</h2>
           {result.error && <p className="text-destructive">{result.error} {result.processed} of {records.length} rows were processed before this.</p>}
           <p>
             {result.created} created, {result.updated} updated

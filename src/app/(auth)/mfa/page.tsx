@@ -64,7 +64,7 @@ function CodeForm() {
 export default function MfaPage() {
   return (
     <>
-      <h1 className="text-2xl font-semibold">Enter your code</h1>
+      <h1 className="page-title">Enter your code</h1>
       <p className="text-sm text-muted-foreground">Open your authenticator app and enter the 6-digit code.</p>
       <Suspense>
         <CodeForm />

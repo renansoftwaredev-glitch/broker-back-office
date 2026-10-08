@@ -5,7 +5,7 @@ export default async function SettingsLayout({ children, params }: LayoutProps<"
   const clientId = parseId((await params).clientId);
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-2xl font-semibold">Settings</h1>
+      <h1 className="page-title">Settings</h1>
       <SettingsSections clientId={clientId} />
       {children}
     </div>

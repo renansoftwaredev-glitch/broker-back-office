@@ -60,7 +60,7 @@ export function TagsEditor({ clientId, tags }: { clientId: number; tags: string[
 
   return (
     <section aria-labelledby="tags-heading" className="flex flex-col gap-3">
-      <h2 ref={title} id="tags-heading" tabIndex={-1} className="rounded-sm text-lg font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring">
+      <h2 ref={title} id="tags-heading" tabIndex={-1} className="section-title rounded-sm">
         Tag options
       </h2>
       <p className="text-sm text-muted-foreground">

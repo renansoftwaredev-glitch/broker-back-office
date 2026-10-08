@@ -55,6 +55,10 @@
   --shadow-xs: var(--elev-xs);
   --shadow-sm: var(--elev-sm);
   --shadow-md: var(--elev-md);
+  /* Tailwind's own large shadows are untinted black: anything that asks for them gets the ink-tinted popover shadow. */
+  --shadow-lg: var(--elev-md);
+  --shadow-xl: var(--elev-md);
+  --shadow-2xl: var(--elev-md);
   --inset-shadow-edge: var(--edge);
 }
 
@@ -146,12 +150,105 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring;
+    @apply border-border;
+  }
+  /* Keyboard focus: a full-strength brass outline (no transparency, no blur). Text fields draw it on their own edge. */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline-offset: 0;
+  }
+  input,
+  textarea {
+    caret-color: var(--brand);
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--primary);
   }
   body {
     @apply bg-background text-foreground;
   }
   html {
     @apply font-sans;
+  }
+}
+
+/* Titles are Petrona; labels, controls, table cells and numbers stay Geist. */
+@layer components {
+  .page-title {
+    font-family: var(--font-petrona), serif;
+    font-size: 1.875rem;
+    line-height: 2.25rem;
+    font-weight: 500;
+    letter-spacing: -0.012em;
+  }
+  .section-title {
+    font-family: var(--font-petrona), serif;
+    font-size: 1.125rem;
+    line-height: 1.5rem;
+    font-weight: 600;
+    letter-spacing: -0.005em;
+  }
+  .meta {
+    @apply text-muted-foreground;
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+  }
+  .card {
+    @apply rounded-lg border bg-card text-card-foreground shadow-sm inset-shadow-edge;
+  }
+  /* Header row 40 px, body rows 52 px. `separate` borders so the sticky header keeps its bottom hairline. */
+  .data-table {
+    @apply w-full text-sm;
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+  .data-table thead th {
+    @apply bg-card text-muted-foreground;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    height: 2.5rem;
+    padding-inline: 0.75rem;
+    text-align: left;
+    font-size: 0.78125rem;
+    line-height: 1rem;
+    font-weight: 500;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--border);
+  }
+  .data-table tbody tr {
+    height: 3.25rem;
+  }
+  .data-table tbody tr:hover {
+    @apply bg-accent;
+  }
+  .data-table tbody th,
+  .data-table tbody td {
+    padding: 0.5rem 0.75rem;
+    text-align: left;
+    font-weight: 400;
+    border-bottom: 1px solid var(--border);
+  }
+  .data-table tbody tr:last-child > * {
+    border-bottom-width: 0;
+  }
+  .data-table .num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .tab-link {
+    @apply inline-flex items-center text-muted-foreground hover:text-foreground;
+    height: 2.5rem;
+    border-bottom: 2px solid transparent;
+  }
+  .tab-link[aria-current]:not([aria-current="false"]) {
+    @apply text-foreground;
+    border-bottom-color: var(--brand);
   }
 }

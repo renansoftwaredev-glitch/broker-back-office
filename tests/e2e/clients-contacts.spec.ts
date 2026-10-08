@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { expectColor } from "./helpers/color";
 import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
 import { createMember, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
 
@@ -193,9 +194,11 @@ test.describe.serial("clients and contacts", () => {
     await page.keyboard.press("Shift+Tab"); // a key press makes the next focus a keyboard focus (:focus-visible)
     await page.keyboard.press("Tab");
     await expect(trigger).toBeFocused();
-    // The button animates its colours, so wait for the end value; a colour with a "/" has a transparency part.
-    await expect(trigger).toHaveCSS("border-top-color", /^[^/]+$/);
-    await expect(trigger).toHaveCSS("box-shadow", /^[^/]*3px[^/]*$/);
+    // The ring is a solid 2px outline in the full-strength brass of --ring (no transparency part), 2px clear of the button.
+    await expect(trigger).toHaveCSS("outline-style", "solid");
+    await expect(trigger).toHaveCSS("outline-width", "2px");
+    await expect(trigger).toHaveCSS("outline-offset", "2px");
+    await expectColor(trigger, "outline-color", "oklch(0.53 0.1 72)");
 
     await trigger.click();
     const dialog = page.getByRole("dialog");

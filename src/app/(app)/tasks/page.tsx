@@ -36,7 +36,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-2xl font-semibold">My tasks</h1>
+      <h1 className="page-title">My tasks</h1>
       <form aria-label="Filter tasks" action="/tasks" method="get" className="flex flex-wrap items-end gap-3">
         <SelectField label="Client" id="client" defaultValue={clientId ? String(clientId) : ""}>
           <option value="">All clients</option>

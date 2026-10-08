@@ -8,7 +8,7 @@ import { formatCustomValue, formatDateTime, stageChangeText } from "@/lib/format
 export function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
     <section aria-labelledby={`${id}-heading`} className="flex flex-col gap-3">
-      <h2 id={`${id}-heading`} className="text-lg font-semibold">{title}</h2>
+      <h2 id={`${id}-heading`} className="section-title">{title}</h2>
       {children}
     </section>
   );

@@ -30,9 +30,9 @@ export function DeleteStageButton({ stageId, name, onDeleted }: { stageId: numbe
       <dialog
         ref={dialog}
         aria-labelledby={titleId}
-        className="m-auto w-full max-w-md rounded-lg border bg-background p-6 text-foreground backdrop:bg-black/50"
+        className="m-auto w-full max-w-md rounded-lg border bg-popover p-6 text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]"
       >
-        <h2 id={titleId} className="text-lg font-semibold">Delete stage {name}?</h2>
+        <h2 id={titleId} className="section-title">Delete stage {name}?</h2>
         <p className="mt-2">A stage can be deleted only when no deals are in it. This cannot be undone.</p>
         <div className="mt-2">
           <FormError id={`${titleId}-error`} message={error} />

@@ -51,7 +51,7 @@ export default async function SyncSettingsPage({ params, searchParams }: PagePro
   return (
     <div className="flex flex-col gap-8">
       <section aria-labelledby="start-heading" className="flex flex-col gap-3">
-        <h2 id="start-heading" className="text-lg font-semibold">Start a sync</h2>
+        <h2 id="start-heading" className="section-title">Start a sync</h2>
         {!connected ? (
           <p>
             GHL is not connected. <AppLink href={`/clients/${client.id}/settings/ghl`}>Connect GHL</AppLink> first.
@@ -72,7 +72,7 @@ export default async function SyncSettingsPage({ params, searchParams }: PagePro
       </section>
 
       <section aria-labelledby="jobs-heading" className="flex flex-col gap-3">
-        <h2 id="jobs-heading" className="text-lg font-semibold">Sync jobs</h2>
+        <h2 id="jobs-heading" className="section-title">Sync jobs</h2>
         {jobs.length === 0 ? <p>No sync jobs yet.</p> : <JobsTable jobs={jobs} base={base} timeZone={client.timezone} selected={selected?.id ?? null} />}
       </section>
 

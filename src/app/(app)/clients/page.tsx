@@ -15,7 +15,7 @@ export default async function ClientsPage() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-semibold">Clients</h1>
+        <h1 className="page-title">Clients</h1>
         <Link href="/clients/new" className={buttonVariants()}>
           New client
         </Link>
@@ -24,12 +24,12 @@ export default async function ClientsPage() {
         <p>No clients yet. Create the first one.</p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-sm">
+          <table className="data-table">
             <caption className="sr-only">Clients</caption>
             <thead>
               <tr>
                 {["Name", "Time zone", "Pack", "Status"].map((heading) => (
-                  <th key={heading} scope="col" className="border-b px-2 py-2 text-left font-medium">
+                  <th key={heading} scope="col">
                     {heading}
                   </th>
                 ))}
@@ -38,12 +38,12 @@ export default async function ClientsPage() {
             <tbody>
               {clients.map((client) => (
                 <tr key={client.id}>
-                  <th scope="row" className="border-b px-2 py-2 text-left font-normal">
+                  <th scope="row">
                     <AppLink href={`/clients/${client.id}/contacts`}>{client.name}</AppLink>
                   </th>
-                  <td className="border-b px-2 py-2">{client.timezone}</td>
-                  <td className="border-b px-2 py-2">{client.pack_key ? `${client.pack_key} v${client.pack_version}` : "None"}</td>
-                  <td className="border-b px-2 py-2">{client.status}</td>
+                  <td>{client.timezone}</td>
+                  <td>{client.pack_key ? `${client.pack_key} v${client.pack_version}` : "None"}</td>
+                  <td>{client.status}</td>
                 </tr>
               ))}
             </tbody>

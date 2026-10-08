@@ -71,7 +71,7 @@ function LocationForm({ clientId, clientTimeZone, timeZones, location }: Zones &
 export function LocationsEditor({ clientId, locations, ...zones }: Zones & { clientId: number; locations: LocationRow[] }) {
   return (
     <section aria-labelledby="locations-heading" className="flex flex-col gap-3">
-      <h2 id="locations-heading" className="text-lg font-semibold">Locations</h2>
+      <h2 id="locations-heading" className="section-title">Locations</h2>
       {locations.length === 0 ? (
         <p>No locations yet.</p>
       ) : (

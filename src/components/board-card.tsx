@@ -57,7 +57,7 @@ export function DealCard({ clientId, card, stages, pending, onMove, onDragStart,
           value={chosen}
           disabled={pending}
           onChange={(event) => setChosen(Number(event.target.value))}
-          className="h-8 w-full rounded-lg border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring disabled:opacity-50"
+          className="h-8 w-full rounded-lg border border-input bg-background px-2 text-sm disabled:opacity-50"
         >
           {stages.map((option) => (
             <option key={option.id} value={option.id}>{option.name}</option>
