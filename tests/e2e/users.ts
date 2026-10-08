@@ -58,9 +58,16 @@ export async function seedSyncErrors(jobId: number, count: number) {
   if (insertError) throw insertError;
 }
 
+// Deletes one agency; its members' memberships and all its clients' data go with it (on delete cascade).
+export async function deleteAgency(id: number) {
+  const { error } = await adminClient().from("agencies").delete().eq("id", id);
+  if (error) throw error;
+}
+
 // Recreates the user with a fresh random password and makes them an owner of the single agency
 // (created only if none exists, so scripts/add-member.ts keeps working against this database).
-export async function createMember(email: string) {
+// `createdAgencyId` is the agency's id when this call created it, so whoever started the run can remove it again.
+export async function createMember(email: string): Promise<{ email: string; password: string; createdAgencyId: number | null }> {
   const admin = adminClient();
   await deleteUserByEmail(email);
   const password = randomPassword();
@@ -71,14 +78,15 @@ export async function createMember(email: string) {
   if (agencyError) throw agencyError;
   if (agencies.length > 1) throw new Error("More than one agency exists; the e2e suite expects a single agency.");
   let agencyId = agencies[0]?.id;
+  let createdAgencyId: number | null = null;
   if (agencyId === undefined) {
     const { data: agency, error: insertError } = await admin.from("agencies").insert({ name: "E2E Agency" }).select("id").single();
     if (insertError) throw insertError;
-    agencyId = agency.id;
+    agencyId = createdAgencyId = agency.id;
   }
   const { error: memberError } = await admin.from("agency_members").insert({ agency_id: agencyId, user_id: created.user.id, role: "owner" });
   if (memberError) throw memberError;
-  return { email, password };
+  return { email, password, createdAgencyId };
 }
 
 // Signs in with the password and completes TOTP enrollment. Returns the base32 secret.

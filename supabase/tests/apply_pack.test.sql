@@ -2,6 +2,10 @@ begin;
 create extension if not exists pgtap with schema extensions;
 select plan(43);
 
+-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+delete from public.agencies;
+
 -- Fixtures (superuser; rolled back at the end).
 -- M  = staff of agency 1 (a non-admin must be able to apply packs)   M2 = owner of agency 2
 -- Clients: A (agency 1, no tags), T (agency 1, tags vip + hot), C (agency 2)

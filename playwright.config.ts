@@ -15,6 +15,7 @@ process.env.WORKER_SECRET ??= randomBytes(24).toString("hex");
 export default defineConfig({
   testDir: "tests/e2e",
   globalSetup: "./tests/e2e/global-setup.ts",
+  globalTeardown: "./tests/e2e/global-teardown.ts",
   // One worker: the specs that use the GHL mock share its port, and the sync worker run by tests/e2e/crm-flow.spec.ts picks up
   // any client's queued job, which would take the job that tests/e2e/sync-settings.spec.ts is looking at.
   workers: 1,

@@ -2,10 +2,14 @@ begin;
 create extension if not exists pgtap with schema extensions;
 select plan(24);
 
+-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+delete from public.agencies;
+
 -- Fixtures (superuser; rolled back at the end). Two clients, each with a
 -- contact, a pipeline with one stage, and a deal linked to its contact.
 insert into agencies (name) values ('agency-1');
-insert into clients (agency_id, name) select a.id, v.n from agencies a, (values ('A'), ('B')) v (n);
+insert into clients (agency_id, name) select a.id, v.n from agencies a, (values ('A'), ('B')) v (n) where a.name = 'agency-1';
 insert into pipelines (client_id, key, name) select id, 'sales', 'Sales ' || name from clients;
 insert into pipeline_stages (client_id, pipeline_id, key, name) select client_id, id, 'new', 'New' from pipelines;
 insert into contacts (client_id, first_name) select id, 'c' || name from clients;

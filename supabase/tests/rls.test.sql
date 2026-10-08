@@ -2,6 +2,10 @@ begin;
 create extension if not exists pgtap with schema extensions;
 select plan(58);
 
+-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+delete from public.agencies;
+
 -- Fixtures (superuser; rolled back at the end). Two agencies, one client each (A and C),
 -- one row in every public table per client, two packs.
 -- M  = owner of agency 1 (owns client A)   S = staff of agency 1   D = admin of agency 1
@@ -23,7 +27,7 @@ insert into agency_members (agency_id, user_id, role)
     ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'),
     ('agency-1', '55555555-5555-5555-5555-555555555555', 'admin'),
     ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r) on v.n = a.name;
-insert into clients (agency_id, name) select id, case name when 'agency-1' then 'A' else 'C' end from agencies;
+insert into clients (agency_id, name) select id, case name when 'agency-1' then 'A' else 'C' end from agencies where name in ('agency-1', 'agency-2');
 insert into locations (client_id, name) select id, 'loc' from clients;
 insert into companies (client_id, name) select id, 'co' from clients;
 insert into contacts (client_id, first_name, updated_at) select id, 'c' || name, '2000-01-01' from clients;
