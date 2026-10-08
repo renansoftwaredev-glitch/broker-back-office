@@ -36,7 +36,8 @@ test.describe.serial("clients and contacts", () => {
 
   test("creates a client with the HVAC pack, a contact with a custom field, and a note", async ({ page }) => {
     await page.goto("/");
-    await expect(page).toHaveURL(/\/clients$/); // the home page is the client list
+    await expect(page).toHaveURL(/\/hq$/); // the home page is HQ
+    await page.goto("/clients");
 
     // client
     await page.getByRole("link", { name: "New client" }).click();

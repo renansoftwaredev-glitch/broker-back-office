@@ -44,12 +44,12 @@ export async function savePassword(page: Page, password: string) {
   await page.getByRole("button", { name: "Save password" }).click();
 }
 
-// Password, then the TOTP code: ends on /clients with a full (aal2) session.
+// Password, then the TOTP code: ends on /hq with a full (aal2) session.
 export async function loginWithMfa(page: Page, { email, password, totpSecret }: Credentials = owner()) {
   await signIn(page, email, password);
   await expect(page).toHaveURL(/\/mfa$/);
   await submitCode(page, totp(totpSecret).generate());
-  await expect(page).toHaveURL(/\/clients$/);
+  await expect(page).toHaveURL(/\/hq$/);
 }
 
 // The disclosure with this summary, opened. Forms in the settings screens start closed; their summaries are unique on a page.

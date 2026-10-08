@@ -17,13 +17,13 @@ test("wrong password shows a plain error and stays on /login", async ({ page }) 
   await expect(page).toHaveURL(/\/login$/);
 });
 
-test("password login, then a TOTP code, reaches /clients", async ({ page }) => {
+test("password login, then a TOTP code, reaches /hq", async ({ page }) => {
   const { email, password, totpSecret } = owner();
   await signIn(page, email, password);
   await expect(page).toHaveURL(/\/mfa$/);
   await submitCode(page, totp(totpSecret).generate());
-  await expect(page).toHaveURL(/\/clients$/);
-  await expect(page.getByRole("heading", { name: "Clients" })).toBeVisible();
+  await expect(page).toHaveURL(/\/hq$/);
+  await expect(page.getByRole("heading", { name: "Agency HQ" })).toBeVisible();
 });
 
 test("a password-only session cannot open /clients", async ({ page }) => {
@@ -77,17 +77,17 @@ test.describe("members who need a link, a password or an authenticator", () => {
     for (const email of emails) await deleteUserByEmail(email);
   });
 
-  test("first sign-in without an authenticator enrolls TOTP from the QR page and reaches /clients", async ({ page }) => {
+  test("first sign-in without an authenticator enrolls TOTP from the QR page and reaches /hq", async ({ page }) => {
     const { email, password } = await createMember("e2e-enroll@example.com");
     await signIn(page, email, password);
     await expect(page).toHaveURL(/\/mfa\/enroll$/);
     await expect(page.getByRole("img", { name: /QR code/ })).toBeVisible();
     const secret = (await page.getByTestId("totp-secret").innerText()).trim();
     await submitCode(page, totp(secret).generate());
-    await expect(page).toHaveURL(/\/clients$/);
+    await expect(page).toHaveURL(/\/hq$/);
   });
 
-  test("an invited member sets a password, enrolls TOTP and reaches /clients", async ({ page }) => {
+  test("an invited member sets a password, enrolls TOTP and reaches /hq", async ({ page }) => {
     const email = "e2e-invited@example.com";
     await deleteUserByEmail(email);
     await clearMail(email);
@@ -100,7 +100,7 @@ test.describe("members who need a link, a password or an authenticator", () => {
     await expect(page).toHaveURL(/\/mfa\/enroll$/);
     const secret = (await page.getByTestId("totp-secret").innerText()).trim();
     await submitCode(page, totp(secret).generate());
-    await expect(page).toHaveURL(/\/clients$/);
+    await expect(page).toHaveURL(/\/hq$/);
 
     // The link works once.
     await page.goto(link);
@@ -126,7 +126,7 @@ test.describe("members who need a link, a password or an authenticator", () => {
     await expect(page).toHaveURL(/\/set-password$/);
     const newPassword = randomPassword();
     await savePassword(page, newPassword);
-    await expect(page).toHaveURL(/\/clients$/);
+    await expect(page).toHaveURL(/\/hq$/);
 
     await page.context().clearCookies();
     await signIn(page, email, password);

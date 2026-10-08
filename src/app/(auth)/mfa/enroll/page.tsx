@@ -52,7 +52,7 @@ export default function EnrollMfaPage() {
       setBusy(false);
       return;
     }
-    router.push("/clients");
+    router.push("/hq");
   }
 
   return (

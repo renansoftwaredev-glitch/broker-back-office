@@ -47,7 +47,7 @@ export default function SetPasswordPage() {
       return;
     }
     const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-    router.push(aal?.currentLevel === "aal2" ? "/clients" : aal?.nextLevel === "aal2" ? "/mfa" : "/mfa/enroll");
+    router.push(aal?.currentLevel === "aal2" ? "/hq" : aal?.nextLevel === "aal2" ? "/mfa" : "/mfa/enroll");
   }
 
   return (
