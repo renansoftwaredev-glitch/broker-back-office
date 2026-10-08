@@ -1,5 +1,7 @@
+import { Building2 } from "lucide-react";
 import Link from "next/link";
 import { AppLink } from "@/components/app-link";
+import { EmptyState } from "@/components/empty-state";
 import { buttonVariants } from "@/components/ui/button";
 import { rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -21,7 +23,7 @@ export default async function ClientsPage() {
         </Link>
       </div>
       {clients.length === 0 ? (
-        <p>No clients yet. Create the first one.</p>
+        <EmptyState icon={Building2} title="No clients yet">Create the first one to start adding contacts and deals.</EmptyState>
       ) : (
         <div className="overflow-x-auto">
           <table className="data-table">

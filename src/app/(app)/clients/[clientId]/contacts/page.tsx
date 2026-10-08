@@ -1,7 +1,9 @@
+import { SearchX, Users } from "lucide-react";
 import Link from "next/link";
 import { AppLink } from "@/components/app-link";
 import { ContactList } from "@/components/contact-list";
 import { ContactTable } from "@/components/contact-table";
+import { EmptyState } from "@/components/empty-state";
 import { SelectField } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { searchContacts } from "@/lib/actions/contacts";
@@ -90,7 +92,11 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
 
       <ContactList clientId={clientId} tag={segmentId ? "" : tag} canSearch={!segmentId}>
         {contacts.length === 0 ? (
-          problem ? null : <p>{filtered ? "No contacts match these filters." : "No contacts yet. Add one or import a CSV file."}</p>
+          problem ? null : filtered ? (
+            <EmptyState icon={SearchX} title="No contacts match these filters">Change the tag or segment, or clear the filters.</EmptyState>
+          ) : (
+            <EmptyState icon={Users} title="No contacts yet">Add one or import a CSV file.</EmptyState>
+          )
         ) : (
           <ContactTable base={base} contacts={contacts} />
         )}

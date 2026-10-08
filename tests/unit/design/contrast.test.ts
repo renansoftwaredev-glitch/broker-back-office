@@ -80,3 +80,9 @@ test.each(CASES)("%s: %s on %s is at least %d:1", (theme, fg, bg, min) => {
 test.each(["lg", "xl", "2xl"])("shadow-%s maps to the ink-tinted --elev-md", (size) => {
   expect(css).toMatch(new RegExp(String.raw`--shadow-${size}:\s*var\(--elev-md\)`));
 });
+
+// The direction doc quotes shadcn's faint-ring class (focus-visible:ring-ring/50) as the thing to replace. Tailwind would turn that
+// quote into a real, dead rule if it scanned docs/, so globals.css keeps docs/ out of the class scan.
+test("Tailwind does not scan docs/ for class names", () => {
+  expect(css).toMatch(/@source not "\.\.\/\.\.\/docs";/);
+});

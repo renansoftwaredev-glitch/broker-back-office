@@ -1,7 +1,8 @@
 import { statSync } from "node:fs";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { expectColor } from "./helpers/color";
-import { hydrated } from "./helpers";
+import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
+import { createMember, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDesignData } from "./users";
 
 test("login page: Trifecta title and icons, Petrona loaded, theme from the cookie", async ({ page, context, request }) => {
   await page.goto("/login");
@@ -72,4 +73,131 @@ test("a form error names the problem with an icon", async ({ page }) => {
   await expect(alert.locator("svg")).toHaveCount(1);
   await expect(alert.locator("svg")).toHaveAttribute("aria-hidden", "true");
   await expect(page.getByLabel("Email")).toHaveAttribute("aria-invalid", "true");
+});
+
+// ---- the design pass on seeded data: one client with a spread of deals, tasks and a consent (see seedDesignData), one empty client
+
+const memberEmail = "e2e-design@example.com"; // this spec's own member, with its own TOTP factor
+const stamp = Date.now();
+const clientAName = `E2E Design ${stamp} Smith Heating and Air Conditioning of Greater Chicagoland`; // 72+ characters: later tasks check the long name
+const clientBName = `E2E Design Empty ${stamp}`;
+let member: Credentials;
+let clientA = 0;
+let clientB = 0;
+let seeded = { contactId: 0, dealId: 0 };
+
+// The new-client form, filled and sent. Returns the client's id, read from the /clients/<id>/contacts address it lands on.
+async function createClient(page: Page, name: string) {
+  await page.goto("/clients/new");
+  await hydrated(page);
+  await page.getByLabel("Name (required)", { exact: true }).fill(name);
+  await page.getByLabel("Time zone (required)").selectOption("America/Chicago");
+  await page.getByLabel("Location name (required)").fill("Main office");
+  await page.getByLabel("Industry pack (required)").selectOption({ label: "HVAC" });
+  await page.getByRole("button", { name: "Create client" }).click();
+  await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/);
+  return Number(/\/clients\/(\d+)\/contacts$/.exec(new URL(page.url()).pathname)![1]);
+}
+
+test.describe.serial("design pass", () => {
+  test.beforeAll(async () => {
+    script("seed-packs"); // the pack picker reads the packs table; seeding is idempotent
+    const { password } = await createMember(memberEmail);
+    member = { email: memberEmail, password, totpSecret: await enrollTotp(memberEmail, password) };
+  });
+  test.afterAll(async () => {
+    await deleteClientsNamed(clientAName);
+    await deleteClientsNamed(clientBName);
+    await deleteUserByEmail(memberEmail);
+  });
+  test.beforeEach(async ({ page }) => {
+    await loginWithMfa(page, member);
+  });
+
+  test("setup: two clients, one seeded", async ({ page }) => {
+    expect(clientAName.length).toBeGreaterThanOrEqual(72);
+    clientA = await createClient(page, clientAName);
+    clientB = await createClient(page, clientBName);
+    expect(clientA).toBeGreaterThan(0);
+    expect(clientB).toBeGreaterThan(clientA);
+    seeded = await seedDesignData(clientA, memberEmail);
+    expect(seeded.contactId).toBeGreaterThan(0);
+    expect(seeded.dealId).toBeGreaterThan(0);
+
+    await page.goto(`/clients/${clientA}/contacts`);
+    for (const name of ["Dana Design", "Eli Design", "Fay Design", "Gus Design", "Old Design"]) {
+      await expect(page.getByRole("link", { name })).toBeVisible();
+    }
+    await page.goto(`/clients/${clientA}/contacts/${seeded.contactId}`);
+    await expect(page.getByRole("heading", { name: "Dana Design" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Design open A" })).toBeVisible();
+    await page.goto(`/clients/${clientB}/contacts`);
+    await expect(page.getByRole("link", { name: "Dana Design" })).toHaveCount(0);
+  });
+
+  test("status badges show an icon and a word", async ({ page }) => {
+    await page.goto(`/clients/${clientA}/pipelines`);
+    const won = page.getByRole("region", { name: "Sold", exact: true }).getByRole("listitem").filter({ hasText: "Design won now" });
+    await expect(won).toContainText("Status: Won");
+    await expect(won.locator('[data-slot="status-badge"] svg')).toHaveCount(1);
+    await expect(won.locator('[data-slot="status-badge"] svg')).toHaveAttribute("aria-hidden", "true");
+    await page.goto(`/clients/${clientA}/contacts/${seeded.contactId}`);
+    await expect(page.getByRole("table", { name: "Consent in force" }).locator('[data-slot="status-badge"]')).toHaveText("Granted");
+    await expect(page.getByRole("table", { name: "Opportunities" }).locator('[data-slot="status-badge"]')).toHaveText("Open");
+    await page.goto("/tasks");
+    await expect(page.getByRole("listitem").filter({ hasText: "Design overdue" }).locator('[data-slot="status-badge"]')).toHaveText("Overdue");
+    await expect(page.getByRole("listitem").filter({ hasText: "Design tomorrow" }).locator('[data-slot="status-badge"]')).toHaveCount(0);
+    await page.goto(`/clients/${clientA}/opportunities/${seeded.dealId}`);
+    await expect(page.getByText("Status", { exact: true }).locator("xpath=following-sibling::dd[1]")).toHaveText("Open");
+  });
+
+  test("badge colours follow the theme", async ({ page, context }) => {
+    const colours = {
+      light: { won: ["oklch(0.47 0.105 158)", "oklch(0.958 0.03 158)"], lost: ["oklch(0.515 0.175 27)", "oklch(0.962 0.022 27)"], open: ["oklch(0.255 0.045 262)", "oklch(0.955 0.007 260)"] },
+      dark: { won: ["oklch(0.78 0.12 158)", "oklch(0.27 0.045 158)"], lost: ["oklch(0.71 0.15 25)", "oklch(0.27 0.05 25)"], open: ["oklch(0.955 0.006 260)", "oklch(0.265 0.032 263)"] },
+    } as const;
+    for (const theme of ["light", "dark"] as const) {
+      await context.addCookies([{ name: "theme", value: theme, url: "http://localhost:3000" }]);
+      await page.goto(`/clients/${clientA}/pipelines?view=list`);
+      for (const [status, deal] of [["won", "Design won now"], ["lost", "Design lost"], ["open", "Design open A"]] as const) {
+        const badge = page.getByRole("row").filter({ hasText: deal }).locator('[data-slot="status-badge"]');
+        await expectColor(badge, "color", colours[theme][status][0]);
+        await expectColor(badge, "background-color", colours[theme][status][1]);
+      }
+    }
+  });
+
+  test("empty states: icon tile, title and one sentence", async ({ page }) => {
+    await page.goto(`/clients/${clientB}/contacts`);
+    await expect(page.getByText("No contacts yet", { exact: true })).toBeVisible();
+    await expect(page.getByText("Add one or import a CSV file.")).toBeVisible();
+    // the title is a paragraph, not a heading, and the icon is decoration
+    await expect(page.getByRole("heading", { name: "No contacts yet" })).toHaveCount(0);
+    const empty = page.locator('[data-slot="empty-state"]');
+    await expect(empty).toHaveCount(1);
+    await expect(empty.locator("svg")).toHaveAttribute("aria-hidden", "true");
+
+    await page.goto(`/clients/${clientB}/pipelines?view=list`);
+    await expect(page.getByText("No deals in this pipeline yet", { exact: true })).toBeVisible();
+    await expect(page.getByText("Add a deal from a contact's page.")).toHaveCount(1);
+
+    await page.goto(`/tasks?client=${clientB}`);
+    await expect(page.getByText("No open tasks for this client", { exact: true })).toBeVisible();
+    await expect(page.getByText("Tasks assigned to you show here, soonest due first.")).toBeVisible();
+
+    await page.goto(`/clients/${clientA}/contacts?tag=no_such_tag`);
+    await expect(page.getByText("No contacts match these filters", { exact: true })).toBeVisible();
+    await expect(page.getByText("Change the tag or segment, or clear the filters.")).toBeVisible();
+  });
+
+  test("the destructive button keeps the brass focus ring", async ({ page }) => {
+    await page.goto(`/clients/${clientA}/contacts/${seeded.contactId}`);
+    await hydrated(page);
+    const trigger = page.getByRole("button", { name: "Delete contact" });
+    await trigger.focus();
+    await page.keyboard.press("Shift+Tab"); // a key press makes the next focus a keyboard focus (:focus-visible)
+    await page.keyboard.press("Tab");
+    await expect(trigger).toBeFocused();
+    await expectColor(trigger, "outline-color", "oklch(0.53 0.1 72)");
+  });
 });

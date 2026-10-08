@@ -2,8 +2,9 @@
 
 import { type DragEvent, useState } from "react";
 import { AppLink } from "@/components/app-link";
+import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
-import { type BoardCard, type BoardStage, statusLabel } from "@/lib/pipelines/board";
+import type { BoardCard, BoardStage } from "@/lib/pipelines/board";
 
 type Props = {
   clientId: number;
@@ -41,7 +42,8 @@ export function DealCard({ clientId, card, stages, pending, onMove, onDragStart,
       {card.contact && <span className="text-muted-foreground">{card.contact}</span>}
       <span>{card.value}</span>
       <span>
-        Status: <strong className={card.status === "open" ? "font-normal" : undefined}>{statusLabel(card.status)}</strong>
+        <span className="sr-only">Status: </span>
+        <StatusBadge status={card.status} />
       </span>
       <form
         method="post"

@@ -1,5 +1,8 @@
+import { ListChecks } from "lucide-react";
 import { AppLink } from "@/components/app-link";
 import { DoneButton } from "@/components/contact-forms";
+import { EmptyState } from "@/components/empty-state";
+import { StatusBadge } from "@/components/status-badge";
 import { SelectField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { getUserId, one, rows } from "@/lib/data/load";
@@ -49,7 +52,9 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
       </form>
 
       {tasks.length === 0 ? (
-        <p>{clientId ? "You have no open tasks for this client." : "You have no open tasks."}</p>
+        <EmptyState icon={ListChecks} title={clientId ? "No open tasks for this client" : "No open tasks"}>
+          Tasks assigned to you show here, soonest due first.
+        </EmptyState>
       ) : (
         <ul aria-label="Open tasks" className="flex flex-col gap-3">
           {tasks.map((task) => {
@@ -63,15 +68,9 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
                   <span className="font-medium">{task.title}</span>
                   <DoneButton taskId={task.id} title={task.title} />
                 </div>
-                <p className="text-sm text-muted-foreground">
-                  {task.due_at ? (
-                    <>
-                      {overdue && <strong className="text-foreground">Overdue, </strong>}
-                      Due {formatDateTime(task.due_at, client?.timezone ?? "UTC")}
-                    </>
-                  ) : (
-                    "No due date"
-                  )}
+                <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                  {overdue && <StatusBadge status="overdue" />}
+                  {task.due_at ? `Due ${formatDateTime(task.due_at, client?.timezone ?? "UTC")}` : "No due date"}
                 </p>
                 <p className="flex flex-wrap gap-x-4 text-sm">
                   {client && <AppLink href={`/clients/${task.client_id}/contacts`}>{client.name}</AppLink>}

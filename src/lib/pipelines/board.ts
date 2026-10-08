@@ -11,9 +11,6 @@ export type BoardCard = {
   contact: string | null;
 };
 
-const STATUS = { open: "Open", won: "Won", lost: "Lost" } as Record<string, string>;
-export const statusLabel = (status: string) => STATUS[status] ?? status;
-
 // The deal in its new stage. Its status follows the stage kind, the way public.move_opportunity sets it.
 export const moveCard = (card: BoardCard, stage: BoardStage): BoardCard => ({ ...card, stage_id: stage.id, status: stage.kind });
 

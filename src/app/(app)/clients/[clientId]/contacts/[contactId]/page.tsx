@@ -5,11 +5,11 @@ import { Collapsible, CustomFields, Details, Section, TaskList, Timeline } from 
 import { DeleteContactButton } from "@/components/delete-contact-button";
 import { EditContact } from "@/components/edit-contact";
 import { OpportunityForm, type StageGroup } from "@/components/opportunity-form";
+import { StatusBadge } from "@/components/status-badge";
 import { consentsInForce } from "@/lib/consents";
 import { getClient, getUserId, parseId, row, rows } from "@/lib/data/load";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { contactName, formatDateTime, formatMoney, formatPhone } from "@/lib/format";
-import { statusLabel } from "@/lib/pipelines/board";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Contact" };
@@ -127,7 +127,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
                     <AppLink href={`/clients/${clientId}/opportunities/${o.id}`}>{o.name}</AppLink>
                   </th>
                   <td>{stageNames.get(o.stage_id)}</td>
-                  <td>{statusLabel(o.status)}</td>
+                  <td><StatusBadge status={o.status} /></td>
                   <td className="num">{formatMoney(o.value_cents)}</td>
                 </tr>
               ))}
@@ -159,7 +159,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
                 <tr key={c.id}>
                   <td>{CHANNEL[c.channel as keyof typeof CHANNEL] ?? c.channel}</td>
                   <td>{c.purpose}</td>
-                  <td>{c.status}</td>
+                  <td><StatusBadge status={c.status} /></td>
                   <td>{c.source}</td>
                   <td>{when(c.captured_at)}</td>
                 </tr>

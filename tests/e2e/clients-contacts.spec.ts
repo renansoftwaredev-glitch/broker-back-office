@@ -137,7 +137,7 @@ test.describe.serial("clients and contacts", () => {
     await page.getByLabel("Segment").selectOption({ label: "Past customers without a plan" });
     await page.getByRole("button", { name: "Apply" }).click();
     await expect(row).toBeHidden();
-    await expect(page.getByText("No contacts match these filters.")).toBeVisible(); // an empty result, not a failed query
+    await expect(page.getByText("No contacts match these filters", { exact: true })).toBeVisible(); // an empty result, not a failed query
   });
 
   test("edits a contact and shows the new values", async ({ page }) => {
@@ -180,7 +180,7 @@ test.describe.serial("clients and contacts", () => {
     await openForm(page, "Record consent");
     await page.getByLabel("Status", { exact: true }).selectOption("granted");
     await page.getByRole("button", { name: "Record consent" }).click();
-    await expect(page.getByRole("table", { name: "Consent in force" })).toContainText("granted");
+    await expect(page.getByRole("table", { name: "Consent in force" })).toContainText("Granted");
   });
 
   test("deleting a contact asks first, then removes it", async ({ page }) => {

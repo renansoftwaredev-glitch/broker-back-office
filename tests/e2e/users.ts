@@ -4,6 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import { Secret, TOTP } from "otpauth";
 import type { Database } from "../../src/lib/database.types";
 import { findUserByEmail } from "../../scripts/shared";
+import { wallClockToIso } from "../../src/lib/time";
 
 const need = (name: string) => {
   const value = process.env[name];
@@ -56,6 +57,82 @@ export async function seedSyncErrors(jobId: number, count: number) {
   const rows = Array.from({ length: count }, (_, i) => ({ client_id: job.client_id, job_id: jobId, record_type: "contact", record_id: String(i + 1), message: `Error number ${i + 1}` }));
   const { error: insertError } = await admin.from("sync_errors").insert(rows);
   if (insertError) throw insertError;
+}
+
+// The design pass's data for one client built from the HVAC pack: five contacts, five deals in its first pipeline, four tasks
+// assigned to `assigneeEmail` and one consent. Every time is relative to now. Returns Dana's contact id and "Design open A"'s id.
+export async function seedDesignData(clientId: number, assigneeEmail: string): Promise<{ contactId: number; dealId: number }> {
+  const admin = adminClient();
+  const assignee = await findUserByEmail(admin, assigneeEmail);
+  if (!assignee) throw new Error(`No user ${assigneeEmail} to assign the tasks to`);
+  const DAY = 86_400_000;
+  const now = Date.now();
+  const at = (offsetMs = 0) => new Date(now + offsetMs).toISOString();
+  const must = <T>(result: { data: T; error: Error | null }): NonNullable<T> => {
+    if (result.error) throw result.error;
+    if (result.data === null || result.data === undefined) throw new Error("The seed query returned nothing");
+    return result.data;
+  };
+
+  const contacts = must(
+    await admin
+      .from("contacts")
+      .insert(
+        [
+          ["Dana", "Google Ads", 0], ["Eli", "Google Ads", 0], ["Fay", "Referral", 0], ["Gus", null, 0], ["Old", "Website", -8 * DAY],
+        ].map(([first_name, source, age]) => ({ client_id: clientId, first_name: first_name as string, last_name: "Design", source: source as string | null, created_at: at(age as number) })),
+      )
+      .select("id, first_name"),
+  );
+  const dana = contacts.find((c) => c.first_name === "Dana")!.id;
+
+  const pipeline = must(await admin.from("pipelines").select("id").eq("client_id", clientId).order("position").order("id").limit(1).single());
+  const stages = must(await admin.from("pipeline_stages").select("id, name").eq("pipeline_id", pipeline.id));
+  const stage = (name: string) => {
+    const found = stages.find((s) => s.name === name);
+    if (!found) throw new Error(`The first pipeline has no stage ${name}`);
+    return found.id;
+  };
+  const deals = must(
+    await admin
+      .from("opportunities")
+      .insert(
+        [
+          { name: "Design open A", value_cents: 100_000, stage: "New Lead", status: "open", contact_id: dana },
+          { name: "Design open B", value_cents: 250_000, stage: "Financing Pending", status: "open" },
+          { name: "Design won now", value_cents: 400_000, stage: "Sold", status: "won", closed_at: at() },
+          { name: "Design won old", value_cents: 900_000, stage: "Sold", status: "won", closed_at: at(-40 * DAY) },
+          { name: "Design lost", value_cents: 50_000, stage: "Lost", status: "lost", closed_at: at() },
+        ].map(({ stage: stageName, ...deal }) => ({ client_id: clientId, pipeline_id: pipeline.id, stage_id: stage(stageName), ...deal })),
+      )
+      .select("id, name"),
+  );
+
+  // ponytail: "today 23:59 Chicago" is in the past for the last minute of the local day; the specs that read it run well before that.
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+  const dueToday = wallClockToIso(`${today}T23:59`, "America/Chicago");
+  if (!dueToday) throw new Error(`Could not read today's date in Chicago from "${today}"`);
+  must(
+    await admin
+      .from("tasks")
+      .insert(
+        [
+          { title: "Design call today", due_at: dueToday },
+          { title: "Design overdue", due_at: at(-DAY) },
+          { title: "Design tomorrow", due_at: at(2 * DAY) },
+          { title: "Design done", due_at: at(-DAY), done_at: at() },
+        ].map((task) => ({ client_id: clientId, contact_id: dana, assignee_user_id: assignee.id, ...task })),
+      )
+      .select("id"),
+  );
+
+  must(
+    await admin
+      .from("consents")
+      .insert({ client_id: clientId, contact_id: dana, channel: "email", purpose: "marketing", status: "granted", source: "e2e", captured_at: at() })
+      .select("id"),
+  );
+  return { contactId: dana, dealId: deals.find((d) => d.name === "Design open A")!.id };
 }
 
 // Deletes one agency; its members' memberships and all its clients' data go with it (on delete cascade).

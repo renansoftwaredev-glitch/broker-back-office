@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { stageChangeText } from "@/lib/format";
-import { type BoardCard, type Moves, moveCard, statusLabel, stillPending, withMoves, without } from "@/lib/pipelines/board";
+import { type BoardCard, type Moves, moveCard, stillPending, withMoves, without } from "@/lib/pipelines/board";
 
 const card = (id: number, stage_id: number): BoardCard => ({ id, name: `Deal ${id}`, value: "$1.00", status: "open", stage_id, contact: null });
 const sold = { id: 12, name: "Sold", kind: "won" };
@@ -40,12 +40,6 @@ describe("moves laid over the server's cards", () => {
     const left = without(moves, 1);
     expect(Object.keys(left)).toEqual(["2"]);
     expect(withMoves(server, left).map((c) => c.stage_id)).toEqual([10, 12, 10]);
-  });
-});
-
-describe("statusLabel", () => {
-  it("writes the status in words", () => {
-    expect([statusLabel("open"), statusLabel("won"), statusLabel("lost")]).toEqual(["Open", "Won", "Lost"]);
   });
 });
 

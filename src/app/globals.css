@@ -2,6 +2,9 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
+/* The direction doc quotes class names (such as focus-visible:ring-ring/50) as examples; Tailwind must not turn them into rules. */
+@source not "../../docs";
+
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {

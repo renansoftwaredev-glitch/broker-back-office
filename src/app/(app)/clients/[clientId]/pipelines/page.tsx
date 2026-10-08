@@ -1,9 +1,11 @@
+import { Kanban } from "lucide-react";
 import { AppLink } from "@/components/app-link";
+import { EmptyState } from "@/components/empty-state";
 import { PipelineBoard } from "@/components/pipeline-board";
+import { StatusBadge } from "@/components/status-badge";
 import { one, parseId, rows } from "@/lib/data/load";
 import { contactName, formatMoney } from "@/lib/format";
 import { positiveInt } from "@/lib/ids";
-import { statusLabel } from "@/lib/pipelines/board";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Pipelines" };
@@ -87,12 +89,12 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
           </ul>
         </nav>
       </div>
-      <p className="text-sm text-muted-foreground">Add a deal from a contact&apos;s page.</p>
+      {!(list && deals.length === 0) && <p className="text-sm text-muted-foreground">Add a deal from a contact&apos;s page.</p>}
       {found.length > DEAL_LIMIT && <p className="text-sm">Showing the newest {DEAL_LIMIT} deals.</p>}
 
       {list ? (
         deals.length === 0 ? (
-          <p>No deals in this pipeline yet.</p>
+          <EmptyState icon={Kanban} title="No deals in this pipeline yet">Add a deal from a contact&apos;s page.</EmptyState>
         ) : (
           <div className="overflow-x-auto">
             <table className="data-table">
@@ -112,7 +114,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
                       {deal.contact_id && deal.contact ? <AppLink href={`/clients/${clientId}/contacts/${deal.contact_id}`}>{deal.contact}</AppLink> : "None"}
                     </td>
                     <td>{stageName.get(deal.stage_id)}</td>
-                    <td>{statusLabel(deal.status)}</td>
+                    <td><StatusBadge status={deal.status} /></td>
                     <td className="num">{formatMoney(deal.value_cents)}</td>
                   </tr>
                 ))}

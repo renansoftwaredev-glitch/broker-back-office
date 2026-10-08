@@ -4,10 +4,10 @@ import { TaskForm } from "@/components/contact-forms";
 import { Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { MoveStageForm } from "@/components/move-stage-form";
 import { EditOpportunity } from "@/components/opportunity-form";
+import { StatusBadge } from "@/components/status-badge";
 import { getClient, getUserId, one, parseId, row, rows } from "@/lib/data/load";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { contactName, formatDateTime, formatMoney } from "@/lib/format";
-import { statusLabel } from "@/lib/pipelines/board";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Opportunity" };
@@ -60,7 +60,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
           items={[
             ["Pipeline", one(deal.pipelines)?.name],
             ["Stage", stageNames.get(deal.stage_id)],
-            ["Status", statusLabel(deal.status)],
+            ["Status", <StatusBadge key="status" status={deal.status} />], // key: the tuple is an array literal to the lint rule
             ["Value", formatMoney(deal.value_cents)],
             ["Contact", contact && deal.contact_id ? <AppLink href={`/clients/${clientId}/contacts/${deal.contact_id}`}>{contactName(contact)}</AppLink> : null],
             ["Closed", deal.closed_at ? when(deal.closed_at) : "Still open"],
