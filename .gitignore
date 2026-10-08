@@ -51,3 +51,6 @@ next-env.d.ts
 
 # Screenshots for visual review (never committed)
 /docs/screenshots/
+
+# Demo workspace sign-in details (npm run demo:seed writes the password here)
+/.demo/

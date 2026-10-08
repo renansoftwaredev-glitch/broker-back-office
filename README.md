@@ -41,6 +41,7 @@ Deploying to a hosted Supabase project and Vercel: follow [`docs/go-live.md`](do
 | `npm run test:int` | Vitest integration tests (`tests/integration`): the sync worker and its route against the local database. Needs local Supabase and `.env.local`; `GHL_BASE_URL` is forced to an address where nothing listens, so no test reaches GHL; it stops with a message when the database holds sync jobs that are not the test's |
 | `npm run test:e2e` | Playwright end-to-end tests (`tests/e2e`). Playwright always starts its own dev server, with `GHL_BASE_URL` set to a local mock so that no test reaches GHL; with port 3000 taken it stops with an error, so stop your own dev server first |
 | `npm run gen:types` | Regenerate `src/lib/database.types.ts` from the local database |
+| `npm run demo:seed` / `demo:reset` | Build, or delete and rebuild, the local demo workspace of five sample clients for showing prospects. Refuses any database that is not local. See [`docs/demo.md`](docs/demo.md) |
 
 ## Sync worker
 

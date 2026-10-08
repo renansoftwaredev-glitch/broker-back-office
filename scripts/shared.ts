@@ -15,6 +15,28 @@ export function serviceClient(): SupabaseClient<Database> {
   return createClient<Database>(url, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } });
 }
 
+// True only for an address on this machine: localhost, 127.0.0.1 or [::1], exactly. Hosts that merely start with one of them
+// ("localhost.example.com") and anything that is not a URL are not local.
+export function isLocalUrl(url: string): boolean {
+  try {
+    return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+// serviceClient() for the scripts that write and delete a lot (the demo seed): it refuses to return a client unless the Supabase URL is local,
+// so a .env.local that points at a hosted project can never be written to by mistake. The message names the host only, never a key.
+export function localServiceClient(): SupabaseClient<Database> {
+  const client = serviceClient();
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
+  if (!isLocalUrl(url)) {
+    const host = URL.canParse(url) ? new URL(url).host : "an address that is not a URL";
+    throw new Error(`Refusing to run: NEXT_PUBLIC_SUPABASE_URL points at ${host}, not at this machine. This script only runs against a local Supabase (localhost, 127.0.0.1 or [::1]). Nothing was changed.`);
+  }
+  return client;
+}
+
 // ponytail: scans all users page by page (the admin API has no get-by-email); fine for a small team.
 export async function findUserByEmail(db: SupabaseClient<Database>, email: string) {
   const wanted = email.toLowerCase();

@@ -21,7 +21,8 @@ async function main() {
   const { email, role } = parseArgs(process.argv.slice(2));
   const db = serviceClient();
 
-  const { data: agencies, error: agencyError } = await db.from("agencies").select("id").limit(2);
+  // The demo workspace (npm run demo:seed) is not the team's agency, so it does not count here.
+  const { data: agencies, error: agencyError } = await db.from("agencies").select("id").eq("is_demo", false).limit(2);
   if (agencyError) throw agencyError;
   if (agencies.length === 0) throw new Error("No agency exists yet. Create it first (docs/go-live.md, step 'Agency and first owner').");
   if (agencies.length > 1) throw new Error("More than one agency exists; this script supports a single agency only.");
