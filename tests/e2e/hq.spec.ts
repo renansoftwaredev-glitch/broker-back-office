@@ -20,6 +20,7 @@ async function cell(page: Page, client: string, column: string) {
 
 test.describe.serial("agency hq", () => {
   test.beforeAll(async () => {
+    test.setTimeout(12 * 60_000); // seedHqClients may wait up to 10 minutes for a week or month boundary to pass
     const created = await createMemberInEmptyAgency(ownerEmail); // names the agency, so global setup removes it after a crashed run
     agencyId = created.agencyId;
     owner = { email: ownerEmail, password: created.password, totpSecret: await enrollTotp(ownerEmail, created.password) };
@@ -140,6 +141,7 @@ test.describe.serial("agency hq, owner of one agency and staff of another", () =
   let otherAgency = 0;
   let own = { alpha: 0, beta: 0, gamma: 0 };
   test.beforeAll(async () => {
+    test.setTimeout(12 * 60_000); // seedHqClients may wait up to 10 minutes for a week or month boundary to pass
     const created = await createMemberInEmptyAgency(mixedEmail);
     ownAgency = created.agencyId;
     mixed = { email: mixedEmail, password: created.password, totpSecret: await enrollTotp(mixedEmail, created.password) };

@@ -24,7 +24,7 @@ export const CANCELLED_AT = "2000-01-01T00:00:00.000Z";
 export type TestClient = { id: number; name: string; locationId: string; token: string };
 type JobOptions = { direction?: "export" | "import"; mode?: "contacts_only" | "full" };
 
-const ok = <T>(result: { data: T; error: { code?: string; message?: string } | null }, what: string): NonNullable<T> => {
+export const ok = <T>(result: { data: T; error: { code?: string; message?: string } | null }, what: string): NonNullable<T> => {
   if (result.error || result.data === null) throw new Error(`fixture: could not ${what}: ${result.error?.code} ${result.error?.message}`);
   return result.data as NonNullable<T>;
 };

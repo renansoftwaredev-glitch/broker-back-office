@@ -13,6 +13,9 @@ type Named = { first_name: string | null; last_name: string | null; email: strin
 export const contactName = (c: Named) =>
   [c.first_name, c.last_name].filter(Boolean).join(" ") || c.email || formatPhone(c.phone) || "Unnamed contact";
 
+/** A whole number with thousands separators: 1,234. */
+export const formatCount = (n: number) => n.toLocaleString("en-US");
+
 export const formatMoney = (cents: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(cents / 100);
 
 // In the client's own time zone, which is the one its customers and appointments live in.

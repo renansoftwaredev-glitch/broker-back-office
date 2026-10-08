@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(21);
+select plan(24);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -69,6 +69,13 @@ insert into contacts (client_id, first_name, created_at)
     (now() - interval '70 days')) v (at)
   where c.name = 'B';
 
+-- B also has two contacts dated in the future (2 days ahead, and the year 10000): a member can insert any date, and neither is a lead yet.
+insert into contacts (client_id, first_name, created_at)
+  select c.id, 'b-future', v.at
+  from clients c
+  cross join lateral (values (now() + interval '2 days'), ('10000-01-01 00:00:00+00'::timestamptz)) v (at)
+  where c.name = 'B';
+
 -- Deals. A: open 1000 and 2500, one lost; won 100 just before and 250 just after the start of its local month.
 insert into opportunities (client_id, pipeline_id, stage_id, name, value_cents, status, closed_at)
   select c.id, p.id, s.id, 'deal', v.cents, v.st, v.closed
@@ -82,6 +89,13 @@ insert into opportunities (client_id, pipeline_id, stage_id, name, value_cents, 
     (400, 'lost', now()),
     (100, 'won', m.mo - interval '1 minute'),
     (250, 'won', m.mo + interval '1 minute')) v (cents, st, closed)
+  where c.name = 'A';
+-- A also has a won deal closed in the future (a member can insert any date): it is not won this month.
+insert into opportunities (client_id, pipeline_id, stage_id, name, value_cents, status, closed_at)
+  select c.id, p.id, s.id, 'future deal', 5000, 'won', now() + interval '1 day'
+  from clients c
+  join pipelines p on p.client_id = c.id
+  join pipeline_stages s on s.pipeline_id = p.id
   where c.name = 'A';
 -- T: won 7 just before and 70 just after the start of its local month.
 insert into opportunities (client_id, pipeline_id, stage_id, name, value_cents, status, closed_at)
@@ -102,6 +116,13 @@ insert into tasks (client_id, title, due_at, done_at)
     (now() - interval '1 hour', null),
     (now() - interval '2 hours', now()),
     (now() + interval '1 day', null)) v (due, done)
+  where c.name = 'A';
+
+-- A also has two open tasks with a due date no one would enter (a member can insert any date): one in BC, one 6 years back. Neither is dated or counted.
+insert into tasks (client_id, title, due_at)
+  select c.id, 'ancient task', v.due
+  from clients c
+  cross join lateral (values ('0044-03-15 12:00:00+00 BC'::timestamptz), (now() - interval '6 years')) v (due)
   where c.name = 'A';
 
 -- Sync jobs. A: done, then failed (the failed one has the higher id).
@@ -127,6 +148,9 @@ select ok((select oldest_overdue_on = today - 5 from agency_hq_summary() where n
 select is((select last_sync_status from agency_hq_summary() where name = 'A'), 'failed', 'last_sync_status is the newest job''s status');
 select is((select row(open_value_cents, won_month_cents, overdue_tasks, last_sync_status, billing_status)::text from agency_hq_summary() where name = 'B'), '(0,0,0,,)', 'a client with no data gets zeros and nulls, not a missing row');
 select is((select billing_status || ':' || monthly_fee_cents from agency_hq_summary() where name = 'A'), 'active:49700', 'owner gets the billing columns');
+select is((select leads_7d = 1 and last_lead_on = today - 6 from agency_hq_summary() where name = 'B'), true, 'a contact dated in the future is not a lead: it does not count and does not hide a quiet client');
+select is((select overdue_tasks = 2 and oldest_overdue_on = today - 5 from agency_hq_summary() where name = 'A'), true, 'an open task due in BC or more than 5 years back is ignored');
+select is((select won_month_cents from agency_hq_summary() where name = 'A'), 250::bigint, 'a deal won in the future is not won this month');
 select is((select client_since from agency_hq_summary() where name = 'T'), '2026-01-16'::date, 'client_since is the creation date in the client''s own time zone');
 
 -- ---------------------------------------------------------------- staff S (MFA done)

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { BillingStatus } from "@/lib/hq/flags";
 import { billableClientIds, filterHq, type HqRow, parseShow, summarizeHq, toHqRows } from "@/lib/hq/summary";
 
@@ -53,6 +53,22 @@ describe("summarizeHq", () => {
     const { clients } = summarizeHq([row({ name: "Chicago", today: "2026-10-08", ...stale }), row({ name: "Tokyo", today: "2026-10-09", ...stale })], true);
     expect(clients.find((c) => c.name === "Chicago")!.flags).toEqual([]);
     expect(clients.find((c) => c.name === "Tokyo")!.flags).toEqual(["overdue_work"]);
+  });
+
+  it("one row with an unreadable date gets no flags and is logged by name only; the other rows still flag, sort and total", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const bad = row({ name: "Bad dates", last_lead_on: "10000-01-01", oldest_overdue_on: "-000100-01-01", ...failing });
+      const { clients, tiles } = summarizeHq([bad, row({ name: "Fine", ...failing })], true);
+      expect(clients.find((c) => c.name === "Bad dates")!.flags).toEqual([]);
+      expect(clients.find((c) => c.name === "Fine")!.flags).toEqual(["sync_failed"]);
+      expect(tiles.attention).toBe(1);
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(log.mock.calls)).not.toMatch(/10000|Bad dates/); // the error name, never the value or the client
+      expect(log.mock.calls[0]![1]).toEqual({ code: "RangeError" });
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("MRR sums active and past_due fees only; a client with no billing row adds nothing", () => {

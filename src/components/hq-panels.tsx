@@ -2,12 +2,10 @@ import { AlarmClock, ArrowUpRight, CalendarClock, CreditCard, Hourglass, type Lu
 import Link from "next/link";
 import { AppLink } from "@/components/app-link";
 import { StatusBadge } from "@/components/status-badge";
-import { formatMoney } from "@/lib/format";
+import { formatCount, formatMoney } from "@/lib/format";
 import { FLAG_LABELS, type FlagKey } from "@/lib/hq/flags";
-import type { HqClient, HqTiles } from "@/lib/hq/summary";
+import type { HqListClient, HqTiles } from "@/lib/hq/summary";
 import { statusLabel } from "@/lib/sync/describe";
-
-const formatCount = (n: number) => n.toLocaleString("en-US");
 
 type Cell = { label: string; value: string; href: string; action: string };
 
@@ -86,7 +84,7 @@ const NotShown = () => (
 
 // One row per client. The billing columns are for owners and admins; a client with no billing record links to the tab that makes one.
 // The table scrolls sideways inside its card when a narrow window is too small for the columns.
-export function HqTable({ clients, money }: { clients: (HqClient & { pack: string | null; billable: boolean })[]; money: boolean }) {
+export function HqTable({ clients, money }: { clients: HqListClient[]; money: boolean }) {
   return (
     <div className="card overflow-x-auto">
       <table className="data-table">

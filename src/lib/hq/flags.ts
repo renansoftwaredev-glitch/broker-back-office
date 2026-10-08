@@ -66,8 +66,9 @@ export function clientFlags(summary: FlagInput, today: string): FlagKey[] {
   if (billing === "canceled") return [];
   const flags: FlagKey[] = [];
 
-  // Live since the go-live date when there is a billing record, otherwise since the client was added.
-  const live = billing === null ? summary.client_since : summary.went_live_on;
+  // Live since the go-live date. Without one, a client being onboarded (a start date, no go-live) is not live yet, and any other client
+  // (no billing record, or a record with neither date) is live since it was added.
+  const live = summary.went_live_on ?? (summary.started_on === null ? summary.client_since : null);
   if (live !== null && daysBetween(live, today) >= LIVE_DAYS && (summary.last_lead_on === null || daysBetween(summary.last_lead_on, today) >= NO_LEADS_DAYS)) {
     flags.push("no_leads");
   }

@@ -2,13 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { type FormEvent, useState } from "react";
+import { statusWord } from "@/components/status-badge";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { type BillingInput, saveClientBilling } from "@/lib/actions/billing";
-import type { BillingStatus } from "@/lib/hq/flags";
-
-const STATUS_LABELS: Record<BillingStatus, string> = { active: "Active", past_due: "Past due", paused: "Paused", canceled: "Canceled" };
+import { BILLING_STATUSES } from "@/lib/hq/flags";
 
 const MONEY_HINT = "Dollars, for example 497 or 497.50";
 
@@ -44,8 +43,8 @@ export function BillingForm({ clientId, values }: { clientId: number; values: Om
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} onChange={() => setSaved(false)} noValidate className="card flex max-w-xl flex-col gap-4 p-5">
       <SelectField label="Billing status" id="billing_status" defaultValue={values.billing_status} error={fieldErrors.billing_status}>
-        {Object.entries(STATUS_LABELS).map(([value, label]) => (
-          <option key={value} value={value}>{label}</option>
+        {BILLING_STATUSES.map((value) => (
+          <option key={value} value={value}>{statusWord(value)}</option>
         ))}
       </SelectField>
       <div className="grid gap-4 sm:grid-cols-2">

@@ -19,6 +19,9 @@ const KNOWN = new Map<string, { word: string; Icon: LucideIcon; tone: string }>(
   ["canceled", { word: "Canceled", Icon: CircleX, tone: BAD }],
 ]);
 
+/** The word a status shows ("past_due" is "Past due"); a status this does not know is its own text. */
+export const statusWord = (status: string) => KNOWN.get(status)?.word ?? status;
+
 /** A 24 px pill. Any status that is not one of the eleven shows its own text on the quiet fill, with no icon. */
 export function StatusBadge({ status }: { status: string }) {
   const known = KNOWN.get(status);

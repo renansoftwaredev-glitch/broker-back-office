@@ -32,16 +32,32 @@ export function billableClientIds(clients: { id: number; agency_id: number }[], 
 
 export type HqClient = HqRow & { flags: FlagKey[] };
 
+// A client as the HQ page shows it: flagged, with its pack label and whether the viewer manages billing in its agency.
+export type HqListClient = HqClient & { pack: string | null; billable: boolean };
+
 // mrrCents and renewals are null when the viewer may not see money (staff).
 export type HqTiles = { mrrCents: number | null; renewals: number | null; attention: number; wonCents: number; newLeads: number };
 
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 const bills = (client: HqRow) => client.billing_status === "active" || client.billing_status === "past_due";
 
+// The flags of one row. HQ is the page every sign-in lands on, so one row with a date that cannot be read (a RangeError from the date
+// arithmetic) gets no flags and is logged by error name only, instead of taking the page down for everyone. Any other error is a bug and
+// still throws.
+function flagsOf(row: HqRow): FlagKey[] {
+  try {
+    return clientFlags(row, row.today);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    console.error("could not flag a client on the HQ page", { code: error.name }); // the name only: the message holds the bad value
+    return [];
+  }
+}
+
 // Flags each client against its own local date, sorts the most flagged first (then by name, then id), and totals the tiles.
 export function summarizeHq(rows: HqRow[], money: boolean): { clients: HqClient[]; tiles: HqTiles } {
   const clients = rows
-    .map((row) => ({ ...row, flags: clientFlags(row, row.today) }))
+    .map((row) => ({ ...row, flags: flagsOf(row) }))
     .sort((a, b) => b.flags.length - a.flags.length || a.name.localeCompare(b.name, "en") || a.client_id - b.client_id);
   return {
     clients,

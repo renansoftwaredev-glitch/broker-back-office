@@ -6,9 +6,8 @@ import { EmptyState } from "@/components/empty-state";
 import { StatusBadge } from "@/components/status-badge";
 import type { DueTask } from "@/lib/dashboard/load";
 import { type DashboardSummary, LEAD_SOURCE_LIMIT } from "@/lib/dashboard/summary";
-import { formatMoney } from "@/lib/format";
+import { formatCount, formatMoney } from "@/lib/format";
 
-const formatCount = (n: number) => n.toLocaleString("en-US");
 /** "1 deal", "2 deals". */
 const count = (n: number, word: string) => `${formatCount(n)} ${word}${n === 1 ? "" : "s"}`;
 

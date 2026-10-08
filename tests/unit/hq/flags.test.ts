@@ -27,11 +27,17 @@ describe("clientFlags", () => {
     expect(clientFlags({ ...base, last_lead_on: null, client_since: "2026-09-08" }, TODAY)).toEqual(["no_leads"]);
   });
 
-  it("with a billing record, live means went_live_on", () => {
+  it("with a billing record, live means went_live_on; a start date with no go-live means not live yet", () => {
     const billed = { ...base, billing_status: "active" as const, last_lead_on: null, client_since: "2025-01-01" };
-    expect(clientFlags({ ...billed, went_live_on: null }, TODAY)).toEqual([]);
+    expect(clientFlags({ ...billed, started_on: "2026-10-07", went_live_on: null }, TODAY)).toEqual([]);
     expect(clientFlags({ ...billed, went_live_on: "2026-09-09" }, TODAY)).toEqual([]);
     expect(clientFlags({ ...billed, went_live_on: "2026-09-08" }, TODAY)).toEqual(["no_leads"]);
+  });
+
+  it("a billing record with a status and a fee only (both dates empty) is live since client_since, so no new leads can fire", () => {
+    const billed = { ...base, billing_status: "active" as const, last_lead_on: null, started_on: null, went_live_on: null };
+    expect(clientFlags({ ...billed, client_since: "2026-09-08" }, TODAY)).toEqual(["no_leads"]);
+    expect(clientFlags({ ...billed, client_since: "2026-09-09" }, TODAY)).toEqual([]);
   });
 
   it("the no-leads window fits inside the lead history that agency_hq_summary reads (about 60 days)", () => {

@@ -4,7 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import { Secret, TOTP } from "otpauth";
 import type { Database } from "../../src/lib/database.types";
 import { findUserByEmail } from "../../scripts/shared";
-import { addDays, localDate, wallClockToIso } from "../../src/lib/time";
+import { addDays, localDate, localPeriod, wallClockToIso } from "../../src/lib/time";
 
 const need = (name: string) => {
   const value = process.env[name];
@@ -24,6 +24,12 @@ function localSupabaseUrl() {
 
 const options = { auth: { autoRefreshToken: false, persistSession: false } };
 const adminClient = () => createClient<Database>(localSupabaseUrl(), need("SUPABASE_SERVICE_ROLE_KEY"), options);
+
+// Unwraps a seed query: its row(s), or an error saying what could not be done.
+const must = <T>(result: { data: T; error: { message: string } | null }, what = "run a seed query"): NonNullable<T> => {
+  if (result.error || result.data === null || result.data === undefined) throw new Error(`Could not ${what}: ${result.error?.message ?? "no row"}`);
+  return result.data as NonNullable<T>;
+};
 
 export const totp = (secret: string) => new TOTP({ secret: Secret.fromBase32(secret) });
 export const randomPassword = () => randomBytes(12).toString("hex");
@@ -68,11 +74,6 @@ export async function seedDesignData(clientId: number, assigneeEmail: string): P
   const DAY = 86_400_000;
   const now = Date.now();
   const at = (offsetMs = 0) => new Date(now + offsetMs).toISOString();
-  const must = <T>(result: { data: T; error: Error | null }): NonNullable<T> => {
-    if (result.error) throw result.error;
-    if (result.data === null || result.data === undefined) throw new Error("The seed query returned nothing");
-    return result.data;
-  };
 
   const contacts = must(
     await admin
@@ -159,10 +160,6 @@ export async function seedLongContact(clientId: number, email: string, source: s
 // checklist of five tasks) and an open deal "Checklist sourced" at Sales / Sourced (which has none). Returns the deal ids.
 export async function seedChecklistDeals(clientId: number): Promise<{ live: number; sourced: number }> {
   const admin = adminClient();
-  const must = <T>(result: { data: T; error: Error | null }, what: string): NonNullable<T> => {
-    if (result.error || result.data === null) throw new Error(`Could not ${what}: ${result.error?.message ?? "no row"}`);
-    return result.data as NonNullable<T>;
-  };
   const contact = must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Casey", last_name: "Checklist" }).select("id").single(), "make the contact");
   const deal = async (pipelineKey: string, stageKey: string, name: string, won: boolean) => {
     const pipeline = must(await admin.from("pipelines").select("id").match({ client_id: clientId, key: pipelineKey }).single(), `find pipeline ${pipelineKey}`);
@@ -185,6 +182,18 @@ export async function addMemberToAgency(email: string, agencyId: number, role: "
   return { email, password };
 }
 
+// HQ counts "this week" and "this month" in each client's own time zone, and the specs seed rows at the moment they run. A run that straddles
+// a local Monday midnight or the 1st of the month would move those rows into the previous period between seeding and the page load. So
+// when one of those boundaries is within `marginMs` ahead, this waits until the boundary has passed; the rows seeded after it then stay in
+// the current period for days. (The clock this reads is the machine's; the local database runs on the same one.) A run can wait up to
+// `marginMs`, about once in a thousand runs, so the hook that calls it needs a timeout above `marginMs`.
+export async function waitPastPeriodBoundary(timeZones: string[], marginMs = 10 * 60_000): Promise<void> {
+  const now = new Date();
+  const ends = timeZones.flatMap((zone) => (["week", "month"] as const).map((unit) => Date.parse(localPeriod(unit, now, zone).end)));
+  const next = Math.max(...ends.filter((end) => end - now.getTime() <= marginMs), 0); // the furthest boundary within the margin, if any
+  if (next > 0) await new Promise((resolve) => setTimeout(resolve, next - now.getTime() + 5_000));
+}
+
 // Three clients for the Agency HQ page, in three time zones. "Today" below is each client's own local date; every time is relative to now.
 //   HQ Alpha (Chicago): billing active, $497.00 a month, started 90 days ago, live 60 days ago, term ends in 10 days; two leads and one imported
 //     contact; one open deal ($1,000.00) and one won now ($2,000.00); a task 5 days overdue; sync done, then failed.
@@ -192,14 +201,11 @@ export async function addMemberToAgency(email: string, agencyId: number, role: "
 //   HQ Gamma (UTC): no billing record, one lead.
 // Returns the client ids.
 export async function seedHqClients(agencyId: number): Promise<{ alpha: number; beta: number; gamma: number }> {
+  await waitPastPeriodBoundary(["America/Chicago", "UTC"]); // Alpha's week and month are Chicago's, Gamma's lead counts in UTC's week
   const admin = adminClient();
   const DAY = 86_400_000;
   const now = new Date();
   const at = (offsetMs = 0) => new Date(now.getTime() + offsetMs).toISOString();
-  const must = <T>(result: { data: T; error: { message: string } | null }, what: string): NonNullable<T> => {
-    if (result.error || result.data === null || result.data === undefined) throw new Error(`Could not ${what}: ${result.error?.message ?? "no row"}`);
-    return result.data as NonNullable<T>;
-  };
   const client = async (name: string, timezone: string, created_at?: string) =>
     must(await admin.from("clients").insert({ agency_id: agencyId, name, timezone, ...(created_at ? { created_at } : {}) }).select("id").single(), `make ${name}`).id;
   const billing = async (client_id: number, timezone: string, billing_status: string, monthly_fee_cents: number, started: number, live: number, ends: number) => {

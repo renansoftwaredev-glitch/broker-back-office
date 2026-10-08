@@ -1,6 +1,6 @@
 import "server-only";
 import { canManageBilling, getMemberRoles, getPackNames, rows } from "@/lib/data/load";
-import { billableClientIds, type HqClient, type HqTiles, type RawHqRow, summarizeHq, toHqRows } from "@/lib/hq/summary";
+import { billableClientIds, type HqListClient, type HqTiles, type RawHqRow, summarizeHq, toHqRows } from "@/lib/hq/summary";
 import { toSidebarClients } from "@/lib/shell";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -11,7 +11,7 @@ import { createServerSupabase } from "@/lib/supabase/server";
 //   sends no billing columns for the client, and its Billing and fee cells say "not shown" instead of "No billing record".
 // ponytail: PostgREST returns at most 1,000 rows (max_rows in supabase/config.toml), so an agency with more clients sees a partial HQ.
 // Page the call, or move the totals into SQL, when an agency gets near that.
-export async function loadHq(): Promise<{ clients: (HqClient & { pack: string | null; billable: boolean })[]; tiles: HqTiles; money: boolean }> {
+export async function loadHq(): Promise<{ clients: HqListClient[]; tiles: HqTiles; money: boolean }> {
   const supabase = await createServerSupabase();
   const [summary, roles, packs, agencies] = await Promise.all([
     supabase.rpc("agency_hq_summary"),

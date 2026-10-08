@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { CHECKLIST_CONFLICT, checklistTasks } from "@/lib/checklists";
-import { Fixture } from "./db";
+import { Fixture, ok } from "./db";
 
 // The "added once" rule is the database's: tasks_checklist_once, reached through the same upsert the action sends.
 
@@ -11,13 +11,8 @@ let stageId: number;
 let pipelineId: number;
 const items = [{ title: "Day 1 check-in", due_in_days: 1 }, { title: "Day 3 check-in", due_in_days: 3 }, { title: "Day 30 report", due_in_days: 30 }];
 
-const must = <T>(result: { data: T; error: { code?: string; message?: string } | null }, what: string): NonNullable<T> => {
-  if (result.error || result.data === null) throw new Error(`could not ${what}: ${result.error?.code} ${result.error?.message}`);
-  return result.data as NonNullable<T>;
-};
-
 const newDeal = async (name: string) =>
-  must(await fx.admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipelineId, stage_id: stageId, contact_id: contactId, name }).select("id").single(), "make a deal").id;
+  ok(await fx.admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipelineId, stage_id: stageId, contact_id: contactId, name }).select("id").single(), "make a deal").id;
 
 const press = (deal: number) => {
   const rows = checklistTasks(items, new Date(), "UTC").map((t) => ({ ...t, client_id: clientId, contact_id: contactId, opportunity_id: deal, checklist_stage_id: stageId }));
@@ -33,9 +28,9 @@ const taskCount = async (deal: number) => {
 beforeAll(async () => {
   fx = await Fixture.create();
   clientId = (await fx.client("Checklist", { connect: false, vault: false })).id;
-  pipelineId = must(await fx.admin.from("pipelines").insert({ client_id: clientId, key: "delivery", name: "Delivery" }).select("id").single(), "make a pipeline").id;
-  stageId = must(await fx.admin.from("pipeline_stages").insert({ client_id: clientId, pipeline_id: pipelineId, key: "live", name: "Live", checklist: items }).select("id").single(), "make a stage").id;
-  contactId = must(await fx.admin.from("contacts").insert({ client_id: clientId, first_name: "Casey" }).select("id").single(), "make a contact").id;
+  pipelineId = ok(await fx.admin.from("pipelines").insert({ client_id: clientId, key: "delivery", name: "Delivery" }).select("id").single(), "make a pipeline").id;
+  stageId = ok(await fx.admin.from("pipeline_stages").insert({ client_id: clientId, pipeline_id: pipelineId, key: "live", name: "Live", checklist: items }).select("id").single(), "make a stage").id;
+  contactId = ok(await fx.admin.from("contacts").insert({ client_id: clientId, first_name: "Casey" }).select("id").single(), "make a contact").id;
 });
 afterAll(async () => {
   await fx.cleanup();
@@ -54,7 +49,7 @@ test("concurrent presses add each checklist task once", async () => {
 test("a deleted checklist task is added again", async () => {
   const deal = await newDeal("Deleted task");
   expect((await press(deal)).data).toHaveLength(items.length);
-  const removed = must(await fx.admin.from("tasks").delete().eq("opportunity_id", deal).eq("checklist_item", 1).select("id"), "delete a task");
+  const removed = ok(await fx.admin.from("tasks").delete().eq("opportunity_id", deal).eq("checklist_item", 1).select("id"), "delete a task");
   expect(removed).toHaveLength(1);
   const again = await press(deal);
   expect(again.error).toBeNull();
