@@ -543,7 +543,7 @@ isOneToOne: false
 { Args: { "p_client_id": number }; Returns: string
                            },
 "import_contacts":
-{ Args: { "p_client_id": number,"p_rows": Json }; Returns: {
+{ Args: { "p_client_id": number,"p_fill_only"?: boolean,"p_rows": Json }; Returns: {
               "contact_id": number,"created": boolean,"idx": number
             }[]
                            },

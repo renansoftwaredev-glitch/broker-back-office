@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { GhlClient } from "@/lib/ghl/client";
 import { GhlAuthError, GhlRateLimitError } from "@/lib/ghl/types";
 import { interruptedProgress, runExportBatch } from "@/lib/sync/export";
@@ -282,6 +282,17 @@ test("more than 100 rows: every table is walked to the end, in more than one bat
   const last = ghl.argsOf("upsertContact").map((a) => a[0] as { email?: string; customFields?: unknown }).find((c) => c.email === "u230@x.com")!;
   expect(last.customFields).toEqual([{ id: fieldId("Field 105"), fieldValue: "last" }]);
   expect(store.errors).toEqual([]);
+});
+
+test("contact_alias rows (made by the import) are never read, written or cleared by the export", async () => {
+  store.map.set("contact_alias:10", "ghl-alias-1");
+  store.map.set("contact_alias:11", "ghl-alias-2");
+  const reads = [vi.spyOn(store, "getGhlId"), vi.spyOn(store, "getLocalId"), vi.spyOn(store, "setMap"), vi.spyOn(store, "clearMap")];
+  const { counts } = await runToEnd();
+
+  expect(reads.flatMap((spy) => spy.mock.calls.map((call) => call[0]))).not.toContain("contact_alias");
+  expect(counts.contacts).toEqual(n({ created: 3 })); // an alias row does not make a contact look exported
+  expect([store.map.get("contact_alias:10"), store.map.get("contact_alias:11")]).toEqual(["ghl-alias-1", "ghl-alias-2"]);
 });
 
 test("the real GHL client fits the export (a compile-time check)", () => {

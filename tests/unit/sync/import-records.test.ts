@@ -54,6 +54,23 @@ test("a deal that is imported again later, once its stage exists, is picked up; 
   expect(store.opportunities.map((o) => o.name)).toEqual(["Roof job (edited here)", "Furnace", "Later"]);
 });
 
+test("deals, tasks and notes of a GHL contact that was merged into another land on that contact", async () => {
+  ghl.contacts.push({ id: "gc4", firstName: "Annie", email: "A@x.com" });
+  ghl.opportunities.push({ id: "go3", name: "Alias deal", contactId: "gc4", pipelineId: "gp1", pipelineStageId: "gs2", monetaryValue: 1, status: "open" });
+  ghl.tasks.push({ id: "gt4", contactId: "gc4", title: "From the alias", completed: false });
+  ghl.notes.push({ id: "gn2", contactId: "gc4", body: "Alias note" });
+  const { counts } = await runToEnd();
+
+  const ann = localContact("a@x.com").id;
+  expect(store.opportunities.find((o) => o.name === "Alias deal")!.contact_id).toBe(ann);
+  expect(store.tasks.find((t) => t.title === "From the alias")!.contact_id).toBe(ann);
+  expect(store.notes.find((x) => (x.body as { text: string }).text === "Alias note")!.contact_id).toBe(ann);
+  expect(counts.opportunities).toEqual(n({ created: 3 }));
+  expect(counts.tasks_notes).toEqual(n({ created: 6 }));
+  expect(ghl.argsOf("listTasks").map((a) => a[0])).toEqual(["gc1", "gc4", "gc2", "gc3"]); // by local contact, the alias right after the contact it joined
+  expect(messages().filter((m) => m.startsWith("opportunity"))).toEqual([]);
+});
+
 test("a negative or missing value is stored as zero", async () => {
   ghl.opportunities[0]!.monetaryValue = -5;
   ghl.opportunities[1]!.monetaryValue = undefined;

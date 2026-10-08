@@ -32,16 +32,21 @@ const PHASES = new Map([
   ["tasks_notes", erase(tasksNotesPhase)],
 ]);
 
-// Where a phase stands is "<records of the current page that are done>@<the page>" (the page is what `read` was given: GHL's cursor,
-// or nothing for a list that is read whole). A page is read again when a batch continues in it, and its first records are passed.
-const encode = (done: number, page: string | null) => `${done}@${page ?? ""}`;
+// Where a phase stands: the id of the last finished record of the current page (null: none yet) and that page (what `read` was given:
+// GHL's cursor, a local id, or nothing for a list that is read whole), as JSON in the cursor's afterId. A batch that continues in a page
+// reads it again and goes on after that record. By id, not by position: records that GHL adds or deletes meanwhile cannot shift it.
+const encode = (last: string | null, page: string | null) => JSON.stringify([last, page]);
 
-function decode(afterId: SyncCursor["afterId"]): { done: number; page: string | null } {
-  if (afterId === null) return { done: 0, page: null };
-  const at = typeof afterId === "string" ? afterId.indexOf("@") : -1;
-  const done = typeof afterId === "string" && at > 0 ? Number(afterId.slice(0, at)) : NaN;
-  if (typeof afterId !== "string" || !Number.isInteger(done) || done < 0) throw new Error("The import cursor is not valid");
-  return { done, page: afterId.slice(at + 1) || null };
+function decode(afterId: SyncCursor["afterId"]): { last: string | null; page: string | null } {
+  if (afterId === null) return { last: null, page: null };
+  let parsed: unknown;
+  try {
+    parsed = typeof afterId === "string" ? JSON.parse(afterId) : undefined;
+  } catch {
+    parsed = undefined; // not JSON: refused below
+  }
+  if (!Array.isArray(parsed) || parsed.length !== 2 || !parsed.every((v) => v === null || typeof v === "string")) throw new Error("The import cursor is not valid");
+  return { last: parsed[0], page: parsed[1] };
 }
 
 /**
@@ -75,12 +80,15 @@ export async function runImportBatch(
       if (!make) break; // "done"
       const phase = make(full);
       const tally = (counts[name] ??= emptyCounts());
-      let { done, page } = name === start.phase ? resume : { done: 0, page: null };
+      let { last, page } = name === start.phase ? resume : { last: null, page: null };
       if (name !== start.phase) cursor = { phase: name, afterId: null };
 
       for (;;) {
         const { items, next } = await phase.read(page);
-        for (let i = done; i < items.length; i++) {
+        // After the last finished record. If it is not on the page any more (GHL deleted it), the page starts again: what was imported is in sync_map.
+        const from = last === null ? 0 : items.findIndex((it) => phase.id(it) === last) + 1;
+        last = null;
+        for (let i = from; i < items.length; i++) {
           if (Date.now() >= deadline) return { cursor, done: false, counts };
           const item = items[i];
           try {
@@ -90,12 +98,11 @@ export async function runImportBatch(
             await ctx.store.logError(phase.type, phase.id(item), describe(error));
             tally.failed++;
           }
-          cursor = { phase: name, afterId: encode(i + 1, page) };
+          cursor = { phase: name, afterId: encode(phase.id(item), page) };
         }
         if (next === null) break;
         page = next;
-        done = 0;
-        cursor = { phase: name, afterId: encode(0, page) };
+        cursor = { phase: name, afterId: encode(null, page) };
       }
     }
   } catch (error) {

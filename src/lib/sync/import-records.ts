@@ -1,6 +1,6 @@
 import type { GhlOpportunity } from "@/lib/ghl/types";
 import { PAGE_SIZE, type Outcome } from "./export-common";
-import { isoOrNull, type ImportCtx, type Phase } from "./import-common";
+import { isoOrNull, localContactOf, type ImportCtx, type Phase } from "./import-common";
 import type { StageRow } from "./store";
 
 // The import's record phases: deals, and the tasks and notes of the contacts. A record that was imported before (it is in sync_map)
@@ -37,7 +37,7 @@ export function opportunitiesPhase({ ghl, store }: ImportCtx): Phase<GhlOpportun
         return "skipped";
       }
       const ghlContactId = o.contactId ?? o.contact?.id;
-      const contactId = ghlContactId ? await store.getLocalId("contact", ghlContactId) : null;
+      const contactId = ghlContactId ? await localContactOf(store, ghlContactId) : null; // a contact that was merged into another counts as it
       if (ghlContactId && contactId === null) {
         await store.logError("opportunity", o.id, "The deal's contact has not been imported");
         return "skipped";
@@ -60,8 +60,9 @@ export function opportunitiesPhase({ ghl, store }: ImportCtx): Phase<GhlOpportun
   };
 }
 
-// The record of this phase is a contact: its tasks and notes are read from GHL and the ones we do not have are inserted. The contacts
-// are the local ones that came from GHL, by local id. The deadline is checked between contacts, not between a contact's tasks.
+// The record of this phase is a GHL contact: its tasks and notes are read from GHL and the ones we do not have are inserted. The contacts
+// are the local ones that came from GHL, by local id, each followed by the GHL contact that was merged into it (its alias), if any.
+// The deadline is checked between contacts, not between a contact's tasks.
 // A run that stops inside a contact (rate limit, token) does it again from its start, and what was inserted is found in sync_map.
 type Item = { localId: number; ghlId: string };
 
@@ -69,13 +70,15 @@ export function tasksNotesPhase({ ghl, store }: ImportCtx): Phase<Item> {
   return {
     type: "contact",
 
-    // The page is the id of the last local contact before it (null: from the start).
+    // The page is the id of the last local contact before it (null: from the start). An item is a GHL contact and the local one it stands for.
     async read(page) {
       const contacts = await store.page("contacts", page === null ? null : Number(page), PAGE_SIZE);
       const items: Item[] = [];
       for (const c of contacts) {
-        const ghlId = await store.getGhlId("contact", c.id);
-        if (ghlId !== null) items.push({ localId: c.id, ghlId });
+        for (const type of ["contact", "contact_alias"] as const) {
+          const ghlId = await store.getGhlId(type, c.id);
+          if (ghlId !== null) items.push({ localId: c.id, ghlId });
+        }
       }
       return { items, next: contacts.length < PAGE_SIZE ? null : String(contacts[contacts.length - 1]!.id) };
     },

@@ -18,8 +18,28 @@ test("a GHL field becomes a field definition: the key is the name as a snake_cas
   expect(defs).toContainEqual(["contact", "budget", "Budget", "money", null, false]);
   expect(defs).toContainEqual(["contact", "cafe_nandu_level_2", "Café  Ñandú — Level 2!", "number", null, false]);
   expect(defs).toContainEqual(["contact", "notes", "Notes", "text", null, false]);
-  expect(defs).toContainEqual(["contact", "field", "???", "text", null, false]); // nothing left of the name: "field"
+  expect(defs).toContainEqual(["contact", "x", "???", "text", null, false]); // nothing left of the name: "x", as the settings screen does
   expect(store.map.get("field:1")).toBe("gf1");
+});
+
+test("keys follow the app's key rule (a letter first, a-z 0-9 _, 64 characters at most), so every imported record can be edited", async () => {
+  const rule = /^[a-z][a-z0-9_]{0,63}$/;
+  const long = "Preferred contact method for appointment reminders and follow up messages about the estimate";
+  ghl.fields.push(
+    { id: "gf6", name: "2nd Appointment Date", dataType: "DATE", model: "contact" },
+    { id: "gf7", name: long, dataType: "TEXT", model: "contact" },
+    { id: "gf8", name: `${long} (second)`, dataType: "TEXT", model: "contact" }, // the same first 56 characters
+  );
+  ghl.pipelines.push({ id: "gp2", name: "24 Hour Follow-up", stages: [{ id: "a", name: "1st Contact", position: 0 }, { id: "b", name: "Won", position: 1 }, { id: "c", name: "Lost", position: 2 }] });
+  await runToEnd();
+
+  const keys = store.fieldDefs.map((d) => d.key);
+  expect(keys).toContain("x_2nd_appointment_date");
+  expect(keys.filter((k) => k.startsWith("preferred_contact_method"))).toHaveLength(2);
+  expect(new Set(keys).size).toBe(keys.length);
+  expect([...keys, ...store.pipelines.map((p) => p.key), ...store.stages.map((x) => x.key)].filter((k) => !rule.test(k))).toEqual([]);
+  expect(store.pipelines.map((p) => p.key)).toEqual(["sales", "x_24_hour_follow_up"]);
+  expect(store.stages.filter((x) => x.pipeline_id === 2).map((x) => x.key)).toEqual(["x_1st_contact", "won", "lost"]);
 });
 
 test("a dropdown and a multi-select keep the options GHL has; a deal field is imported in a full import", async () => {
@@ -29,10 +49,21 @@ test("a dropdown and a multi-select keep the options GHL has; a deal field is im
   expect(store.fieldDefs.find((d) => d.key === "priority")).toMatchObject({ object: "opportunity", type: "dropdown", options: ["High", "Low"] });
 });
 
-test("a key that another field already has gets _2, _3; a field of the same type with that key is mapped instead", async () => {
+test("a list GHL gave no choices for is imported as text, with its values", async () => {
+  ghl.fields.push({ id: "gf6", name: "Source type", dataType: "SINGLE_OPTIONS", model: "contact" }, { id: "gf7", name: "Channels", dataType: "MULTIPLE_OPTIONS", model: "contact", picklistOptions: [] });
+  ghl.contacts[1]!.customFields = [{ id: "gf6", value: "Referral" }, { id: "gf7", value: ["Phone", "Email"] }];
+  await runToEnd("contacts_only");
+
+  expect(store.fieldDefs.find((d) => d.key === "source_type")).toMatchObject({ type: "text", options: null });
+  expect(store.fieldDefs.find((d) => d.key === "channels")).toMatchObject({ type: "text", options: null });
+  expect(store.contacts.find((c) => c.email === "b@x.com")!.custom).toEqual({ source_type: "Referral", channels: "Phone, Email" });
+  expect(store.errors.map((e) => e.message)).toEqual(["Field seats: Enter a number"]);
+});
+
+test("a key that another field already has gets _2, _3; a field of the same type with exactly that key is mapped instead", async () => {
   store.fieldDefs.push(
     fieldDef({ id: 1, key: "plan", label: "Plan", type: "dropdown", options: ["x"] }), // same key, other type: a different field
-    fieldDef({ id: 2, key: "plan_2", label: "Plan (old)", type: "number" }),
+    fieldDef({ id: 2, key: "plan_2", label: "Plan (old)", type: "text" }), // the user's own, and of the right type: still not taken
     fieldDef({ id: 3, key: "interests", label: "Interests", type: "multi-select", options: ["A", "B", "C"] }), // same key and type: the same field
     fieldDef({ id: 4, key: "budget", label: "Budget", type: "money" }),
   );
@@ -44,6 +75,7 @@ test("a key that another field already has gets _2, _3; a field of the same type
   expect(store.fieldDefs.filter((d) => d.object === "contact").map((d) => d.key).sort()).toEqual(["budget", "budget_2", "interests", "plan", "plan_2", "plan_3", "seats"]);
   expect(store.fieldDefs.find((d) => d.key === "plan_3")).toMatchObject({ label: "Plan", type: "text" });
   expect(store.fieldDefs.find((d) => d.id === 1)).toMatchObject({ key: "plan", type: "dropdown", options: ["x"] }); // nothing existing was changed
+  expect(store.map.has("field:2")).toBe(false); // plan_2 was not mapped
 });
 
 test("fields are created after the existing ones (position), and an unnamed field is a failed record", async () => {
@@ -147,4 +179,28 @@ test("a pipeline whose import stopped half way is finished, not made twice, and 
   const second = await runToEnd();
   expect(second.counts.pipelines).toEqual(n({ updated: 1 }));
   expect(stagesOf(1).map((s) => [s.name, s.kind])).toEqual([["Lead", "open"], ["Qualified", "open"], ["Closed Won", "won"], ["Closed Lost", "lost"], ["Signed", "open"]]); // still one won stage
+});
+
+test("a pipeline whose import stopped after its stages and before the added Won and Lost stages gets them on the next run", async () => {
+  ghl.pipelines[0] = { id: "gp1", name: "Intake", stages: [{ id: "s1", name: "Lead", position: 0 }, { id: "s2", name: "Quoted", position: 1 }] };
+  store.pipelines.push(pipeline({ id: 1, name: "Intake" }));
+  store.stages.push(stage({ id: 1, pipeline_id: 1, name: "Lead", position: 0 }), stage({ id: 2, pipeline_id: 1, name: "Quoted", position: 1 }));
+  for (const [local, ghlId] of [["pipeline:1", "gp1"], ["stage:1", "s1"], ["stage:2", "s2"]] as const) store.map.set(local, ghlId);
+  const { counts } = await runToEnd();
+
+  expect(counts.pipelines).toEqual(n({ updated: 1 }));
+  expect(stagesOf(1).map((s) => [s.name, s.kind, s.position])).toEqual([["Lead", "open", 0], ["Quoted", "open", 1], ["Won", "won", 2], ["Lost", "lost", 3]]);
+
+  const again = await runToEnd();
+  expect(again.counts.pipelines).toEqual(n({ skipped: 1 })); // complete now: nothing more is added
+  expect(store.stages).toHaveLength(4);
+});
+
+test("a stage GHL adds later goes after the stages we have, wherever they were moved to", async () => {
+  await runToEnd();
+  for (const [i, s] of stagesOf(1).entries()) s.position = (i + 1) * 10; // the agency reordered and renumbered them: 10, 20, 30, 40
+  ghl.pipelines[0]!.stages.push({ id: "gs5", name: "Review", position: 4 });
+  await runToEnd();
+
+  expect(stagesOf(1).map((s) => [s.name, s.position])).toEqual([["Lead", 10], ["Qualified", 20], ["Closed Won", 30], ["Closed Lost", 40], ["Review", 41]]);
 });

@@ -25,7 +25,8 @@ async function loadFields(store: SyncStore): Promise<Fields> {
 // A value as GHL sends it, in the form validateCustom takes.
 function fromGhlValue(type: string, value: unknown): unknown {
   switch (type) {
-    case "text":
+    case "text": // also what a list without choices becomes: several chosen values are joined
+      if (Array.isArray(value) && value.every((v) => typeof v === "string")) return value.join(", ");
       return typeof value === "number" || typeof value === "boolean" ? String(value) : value;
     case "date": // a date may come with a time: the day is kept
       return typeof value === "string" ? (/^(\d{4}-\d{2}-\d{2})T/.exec(value)?.[1] ?? value) : value;
@@ -58,15 +59,20 @@ const DND_CHANNELS = [["SMS", "sms"], ["Email", "email"], ["Call", "voice"]] as 
 const revokedChannels = (c: GhlContact) => DND_CHANNELS.filter(([ghl]) => c.dnd === true || c.dndSettings?.[ghl]?.status === "active").map(([, channel]) => channel);
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const isBlank = (value: unknown) => value == null || (typeof value === "string" && value.trim() === "") || (Array.isArray(value) && value.length === 0);
 
-// What GHL says about a contact we already have: what it sends wins, what it leaves out stays, tags are added to.
-function changesFor(existing: PageRow<"contacts">, row: PreparedRow): ContactChanges {
-  const changes: ContactChanges = {
-    tags: [...new Set([...existing.tags, ...row.tags])],
-    custom: { ...(isObject(existing.custom) ? existing.custom : {}), ...row.custom },
-  };
-  for (const key of ["first_name", "last_name", "email", "phone", "source"] as const) if (row[key] !== null) changes[key] = row[key];
-  return changes;
+// What a contact we already have lacks and GHL has (ruling 42: an import never overwrites a value that is there). Null when there is nothing to add.
+function gaps(existing: PageRow<"contacts">, row: PreparedRow): ContactChanges | null {
+  const changes: ContactChanges = {};
+  for (const key of ["first_name", "last_name", "email", "phone", "source"] as const) {
+    if (row[key] !== null && isBlank(existing[key])) changes[key] = row[key];
+  }
+  const tags = row.tags.filter((tag) => !existing.tags.includes(tag));
+  if (tags.length > 0) changes.tags = [...existing.tags, ...tags];
+  const stored = isObject(existing.custom) ? existing.custom : {};
+  const missing = Object.entries(row.custom).filter(([key]) => !Object.hasOwn(stored, key) || isBlank(stored[key]));
+  if (missing.length > 0) changes.custom = { ...stored, ...Object.fromEntries(missing) };
+  return Object.keys(changes).length > 0 ? changes : null;
 }
 
 // Saves one GHL contact. Problems that do not stop it (a value dropped, a phone left empty) go to `notes`.
@@ -80,18 +86,27 @@ async function importContact(c: GhlContact, fields: Fields, store: SyncStore, no
   const row = prepared.rows[0];
   if (!row) return "skipped";
 
-  // A contact that was imported before is updated, unless it was deleted here since: then it is imported again.
+  // A contact that was imported before (or merged into one: an alias) gets what it lacks, unless it was deleted here since: then it is imported again.
   let existing: PageRow<"contacts"> | null = null;
-  const mappedId = await store.getLocalId("contact", c.id);
+  let mapType: "contact" | "contact_alias" = "contact";
+  let mappedId = await store.getLocalId("contact", c.id);
+  if (mappedId === null) {
+    mappedId = await store.getLocalId("contact_alias", c.id);
+    mapType = "contact_alias";
+  }
   if (mappedId !== null) {
     existing = await store.getContact(mappedId);
-    if (existing === null) await store.clearMap("contact", mappedId);
+    if (existing === null) await store.clearMap(mapType, mappedId);
   }
 
   let contactId: number;
-  let outcome: Outcome = "updated";
+  let outcome: Outcome = "skipped"; // nothing to add
   if (existing) {
-    await store.updateContact(existing.id, changesFor(existing, row));
+    const changes = gaps(existing, row);
+    if (changes) {
+      await store.updateContact(existing.id, changes);
+      outcome = "updated";
+    }
     contactId = existing.id;
   } else {
     // ponytail: one call per contact (each is its own transaction); send a page at once if 10,000 contacts take too long.
@@ -103,13 +118,16 @@ async function importContact(c: GhlContact, fields: Fields, store: SyncStore, no
       return "skipped";
     }
     contactId = result.contactId;
-    if (result.created) outcome = "created";
+    outcome = result.created ? "created" : "updated";
     const owner = await store.getGhlId("contact", contactId);
-    if (owner !== null && owner !== c.id) {
-      // Another GHL contact with the same email or phone is already this contact. It got this one's data, but only one GHL id can be mapped.
-      notes.push(`Shares email or phone with another GHL contact; merged into contact #${contactId}`);
-    } else {
+    if (owner === null || owner === c.id) {
       await store.setMap("contact", contactId, c.id);
+    } else {
+      // Another GHL contact with the same email or phone is already this contact (ruling 43). This one is its alias, so its deals,
+      // tasks and notes land here too; a local contact has one alias.
+      const alias = await store.getGhlId("contact_alias", contactId);
+      if (alias === null) await store.setMap("contact_alias", contactId, c.id);
+      else if (alias !== c.id) notes.push("Another GHL contact also matches this contact; its deals, tasks and notes are not imported");
     }
   }
 

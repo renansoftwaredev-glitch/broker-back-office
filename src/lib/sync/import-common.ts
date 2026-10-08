@@ -40,21 +40,12 @@ export async function readAll<T extends PageTable>(store: SyncStore, table: T): 
   }
 }
 
-/** A name as a key: lower case, ASCII, words joined by "_" ("Café Ñandú!" is "cafe_nandu"). `fallback` when nothing is left. */
-export function slug(name: string, fallback: string): string {
-  const key = name
-    .normalize("NFKD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
-  return key || fallback;
-}
-
-/** `base`, or `base_2`, `base_3`, ... — the first one not in `taken`. The caller adds the one it uses. */
-export function freeKey(base: string, taken: ReadonlySet<string>): string {
-  if (!taken.has(base)) return base;
-  for (let n = 2; ; n++) if (!taken.has(`${base}_${n}`)) return `${base}_${n}`;
+/**
+ * The local contact a GHL contact stands for: the one it is mapped to, or the one it was merged into (an alias). Deals, tasks and
+ * notes of either go to that contact.
+ */
+export async function localContactOf(store: SyncStore, ghlId: string): Promise<number | null> {
+  return (await store.getLocalId("contact", ghlId)) ?? (await store.getLocalId("contact_alias", ghlId));
 }
 
 /** An ISO time for a date GHL sent, or null when there is none or it is not a date. */

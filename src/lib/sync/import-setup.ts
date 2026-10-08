@@ -1,7 +1,8 @@
 import { fromGhlType } from "@/lib/ghl/field-types";
 import type { GhlCustomField, GhlModel, GhlPipeline, GhlStage } from "@/lib/ghl/types";
+import { keyFromName } from "@/lib/settings/keys";
 import { RecordError } from "./export-common";
-import { freeKey, readAll, slug, type ImportCtx, type Phase } from "./import-common";
+import { readAll, type ImportCtx, type Phase } from "./import-common";
 
 // The import's first two phases: the custom fields and the pipelines. Both save every GHL record they make in sync_map, so a second
 // run (or a run that stopped half way) finds what is there and makes only what is missing.
@@ -35,28 +36,26 @@ export function fieldsPhase({ ghl, store, mode }: ImportCtx): Phase<FieldItem> {
       if (label === "") throw new RecordError("The GHL field has no name");
       locals ??= (await readAll(store, "field_definitions")).map(({ id, object, key, type }) => ({ id, object, key, type }));
 
-      const type = fromGhlType(field.dataType);
-      const hasChoices = type === "dropdown" || type === "multi-select";
-      const options = hasChoices ? (field.picklistOptions ?? []).filter((o): o is string => typeof o === "string") : null;
-      const base = slug(label, "field");
+      const wanted = fromGhlType(field.dataType);
+      const hasChoices = wanted === "dropdown" || wanted === "multi-select";
+      const choices = hasChoices ? (field.picklistOptions ?? []).filter((o): o is string => typeof o === "string") : [];
+      const type = hasChoices && choices.length === 0 ? "text" : wanted; // a list GHL gave no choices for would refuse every value
+      const options = choices.length > 0 ? choices : null;
 
-      // A field of ours with that key is the same field when it has the same type and no other GHL field is mapped to it; otherwise
-      // it is a different field and this one takes the next free key (_2, _3, ...).
-      for (let attempt = 1; ; attempt++) {
-        const key = attempt === 1 ? base : `${base}_${attempt}`;
-        const same = locals.find((d) => d.object === model && d.key === key);
-        if (!same) {
-          const position = locals.filter((d) => d.object === model).length;
-          const id = await store.insertFieldDefinition({ object: model, key, label, type, options, position });
-          locals.push({ id, object: model, key, type });
-          await store.setMap("field", id, field.id);
-          return "created";
-        }
-        if (same.type === type && (await store.getGhlId("field", same.id)) === null) {
-          await store.setMap("field", same.id, field.id);
-          return "mapped";
-        }
+      // A field of ours with exactly the key this name gives is the same field when it has the same type and no GHL field is mapped to
+      // it: then it is mapped. Only that key is looked at: a field of ours called plan_2 belongs to whoever made it, and is never taken.
+      // Otherwise a new field is made, on the first free key (the app's key rule: a-z, 0-9, _, a letter first, 64 characters at most).
+      const mine = locals.filter((d) => d.object === model);
+      const same = mine.find((d) => d.key === keyFromName(label, []));
+      if (same && same.type === type && (await store.getGhlId("field", same.id)) === null) {
+        await store.setMap("field", same.id, field.id);
+        return "mapped";
       }
+      const key = keyFromName(label, mine.map((d) => d.key));
+      const id = await store.insertFieldDefinition({ object: model, key, label, type, options, position: mine.length });
+      locals.push({ id, object: model, key, type });
+      await store.setMap("field", id, field.id);
+      return "created";
     },
   };
 }
@@ -103,41 +102,42 @@ export function pipelinesPhase({ ghl, store }: ImportCtx): Phase<GhlPipeline> {
       let localId = await store.getLocalId("pipeline", p.id);
       const isNew = localId === null;
       if (localId === null) {
-        const key = freeKey(slug(p.name, "pipeline"), pipelineKeys);
+        const key = keyFromName(nameOf(p.name, "Pipeline"), pipelineKeys);
         localId = await store.insertPipeline({ key, name: nameOf(p.name, "Pipeline"), position: pipelineKeys.size });
         pipelineKeys.add(key);
         await store.setMap("pipeline", localId, p.id); // right away: a run that stops after this finds the pipeline and finishes its stages
       }
 
       // The stages GHL has and we do not (all of them for a new pipeline; the missing ones after a stop, or a stage GHL added since).
+      // They go after the stages we have, wherever those were moved to.
       const ghlStages = inOrder(p.stages ?? []);
       const kinds = stageKinds(ghlStages.map((s) => nameOf(s.name, "")));
       const existing = await store.stagesFor(localId);
       const keys = new Set(existing.map((s) => s.key));
-      let hasWon = existing.some((s) => s.kind === "won");
-      let added = 0;
+      const have: Kind[] = existing.map((s) => s.kind as Kind); // the kinds the pipeline has, as it stands
+      let position = Math.max(-1, ...existing.map((s) => s.position)) + 1;
+      let changed = false;
       for (const [i, stage] of ghlStages.entries()) {
         if ((await store.getLocalId("stage", stage.id)) !== null) continue;
-        const key = freeKey(slug(nameOf(stage.name, ""), "stage"), keys);
+        const key = keyFromName(nameOf(stage.name, "Stage"), keys);
         keys.add(key);
-        const kind = kinds[i] === "won" && hasWon ? "open" : kinds[i]!; // never a second won stage
-        hasWon ||= kind === "won";
-        const id = await store.insertStage({ pipeline_id: localId, key, name: nameOf(stage.name, "Stage"), position: i, kind });
+        const kind = kinds[i] === "won" && have.includes("won") ? "open" : kinds[i]!; // never a second won stage
+        have.push(kind);
+        const id = await store.insertStage({ pipeline_id: localId, key, name: nameOf(stage.name, "Stage"), position: position++, kind });
         await store.setMap("stage", id, stage.id);
-        added++;
+        changed = true;
       }
-      if (added === 0 && !isNew) return "skipped";
 
-      const stages = added > 0 ? await store.stagesFor(localId) : existing;
-      let position = Math.max(-1, ...stages.map((s) => s.position)) + 1;
+      // Checked on every run, not only when a stage was added: a run that stopped after the stages and before these ones is finished here.
       for (const [kind, name] of REQUIRED) {
-        if (stages.some((s) => s.kind === kind)) continue;
-        const key = freeKey(slug(name, "stage"), keys);
+        if (have.includes(kind)) continue;
+        const key = keyFromName(name, keys);
         keys.add(key);
         await store.insertStage({ pipeline_id: localId, key, name, position: position++, kind });
         await store.logError("pipeline", p.id, `Added a "${name}" stage: the GHL pipeline has no ${kind} stage`);
+        changed = true;
       }
-      return isNew ? "created" : "updated";
+      return isNew ? "created" : changed ? "updated" : "skipped";
     },
   };
 }

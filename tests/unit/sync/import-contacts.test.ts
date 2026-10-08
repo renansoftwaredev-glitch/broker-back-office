@@ -66,21 +66,18 @@ test("a new contact missing a required field is not created; a contact that alre
 
 // ---------------------------------------------------------------- mapped contacts
 
-test("a mapped contact is updated: what GHL sends wins, what it does not send stays", async () => {
+test("a mapped contact keeps what it has and gains what it lacks, even when GHL says otherwise", async () => {
   await runToEnd("contacts_only");
   const ann = localContact("a@x.com");
-  ann.custom = { ...(ann.custom as object), plan: "Basic", local_note: "keep" }; // edited here after the first import
+  ann.custom = { ...(ann.custom as object), local_note: "keep", plan: null }; // the plan was emptied here
   ann.last_name = "Smith";
-  ann.tags = ["mine", "vip"];
-  ghl.contacts[0]!.customFields = [{ id: "gf1", value: "Enterprise" }]; // only the plan is sent now
-  ghl.contacts[0]!.lastName = "Lee-Jones";
-  ghl.contacts[0]!.email = null;
+  Object.assign(ghl.contacts[0]!, { lastName: "Lee-Jones", email: null, tags: ["vip", "new"], customFields: [{ id: "gf1", value: "Enterprise" }, { id: "gf2", value: 1 }] });
   const { counts } = await runToEnd("contacts_only");
 
   expect(store.contacts).toHaveLength(3);
-  expect(ann).toMatchObject({ last_name: "Lee-Jones", email: "a@x.com", tags: ["mine", "vip", "hot"] });
-  expect(ann.custom).toEqual({ plan: "Enterprise", local_note: "keep", budget: 125050, interests: ["A", "B"] });
-  expect(counts.contacts).toEqual(n({ updated: 3 }));
+  expect(ann).toMatchObject({ last_name: "Smith", email: "a@x.com", tags: ["vip", "hot", "new"] });
+  expect(ann.custom).toEqual({ plan: "Enterprise", local_note: "keep", budget: 125050, interests: ["A", "B"] }); // the empty plan is filled, the budget stays
+  expect(counts.contacts).toEqual(n({ updated: 1, skipped: 2 }));
 });
 
 test("a mapped contact that was deleted here is imported again", async () => {
@@ -92,19 +89,26 @@ test("a mapped contact that was deleted here is imported again", async () => {
   expect(store.contacts).toHaveLength(3);
   expect(store.map.has(`contact:${oldId}`)).toBe(false);
   expect(store.map.get(`contact:${localContact("b@x.com").id}`)).toBe("gc2");
-  expect(counts.contacts).toEqual(n({ created: 1, updated: 2 }));
+  expect(counts.contacts).toEqual(n({ created: 1, skipped: 2 }));
 });
 
-test("two GHL contacts with one email become one local contact, mapped to the first; the second is merged and reported", async () => {
-  ghl.contacts.push({ id: "gc4", firstName: "Annie", lastName: "Other", email: "A@x.com", tags: ["extra"] });
+test("a second GHL contact with the same email is an alias of the first one's local contact; a third is reported and not mapped", async () => {
+  ghl.contacts.push({ id: "gc4", firstName: "Annie", lastName: "Other", email: "A@x.com", tags: ["extra"] }, { id: "gc5", firstName: "A.", email: "a@X.com" });
   const { counts } = await runToEnd("contacts_only");
 
+  const ann = localContact("a@x.com");
   expect(store.contacts.filter((c) => c.email?.toLowerCase() === "a@x.com")).toHaveLength(1);
-  expect(localContact("a@x.com")).toMatchObject({ first_name: "Ann", tags: ["vip", "hot", "extra"] });
-  expect(store.map.get(`contact:${localContact("a@x.com").id}`)).toBe("gc1");
-  expect(store.map.size).toBe(3 + 4); // 3 contacts, 4 fields
-  expect(counts.contacts).toEqual(n({ created: 3, updated: 1 }));
-  expect(messages()).toContain("contact gc4: Shares email or phone with another GHL contact; merged into contact #" + localContact("a@x.com").id);
+  expect(ann).toMatchObject({ first_name: "Ann", tags: ["vip", "hot", "extra"] }); // merged, nothing overwritten
+  expect(store.map.get(`contact:${ann.id}`)).toBe("gc1");
+  expect(store.map.get(`contact_alias:${ann.id}`)).toBe("gc4");
+  expect([...store.map.keys()].filter((k) => k.startsWith("contact")).length).toBe(3 + 1);
+  expect(counts.contacts).toEqual(n({ created: 3, updated: 2 }));
+  expect(messages().filter((m) => m.includes("matches"))).toEqual(["contact gc5: Another GHL contact also matches this contact; its deals, tasks and notes are not imported"]);
+
+  // the next run finds the alias by its map row instead of importing it again
+  const second = await runToEnd("contacts_only");
+  expect(second.counts.contacts).toEqual(n({ skipped: 4, updated: 1 })); // gc5 is merged again, and reported again
+  expect(store.map.get(`contact_alias:${ann.id}`)).toBe("gc4");
 });
 
 // ---------------------------------------------------------------- do not disturb

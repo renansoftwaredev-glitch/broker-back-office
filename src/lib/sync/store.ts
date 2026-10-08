@@ -5,8 +5,11 @@ import type { ScopedDb, ScopedTable } from "./scoped-db";
 // What a sync job reads and writes in our own database. The export and the import get it through this interface,
 // so their tests can use an in-memory store, and the real one is tied to one client by scopedDb.
 
-/** What sync_map.record_type holds. */
-export type RecordType = "field" | "pipeline" | "stage" | "contact" | "opportunity" | "task" | "note";
+/**
+ * What sync_map.record_type holds. A "contact_alias" is a GHL contact the import merged into a local contact that another GHL contact
+ * is mapped to: its local_id is that local contact. Only the import reads and writes them; the export ignores them.
+ */
+export type RecordType = "field" | "pipeline" | "stage" | "contact" | "contact_alias" | "opportunity" | "task" | "note";
 
 /** What `page` can walk. "notes" are the activities of type note. */
 export type PageTable = "field_definitions" | "pipelines" | "contacts" | "opportunities" | "tasks" | "notes";
@@ -50,8 +53,9 @@ export interface SyncStore {
 
   // ---- the import's writes. Each insert returns the new row's id.
   /**
-   * Puts rows through import_contacts (dedupe by email, then phone; a row with `missing_required` that would create a contact is
-   * not created). One result per row, in order: `contactId` is null for a row that was not created.
+   * Puts rows through import_contacts in its fill-only mode: dedupe by email, then phone; a matched contact keeps everything it has
+   * (scalars and custom keys) and only gains what it lacks; a row with `missing_required` that would create a contact is not
+   * created. One result per row, in order: `contactId` is null for a row that was not created.
    */
   importContacts(rows: PreparedRow[]): Promise<{ contactId: number | null; created: boolean }[]>;
   /** One contact of this client, or null. */
@@ -136,7 +140,7 @@ export function createSyncStore(db: ScopedDb, jobId: number): SyncStore {
     },
 
     async importContacts(rows) {
-      const { data, error } = await db.rpc("import_contacts", { p_rows: rows as unknown as Json });
+      const { data, error } = await db.rpc("import_contacts", { p_rows: rows as unknown as Json, p_fill_only: true });
       if (error) throw failed("import contacts", error);
       return [...(data ?? [])].sort((a, b) => a.idx - b.idx).map((r) => ({ contactId: r.contact_id as number | null, created: r.created }));
     },
@@ -183,7 +187,7 @@ export function createSyncStore(db: ScopedDb, jobId: number): SyncStore {
         .limit(1)
         .maybeSingle();
       if (error) throw failed("read the consents", error);
-      if (data?.status === consent.status) return false; // the newest row says it already: History is kept, but not repeated
+      if (data?.status === consent.status) return false; // the newest row already says it: nothing to add
       const { error: insertError } = await db.insert("consents", consent);
       if (insertError) throw failed("save a consent", insertError);
       return true;

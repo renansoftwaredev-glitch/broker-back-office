@@ -42,21 +42,35 @@ test("dnd: true creates three revoked marketing consents (sms, email, voice) fro
 
 test("running the same import twice creates no duplicates", async () => {
   const first = await runToEnd();
+  const contactsAfterFirst = structuredClone(store.contacts);
   const rows = () => [store.fieldDefs, store.pipelines, store.stages, store.contacts, store.opportunities, store.tasks, store.notes, store.consents].map((t) => t.length);
   const afterFirst = rows();
   const second = await runToEnd();
 
   expect(rows()).toEqual(afterFirst);
+  expect(store.contacts).toEqual(contactsAfterFirst); // and no contact value changed
   expect(afterFirst).toEqual([5, 1, 4, 3, 2, 3, 1, 3]);
   expect(first).toMatchObject({ done: true, cursor: { phase: "done", afterId: null } });
   expect(first.counts).toEqual(FULL_COUNTS);
   expect(second.counts).toEqual({
     fields: n({ skipped: 5 }),
     pipelines: n({ skipped: 1 }),
-    contacts: n({ updated: 3 }), // mapped contacts are updated by their GHL id
+    contacts: n({ skipped: 3 }), // mapped contacts are looked up by their GHL id; GHL has nothing they lack
     opportunities: n({ skipped: 2 }),
     tasks_notes: n({ skipped: 4 }),
   });
+});
+
+test("what was corrected here after the first import survives the second: only blanks are filled", async () => {
+  await runToEnd();
+  const ann = localContact("a@x.com");
+  Object.assign(ann, { first_name: "Annie", email: "annie@home.com", phone: "+13125550199", source: null, tags: ["mine"] });
+  ann.custom = { plan: "Basic" }; // budget and interests are gone, plan was changed
+  const { counts } = await runToEnd();
+
+  expect(ann).toMatchObject({ first_name: "Annie", last_name: "Lee", email: "annie@home.com", phone: "+13125550199", source: "web", tags: ["mine", "vip", "hot"] });
+  expect(ann.custom).toEqual({ plan: "Basic", budget: 125050, interests: ["A", "B"] }); // the plan stays, the empty keys are filled
+  expect(counts.contacts).toEqual(n({ updated: 1, skipped: 2 }));
 });
 
 test("a GHL contact whose email matches an existing local contact updates it instead of inserting", async () => {
@@ -112,7 +126,7 @@ test("a batch stops at its deadline, mid-page, and the next one continues there 
   const first = await runImportBatch(ctx(), { mode: "full", cursor: null, counts: undefined }, 5);
 
   expect(first.done).toBe(false);
-  expect(first.cursor).toEqual({ phase: "contacts", afterId: "1@" }); // one contact done on the first page
+  expect(first.cursor).toEqual({ phase: "contacts", afterId: JSON.stringify(["gc1", null]) }); // gc1 is done on the first page
   expect(first.counts.contacts).toEqual(n({ created: 1 }));
   expect(store.contacts).toHaveLength(1);
 
@@ -121,6 +135,33 @@ test("a batch stops at its deadline, mid-page, and the next one continues there 
   expect(second.counts).toEqual(FULL_COUNTS);
   expect(store.contacts).toHaveLength(3);
   expect(ghl.argsOf("searchContacts")).toEqual([[{ startAfterId: null, limit: 100 }], [{ startAfterId: null, limit: 100 }]]); // the page is read again, its first contact is not
+});
+
+test("a batch continues after the last finished record, not at a position: a contact GHL added before it does not make it run again", async () => {
+  const importContacts = store.importContacts.bind(store);
+  store.importContacts = async (rows) => (tick(), importContacts(rows));
+  const first = await runImportBatch(ctx(), { mode: "contacts_only", cursor: null, counts: undefined }, 3); // gc1 is done
+  expect(first.cursor.afterId).toBe(JSON.stringify(["gc1", null]));
+
+  ghl.contacts.unshift({ id: "gc0", firstName: "Zed", email: "z@x.com" }); // the page shifts by one
+  const second = await runImportBatch(ctx(), { mode: "contacts_only", cursor: first.cursor, counts: first.counts }, Infinity);
+
+  expect(second.counts.contacts).toEqual(n({ created: 3 })); // gc1 (first batch), gc2 and gc3; gc1 was not handled again
+  expect(store.contacts.map((c) => c.first_name)).toEqual(["Ann", "Bob", "Cy"]);
+  expect(store.errors.filter((e) => e.recordId === "gc1")).toHaveLength(1);
+});
+
+test("when the last finished record is gone from its page, the page starts again and nothing is made twice", async () => {
+  const importContacts = store.importContacts.bind(store);
+  store.importContacts = async (rows) => (tick(), importContacts(rows));
+  const first = await runImportBatch(ctx(), { mode: "contacts_only", cursor: null, counts: undefined }, 4); // gc1 and gc2 are done
+  expect(first.cursor.afterId).toBe(JSON.stringify(["gc2", null]));
+  ghl.contacts = ghl.contacts.filter((c) => c.id !== "gc2"); // deleted in GHL after it was imported
+  const second = await runImportBatch(ctx(), { mode: "contacts_only", cursor: first.cursor, counts: first.counts }, Infinity);
+
+  expect(second.done).toBe(true);
+  expect(store.contacts).toHaveLength(3);
+  expect(second.counts.contacts).toEqual(n({ created: 3, skipped: 1 })); // gc1 is looked at again and has nothing to add
 });
 
 test("a rate limit hands the worker the progress, and continuing from it repeats nothing", async () => {
@@ -172,4 +213,6 @@ test("a finished cursor does nothing; an unknown phase or a bad cursor is refuse
   await expect(runToEnd("contacts_only", { phase: "opportunities", afterId: null })).rejects.toThrow(/phase/);
   await expect(runToEnd("full", { phase: "contacts", afterId: 7 })).rejects.toThrow(/cursor/);
   await expect(runToEnd("full", { phase: "contacts", afterId: "abc" })).rejects.toThrow(/cursor/);
+  await expect(runToEnd("full", { phase: "contacts", afterId: '["gc1"]' })).rejects.toThrow(/cursor/);
+  await expect(runToEnd("full", { phase: "contacts", afterId: "[7,null]" })).rejects.toThrow(/cursor/);
 });

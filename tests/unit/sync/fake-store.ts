@@ -96,7 +96,7 @@ export class FakeStore implements SyncStore {
     return Math.max(0, ...rows.map((r) => r.id)) + 1;
   }
 
-  /** import_contacts as the database does it (supabase/migrations/..._import_contacts_safer.sql), one row at a time. */
+  /** import_contacts in its fill-only mode as the database does it (supabase/migrations/..._import_contacts_fill_only.sql), one row at a time. */
   async importContacts(rows: PreparedRow[]) {
     return rows.map((row) => {
       const email = row.email?.trim().toLowerCase();
@@ -108,7 +108,7 @@ export class FakeStore implements SyncStore {
         found.phone ??= row.phone;
         found.source ??= row.source;
         found.tags = [...new Set([...found.tags, ...row.tags])];
-        found.custom = { ...(found.custom as object), ...row.custom };
+        found.custom = { ...row.custom, ...Object.fromEntries(Object.entries(found.custom as object).filter(([, v]) => v !== null)) }; // stored keys win
         return { contactId: found.id, created: false };
       }
       if (row.missing_required.length > 0) return { contactId: null, created: false };

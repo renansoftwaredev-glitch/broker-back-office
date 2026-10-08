@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(52);
+select plan(59);
 
 -- Fixtures (superuser; rolled back at the end).
 -- M  = staff of agency 1 (clients A and B)   M2 = owner of agency 2 (client C)
@@ -184,21 +184,46 @@ select is(
   1::bigint, 'one contact exists for it');
 select throws_ok($$select * from import_contacts(0, '[{"email":"nobody@x.com"}]'::jsonb)$$, '42501', null, 'a client that does not exist is refused');
 
+-- p_fill_only (ruling 42, the GHL import): a stored custom key is never overwritten; an empty one is filled; a new one is added
+update contacts set custom = '{"k1":null,"k2":"keep"}'::jsonb where email = 'fill@x.com';
+select lives_ok(
+  $$select * from import_contacts((select a from fx), '[{"email":"fill@x.com","custom":{"k1":5,"k2":"new","k3":"added"}}]'::jsonb, true)$$,
+  'a fill-only import is accepted');
+select is((select custom from contacts where email = 'fill@x.com'), '{"k1":5,"k2":"keep","k3":"added"}'::jsonb,
+  'with p_fill_only a stored key stays, a stored null is filled and a new key is added');
+-- without it (the CSV import) the incoming keys still win
+select lives_ok(
+  $$select * from import_contacts((select a from fx), '[{"email":"fill@x.com","custom":{"k2":"csv"}}]'::jsonb)$$,
+  'an import without p_fill_only is accepted');
+select is((select custom from contacts where email = 'fill@x.com'), '{"k1":5,"k2":"csv","k3":"added"}'::jsonb,
+  'and without it the incoming key wins');
+
+-- the tenant boundary: client C has a contact with the same email and phone as one in A; an import into A never touches it
+select lives_ok(
+  $$select * from import_contacts((select a from fx), '[{"email":"john@x.com","phone":"+15551234567","first_name":"Hacked","custom":{"k":1}}]'::jsonb, true)$$,
+  'the worker imports a contact whose email and phone another client also has');
+select is(
+  (select array[first_name, email, phone, tags::text, custom::text, count(*) over ()::text] from contacts where client_id = (select c from fx)),
+  array['Other agency', 'john@x.com', '+15551234567', '{}', '{}', '1'], 'and that other client''s contact is untouched');
+
 -- ---------------------------------------------------------------- catalog guards
 reset role;
 
 select is(
-  (select array_agg(has_function_privilege(r.role, 'public.import_contacts(bigint, jsonb)', 'execute') order by r.role)
+  (select array_agg(has_function_privilege(r.role, 'public.import_contacts(bigint, jsonb, boolean)', 'execute') order by r.role)
    from (values ('anon'), ('authenticated'), ('service_role')) r (role)),
   array[false, true, true], 'import_contacts is executable by authenticated and service_role, not anon');
 select is(
   (select count(*) from pg_proc
-   where oid = 'public.import_contacts(bigint, jsonb)'::regprocedure
+   where oid = 'public.import_contacts(bigint, jsonb, boolean)'::regprocedure
      and (prosecdef or proconfig is null or not proconfig @> array['search_path=""'])),
   0::bigint, 'import_contacts is security invoker with an empty search_path');
 select is(
-  (select pg_get_function_result('public.import_contacts(bigint, jsonb)'::regprocedure)),
+  (select pg_get_function_result('public.import_contacts(bigint, jsonb, boolean)'::regprocedure)),
   'TABLE(idx integer, contact_id bigint, created boolean)', 'import_contacts returns idx, contact_id and created');
+select is(
+  (select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname = 'import_contacts'),
+  1::bigint, 'there is one import_contacts (the two-argument version was replaced, not overloaded)');
 
 select * from finish();
 rollback;

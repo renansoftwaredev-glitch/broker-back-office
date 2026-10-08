@@ -14,12 +14,12 @@ function setup() {
 
 const row: PreparedRow = { first_name: "Ann", last_name: null, email: "a@x.com", phone: null, source: null, tags: [], custom: {}, missing_required: [] };
 
-test("importContacts calls import_contacts for this client and returns one result per row, in order", async () => {
+test("importContacts calls import_contacts for this client in fill-only mode and returns one result per row, in order", async () => {
   const { fake, store } = setup();
   fake.ok("rpc.import_contacts", [{ idx: 2, contact_id: null, created: false }, { idx: 1, contact_id: 5, created: true }]);
 
   expect(await store.importContacts([row, row])).toEqual([{ contactId: 5, created: true }, { contactId: null, created: false }]);
-  expect(fake.one("rpc.import_contacts").payload).toEqual({ p_rows: [row, row], p_client_id: 7 });
+  expect(fake.one("rpc.import_contacts").payload).toEqual({ p_rows: [row, row], p_fill_only: true, p_client_id: 7 });
 
   fake.fail("rpc.import_contacts", { code: "42501", message: "permission denied for function import_contacts (a@x.com)" });
   await expect(store.importContacts([row])).rejects.toThrow("Could not import contacts (database error 42501)");
