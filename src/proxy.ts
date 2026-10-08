@@ -1,0 +1,54 @@
+import { createServerClient } from "@supabase/ssr";
+import { NextResponse, type NextRequest } from "next/server";
+import type { Database } from "@/lib/database.types";
+
+// Next 16 renamed middleware to proxy. This is an optimistic gate and session refresher only;
+// the real access control is RLS, which also requires aal2.
+export async function proxy(request: NextRequest) {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  if (!url || !key) throw new Error("Missing NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY");
+
+  let response = NextResponse.next({ request });
+  const supabase = createServerClient<Database>(url, key, {
+    cookies: {
+      getAll: () => request.cookies.getAll(),
+      setAll(toSet, headers) {
+        // Refreshed tokens go to this request (so Server Components see them) and to the browser.
+        for (const { name, value } of toSet) request.cookies.set(name, value);
+        response = NextResponse.next({ request });
+        for (const { name, value, options } of toSet) response.cookies.set(name, value, options);
+        for (const [name, value] of Object.entries(headers)) response.headers.set(name, value);
+      },
+    },
+  });
+
+  // Redirects must carry the refreshed cookies and the no-cache headers.
+  const redirectTo = (path: string) => {
+    const redirect = NextResponse.redirect(new URL(path, request.url));
+    for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
+    response.headers.forEach((value, name) => {
+      if (/^(cache-control|expires|pragma)$/i.test(name)) redirect.headers.set(name, value);
+    });
+    return redirect;
+  };
+
+  // getClaims verifies the access token (and refreshes it when close to expiry).
+  const { data } = await supabase.auth.getClaims();
+  if (!data) return redirectTo("/login");
+  if (data.claims.aal === "aal2") return response;
+
+  // Password-only session. Ask the Auth server (by token, not the cookie's user copy) whether a factor is enrolled:
+  // nextLevel is aal2 only when the user has a verified factor.
+  const { data: session } = await supabase.auth.getSession();
+  const { data: aal } = session.session
+    ? await supabase.auth.mfa.getAuthenticatorAssuranceLevel(session.session.access_token)
+    : { data: null };
+  if (!aal) return redirectTo("/login");
+  return redirectTo(aal.nextLevel === "aal2" ? "/mfa" : "/mfa/enroll");
+}
+
+export const config = {
+  // Everything except the worker endpoint, the auth pages, and Next/static assets.
+  matcher: ["/((?!api/worker(?:/|$)|login(?:/|$)|mfa(?:/|$)|_next/static|_next/image|favicon\.ico$|.*\.(?:svg|png|jpg|jpeg|gif|webp)$).*)"],
+};
