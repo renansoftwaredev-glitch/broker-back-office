@@ -41,7 +41,7 @@ export default async function ClientsPage() {
               {clients.map((client) => (
                 <tr key={client.id}>
                   <th scope="row">
-                    <AppLink href={`/clients/${client.id}/contacts`}>{client.name}</AppLink>
+                    <AppLink href={`/clients/${client.id}`}>{client.name}</AppLink>
                   </th>
                   <td>{client.timezone}</td>
                   <td>{client.pack_key ? `${client.pack_key} v${client.pack_version}` : "None"}</td>

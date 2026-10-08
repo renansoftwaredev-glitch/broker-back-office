@@ -1,0 +1,65 @@
+import { describe, expect, it } from "vitest";
+import { type DashboardInput, summarizeDashboard } from "@/lib/dashboard/summary";
+
+const p1 = { id: 1, name: "Service" };
+const p2 = { id: 2, name: "Install" };
+const stage = (id: number, pipeline_id: number, kind = "open") => ({ id, name: `Stage ${id}`, kind, pipeline_id });
+const s1 = stage(10, 1);
+const s2 = stage(11, 1);
+const empty: DashboardInput = { pipelines: [p1], stages: [s1, s2], openDeals: [], wonValues: [], leadSources: [] };
+const deal = (pipeline_id: number, stage_id: number, value_cents: number) => ({ pipeline_id, stage_id, value_cents });
+
+describe("summarizeDashboard", () => {
+  it("sums open deals across pipelines", () => {
+    const summary = summarizeDashboard({ ...empty, pipelines: [p1, p2], stages: [s1, s2, stage(20, 2)], openDeals: [deal(1, 10, 100), deal(1, 11, 250), deal(2, 20, 1000)] });
+    expect(summary.open).toEqual({ valueCents: 1350, deals: 3 });
+  });
+
+  it("won average is the rounded mean", () => {
+    expect(summarizeDashboard({ ...empty, wonValues: [100, 201] }).won).toEqual({ valueCents: 301, deals: 2, averageCents: 151 });
+  });
+
+  it("an empty client summarizes to zeros and no average", () => {
+    expect(summarizeDashboard(empty)).toMatchObject({
+      open: { valueCents: 0, deals: 0 },
+      won: { valueCents: 0, deals: 0, averageCents: null },
+      leads: { count: 0, sources: [] },
+      pipeline: { stages: [{ deals: 0, valueCents: 0 }, { deals: 0, valueCents: 0 }] },
+    });
+  });
+
+  it("no pipelines means no stage panel", () => {
+    expect(summarizeDashboard({ ...empty, pipelines: [], stages: [] }).pipeline).toBeNull();
+  });
+
+  it("top three lead sources, blank as No source, ties by name, No source last", () => {
+    const sources = ["Referral", "Google Ads", "Google Ads", null, "", "Website", "Zillow"];
+    expect(summarizeDashboard({ ...empty, leadSources: sources }).leads).toEqual({
+      count: 7,
+      sources: [{ label: "Google Ads", count: 2 }, { label: "No source", count: 2 }, { label: "Referral", count: 1 }],
+    });
+  });
+
+  it("No source comes after every named source of equal count", () => {
+    expect(summarizeDashboard({ ...empty, leadSources: ["Zillow", null, "Referral"] }).leads.sources.map((source) => source.label)).toEqual([
+      "Referral",
+      "Zillow",
+      "No source",
+    ]);
+  });
+
+  it("the stage panel shows only the first pipeline's open stages, in order", () => {
+    const stages = [s1, stage(12, 1, "won"), s2, stage(13, 1, "lost"), stage(20, 2)];
+    const summary = summarizeDashboard({ ...empty, pipelines: [p1, p2], stages, openDeals: [deal(1, 11, 300), deal(1, 10, 100), deal(1, 11, 50), deal(2, 20, 9000)] });
+    expect(summary.pipeline).toEqual({
+      id: 1,
+      name: "Service",
+      deals: 3,
+      valueCents: 450,
+      stages: [
+        { id: 10, name: "Stage 10", deals: 1, valueCents: 100 },
+        { id: 11, name: "Stage 11", deals: 2, valueCents: 350 },
+      ],
+    });
+  });
+});

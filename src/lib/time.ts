@@ -43,3 +43,26 @@ export function wallClockToIso(local: string, timeZone: string): string | null {
   if (offsetMinutes(late, timeZone) === after) return new Date(late).toISOString();
   return new Date(early).toISOString();
 }
+
+// The city a time zone names, for display: "America/New_York" is "New York", "UTC" stays "UTC".
+export const cityOf = (timeZone: string): string => (timeZone.split("/").pop() ?? timeZone).replaceAll("_", " ");
+
+// The day, Monday-first week or month that holds `now` in `timeZone`, as ISO instants: `start` is the first instant, `end` the first
+// instant of the next one ([start, end)). The boundaries are local midnights, so a day on a daylight-saving change is 23 or 25 hours.
+export function localPeriod(unit: "day" | "week" | "month", now: Date, timeZone: string): { start: string; end: string } {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "numeric", day: "numeric" })
+      .formatToParts(now)
+      .map((part) => [part.type, Number(part.value)]),
+  ) as Record<"year" | "month" | "day", number>;
+  // The local date as a UTC date, so stepping by days or months needs no zone rules.
+  const today = Date.UTC(parts.year, parts.month - 1, parts.day);
+  const first = new Date(unit === "month" ? Date.UTC(parts.year, parts.month - 1, 1) : today - (unit === "week" ? (new Date(today).getUTCDay() + 6) % 7 : 0) * DAY);
+  const next = new Date(unit === "month" ? Date.UTC(parts.year, parts.month, 1) : first.getTime() + (unit === "week" ? 7 : 1) * DAY);
+  const midnight = (date: Date) => {
+    const iso = wallClockToIso(`${date.toISOString().slice(0, 10)}T00:00`, timeZone);
+    if (!iso) throw new Error(`Could not read midnight of ${date.toISOString().slice(0, 10)} in ${timeZone}`);
+    return iso;
+  };
+  return { start: midnight(first), end: midnight(next) };
+}

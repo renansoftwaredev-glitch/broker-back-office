@@ -26,3 +26,17 @@ export const stillPending = (moves: Moves): Moves => Object.fromEntries(Object.e
 
 // A move that failed is dropped, so the card shows what the server has again.
 export const without = (moves: Moves, id: number): Moves => Object.fromEntries(Object.entries(moves).filter(([key]) => Number(key) !== id));
+
+// Per-stage deal counts and values. Every stage appears, in the order given, zeros included; a deal in a stage that is not listed is left out.
+export type StageTotal = { stage_id: number; deals: number; value_cents: number };
+export function stageTotals(stages: BoardStage[], cards: { stage_id: number; value_cents: number }[]): StageTotal[] {
+  const totals = new Map(stages.map((stage): [number, StageTotal] => [stage.id, { stage_id: stage.id, deals: 0, value_cents: 0 }]));
+  for (const card of cards) {
+    const total = totals.get(card.stage_id);
+    if (total) {
+      total.deals += 1;
+      total.value_cents += card.value_cents;
+    }
+  }
+  return [...totals.values()];
+}

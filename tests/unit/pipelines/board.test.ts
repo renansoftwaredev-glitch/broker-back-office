@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { stageChangeText } from "@/lib/format";
-import { type BoardCard, type Moves, moveCard, stillPending, withMoves, without } from "@/lib/pipelines/board";
+import { type BoardCard, type Moves, moveCard, stageTotals, stillPending, withMoves, without } from "@/lib/pipelines/board";
 
 const card = (id: number, stage_id: number): BoardCard => ({ id, name: `Deal ${id}`, value: "$1.00", status: "open", stage_id, contact: null });
 const sold = { id: 12, name: "Sold", kind: "won" };
@@ -56,5 +56,19 @@ describe("stageChangeText", () => {
     expect(stageChangeText({ from_stage_id: 1, to_stage_id: 99 }, names)).toBe("The opportunity moved to another stage.");
     expect(stageChangeText(null, names)).toBe("The opportunity moved to another stage.");
     expect(stageChangeText([1, 2], names)).toBe("The opportunity moved to another stage.");
+  });
+});
+
+describe("stageTotals", () => {
+  const stage = (id: number) => ({ id, name: `Stage ${id}`, kind: "open" });
+  it("returns every stage in order, zeros included", () => {
+    expect(stageTotals([stage(1), stage(2), stage(3)], [{ stage_id: 3, value_cents: 500 }, { stage_id: 1, value_cents: 100 }, { stage_id: 3, value_cents: 250 }])).toEqual([
+      { stage_id: 1, deals: 1, value_cents: 100 },
+      { stage_id: 2, deals: 0, value_cents: 0 },
+      { stage_id: 3, deals: 2, value_cents: 750 },
+    ]);
+  });
+  it("leaves out a deal whose stage is not listed", () => {
+    expect(stageTotals([stage(1)], [{ stage_id: 9, value_cents: 500 }])).toEqual([{ stage_id: 1, deals: 0, value_cents: 0 }]);
   });
 });

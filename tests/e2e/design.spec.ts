@@ -200,4 +200,60 @@ test.describe.serial("design pass", () => {
     await expect(trigger).toBeFocused();
     await expectColor(trigger, "outline-color", "oklch(0.53 0.1 72)");
   });
+
+  test("dashboard: key numbers, stage panel and due today", async ({ page }) => {
+    await page.goto(`/clients/${clientA}`);
+    await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
+    // client · weekday, month day · time in the client's city (Chicago), and the week since Monday
+    await expect(page.getByRole("main")).toContainText(new RegExp(`${clientAName} · \\w+day, \\w+ \\d{1,2} · \\d{1,2}:\\d{2}\\s[AP]M in Chicago`));
+    const kpis = page.getByRole("region", { name: "Key numbers" });
+    for (const text of ["$3,500.00", "2 open deals", "$4,000.00", "1 deal · average $4,000.00", "1 today · 1 overdue", "Google Ads 2 · Referral 1 · No source 1"])
+      await expect(kpis).toContainText(text);
+    await expect(kpis).toContainText(/Since Mon, \w{3} \d{1,2} · Google Ads 2/);
+    await expect(kpis).not.toContainText("NaN");
+    // the overdue count carries an icon (4 arrows + 1 alert) and, being above zero, the alert styling
+    await expect(kpis.locator("svg")).toHaveCount(5);
+    await expect(kpis.getByRole("link", { name: "Open pipeline value $3,500.00" })).toBeVisible(); // each link is named by its label and value
+    await expect(kpis.getByRole("link", { name: "Your tasks due today 2" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Service and install" })).toContainText("Open value by stage · 2 deals · $3,500.00");
+    const due = page.getByRole("region", { name: "Due today" });
+    await expect(due).toContainText("Design overdue");
+    await expect(due).toContainText("Design call today");
+    await expect(due).not.toContainText("Design tomorrow");
+    await expect(due).not.toContainText("Design done");
+    await expect(due.locator('[data-slot="status-badge"]')).toHaveText(["Overdue"]);
+    await expect(due.getByRole("link", { name: "Dana Design" }).first()).toHaveAttribute("href", `/clients/${clientA}/contacts/${seeded.contactId}`);
+
+    // Every link goes to the right list and carries ids only: no contact data, name or number in an address.
+    const hrefs = (locator: ReturnType<Page["locator"]>) => locator.evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+    expect(await hrefs(kpis.getByRole("link"))).toEqual([
+      `/clients/${clientA}/pipelines`,
+      `/clients/${clientA}/pipelines?view=list`,
+      `/tasks?client=${clientA}`,
+      `/clients/${clientA}/contacts`,
+    ]);
+    await expect(page.getByRole("link", { name: "View board" })).toHaveAttribute("href", `/clients/${clientA}/pipelines`);
+    await expect(page.getByRole("link", { name: "All tasks" })).toHaveAttribute("href", `/tasks?client=${clientA}`);
+    const all = (await hrefs(page.locator("a[href]"))) as string[];
+    expect(all.length).toBeGreaterThan(8);
+    for (const href of all.filter((href) => !href.startsWith("#"))) {
+      expect(href).toMatch(/^\/(clients|tasks|packs)(\/[a-z0-9-]+)*(\?[a-z0-9=&-]+)?$/);
+      expect(href).not.toMatch(/@|\d{7,}|dana|design/i);
+    }
+  });
+
+  test("an empty client's dashboard shows zeros and empty states", async ({ page }) => {
+    await page.goto(`/clients/${clientB}`);
+    const kpis = page.getByRole("region", { name: "Key numbers" });
+    await expect(kpis).toContainText("$0.00");
+    await expect(kpis).toContainText("0 open deals");
+    await expect(kpis).toContainText("0 deals");
+    await expect(kpis).toContainText("0 today · 0 overdue");
+    await expect(kpis).not.toContainText("average");
+    await expect(kpis).not.toContainText("NaN");
+    await expect(kpis.locator("svg")).toHaveCount(4); // the four arrows: no alert icon at zero overdue
+    await expect(page.getByRole("region", { name: "Service and install" })).toContainText("Open value by stage · 0 deals · $0.00");
+    await expect(page.getByText("No tasks due today", { exact: true })).toBeVisible();
+    await expect(page.getByText("Tasks assigned to you that are due today or overdue show here.")).toBeVisible();
+  });
 });

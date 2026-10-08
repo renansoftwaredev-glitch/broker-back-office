@@ -9,7 +9,7 @@ export default async function ClientLayout({ children, params }: LayoutProps<"/c
       <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-sm">
         <AppLink href="/clients">Clients</AppLink>
         <span aria-hidden="true">/</span>
-        <AppLink href={`/clients/${client.id}/contacts`}>{client.name}</AppLink>
+        <AppLink href={`/clients/${client.id}`}>{client.name}</AppLink>
         <span className="text-muted-foreground">
           {client.timezone}
           {client.pack_key ? `, ${client.pack_key} pack` : ""}

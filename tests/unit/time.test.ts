@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { wallClockToIso } from "@/lib/time";
+import { cityOf, localPeriod, wallClockToIso } from "@/lib/time";
 
 const NY = "America/New_York";
 
@@ -79,5 +79,37 @@ describe("wallClockToIso", () => {
     for (const text of ["", "2026-12-01", "2026-02-30T09:00", "2026-13-01T09:00", "2026-12-01T24:00", "2026-12-01T09:60", "tomorrow"]) {
       expect(wallClockToIso(text, NY), text).toBeNull();
     }
+  });
+});
+
+describe("localPeriod", () => {
+  const CHICAGO = "America/Chicago";
+  it("day on the DST change is 25 hours in Chicago", () => {
+    expect(localPeriod("day", new Date("2026-11-01T12:00:00Z"), CHICAGO)).toEqual({ start: "2026-11-01T05:00:00.000Z", end: "2026-11-02T06:00:00.000Z" });
+  });
+  it("week starts on Monday in the client's zone", () => {
+    expect(localPeriod("week", new Date("2026-10-08T15:00:00Z"), CHICAGO)).toEqual({ start: "2026-10-05T05:00:00.000Z", end: "2026-10-12T05:00:00.000Z" });
+  });
+  it("a Sunday evening in Chicago still belongs to the week that began the Monday before", () => {
+    // 2026-10-12T02:00Z is Sunday Oct 11, 21:00 in Chicago, though it is already Monday in UTC.
+    expect(localPeriod("week", new Date("2026-10-12T02:00:00Z"), CHICAGO).start).toBe("2026-10-05T05:00:00.000Z");
+  });
+  it("month uses the local date, not UTC's", () => {
+    expect(localPeriod("month", new Date("2026-10-01T03:00:00Z"), CHICAGO)).toEqual({ start: "2026-09-01T05:00:00.000Z", end: "2026-10-01T05:00:00.000Z" });
+  });
+  it("month east of UTC", () => {
+    expect(localPeriod("month", new Date("2026-10-31T16:00:00Z"), "Asia/Tokyo").start).toBe("2026-10-31T15:00:00.000Z");
+  });
+  it("month in December ends on January 1 of the next year", () => {
+    expect(localPeriod("month", new Date("2026-12-15T12:00:00Z"), CHICAGO)).toEqual({ start: "2026-12-01T06:00:00.000Z", end: "2027-01-01T06:00:00.000Z" });
+  });
+});
+
+describe("cityOf", () => {
+  it("is the last segment of the zone, with spaces for underscores", () => {
+    expect(cityOf("America/Chicago")).toBe("Chicago");
+    expect(cityOf("America/New_York")).toBe("New York");
+    expect(cityOf("America/Argentina/Buenos_Aires")).toBe("Buenos Aires");
+    expect(cityOf("UTC")).toBe("UTC");
   });
 });

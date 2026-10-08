@@ -21,13 +21,14 @@ function Sections({ label, links }: { label: string; links: { href: string; text
   );
 }
 
-// Links to a client's other pages. Contacts is the breadcrumb's client link, so it is not repeated here.
+// Links to a client's other pages. The dashboard is the breadcrumb's client link, so it is not repeated here.
 export function ClientSections({ clientId }: { clientId: number }) {
   const base = `/clients/${clientId}`;
   return (
     <Sections
       label="Client pages"
       links={[
+        { href: `${base}/contacts`, text: "Contacts" },
         { href: `${base}/pipelines`, text: "Pipelines" },
         { href: `${base}/settings/locations`, text: "Settings", section: `${base}/settings` },
       ]}
