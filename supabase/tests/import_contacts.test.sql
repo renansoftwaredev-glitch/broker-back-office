@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(48);
+select plan(52);
 
 -- Fixtures (superuser; rolled back at the end).
 -- M  = staff of agency 1 (clients A and B)   M2 = owner of agency 2 (client C)
@@ -35,7 +35,7 @@ select
   (select id from clients where name = 'A') as a,
   (select id from clients where name = 'B') as b,
   (select id from clients where name = 'C') as c;
-grant select on fx to authenticated, anon;
+grant select on fx to authenticated, anon, service_role;
 
 -- ---------------------------------------------------------------- member M (staff, MFA done)
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
@@ -170,13 +170,27 @@ reset role;
 set local role anon;
 select throws_ok($$select * from import_contacts(1, '[]'::jsonb)$$, '42501', null, 'anon cannot call it');
 
+-- ---------------------------------------------------------------- the sync worker (service_role)
+reset role;
+set local role service_role;
+select results_eq(
+  $$select created from import_contacts((select a from fx), '[{"email":"worker-new@x.com","first_name":"Worker"}]'::jsonb)$$,
+  $$values (true)$$, 'service_role (the GHL import) can create a contact');
+select results_eq(
+  $$select created from import_contacts((select a from fx), '[{"email":"WORKER-NEW@x.com"}]'::jsonb)$$,
+  $$values (false)$$, 'and a second call finds it by email instead of creating another');
+select is(
+  (select count(*) from contacts where client_id = (select a from fx) and lower(email) = 'worker-new@x.com'),
+  1::bigint, 'one contact exists for it');
+select throws_ok($$select * from import_contacts(0, '[{"email":"nobody@x.com"}]'::jsonb)$$, '42501', null, 'a client that does not exist is refused');
+
 -- ---------------------------------------------------------------- catalog guards
 reset role;
 
 select is(
   (select array_agg(has_function_privilege(r.role, 'public.import_contacts(bigint, jsonb)', 'execute') order by r.role)
-   from (values ('anon'), ('authenticated')) r (role)),
-  array[false, true], 'import_contacts is executable by authenticated only');
+   from (values ('anon'), ('authenticated'), ('service_role')) r (role)),
+  array[false, true, true], 'import_contacts is executable by authenticated and service_role, not anon');
 select is(
   (select count(*) from pg_proc
    where oid = 'public.import_contacts(bigint, jsonb)'::regprocedure

@@ -47,7 +47,7 @@ const PHASES = new Map<string, Phase>([
 ]);
 
 // What goes on the job's error list: our own message or GHL's already redacted error text (no token, no request, no response body).
-const describe = (error: RecordError | GhlRequestError) =>
+export const describe = (error: RecordError | GhlRequestError) =>
   error instanceof GhlRequestError && error.ghlCode ? `${error.message} (${error.ghlCode})` : error.message;
 
 /**

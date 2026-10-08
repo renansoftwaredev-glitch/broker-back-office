@@ -1,7 +1,8 @@
 // An in-memory SyncStore for the sync tests: the local rows a test seeds, the sync_map and the sync_errors.
 // It is as strict as the database where that matters: sync_map refuses a GHL id that already belongs to another record.
+import type { PreparedRow } from "@/lib/contacts/prepare-import";
 import type { Tables } from "@/lib/database.types";
-import type { PageRow, PageTable, RecordType, StageRow, SyncStore } from "@/lib/sync/store";
+import type { ContactChanges, NewConsent, NewField, PageRow, PageTable, RecordType, StageRow, SyncStore } from "@/lib/sync/store";
 
 const STAMP = "2026-10-07T00:00:00+00:00";
 const base = { client_id: 1, created_at: STAMP, updated_at: STAMP };
@@ -34,6 +35,7 @@ export class FakeStore implements SyncStore {
   opportunities: Tables<"opportunities">[] = [];
   tasks: Tables<"tasks">[] = [];
   notes: Tables<"activities">[] = [];
+  consents: Tables<"consents">[] = [];
   map = new Map<string, string>();
   errors: { type: RecordType; recordId: string; message: string }[] = [];
 
@@ -86,5 +88,85 @@ export class FakeStore implements SyncStore {
 
   async logError(type: RecordType, recordId: string, message: string) {
     this.errors.push({ type, recordId, message });
+  }
+
+  // ---------------------------------------------------------------- the import's writes
+
+  private nextId(rows: { id: number }[]) {
+    return Math.max(0, ...rows.map((r) => r.id)) + 1;
+  }
+
+  /** import_contacts as the database does it (supabase/migrations/..._import_contacts_safer.sql), one row at a time. */
+  async importContacts(rows: PreparedRow[]) {
+    return rows.map((row) => {
+      const email = row.email?.trim().toLowerCase();
+      const found = (email ? this.contacts.find((c) => c.email?.trim().toLowerCase() === email) : undefined) ?? (row.phone ? this.contacts.find((c) => c.phone === row.phone) : undefined);
+      if (found) {
+        found.first_name ??= row.first_name;
+        found.last_name ??= row.last_name;
+        found.email ??= row.email;
+        found.phone ??= row.phone;
+        found.source ??= row.source;
+        found.tags = [...new Set([...found.tags, ...row.tags])];
+        found.custom = { ...(found.custom as object), ...row.custom };
+        return { contactId: found.id, created: false };
+      }
+      if (row.missing_required.length > 0) return { contactId: null, created: false };
+      const id = this.nextId(this.contacts);
+      this.contacts.push(contact({ id, first_name: row.first_name, last_name: row.last_name, email: row.email, phone: row.phone, source: row.source, tags: row.tags, custom: row.custom }));
+      return { contactId: id, created: true };
+    });
+  }
+
+  async getContact(id: number) {
+    const found = this.contacts.find((c) => c.id === id);
+    return found ? structuredClone(found) : null;
+  }
+
+  async updateContact(id: number, changes: ContactChanges) {
+    Object.assign(this.contacts.find((c) => c.id === id)!, changes);
+  }
+
+  async insertFieldDefinition(field: NewField) {
+    const id = this.nextId(this.fieldDefs);
+    this.fieldDefs.push(fieldDef({ ...field, id }));
+    return id;
+  }
+
+  async insertPipeline(row: { key: string; name: string; position?: number }) {
+    const id = this.nextId(this.pipelines);
+    this.pipelines.push({ ...base, position: 0, ...row, id });
+    return id;
+  }
+
+  async insertStage(row: Omit<StageRow, "id" | "client_id" | "created_at" | "updated_at">) {
+    const id = this.nextId(this.stages);
+    this.stages.push({ ...base, ...row, id });
+    return id;
+  }
+
+  async insertOpportunity(row: Parameters<SyncStore["insertOpportunity"]>[0]) {
+    const id = this.nextId(this.opportunities);
+    this.opportunities.push(opportunity({ location_id: null, contact_id: null, company_id: null, value_cents: 0, status: "open", owner_user_id: null, custom: {}, closed_at: null, ...row, id }));
+    return id;
+  }
+
+  async insertTask(row: Parameters<SyncStore["insertTask"]>[0]) {
+    const id = this.nextId(this.tasks);
+    this.tasks.push(task({ ...row, id }));
+    return id;
+  }
+
+  async insertNote({ contact_id, text, created_at }: { contact_id: number; text: string; created_at: string | null }) {
+    const id = this.nextId(this.notes);
+    this.notes.push(note({ id, contact_id, text, ...(created_at ? { created_at } : {}) }));
+    return id;
+  }
+
+  async recordConsent(consent: NewConsent) {
+    const newest = this.consents.filter((c) => c.contact_id === consent.contact_id && c.channel === consent.channel && c.purpose === consent.purpose).at(-1);
+    if (newest?.status === consent.status) return false;
+    this.consents.push({ ...base, id: this.nextId(this.consents), evidence: null, captured_at: STAMP, ...consent });
+    return true;
   }
 }

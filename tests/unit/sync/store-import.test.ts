@@ -1,0 +1,97 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { expect, test } from "vitest";
+import type { PreparedRow } from "@/lib/contacts/prepare-import";
+import type { Database } from "@/lib/database.types";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { createSyncStore } from "@/lib/sync/store";
+import { FakeSupabase } from "../actions/fake-supabase";
+
+function setup() {
+  const fake = new FakeSupabase();
+  const store = createSyncStore(scopedDb(fake.client() as unknown as SupabaseClient<Database>, 7), 99);
+  return { fake, store };
+}
+
+const row: PreparedRow = { first_name: "Ann", last_name: null, email: "a@x.com", phone: null, source: null, tags: [], custom: {}, missing_required: [] };
+
+test("importContacts calls import_contacts for this client and returns one result per row, in order", async () => {
+  const { fake, store } = setup();
+  fake.ok("rpc.import_contacts", [{ idx: 2, contact_id: null, created: false }, { idx: 1, contact_id: 5, created: true }]);
+
+  expect(await store.importContacts([row, row])).toEqual([{ contactId: 5, created: true }, { contactId: null, created: false }]);
+  expect(fake.one("rpc.import_contacts").payload).toEqual({ p_rows: [row, row], p_client_id: 7 });
+
+  fake.fail("rpc.import_contacts", { code: "42501", message: "permission denied for function import_contacts (a@x.com)" });
+  await expect(store.importContacts([row])).rejects.toThrow("Could not import contacts (database error 42501)");
+});
+
+test("getContact and updateContact work on one contact of this client", async () => {
+  const { fake, store } = setup();
+  fake.ok("contacts.select", { id: 5, email: "a@x.com" });
+  expect(await store.getContact(5)).toEqual({ id: 5, email: "a@x.com" });
+  expect(fake.one("contacts.select").filters).toEqual([["eq", "client_id", 7], ["eq", "id", 5], ["maybeSingle"]]);
+
+  fake.ok("contacts.select", null);
+  expect(await store.getContact(6)).toBeNull();
+
+  await store.updateContact(5, { first_name: "Ann", tags: ["a"] });
+  expect(fake.one("contacts.update")).toMatchObject({ payload: { first_name: "Ann", tags: ["a"] }, filters: [["eq", "client_id", 7], ["eq", "id", 5]] });
+});
+
+test("the inserts put the row in this client and return its id", async () => {
+  const { fake, store } = setup();
+  fake.ok("field_definitions.insert", { id: 11 });
+  fake.ok("pipelines.insert", { id: 12 });
+  fake.ok("pipeline_stages.insert", { id: 13 });
+  fake.ok("opportunities.insert", { id: 14 });
+  fake.ok("tasks.insert", { id: 15 });
+  fake.ok("activities.insert", { id: 16 });
+
+  expect(await store.insertFieldDefinition({ object: "contact", key: "plan", label: "Plan", type: "dropdown", options: ["A"], position: 0 })).toBe(11);
+  expect(await store.insertPipeline({ key: "sales", name: "Sales", position: 0 })).toBe(12);
+  expect(await store.insertStage({ pipeline_id: 12, key: "lead", name: "Lead", position: 0, kind: "open" })).toBe(13);
+  expect(await store.insertOpportunity({ pipeline_id: 12, stage_id: 13, contact_id: 5, name: "Roof", value_cents: 100, status: "open", closed_at: null })).toBe(14);
+  expect(await store.insertTask({ contact_id: 5, title: "Call", due_at: null, done_at: null })).toBe(15);
+  expect(await store.insertNote({ contact_id: 5, text: "Hi", created_at: "2026-09-30T12:00:00.000Z" })).toBe(16);
+  await store.insertNote({ contact_id: 5, text: "No date", created_at: null });
+
+  expect(fake.one("field_definitions.insert").payload).toEqual([{ object: "contact", key: "plan", label: "Plan", type: "dropdown", options: ["A"], position: 0, client_id: 7 }]);
+  expect(fake.one("pipelines.insert").payload).toEqual([{ key: "sales", name: "Sales", position: 0, client_id: 7 }]);
+  expect(fake.one("pipeline_stages.insert").payload).toMatchObject([{ pipeline_id: 12, kind: "open", client_id: 7 }]);
+  expect(fake.one("opportunities.insert").payload).toMatchObject([{ pipeline_id: 12, stage_id: 13, value_cents: 100, client_id: 7 }]);
+  expect(fake.one("tasks.insert").payload).toEqual([{ contact_id: 5, title: "Call", due_at: null, done_at: null, client_id: 7 }]);
+  expect(fake.all("activities.insert").map((c) => c.payload)).toEqual([
+    [{ contact_id: 5, type: "note", body: { text: "Hi" }, created_at: "2026-09-30T12:00:00.000Z", client_id: 7 }],
+    [{ contact_id: 5, type: "note", body: { text: "No date" }, client_id: 7 }],
+  ]);
+
+  fake.fail("tasks.insert", { code: "23503", message: "key (contact_id)=(5) is not present (a@x.com)" });
+  await expect(store.insertTask({ contact_id: 5, title: "x", due_at: null, done_at: null })).rejects.toThrow("Could not save a task (database error 23503)");
+});
+
+test("recordConsent adds a row unless the newest one of that contact, channel and purpose already has the status", async () => {
+  const { fake, store } = setup();
+  const consent = { contact_id: 5, channel: "sms", purpose: "marketing", status: "revoked", source: "ghl_import" } as const;
+
+  fake.ok("consents.select", null); // no row yet
+  expect(await store.recordConsent(consent)).toBe(true);
+  expect(fake.one("consents.select").filters).toEqual([
+    ["eq", "client_id", 7],
+    ["eq", "contact_id", 5],
+    ["eq", "channel", "sms"],
+    ["eq", "purpose", "marketing"],
+    ["order", "captured_at", { ascending: false }],
+    ["order", "id", { ascending: false }],
+    ["limit", 1],
+    ["maybeSingle"],
+  ]);
+  expect(fake.one("consents.insert").payload).toEqual([{ ...consent, client_id: 7 }]);
+
+  fake.ok("consents.select", { status: "revoked" });
+  expect(await store.recordConsent(consent)).toBe(false);
+  expect(fake.all("consents.insert")).toHaveLength(1);
+
+  fake.ok("consents.select", { status: "granted" });
+  expect(await store.recordConsent(consent)).toBe(true);
+  expect(fake.all("consents.insert")).toHaveLength(2);
+});

@@ -1,11 +1,9 @@
-import type { Tables } from "@/lib/database.types";
-import type { ScopedDb } from "./scoped-db";
+import type { PreparedRow } from "@/lib/contacts/prepare-import";
+import type { Json, Tables, TablesInsert } from "@/lib/database.types";
+import type { ScopedDb, ScopedTable } from "./scoped-db";
 
-// What a sync job reads and writes in our own database. The export and the import (Task 16) get it through this interface,
+// What a sync job reads and writes in our own database. The export and the import get it through this interface,
 // so their tests can use an in-memory store, and the real one is tied to one client by scopedDb.
-// ponytail: only what the export needs is here. The import's methods (importContacts, upsertFieldDefinition, insertPipeline,
-// insertStage, insertOpportunity, insertTask, insertNote, recordConsent) come with Task 16, which knows what it needs;
-// importContacts calls the import_contacts function, and scopedDb has no rpc yet.
 
 /** What sync_map.record_type holds. */
 export type RecordType = "field" | "pipeline" | "stage" | "contact" | "opportunity" | "task" | "note";
@@ -22,6 +20,13 @@ type PageRows = {
 };
 export type PageRow<T extends PageTable> = PageRows[T];
 export type StageRow = Tables<"pipeline_stages">;
+
+// What the import writes. A row to insert is the table's insert type without client_id (the store sets it).
+type New<T extends ScopedTable> = Omit<TablesInsert<T>, "client_id">;
+export type NewField = Omit<New<"field_definitions">, "object" | "options"> & { object: "contact" | "opportunity"; options: string[] | null };
+export type NewConsent = { contact_id: number; channel: "sms" | "email" | "voice"; purpose: "marketing" | "transactional"; status: "granted" | "revoked"; source: string };
+/** The columns of a contact that an import changes. */
+export type ContactChanges = Partial<Pick<Tables<"contacts">, "first_name" | "last_name" | "email" | "phone" | "source" | "tags" | "custom">>;
 
 export interface SyncStore {
   /** Up to `limit` rows with an id above `afterId` (all rows when null), by id. */
@@ -42,10 +47,35 @@ export interface SyncStore {
   findSharedContact(contactId: number, email: string | null, phone: string | null): Promise<number | null>;
   /** Reports a record that could not be synced, on the job's error list. `message` must hold no token and no contact data. */
   logError(type: RecordType, recordId: string, message: string): Promise<void>;
+
+  // ---- the import's writes. Each insert returns the new row's id.
+  /**
+   * Puts rows through import_contacts (dedupe by email, then phone; a row with `missing_required` that would create a contact is
+   * not created). One result per row, in order: `contactId` is null for a row that was not created.
+   */
+  importContacts(rows: PreparedRow[]): Promise<{ contactId: number | null; created: boolean }[]>;
+  /** One contact of this client, or null. */
+  getContact(id: number): Promise<Tables<"contacts"> | null>;
+  updateContact(id: number, changes: ContactChanges): Promise<void>;
+  insertFieldDefinition(field: NewField): Promise<number>;
+  insertPipeline(pipeline: New<"pipelines">): Promise<number>;
+  insertStage(stage: New<"pipeline_stages">): Promise<number>;
+  insertOpportunity(opportunity: New<"opportunities">): Promise<number>;
+  insertTask(task: New<"tasks">): Promise<number>;
+  /** A note is an activity of type note; `created_at` (when known) keeps the note's own date. */
+  insertNote(note: { contact_id: number; text: string; created_at: string | null }): Promise<number>;
+  /** Adds a consent row, unless the newest row of that contact, channel and purpose already has this status. True when a row was added. */
+  recordConsent(consent: NewConsent): Promise<boolean>;
 }
 
 // A database error carries its message, which can quote the row it failed on (an email address): only the code is kept.
 const failed = (what: string, error: { code?: string }) => new Error(`Could not ${what} (database error ${error.code ?? "unknown"})`);
+
+// The id of the row an insert returned.
+function savedId(result: { data: unknown; error: { code?: string } | null }, what: string): number {
+  if (result.error) throw failed(`save ${what}`, result.error);
+  return (result.data as { id: number }).id;
+}
 
 export function createSyncStore(db: ScopedDb, jobId: number): SyncStore {
   return {
@@ -103,6 +133,60 @@ export function createSyncStore(db: ScopedDb, jobId: number): SyncStore {
     async logError(type, recordId, message) {
       const { error } = await db.insert("sync_errors", { job_id: jobId, record_type: type, record_id: recordId, message });
       if (error) throw failed("save a sync error", error);
+    },
+
+    async importContacts(rows) {
+      const { data, error } = await db.rpc("import_contacts", { p_rows: rows as unknown as Json });
+      if (error) throw failed("import contacts", error);
+      return [...(data ?? [])].sort((a, b) => a.idx - b.idx).map((r) => ({ contactId: r.contact_id as number | null, created: r.created }));
+    },
+
+    async getContact(id) {
+      const { data, error } = await db.select("contacts", "*").eq("id", id).maybeSingle();
+      if (error) throw failed("read a contact", error);
+      return (data as Tables<"contacts"> | null) ?? null;
+    },
+
+    async updateContact(id, changes) {
+      const { error } = await db.update("contacts", changes).eq("id", id);
+      if (error) throw failed("update a contact", error);
+    },
+
+    async insertFieldDefinition(field) {
+      return savedId(await db.insert("field_definitions", field).select("id").single(), "a field");
+    },
+    async insertPipeline(pipeline) {
+      return savedId(await db.insert("pipelines", pipeline).select("id").single(), "a pipeline");
+    },
+    async insertStage(stage) {
+      return savedId(await db.insert("pipeline_stages", stage).select("id").single(), "a pipeline stage");
+    },
+    async insertOpportunity(opportunity) {
+      return savedId(await db.insert("opportunities", opportunity).select("id").single(), "a deal");
+    },
+    async insertTask(task) {
+      return savedId(await db.insert("tasks", task).select("id").single(), "a task");
+    },
+    async insertNote({ contact_id, text, created_at }) {
+      const row = { contact_id, type: "note", body: { text }, ...(created_at ? { created_at } : {}) };
+      return savedId(await db.insert("activities", row).select("id").single(), "a note");
+    },
+
+    async recordConsent(consent) {
+      const { data, error } = await db
+        .select("consents", "status")
+        .eq("contact_id", consent.contact_id)
+        .eq("channel", consent.channel)
+        .eq("purpose", consent.purpose)
+        .order("captured_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (error) throw failed("read the consents", error);
+      if (data?.status === consent.status) return false; // the newest row says it already: History is kept, but not repeated
+      const { error: insertError } = await db.insert("consents", consent);
+      if (insertError) throw failed("save a consent", insertError);
+      return true;
     },
   };
 }
