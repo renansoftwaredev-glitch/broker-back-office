@@ -22,8 +22,8 @@ npm run dev
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase API URL (local: `http://127.0.0.1:54321`) |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Publishable key (browser-safe) |
 | `SUPABASE_SERVICE_ROLE_KEY` | Service role / secret key. Server only, never expose |
-| `WORKER_SECRET` | Shared secret that authenticates calls to the background worker |
-| `GHL_BASE_URL` | GoHighLevel API base URL |
+| `WORKER_SECRET` | Shared secret that authenticates calls to the sync worker (`POST /api/worker`). Without it the route answers 500 |
+| `GHL_BASE_URL` | GoHighLevel API base URL. Leave empty for GHL itself; the e2e tests point it at a local mock |
 
 `.env.local` is git-ignored. Never commit real keys.
 
@@ -36,5 +36,27 @@ npm run dev
 | `npm run lint` | ESLint |
 | `npm test` | Vitest unit tests (`tests/unit`) |
 | `npm run test:db` | pgTAP database tests (`supabase test db`, needs local Supabase) |
-| `npm run test:e2e` | Playwright end-to-end tests (`tests/e2e`) |
+| `npm run test:int` | Vitest integration tests (`tests/integration`): the sync worker and its route against the local database. Needs local Supabase and `.env.local`; it stops with a message when the database holds sync jobs that are not the test's |
+| `npm run test:e2e` | Playwright end-to-end tests (`tests/e2e`). `sync-settings.spec.ts` needs the dev server that Playwright starts (it sets `GHL_BASE_URL` to a local mock), so stop a dev server that is already running |
 | `npm run gen:types` | Regenerate `src/lib/database.types.ts` from the local database |
+
+## Sync worker
+
+GHL syncs (client Settings, Sync) run as jobs, and `POST /api/worker` runs them: it takes jobs one at a time, works on each for a batch (a whole run is limited to 45 seconds), saves where it got to, and the next run continues. It needs `Authorization: Bearer <WORKER_SECRET>` and answers `{ "processed": N }`. The host must let the route run for 60 seconds (`maxDuration`).
+
+pg_cron calls the route every minute (migration `worker_cron`), using two Supabase Vault secrets that **each environment creates once** (SQL editor, or `npx supabase db query` locally):
+
+```sql
+select vault.create_secret('https://<public address of the app>/api/worker', 'worker_url');
+select vault.create_secret('<the same value as the WORKER_SECRET of the app>', 'worker_secret');
+```
+
+To change one later: `select vault.update_secret((select id from vault.secrets where name = 'worker_url'), '<new value>');`. While either secret is missing, the cron job does nothing (no request, no error). The calls are in `net._http_response` and the runs in `cron.job_run_details`.
+
+Local development does not need the cron job. Queue a job on the Sync screen, then call the route yourself:
+
+```bash
+curl -X POST http://localhost:3000/api/worker -H "Authorization: Bearer $WORKER_SECRET"
+```
+
+Before the first sync against a real GHL account, follow `docs/ghl-manual-check.md`.

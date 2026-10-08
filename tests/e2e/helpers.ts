@@ -1,7 +1,7 @@
 // Shared by the e2e specs: the e2e owner's credentials (written by global setup), the real login and MFA steps, and the admin scripts.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { totp } from "./users";
 
 export type Credentials = { email: string; password: string; totpSecret: string };
@@ -51,4 +51,13 @@ export async function loginWithMfa(page: Page, { email, password, totpSecret }: 
   await expect(page).toHaveURL(/\/mfa$/);
   await submitCode(page, totp(totpSecret).generate());
   await expect(page).toHaveURL(/\/clients$/);
+}
+
+// The disclosure with this summary, opened. Forms in the settings screens start closed; their summaries are unique on a page.
+export async function expand(page: Page, title: string): Promise<Locator> {
+  const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const details = page.locator("details", { has: page.locator("summary", { hasText: new RegExp(`^${escaped}$`) }) });
+  if (!(await details.evaluate((element) => (element as HTMLDetailsElement).open))) await details.locator("summary").click();
+  await expect(details).toHaveJSProperty("open", true);
+  return details;
 }

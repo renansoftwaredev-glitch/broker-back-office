@@ -1,0 +1,80 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { type FormEvent, useId, useState } from "react";
+import { FormError, TextField } from "@/components/text-field";
+import { Button } from "@/components/ui/button";
+import { useSubmit } from "@/components/use-submit";
+import { saveGhlConnection } from "@/lib/actions/ghl";
+
+const BADGE = {
+  connected: { text: "Connected", className: "border-green-700 text-green-800 dark:border-green-500 dark:text-green-400" },
+  invalid: { text: "Invalid", className: "border-destructive text-destructive" },
+  none: { text: "Not connected", className: "border-border text-muted-foreground" },
+} as const;
+
+// The client's GHL connection: its status, and the form that checks a token with GHL and saves it.
+// The token is never shown again once saved (the page does not even read it), so every save and every test needs it typed.
+export function GhlConnection({
+  clientId, locationId, status, checkedAt,
+}: {
+  clientId: number;
+  locationId: string;
+  status: "connected" | "invalid" | null;
+  /** When the connection was last checked, already formatted. */
+  checkedAt: string | null;
+}) {
+  const router = useRouter();
+  const uid = useId();
+  const [location, token] = [`${uid}-location`, `${uid}-token`];
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const [notice, setNotice] = useState<string | null>(null);
+  const badge = BADGE[status ?? "none"];
+
+  // Save and Test connection do the same thing: the only way to check a token is to send it to GHL, and a token that works is kept.
+  async function connect(form: HTMLFormElement, testing: boolean) {
+    setNotice(null);
+    const data = new FormData(form);
+    if (testing && !String(data.get(token) ?? "").trim()) {
+      setNotice("Enter the token to test the connection. The saved token is never shown or read back, so a test needs it typed again.");
+      return;
+    }
+    const saved = await submit(() => saveGhlConnection(clientId, { locationId: String(data.get(location) ?? ""), token: String(data.get(token) ?? "") }));
+    if (!saved) return;
+    (form.elements.namedItem(token) as HTMLInputElement).value = ""; // the token does not stay in the page
+    setNotice(`Connected to ${saved.locationName}. The token is saved.`);
+    router.refresh();
+  }
+
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void connect(event.currentTarget, false);
+  }
+
+  return (
+    <section aria-labelledby="ghl-heading" className="flex max-w-xl flex-col gap-4">
+      <h2 id="ghl-heading" className="text-lg font-semibold">GoHighLevel connection</h2>
+      <p>
+        Status: <span className={`inline-block rounded-full border px-2 py-0.5 text-xs font-medium ${badge.className}`}>{badge.text}</span>
+        {checkedAt && <span className="ml-2 text-sm text-muted-foreground">Last checked {checkedAt}</span>}
+      </p>
+      {status === "invalid" && <p className="text-sm">GHL rejected the saved token, so syncing is paused. Enter a new token to connect again.</p>}
+      <p className="text-sm text-muted-foreground">
+        Paste a Private Integration Token for this client&apos;s GHL sub-account. It is stored encrypted and is never shown again, so to change the
+        location ID, enter the token again.
+      </p>
+      <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+        <TextField label="Location ID (required)" id={location} autoComplete="off" defaultValue={locationId} error={fieldErrors.locationId} />
+        <TextField label="Private integration token (required)" id={token} type="password" autoComplete="off" spellCheck={false} error={fieldErrors.token} />
+        <FormError id={`${uid}-error`} message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
+        <p role="status" className="text-sm">{notice}</p>
+        <div className="flex gap-2">
+          <Button type="submit" disabled={busy}>Save connection</Button>
+          <Button type="button" variant="outline" disabled={busy} onClick={(event) => void connect(event.currentTarget.form!, true)}>
+            Test connection
+          </Button>
+        </div>
+      </form>
+    </section>
+  );
+}

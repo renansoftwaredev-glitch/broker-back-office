@@ -48,6 +48,16 @@ export async function deleteOpportunitiesNamed(name: string) {
   if (error) throw error;
 }
 
+// Adds `count` per-record errors to a sync job (the sync worker writes these; no e2e step does).
+export async function seedSyncErrors(jobId: number, count: number) {
+  const admin = adminClient();
+  const { data: job, error } = await admin.from("sync_jobs").select("client_id").eq("id", jobId).single();
+  if (error) throw error;
+  const rows = Array.from({ length: count }, (_, i) => ({ client_id: job.client_id, job_id: jobId, record_type: "contact", record_id: String(i + 1), message: `Error number ${i + 1}` }));
+  const { error: insertError } = await admin.from("sync_errors").insert(rows);
+  if (insertError) throw insertError;
+}
+
 // Recreates the user with a fresh random password and makes them an owner of the single agency
 // (created only if none exists, so scripts/add-member.ts keeps working against this database).
 export async function createMember(email: string) {

@@ -37,6 +37,6 @@ export function ClientSections({ clientId }: { clientId: number }) {
 
 export function SettingsSections({ clientId }: { clientId: number }) {
   const base = `/clients/${clientId}/settings`;
-  const links = ["Locations", "Fields", "Pipelines", "Tags"].map((text) => ({ href: `${base}/${text.toLowerCase()}`, text }));
+  const links = ["Locations", "Fields", "Pipelines", "Tags", "GHL", "Sync"].map((text) => ({ href: `${base}/${text.toLowerCase()}`, text }));
   return <Sections label="Settings pages" links={links} />;
 }
