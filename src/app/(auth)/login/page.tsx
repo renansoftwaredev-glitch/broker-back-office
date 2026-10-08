@@ -53,9 +53,8 @@ function LoginForm() {
       return;
     }
     setBusy(true);
-    const { error: resetError } = await createBrowserSupabase().auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/auth/confirm`,
-    });
+    // The recovery template links to <Site URL>/auth/confirm itself (supabase/templates/recovery.html), so no redirectTo is sent.
+    const { error: resetError } = await createBrowserSupabase().auth.resetPasswordForEmail(email);
     setBusy(false);
     // The same answer whether or not the email has an account.
     if (resetError?.status === 429) setError("Too many attempts. Wait a minute and try again.");

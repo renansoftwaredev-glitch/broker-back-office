@@ -10,10 +10,7 @@ export const owner = () => JSON.parse(readFileSync("tests/e2e/.auth/totp.json", 
 
 // Runs one of the real admin scripts against the local database.
 export const script = (name: string, ...args: string[]) =>
-  execFileSync(process.execPath, ["--import", "tsx", `scripts/${name}.ts`, ...args], {
-    encoding: "utf8",
-    env: { ...process.env, SITE_URL: "http://localhost:3000" },
-  });
+  execFileSync(process.execPath, ["--import", "tsx", `scripts/${name}.ts`, ...args], { encoding: "utf8" });
 
 // Waits until React has taken over every form on the page. A form filled and sent before that does a plain browser
 // submit instead of running its handler, which can put what was typed into the address bar. Call it after each

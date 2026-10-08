@@ -1,8 +1,8 @@
 // Usage: npm run add-member -- <email> <owner|admin|staff>
 // Adds a team member to the single agency. A new user gets an invite email whose link opens
-// <SITE_URL>/auth/confirm, where they choose a password (locally Mailpit catches it at http://127.0.0.1:54324).
-// Needs NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY; SITE_URL defaults to http://localhost:3000
-// (environment or .env.local).
+// <Supabase Site URL>/auth/confirm (supabase/templates/invite.html), where they choose a password (locally Mailpit catches
+// it at http://127.0.0.1:54324). Needs NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (environment or .env.local).
+// The agency itself is created once by hand (docs/go-live.md).
 import { findUserByEmail, serviceClient } from "./shared";
 
 const ROLES = ["owner", "admin", "staff"] as const;
@@ -19,12 +19,11 @@ function parseArgs(argv: string[]): { email: string; role: Role } {
 
 async function main() {
   const { email, role } = parseArgs(process.argv.slice(2));
-  const db = serviceClient(); // also loads .env.local, so read SITE_URL after it
-  const siteUrl = (process.env.SITE_URL || "http://localhost:3000").replace(/\/+$/, "");
+  const db = serviceClient();
 
   const { data: agencies, error: agencyError } = await db.from("agencies").select("id").limit(2);
   if (agencyError) throw agencyError;
-  if (agencies.length === 0) throw new Error("No agency exists yet. Create one first.");
+  if (agencies.length === 0) throw new Error("No agency exists yet. Create it first (docs/go-live.md, step 'Agency and first owner').");
   if (agencies.length > 1) throw new Error("More than one agency exists; this script supports a single agency only.");
   const agencyId = agencies[0]!.id;
 
@@ -40,7 +39,8 @@ async function main() {
     if (error) throw error;
     if (member) throw new Error(`${email} is already a member`);
   } else {
-    const { data, error } = await db.auth.admin.inviteUserByEmail(email, { redirectTo: `${siteUrl}/auth/confirm` });
+    // The link in the email is built from the Site URL by the invite template, so no redirectTo is sent.
+    const { data, error } = await db.auth.admin.inviteUserByEmail(email);
     if (error) throw error;
     userId = data.user.id;
   }

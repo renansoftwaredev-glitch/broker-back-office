@@ -157,7 +157,9 @@ max_indexes = 5
 enabled = true
 # The base URL of your website. Used as an allow-list for redirects and for constructing URLs used
 # in emails.
-site_url = "http://127.0.0.1:3000"
+# Local only: the dev server and the e2e tests use http://localhost:3000, and the invite and recovery emails link to
+# <site_url>/auth/confirm (supabase/templates). Hosted projects set their own Site URL (docs/go-live.md).
+site_url = "http://localhost:3000"
 # The public URL that Auth serves on. Defaults to the API external URL with `/auth/v1` appended.
 # external_url = ""
 # A list of *exact* URLs that auth providers are permitted to redirect to post authentication.
@@ -244,8 +246,9 @@ otp_expiry = 3600
 # admin_email = "admin@email.com"
 # sender_name = "Admin"
 
-# Invite and recovery links go to the app (/auth/confirm), which verifies the token hash.
-# Set the same templates in the dashboard for hosted projects.
+# Invite and recovery links go to the app (<site_url>/auth/confirm), which verifies the token hash.
+# Set the same templates in the dashboard for hosted projects (docs/go-live.md). Never `supabase config push` this file:
+# its values (site URL, rate limits) are for local development only.
 [auth.email.template.invite]
 subject = "You have been invited"
 content_path = "./supabase/templates/invite.html"

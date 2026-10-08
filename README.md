@@ -13,7 +13,9 @@ cp .env.example .env.local  # fill in the values below
 npm run dev
 ```
 
-`npx supabase status` re-prints the local URL and keys. Stop with `npx supabase stop`.
+`npx supabase status` re-prints the local URL and keys. Stop with `npx supabase stop`. Before the first `npm run test:e2e`, run `npx playwright install chromium`.
+
+Deploying to a hosted Supabase project and Vercel: follow [`docs/go-live.md`](docs/go-live.md). `supabase/config.toml` is for local development only; never `supabase config push` it.
 
 ## Environment variables
 
