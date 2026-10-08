@@ -1,6 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(123);
+select plan(127);
+
+-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+delete from public.agencies;
 
 -- Fixtures (superuser; rolled back at the end).
 -- M  = staff of agency 1 (client A)   M2 = owner of agency 2 (client C)   M3 = staff of both agencies
@@ -8,7 +12,7 @@ select plan(123);
 --   age9 / age10 / age15  full values (system_age 9 / 10 / 15), created 10 / 8 / 3 days ago
 --   nulls                 every custom key is JSON null; email, phone and source are null
 --   empty                 custom is {}; email and source are ''
---   blank                 custom has '' and an empty array
+--   blank                 custom has '' in every field kind and an empty array (ruling 26: '' is missing everywhere)
 --   junk                  custom has values the field types cannot read ("abc" in a number field, ...)
 -- Client C has one contact (tag vip) and its own field definitions.
 insert into auth.users (id) values
@@ -62,7 +66,8 @@ insert into contacts (client_id, first_name, email, phone, source, tags, created
         'interests', null, 'notes', null)),
     ('empty', '', null, '', array[]::text[], 0, '{}'::jsonb),
     ('blank', 'blank@x.com', null, 'web', array[]::text[], 5,
-      jsonb_build_object('plan', '', 'interests', jsonb_build_array(), 'notes', '')),
+      jsonb_build_object('plan', '', 'interests', jsonb_build_array(), 'notes', '', 'system_age', '', 'budget', '', 'last_visit', '',
+        'vip_member', '')),
     ('junk', 'junk@x.com', null, 'ads', array['lead', 'o''hara'], 2,
       jsonb_build_object('system_age', 'abc', 'budget', 'n/a', 'last_visit', '2026-02-31', 'vip_member', 'maybe'))
   ) v (n, e, p, s, t, d, c)
@@ -141,14 +146,20 @@ select is(pg_temp.q('custom.vip_member', 'not_empty'), 'age9,age10,age15,junk', 
 
 -- text (dropdown, text, url all compare as text)
 select is(pg_temp.q('custom.plan', 'eq', '"Gold"'), 'age10,age15', 'text eq');
-select is(pg_temp.q('custom.plan', 'neq', '"Gold"'), 'age9,blank',
-  'text neq: an empty string is a value, a missing or null one never matches');
+select is(pg_temp.q('custom.plan', 'neq', '"Gold"'), 'age9',
+  'text neq: a missing, null or empty-string value never matches (ruling 26)');
 select is(pg_temp.q('custom.plan', 'gte', '"S"'), 'age9', 'text gte');
-select is(pg_temp.q('custom.plan', 'lte', '"Gp"'), 'age10,age15,blank', 'text lte');
+select is(pg_temp.q('custom.plan', 'lte', '"Gp"'), 'age10,age15', 'text lte: an empty string is not a value below Gp');
 select is(pg_temp.q('custom.plan', 'is_empty'), 'nulls,empty,blank,junk', 'text is_empty: null, missing and empty string');
 select is(pg_temp.q('custom.plan', 'not_empty'), 'age9,age10,age15', 'text not_empty');
 select is(pg_temp.q('custom.notes', 'eq', '"hello"'), 'age10', 'text eq is case sensitive');
 select is(pg_temp.q('custom.site', 'eq', '"https://a.example"'), 'age10', 'a url field compares as text');
+
+-- ruling 26: an empty string is missing for every op but is_empty (number, date and boolean fields: the '' values of blank above)
+select is(pg_temp.q('custom.notes', 'neq', '"x"'), 'age10,age15', 'text neq: the empty notes of blank never match');
+select is(pg_temp.q('custom.plan', 'eq', '""'), '', 'text eq "": an empty string is not a value to match');
+select is(pg_temp.q('email', 'eq', '""'), '', 'email eq "" matches nothing; is_empty finds the empty email');
+select is(pg_temp.q('source', 'gte', '""'), 'age9,age10,age15,blank,junk', 'source gte "": every real source, never the empty one');
 
 -- multi-select: eq means "the stored array contains it"
 select is(pg_temp.q('custom.interests', 'eq', '"a"'), 'age9,age10', 'multi-select eq: the array contains the value');
@@ -161,16 +172,16 @@ select is(pg_temp.q('custom.interests', 'not_empty'), 'age9,age10,age15', 'multi
 
 -- email, phone, source
 select is(pg_temp.q('email', 'eq', '"age10@x.com"'), 'age10', 'email eq');
-select is(pg_temp.q('email', 'neq', '"age10@x.com"'), 'age9,age15,empty,blank,junk', 'email neq: a null email never matches');
+select is(pg_temp.q('email', 'neq', '"age10@x.com"'), 'age9,age15,blank,junk', 'email neq: a null or empty email never matches');
 select is(pg_temp.q('email', 'is_empty'), 'nulls,empty', 'email is_empty: null or empty string');
 select is(pg_temp.q('email', 'not_empty'), 'age9,age10,age15,blank,junk', 'email not_empty');
 select is(pg_temp.q('phone', 'eq', '"+12125550110"'), 'age10', 'phone eq');
 select is(pg_temp.q('phone', 'is_empty'), 'nulls,empty,blank,junk', 'phone is_empty');
 select is(pg_temp.q('phone', 'not_empty'), 'age9,age10,age15', 'phone not_empty');
 select is(pg_temp.q('source', 'eq', '"web"'), 'age9,age15,blank', 'source eq');
-select is(pg_temp.q('source', 'neq', '"web"'), 'age10,empty,junk', 'source neq: a null source never matches');
+select is(pg_temp.q('source', 'neq', '"web"'), 'age10,junk', 'source neq: a null or empty source never matches');
 select is(pg_temp.q('source', 'gte', '"w"'), 'age9,age15,blank', 'source gte');
-select is(pg_temp.q('source', 'lte', '"b"'), 'age10,empty,junk', 'source lte');
+select is(pg_temp.q('source', 'lte', '"b"'), 'age10,junk', 'source lte: an empty source is not a value below b');
 select is(pg_temp.q('source', 'is_empty'), 'nulls,empty', 'source is_empty');
 select is(pg_temp.q('source', 'not_empty'), 'age9,age10,age15,blank,junk', 'source not_empty');
 
