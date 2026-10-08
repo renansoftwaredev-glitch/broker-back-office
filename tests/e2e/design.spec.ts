@@ -200,6 +200,28 @@ test.describe.serial("design pass", () => {
     }
   });
 
+  test("pipeline board: stage rail totals and column qualifiers", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/clients/${clientA}/pipelines`);
+    const rail = page.getByRole("navigation", { name: "Jump to stage" });
+    await expect(rail.getByRole("link", { name: /^New Lead/ })).toContainText("$1,000.00");
+    await expect(rail.getByRole("link", { name: /^Sold/ })).toContainText("$13,000.00");
+    await expect(rail.getByRole("link", { name: /^Sold/ })).toContainText("2 deals");
+    await expect(page.getByRole("region", { name: "Sold", exact: true })).toContainText("won value");
+    await expect(page.getByRole("region", { name: "New Lead", exact: true })).toContainText("open value");
+    await expect(page.getByRole("region", { name: "Lost", exact: true })).toContainText("lost value");
+    await rail.getByRole("link", { name: /^Lost/ }).click();
+    await expect(page.getByRole("region", { name: "Lost", exact: true })).toBeInViewport();
+  });
+
+  test("the board's rail and columns stay inside the board", async ({ page }) => {
+    for (const width of [1440, 1280, 1024]) { // below 1280 the rail scrolls inside its own card
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/clients/${clientA}/pipelines`);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    }
+  });
+
   test("empty states: icon tile, title and one sentence", async ({ page }) => {
     await page.goto(`/clients/${clientB}/contacts`);
     await expect(page.getByText("No contacts yet", { exact: true })).toBeVisible();
@@ -213,6 +235,10 @@ test.describe.serial("design pass", () => {
     await page.goto(`/clients/${clientB}/pipelines?view=list`);
     await expect(page.getByText("No deals in this pipeline yet", { exact: true })).toBeVisible();
     await expect(page.getByText("Add a deal from a contact's page.")).toHaveCount(1);
+    await page.goto(`/clients/${clientB}/pipelines`); // the board with no deals says so too
+    await expect(page.getByText("No deals in this pipeline yet", { exact: true })).toBeVisible();
+    await expect(page.getByText("Add a deal from a contact's page.")).toHaveCount(1);
+    await expect(page.getByRole("navigation", { name: "Jump to stage" })).toHaveCount(0);
 
     await page.goto(`/tasks?client=${clientB}`);
     await expect(page.getByText("No open tasks for this client", { exact: true })).toBeVisible();

@@ -1,4 +1,5 @@
 import { Kanban } from "lucide-react";
+import Link from "next/link";
 import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
 import { PipelineBoard } from "@/components/pipeline-board";
@@ -61,76 +62,78 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
   return (
     <div className="flex flex-col gap-4">
       <h1 className="page-title">Pipelines</h1>
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b">
         <nav aria-label="Pipelines">
-          <ul className="flex flex-wrap gap-x-4 gap-y-1">
+          <ul className="flex flex-wrap gap-x-5">
             {pipelines.map((p) => (
-              <li key={p.id}>
+              <li key={p.id} className="-mb-px">
                 {p.id === pipeline.id ? (
-                  <span aria-current="page" className="font-semibold">{p.name}</span>
+                  <span aria-current="page" className="tab-link font-medium">{p.name}</span>
                 ) : (
-                  <AppLink href={link(p.id, list)}>{p.name}</AppLink>
+                  <Link href={link(p.id, list)} className="tab-link rounded-sm">{p.name}</Link>
                 )}
               </li>
             ))}
           </ul>
         </nav>
+        {/* Board and List: a segmented control, the chosen half a card-colored chip */}
         <nav aria-label="View">
-          <ul className="flex gap-4">
+          <ul className="flex gap-0.5 rounded-md border bg-muted p-0.5 text-sm">
             {VIEWS.map(({ label, list: asList }) => (
               <li key={label}>
                 {asList === list ? (
-                  <span aria-current="page" className="font-semibold">{label}</span>
+                  <span aria-current="page" className="inline-flex h-7 items-center rounded-sm bg-card px-3 font-medium shadow-xs">{label}</span>
                 ) : (
-                  <AppLink href={link(pipeline.id, asList)}>{label}</AppLink>
+                  <Link href={link(pipeline.id, asList)} className="inline-flex h-7 items-center rounded-sm px-3 text-muted-foreground hover:text-foreground">{label}</Link>
                 )}
               </li>
             ))}
           </ul>
         </nav>
       </div>
-      {!(list && deals.length === 0) && <p className="text-sm text-muted-foreground">Add a deal from a contact&apos;s page.</p>}
-      {found.length > DEAL_LIMIT && <p className="text-sm">Showing the newest {DEAL_LIMIT} deals.</p>}
+      {deals.length > 0 && <p className="meta">Add a deal from a contact&apos;s page.</p>}
+      {list && found.length > DEAL_LIMIT && <p className="meta">Showing the newest {DEAL_LIMIT} deals.</p>}
 
-      {list ? (
-        deals.length === 0 ? (
-          <EmptyState icon={Kanban} title="No deals in this pipeline yet">Add a deal from a contact&apos;s page.</EmptyState>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="data-table">
-              <caption className="sr-only">Opportunities in {pipeline.name}</caption>
-              <thead>
-                <tr>
-                  {["Name", "Contact", "Stage", "Status", "Value"].map((heading) => <th key={heading} scope="col" className={heading === "Value" ? "num" : undefined}>{heading}</th>)}
+      {deals.length === 0 ? (
+        <EmptyState icon={Kanban} title="No deals in this pipeline yet">Add a deal from a contact&apos;s page.</EmptyState>
+      ) : list ? (
+        <div className="overflow-x-auto">
+          <table className="data-table">
+            <caption className="sr-only">Opportunities in {pipeline.name}</caption>
+            <thead>
+              <tr>
+                {["Name", "Contact", "Stage", "Status", "Value"].map((heading) => <th key={heading} scope="col" className={heading === "Value" ? "num" : undefined}>{heading}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {deals.map((deal) => (
+                <tr key={deal.id}>
+                  <th scope="row">
+                    <AppLink href={`/clients/${clientId}/opportunities/${deal.id}`}>{deal.name}</AppLink>
+                  </th>
+                  <td>
+                    {deal.contact_id && deal.contact ? <AppLink href={`/clients/${clientId}/contacts/${deal.contact_id}`}>{deal.contact}</AppLink> : "None"}
+                  </td>
+                  <td>{stageName.get(deal.stage_id)}</td>
+                  <td><StatusBadge status={deal.status} /></td>
+                  <td className="num">{formatMoney(deal.value_cents)}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {deals.map((deal) => (
-                  <tr key={deal.id}>
-                    <th scope="row">
-                      <AppLink href={`/clients/${clientId}/opportunities/${deal.id}`}>{deal.name}</AppLink>
-                    </th>
-                    <td>
-                      {deal.contact_id && deal.contact ? <AppLink href={`/clients/${clientId}/contacts/${deal.contact_id}`}>{deal.contact}</AppLink> : "None"}
-                    </td>
-                    <td>{stageName.get(deal.stage_id)}</td>
-                    <td><StatusBadge status={deal.status} /></td>
-                    <td className="num">{formatMoney(deal.value_cents)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )
+              ))}
+            </tbody>
+          </table>
+        </div>
       ) : (
+        // ponytail: the rail and column totals add up the loaded deals (at most DEAL_LIMIT); parity Tasks 28-29 pass server totals instead and drop this note
         <PipelineBoard
           key={pipeline.id}
           clientId={clientId}
           stages={stages}
+          note={found.length > DEAL_LIMIT ? `Totals cover the newest ${DEAL_LIMIT} deals.` : null}
           cards={deals.map((deal) => ({
             id: deal.id,
             name: deal.name,
             value: formatMoney(deal.value_cents),
+            value_cents: deal.value_cents,
             status: deal.status,
             stage_id: deal.stage_id,
             contact: deal.contact,

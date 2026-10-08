@@ -1,18 +1,27 @@
 "use client";
 
+import { CircleCheck, CircleX, Inbox, type LucideIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { DealCard } from "@/components/board-card";
+import { StageRail } from "@/components/stage-rail";
 import { FormError } from "@/components/text-field";
 import { moveOpportunity } from "@/lib/actions/opportunities";
-import { type BoardCard, type BoardStage, type Moves, stillPending, withMoves, without } from "@/lib/pipelines/board";
+import { formatMoney } from "@/lib/format";
+import { type BoardCard, type BoardStage, type Moves, stageTotals, stillPending, withMoves, without } from "@/lib/pipelines/board";
 
-const STAGE_NOTE: Record<string, string> = { won: "Won stage", lost: "Lost stage" };
+// What a column's total counts, and the icon a won or lost stage carries (the words keep status from resting on the icon).
+const KIND: Record<string, { qualifier: string; Icon?: LucideIcon; tone?: string }> = {
+  open: { qualifier: "open value" },
+  won: { qualifier: "won value", Icon: CircleCheck, tone: "text-success" },
+  lost: { qualifier: "lost value", Icon: CircleX, tone: "text-destructive" },
+};
 
 // One column per stage. A deal moves by dragging its card to another column (native drag and drop) or with the stage
 // list and Move button on the card. The card moves at once; if the server refuses, the card is dropped back to what
 // the server has and the board is read again. A card whose move is on its way cannot be moved again.
-export function PipelineBoard({ clientId, stages, cards: saved }: { clientId: number; stages: BoardStage[]; cards: BoardCard[] }) {
+// `note`: what the totals leave out, shown under the stage rail.
+export function PipelineBoard({ clientId, stages, cards: saved, note }: { clientId: number; stages: BoardStage[]; cards: BoardCard[]; note: string | null }) {
   const router = useRouter();
   const [moves, setMoves] = useState<Moves>({});
   const [seen, setSeen] = useState(saved);
@@ -28,6 +37,8 @@ export function PipelineBoard({ clientId, stages, cards: saved }: { clientId: nu
     setMoves(stillPending(moves));
   }
   const cards = withMoves(saved, moves);
+  // Counted from the cards as they are drawn, so the rail and the column headers follow a move at once.
+  const totals = stageTotals(stages, cards);
 
   // A card that moves to another column is drawn again there, and its controls are off while the move is on its way.
   // Once it is answered, focus goes back to the card's stage list.
@@ -67,16 +78,21 @@ export function PipelineBoard({ clientId, stages, cards: saved }: { clientId: nu
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-sm text-muted-foreground">Drag a deal to another stage, or choose a stage on its card and press Move.</p>
       <p role="status" className="sr-only">{announcement}</p>
       <FormError id="board-error" message={error} />
+      <StageRail stages={stages} totals={totals} />
+      {note && <p className="meta">{note}</p>}
+      <p className="meta">Drag a deal to another stage, or choose a stage on its card and press Move.</p>
       {/* relative: the hidden labels inside are positioned against this box, so they scroll with it and never widen the page */}
       <div className="relative flex gap-3 overflow-x-auto pb-2">
-        {stages.map((stage) => {
+        {stages.map((stage, index) => {
           const inStage = cards.filter((card) => card.stage_id === stage.id);
+          const total = totals[index]!; // stageTotals returns the stages in the order given
+          const kind = KIND[stage.kind] ?? KIND.open!;
           return (
             <section
               key={stage.id}
+              id={`col-${stage.id}`}
               aria-labelledby={`column-${stage.id}`}
               onDragOver={(event) => {
                 if (dragging.current === null) return;
@@ -94,16 +110,26 @@ export function PipelineBoard({ clientId, stages, cards: saved }: { clientId: nu
                 setOver(null);
                 if (id !== null) void move(id, stage.id, false);
               }}
-              className={`flex min-h-40 w-80 shrink-0 flex-col gap-2 rounded-lg border p-2 ${over === stage.id ? "ring-2 ring-ring" : ""}`}
+              className={`flex min-h-40 w-64 shrink-0 flex-col gap-3 rounded-lg border bg-muted p-3 ${over === stage.id ? "ring-2 ring-ring" : ""}`}
             >
-              <div>
-                <h2 id={`column-${stage.id}`} className="font-medium">{stage.name}</h2>
-                <p className="text-xs text-muted-foreground">
-                  {inStage.length} {inStage.length === 1 ? "deal" : "deals"}
-                  {STAGE_NOTE[stage.kind] ? `, ${STAGE_NOTE[stage.kind]}` : ""}
+              <div className="flex flex-col gap-1">
+                {/* two lines are kept for the name, so the totals line up from column to column */}
+                <div className="flex min-h-10 items-start justify-between gap-2">
+                  <h2 id={`column-${stage.id}`} className="flex items-start gap-1.5 text-[0.84375rem] leading-5 font-semibold">
+                    {kind.Icon && <kind.Icon aria-hidden="true" className={`mt-0.5 size-4 shrink-0 ${kind.tone}`} />}
+                    {stage.name}
+                  </h2>
+                  <span className="shrink-0 rounded-full border bg-card px-2 text-xs leading-5 font-medium tabular-nums">
+                    {total.deals}
+                    <span className="sr-only"> {total.deals === 1 ? "deal" : "deals"}</span>
+                  </span>
+                </div>
+                <p className="flex items-baseline gap-1.5">
+                  <span className="text-[0.9375rem] font-semibold tabular-nums">{formatMoney(total.value_cents)}</span>
+                  <span className="meta">{kind.qualifier}</span>
                 </p>
               </div>
-              {inStage.length > 0 && (
+              {inStage.length > 0 ? (
                 <ul className="flex flex-col gap-2">
                   {inStage.map((card) => (
                     <DealCard
@@ -125,6 +151,12 @@ export function PipelineBoard({ clientId, stages, cards: saved }: { clientId: nu
                     />
                   ))}
                 </ul>
+              ) : (
+                <div className="flex flex-1 flex-col items-center justify-center gap-1 rounded-md border border-dashed border-input px-3 py-6 text-center">
+                  <Inbox aria-hidden="true" className="mb-1 size-5 text-muted-foreground" />
+                  <p className="text-[0.8125rem] font-medium">No deals at this stage</p>
+                  <p className="meta">Drag a deal here, or choose a stage on any card and press Move.</p>
+                </div>
               )}
             </section>
           );

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { stageChangeText } from "@/lib/format";
 import { type BoardCard, type Moves, moveCard, stageTotals, stillPending, withMoves, without } from "@/lib/pipelines/board";
 
-const card = (id: number, stage_id: number): BoardCard => ({ id, name: `Deal ${id}`, value: "$1.00", status: "open", stage_id, contact: null });
+const card = (id: number, stage_id: number): BoardCard => ({ id, name: `Deal ${id}`, value: "$1.00", value_cents: 100, status: "open", stage_id, contact: null });
 const sold = { id: 12, name: "Sold", kind: "won" };
 const fresh = { id: 10, name: "New", kind: "open" };
 
@@ -66,6 +66,14 @@ describe("stageTotals", () => {
       { stage_id: 1, deals: 1, value_cents: 100 },
       { stage_id: 2, deals: 0, value_cents: 0 },
       { stage_id: 3, deals: 2, value_cents: 750 },
+    ]);
+  });
+  it("counts a moved card in its new stage", () => {
+    const stages = [stage(10), { id: 12, name: "Sold", kind: "won" }];
+    const cards = withMoves([card(1, 10), card(2, 10)], { 1: { stage: stages[1]!, pending: true } });
+    expect(stageTotals(stages, cards)).toEqual([
+      { stage_id: 10, deals: 1, value_cents: 100 },
+      { stage_id: 12, deals: 1, value_cents: 100 },
     ]);
   });
   it("leaves out a deal whose stage is not listed", () => {

@@ -6,7 +6,7 @@ import type { ComponentProps, ReactNode } from "react";
 // Pass `errorId` instead (the id of a FormError shown elsewhere) when the message lives outside the field.
 type FieldProps = { label: string; id: string; errorId?: string; error?: string | null };
 
-const control =
+export const control =
   "rounded-md border border-input bg-card px-3 text-sm placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground aria-invalid:border-destructive";
 
 function Field({ label, id, errorId, error, children }: FieldProps & { children: (a11y: Record<string, unknown>) => ReactNode }) {

@@ -5,6 +5,8 @@ export type BoardCard = {
   name: string;
   /** The value, already formatted ("$4,500.00"). */
   value: string;
+  /** The same value in cents, for the stage totals. */
+  value_cents: number;
   status: string;
   stage_id: number;
   /** The contact's name, if the deal has one. */
@@ -29,7 +31,7 @@ export const without = (moves: Moves, id: number): Moves => Object.fromEntries(O
 
 // Per-stage deal counts and values. Every stage appears, in the order given, zeros included; a deal in a stage that is not listed is left out.
 export type StageTotal = { stage_id: number; deals: number; value_cents: number };
-export function stageTotals(stages: BoardStage[], cards: { stage_id: number; value_cents: number }[]): StageTotal[] {
+export function stageTotals(stages: BoardStage[], cards: Pick<BoardCard, "stage_id" | "value_cents">[]): StageTotal[] {
   const totals = new Map(stages.map((stage): [number, StageTotal] => [stage.id, { stage_id: stage.id, deals: 0, value_cents: 0 }]));
   for (const card of cards) {
     const total = totals.get(card.stage_id);

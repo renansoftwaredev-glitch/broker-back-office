@@ -3,6 +3,7 @@
 import { type DragEvent, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { StatusBadge } from "@/components/status-badge";
+import { control } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import type { BoardCard, BoardStage } from "@/lib/pipelines/board";
 
@@ -34,17 +35,19 @@ export function DealCard({ clientId, card, stages, pending, onMove, onDragStart,
       aria-busy={pending}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
-      className={`relative flex flex-col gap-1 rounded-md border bg-background p-3 text-sm ${pending ? "opacity-70" : "cursor-grab"}`}
+      className={`relative flex flex-col gap-1 rounded-md border bg-card p-3 shadow-xs ${pending ? "opacity-70" : "cursor-grab"}`}
     >
-      <AppLink href={`/clients/${clientId}/opportunities/${card.id}`} draggable={false} className="w-fit font-medium">
+      <AppLink href={`/clients/${clientId}/opportunities/${card.id}`} draggable={false} className="w-fit text-[0.84375rem] leading-5 font-medium">
         {card.name}
       </AppLink>
-      {card.contact && <span className="text-muted-foreground">{card.contact}</span>}
-      <span>{card.value}</span>
-      <span>
-        <span className="sr-only">Status: </span>
-        <StatusBadge status={card.status} />
-      </span>
+      {card.contact && <span className="text-[0.78125rem] leading-5 text-muted-foreground">{card.contact}</span>}
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <span className="text-sm font-semibold tabular-nums">{card.value}</span>
+        <span>
+          <span className="sr-only">Status: </span>
+          <StatusBadge status={card.status} />
+        </span>
+      </div>
       <form
         method="post"
         onSubmit={(event) => {
@@ -59,7 +62,7 @@ export function DealCard({ clientId, card, stages, pending, onMove, onDragStart,
           value={chosen}
           disabled={pending}
           onChange={(event) => setChosen(Number(event.target.value))}
-          className="h-8 w-full rounded-lg border border-input bg-background px-2 text-sm disabled:opacity-50"
+          className={`h-9 w-full ${control}`}
         >
           {stages.map((option) => (
             <option key={option.id} value={option.id}>{option.name}</option>
