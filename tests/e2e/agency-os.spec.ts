@@ -6,7 +6,7 @@ const memberEmail = "e2e-agency-os@example.com"; // this spec's own owner, with 
 const stamp = Date.now();
 const clientName = `E2E Agency OS ${stamp}`;
 let member: Credentials;
-let clientId = ""; // set by the first test, used by the later ones
+let clientId = 0; // set by the first test, used by the later ones
 
 test.describe.serial("agency os", () => {
   test.beforeAll(async () => {
@@ -31,7 +31,7 @@ test.describe.serial("agency os", () => {
     await page.getByLabel("Industry pack (required)").selectOption({ label: "AI agency" });
     await page.getByRole("button", { name: "Create client" }).click();
     await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/);
-    clientId = /\/clients\/(\d+)\/contacts$/.exec(new URL(page.url()).pathname)![1]!;
+    clientId = Number(/\/clients\/(\d+)\/contacts$/.exec(new URL(page.url()).pathname)![1]);
 
     // The board shows only for a pipeline that holds a deal, so give Sales and Onboarding one each.
     await page.goto(`/clients/${clientId}/contacts/new`);

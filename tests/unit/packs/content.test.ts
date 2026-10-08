@@ -229,11 +229,40 @@ test("the other job-estimate packs keep the base delivery pipeline without a per
 
 test("ai-agency: four pipelines, checklists on every open Onboarding stage and Live, and on three Sales stages", () => {
   const p = pack("ai-agency");
+  expect(p.fields).toHaveLength(26); // b2b's 14 plus the pack's 12
+  expect(p.pipelines.map((x) => x.key)).toEqual(["sales", "delivery", "renewals", "support"]);
   expect(p.pipelines.map((x) => x.name)).toEqual(["Sales", "Onboarding", "Renewals and growth", "Support"]);
+  expect(p.tags.slice(-6)).toEqual(["cold_email", "cold_call", "referral", "inbound", "partner", "event"]); // after b2b's own tags
+  expect(p.checklists).toBeDefined();
   expect(Object.keys(p.checklists!).sort()).toEqual(["delivery", "sales"]);
   expect(Object.keys(p.checklists!.sales!).sort()).toEqual(["contract_out", "discovery_held", "proposal_sent"]);
   const onboarding = p.pipelines.find((x) => x.key === "delivery")!.stages;
   expect(Object.keys(p.checklists!.delivery!).sort()).toEqual(onboarding.filter((s) => s.kind === "open" || s.key === "live").map((s) => s.key).sort());
   expect(p.checklists!.delivery!.live!.map((i) => i.due_in_days)).toEqual([1, 3, 7, 14, 30]);
   for (const stages of Object.values(p.checklists!)) for (const items of Object.values(stages)) expect(new Set(items.map((i) => i.title)).size).toBe(items.length);
+});
+
+// Ruling AF31: the A2P gate. Consent wording is approved before the campaign is submitted, the greeting's recording notice is added after
+// the greeting is set (so Build cannot overwrite it), the contract is checked before it is sent, and texts wait for an approved campaign.
+test("ai-agency: checklist order keeps the A2P gate and the contract check before the contract goes out", () => {
+  const p = pack("ai-agency");
+  expect(p.checklists).toBeDefined();
+  const at = (pipeline: string, stage: string) => p.checklists![pipeline]![stage]!;
+  const index = (items: { title: string }[], start: string) => items.findIndex((i) => i.title.startsWith(start));
+
+  const intake = at("delivery", "intake_complete");
+  const wording = index(intake, "Approve the text consent and opt-out wording");
+  const submit = index(intake, "Submit the A2P 10DLC brand and campaign");
+  expect(wording).toBeGreaterThanOrEqual(0);
+  expect(wording).toBeLessThan(submit);
+  expect(intake[wording]!.due_in_days).toBeLessThanOrEqual(intake[submit]!.due_in_days);
+
+  const build = at("delivery", "build");
+  expect(index(build, "Add the recording notice and AI disclosure to the greeting")).toBeGreaterThan(index(build, "Set the greeting"));
+  expect(index(build, "Set the greeting")).toBeGreaterThanOrEqual(0);
+
+  expect(index(at("sales", "proposal_sent"), "Check the contract covers")).toBeGreaterThanOrEqual(0);
+  expect(index(at("sales", "contract_out"), "Check the contract covers")).toBe(-1);
+  expect(at("delivery", "soft_launch")).toContainEqual({ title: "Confirm A2P is approved, or keep text follow-ups off until it is", due_in_days: 0 });
+  expect(JSON.stringify(p.checklists)).not.toContain("A2P rejects mismatches");
 });

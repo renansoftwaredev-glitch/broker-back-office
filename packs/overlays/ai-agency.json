@@ -85,12 +85,12 @@
         { "title": "Send the breakdown and book the proposal call", "due_in_days": 2 }
       ],
       "proposal_sent": [
+        { "title": "Check the contract covers term, minimum, scope, cancellation, recording consent and A2P responsibility", "due_in_days": 0 },
         { "title": "Check in on the proposal by text or email", "due_in_days": 2 },
         { "title": "Call about the proposal", "due_in_days": 4 },
         { "title": "Send the last follow-up with the ROI reminder", "due_in_days": 7 }
       ],
       "contract_out": [
-        { "title": "Check the contract covers term, minimum, scope, cancellation, recording consent and A2P responsibility", "due_in_days": 0 },
         { "title": "Chase the e-signature", "due_in_days": 2 },
         { "title": "Countersign the contract", "due_in_days": 3 },
         { "title": "Confirm the first payment arrived", "due_in_days": 3 },
@@ -106,7 +106,8 @@
         { "title": "List what is still missing: EIN, hours, emergency rules, transfer numbers, FAQs, booking access", "due_in_days": 4 }
       ],
       "intake_complete": [
-        { "title": "Check the legal name and EIN match the IRS record (A2P rejects mismatches)", "due_in_days": 0 },
+        { "title": "Check the legal name and EIN match the IRS record (mismatches are a common rejection reason)", "due_in_days": 0 },
+        { "title": "Approve the text consent and opt-out wording", "due_in_days": 0 },
         { "title": "Check the website shows opt-in wording and a privacy policy", "due_in_days": 1 },
         { "title": "Submit the A2P 10DLC brand and campaign", "due_in_days": 1 },
         { "title": "Agree the answer mode: missed calls only, all calls, or after hours only", "due_in_days": 1 },
@@ -116,9 +117,7 @@
         { "title": "Check the A2P campaign status (day 1)", "due_in_days": 1 },
         { "title": "Check the A2P campaign status (day 3)", "due_in_days": 3 },
         { "title": "Check the A2P campaign status (day 7)", "due_in_days": 7 },
-        { "title": "Add the recording notice and AI disclosure to the greeting", "due_in_days": 1 },
-        { "title": "Check the client's state for all-party call-recording consent", "due_in_days": 1 },
-        { "title": "Approve the text consent and opt-out wording", "due_in_days": 2 }
+        { "title": "Check the client's state for all-party call-recording consent", "due_in_days": 1 }
       ],
       "build": [
         { "title": "Set up the phone number and call forwarding", "due_in_days": 1 },
@@ -126,7 +125,8 @@
         { "title": "Apply the industry call-flow template", "due_in_days": 1 },
         { "title": "Build the knowledge base from the client's website and edit it", "due_in_days": 2 },
         { "title": "Load FAQs, prices and service area", "due_in_days": 2 },
-        { "title": "Set the greeting, voice, booking rules, transfer rules and text follow-ups", "due_in_days": 2 }
+        { "title": "Set the greeting, voice, booking rules, transfer rules and text follow-ups", "due_in_days": 2 },
+        { "title": "Add the recording notice and AI disclosure to the greeting", "due_in_days": 2 }
       ],
       "internal_test": [
         { "title": "Run the test calls: booking, emergency, price question, wrong number, angry caller, after hours, spam", "due_in_days": 1 },
@@ -138,6 +138,7 @@
         { "title": "Get the client's approval to launch", "due_in_days": 3 }
       ],
       "soft_launch": [
+        { "title": "Confirm A2P is approved, or keep text follow-ups off until it is", "due_in_days": 0 },
         { "title": "Turn on missed-call or after-hours answering only", "due_in_days": 0 },
         { "title": "Train the client's staff to read call summaries", "due_in_days": 2 },
         { "title": "Send the how-to guide and video", "due_in_days": 2 },
