@@ -48,3 +48,6 @@ next-env.d.ts
 
 # vitest cache
 /.vitest/
+
+# Screenshots for visual review (never committed)
+/docs/screenshots/

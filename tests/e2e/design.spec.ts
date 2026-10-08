@@ -618,6 +618,16 @@ test.describe.serial("design pass", () => {
     await page.getByRole("menuitem", { name: `E2E Design Empty ${stamp}` }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${clientB}$`));
     await expect(page.getByRole("dialog")).toBeHidden();
+    // at 320 px (WCAG reflow) the switcher's menu still fits inside the sheet: nothing of a client name or its check mark is cut off
+    await page.setViewportSize({ width: 320, height: 720 });
+    await open.click();
+    await sheet.getByRole("button", { name: /^Switch client/ }).click();
+    const [menuBox, sheetBox] = await Promise.all([page.getByRole("menu").boundingBox(), sheet.boundingBox()]);
+    expect(menuBox!.x).toBeGreaterThanOrEqual(sheetBox!.x);
+    expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(sheetBox!.x + sheetBox!.width);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toBeHidden();
     // a sheet left open while the window grows past 768 px closes, so the page behind it is not left inert
     await open.click();
     await expect(sheet).toBeVisible();

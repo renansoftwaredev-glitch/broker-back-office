@@ -140,7 +140,7 @@ function ClientSwitcher({
         align="start"
         sideOffset={6}
         container={menuContainer}
-        className="w-72 max-w-[calc(100vw-1.5rem)] [--ring:var(--brand)]"
+        className="w-72 max-w-(--available-width) [--ring:var(--brand)]"
       >
         {clients.length === 0 ? (
           <DropdownMenuItem disabled>No clients yet</DropdownMenuItem>
