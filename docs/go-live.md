@@ -13,6 +13,19 @@ Work through the sections in order. Each step says how to check it.
 1. **PostgreSQL 16 or later.** `contacts_in_segment` uses `pg_input_is_valid`, which PostgreSQL 15 does not have. Check in the SQL editor: `select current_setting('server_version_num')::int >= 160000;` must return `true`.
 2. **Apply the migrations.** `npx supabase link --project-ref <ref>`, then `npx supabase db push`. Check: `npx supabase migration list` shows every local migration as applied remotely.
 
+   **Before `db push` on a database that already holds data** (a staging project, a copy of production, any database that ran the earlier migrations): migration `20261008062852_ghl_location_unique` makes a GHL location belong to one client (a unique index on `ghl_connections.ghl_location_id`). If two clients are already connected to the same location, creating the index fails, `db push` stops at that migration, and nothing from it is applied. Look for such locations first (SQL editor):
+
+   ```sql
+   select ghl_location_id, count(*) as clients, array_agg(client_id order by client_id) as client_ids
+   from public.ghl_connections
+   group by ghl_location_id
+   having count(*) > 1;
+   ```
+
+   It must return **no rows**; on a new, empty database it does. If it returns rows, do not push yet. Two clients share one GHL sub-account, which means one client's contacts may already have been exported into the other client's GHL. For each location listed:
+   1. Decide which client really owns the sub-account. Open the other client(s) in GHL and in the app and check what was exported there (contacts, deals, tasks and notes of the wrong client in the sub-account). Nothing in this app deletes records in GHL; clean them up in GHL by hand.
+   2. For each client that does **not** own the location, give it its own sub-account: in its Settings, Sync, GoHighLevel connection save its own location ID and token. Saving a different location starts that client's GHL mapping over (its `sync_map` rows are cleared; nothing is deleted in either sub-account). If the client has no sub-account of its own yet, remove its connection instead: `delete from public.ghl_connections where client_id = <client id>;` (the trigger also deletes its token from Vault), and connect it later.
+   3. Run the query again until it returns no rows, then `db push`. Check: `select indexname from pg_indexes where indexname = 'ghl_connections_location_idx';` returns one row.
 3. **pg_cron and pg_net.** The `worker_cron` migration creates both extensions and schedules the job. Check: `select jobname, schedule from cron.job;` returns `sync-worker` with `* * * * *`. If `db push` stopped at that migration, enable both under Database, Extensions, then push again.
 
 ## 2. Auth settings (Authentication in the dashboard)
