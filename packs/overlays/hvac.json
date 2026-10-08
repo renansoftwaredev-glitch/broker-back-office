@@ -79,7 +79,7 @@
     { "key": "plan_past_renewal", "name": "Plan past its renewal date", "filter": { "all": [{ "field": "custom.membership_plan", "op": "not_empty" }, { "field": "custom.membership_renewal_date", "op": "older_than_days", "value": 1 }] } },
     { "key": "serviced_no_plan", "name": "Past customers without a plan", "filter": { "all": [{ "field": "custom.membership_plan", "op": "is_empty" }, { "field": "custom.last_service_date", "op": "older_than_days", "value": 180 }] } }
   ],
-  "compliance_flags": ["membership_auto_renewal"],
+  "compliance_flags": ["membership_auto_renewal", "gas_co_emergency_script_needs_owner_counsel_insurer_signoff"],
   "extensions": {
     "modules": {
       "core": ["crm", "inbox", "ai_agents", "campaigns", "attribution", "website_forms", "calendar", "billing", "integrations"]
@@ -89,12 +89,13 @@
         "Answer peak-season and after-hours calls and book diagnostics into dispatch windows",
         "Offer the maintenance membership on inbound calls and schedule spring and fall tune-ups",
         "Follow up on replacement estimates with good, better, best options and a financing link",
-        "Tell homeowners their technician's arrival window"
+        "Tell homeowners their technician's arrival window",
+        "On a gas smell or carbon-monoxide alarm, tell the caller to hang up, leave the building and call 911 from outside, then text the on-call technician"
       ],
       "never": [
         "State a monthly payment or 'as low as' price without Reg Z disclosures",
         "Diagnose equipment or promise a repair price before the diagnostic",
-        "Treat a gas smell or carbon-monoxide alarm as routine, or keep that caller on the line or transfer them live; the agent tells them to hang up, leave the building and call 911 from outside, then texts the on-call technician",
+        "Treat a gas smell or carbon-monoxide alarm as routine, keep that caller on the line, or transfer them live",
         "Make outbound AI calls without consent"
       ]
     },
@@ -103,10 +104,10 @@
       "inputs": [
         { "name": "inbound_calls_per_month", "conservative": 400, "base": 400, "source": "assumption" },
         { "name": "share_of_calls_not_reaching_a_person", "conservative": 0.14, "base": 0.48, "source": "CallRail Jan 2025: 14% missed (home services); Invoca 2026: only 52% reach a person" },
-        { "name": "share_of_calls_that_are_leads", "conservative": 0.38, "base": 0.38, "source": "Invoca 2026: 38% of digital-marketing calls are leads" },
+        { "name": "share_of_calls_that_are_leads", "conservative": 0.38, "base": 0.38, "source": "Invoca 2026: 38% of digital-marketing calls are leads; applying it to all calls is an assumption" },
         { "name": "unanswered_callers_who_go_elsewhere", "conservative": 0.5, "base": 0.5, "source": "assumption (half of unanswered callers go elsewhere; the Invoca buyer survey of 134 people measures one bad experience, not missed calls, so it is not used)" },
         { "name": "leads_that_convert_when_answered", "conservative": 0.45, "base": 0.45, "source": "Invoca 2026: 45% convert on the call" },
-        { "name": "value_of_a_recovered_job", "conservative": 250, "base": 350, "source": "HomeAdvisor via Search Sherpa: service call $100-$250; average repair ~$350" },
+        { "name": "value_of_a_recovered_job", "conservative": 250, "base": 350, "source": "HomeAdvisor (vendor, lead marketplace): service call $100-$250; average repair ~$350, https://www.homeadvisor.com/cost/heating-and-cooling/repair-an-hvac-system/" },
         { "name": "extra_replacement_jobs_per_month", "conservative": 0.25, "base": 0.5, "source": "assumption" },
         { "name": "replacement_system_value", "conservative": 7500, "base": 7500, "source": "HomeAdvisor via Search Sherpa (~$7,500)" },
         { "name": "maintenance_members", "conservative": 300, "base": 300, "source": "assumption" },

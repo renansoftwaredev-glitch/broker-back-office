@@ -158,8 +158,7 @@ Technographic "market share" figures for AMSs contradict each other and are low 
 - `licensed_producer_required_for_advice_or_bind`: the AI collects, routes and books; it does not recommend or bind.
 - `glba_privacy`:
   - Privacy notice.
-  - Safeguards Rule: written infosec program, qualified individual, encryption, MFA, vendor oversight.
-  - FTC breach notice within 30 days if 500+ consumers are affected (from May 2024).
+  - Data security (corrected 2026-10-08; see [pain-points/insurance-agency.md](../../pain-points/insurance-agency.md)): for insurance licensees, GLBA security is enforced mainly by **state insurance regulators**, not the FTC Safeguards Rule. 20+ states adopted the NAIC Insurance Data Security Model Law (#668); New York has 23 NYCRR 500 (secondary sources). Counsel to confirm which applies in each client's state; build to the stricter set: written security program, MFA, encryption, vendor oversight, and breach notice to the state regulator.
 - `tcpa_lead_vendor_consent_audit`:
   - Insurance lead generation is at the center of TCPA litigation. The Insurance Marketing Coalition is the petitioner that got the one-to-one consent rule vacated (Jan 2025).
   - Audit consent on every purchased lead.

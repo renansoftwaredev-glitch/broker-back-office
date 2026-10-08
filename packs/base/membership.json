@@ -113,6 +113,9 @@
       "core": ["crm", "inbox", "ai_agents", "campaigns", "attribution"],
       "optional": ["website_forms", "calendar", "billing", "integrations"]
     },
+    "compliance_notes": {
+      "cancel_channel_parity": "The FTC click-to-cancel rule was vacated by the 8th Circuit on July 8, 2025 (https://www.lw.com/en/insights/eighth-circuit-vacates-ftc-click-to-cancel-rule), so it is not the basis of these flags. ROSCA, FTC Act section 5 and state automatic-renewal and cancellation laws still apply (for example California AB 2863, Colorado SB25-145, New York GBL 621-624, NYC 6 RCNY 5-110); the cancellation, renewal-notice and consent flags follow them. Counsel to confirm per client state."
+    },
     "ai_scripts": {
       "jobs": [
         "Reply to every inquiry within a minute, 24/7, on SMS, chat, Facebook and Instagram",

@@ -151,9 +151,10 @@ describe("fact-check corrections", () => {
     for (const [name, text] of files) expect(text, name).not.toContain(banned);
   });
 
+  const input = (key: string, name: string) =>
+    (pack(key).extensions.roi_inputs as { inputs: { name: string; conservative: number | null; base: number | null; source: string }[] }).inputs.find((i) => i.name === name)!;
+
   test("missed-caller loss is the 0.50 assumption and the plumbing ticket is the sourced $341", () => {
-    const input = (key: string, name: string) =>
-      (packs.find((p) => p.key === key)!.extensions.roi_inputs as { inputs: { name: string; conservative: number | null; base: number | null; source: string }[] }).inputs.find((i) => i.name === name)!;
     for (const key of ["job-estimate", "hvac", "plumbing"]) {
       const loss = input(key, "unanswered_callers_who_go_elsewhere");
       expect([loss.conservative, loss.base], key).toEqual([0.5, 0.5]);
@@ -161,4 +162,28 @@ describe("fact-check corrections", () => {
     }
     expect(input("plumbing", "value_of_a_recovered_job").base).toBe(341);
   });
+
+  // docs/research/pain-points/dental.md: the "85% never call back" figure has no traceable origin.
+  test("appointment: missed callers who do not call back are the 0.50 assumption, not the vendor figure", () => {
+    const loss = input("appointment", "share_of_missed_callers_who_do_not_call_back");
+    expect([loss.conservative, loss.base]).toEqual([0.5, 0.5]);
+    expect(loss.source).toMatch(/^assumption/);
+    expect(loss.source).not.toMatch(/85/);
+  });
+
+  test("the 38% leads share says that applying it to all calls is an assumption", () => {
+    for (const key of ["job-estimate", "hvac", "plumbing"]) expect(input(key, "share_of_calls_that_are_leads").source, key).toMatch(/all calls is an assumption/);
+  });
+});
+
+// Task 5b: the gas and carbon-monoxide rule is split into a pure prohibition and the steps to take; the wording is pinned, and the
+// exact script still needs owner, counsel and insurer sign-off (the flag shows on the pack page).
+test("hvac gas and CO rule: the prohibition in never, the steps in jobs, and the sign-off flag", () => {
+  const scripts = pack("hvac").extensions.ai_scripts as { jobs: string[]; never: string[] };
+  const gas = (lines: string[]) => lines.filter((line) => /gas smell|carbon-monoxide/i.test(line));
+  expect(gas(scripts.never)).toEqual(["Treat a gas smell or carbon-monoxide alarm as routine, keep that caller on the line, or transfer them live"]);
+  expect(gas(scripts.jobs)).toEqual([
+    "On a gas smell or carbon-monoxide alarm, tell the caller to hang up, leave the building and call 911 from outside, then text the on-call technician",
+  ]);
+  expect(pack("hvac").compliance_flags).toContain("gas_co_emergency_script_needs_owner_counsel_insurer_signoff");
 });

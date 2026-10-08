@@ -90,10 +90,13 @@
         { "name": "win_back_rate", "conservative": null, "base": null, "source": "set per client" },
         { "name": "visits_per_year", "conservative": null, "base": null, "source": "set per client" },
         { "name": "expected_active_years", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "gross_margin", "conservative": null, "base": null, "source": "set per client" }
+        { "name": "gross_margin", "conservative": null, "base": null, "source": "set per client" },
+        { "name": "extra_catering_orders_per_month", "conservative": null, "base": null, "source": "set per client (the restaurant research assumes 1 to 2)" },
+        { "name": "average_catering_order", "conservative": 420, "base": 420, "source": "ezCater report (vendor, 2,300+ respondents incl. 669 operators): average business catering order $420 for 25 people, via FSR Magazine: https://www.fsrmagazine.com/industry-news/ezcater-report-workplace-food-becomes-significant-revenue-source; replace with the client's own figure" }
       ],
       "formulas": [
         "recovered_calls_or_carts = calls_or_carts_per_month * missed_or_abandoned_share * recovery_rate * average_order_value",
+        "catering_follow_up = extra_catering_orders_per_month * average_catering_order",
         "second_purchase = new_loyalty_enrollees_per_month * extra_return_rate * average_check",
         "win_back = lapsed_guests * win_back_rate * average_check",
         "customer_lifetime_value = average_check * visits_per_year * expected_active_years * gross_margin"
