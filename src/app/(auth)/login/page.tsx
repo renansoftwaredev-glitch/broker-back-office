@@ -1,10 +1,10 @@
 "use client";
 
 import type { AuthError } from "@supabase/supabase-js";
-import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { type FormEvent, type MouseEvent, Suspense, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { TextField } from "@/components/text-field";
+import { FormError, TextField } from "@/components/text-field";
 import { createBrowserSupabase } from "@/lib/supabase/browser";
 
 // Plain language only. Never echo the server's text: it can reveal whether an email has an account.
@@ -14,9 +14,13 @@ function messageFor(error: AuthError) {
   return "Could not sign in right now. Try again.";
 }
 
-export default function LoginPage() {
+function LoginForm() {
   const router = useRouter();
-  const [error, setError] = useState<string | null>(null);
+  const linkExpired = useSearchParams().get("link") === "expired"; // set by /auth/confirm only
+  const [error, setError] = useState<string | null>(
+    linkExpired ? "That link has expired or was already used. Ask for a new one." : null,
+  );
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -24,6 +28,7 @@ export default function LoginPage() {
     const form = new FormData(event.currentTarget);
     setBusy(true);
     setError(null);
+    setNotice(null);
     const supabase = createBrowserSupabase();
     const { error: signInError } = await supabase.auth.signInWithPassword({
       email: String(form.get("email")).trim(),
@@ -39,21 +44,52 @@ export default function LoginPage() {
     router.push(data?.nextLevel === "aal2" ? "/mfa" : "/mfa/enroll");
   }
 
+  async function onForgot(event: MouseEvent<HTMLButtonElement>) {
+    const email = String(new FormData(event.currentTarget.form!).get("email")).trim();
+    setError(null);
+    setNotice(null);
+    if (!email) {
+      setError("Enter your email address above, then choose Forgot password.");
+      return;
+    }
+    setBusy(true);
+    const { error: resetError } = await createBrowserSupabase().auth.resetPasswordForEmail(email, {
+      redirectTo: `${window.location.origin}/auth/confirm`,
+    });
+    setBusy(false);
+    // The same answer whether or not the email has an account.
+    if (resetError?.status === 429) setError("Too many attempts. Wait a minute and try again.");
+    else setNotice("If that email has an account, we sent a link.");
+  }
+
+  const errorId = error ? "form-error" : undefined;
+  return (
+    <form onSubmit={onSubmit} className="flex flex-col gap-4">
+      <TextField label="Email" id="email" type="email" autoComplete="username" required errorId={errorId} />
+      <TextField label="Password" id="password" type="password" autoComplete="current-password" required errorId={errorId} />
+      <FormError id="form-error" message={error} />
+      {notice && (
+        <p role="status" className="text-sm">
+          {notice}
+        </p>
+      )}
+      <Button type="submit" disabled={busy}>
+        Sign in
+      </Button>
+      <Button type="button" variant="link" disabled={busy} onClick={onForgot}>
+        Forgot password?
+      </Button>
+    </form>
+  );
+}
+
+export default function LoginPage() {
   return (
     <>
       <h1 className="text-2xl font-semibold">Sign in</h1>
-      <form onSubmit={onSubmit} className="flex flex-col gap-4">
-        <TextField label="Email" id="email" type="email" autoComplete="username" required />
-        <TextField label="Password" id="password" type="password" autoComplete="current-password" required />
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        <Button type="submit" disabled={busy}>
-          Sign in
-        </Button>
-      </form>
+      <Suspense>
+        <LoginForm />
+      </Suspense>
     </>
   );
 }

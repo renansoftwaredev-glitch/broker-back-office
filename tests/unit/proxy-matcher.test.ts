@@ -1,0 +1,38 @@
+import { expect, test } from "vitest";
+import { config } from "@/proxy";
+
+// Approximates how Next applies the matcher: the pattern must match the whole path.
+const matcher = new RegExp(`^${config.matcher[0]}$`);
+const gated = (path: string) => matcher.test(path);
+
+test.each([
+  "/",
+  "/clients",
+  "/clients/1/contacts/import",
+  "/clients/xpng", // not a file extension: no dot
+  "/clientspng",
+  "/api/workers",
+  "/api/other",
+  "/loginx",
+  "/mfas",
+  "/auth/confirmed",
+  "/set-password", // gets the session check (the proxy skips only the aal2 step there)
+])("%s goes through the proxy", (path) => {
+  expect(gated(path)).toBe(true);
+});
+
+test.each([
+  "/api/worker",
+  "/api/worker/run",
+  "/login",
+  "/mfa",
+  "/mfa/enroll",
+  "/auth/confirm",
+  "/_next/static/x.js",
+  "/_next/image",
+  "/favicon.ico",
+  "/logo.png",
+  "/images/hero.webp",
+])("%s skips the proxy", (path) => {
+  expect(gated(path)).toBe(false);
+});

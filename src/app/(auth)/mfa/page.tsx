@@ -1,13 +1,17 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { type FormEvent, Suspense, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { TextField } from "@/components/text-field";
+import { SignOutButton } from "@/components/sign-out-button";
+import { FormError, TextField } from "@/components/text-field";
+import { codeErrorMessage } from "@/lib/auth/messages";
 import { createBrowserSupabase } from "@/lib/supabase/browser";
 
-export default function MfaPage() {
+function CodeForm() {
   const router = useRouter();
+  // A fixed internal step, not a free-form return address: recovery needs the code before the password can change.
+  const nextPath = useSearchParams().get("step") === "set-password" ? "/set-password" : "/clients";
   const [factorId, setFactorId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -30,40 +34,42 @@ export default function MfaPage() {
     setError(null);
     const { error: verifyError } = await createBrowserSupabase().auth.mfa.challengeAndVerify({ factorId, code });
     if (verifyError) {
-      setError(
-        verifyError.code === "mfa_verification_failed"
-          ? "That code is wrong or has expired. Check the code in your app and try again."
-          : "Could not check the code right now. Try again.",
-      );
+      setError(codeErrorMessage(verifyError));
       setBusy(false);
       return;
     }
-    router.push("/clients");
+    router.push(nextPath);
   }
 
+  return (
+    <form onSubmit={onSubmit} className="flex flex-col gap-4">
+      <TextField
+        label="6-digit code"
+        id="code"
+        inputMode="numeric"
+        autoComplete="one-time-code"
+        pattern="[0-9]{6}"
+        maxLength={6}
+        required
+        errorId={error ? "form-error" : undefined}
+      />
+      <FormError id="form-error" message={error} />
+      <Button type="submit" disabled={busy || !factorId}>
+        Verify
+      </Button>
+    </form>
+  );
+}
+
+export default function MfaPage() {
   return (
     <>
       <h1 className="text-2xl font-semibold">Enter your code</h1>
       <p className="text-sm text-muted-foreground">Open your authenticator app and enter the 6-digit code.</p>
-      <form onSubmit={onSubmit} className="flex flex-col gap-4">
-        <TextField
-          label="6-digit code"
-          id="code"
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          pattern="[0-9]{6}"
-          maxLength={6}
-          required
-        />
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        <Button type="submit" disabled={busy || !factorId}>
-          Verify
-        </Button>
-      </form>
+      <Suspense>
+        <CodeForm />
+      </Suspense>
+      <SignOutButton />
     </>
   );
 }

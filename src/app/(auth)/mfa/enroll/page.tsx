@@ -3,7 +3,9 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { TextField } from "@/components/text-field";
+import { SignOutButton } from "@/components/sign-out-button";
+import { FormError, TextField } from "@/components/text-field";
+import { codeErrorMessage } from "@/lib/auth/messages";
 import { createBrowserSupabase } from "@/lib/supabase/browser";
 
 type Enrollment = { factorId: string; qrCode: string; secret: string };
@@ -46,11 +48,7 @@ export default function EnrollMfaPage() {
       code,
     });
     if (verifyError) {
-      setError(
-        verifyError.code === "mfa_verification_failed"
-          ? "That code is wrong or has expired. Check the code in your app and try again."
-          : "Could not check the code right now. Try again.",
-      );
+      setError(codeErrorMessage(verifyError));
       setBusy(false);
       return;
     }
@@ -85,16 +83,14 @@ export default function EnrollMfaPage() {
           pattern="[0-9]{6}"
           maxLength={6}
           required
+          errorId={error ? "form-error" : undefined}
         />
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
+        <FormError id="form-error" message={error} />
         <Button type="submit" disabled={busy || !enrollment}>
           Verify and finish
         </Button>
       </form>
+      <SignOutButton />
     </>
   );
 }

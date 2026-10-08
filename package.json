@@ -14,7 +14,8 @@
     "test:e2e": "playwright test",
     "gen:types": "supabase gen types typescript --local > src/lib/database.types.ts",
     "seed:packs": "tsx scripts/seed-packs.ts",
-    "add-member": "tsx scripts/add-member.ts"
+    "add-member": "tsx scripts/add-member.ts",
+    "reset-mfa": "tsx scripts/reset-mfa.ts"
   },
   "dependencies": {
     "@base-ui/react": "1.8.0",

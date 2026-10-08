@@ -36,7 +36,8 @@ export async function proxy(request: NextRequest) {
   // getClaims verifies the access token (and refreshes it when close to expiry).
   const { data } = await supabase.auth.getClaims();
   if (!data) return redirectTo("/login");
-  if (data.claims.aal === "aal2") return response;
+  // /set-password needs a session but not aal2: invited and recovering users set a password before they enroll a factor.
+  if (data.claims.aal === "aal2" || request.nextUrl.pathname === "/set-password") return response;
 
   // Password-only session. Ask the Auth server (by token, not the cookie's user copy) whether a factor is enrolled:
   // nextLevel is aal2 only when the user has a verified factor.
@@ -49,6 +50,9 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Everything except the worker endpoint, the auth pages, and Next/static assets.
-  matcher: ["/((?!api/worker(?:/|$)|login(?:/|$)|mfa(?:/|$)|_next/static|_next/image|favicon\.ico$|.*\.(?:svg|png|jpg|jpeg|gif|webp)$).*)"],
+  // Everything except the worker endpoint, the auth pages and link handler, and Next/static assets.
+  // Backslashes are doubled on purpose: in a plain string, "\\." is the regex \. (a lone "\." would become "."). Next needs a literal here.
+  matcher: [
+    "/((?!api/worker(?:/|$)|login(?:/|$)|mfa(?:/|$)|auth/confirm(?:/|$)|_next/static|_next/image|favicon\\.ico$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+  ],
 };

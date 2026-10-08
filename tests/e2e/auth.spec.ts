@@ -1,29 +1,46 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { createMember, deleteUserByEmail, totp } from "./users";
+import { clearMail, createMember, deleteUserByEmail, enrollTotp, randomPassword, totp, waitForTokenLink } from "./users";
 
 const owner = () => JSON.parse(readFileSync("tests/e2e/.auth/totp.json", "utf8")) as { email: string; password: string; totpSecret: string };
+
+// Runs one of the real admin scripts against the local database.
+const script = (name: string, ...args: string[]) =>
+  execFileSync(process.execPath, ["--import", "tsx", `scripts/${name}.ts`, ...args], {
+    encoding: "utf8",
+    env: { ...process.env, SITE_URL: "http://localhost:3000" },
+  });
 
 async function signIn(page: Page, email: string, password: string) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(password);
+  await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
 }
 
 async function submitCode(page: Page, code: string) {
   await page.getByLabel("6-digit code").fill(code);
-  await page.getByRole("button", { name: "Verify" }).click();
+  await page.getByRole("button", { name: /^Verify/ }).click();
 }
 
-test("unauthenticated visit to /clients lands on /login", async ({ page }) => {
+async function savePassword(page: Page, password: string) {
+  await page.getByLabel("New password").fill(password);
+  await page.getByRole("button", { name: "Save password" }).click();
+}
+
+test("unauthenticated visits to /clients and /set-password land on /login", async ({ page }) => {
   await page.goto("/clients");
+  await expect(page).toHaveURL(/\/login$/);
+  await page.goto("/set-password");
   await expect(page).toHaveURL(/\/login$/);
 });
 
 test("wrong password shows a plain error and stays on /login", async ({ page }) => {
   await signIn(page, owner().email, "not-the-password");
-  await expect(page.getByRole("alert").filter({ hasText: "Email or password is wrong" })).toBeVisible();
+  const alert = page.getByRole("alert").filter({ hasText: "Email or password is wrong" });
+  await expect(alert).toBeVisible();
+  await expect(page.getByLabel("Password", { exact: true })).toHaveAttribute("aria-invalid", "true");
   await expect(page).toHaveURL(/\/login$/);
 });
 
@@ -51,20 +68,104 @@ test("a wrong code shows an error and stays on /mfa", async ({ page }) => {
   const live = [-30_000, 0, 30_000].map((offset) => totp(totpSecret).generate({ timestamp: Date.now() + offset }));
   await submitCode(page, ["000000", "111111"].find((code) => !live.includes(code))!);
   await expect(page.getByRole("alert").filter({ hasText: "code is wrong" })).toBeVisible();
+  await expect(page.getByLabel("6-digit code")).toHaveAttribute("aria-invalid", "true");
   await expect(page).toHaveURL(/\/mfa$/);
 });
 
-test.describe("first sign-in without an authenticator", () => {
-  const email = "e2e-enroll@example.com";
-  test.afterAll(() => deleteUserByEmail(email));
+test("Sign out on the code page ends the session", async ({ page }) => {
+  const { email, password } = owner();
+  await signIn(page, email, password);
+  await expect(page).toHaveURL(/\/mfa$/);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await page.goto("/set-password");
+  await expect(page).toHaveURL(/\/login$/);
+});
 
-  test("enrolls TOTP from the QR page and reaches /clients", async ({ page }) => {
-    const { password } = await createMember(email);
+test("a bad link goes to /login with a plain message", async ({ page }) => {
+  for (const query of ["token_hash=not-a-real-token&type=recovery", "token_hash=x&type=magiclink", "type=invite"]) {
+    await page.goto(`/auth/confirm?${query}`);
+    await expect(page).toHaveURL(/\/login\?link=expired$/);
+    await expect(page.getByRole("alert").filter({ hasText: "link has expired" })).toBeVisible();
+  }
+});
+
+test("forgot password gives the same answer whether or not the email has an account", async ({ page }) => {
+  await page.goto("/login");
+  await page.getByLabel("Email").fill("nobody-here@example.com");
+  await page.getByRole("button", { name: "Forgot password?" }).click();
+  await expect(page.getByText("If that email has an account, we sent a link.")).toBeVisible();
+});
+
+test.describe("members who need a link, a password or an authenticator", () => {
+  const emails = ["e2e-enroll@example.com", "e2e-invited@example.com", "e2e-recover@example.com", "e2e-reset@example.com"];
+  test.afterAll(async () => {
+    for (const email of emails) await deleteUserByEmail(email);
+  });
+
+  test("first sign-in without an authenticator enrolls TOTP from the QR page and reaches /clients", async ({ page }) => {
+    const { email, password } = await createMember("e2e-enroll@example.com");
     await signIn(page, email, password);
     await expect(page).toHaveURL(/\/mfa\/enroll$/);
     await expect(page.getByRole("img", { name: /QR code/ })).toBeVisible();
     const secret = (await page.getByTestId("totp-secret").innerText()).trim();
     await submitCode(page, totp(secret).generate());
     await expect(page).toHaveURL(/\/clients$/);
+  });
+
+  test("an invited member sets a password, enrolls TOTP and reaches /clients", async ({ page }) => {
+    const email = "e2e-invited@example.com";
+    await deleteUserByEmail(email);
+    await clearMail(email);
+    script("add-member", email, "staff");
+    const link = await waitForTokenLink(email);
+
+    await page.goto(link);
+    await expect(page).toHaveURL(/\/set-password$/);
+    await savePassword(page, randomPassword());
+    await expect(page).toHaveURL(/\/mfa\/enroll$/);
+    const secret = (await page.getByTestId("totp-secret").innerText()).trim();
+    await submitCode(page, totp(secret).generate());
+    await expect(page).toHaveURL(/\/clients$/);
+
+    // The link works once.
+    await page.goto(link);
+    await expect(page).toHaveURL(/\/login\?link=expired$/);
+  });
+
+  test("a member with an authenticator recovers the password after entering a code", async ({ page }) => {
+    const email = "e2e-recover@example.com";
+    const { password } = await createMember(email);
+    const secret = await enrollTotp(email, password);
+    await clearMail(email);
+
+    await page.goto("/login");
+    await page.getByLabel("Email").fill(email);
+    await page.getByRole("button", { name: "Forgot password?" }).click();
+    await expect(page.getByText("If that email has an account, we sent a link.")).toBeVisible();
+
+    await page.goto(await waitForTokenLink(email));
+    // Changing the password of an account with an authenticator needs the code first.
+    await expect(page).toHaveURL(/\/mfa\?step=set-password$/);
+    await submitCode(page, totp(secret).generate());
+    await expect(page).toHaveURL(/\/set-password$/);
+    const newPassword = randomPassword();
+    await savePassword(page, newPassword);
+    await expect(page).toHaveURL(/\/clients$/);
+
+    await page.context().clearCookies();
+    await signIn(page, email, password);
+    await expect(page.getByRole("alert").filter({ hasText: "Email or password is wrong" })).toBeVisible();
+    await signIn(page, email, newPassword);
+    await expect(page).toHaveURL(/\/mfa$/);
+  });
+
+  test("reset-mfa lets a member set up a new authenticator", async ({ page }) => {
+    const email = "e2e-reset@example.com";
+    const { password } = await createMember(email);
+    await enrollTotp(email, password);
+    expect(script("reset-mfa", email)).toContain("Removed 1 MFA factor");
+    await signIn(page, email, password);
+    await expect(page).toHaveURL(/\/mfa\/enroll$/);
   });
 });
