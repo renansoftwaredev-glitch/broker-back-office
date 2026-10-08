@@ -27,6 +27,15 @@ Business model: a client stops paying for the separate tools they use today and 
 | — | Onboarding Phase 2: self-serve client intake link (public form, own security design) | Later |
 | — | HIPAA "healthcare cell" (separate infrastructure) before dental, med spa, chiro/PT | Later |
 
+## Gaps found by the pain-point research (2026-10-08)
+
+Source: `docs/research/pain-points/README.md`. Pains owners raise that no sub-project fully solves yet, ranked by how many owner sources raised them:
+1. **Hiring and keeping technicians and crews** (16 sources; EGIA 2025/2026 HVAC surveys rank it #1). Candidate: a hiring pack — applicant pipeline, application form (#7), AI screening texts (#3/#4), interview booking (#8).
+2. **Getting paid on one-off work** (7 sources). Candidate: an invoice chaser in #9 that covers one-off invoices, not only memberships. Law trust accounts need counsel first.
+3. **Price-only buyers and low-ball competitors** (6 sources). Candidate: good / better / best estimates with financing links and view tracking (with #2).
+
+Not on the roadmap yet but needed for some packs: a solar compliance engine, insurance and mortgage packs, and white-label sub-accounts for agencies.
+
 ## 2. Business Breakdown & Proposal Generator — requirements collected so far
 
 Purpose: take any business, show what it needs, why, how much money it saves or earns, and turn that into a proposal that is hard to refuse.
