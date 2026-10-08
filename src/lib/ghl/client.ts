@@ -2,7 +2,8 @@
 //
 // Every call: waits for the throttle, sends `Authorization: Bearer <token>` and `Version: v3`, times out after 20 s.
 // With a `deadline` (the worker's: when its batch must stop) a call also never runs past deadline + 5 s, and once the deadline has
-// passed nothing is retried. A call that is cut short is a GhlRequestError (status 0), like any other failure.
+// passed nothing is retried. A call that is cut short is a GhlRequestError (status 0); once the deadline has passed the export and import
+// drivers read that as "time is up" (cutOffByDeadline) and stop the batch before the record, instead of counting it failed.
 //   * 429  -> GhlRateLimitError (Retry-After); not retried here, the worker pauses the job.
 //   * 401, 403 -> GhlAuthError; not retried.
 //   * other 4xx -> GhlRequestError; not retried.

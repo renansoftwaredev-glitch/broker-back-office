@@ -1,6 +1,6 @@
 import { expect, expectTypeOf, test } from "vitest";
 import type { GhlClient } from "@/lib/ghl/client";
-import { GhlAuthError, GhlRateLimitError } from "@/lib/ghl/types";
+import { GhlAuthError, GhlRateLimitError, GhlRequestError } from "@/lib/ghl/types";
 import { interruptedProgress } from "@/lib/sync/export";
 import { runImportBatch } from "@/lib/sync/import";
 import type { ImportGhl } from "@/lib/sync/import-common";
@@ -162,6 +162,38 @@ test("when the last finished record is gone from its page, the page starts again
   expect(second.done).toBe(true);
   expect(store.contacts).toHaveLength(3);
   expect(second.counts.contacts).toEqual(n({ created: 3, skipped: 1 })); // gc1 is looked at again and has nothing to add
+});
+
+// Ruling 46 / review minor m1: a call the client cuts off after the batch's deadline (status 0) is not the record's fault. It is not counted failed,
+// the cursor does not move past it, and the next batch does that record again (what was made before the cut is in sync_map and is not made twice).
+test("a call the deadline cuts off is not a failed record: the batch stops before it and the next one repeats it", async () => {
+  const DEADLINE = 7; // the calls are: 2 field reads, pipelines, contacts, deals, then the tasks of Ann (6) and her notes (7)
+  ghl.onCall = () => {
+    tick();
+    if (Date.now() >= DEADLINE) throw new GhlRequestError(0, "not sent: the run's time is up");
+  };
+  const first = await runImportBatch(ctx(), { mode: "full", cursor: null, counts: undefined }, DEADLINE);
+
+  expect(first.done).toBe(false);
+  expect(first.cursor).toEqual({ phase: "tasks_notes", afterId: null }); // before Ann, whose notes were cut off
+  expect(first.counts.tasks_notes).toEqual(n()); // no record of the phase was finished, none failed
+  expect(store.errors.map((e) => e.type)).toEqual(["contact"]); // only the contact's own "Field seats" note from an earlier phase
+  expect(store.tasks).toHaveLength(2); // Ann's tasks were made before her notes were cut off
+
+  ghl.onCall = tick; // a new batch has a new deadline
+  const second = await runImportBatch(ctx(), { mode: "full", cursor: first.cursor, counts: first.counts }, Infinity);
+  expect(second.done).toBe(true);
+  expect([store.tasks.length, store.notes.length]).toEqual([3, 1]); // nothing twice, nothing missing
+  expect(store.errors.filter((e) => e.type === "task" || e.type === "note" || e.message.includes("GHL"))).toEqual([]);
+  expect(second.counts.tasks_notes?.failed).toBe(0);
+});
+
+test("a call that fails with status 0 before the deadline is still that record's failure", async () => {
+  ghl.answerWith("listNotes", 0);
+  const { counts } = await runToEnd();
+
+  expect(counts.tasks_notes?.failed).toBe(3); // all three contacts, whose notes could not be read; the deadline is Infinity
+  expect(store.errors.filter((e) => e.type === "contact" && e.message.startsWith("GHL request failed")).map((e) => e.recordId)).toEqual(["gc1", "gc2", "gc3"]);
 });
 
 test("a rate limit hands the worker the progress, and continuing from it repeats nothing", async () => {

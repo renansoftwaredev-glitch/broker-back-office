@@ -46,6 +46,14 @@ export async function mustStop(deadline: number, handled: number, keepGoing?: ()
   return keepGoing !== undefined && handled > 0 && handled % CHECK_EVERY === 0 && !(await keepGoing());
 }
 
+/**
+ * Whether `error` is a GHL call that the batch's deadline cut off (ruling 46), not a record GHL refused. The client gives a call no more
+ * than deadline + 5 s: one that cannot start by then, or whose shortened timeout runs out, is a GhlRequestError with status 0 ("not sent: the
+ * run's time is up", "could not reach GHL"). Once the deadline has passed that says nothing about the record, so the driver stops the
+ * batch before it, without counting it failed, and the next batch tries it again. A status 0 before the deadline is a real failure.
+ */
+export const cutOffByDeadline = (error: unknown, deadline: number) => error instanceof GhlRequestError && error.status === 0 && Date.now() >= deadline;
+
 export type ExportCtx = { ghl: ExportGhl; store: SyncStore; mode: SyncMode };
 
 /** Reports a failed record the phase's handler found on the side (a stage of the pipeline it handles): logged and counted as failed. */

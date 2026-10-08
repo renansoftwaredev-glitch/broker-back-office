@@ -1,6 +1,6 @@
 import { GhlAuthError, GhlRateLimitError, GhlRequestError } from "@/lib/ghl/types";
 import { EXPORT_PHASES, emptyCounts, parseCounts, type SyncCounts, type SyncCursor, type SyncMode } from "./cursor";
-import { mustStop, PAGE_SIZE, RecordError, type ExportCtx, type ExportGhl, type Outcome, type Report } from "./export-common";
+import { cutOffByDeadline, mustStop, PAGE_SIZE, RecordError, type ExportCtx, type ExportGhl, type Outcome, type Report } from "./export-common";
 import { contactsPhase, notesPhase, opportunitiesPhase, tasksPhase } from "./export-records";
 import { fieldsPhase, pipelinesPhase } from "./export-setup";
 import type { PageRow, PageTable, RecordType, SyncStore } from "./store";
@@ -56,7 +56,8 @@ export const describe = (error: RecordError | GhlRequestError) =>
  * `cursor` points after the last record that was finished, so the next call continues right there.
  *
  * A record GHL refuses (GhlRequestError) or cannot take (RecordError) is written to sync_errors and counted as failed; the export
- * goes on. A create is not retried, so the next job tries that record again. GhlAuthError (token revoked) and GhlRateLimitError
+ * goes on. A record whose GHL call the deadline cut off (cutOffByDeadline) is neither: the batch ends before it and the cursor stays
+ * where it was, so the next batch does that record again. A create is not retried, so the next job tries that record again. GhlAuthError (token revoked) and GhlRateLimitError
  * are not caught: they leave this function for the worker, with `interruptedProgress(error)` giving the cursor and counts up to the
  * last finished record. The worker saves those; a run from them (after the wait, or with a new token) repeats nothing, and even a
  * run from an older cursor makes nothing twice, because what was made is already in sync_map.
@@ -98,6 +99,7 @@ export async function runExportBatch(
           try {
             tally[await handle(row)]++;
           } catch (error) {
+            if (cutOffByDeadline(error, deadline)) return { cursor: position, done: false, counts }; // not tried to the end: the next batch repeats it
             if (!(error instanceof RecordError || error instanceof GhlRequestError)) throw error; // auth, rate limit, database: not a record's fault
             await report(current.type, String(row.id), describe(error));
           }

@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import type { GhlClient } from "@/lib/ghl/client";
-import { GhlAuthError, GhlRateLimitError } from "@/lib/ghl/types";
+import { GhlAuthError, GhlRateLimitError, GhlRequestError } from "@/lib/ghl/types";
 import { interruptedProgress, runExportBatch } from "@/lib/sync/export";
 import type { ExportGhl } from "@/lib/sync/export-common";
 import { ctx, fieldId, ghl, n, runToEnd, store, tick, setupExportFixture } from "./export-fixture";
@@ -213,6 +213,41 @@ test("deadline stops mid-phase and the cursor resumes", async () => {
   expect(ghl.contacts.size).toBe(5);
   expect(ghl.count("upsertContact")).toBe(5); // nothing was done twice
   expect(second.counts.contacts).toEqual(n({ created: 5 })); // counts carry over from the earlier batch
+});
+
+// Ruling 46 / review minor m1: the GHL client cuts a call off once the batch's deadline has passed (status 0, "not sent" or "could not reach").
+// That is not the record's fault: it is not counted failed, the cursor does not move past it, and the next batch does it again.
+test("a call the deadline cuts off is not a failed record: the batch stops before it and the next one repeats it", async () => {
+  store.fieldDefs = [];
+  store.contacts = [1, 2, 3, 4, 5].map((i) => contact({ id: i * 10, first_name: `U${i}`, email: `u${i}@x.com` }));
+  const DEADLINE = 3;
+  ghl.onCall = () => {
+    tick();
+    if (Date.now() >= DEADLINE) throw new GhlRequestError(0, "not sent: the run's time is up"); // what the client throws after its deadline
+  };
+
+  const first = await runExportBatch(ctx(), { mode: "contacts_only", cursor: null }, DEADLINE); // the third upsert is the one that is cut off
+  expect(first.done).toBe(false);
+  expect(first.cursor).toEqual({ phase: "contacts", afterId: 20 }); // after the second contact, not the third
+  expect(first.counts.contacts).toEqual(n({ created: 2 })); // and the third is not counted failed
+  expect(store.errors).toEqual([]);
+  expect(ghl.contacts.size).toBe(2);
+
+  ghl.onCall = tick; // a new batch has a new deadline
+  const second = await runExportBatch(ctx(), { mode: "contacts_only", cursor: first.cursor, counts: first.counts }, Infinity);
+  expect(second.done).toBe(true);
+  expect(second.counts.contacts).toEqual(n({ created: 5 }));
+  expect(store.errors).toEqual([]);
+  expect(ghl.contacts.size).toBe(5);
+  expect(ghl.argsOf("upsertContact").map((a) => (a[0] as { email: string }).email)).toEqual(["u1@x.com", "u2@x.com", "u3@x.com", "u3@x.com", "u4@x.com", "u5@x.com"]);
+});
+
+test("a call that fails with status 0 before the deadline is still that record's failure", async () => {
+  ghl.failContact("b@x.com", 0);
+  const { counts } = await runToEnd("contacts_only"); // the deadline is Infinity: nothing is ever cut off
+
+  expect(counts.contacts).toEqual(n({ created: 2, failed: 1 }));
+  expect(store.errors).toEqual([{ type: "contact", recordId: "11", message: "GHL request failed (no response): invalid contact" }]);
 });
 
 test("a deadline that has already passed does no work and keeps the cursor", async () => {
