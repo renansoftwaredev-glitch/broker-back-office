@@ -4,12 +4,15 @@ What has to be set by hand before the first production deployment. `supabase/con
 
 > **Never run `supabase config push` with this repository's `config.toml`.** It holds local-only values (Site URL `http://localhost:3000`, auth rate limits of 1000 for the e2e tests) that would replace the production settings.
 
+> **Never run `supabase test db --linked` or `supabase test db --db-url ...` against production.** Every file in `supabase/tests/` starts by deleting **all agencies**, and with them every client's data (the delete cascades). The files roll that back at the end and a guard refuses the delete outside the file's own transaction, but an interrupted run, a changed file or a wrong connection string must never be able to touch real data. Run `npm run test:db` only against the local stack (`supabase start`). Test on a hosted project only if it is a throwaway one that holds no real data.
+
 Work through the sections in order. Each step says how to check it.
 
 ## 1. Supabase project
 
 1. **PostgreSQL 16 or later.** `contacts_in_segment` uses `pg_input_is_valid`, which PostgreSQL 15 does not have. Check in the SQL editor: `select current_setting('server_version_num')::int >= 160000;` must return `true`.
 2. **Apply the migrations.** `npx supabase link --project-ref <ref>`, then `npx supabase db push`. Check: `npx supabase migration list` shows every local migration as applied remotely.
+
 3. **pg_cron and pg_net.** The `worker_cron` migration creates both extensions and schedules the job. Check: `select jobname, schedule from cron.job;` returns `sync-worker` with `* * * * *`. If `db push` stopped at that migration, enable both under Database, Extensions, then push again.
 
 ## 2. Auth settings (Authentication in the dashboard)

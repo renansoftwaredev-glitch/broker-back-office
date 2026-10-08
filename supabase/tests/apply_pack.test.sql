@@ -4,7 +4,14 @@ select plan(43);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
-delete from public.agencies;
+-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
+-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
+  delete from public.agencies;
+end $$;
 
 -- Fixtures (superuser; rolled back at the end).
 -- M  = staff of agency 1 (a non-admin must be able to apply packs)   M2 = owner of agency 2
