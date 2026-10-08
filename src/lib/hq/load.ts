@@ -1,28 +1,30 @@
 import "server-only";
 import { canManageBilling, getMemberRoles, getPackNames, rows } from "@/lib/data/load";
-import { isBillingStatus } from "@/lib/hq/flags";
-import { type HqClient, type HqRow, type HqTiles, summarizeHq } from "@/lib/hq/summary";
+import { billableClientIds, type HqClient, type HqTiles, type RawHqRow, summarizeHq, toHqRows } from "@/lib/hq/summary";
 import { toSidebarClients } from "@/lib/shell";
 import { createServerSupabase } from "@/lib/supabase/server";
 
-// The generated type marks every column of agency_hq_summary non-null and billing_status a plain string. The columns are null for staff and
-// for a client without a billing record (and the dates when there is nothing to date), so the rows are read as the hand-written HqRow
-// (src/lib/hq/summary.ts), with billing_status still a string until the guard below checks it.
-type Raw = Omit<HqRow, "billing_status"> & { billing_status: string | null };
-
 // Every client the viewer can reach, flagged and totalled. Runs through the RLS client only: the database decides which rows and which
-// billing columns the viewer gets, and `money` only decides what to show. `money` is true for owners and admins; staff get no billing data.
+// billing columns the viewer gets, and the flags below only decide what to show.
+// - `money`: the viewer manages billing in at least one agency. It shows the billing columns and the two money tiles.
+// - `billable` (per client): the viewer manages billing in that client's agency. In another agency where they are staff, the database
+//   sends no billing columns for the client, and its Billing and fee cells say "not shown" instead of "No billing record".
 // ponytail: PostgREST returns at most 1,000 rows (max_rows in supabase/config.toml), so an agency with more clients sees a partial HQ.
 // Page the call, or move the totals into SQL, when an agency gets near that.
-export async function loadHq(): Promise<{ clients: (HqClient & { pack: string | null })[]; tiles: HqTiles; money: boolean }> {
+export async function loadHq(): Promise<{ clients: (HqClient & { pack: string | null; billable: boolean })[]; tiles: HqTiles; money: boolean }> {
   const supabase = await createServerSupabase();
-  const [summary, roles, packs] = await Promise.all([supabase.rpc("agency_hq_summary"), getMemberRoles(), getPackNames()]);
+  const [summary, roles, packs, agencies] = await Promise.all([
+    supabase.rpc("agency_hq_summary"),
+    getMemberRoles(),
+    getPackNames(),
+    supabase.from("clients").select("id, agency_id"),
+  ]);
   const money = canManageBilling(roles);
-  const hqRows: HqRow[] = (rows(summary, "load the agency summary") as Raw[]).map((raw) => ({
-    ...raw,
-    billing_status: raw.billing_status !== null && isBillingStatus(raw.billing_status) ? raw.billing_status : null,
-  }));
+  // The generated type marks every column of agency_hq_summary non-null. They are null for staff and for a client without a billing
+  // record (and the dates when there is nothing to date), so the rows are read as the hand-written RawHqRow (src/lib/hq/summary.ts).
+  const hqRows = toHqRows(rows(summary, "load the agency summary") as RawHqRow[]);
   const { clients, tiles } = summarizeHq(hqRows, money);
+  const billable = billableClientIds(rows(agencies, "load the clients' agencies"), (agencyId) => canManageBilling(roles, agencyId));
 
   // "HVAC pack v1": the label the sidebar's client switcher shows.
   const labels = new Map(
@@ -31,5 +33,9 @@ export async function loadHq(): Promise<{ clients: (HqClient & { pack: string | 
       rows(packs, "load the pack names"),
     ).map((client) => [client.id, client.pack]),
   );
-  return { clients: clients.map((client) => ({ ...client, pack: labels.get(client.client_id) ?? null })), tiles, money };
+  return {
+    clients: clients.map((client) => ({ ...client, pack: labels.get(client.client_id) ?? null, billable: billable.has(client.client_id) })),
+    tiles,
+    money,
+  };
 }

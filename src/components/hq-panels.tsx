@@ -41,7 +41,7 @@ export function HqNumbers({ tiles, money }: { tiles: HqTiles; money: boolean }) 
                 {label}
                 <ArrowUpRight aria-hidden="true" className="size-4 shrink-0" />
               </span>
-              <span className="text-2xl leading-none font-semibold tracking-[-0.02em] tabular-nums">{value}</span>
+              <span className="min-w-0 text-2xl leading-none font-semibold tracking-[-0.02em] [overflow-wrap:anywhere]">{value}</span>
             </Link>
           </li>
         ))}
@@ -77,9 +77,16 @@ export function FlagList({ flags }: { flags: FlagKey[] }) {
   );
 }
 
+const NotShown = () => (
+  <>
+    <span aria-hidden="true">—</span>
+    <span className="sr-only">Not shown</span>
+  </>
+);
+
 // One row per client. The billing columns are for owners and admins; a client with no billing record links to the tab that makes one.
 // The table scrolls sideways inside its card when a narrow window is too small for the columns.
-export function HqTable({ clients, money }: { clients: (HqClient & { pack: string | null })[]; money: boolean }) {
+export function HqTable({ clients, money }: { clients: (HqClient & { pack: string | null; billable: boolean })[]; money: boolean }) {
   return (
     <div className="card overflow-x-auto">
       <table className="data-table">
@@ -109,18 +116,25 @@ export function HqTable({ clients, money }: { clients: (HqClient & { pack: strin
                 <AppLink href={`/clients/${client.client_id}`} className="font-medium">{client.name}</AppLink>
               </th>
               <td>{client.pack ?? "None"}</td>
-              {money && (
-                <>
-                  <td>
-                    {client.billing_status ? (
-                      <StatusBadge status={client.billing_status} />
-                    ) : (
-                      <AppLink href={`/clients/${client.client_id}/settings/billing`}>No billing record</AppLink>
-                    )}
-                  </td>
-                  <td className="num">{client.monthly_fee_cents === null ? "None" : formatMoney(client.monthly_fee_cents)}</td>
-                </>
-              )}
+              {money &&
+                (client.billable ? (
+                  <>
+                    <td>
+                      {client.billing_status ? (
+                        <StatusBadge status={client.billing_status} />
+                      ) : (
+                        <AppLink href={`/clients/${client.client_id}/settings/billing`}>No billing record</AppLink>
+                      )}
+                    </td>
+                    <td className="num">{client.monthly_fee_cents === null ? "None" : formatMoney(client.monthly_fee_cents)}</td>
+                  </>
+                ) : (
+                  // Another agency, where the viewer is staff: the database sends no billing columns, so "no record" would be a guess.
+                  <>
+                    <td><NotShown /></td>
+                    <td className="num"><NotShown /></td>
+                  </>
+                ))}
               <td className="num">{formatCount(client.leads_7d)}</td>
               <td className="num">{formatMoney(client.open_value_cents)}</td>
               <td className="num">{formatMoney(client.won_month_cents)}</td>

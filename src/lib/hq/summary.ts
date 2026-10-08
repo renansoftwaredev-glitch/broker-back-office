@@ -1,4 +1,4 @@
-import { clientFlags, type FlagInput, type FlagKey } from "@/lib/hq/flags";
+import { clientFlags, type FlagInput, type FlagKey, isBillingStatus } from "@/lib/hq/flags";
 
 // One row of public.agency_hq_summary(), typed by hand: the generated type marks every column non-null, but the billing columns are null
 // for staff and for a client without a billing record, and the lead, overdue and sync dates are null when there is nothing to date.
@@ -16,6 +16,19 @@ export type HqRow = FlagInput & {
   overdue_tasks: number;
   monthly_fee_cents: number | null;
 };
+
+// A row as the database sends it: billing_status is a plain string, or null without a billing record.
+export type RawHqRow = Omit<HqRow, "billing_status"> & { billing_status: string | null };
+
+// The rows as HqRow. A billing status this code does not know is read as no billing record, so it grants nothing and fires no flag.
+export const toHqRows = (raw: RawHqRow[]): HqRow[] =>
+  raw.map((row) => ({ ...row, billing_status: row.billing_status !== null && isBillingStatus(row.billing_status) ? row.billing_status : null }));
+
+// Ids of the clients whose billing columns the viewer may see: those of an agency where `canManage` says so. A client missing from
+// `clients` is not in the set. (The database already sends no billing columns for the others; this decides which cells say "not shown".)
+export function billableClientIds(clients: { id: number; agency_id: number }[], canManage: (agencyId: number) => boolean): Set<number> {
+  return new Set(clients.filter((client) => canManage(client.agency_id)).map((client) => client.id));
+}
 
 export type HqClient = HqRow & { flags: FlagKey[] };
 

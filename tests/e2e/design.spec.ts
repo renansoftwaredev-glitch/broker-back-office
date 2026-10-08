@@ -416,7 +416,7 @@ test.describe.serial("design pass", () => {
   test("sidebar: one Main navigation, current page marked", async ({ page }) => {
     await page.goto(`/clients/${clientA}/contacts`);
     const nav = page.getByRole("navigation", { name: "Main" });
-    for (const name of ["Dashboard", "Contacts", "Pipelines", "Settings", "All clients", "My tasks", "Industry packs"])
+    for (const name of ["Dashboard", "Contacts", "Pipelines", "Settings", "HQ", "All clients", "My tasks", "Industry packs"])
       await expect(nav.getByRole("link", { name, exact: true })).toBeVisible();
     await expect(nav.getByRole("link", { name: "Contacts", exact: true })).toHaveAttribute("aria-current", "page");
     await expect(nav.getByRole("link", { name: "Dashboard", exact: true })).not.toHaveAttribute("aria-current", /.*/);

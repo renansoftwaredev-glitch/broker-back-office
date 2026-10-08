@@ -308,12 +308,41 @@ export async function createClientAsAdmin(name: string): Promise<number> {
 }
 
 const EMPTY_AGENCY = "E2E Empty Agency";
+const STAFF_AGENCY = "E2E Staff Agency";
 
-// Removes the agency a crashed run may have left behind (exactly this name, nothing else). Global setup calls it before createMember, which
-// refuses to run while a second agency exists.
+// Removes the agencies a crashed run may have left behind (exactly these names, nothing else). Global setup calls it before createMember,
+// which refuses to run while a second agency exists.
 export async function deleteStaleEmptyAgency() {
-  const { error } = await adminClient().from("agencies").delete().eq("name", EMPTY_AGENCY);
+  const { error } = await adminClient().from("agencies").delete().in("name", [EMPTY_AGENCY, STAFF_AGENCY]);
   if (error) throw error;
+}
+
+// A second agency in which the existing user is staff, with one client, "HQ Delta" (UTC), that has an active billing record ($123.00 a month,
+// term ending in 10 days) which the user must never see. Names the agency, so global setup removes it after a crashed run; otherwise
+// remove it with deleteAgency(agencyId). Returns the agency's and the client's ids.
+export async function seedAgencyWhereStaff(email: string): Promise<{ agencyId: number; clientId: number }> {
+  const admin = adminClient();
+  const user = await findUserByEmail(admin, email);
+  if (!user) throw new Error(`No user ${email} to make staff`);
+  const { data: agency, error } = await admin.from("agencies").insert({ name: STAFF_AGENCY }).select("id").single();
+  if (error) throw error;
+  const { error: memberError } = await admin.from("agency_members").insert({ agency_id: agency.id, user_id: user.id, role: "staff" });
+  if (memberError) throw memberError;
+  const { data: client, error: clientError } = await admin.from("clients").insert({ agency_id: agency.id, name: "HQ Delta", timezone: "UTC" }).select("id").single();
+  if (clientError) throw clientError;
+  const today = localDate(new Date(), "UTC");
+  const { error: billingError } = await admin
+    .from("client_billing")
+    .insert({ client_id: client.id, billing_status: "active", monthly_fee_cents: 12_300, started_on: addDays(today, -90), went_live_on: addDays(today, -60), term_ends_on: addDays(today, 10) });
+  if (billingError) throw billingError;
+  return { agencyId: agency.id, clientId: client.id };
+}
+
+// Sets a client's monthly fee, as an owner could in its Billing tab. The client needs a billing record.
+export async function setMonthlyFee(clientId: number, cents: number) {
+  const { data, error } = await adminClient().from("client_billing").update({ monthly_fee_cents: cents }).eq("client_id", clientId).select("client_id");
+  if (error) throw error;
+  if (data.length !== 1) throw new Error(`Client ${clientId} has no billing record`);
 }
 
 // A member of an agency of their own that has no clients, for the screens an empty agency shows. The suite expects a single agency

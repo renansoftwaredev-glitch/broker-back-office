@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BillingStatus } from "@/lib/hq/flags";
-import { filterHq, type HqRow, parseShow, summarizeHq } from "@/lib/hq/summary";
+import { billableClientIds, filterHq, type HqRow, parseShow, summarizeHq, toHqRows } from "@/lib/hq/summary";
 
 let nextId = 1;
 const row = (over: Partial<HqRow> = {}): HqRow => ({
@@ -137,5 +137,25 @@ describe("parseShow", () => {
     expect(parseShow(["billed", "x"])).toBe("billed");
     expect(parseShow(["x", "billed"])).toBeNull();
     expect(parseShow([])).toBeNull();
+  });
+});
+
+describe("toHqRows", () => {
+  it("keeps a known billing status, and reads an unknown one or none as no billing record", () => {
+    const raw = (billing_status: string | null) => ({ ...row(), billing_status });
+    expect(toHqRows([raw("past_due"), raw("active"), raw("frozen"), raw("")]).map((r) => r.billing_status)).toEqual(["past_due", "active", null, null]);
+    expect(toHqRows([raw(null)])[0]!.billing_status).toBeNull();
+  });
+});
+
+describe("billableClientIds", () => {
+  // The viewer manages billing in agency 1 and is staff in agency 2.
+  const clients = [{ id: 10, agency_id: 1 }, { id: 11, agency_id: 1 }, { id: 20, agency_id: 2 }];
+  it("holds the clients of the agencies where the viewer may manage billing, and no others", () => {
+    expect([...billableClientIds(clients, (agencyId) => agencyId === 1)].sort()).toEqual([10, 11]);
+    expect(billableClientIds(clients, () => false).size).toBe(0);
+  });
+  it("leaves out a client the list does not hold", () => {
+    expect(billableClientIds([], () => true).has(30)).toBe(false);
   });
 });

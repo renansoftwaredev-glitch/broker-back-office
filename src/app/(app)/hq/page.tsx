@@ -27,11 +27,15 @@ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
       <section aria-labelledby="clients-heading" id="clients" className="flex flex-col gap-3">
         <div>
           <h2 id="clients-heading" className="section-title">Clients</h2>
-          {show && (
-            <p className="meta">
-              Showing {SHOWING[show]}. <AppLink href="/hq#clients">Show all clients</AppLink>
-            </p>
-          )}
+          {/* Always on the page and empty when unfiltered, so a screen reader announces it when a tile filters the list (a region added
+              together with its text is often not announced). */}
+          <p role="status" className="meta">
+            {show && (
+              <>
+                Showing {SHOWING[show]}. <AppLink href="/hq#clients">Show all clients</AppLink>
+              </>
+            )}
+          </p>
         </div>
         {count === 0 ? (
           <EmptyState icon={Building2} title="No clients yet">Clients you can reach show here with their numbers and flags.</EmptyState>
