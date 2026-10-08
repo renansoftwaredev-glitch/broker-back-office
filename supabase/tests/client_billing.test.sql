@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(15);
+select plan(25);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -75,6 +75,9 @@ set local role authenticated;
 
 select is((select array_agg(client_id) from client_billing), array[(select c from fx)], 'another agency''s owner sees only their own billing');
 select throws_ok($$insert into client_billing (client_id) select a2 from fx$$, '42501', null, 'another agency cannot add billing to our client');
+select is_empty($$update client_billing set monthly_fee_cents = 3 where client_id = (select a from fx) returning client_id$$, 'another agency cannot update our billing');
+-- no delete grant, so the refusal is an error, not an empty result
+select throws_ok($$delete from client_billing where client_id = (select a from fx)$$, '42501', null, 'another agency cannot delete our billing');
 
 -- ---------------------------------------------------------------- owner M without MFA, outsider O
 reset role;
@@ -82,6 +85,7 @@ set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","a
 set local role authenticated;
 
 select is((select count(*) from client_billing), 0::bigint, 'owner without MFA reads nothing');
+select is_empty($$update client_billing set monthly_fee_cents = 2 where client_id = (select a from fx) returning client_id$$, 'owner without MFA cannot update billing');
 
 reset role;
 set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
@@ -97,7 +101,16 @@ set local role authenticated;
 select throws_ok($$delete from client_billing$$, '42501', null, 'no one deletes billing through the API');
 select throws_ok($$update client_billing set billing_status = 'unpaid' where client_id = (select a from fx)$$, '23514', null, 'billing status is a Stripe word');
 select throws_ok($$update client_billing set started_on = '2026-10-10', went_live_on = '2026-10-01' where client_id = (select a from fx)$$, '23514', null, 'go-live cannot be before the start');
-select is((select monthly_fee_cents from client_billing where client_id = (select a from fx)), 49700::bigint, 'the staff update wrote nothing');
+select throws_ok($$update client_billing set monthly_fee_cents = -1 where client_id = (select a from fx)$$, '23514', null, 'the monthly fee cannot be negative');
+select throws_ok($$update client_billing set setup_fee_cents = -1 where client_id = (select a from fx)$$, '23514', null, 'the setup fee cannot be negative');
+select throws_ok($$update client_billing set term_months = 0 where client_id = (select a from fx)$$, '23514', null, 'the term is at least one month');
+select throws_ok($$update client_billing set started_on = '2026-10-10', term_ends_on = '2026-10-01' where client_id = (select a from fx)$$, '23514', null, 'the term cannot end before the start');
+select throws_ok($$update client_billing set notes = repeat('x', 2001) where client_id = (select a from fx)$$, '23514', null, 'notes stop at 2000 characters');
+-- the update policy's with check: the owner cannot hand a billing row to a client outside their agency
+select throws_ok($$update client_billing set client_id = (select c from fx) where client_id = (select a from fx)$$, '42501', null, 'owner cannot move a billing row to another agency''s client');
+-- the refused writes above (staff 1, no MFA 2, other agency 3) each used a different fee, so any that got through shows here
+select is((select monthly_fee_cents from client_billing where client_id = (select a from fx)), 49700::bigint, 'staff, no-MFA and other-agency updates left the fee unchanged');
+select is((select count(*) from client_billing where client_id = (select a from fx)), 1::bigint, 'the other agency''s delete and the refused key move left the row in place');
 
 -- ---------------------------------------------------------------- catalog
 reset role;
