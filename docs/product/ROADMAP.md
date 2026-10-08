@@ -1,0 +1,58 @@
+# Trifecta Product Roadmap
+
+Last updated: 2026-10-07
+
+Goal: be better than GoHighLevel for the niches we serve, starting with HVAC, plumbing, roofing and law firms. We win on focus, not breadth: built-in industry packs, AI at the center, clean data, built-in compliance, ROI proof, and predictable pricing.
+
+Mission (Renan, 2026-10-07): **give business owners back their time and money.** Every feature is judged by two numbers: hours it saves the owner and staff, and dollars it recovers or saves. The client dashboard shows both every month ("time given back", "money recovered and saved"), using the business's own data, so the value is visible without a sales call.
+
+Business model: a client stops paying for the separate tools they use today and pays Trifecta one monthly fee instead, lower than their current stack. Their setup is custom (industry pack plus their own fields, pipelines and automations), but it runs on one shared platform. One-off custom work is billed as setup or project fees. Anything reusable goes into the platform for every client.
+
+## Sub-projects, in build order
+
+| # | Sub-project | Status |
+|---|---|---|
+| 1 | Core CRM + industry pack engine + GHL import/export | In progress (`feat/core-crm`, plan `docs/superpowers/plans/2026-10-07-core-crm.md`) |
+| 1b | Guided client onboarding, Phase 1 (industry → pack, contacts, setup checklist) | Proposed, awaiting approval |
+| 1c | Design pass: premium Trifecta look (GHL-familiar layout, own branding) | Direction mockup in progress (`docs/design/`) |
+| 2 | Business Breakdown & Proposal Generator | Requirements below; spec not started |
+| 3 | Conversations inbox + AI receptionist + instant text-back | Not started |
+| 4 | Automation engine (workflows) + integrations hub + custom objects | Not started (added 2026-10-07, see below) |
+| 5 | Campaigns: reminders, reactivation, reviews, AI campaign builder (built on #4) | Not started |
+| 6 | Reporting and attribution dashboard | Not started |
+| 7 | Website and intake forms | Not started |
+| 8 | Calendar and booking | Not started |
+| 9 | Memberships and billing (Stripe) | Not started |
+| 10 | Vendor integrations (field service, POS, payroll, access control): connect, don't replace | Not started |
+| — | Onboarding Phase 2: self-serve client intake link (public form, own security design) | Later |
+| — | HIPAA "healthcare cell" (separate infrastructure) before dental, med spa, chiro/PT | Later |
+
+## 2. Business Breakdown & Proposal Generator — requirements collected so far
+
+Purpose: take any business, show what it needs, why, how much money it saves or earns, and turn that into a proposal that is hard to refuse.
+
+Inputs to collect: industry, number of locations, monthly call and lead volume, average ticket, no-show rate, staff hours on phones and follow-up, current tools and what each costs per month.
+
+Sections of the output:
+1. **What you need and why**: modules mapped to the business's pain points, from its industry pack.
+2. **Money recovered or earned**: the ROI formulas from `reports/Industry packs for universal CRM.md` (missed calls, lead response, no-shows, reactivation, renewals, staff hours), using the business's own numbers. Conservative and base cases. Every benchmark labeled with its source or as an assumption.
+3. **Software you can stop paying for** (added 2026-10-07): a table of every tool the business pays for today, its monthly cost, which Trifecta module replaces it, and the monthly and yearly savings. Tools Trifecta connects to rather than replaces (field service, payroll, POS) are listed separately as "stays, we connect to it". Total current stack vs Trifecta price, with the difference shown plainly.
+4. **Time given back**: hours per month the business stops spending on answering phones, chasing leads, reminders, data entry and follow-up, with the staff cost of those hours (their own wage figures, or a labeled assumption).
+5. **Your options**: an itemized Option A (Growth/Complete) next to Option B (Starter), priced per location, with setup fee, monthly fee and annual-prepay option.
+6. **Guarantee**: operating metrics only (calls answered, response time). Never promise revenue (FTC Air AI case).
+7. **Next steps**: pilot terms and onboarding timeline.
+
+Rules: every number is either from the business itself, from a cited source, or labeled as an assumption (owner requirement: facts, not guesses).
+
+## 4. Automation engine — "anything a business needs, we can build and automate"
+
+Requirement (Renan, 2026-10-07): whatever a client business needs, Trifecta can create and automate it for them.
+
+"Anything" is covered in layers, so no single feature has to do everything:
+1. **Workflows**: triggers (new lead, form submitted, stage changed, missed call, date reached, tag added, payment failed) → conditions → actions (send text or email, create task, move deal, update field, wait, branch, call a webhook, hand to an AI agent).
+2. **AI agent steps**: an AI action that reads context and decides or writes (qualify a lead, draft a reply, summarize a call, classify a request), with guardrails from the industry pack.
+3. **Custom objects and fields**: any record type a business tracks (equipment, properties, vehicles, cases, pets), linked to contacts.
+4. **Integrations hub**: inbound and outbound webhooks, a public API, and Zapier/Make connections, so thousands of other apps can be reached without custom code.
+5. **Custom code steps**: for the rare need nothing above covers, a sandboxed code step written by the agency team.
+
+Workflows ship as part of each industry pack (for example HVAC maintenance-plan renewals), so a new client gets working automations on day one.
