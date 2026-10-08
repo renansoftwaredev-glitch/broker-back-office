@@ -1,7 +1,7 @@
-import { statSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { expectColor } from "./helpers/color";
-import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
+import { type Credentials, hydrated, loginWithMfa, script, signIn } from "./helpers";
 import { createClientAsAdmin, createMember, createMemberInEmptyAgency, deleteAgency, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDesignData, seedImportedContact, seedLongContact } from "./users";
 
 test("login page: Trifecta title and icons, Petrona loaded, theme from the cookie", async ({ page, context, request }) => {
@@ -790,5 +790,169 @@ test("an agency with no clients: the shell still renders and the switcher says s
   } finally {
     await deleteAgency(agencyId);
     await deleteUserByEmail(email);
+  }
+});
+
+// ---- screenshots of every main screen in both themes, for visual review; the overflow sweep; the dark focus ring
+
+const SHOTS_DIR = "docs/screenshots/design"; // untracked: never staged
+// The dark theme's --ring, read from the stylesheet so the check follows the token.
+const darkRing = /\.dark\s*\{[^}]*--ring:\s*([^;]+);/.exec(readFileSync("src/app/globals.css", "utf8"))?.[1]?.trim();
+
+test.describe("screenshots", () => {
+  const shotEmail = "e2e-shots@example.com"; // has a TOTP factor: the app screens and /mfa
+  const plainEmail = "e2e-shots-plain@example.com"; // has none: after its password step, /set-password shows its form
+  const shotClientName = `E2E Visual ${stamp} Smith Heating and Air Conditioning of Greater Chicagoland`; // 82 characters
+  let shot: Credentials;
+  let plain: { email: string; password: string };
+  let shotClient = 0;
+  let shotSeed = { contactId: 0, dealId: 0 };
+
+  test.beforeAll(async ({ browser }) => {
+    test.setTimeout(120_000);
+    expect(shotClientName).toHaveLength(82);
+    expect(darkRing, "--ring in the .dark block of src/app/globals.css").toBeTruthy();
+    script("seed-packs");
+    const { password } = await createMember(shotEmail);
+    shot = { email: shotEmail, password, totpSecret: await enrollTotp(shotEmail, password) };
+    plain = await createMember(plainEmail);
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      await loginWithMfa(page, shot);
+      shotClient = await createClient(page, shotClientName);
+      shotSeed = await seedDesignData(shotClient, shotEmail);
+    } finally {
+      await context.close();
+    }
+  });
+  test.afterAll(async () => {
+    await deleteClientsNamed(shotClientName);
+    await deleteUserByEmail(shotEmail);
+    await deleteUserByEmail(plainEmail);
+  });
+
+  for (const theme of ["light", "dark"] as const) {
+    test(`screenshots, ${theme} theme`, async ({ page, context, browser }) => {
+      test.setTimeout(240_000);
+      mkdirSync(SHOTS_DIR, { recursive: true });
+      const themeCookie = { name: "theme", value: "dark", url: "http://localhost:3000" };
+      if (theme === "dark") await context.addCookies([themeCookie]);
+      else await context.clearCookies({ name: "theme" }); // light is the default: no cookie
+      const noSideways = (p: Page) => p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+      const fail = (screen: string, error: unknown): never => {
+        throw new Error(`${theme} theme, ${screen}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+      };
+
+      // One screen at 1440: its landmarks, the theme, no sideways scroll (app screens), then the picture. The window is made as tall as the
+      // page, so the sticky sidebar (a full-window column) is not cut short in the picture.
+      const capture = async (p: Page, n: number, name: string, h1: string, app: boolean, go: () => Promise<void>, extra: readonly Locator[] = []) => {
+        try {
+          await go();
+          await expect(p.getByRole("main")).toBeVisible();
+          await expect(p.getByRole("heading", { level: 1 })).toHaveText(h1);
+          if (app) {
+            await expect(p.getByRole("navigation", { name: "Main" })).toBeVisible();
+            await expect(p.getByRole("banner")).toBeVisible();
+          }
+          for (const landmark of extra) await expect(landmark).toBeVisible();
+          if (theme === "dark") await expect(p.locator("html")).toHaveClass(/\bdark\b/);
+          else await expect(p.locator("html")).not.toHaveClass(/\bdark\b/);
+          if (app) expect(await noSideways(p), "the page scrolls sideways at 1440 px").toBe(true);
+          await p.evaluate(() => document.fonts.ready.then(() => undefined));
+          const height = await p.evaluate(() => document.documentElement.scrollHeight);
+          await p.setViewportSize({ width: 1440, height: Math.min(Math.max(height, 1000), 4000) });
+          await p.screenshot({ path: `${SHOTS_DIR}/${String(n).padStart(2, "0")}-${name}-${theme}.png`, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+          await p.setViewportSize({ width: 1440, height: 1000 });
+        } catch (error) {
+          fail(name, error);
+        }
+      };
+
+      // The app screens, signed in with the password and the code.
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await loginWithMfa(page, shot);
+      const base = `/clients/${shotClient}`;
+      const apps = [
+        ["dashboard", base, "Dashboard", [page.getByRole("region", { name: "Key numbers" })]],
+        ["clients", "/clients", "Clients", []],
+        ["contacts", `${base}/contacts`, "Contacts", []],
+        ["contact", `${base}/contacts/${shotSeed.contactId}`, "Dana Design", []],
+        ["pipeline", `${base}/pipelines`, "Pipelines", [page.getByRole("navigation", { name: "Jump to stage" })]],
+        ["deal", `${base}/opportunities/${shotSeed.dealId}`, "Design open A", []],
+        ["tasks", "/tasks", "My tasks", []],
+        ["settings", `${base}/settings/locations`, "Settings", []],
+        ["packs", "/packs", "Packs", []],
+      ] as const;
+      for (const [i, [name, path, h1, extra]] of apps.entries()) {
+        await capture(page, i + 1, name, h1, true, async () => void (await page.goto(path)), extra);
+        if (theme === "dark" && name === "dashboard") {
+          // On the dark theme a keyboard-focused control gets a solid 2 px outline in the dark --ring colour.
+          try {
+            await hydrated(page);
+            const link = page.getByRole("link", { name: "View board" });
+            await link.focus();
+            await page.keyboard.press("Shift+Tab"); // a key press makes the next focus a keyboard focus (:focus-visible)
+            await page.keyboard.press("Tab");
+            await expect(link).toBeFocused();
+            await expect(link).toHaveCSS("outline-style", "solid");
+            await expect(link).toHaveCSS("outline-width", "2px");
+            await expectColor(link, "outline-color", darkRing!);
+          } catch (error) {
+            fail("dashboard focus ring", error);
+          }
+        }
+      }
+
+      // Signed-out and password-only screens each get a fresh browser context, away from the signed-in one above.
+      const fresh = async (run: (p: Page) => Promise<void>) => {
+        const other = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+        try {
+          if (theme === "dark") await other.addCookies([themeCookie]);
+          await run(await other.newPage());
+        } finally {
+          await other.close();
+        }
+      };
+      await fresh((p) =>
+        capture(p, 10, "login", "Sign in", false, async () => {
+          await p.goto("/login");
+          await hydrated(p);
+        }),
+      );
+      await fresh((p) =>
+        capture(p, 11, "mfa", "Enter your code", false, async () => {
+          await signIn(p, shot.email, shot.password);
+          await expect(p).toHaveURL(/\/mfa$/);
+        }),
+      );
+      await fresh((p) =>
+        capture(p, 12, "set-password", "Choose a password", false, async () => {
+          await signIn(p, plain.email, plain.password);
+          await expect(p).toHaveURL(/\/mfa\/enroll$/); // no authenticator yet; /set-password needs a session but not the code
+          await p.goto("/set-password");
+          await expect(p.getByRole("button", { name: "Save password" })).toBeEnabled();
+        }),
+      );
+
+      // Last, so a failure here still leaves every picture written: the long client name on the narrowest screens must not make the page scroll
+      // sideways at 375 px. Soft, so one screen's overflow does not hide the others.
+      await page.setViewportSize({ width: 375, height: 812 });
+      for (const [name, path, h1] of [
+        ["clients", "/clients", "Clients"],
+        ["contacts", `${base}/contacts`, "Contacts"],
+        ["contact", `${base}/contacts/${shotSeed.contactId}`, "Dana Design"],
+        ["tasks", "/tasks", "My tasks"],
+      ] as const) {
+        try {
+          await page.goto(path);
+          await expect(page.getByRole("heading", { level: 1 })).toHaveText(h1);
+          await expect(page.getByText(shotClientName).locator("visible=true").first(), "the 82-character client name is on the page").toBeVisible();
+          expect.soft(await noSideways(page), `${theme} theme, ${name} at 375 px: the page scrolls sideways`).toBe(true);
+        } catch (error) {
+          fail(`${name} at 375 px`, error);
+        }
+      }
+    });
   }
 });
