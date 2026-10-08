@@ -10,13 +10,14 @@ Business model: a client stops paying for the separate tools they use today and 
 
 ## Sub-projects, in build order
 
-Order from 2026-10-08 (Renan): design pass (1c), then Agency HQ (1d), then the Proposal Generator (2), then the automation engine with connectors (4), then the GHL parity pack (1a), then #3 onward. The agency side comes first because it is how Trifecta runs and sells; the client side already works.
+Order from 2026-10-08 (Renan): design pass (1c), then Agency HQ (1d), then the Proposal Generator (2), then the Claude panel (2b), then the automation engine with connectors (4), then the GHL parity pack (1a), then #3 onward. The agency side comes first because it is how Trifecta runs and sells; the client side already works.
 
 | # | Sub-project | Status |
 |---|---|---|
 | 1 | Core CRM + industry pack engine + GHL import/export | Done, merged to main (plan `docs/superpowers/plans/2026-10-07-core-crm.md`) |
 | 1d | Agency OS: Agency HQ dashboard across all clients (new leads, open pipeline, won this month, overdue tasks, GHL sync health; flags clients that need attention), an "AI agency" industry pack so Trifecta runs on its own CRM (sales, onboarding, client-success pipelines), the map of every agency workflow, and the ranked connector list | Done, merged to main 2026-10-08 (spec `docs/superpowers/specs/2026-10-08-agency-os-design.md`, plan `docs/superpowers/plans/2026-10-08-agency-os.md`) |
 | 2 | Business Breakdown & Proposal Generator | Approved 2026-10-08 to follow Agency HQ, before the parity pack; requirements below |
+| 2b | Claude panel: Claude inside the app (top-bar button opens a side panel that knows the current page). v1: answers questions on the data the user may see (RLS-scoped), summarizes contacts/deals/timelines, drafts texts, emails and notes for a human to send, writes proposal prose (numbers stay from the calculator), and takes actions (create task, move deal, start workflow) only after the user confirms. Per-agency usage and cost caps; no contact data in logs; healthcare excluded until the HIPAA cell. Renan supplies the Anthropic API key himself | Approved 2026-10-08 (Renan): right after the Proposal Generator, before the automation engine; spec not started |
 | 1a | GHL parity pack (roles, trash, smart lists, search, deal views, bulk actions, CSV export, merge, deal import) | Approved; plan `docs/superpowers/plans/2026-10-08-ghl-parity-pack.md` (Tasks 19–39); runs after the Proposal Generator (Renan, 2026-10-08) |
 | 1b | Guided client onboarding, Phase 1 (industry → pack, contacts, setup checklist) | Proposed, awaiting approval |
 | 1c | Design pass: premium Trifecta look (GHL-familiar layout, own branding, brass accent) | Done, merged to main 2026-10-08 (plan `docs/superpowers/plans/2026-10-08-design-pass.md`) |
