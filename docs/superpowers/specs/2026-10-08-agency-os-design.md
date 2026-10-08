@@ -132,8 +132,8 @@ It becomes the input to the automation-engine spec. Nothing in it is code.
 
 ## 8. Approval clocks Renan should start (outside approvals with long waits)
 
-From `connectors.md` (lead times are the providers' own figures where marked there):
-1. **Twilio**: create the account and register Trifecta's own A2P 10DLC brand and campaign. Every text feature waits on this. Campaign vetting typically takes 3–7 business days (vendor source).
+From `connectors.md` and `workflows.md` (lead times carry the labels of those files):
+1. **Twilio**: create the account and register Trifecta's own A2P 10DLC brand and campaign. Every text feature waits on this. Campaign vetting typically takes 3–7 business days, vendor-reported (`docs/research/agency-ops/workflows.md` 3.3, [S19][S20]); `connectors.md` lists Twilio's own time as unverified.
 2. **Google Cloud project and OAuth consent screen** for Calendar and Gmail send-only (sensitive scopes, verification 3–10 business days; an unverified app is capped at 100 users for life). This needs Trifecta's live domain, privacy policy and terms first, so it follows the hosted go-live (`docs/go-live.md`).
 3. **Google Business Profile API access request**: needs a profile verified for 60+ days.
 4. **Meta Business Verification**: only needed for native Meta Lead Ads. Zapier covers this until then.

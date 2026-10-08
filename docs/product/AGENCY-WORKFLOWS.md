@@ -1,6 +1,6 @@
 # Agency workflow catalog
 
-This file is the input to the automation-engine spec (roadmap #4). It lists the 52 workflows in `docs/research/agency-ops/workflows.md` (1.1 to 8.5, in that file's order) and, for each one, what covers it once Agency OS (1d) ships, what the engine runs later, and which connector it needs. The hours figures are copied from that file's summary table: they are planning ceilings for a 10-client reference agency and rest on assumptions, so each keeps its label ([A] is an assumption; [S12] and similar are source ids in that file). "Covered after 1d" is a pipeline stage, a stage checklist in the AI agency pack, an Agency HQ flag or tile, or "Nothing yet". "Engine later" is the research file's trigger, then the step types of its Automate line, in order; 4.7, 5.4, 6.3, 6.5, 7.1, 7.2, 7.4, 8.1, 8.3 and 8.4 have no Automate line there, so their steps come from the summary table's Model as column or the section's Steps. "Connector needed" names the connector in `docs/research/agency-ops/connectors.md`, or None when the steps are only Task, Form, Report or Pipeline.
+This file is the input to the automation-engine spec (roadmap #4). It lists the 52 workflows in `docs/research/agency-ops/workflows.md` (1.1 to 8.5, in that file's order) and, for each one, what covers it once Agency OS (1d) ships, what the engine runs later, and which connector it needs. The hours figures are copied from that file's summary table: they are planning ceilings for a 10-client reference agency and rest on assumptions, so each keeps its label ([A] is an assumption; [S12] and similar are source ids in that file). "Covered after 1d" is a pipeline stage, a stage checklist in the AI agency pack, an Agency HQ flag or tile, or "Nothing yet". "Engine later" is the research file's trigger, then the step types of its Automate line, in order; 4.7, 5.4, 6.3, 6.5, 7.1, 7.2, 7.4, 8.1, 8.3 and 8.4 have no Automate line there, so their steps come from the summary table's Model as column or the section's Steps. "Connector needed" names the connector in `docs/research/agency-ops/connectors.md`, or None when no outside system is needed (steps that run inside Agency OS: Task, Form, Report, Pipeline, Record, and AI drafting). A Report that reads an outside system's data names that system (7.6 reads Stripe).
 
 | ID | Workflow | Covered after 1d | Engine later | Connector needed | Hours saved/mo |
 |---|---|---|---|---|---|
@@ -59,11 +59,11 @@ This file is the input to the automation-engine spec (roadmap #4). It lists the 
 
 ## Approval clocks
 
-Outside approvals with long waits, which Renan starts himself. Lead times are the providers' own figures, as recorded in `docs/research/agency-ops/connectors.md`.
+Outside approvals with long waits, which Renan starts himself. Lead times carry the labels of `docs/research/agency-ops/connectors.md` and `docs/research/agency-ops/workflows.md`.
 
-1. **Twilio**: create the account and register Trifecta's own A2P 10DLC brand and campaign. Every text feature waits on this. Campaign vetting typically takes 3–7 business days (vendor source).
+1. **Twilio**: create the account and register Trifecta's own A2P 10DLC brand and campaign. Every text feature waits on this. Campaign vetting typically takes 3–7 business days, vendor-reported (`docs/research/agency-ops/workflows.md` 3.3, [S19][S20]); `connectors.md` lists Twilio's own time as unverified.
 2. **Google Cloud project and OAuth consent screen** for Calendar and Gmail send-only (sensitive scopes, verification 3–10 business days; an unverified app is capped at 100 users for life). This needs Trifecta's live domain, privacy policy and terms first, so it follows the hosted go-live (`docs/go-live.md`).
 3. **Google Business Profile API access request**: needs a profile verified for 60+ days.
 4. **Meta Business Verification**: only needed for native Meta Lead Ads. Zapier covers this until then.
 
-Claude never creates these accounts or enters credentials. The exact screens are in the plan's [Approval clocks](../superpowers/plans/2026-10-08-agency-os.md#approval-clocks-renans-steps-outside-the-build) section.
+Claude never creates these accounts or enters credentials. Renan does each step himself. The exact screens are in the plan's [Approval clocks](../superpowers/plans/2026-10-08-agency-os.md#approval-clocks-renans-steps-outside-the-build) section.
