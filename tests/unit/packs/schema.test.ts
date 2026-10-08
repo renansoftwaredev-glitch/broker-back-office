@@ -107,6 +107,35 @@ describe("packSchema", () => {
       expect(packSchema.safeParse(pack({ fields: [opp], segments: [segOn("custom.deal_size")] })).success).toBe(false);
     });
   });
+
+  describe("checklists", () => {
+    const item = (title = "Call", due_in_days = 0) => ({ title, due_in_days });
+    test("a pack with a checklist on one of its stages is valid", () =>
+      expect(packSchema.safeParse(pack({ checklists: { main: { new: [item(), item("Email", 2)] } } })).success).toBe(true));
+    test("a checklist must name a pipeline and stage of the pack", () => {
+      expect(packSchema.safeParse(pack({ checklists: { other: { new: [item()] } } })).success).toBe(false);
+      expect(packSchema.safeParse(pack({ checklists: { main: { nope: [item()] } } })).success).toBe(false);
+    });
+    test("the issue names the stage and points at it", () => {
+      const r = packSchema.safeParse(pack({ checklists: { main: { nope: [item()] } } }));
+      expect(r.error?.issues.map((i) => [i.message, i.path])).toEqual([['checklist "main/nope" names no stage of this pack', ["checklists", "main", "nope"]]]);
+    });
+    test.each([
+      ["empty title", [item("")]],
+      ["blank title", [item("  ")]],
+      ["a title over 200 characters", [item("x".repeat(201))]],
+      ["negative days", [item("x", -1)]],
+      ["fractional days", [item("x", 1.5)]],
+      ["over a year", [item("x", 366)]],
+      ["an extra key", [{ ...item(), owner: "me" }]],
+      ["an empty list", []],
+      ["31 items", Array.from({ length: 31 }, () => item())],
+    ])("checklist with %s fails", (_n, list) => expect(packSchema.safeParse(pack({ checklists: { main: { new: list } } })).success).toBe(false));
+    test("the limits themselves are valid", () => {
+      const edge = Array.from({ length: 30 }, () => item("x".repeat(200), 365));
+      expect(packSchema.safeParse(pack({ checklists: { main: { new: edge } } })).success).toBe(true);
+    });
+  });
 });
 
 describe("overlaySchema", () => {
@@ -129,6 +158,11 @@ describe("overlaySchema", () => {
   test("validates overlay pipelines", () => {
     const bad = pipeline("main", [stage("new", "open"), stage("lost", "lost")]);
     expect(overlaySchema.safeParse(overlay({ pipelines: [bad] })).success).toBe(false);
+  });
+
+  test("accepts an overlay checklist", () => {
+    expect(overlaySchema.safeParse(overlay({ checklists: { main: { new: [{ title: "Call", due_in_days: 0 }] } } })).success).toBe(true);
+    expect(overlaySchema.safeParse(overlay({ checklists: { main: { new: [] } } })).success).toBe(false);
   });
 });
 

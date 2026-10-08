@@ -43,6 +43,13 @@ const fieldSchema = z.strictObject({
 
 const segmentSchema = z.strictObject({ key, name: text, filter: segmentFilterSchema });
 
+// The 200-character title limit is createTask's.
+export const checklistItemSchema = z.strictObject({
+  title: z.string().trim().min(1).max(200),
+  due_in_days: z.number().int().min(0).max(365),
+});
+export type ChecklistItem = z.infer<typeof checklistItemSchema>;
+
 const lists = {
   pipelines: uniqueKeys(pipelineSchema, "pipeline"),
   fields: uniqueKeys(fieldSchema, "field"),
@@ -50,6 +57,8 @@ const lists = {
   segments: uniqueKeys(segmentSchema, "segment"),
   compliance_flags: z.array(text),
   extensions: z.record(z.string(), z.unknown()),
+  // pipeline key -> stage key -> tasks to add to a deal at that stage.
+  checklists: z.record(key, z.record(key, z.array(checklistItemSchema).min(1).max(30))).optional(),
 };
 
 export const packSchema = z
@@ -61,6 +70,19 @@ export const packSchema = z
     ...lists,
   })
   .check((ctx) => {
+    // A checklist belongs to a stage of this pack. Published packs are immutable, so a typo must fail early.
+    const stageKeys = new Map(ctx.value.pipelines.map((p) => [p.key, new Set(p.stages.map((s) => s.key))]));
+    for (const [pipelineKey, byStage] of Object.entries(ctx.value.checklists ?? {})) {
+      for (const stageKey of Object.keys(byStage)) {
+        if (stageKeys.get(pipelineKey)?.has(stageKey)) continue;
+        ctx.issues.push({
+          code: "custom",
+          message: `checklist "${pipelineKey}/${stageKey}" names no stage of this pack`,
+          input: ctx.value,
+          path: ["checklists", pipelineKey, stageKey],
+        });
+      }
+    }
     // Segments filter contacts, so custom.<key> must name a contact field of this pack.
     const contactFields = new Set(ctx.value.fields.filter((f) => f.object === "contact").map((f) => f.key));
     ctx.value.segments.forEach((segment, i) =>
@@ -89,6 +111,7 @@ export const overlaySchema = z.strictObject({
   segments: lists.segments.optional(),
   compliance_flags: lists.compliance_flags.optional(),
   extensions: lists.extensions.optional(),
+  checklists: lists.checklists,
 });
 
 export type PackDefinition = z.infer<typeof packSchema>;

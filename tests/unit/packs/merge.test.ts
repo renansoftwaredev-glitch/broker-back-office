@@ -100,6 +100,28 @@ describe("mergePack", () => {
     expect(() => mergePack(base, ov({ segments: [bad] }))).toThrow(/Invalid merged pack hvac[\s\S]*nope/);
   });
 
+  test("checklists: absent in both stays absent; an overlay's pipeline map replaces the base's", () => {
+    expect("checklists" in mergePack(base, ov())).toBe(false);
+    const m = mergePack(
+      { ...base, checklists: { jobs: { new: [{ title: "A", due_in_days: 0 }] }, repeat: { new: [{ title: "R", due_in_days: 1 }] } } },
+      ov({ checklists: { jobs: { won: [{ title: "B", due_in_days: 2 }] } } }),
+    );
+    expect(m.checklists).toEqual({ jobs: { won: [{ title: "B", due_in_days: 2 }] }, repeat: { new: [{ title: "R", due_in_days: 1 }] } });
+  });
+
+  test("an overlay that replaces a pipeline drops the base checklist for it unless it gives its own", () => {
+    const withList = { ...base, checklists: { jobs: { new: [{ title: "A", due_in_days: 0 }] }, repeat: { new: [{ title: "R", due_in_days: 1 }] } } };
+    const renamed = { ...pipe("jobs"), stages: [stage("fresh", "open"), stage("won", "won"), stage("lost", "lost")] };
+    const dropped = mergePack(withList, ov({ pipelines: [renamed] }));
+    expect(dropped.checklists).toEqual({ repeat: { new: [{ title: "R", due_in_days: 1 }] } });
+    const own = mergePack(withList, ov({ pipelines: [renamed], checklists: { jobs: { fresh: [{ title: "B", due_in_days: 2 }] } } }));
+    expect(own.checklists?.jobs).toEqual({ fresh: [{ title: "B", due_in_days: 2 }] });
+  });
+
+  test("an overlay checklist that names no stage of the merged pack is rejected", () => {
+    expect(() => mergePack(base, ov({ checklists: { jobs: { nope: [{ title: "B", due_in_days: 2 }] } } }))).toThrow(/names no stage of this pack/);
+  });
+
   test("rejects an overlay that targets a different base", () => {
     expect(() => mergePack(base, ov({ base: "visit" }))).toThrow(/targets base "visit"/);
   });

@@ -333,14 +333,14 @@ isOneToOne: false
                   ]
                 },"pipeline_stages": {
                   Row: {
-                    "client_id": number,"created_at": string,"id": number,"key": string,"kind": string,"name": string,"pipeline_id": number,"position": number,"updated_at": string
+                    "checklist": Json | null,"client_id": number,"created_at": string,"id": number,"key": string,"kind": string,"name": string,"pipeline_id": number,"position": number,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"created_at"?: string,"id"?: never,"key": string,"kind"?: string,"name": string,"pipeline_id": number,"position"?: number,"updated_at"?: string
+                    "checklist"?: Json | null,"client_id": number,"created_at"?: string,"id"?: never,"key": string,"kind"?: string,"name": string,"pipeline_id": number,"position"?: number,"updated_at"?: string
                   }
                   Update: {
-                    "client_id"?: number,"created_at"?: string,"id"?: never,"key"?: string,"kind"?: string,"name"?: string,"pipeline_id"?: number,"position"?: number,"updated_at"?: string
+                    "checklist"?: Json | null,"client_id"?: number,"created_at"?: string,"id"?: never,"key"?: string,"kind"?: string,"name"?: string,"pipeline_id"?: number,"position"?: number,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -465,14 +465,14 @@ isOneToOne: false
                   ]
                 },"tasks": {
                   Row: {
-                    "assignee_user_id": string | null,"client_id": number,"contact_id": number | null,"created_at": string,"done_at": string | null,"due_at": string | null,"id": number,"opportunity_id": number | null,"title": string,"updated_at": string
+                    "assignee_user_id": string | null,"checklist_item": number | null,"checklist_stage_id": number | null,"client_id": number,"contact_id": number | null,"created_at": string,"done_at": string | null,"due_at": string | null,"id": number,"opportunity_id": number | null,"title": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "assignee_user_id"?: string | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"done_at"?: string | null,"due_at"?: string | null,"id"?: never,"opportunity_id"?: number | null,"title": string,"updated_at"?: string
+                    "assignee_user_id"?: string | null,"checklist_item"?: number | null,"checklist_stage_id"?: number | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"done_at"?: string | null,"due_at"?: string | null,"id"?: never,"opportunity_id"?: number | null,"title": string,"updated_at"?: string
                   }
                   Update: {
-                    "assignee_user_id"?: string | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"done_at"?: string | null,"due_at"?: string | null,"id"?: never,"opportunity_id"?: number | null,"title"?: string,"updated_at"?: string
+                    "assignee_user_id"?: string | null,"checklist_item"?: number | null,"checklist_stage_id"?: number | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"done_at"?: string | null,"due_at"?: string | null,"id"?: never,"opportunity_id"?: number | null,"title"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {

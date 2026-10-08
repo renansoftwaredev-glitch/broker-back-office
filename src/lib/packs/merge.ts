@@ -14,6 +14,11 @@ export function mergePack(base: PackDefinition, overlay: PackOverlay): PackDefin
   if (overlay.base !== base.key) {
     throw new Error(`Overlay ${overlay.key} targets base "${overlay.base}", not "${base.key}"`);
   }
+  // An overlay's pipeline map replaces the base's. A base checklist for a pipeline the overlay replaces is dropped
+  // (its stages may be gone) unless the overlay gives its own. Absent in both stays absent.
+  const replaced = new Set((overlay.pipelines ?? []).map((p) => p.key));
+  const kept = Object.entries(base.checklists ?? {}).filter(([k]) => !replaced.has(k));
+  const checklists = base.checklists || overlay.checklists ? { ...Object.fromEntries(kept), ...overlay.checklists } : undefined;
   const merged = {
     key: overlay.key,
     version: overlay.version,
@@ -26,6 +31,7 @@ export function mergePack(base: PackDefinition, overlay: PackOverlay): PackDefin
     segments: byKey(base.segments, overlay.segments),
     compliance_flags: union(base.compliance_flags, overlay.compliance_flags),
     extensions: { ...base.extensions, ...overlay.extensions },
+    ...(checklists && { checklists }),
   };
   const result = packSchema.safeParse(merged);
   if (!result.success) throw new Error(`Invalid merged pack ${overlay.key}:\n${z.prettifyError(result.error)}`);
