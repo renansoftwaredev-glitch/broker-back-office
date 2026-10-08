@@ -1,0 +1,168 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+select plan(20);
+
+-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
+-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
+  delete from public.agencies;
+end $$;
+
+-- Fixtures (superuser; rolled back at the end).
+-- M  = owner of agency 1   S = staff of agency 1   M2 = owner of agency 2   O = outsider (member of no agency)
+-- Agency 1 clients: A (America/Chicago), T (Asia/Tokyo), B (UTC), X (archived). Agency 2 client: C.
+-- wk(tz) is the start of the client's local Monday, mo(tz) the start of its local month (both as timestamptz).
+insert into auth.users (id) values
+  ('11111111-1111-1111-1111-111111111111'),
+  ('22222222-2222-2222-2222-222222222222'),
+  ('33333333-3333-3333-3333-333333333333'),
+  ('44444444-4444-4444-4444-444444444444');
+insert into agencies (name) values ('agency-1'), ('agency-2');
+insert into agency_members (agency_id, user_id, role)
+  select a.id, v.u::uuid, v.r
+  from agencies a
+  join (values
+    ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'),
+    ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'),
+    ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r) on v.n = a.name;
+insert into clients (agency_id, name, timezone, status, created_at)
+  select a.id, v.n, v.tz, v.st, v.created
+  from agencies a
+  join (values
+    ('agency-1', 'A', 'America/Chicago', 'active', '2026-01-15 20:00:00+00'::timestamptz),
+    ('agency-1', 'T', 'Asia/Tokyo', 'active', '2026-01-15 20:00:00+00'),
+    ('agency-1', 'B', 'UTC', 'active', '2026-01-15 20:00:00+00'),
+    ('agency-1', 'X', 'UTC', 'archived', '2026-01-15 20:00:00+00'),
+    ('agency-2', 'C', 'UTC', 'active', '2026-01-15 20:00:00+00')) v (an, n, tz, st, created) on v.an = a.name;
+insert into pipelines (client_id, key, name) select id, 'sales', 'Sales' from clients;
+insert into pipeline_stages (client_id, pipeline_id, key, name) select client_id, id, 'new', 'New' from pipelines;
+
+-- Contacts. A: just before and just after its local Monday, plus an imported one (not a lead) after it.
+insert into contacts (client_id, first_name, created_at, imported_at)
+  select c.id, 'a', v.at, v.imp
+  from clients c
+  cross join lateral (select date_trunc('week', now() at time zone 'America/Chicago') at time zone 'America/Chicago' as wk) w
+  cross join lateral (values
+    (w.wk - interval '1 minute', null::timestamptz),
+    (w.wk + interval '1 minute', null),
+    (w.wk + interval '2 minutes', now())) v (at, imp)
+  where c.name = 'A';
+-- T: just before and just after its local Monday.
+insert into contacts (client_id, first_name, created_at)
+  select c.id, 't', v.at
+  from clients c
+  cross join lateral (select date_trunc('week', now() at time zone 'Asia/Tokyo') at time zone 'Asia/Tokyo' as wk) w
+  cross join lateral (values (w.wk - interval '1 minute'), (w.wk + interval '1 minute')) v (at)
+  where c.name = 'T';
+-- B (UTC): local today - 6 at 00:01 (inside the 7 dates), today - 7 at 23:59 (outside), and one 70 days old (outside the scan window).
+insert into contacts (client_id, first_name, created_at)
+  select c.id, 'b', v.at
+  from clients c
+  cross join lateral (values
+    ((((now() at time zone 'UTC')::date - 6)::timestamp + interval '1 minute') at time zone 'UTC'),
+    ((((now() at time zone 'UTC')::date - 7)::timestamp + interval '23 hours 59 minutes') at time zone 'UTC'),
+    (now() - interval '70 days')) v (at)
+  where c.name = 'B';
+
+-- Deals. A: open 1000 and 2500, one lost; won 100 just before and 250 just after the start of its local month.
+insert into opportunities (client_id, pipeline_id, stage_id, name, value_cents, status, closed_at)
+  select c.id, p.id, s.id, 'deal', v.cents, v.st, v.closed
+  from clients c
+  join pipelines p on p.client_id = c.id
+  join pipeline_stages s on s.pipeline_id = p.id
+  cross join lateral (select date_trunc('month', now() at time zone 'America/Chicago') at time zone 'America/Chicago' as mo) m
+  cross join lateral (values
+    (1000, 'open', null::timestamptz),
+    (2500, 'open', null),
+    (400, 'lost', now()),
+    (100, 'won', m.mo - interval '1 minute'),
+    (250, 'won', m.mo + interval '1 minute')) v (cents, st, closed)
+  where c.name = 'A';
+-- T: won 7 just before and 70 just after the start of its local month.
+insert into opportunities (client_id, pipeline_id, stage_id, name, value_cents, status, closed_at)
+  select c.id, p.id, s.id, 'deal', v.cents, 'won', v.closed
+  from clients c
+  join pipelines p on p.client_id = c.id
+  join pipeline_stages s on s.pipeline_id = p.id
+  cross join lateral (select date_trunc('month', now() at time zone 'Asia/Tokyo') at time zone 'Asia/Tokyo' as mo) m
+  cross join lateral (values (7, m.mo - interval '1 minute'), (70, m.mo + interval '1 minute')) v (cents, closed)
+  where c.name = 'T';
+
+-- Tasks. A: open tasks due at 12:00 local on (today - 5) and one hour ago, a done task that is overdue, and one due tomorrow.
+insert into tasks (client_id, title, due_at, done_at)
+  select c.id, 'task', v.due, v.done
+  from clients c
+  cross join lateral (values
+    (((((now() at time zone 'America/Chicago')::date - 5)::timestamp + interval '12 hours') at time zone 'America/Chicago'), null::timestamptz),
+    (now() - interval '1 hour', null),
+    (now() - interval '2 hours', now()),
+    (now() + interval '1 day', null)) v (due, done)
+  where c.name = 'A';
+
+-- Sync jobs. A: done, then failed (the failed one has the higher id).
+insert into sync_jobs (client_id, direction, mode, status) select id, 'export', 'full', 'done' from clients where name = 'A';
+insert into sync_jobs (client_id, direction, mode, status) select id, 'export', 'full', 'failed' from clients where name = 'A';
+
+-- Billing. A: active, 49700 cents a month.
+insert into client_billing (client_id, monthly_fee_cents) select id, 49700 from clients where name = 'A';
+
+-- ---------------------------------------------------------------- owner M (MFA done)
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local role authenticated;
+
+select results_eq($$select name from agency_hq_summary()$$, array['A', 'B', 'T'], 'owner gets one row per active client of the agency, none archived, none of another agency');
+select is((select leads_week from agency_hq_summary() where name = 'A'), 1, 'leads_week starts at Chicago''s own Monday and skips imported contacts');
+select is((select leads_week from agency_hq_summary() where name = 'T'), 1, 'leads_week starts at Tokyo''s own Monday');
+select is((select won_month_cents from agency_hq_summary() where name = 'A'), 250::bigint, 'won this month uses Chicago''s own month');
+select is((select won_month_cents from agency_hq_summary() where name = 'T'), 70::bigint, 'won this month uses Tokyo''s own month');
+select is((select leads_7d from agency_hq_summary() where name = 'B'), 1, 'leads_7d counts the last 7 local dates');
+select ok((select last_lead_on = today - 6 from agency_hq_summary() where name = 'B'), 'last_lead_on is the newest lead''s local date, ignoring leads outside the window');
+select is((select array[open_value_cents, overdue_tasks] from agency_hq_summary() where name = 'A'), array[3500, 2]::bigint[], 'open value sums open deals; overdue counts open tasks past due');
+select ok((select oldest_overdue_on = today - 5 from agency_hq_summary() where name = 'A'), 'oldest_overdue_on is the local date of the oldest overdue task');
+select is((select last_sync_status from agency_hq_summary() where name = 'A'), 'failed', 'last_sync_status is the newest job''s status');
+select is((select row(open_value_cents, won_month_cents, overdue_tasks, last_sync_status, billing_status)::text from agency_hq_summary() where name = 'B'), '(0,0,0,,)', 'a client with no data gets zeros and nulls, not a missing row');
+select is((select billing_status || ':' || monthly_fee_cents from agency_hq_summary() where name = 'A'), 'active:49700', 'owner gets the billing columns');
+select is((select client_since from agency_hq_summary() where name = 'T'), '2026-01-16'::date, 'client_since is the creation date in the client''s own time zone');
+
+-- ---------------------------------------------------------------- staff S (MFA done)
+reset role;
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local role authenticated;
+
+select results_eq($$select name from agency_hq_summary()$$, array['A', 'B', 'T'], 'staff gets the clients RLS shows them');
+select is((select count(*) from agency_hq_summary() where num_nonnulls(billing_status, monthly_fee_cents, term_ends_on, started_on, went_live_on) > 0), 0::bigint, 'staff receives no billing column from agency_hq_summary');
+
+-- ---------------------------------------------------------------- owner M2 of the other agency
+reset role;
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local role authenticated;
+
+select results_eq($$select name from agency_hq_summary()$$, array['C'], 'another agency sees only its own client');
+
+-- ---------------------------------------------------------------- outsider O
+reset role;
+set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
+set local role authenticated;
+
+select is_empty($$select 1 from agency_hq_summary()$$, 'an outsider gets no rows');
+
+-- ---------------------------------------------------------------- owner M without MFA
+reset role;
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local role authenticated;
+
+select is_empty($$select 1 from agency_hq_summary()$$, 'a member without MFA gets no rows');
+
+-- ---------------------------------------------------------------- catalog
+reset role;
+
+select is((select array[has_function_privilege('anon', 'public.agency_hq_summary()', 'execute'), has_function_privilege('authenticated', 'public.agency_hq_summary()', 'execute')]), array[false, true], 'executable by authenticated only');
+select ok((select not prosecdef and proconfig @> array['search_path=""'] from pg_proc where oid = 'public.agency_hq_summary()'::regprocedure), 'security invoker with an empty search_path');
+
+select * from finish();
+rollback;
