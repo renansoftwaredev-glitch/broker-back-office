@@ -1,6 +1,6 @@
 // An in-memory SyncStore for the sync tests: the local rows a test seeds, the sync_map and the sync_errors.
 // It is as strict as the database where that matters: sync_map refuses a GHL id that already belongs to another record.
-import type { PreparedRow } from "@/lib/contacts/prepare-import";
+import { MAX_TAGS, type PreparedRow } from "@/lib/contacts/prepare-import";
 import type { Tables } from "@/lib/database.types";
 import type { ContactChanges, NewConsent, NewField, PageRow, PageTable, RecordType, StageRow, SyncStore } from "@/lib/sync/store";
 
@@ -108,15 +108,15 @@ export class FakeStore implements SyncStore {
         found.phone ??= row.phone;
         found.source ??= row.source;
         const fresh = row.tags.filter((tag) => !found.tags.includes(tag));
-        const added = fresh.slice(0, Math.max(50 - found.tags.length, 0)); // a contact keeps at most 50 tags; its own are never removed
+        const added = fresh.slice(0, Math.max(MAX_TAGS - found.tags.length, 0)); // a contact keeps at most MAX_TAGS tags; its own are never removed
         found.tags = [...found.tags, ...added];
         found.custom = { ...row.custom, ...Object.fromEntries(Object.entries(found.custom as object).filter(([, v]) => v !== null)) }; // stored keys win
         return { contactId: found.id, created: false, tagsDropped: fresh.length - added.length };
       }
       if (row.missing_required.length > 0) return { contactId: null, created: false, tagsDropped: 0 };
       const id = this.nextId(this.contacts);
-      this.contacts.push(contact({ id, first_name: row.first_name, last_name: row.last_name, email: row.email, phone: row.phone, source: row.source, tags: row.tags.slice(0, 50), custom: row.custom }));
-      return { contactId: id, created: true, tagsDropped: Math.max(row.tags.length - 50, 0) };
+      this.contacts.push(contact({ id, first_name: row.first_name, last_name: row.last_name, email: row.email, phone: row.phone, source: row.source, tags: row.tags.slice(0, MAX_TAGS), custom: row.custom }));
+      return { contactId: id, created: true, tagsDropped: Math.max(row.tags.length - MAX_TAGS, 0) };
     });
   }
 

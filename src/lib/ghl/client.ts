@@ -2,8 +2,10 @@
 //
 // Every call: waits for the throttle, sends `Authorization: Bearer <token>` and `Version: v3`, times out after 20 s.
 // With a `deadline` (the worker's: when its batch must stop) a call also never runs past deadline + 5 s, and once the deadline has
-// passed nothing is retried. A call that is cut short is a GhlRequestError (status 0); once the deadline has passed the export and import
-// drivers read that as "time is up" (cutOffByDeadline) and stop the batch before the record, instead of counting it failed.
+// passed nothing is retried. A call that is cut short is a GhlRequestError (status 0) with `repeatable` true when it was never sent or when
+// repeating it gives the same result (the calls that opt in to retries). Once the deadline has passed the export and import drivers read a
+// repeatable status 0 as "time is up" (cutOffByDeadline) and stop the batch before the record, a few times (MAX_CUT_OFFS) before they count
+// the record failed. A create that was sent and then lost is not repeatable: it is that record's failure at once.
 //   * 429  -> GhlRateLimitError (Retry-After); not retried here, the worker pauses the job.
 //   * 401, 403 -> GhlAuthError; not retried.
 //   * other 4xx -> GhlRequestError; not retried.
@@ -152,7 +154,7 @@ export function createGhlClient(opts: {
       await throttle.take(); // retries count against the limit too
       // Checked after the throttle, which can make a call wait for seconds.
       const timeoutMs = deadline === undefined ? REQUEST_TIMEOUT_MS : Math.min(REQUEST_TIMEOUT_MS, deadline + DEADLINE_GRACE_MS - now());
-      if (timeoutMs <= 0) throw new GhlRequestError(0, "not sent: the run's time is up");
+      if (timeoutMs <= 0) throw new GhlRequestError(0, "not sent: the run's time is up", undefined, true); // never sent: safe to make again
       let res: Response;
       try {
         res = await fetchFn(url.href, { method, headers, body: payload, signal: AbortSignal.timeout(timeoutMs) });
@@ -162,7 +164,7 @@ export function createGhlClient(opts: {
           await sleep(RETRY_DELAYS_MS[attempt]!);
           continue;
         }
-        throw new GhlRequestError(0, "could not reach GHL");
+        throw new GhlRequestError(0, "could not reach GHL", undefined, retry); // sent, then lost: safe to make again only if repeating gives the same result
       }
       if (res.status >= 500 && mayRetry(attempt)) {
         await res.body?.cancel().catch(() => {}); // free the connection before trying again

@@ -1,6 +1,6 @@
 import type { GhlClient } from "@/lib/ghl/client";
 import { GhlRequestError } from "@/lib/ghl/types";
-import type { SyncMode } from "./cursor";
+import type { SyncCursor, SyncMode } from "./cursor";
 import type { RecordType, SyncStore } from "./store";
 
 // Shared by the export's phases (export-setup.ts, export-records.ts) and its driver (export.ts).
@@ -50,9 +50,29 @@ export async function mustStop(deadline: number, handled: number, keepGoing?: ()
  * Whether `error` is a GHL call that the batch's deadline cut off (ruling 46), not a record GHL refused. The client gives a call no more
  * than deadline + 5 s: one that cannot start by then, or whose shortened timeout runs out, is a GhlRequestError with status 0 ("not sent: the
  * run's time is up", "could not reach GHL"). Once the deadline has passed that says nothing about the record, so the driver stops the
- * batch before it, without counting it failed, and the next batch tries it again. A status 0 before the deadline is a real failure.
+ * batch before it, without counting it failed, and the next batch tries it again (but see stalledAt). Only a `repeatable` call counts
+ * (ruling 51): one that was never sent, or that gives the same result when repeated. A create that was sent and then lost may have made the
+ * record in GHL (ruling 35), so it stays that record's failure. A status 0 before the deadline is a real failure too.
  */
-export const cutOffByDeadline = (error: unknown, deadline: number) => error instanceof GhlRequestError && error.status === 0 && Date.now() >= deadline;
+export const cutOffByDeadline = (error: unknown, deadline: number) =>
+  error instanceof GhlRequestError && error.status === 0 && error.repeatable && Date.now() >= deadline;
+
+/** How many batches in a row may end at the same place, cut off by the deadline, before the record there is counted failed (ruling 51). */
+export const MAX_CUT_OFFS = 3;
+/** What goes on the error list for a record that was cut off MAX_CUT_OFFS times in a row. It names no contact data. */
+export const NO_ANSWER_IN_TIME = "GHL did not answer in time";
+
+/**
+ * The cursor a batch ends with when the deadline cut off the record after `position` (where the batch had got to): `position` with
+ * `stalls` counted up, or 1 if the batch moved on from where it started (`start`). Null when this is the MAX_CUT_OFFS-th time in a row at
+ * the same place: the caller then fails the record and goes on, so a record that always hangs cannot hold the job for ever. The counter
+ * lives in the cursor, so it starts again from nothing as soon as the cursor moves.
+ */
+export function stalledAt(position: SyncCursor, start: SyncCursor): SyncCursor | null {
+  const same = position.phase === start.phase && position.afterId === start.afterId;
+  const stalls = same ? (start.stalls ?? 0) + 1 : 1;
+  return stalls < MAX_CUT_OFFS ? { phase: position.phase, afterId: position.afterId, stalls } : null;
+}
 
 export type ExportCtx = { ghl: ExportGhl; store: SyncStore; mode: SyncMode };
 

@@ -1,8 +1,12 @@
 // Where a sync job stands: which phase it is in and the last record it finished there. Stored in sync_jobs.cursor (jsonb).
 // The import (Task 16) uses the same shape; it brings its own phase list.
 
-/** `afterId` is the id of the last finished row of `phase` (null: none yet). Export uses local ids, import may use GHL cursors. */
-export type SyncCursor = { phase: string; afterId: number | string | null };
+/**
+ * `afterId` is the id of the last finished row of `phase` (null: none yet). Export uses local ids, import may use GHL cursors.
+ * `stalls` (only when above 0): how many batches in a row ended at exactly this place because the run's deadline cut a GHL call off. It
+ * belongs to the place, so it starts again from nothing whenever the cursor moves (see stalledAt in export-common.ts).
+ */
+export type SyncCursor = { phase: string; afterId: number | string | null; stalls?: number };
 
 export type SyncMode = "contacts_only" | "full";
 
@@ -21,9 +25,10 @@ export const emptyCounts = (): PhaseCounts => ({ created: 0, updated: 0, mapped:
 /** The cursor from the database, or null when there is none (or it is not a cursor). */
 export function parseCursor(raw: unknown): SyncCursor | null {
   if (typeof raw !== "object" || raw === null) return null;
-  const { phase, afterId } = raw as Record<string, unknown>;
+  const { phase, afterId, stalls } = raw as Record<string, unknown>;
   if (typeof phase !== "string") return null;
-  return { phase, afterId: typeof afterId === "number" || typeof afterId === "string" ? afterId : null };
+  const place = { phase, afterId: typeof afterId === "number" || typeof afterId === "string" ? afterId : null };
+  return typeof stalls === "number" && Number.isInteger(stalls) && stalls > 0 ? { ...place, stalls } : place;
 }
 
 /** The counts from the database, keeping only entries that are well formed (a bad entry would otherwise turn into NaN). */

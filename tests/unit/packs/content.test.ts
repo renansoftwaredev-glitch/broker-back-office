@@ -200,10 +200,9 @@ test("plumbing gas and CO rule: the prohibition in never, the steps in jobs, and
   expect(pack("plumbing").compliance_flags).toContain("gas_co_emergency_script_needs_owner_counsel_insurer_signoff");
 });
 
-test("plumbing and hvac pin the same prohibition and the same flag", () => {
+test("plumbing and hvac pin the same gas prohibition", () => {
   const never = (key: string) => (pack(key).extensions.ai_scripts as { never: string[] }).never.filter((line) => /gas smell/i.test(line));
   expect(never("plumbing")).toEqual(never("hvac"));
-  expect(pack("plumbing").compliance_flags).toContain("gas_co_emergency_script_needs_owner_counsel_insurer_signoff");
 });
 
 // Task 18b (P2) and ruling 16: the permit comes after the sale, so it belongs to a delivery pipeline and not to the large-ticket sales

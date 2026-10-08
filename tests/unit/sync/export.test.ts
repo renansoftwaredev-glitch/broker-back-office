@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest";
 import type { GhlClient } from "@/lib/ghl/client";
 import { GhlAuthError, GhlRateLimitError, GhlRequestError } from "@/lib/ghl/types";
+import type { SyncCursor } from "@/lib/sync/cursor";
 import { interruptedProgress, runExportBatch } from "@/lib/sync/export";
 import type { ExportGhl } from "@/lib/sync/export-common";
 import { ctx, fieldId, ghl, n, runToEnd, store, tick, setupExportFixture } from "./export-fixture";
@@ -215,20 +216,30 @@ test("deadline stops mid-phase and the cursor resumes", async () => {
   expect(second.counts.contacts).toEqual(n({ created: 5 })); // counts carry over from the earlier batch
 });
 
-// Ruling 46 / review minor m1: the GHL client cuts a call off once the batch's deadline has passed (status 0, "not sent" or "could not reach").
-// That is not the record's fault: it is not counted failed, the cursor does not move past it, and the next batch does it again.
+// Ruling 46 / review minor m1 / ruling 51: the GHL client cuts a call off once the batch's deadline has passed (status 0, "not sent" or "could not
+// reach"). If the call is repeatable (never sent, or it gives the same result when repeated) that is not the record's fault: it is not counted
+// failed, the cursor does not move past it, and the next batch does it again; the third batch in a row at the same place fails the record.
+const NOT_SENT = () => new GhlRequestError(0, "not sent: the run's time is up", undefined, true); // what the client throws after its deadline
+const LOST_REPEATABLE = () => new GhlRequestError(0, "could not reach GHL", undefined, true); // a read or an upsert that was sent and then lost
+const LOST_CREATE = () => new GhlRequestError(0, "could not reach GHL"); // a create that was sent and then lost
+
+// Runs on until the batch's deadline (the fake clock), as a call that never answers does.
+const hangUntil = (deadline: () => number) => {
+  while (Date.now() < deadline()) tick();
+};
+
 test("a call the deadline cuts off is not a failed record: the batch stops before it and the next one repeats it", async () => {
   store.fieldDefs = [];
   store.contacts = [1, 2, 3, 4, 5].map((i) => contact({ id: i * 10, first_name: `U${i}`, email: `u${i}@x.com` }));
   const DEADLINE = 3;
   ghl.onCall = () => {
     tick();
-    if (Date.now() >= DEADLINE) throw new GhlRequestError(0, "not sent: the run's time is up"); // what the client throws after its deadline
+    if (Date.now() >= DEADLINE) throw NOT_SENT();
   };
 
   const first = await runExportBatch(ctx(), { mode: "contacts_only", cursor: null }, DEADLINE); // the third upsert is the one that is cut off
   expect(first.done).toBe(false);
-  expect(first.cursor).toEqual({ phase: "contacts", afterId: 20 }); // after the second contact, not the third
+  expect(first.cursor).toEqual({ phase: "contacts", afterId: 20, stalls: 1 }); // after the second contact, not the third; one cut-off here so far
   expect(first.counts.contacts).toEqual(n({ created: 2 })); // and the third is not counted failed
   expect(store.errors).toEqual([]);
   expect(ghl.contacts.size).toBe(2);
@@ -248,6 +259,90 @@ test("a call that fails with status 0 before the deadline is still that record's
 
   expect(counts.contacts).toEqual(n({ created: 2, failed: 1 }));
   expect(store.errors).toEqual([{ type: "contact", recordId: "11", message: "GHL request failed (no response): invalid contact" }]);
+});
+
+// Ruling 51: a record whose call never answers must not hold the job for ever. The cut-offs at one place are counted in the cursor.
+function hangingContacts() {
+  store.fieldDefs = [];
+  store.contacts = [1, 2, 3, 4, 5].map((i) => contact({ id: i * 10, first_name: `U${i}`, email: `u${i}@x.com` }));
+  const state = { deadline: 0, hang: "u3@x.com" };
+  const upsert = ghl.upsertContact.bind(ghl);
+  ghl.upsertContact = async (input) => {
+    if (input.email !== state.hang) return upsert(input);
+    hangUntil(() => state.deadline);
+    throw LOST_REPEATABLE();
+  };
+  // A batch with its own deadline, 50 steps of the clock away.
+  const batch = (previous?: { cursor: SyncCursor; counts: unknown }) => {
+    state.deadline = Date.now() + 50;
+    return runExportBatch(ctx(), { mode: "contacts_only", cursor: previous?.cursor ?? null, counts: previous?.counts }, state.deadline);
+  };
+  return { state, batch };
+}
+
+test("a record whose call always hangs: the third batch in a row fails it, with a message that holds no contact data, and the export goes on", async () => {
+  const { batch } = hangingContacts();
+
+  const one = await batch();
+  expect(one.cursor).toEqual({ phase: "contacts", afterId: 20, stalls: 1 });
+  const two = await batch(one);
+  expect(two.cursor).toEqual({ phase: "contacts", afterId: 20, stalls: 2 });
+  expect(store.errors).toEqual([]); // two cut-offs are still not a failure
+  expect(two.counts.contacts).toEqual(n({ created: 2 }));
+
+  const three = await batch(two);
+  expect(three.done).toBe(false);
+  expect(three.cursor).toEqual({ phase: "contacts", afterId: 30 }); // past the record, and the counter is gone
+  expect(three.counts.contacts).toEqual(n({ created: 2, failed: 1 }));
+  expect(store.errors).toEqual([{ type: "contact", recordId: "30", message: "GHL did not answer in time" }]);
+
+  const four = await runExportBatch(ctx(), { mode: "contacts_only", cursor: three.cursor, counts: three.counts }, Infinity);
+  expect(four.done).toBe(true); // the job went on
+  expect(four.counts.contacts).toEqual(n({ created: 4, failed: 1 }));
+  expect(ghl.contacts.size).toBe(4);
+});
+
+test("the cut-off count starts again when the cursor moves", async () => {
+  const { state, batch } = hangingContacts();
+  const one = await batch();
+  expect(one.cursor).toEqual({ phase: "contacts", afterId: 20, stalls: 1 });
+
+  state.hang = "u4@x.com"; // the third contact answers now, the fourth does not
+  const two = await batch(one);
+  expect(two.cursor).toEqual({ phase: "contacts", afterId: 30, stalls: 1 }); // a different place: one cut-off, not two
+  expect(two.counts.contacts).toEqual(n({ created: 3 }));
+  expect(store.errors).toEqual([]);
+});
+
+test("a create that was sent and then lost is that record's failure at once: it is not repeated, because GHL may have made it", async () => {
+  let deadline = 0;
+  let creates = 0;
+  ghl.createCustomField = async () => {
+    creates++;
+    hangUntil(() => deadline);
+    throw LOST_CREATE();
+  };
+  deadline = Date.now() + 50;
+  const result = await runExportBatch(ctx(), { mode: "contacts_only", cursor: null }, deadline);
+
+  expect(result.cursor).toEqual({ phase: "fields", afterId: 1 }); // past the field, no stalls
+  expect(result.counts.fields).toEqual(n({ failed: 1 }));
+  expect(store.errors).toEqual([{ type: "field", recordId: "1", message: "GHL request failed (no response): could not reach GHL" }]);
+  expect(creates).toBe(1);
+});
+
+test("a create that was never sent is repeated by the next batch", async () => {
+  let deadline = 0;
+  ghl.createCustomField = async () => {
+    hangUntil(() => deadline);
+    throw NOT_SENT();
+  };
+  deadline = Date.now() + 50;
+  const result = await runExportBatch(ctx(), { mode: "contacts_only", cursor: null }, deadline);
+
+  expect(result.cursor).toEqual({ phase: "fields", afterId: null, stalls: 1 }); // before the field
+  expect(result.counts.fields).toEqual(n());
+  expect(store.errors).toEqual([]);
 });
 
 test("a deadline that has already passed does no work and keeps the cursor", async () => {

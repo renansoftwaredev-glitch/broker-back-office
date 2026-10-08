@@ -13,13 +13,15 @@ test("there are pgTAP files to check", () => {
 
 test.each(files)("%s deletes agencies only inside the transaction guard", (file) => {
   const sql = readFileSync(join(dir, file), "utf8").replace(/\r\n/g, "\n");
-  const deletes = sql.match(/delete\s+from\s+public\.agencies/gi) ?? [];
-  expect(deletes, "exactly one delete of agencies").toHaveLength(1);
+  // Qualified or not: `delete from agencies` empties the table as well, and must not sit outside the guard. The one exception is a statement
+  // handed to throws_ok as a dollar-quoted string, which runs as a member and must be refused (rls.test.sql: "member cannot delete an agency").
+  const deletes = sql.replace(/\$\$delete from [^$]*\$\$/gi, "").match(/delete\s+from\s+(?:public\.)?agencies\b/gi) ?? [];
+  expect(deletes, "exactly one delete of agencies, the one in the guard").toHaveLength(1);
 
   const guard = /do \$\$ begin\n\s*if statement_timestamp\(\) = transaction_timestamp\(\) then\n\s*raise exception 'run inside the test file''s transaction';\n\s*end if;\n\s*delete from public\.agencies;\nend \$\$;/;
   expect(sql).toMatch(guard);
-  // The guard only works after the transaction has started: it comes after `begin;` and is not the first statement.
-  expect(sql.indexOf("begin;")).toBeGreaterThanOrEqual(0);
-  expect(sql.indexOf("begin;")).toBeLessThan(sql.search(guard));
+  // The guard only works after the transaction has started: the file opens with `begin;` and the guard comes after `select plan(`.
+  expect(sql.startsWith("begin;\n")).toBe(true);
+  expect(sql.indexOf("select plan(")).toBeGreaterThan(0);
   expect(sql.indexOf("select plan(")).toBeLessThan(sql.search(guard));
 });

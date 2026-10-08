@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { GhlClient } from "@/lib/ghl/client";
 import { createGhlClient } from "@/lib/ghl/client";
+import { GhlRequestError } from "@/lib/ghl/types";
 import { BATCH_REQUEST_MARGIN, DAILY_REQUEST_CAP, WORKER_BUDGET_MS, runWorker, utcDay, nextUtcMidnight, type WorkerDeps } from "@/lib/sync/worker";
 import { FakeGhl } from "../unit/sync/fake-ghl";
 import { FakeImportGhl } from "../unit/sync/fake-import-ghl";
@@ -362,7 +363,7 @@ test("a GHL that never answers: the batch ends within the budget plus 25 s, the 
   // P6 (review minor m1): the call the deadline cut off says nothing about the record. It is not counted failed or created, no error is
   // logged for it, and the cursor stays before it, so the next batch does it again.
   expect(job.counts).toMatchObject({ contacts: { created: 0, failed: 0 } });
-  expect((job.cursor as { afterId: number | null }).afterId).toBeNull();
+  expect(job.cursor).toEqual({ phase: "contacts", afterId: null, stalls: 1 }); // before the record, with one cut-off counted (ruling 51)
   expect(job.last_batch_at).not.toBeNull(); // the batch's progress was still saved, and the job goes on being scheduled fairly
   const { count } = await fx.admin.from("sync_errors").select("id", { count: "exact", head: true }).eq("job_id", id);
   expect(count).toBe(0);
@@ -371,6 +372,44 @@ test("a GHL that never answers: the batch ends within the budget plus 25 s, the 
   // The next batch, with a GHL that answers, exports all three contacts, the first one included.
   expect(await runWorker(deps())).toEqual({ processed: 1 });
   expect(await fx.jobRow(id)).toMatchObject({ status: "done", counts: { contacts: { created: 3, failed: 0 } } });
+}, 40_000);
+
+// Ruling 51: a record whose call never answers does not hold the job for ever. The cut-offs at one place are counted in the cursor, which
+// the worker saves with the job, and the third batch in a row at that place fails the record and goes on.
+test("a record whose call always hangs: the third batch in a row fails it and the job goes on", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const { client, id } = await jobFor(3);
+  const hangingEmail = `pat1.${client.name.toLowerCase()}@example.com`; // the first contact
+  const fake = ghlFor(client);
+  const upsert = fake.upsertContact;
+  let deadline = 0;
+  fake.upsertContact = async (input) => {
+    if (input.email !== hangingEmail) return upsert(input);
+    while (Date.now() < deadline) await sleep(20); // never answers
+    throw new GhlRequestError(0, "could not reach GHL", undefined, true); // an upsert gives the same result when repeated
+  };
+  const createGhl: WorkerDeps["createGhl"] = (_token, _locationId, batch) => {
+    deadline = batch.deadline;
+    fake.onCall = () => void batch.throttle.take();
+    return fake as unknown as GhlClient;
+  };
+  const run = () => runWorker({ admin: fx.admin, budgetMs: 300, createGhl });
+
+  expect(await run()).toEqual({ processed: 1 });
+  expect(await fx.jobRow(id)).toMatchObject({ status: "running", failures: 0, cursor: { phase: "contacts", afterId: null, stalls: 1 } });
+  expect(await run()).toEqual({ processed: 1 });
+  expect(await fx.jobRow(id)).toMatchObject({ status: "running", failures: 0, cursor: { phase: "contacts", afterId: null, stalls: 2 } });
+  const errors = () => fx.admin.from("sync_errors").select("record_type, message").eq("job_id", id);
+  expect((await errors()).data).toEqual([]);
+
+  expect(await run()).toEqual({ processed: 1 });
+  const third = await fx.jobRow(id);
+  expect(third).toMatchObject({ status: "running", failures: 0, counts: { contacts: { failed: 1, created: 0 } } });
+  expect(third.cursor).toEqual({ phase: "contacts", afterId: expect.any(Number) }); // past the record, no counter
+  expect((await errors()).data).toEqual([{ record_type: "contact", message: "GHL did not answer in time" }]);
+
+  expect(await run()).toEqual({ processed: 1 });
+  expect(await fx.jobRow(id)).toMatchObject({ status: "done", counts: { contacts: { created: 2, failed: 1 } } });
 }, 40_000);
 
 // The next worker's claim, as the database would make it: another lock value, and what that worker saved.

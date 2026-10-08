@@ -574,6 +574,32 @@ test("after the deadline a network error is not retried", async () => {
   expect(fetchFn).toHaveBeenCalledTimes(1);
 });
 
+// Ruling 51: a status 0 failure says whether the call may be made again. The drivers cut the batch off only for those.
+test("a call lost after it was sent is repeatable when repeating gives the same result (a read, an upsert) and not when it makes a record", async () => {
+  const lost = () => [new TypeError("fetch failed")];
+  const read = withDeadline(lost(), 100_000, { now: 100_001 });
+  await expect(read.client.listCustomFields("contact")).rejects.toMatchObject({ status: 0, repeatable: true });
+  const upsert = withDeadline(lost(), 100_000, { now: 100_001 });
+  await expect(upsert.client.upsertContact({ email: "a@x.com" })).rejects.toMatchObject({ status: 0, repeatable: true });
+  const create = withDeadline(lost(), 100_000, { now: 100_001 });
+  await expect(create.client.createCustomField({ name: "Plan", dataType: "TEXT", model: "contact" })).rejects.toMatchObject({ status: 0, repeatable: false });
+  const task = withDeadline(lost(), 100_000, { now: 100_001 });
+  await expect(task.client.createTask("c1", { title: "Call", dueDate: "2026-10-08T15:00:00.000Z", completed: false })).rejects.toMatchObject({ status: 0, repeatable: false });
+});
+
+test("a call that was never sent is repeatable, a create included", async () => {
+  const create = withDeadline([], 100_000, { now: 105_000 });
+  await expect(create.client.createCustomField({ name: "Plan", dataType: "TEXT", model: "contact" })).rejects.toMatchObject({ status: 0, repeatable: true });
+  expect(create.fetchFn).not.toHaveBeenCalled();
+});
+
+test("other failures are not repeatable: an HTTP error answer, and a network error with no deadline set", async () => {
+  const refused = withDeadline([new Response("{}", { status: 422 })], 100_000, { now: 0 });
+  await expect(refused.client.listCustomFields("contact")).rejects.toMatchObject({ status: 422, repeatable: false });
+  const { client } = setup([new TypeError("x"), new TypeError("x"), new TypeError("x"), new TypeError("x")]);
+  await expect(client.createCustomField({ name: "Plan", dataType: "TEXT", model: "contact" })).rejects.toMatchObject({ status: 0, repeatable: false });
+});
+
 test("a call may run until 5 s past the deadline: its timeout is the shorter of 20 s and the time left until then", async () => {
   const timeout = vi.spyOn(AbortSignal, "timeout");
   const clock = { now: 0 };

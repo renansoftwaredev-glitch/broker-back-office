@@ -1,6 +1,7 @@
 import { expect, expectTypeOf, test } from "vitest";
 import type { GhlClient } from "@/lib/ghl/client";
 import { GhlAuthError, GhlRateLimitError, GhlRequestError } from "@/lib/ghl/types";
+import type { SyncCursor } from "@/lib/sync/cursor";
 import { interruptedProgress } from "@/lib/sync/export";
 import { runImportBatch } from "@/lib/sync/import";
 import type { ImportGhl } from "@/lib/sync/import-common";
@@ -170,12 +171,12 @@ test("a call the deadline cuts off is not a failed record: the batch stops befor
   const DEADLINE = 7; // the calls are: 2 field reads, pipelines, contacts, deals, then the tasks of Ann (6) and her notes (7)
   ghl.onCall = () => {
     tick();
-    if (Date.now() >= DEADLINE) throw new GhlRequestError(0, "not sent: the run's time is up");
+    if (Date.now() >= DEADLINE) throw new GhlRequestError(0, "not sent: the run's time is up", undefined, true); // what the client throws after its deadline
   };
   const first = await runImportBatch(ctx(), { mode: "full", cursor: null, counts: undefined }, DEADLINE);
 
   expect(first.done).toBe(false);
-  expect(first.cursor).toEqual({ phase: "tasks_notes", afterId: null }); // before Ann, whose notes were cut off
+  expect(first.cursor).toEqual({ phase: "tasks_notes", afterId: null, stalls: 1 }); // before Ann, whose notes were cut off; one cut-off here so far
   expect(first.counts.tasks_notes).toEqual(n()); // no record of the phase was finished, none failed
   expect(store.errors.map((e) => e.type)).toEqual(["contact"]); // only the contact's own "Field seats" note from an earlier phase
   expect(store.tasks).toHaveLength(2); // Ann's tasks were made before her notes were cut off
@@ -186,6 +187,50 @@ test("a call the deadline cuts off is not a failed record: the batch stops befor
   expect([store.tasks.length, store.notes.length]).toEqual([3, 1]); // nothing twice, nothing missing
   expect(store.errors.filter((e) => e.type === "task" || e.type === "note" || e.message.includes("GHL"))).toEqual([]);
   expect(second.counts.tasks_notes?.failed).toBe(0);
+});
+
+// Ruling 51: a record whose call never answers must not hold the job for ever. The cut-offs at one place are counted in the cursor.
+test("a record whose call always hangs: the third batch in a row fails it, with a message that holds no contact data, and the import goes on", async () => {
+  let deadline = 0;
+  const listNotes = ghl.listNotes.bind(ghl);
+  ghl.listNotes = async (contactId) => {
+    if (contactId !== "gc1") return listNotes(contactId);
+    while (Date.now() < deadline) tick(); // never answers
+    throw new GhlRequestError(0, "could not reach GHL", undefined, true); // a read gives the same result when repeated
+  };
+  const batch = (previous?: { cursor: SyncCursor; counts: unknown }) => {
+    deadline = Date.now() + 50;
+    return runImportBatch(ctx(), { mode: "full", cursor: previous?.cursor ?? null, counts: previous?.counts }, deadline);
+  };
+
+  const one = await batch();
+  expect(one.cursor).toEqual({ phase: "tasks_notes", afterId: null, stalls: 1 });
+  const two = await batch(one);
+  expect(two.cursor).toEqual({ phase: "tasks_notes", afterId: null, stalls: 2 });
+  expect(store.errors.filter((e) => e.type === "contact" && e.recordId === "gc1").map((e) => e.message)).toEqual(["Field seats: Enter a number"]); // only the field note: no failure yet
+
+  const three = await batch(two);
+  expect(three.done).toBe(false);
+  expect(three.cursor).toEqual({ phase: "tasks_notes", afterId: JSON.stringify(["gc1", null]) }); // past Ann, and the counter is gone
+  expect(three.counts.tasks_notes).toEqual(n({ failed: 1 }));
+  expect(store.errors.filter((e) => e.message === "GHL did not answer in time")).toEqual([{ type: "contact", recordId: "gc1", message: "GHL did not answer in time" }]);
+
+  const four = await runImportBatch(ctx(), { mode: "full", cursor: three.cursor, counts: three.counts }, Infinity);
+  expect(four.done).toBe(true); // the job went on to the other contacts
+  expect(four.counts.tasks_notes).toEqual(n({ created: 1, failed: 1 })); // Bob's task; Ann's tasks were made on the first try and are not made again
+  expect([store.tasks.length, store.notes.length]).toEqual([3, 0]);
+});
+
+test("a status 0 that is not repeatable is the record's failure even after the deadline", async () => {
+  const DEADLINE = 7;
+  ghl.onCall = () => {
+    tick();
+    if (Date.now() >= DEADLINE) throw new GhlRequestError(0, "could not reach GHL"); // sent and lost, and not safe to repeat
+  };
+  const result = await runImportBatch(ctx(), { mode: "full", cursor: null, counts: undefined }, DEADLINE);
+
+  expect(result.counts.tasks_notes).toEqual(n({ failed: 1 }));
+  expect(result.cursor).toEqual({ phase: "tasks_notes", afterId: JSON.stringify(["gc1", null]) });
 });
 
 test("a call that fails with status 0 before the deadline is still that record's failure", async () => {

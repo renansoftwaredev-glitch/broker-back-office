@@ -1,6 +1,6 @@
 import { GhlAuthError, GhlRateLimitError, GhlRequestError } from "@/lib/ghl/types";
 import { emptyCounts, parseCounts, type SyncCursor, type SyncMode } from "./cursor";
-import { cutOffByDeadline, mustStop, RecordError } from "./export-common";
+import { cutOffByDeadline, mustStop, NO_ANSWER_IN_TIME, RecordError, stalledAt } from "./export-common";
 import { describe, type ExportProgress, type ExportResult } from "./export";
 import type { ImportCtx, ImportGhl, Phase } from "./import-common";
 import { contactsPhase } from "./import-contacts";
@@ -55,8 +55,9 @@ function decode(afterId: SyncCursor["afterId"]): { last: string | null; page: st
  * `cursor` points after the last record that was finished, so the next call continues right there.
  *
  * A record that cannot be imported (RecordError, or GHL refusing a read for it: GhlRequestError) is written to sync_errors and counted as
- * failed; the import goes on. A record whose GHL call the deadline cut off (cutOffByDeadline) is neither: the batch ends before it and the
- * cursor stays where it was, so the next batch does that record again. GhlAuthError (token revoked) and GhlRateLimitError leave this function for the worker with
+ * failed; the import goes on. A record whose GHL call the deadline cut off (cutOffByDeadline: never sent, or safe to repeat) is neither: the
+ * batch ends before it, with the cut-off counted in the cursor, so the next batch does that record again; the third time in a row it is
+ * failed ("GHL did not answer in time") and the import goes on (stalledAt). GhlAuthError (token revoked) and GhlRateLimitError leave this function for the worker with
  * `interruptedProgress(error)` giving the cursor and counts up to the last finished record, as in runExportBatch. A failure to read a
  * page, or of our own database, is not a record's fault: it also leaves this function, and the job stops.
  */
@@ -97,10 +98,16 @@ export async function runImportBatch(
           try {
             for (const outcome of [await phase.handle(item)].flat()) tally[outcome]++;
           } catch (error) {
-            if (cutOffByDeadline(error, deadline)) return { cursor, done: false, counts }; // not tried to the end: the next batch repeats it
-            if (!(error instanceof RecordError || error instanceof GhlRequestError)) throw error;
-            await ctx.store.logError(phase.type, phase.id(item), describe(error));
-            tally.failed++;
+            if (cutOffByDeadline(error, deadline)) {
+              const stalled = stalledAt(cursor, start);
+              if (stalled) return { cursor: stalled, done: false, counts }; // not tried to the end: the next batch repeats it
+              await ctx.store.logError(phase.type, phase.id(item), NO_ANSWER_IN_TIME); // the third batch in a row: this record fails and the import goes on
+              tally.failed++;
+            } else {
+              if (!(error instanceof RecordError || error instanceof GhlRequestError)) throw error;
+              await ctx.store.logError(phase.type, phase.id(item), describe(error));
+              tally.failed++;
+            }
           }
           cursor = { phase: name, afterId: encode(phase.id(item), page) };
           handled++;

@@ -27,12 +27,18 @@ export class GhlRateLimitError extends Error {
   }
 }
 
-/** Any other failure. `status` is the HTTP status, or 0 when GHL could not be reached. */
+/**
+ * Any other failure. `status` is the HTTP status, or 0 when GHL could not be reached.
+ * `repeatable` (set by the client on a status 0 failure only): making the call again is safe, because it was never sent ("not sent: the
+ * run's time is up") or it gives the same result when repeated (a read, an upsert, a PUT, a tag add). A create that was sent and then
+ * aborted is not repeatable: GHL may have made the record (ruling 35).
+ */
 export class GhlRequestError extends Error {
   constructor(
     readonly status: number,
     detail = "",
     readonly ghlCode?: string,
+    readonly repeatable = false,
   ) {
     super(`GHL request failed (${status ? `HTTP ${status}` : "no response"})${detail ? `: ${detail}` : ""}`);
     this.name = "GhlRequestError";
