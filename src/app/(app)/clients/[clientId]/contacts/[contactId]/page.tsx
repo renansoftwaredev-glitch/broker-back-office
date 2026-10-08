@@ -64,126 +64,143 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     custom: Object.fromEntries(fieldDefs.map((def) => [def.key, customFormValue(def.type, custom[def.key])])),
   };
 
+  // Three columns from 1400 px wide (316 px, flexible, 328 px), one column below that. The DOM order is the visual order and the focus order.
   return (
-    <div className="flex flex-col gap-8">
+    <div className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-col gap-2">
-        <AppLink href={`/clients/${clientId}/contacts`} className="text-sm">Back to contacts</AppLink>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h1 className="page-title">{name}</h1>
+        <AppLink href={`/clients/${clientId}/contacts`} className="w-fit text-sm">Back to contacts</AppLink>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <h1 className="page-title min-w-0 break-words">{name}</h1>
           <DeleteContactButton clientId={clientId} contactId={contactId} name={name} />
         </div>
       </div>
 
-      <EditContact clientId={clientId} contactId={contactId} fields={fieldDefs} tagOptions={client.tag_options} values={values} />
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 min-[1400px]:grid-cols-[316px_minmax(0,1fr)_328px]">
+        <div className="flex min-w-0 flex-col gap-6">
+          <EditContact clientId={clientId} contactId={contactId} fields={fieldDefs} tagOptions={client.tag_options} values={values} />
 
-      <Section id="details" title="Details">
-        <Details
-          items={[
-            ["Email", contact.email],
-            ["Phone", formatPhone(contact.phone)],
-            ["Source", contact.source],
-            ["Tags", contact.tags.join(", ")],
-            ["Added", when(contact.created_at)],
-          ]}
-        />
-      </Section>
+          <Section id="details" title="Details">
+            <Details
+              items={[
+                ["Email", contact.email],
+                ["Phone", formatPhone(contact.phone)],
+                ["Source", contact.source],
+                ["Tags", contact.tags.join(", ")],
+                ["Added", when(contact.created_at)],
+              ]}
+            />
+          </Section>
 
-      {fieldDefs.length > 0 && (
-        <Section id="fields" title="Custom fields">
-          <CustomFields defs={fieldDefs} values={custom} />
-        </Section>
-      )}
+          {fieldDefs.length > 0 && (
+            <Section id="fields" title="Custom fields">
+              <CustomFields defs={fieldDefs} values={custom} />
+            </Section>
+          )}
+        </div>
 
-      <Section id="timeline" title="Notes and timeline">
-        <Collapsible title="Add note">
-          <NoteForm clientId={clientId} contactId={contactId} />
-        </Collapsible>
-        <Timeline activities={timeline} timeZone={client.timezone} stageNames={stageNames} dealNames={new Map(opportunityRows.map((o) => [o.id, o.name]))} />
-        {timeline.length === TIMELINE_LIMIT && <p className="text-sm text-muted-foreground">Showing the latest {TIMELINE_LIMIT} entries.</p>}
-      </Section>
+        <div className="flex min-w-0 flex-col gap-6">
+          <Section id="timeline" title="Notes and timeline">
+            <Collapsible title="Add note">
+              <NoteForm clientId={clientId} contactId={contactId} />
+            </Collapsible>
+            <Timeline activities={timeline} timeZone={client.timezone} stageNames={stageNames} dealNames={new Map(opportunityRows.map((o) => [o.id, o.name]))} />
+            {timeline.length === TIMELINE_LIMIT && <p className="meta">Showing the latest {TIMELINE_LIMIT} entries.</p>}
+          </Section>
+        </div>
 
-      <Section id="tasks" title="Tasks">
-        <TaskList tasks={rows(tasks, "load the tasks")} timeZone={client.timezone} empty="No tasks for this contact." />
-        <Collapsible title="New task">
-          <TaskForm clientId={clientId} contactId={contactId} timeZone={client.timezone} userId={userId} />
-        </Collapsible>
-      </Section>
+        <div className="flex min-w-0 flex-col gap-6">
+          <Section id="tasks" title="Tasks">
+            <TaskList tasks={rows(tasks, "load the tasks")} timeZone={client.timezone} empty="No tasks for this contact." />
+            <Collapsible title="New task">
+              <TaskForm clientId={clientId} contactId={contactId} timeZone={client.timezone} userId={userId} />
+            </Collapsible>
+          </Section>
 
-      <Section id="opportunities" title="Opportunities">
-        {opportunityRows.length === 0 ? (
-          <p>No opportunities for this contact.</p>
-        ) : (
-          <table className="data-table">
-            <caption className="sr-only">Opportunities</caption>
-            <thead>
-              <tr>
-                {["Name", "Stage", "Status", "Value"].map((heading) => <th key={heading} scope="col" className={heading === "Value" ? "num" : undefined}>{heading}</th>)}
-              </tr>
-            </thead>
-            <tbody>
-              {opportunityRows.map((o) => (
-                <tr key={o.id}>
-                  <th scope="row">
-                    <AppLink href={`/clients/${clientId}/opportunities/${o.id}`}>{o.name}</AppLink>
-                  </th>
-                  <td>{stageNames.get(o.stage_id)}</td>
-                  <td><StatusBadge status={o.status} /></td>
-                  <td className="num">{formatMoney(o.value_cents)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        {stageGroups.length === 0 ? (
-          <p>This client has no pipelines yet, so a deal cannot be added.</p>
-        ) : (
-          <Collapsible title="New opportunity">
-            <OpportunityForm clientId={clientId} fields={toFieldDefs(rows(opportunityDefs, "load the opportunity fields"))} create={{ contactId, groups: stageGroups }} />
-          </Collapsible>
-        )}
-      </Section>
+          <Section id="opportunities" title="Opportunities">
+            {opportunityRows.length === 0 ? (
+              <p className="meta">No opportunities for this contact.</p>
+            ) : (
+              // The tables bleed to the card's edges with tighter cells, and scroll inside the card when the column is narrower than they are.
+              <div className="-mx-5 overflow-x-auto [&_.data-table_:is(th,td)]:px-2">
+                <table className="data-table">
+                  <caption className="sr-only">Opportunities</caption>
+                  <thead>
+                    <tr>
+                      {["Name", "Stage", "Status", "Value"].map((heading) => <th key={heading} scope="col" className={heading === "Value" ? "num" : undefined}>{heading}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {opportunityRows.map((o) => (
+                      <tr key={o.id}>
+                        <th scope="row">
+                          <AppLink href={`/clients/${clientId}/opportunities/${o.id}`}>{o.name}</AppLink>
+                        </th>
+                        <td>{stageNames.get(o.stage_id)}</td>
+                        <td><StatusBadge status={o.status} /></td>
+                        <td className="num">{formatMoney(o.value_cents)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {stageGroups.length === 0 ? (
+              <p className="meta">This client has no pipelines yet, so a deal cannot be added.</p>
+            ) : (
+              <Collapsible title="New opportunity">
+                <OpportunityForm clientId={clientId} fields={toFieldDefs(rows(opportunityDefs, "load the opportunity fields"))} create={{ contactId, groups: stageGroups }} />
+              </Collapsible>
+            )}
+          </Section>
 
-      <Section id="consents" title="Consents">
-        {inForce.length === 0 ? (
-          <p>No consent has been recorded for this contact.</p>
-        ) : (
-          <table className="data-table">
-            <caption className="sr-only">Consent in force</caption>
-            <thead>
-              <tr>
-                {["Channel", "Purpose", "Status", "Source", "Recorded"].map((heading) => <th key={heading} scope="col">{heading}</th>)}
-              </tr>
-            </thead>
-            <tbody>
-              {inForce.map((c) => (
-                <tr key={c.id}>
-                  <td>{CHANNEL[c.channel as keyof typeof CHANNEL] ?? c.channel}</td>
-                  <td>{c.purpose}</td>
-                  <td><StatusBadge status={c.status} /></td>
-                  <td>{c.source}</td>
-                  <td>{when(c.captured_at)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        {consentRows.length > inForce.length && (
-          <details>
-            <summary className="cursor-pointer text-sm">Consent history ({consentRows.length} entries)</summary>
-            <ul className="mt-2 flex flex-col gap-1 text-sm">
-              {consentRows.map((c) => (
-                <li key={c.id}>
-                  {when(c.captured_at)}: {c.status} {c.channel} {c.purpose}
-                  {c.source ? `, source ${c.source}` : ""}
-                </li>
-              ))}
-            </ul>
-          </details>
-        )}
-        <Collapsible title="Record consent">
-          <ConsentForm contactId={contactId} />
-        </Collapsible>
-      </Section>
+          <Section id="consents" title="Consents">
+            {inForce.length === 0 ? (
+              <p className="meta">No consent has been recorded for this contact.</p>
+            ) : (
+              <div className="-mx-5 overflow-x-auto [&_.data-table_:is(th,td)]:px-2">
+                <table className="data-table">
+                  <caption className="sr-only">Consent in force</caption>
+                  <thead>
+                    <tr>
+                      {["Channel", "Purpose", "Status", "Source", "Recorded"].map((heading) => <th key={heading} scope="col">{heading}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {inForce.map((c) => (
+                      <tr key={c.id}>
+                        <td>{CHANNEL[c.channel as keyof typeof CHANNEL] ?? c.channel}</td>
+                        <td>{c.purpose}</td>
+                        <td><StatusBadge status={c.status} /></td>
+                        <td>{c.source}</td>
+                        <td>{when(c.captured_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {consentRows.length > inForce.length && (
+              <Collapsible title={`Consent history (${consentRows.length} entries)`}>
+                <ul className="flex flex-col gap-2 text-sm">
+                  {consentRows.map((c) => (
+                    <li key={c.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span>{when(c.captured_at)}:</span>
+                      <StatusBadge status={c.status} />
+                      <span className="min-w-0 break-words">
+                        {c.channel} {c.purpose}
+                        {c.source ? `, source ${c.source}` : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </Collapsible>
+            )}
+            <Collapsible title="Record consent">
+              <ConsentForm contactId={contactId} />
+            </Collapsible>
+          </Section>
+        </div>
+      </div>
     </div>
   );
 }

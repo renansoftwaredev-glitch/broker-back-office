@@ -15,9 +15,11 @@ export default async function NewClientPage() {
   // The same list the create action accepts (see timeZone in lib/actions/common.ts).
   const timeZones = [...Intl.supportedValuesOf("timeZone"), "UTC"];
   return (
-    <div className="flex max-w-xl flex-col gap-4">
+    <div className="flex max-w-xl flex-col gap-6">
       <h1 className="page-title">New client</h1>
-      <NewClientForm packs={packs} timeZones={timeZones} />
+      <div className="card p-6">
+        <NewClientForm packs={packs} timeZones={timeZones} />
+      </div>
     </div>
   );
 }

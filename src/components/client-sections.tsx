@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 
@@ -17,18 +18,18 @@ export function ClientBreadcrumb({ clientId, name }: { clientId: number; name: s
   );
 }
 
-// The link to the page being shown is marked as the current page.
+// A row of tabs on a hairline. The link to the page being shown is marked as the current page, and gets the brass underline.
 export function SettingsSections({ clientId }: { clientId: number }) {
   const pathname = usePathname();
   const base = `/clients/${clientId}/settings`;
   return (
-    <nav aria-label="Settings pages" className="flex flex-wrap gap-4 text-sm">
+    <nav aria-label="Settings pages" className="flex flex-wrap gap-x-5 border-b text-sm">
       {["Locations", "Fields", "Pipelines", "Tags", "GHL", "Sync"].map((text) => {
         const href = `${base}/${text.toLowerCase()}`;
         return (
-          <AppLink key={href} href={href} aria-current={pathname === href ? "page" : undefined}>
+          <Link key={href} href={href} aria-current={pathname === href ? "page" : undefined} className="tab-link -mb-px rounded-sm aria-[current=page]:font-medium">
             {text}
-          </AppLink>
+          </Link>
         );
       })}
     </nav>

@@ -179,6 +179,10 @@
   html {
     @apply font-sans;
   }
+  /* A page with a table has a sticky 40 px header: keyboard focus must not scroll an element under it (WCAG 2.4.11). */
+  html:has(.data-table) {
+    scroll-padding-top: 2.5rem;
+  }
 }
 
 /* Titles are Petrona; labels, controls, table cells and numbers stay Geist. */

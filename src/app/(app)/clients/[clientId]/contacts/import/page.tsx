@@ -3,6 +3,7 @@
 import { useParams } from "next/navigation";
 import Papa from "papaparse";
 import { type ChangeEvent, useEffect, useMemo, useState } from "react";
+import { control } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { importCsvChunk } from "@/lib/actions/import";
 import type { ImportRow } from "@/lib/contacts/prepare-import";
@@ -136,7 +137,7 @@ export default function ImportContactsPage() {
     <div className="flex w-full max-w-4xl flex-col gap-6">
       <h1 className="page-title">Import contacts from CSV</h1>
 
-      <div className="flex flex-col gap-2">
+      <div className="card flex flex-col gap-2 p-5">
         <label htmlFor="csv-file" className="font-medium">CSV file</label>
         <input id="csv-file" type="file" accept=".csv,text/csv" onChange={onFile} disabled={busy} />
         <p className="text-sm text-muted-foreground">
@@ -150,7 +151,7 @@ export default function ImportContactsPage() {
 
       {headers.length > 0 && (
         <>
-          <section aria-labelledby="mapping-heading" className="flex flex-col gap-3">
+          <section aria-labelledby="mapping-heading" className="card flex flex-col gap-3 p-5">
             <h2 id="mapping-heading" className="section-title">Match columns to contact fields</h2>
             {headers.map((header, index) => (
               <div key={header} className="flex flex-wrap items-center gap-2">
@@ -160,7 +161,7 @@ export default function ImportContactsPage() {
                 </label>
                 <select
                   id={`map-${index}`}
-                  className="rounded-md border bg-background px-2 py-1"
+                  className={`h-9 ${control}`}
                   value={mapping[header]}
                   disabled={busy}
                   onChange={(event) => setChosen({ ...chosen, [header]: event.target.value })}
@@ -181,14 +182,14 @@ export default function ImportContactsPage() {
             </p>
           )}
 
-          <section aria-labelledby="preview-heading" className="flex flex-col gap-2">
+          <section aria-labelledby="preview-heading" className="card flex min-w-0 flex-col gap-2 p-5">
             <h2 id="preview-heading" className="section-title">Preview</h2>
             {mapped.length === 0 ? (
               <p>Choose at least one column to import.</p>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="-mx-5 overflow-x-auto">
                 <table className="data-table">
-                  <caption className="mb-1 text-left text-muted-foreground">
+                  <caption className="meta mb-1 px-5 text-left">
                     First {Math.min(PREVIEW_ROWS, records.length)} of {records.length} rows
                   </caption>
                   <thead>
@@ -229,7 +230,7 @@ export default function ImportContactsPage() {
       )}
 
       {result && (
-        <section aria-labelledby="summary-heading" role="status" className="flex flex-col gap-2">
+        <section aria-labelledby="summary-heading" role="status" className="card flex flex-col gap-2 p-5">
           <h2 id="summary-heading" className="section-title">{result.error ? "Import stopped" : "Import finished"}</h2>
           {result.error && <p className="text-destructive">{result.error} {result.processed} of {records.length} rows were processed before this.</p>}
           <p>

@@ -38,7 +38,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
   const tasks = found.slice(0, TASK_LIMIT);
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
       <h1 className="page-title">My tasks</h1>
       <form aria-label="Filter tasks" action="/tasks" method="get" className="flex flex-wrap items-end gap-3">
         <SelectField label="Client" id="client" defaultValue={clientId ? String(clientId) : ""}>
@@ -63,26 +63,28 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
             const deal = one(task.opportunities);
             const overdue = task.due_at !== null && isPast(task.due_at);
             return (
-              <li key={task.id} className="flex flex-col gap-1 rounded-lg border p-3">
-                <div className="flex flex-wrap items-center gap-3">
-                  <span className="font-medium">{task.title}</span>
+              <li key={task.id} className="card flex items-start justify-between gap-4 p-4">
+                <div className="flex min-w-0 flex-col gap-1">
+                  <span className="font-medium break-words">{task.title}</span>
+                  <p className="meta flex flex-wrap items-center gap-2">
+                    {overdue && <StatusBadge status="overdue" />}
+                    {task.due_at ? `Due ${formatDateTime(task.due_at, client?.timezone ?? "UTC")}` : "No due date"}
+                  </p>
+                  <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                    {client && <AppLink href={`/clients/${task.client_id}`} className="break-words">{client.name}</AppLink>}
+                    {contact && task.contact_id && <AppLink href={`/clients/${task.client_id}/contacts/${task.contact_id}`} className="break-words">{contactName(contact)}</AppLink>}
+                    {deal && task.opportunity_id && <AppLink href={`/clients/${task.client_id}/opportunities/${task.opportunity_id}`} className="break-words">{deal.name}</AppLink>}
+                  </p>
+                </div>
+                <div className="flex shrink-0 flex-col items-end gap-1">
                   <DoneButton taskId={task.id} title={task.title} />
                 </div>
-                <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                  {overdue && <StatusBadge status="overdue" />}
-                  {task.due_at ? `Due ${formatDateTime(task.due_at, client?.timezone ?? "UTC")}` : "No due date"}
-                </p>
-                <p className="flex flex-wrap gap-x-4 text-sm">
-                  {client && <AppLink href={`/clients/${task.client_id}`}>{client.name}</AppLink>}
-                  {contact && task.contact_id && <AppLink href={`/clients/${task.client_id}/contacts/${task.contact_id}`}>{contactName(contact)}</AppLink>}
-                  {deal && task.opportunity_id && <AppLink href={`/clients/${task.client_id}/opportunities/${task.opportunity_id}`}>{deal.name}</AppLink>}
-                </p>
               </li>
             );
           })}
         </ul>
       )}
-      {found.length > TASK_LIMIT && <p className="text-sm">Showing the first {TASK_LIMIT} tasks.</p>}
+      {found.length > TASK_LIMIT && <p className="meta">Showing the first {TASK_LIMIT} tasks.</p>}
     </div>
   );
 }

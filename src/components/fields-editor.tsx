@@ -15,16 +15,16 @@ export function FieldsEditor({ clientId, object, title, fields }: { clientId: nu
   );
   const takenKeys = fields.map((f) => f.key);
   return (
-    <section aria-labelledby={`${object}-fields`} className="flex flex-col gap-3">
+    <section aria-labelledby={`${object}-fields`} className="card flex min-w-0 flex-col gap-3 p-5">
       <h2 id={`${object}-fields`} className="section-title">{title}</h2>
       <p role="status" className="sr-only">{announcement}</p>
       <FormError id={`${object}-fields-error`} message={error} />
       {fields.length === 0 ? (
-        <p>No {object} fields yet.</p>
+        <p className="meta">No {object} fields yet.</p>
       ) : (
         <ul aria-labelledby={`${object}-fields`} className="flex flex-col gap-3">
           {fields.map((field, index) => (
-            <li key={field.id} className="flex flex-wrap items-start justify-between gap-3 rounded-lg border p-4">
+            <li key={field.id} className="flex flex-wrap items-start justify-between gap-3 rounded-md border p-4">
               <div className="min-w-0">
                 <h3 className="font-medium break-words">{field.label}</h3>
                 <p className="text-sm text-muted-foreground">

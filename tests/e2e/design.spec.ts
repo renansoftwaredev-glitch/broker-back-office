@@ -252,6 +252,44 @@ test.describe.serial("design pass", () => {
     await expect(page.getByText("Change the tag or segment, or clear the filters.")).toBeVisible();
   });
 
+  test("contact detail at 1440 shows three columns", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/clients/${clientA}/contacts/${seeded.contactId}`);
+    const [about, timeline, right] = await Promise.all(
+      ["Details", "Notes and timeline", "Opportunities"].map((name) => page.getByRole("region", { name, exact: true }).boundingBox()),
+    );
+    expect(about!.x).toBeLessThan(timeline!.x);
+    expect(timeline!.x).toBeLessThan(right!.x);
+    expect(Math.round(about!.width)).toBe(316);
+    expect(Math.round(right!.width)).toBe(328);
+    // below 1400 px the columns stack in the same order (Edit contact and Details, then the timeline, then Tasks and the rest)
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const [one, two, three] = await Promise.all(
+      ["Details", "Notes and timeline", "Consents"].map((name) => page.getByRole("region", { name, exact: true }).boundingBox()),
+    );
+    expect(one!.y).toBeLessThan(two!.y);
+    expect(two!.y).toBeLessThan(three!.y);
+    expect(Math.round(one!.x)).toBe(Math.round(three!.x));
+  });
+
+  test("tables: 40 px header, 52 px rows", async ({ page }) => {
+    await page.goto("/clients");
+    expect(Math.round((await page.locator("table.data-table thead th").first().boundingBox())!.height)).toBe(40);
+    // the empty client's row, whose name is short (a row with a long name can wrap to more lines)
+    const row = page.locator("table.data-table tbody tr").filter({ hasText: "E2E Design Empty" }).first();
+    expect(Math.round((await row.boundingBox())!.height)).toBe(52);
+  });
+
+  test("settings tabs mark the current page with a brass underline", async ({ page }) => {
+    await page.goto(`/clients/${clientA}/settings/locations`);
+    const tabs = page.getByRole("navigation", { name: "Settings pages" });
+    const tab = tabs.getByRole("link", { name: "Locations", exact: true });
+    await expectColor(tab, "border-bottom-color", "oklch(0.53 0.1 72)");
+    await expect(tab).toHaveCSS("border-bottom-width", "2px");
+    // the other tabs have no underline colour: brass marks the current page only
+    await expectColor(tabs.getByRole("link", { name: "Fields", exact: true }), "border-bottom-color", "rgba(0, 0, 0, 0)");
+  });
+
   test("the destructive button keeps the brass focus ring", async ({ page }) => {
     await page.goto(`/clients/${clientA}/contacts/${seeded.contactId}`);
     await hydrated(page);
@@ -499,9 +537,8 @@ test.describe.serial("design pass", () => {
   test("long client name never widens the page", async ({ page }) => {
     for (const [width, height] of [[1440, 900], [1280, 720], [1024, 800], [375, 812]] as const) {
       await page.setViewportSize({ width, height });
-      // The pipeline board scrolls inside itself, not the page. The contact page's tables are Task 7's; they are checked from 768 px up.
-      for (const path of ["", "/contacts", "/pipelines", `/contacts/${seeded.contactId}`, "/settings/locations"]) {
-        if (width < 768 && path.startsWith("/contacts/")) continue;
+      // The pipeline board scrolls inside itself, not the page; so do the tables that are wider than their card.
+      for (const path of ["", "/contacts", "/pipelines", `/contacts/${seeded.contactId}`, `/opportunities/${seeded.dealId}`, "/settings/locations"]) {
         await page.goto(`/clients/${clientA}${path}`);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${width}px ${path}`).toBe(true);
       }
@@ -658,6 +695,13 @@ test.describe.serial("design pass", () => {
     await page.getByRole("link", { name: "Search contacts" }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${clientA}/contacts\\?search=1$`));
   });
+});
+
+// Signed out: the auth pages carry the horizontal logo (dark in the light theme) and never a slogan.
+test("auth pages show the logo without a slogan", async ({ page }) => {
+  await page.goto("/login");
+  await expect(page.getByRole("img", { name: "Trifecta" }).first()).toHaveAttribute("src", /logo-horizontal-dark/);
+  await expect(page.locator('img[src*="slogan"]')).toHaveCount(0);
 });
 
 // A member of an agency without clients (a separate agency, removed at the end: the rest of the suite expects a single one).

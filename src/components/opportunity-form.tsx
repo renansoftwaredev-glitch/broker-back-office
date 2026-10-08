@@ -1,7 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useRef } from "react";
+import type { FormEvent } from "react";
+import { Collapsible, useCloseCollapsible } from "@/components/collapsible";
 import { CustomFieldInput } from "@/components/custom-field-input";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
@@ -99,26 +100,19 @@ export function OpportunityForm({ clientId, fields, create, edit }: Props) {
   );
 }
 
-// The edit form behind a native disclosure, closed again (focus back on its summary) once the changes are saved.
-export function EditOpportunity(props: { clientId: number; fields: FieldDef[]; id: number; values: OpportunityValues }) {
-  const details = useRef<HTMLDetailsElement>(null);
-  const { id, values, ...rest } = props;
+type EditProps = { clientId: number; fields: FieldDef[]; id: number; values: OpportunityValues };
+
+// The form inside the disclosure: once the changes are saved the disclosure closes and focus returns to its summary.
+function EditForm({ id, values, ...rest }: EditProps) {
+  const close = useCloseCollapsible();
+  return <OpportunityForm {...rest} edit={{ id, values, onSaved: close }} />;
+}
+
+// The edit form behind a disclosure, closed again once the changes are saved.
+export function EditOpportunity(props: EditProps) {
   return (
-    <details ref={details} className="rounded-lg border p-4">
-      <summary className="cursor-pointer font-medium">Edit opportunity</summary>
-      <div className="mt-4">
-        <OpportunityForm
-          {...rest}
-          edit={{
-            id,
-            values,
-            onSaved: () => {
-              if (details.current) details.current.open = false;
-              details.current?.querySelector("summary")?.focus();
-            },
-          }}
-        />
-      </div>
-    </details>
+    <Collapsible title="Edit opportunity">
+      <EditForm {...props} />
+    </Collapsible>
   );
 }

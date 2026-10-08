@@ -59,7 +59,7 @@ export function TagsEditor({ clientId, tags }: { clientId: number; tags: string[
   }
 
   return (
-    <section aria-labelledby="tags-heading" className="flex flex-col gap-3">
+    <section aria-labelledby="tags-heading" className="card flex min-w-0 flex-col gap-3 p-5">
       <h2 ref={title} id="tags-heading" tabIndex={-1} className="section-title rounded-sm">
         Tag options
       </h2>
@@ -69,11 +69,11 @@ export function TagsEditor({ clientId, tags }: { clientId: number; tags: string[
       <p role="status" className="sr-only">{announcement}</p>
       <FormError id="tags-error" message={error} />
       {tags.length === 0 ? (
-        <p>No tags yet.</p>
+        <p className="meta">No tags yet.</p>
       ) : (
         <ul aria-label="Tag options" className="flex flex-wrap gap-2">
           {tags.map((tag) => (
-            <li key={tag} className="flex items-center gap-2 rounded-lg border py-1 pl-3 pr-1">
+            <li key={tag} className="flex items-center gap-2 rounded-md border bg-muted py-1 pl-3 pr-1">
               <span className="break-all">{tag}</span>
               <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Remove tag ${tag}`} onClick={() => remove(tag)}>
                 Remove

@@ -10,19 +10,26 @@ import type { ContactListRow } from "@/lib/contacts/search";
 
 type Shown = { q: string; page: number; contacts: ContactListRow[]; hasMore: boolean };
 
-// The search box and its results. The search text goes to a server action and never into the address bar, so it
-// stays out of request logs and browser history. With no search active, `children` (the page's own list) show.
+// The empty state is a card of its own; inside this card it sheds its border and shadow.
+const flat = "[&>[data-slot=empty-state]]:rounded-none [&>[data-slot=empty-state]]:border-0 [&>[data-slot=empty-state]]:shadow-none [&>[data-slot=empty-state]]:inset-shadow-none";
+
+// One card: a toolbar (the search box, then `filters`), then the results. The search text goes to a server action and never into the
+// address bar, so it stays out of request logs and browser history. With no search active, `children` (the page's own list) show.
+// The card clips its corners instead of scrolling, so the table's header can stick to the top of the window; below 1024 px, where the
+// columns can outgrow the card, it scrolls sideways instead.
 export function ContactList({
   clientId,
   tag,
   canSearch,
   focusSearch = false,
+  filters,
   children,
 }: {
   clientId: number;
   tag: string;
   canSearch: boolean;
   focusSearch?: boolean; // the search field takes focus when the page opens
+  filters?: ReactNode; // the page's filter form, shown after the search form in the toolbar
   children: ReactNode;
 }) {
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
@@ -42,34 +49,39 @@ export function ContactList({
 
   const base = `/clients/${clientId}/contacts`;
   return (
-    <div className="flex flex-col gap-4">
-      {canSearch ? (
-        <form ref={formRef} role="search" aria-label="Search contacts" method="post" onSubmit={onSubmit} noValidate className="flex flex-wrap items-end gap-3">
-          <div className="w-72 max-w-full">
-            <TextField label="Search" id="q" type="search" placeholder="Name, email or phone" autoComplete="off" autoFocus={focusSearch} error={fieldErrors.q} />
-          </div>
-          <Button type="submit" variant="secondary" disabled={busy}>Search</Button>
-          {shown && (
-            <Button type="button" variant="ghost" onClick={() => setShown(null)}>
-              Clear search
-            </Button>
-          )}
-        </form>
-      ) : (
-        <p className="text-sm">To search, choose All contacts under Segment and apply.</p>
-      )}
-      <FormError id="search-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
-      <p role="status" className="text-sm">
+    <div className="card flex flex-col overflow-clip max-lg:overflow-x-auto">
+      <div className="flex flex-wrap items-end gap-x-6 gap-y-3 border-b p-4">
+        {canSearch ? (
+          <form ref={formRef} role="search" aria-label="Search contacts" method="post" onSubmit={onSubmit} noValidate className="flex flex-wrap items-end gap-3">
+            <div className="w-72 max-w-full">
+              <TextField label="Search" id="q" type="search" placeholder="Name, email or phone" autoComplete="off" autoFocus={focusSearch} error={fieldErrors.q} />
+            </div>
+            <Button type="submit" variant="secondary" disabled={busy}>Search</Button>
+            {shown && (
+              <Button type="button" variant="ghost" onClick={() => setShown(null)}>
+                Clear search
+              </Button>
+            )}
+          </form>
+        ) : (
+          <p className="text-sm">To search, choose All contacts under Segment and apply.</p>
+        )}
+        {filters}
+      </div>
+      <div className="px-4 empty:hidden">
+        <FormError id="search-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
+      </div>
+      <p role="status" className="meta px-4 not-empty:py-3">
         {shown && (shown.contacts.length === 0 ? "No contacts match your search." : `${shown.contacts.length} ${shown.contacts.length === 1 ? "contact" : "contacts"} on page ${shown.page + 1}.`)}
       </p>
 
       {shown === null ? (
-        children
+        <div className={`flex flex-col ${flat}`}>{children}</div>
       ) : (
         <>
           {shown.contacts.length > 0 && <ContactTable base={base} contacts={shown.contacts} />}
           {(shown.page > 0 || shown.hasMore) && (
-            <div className="flex items-center gap-3 text-sm">
+            <div className="flex items-center gap-3 border-t px-4 py-3 text-sm">
               {shown.page > 0 && (
                 <Button type="button" variant="outline" disabled={busy} onClick={() => run(shown.q, shown.page - 1)}>
                   Previous page

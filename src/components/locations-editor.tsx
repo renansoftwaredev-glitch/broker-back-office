@@ -70,14 +70,14 @@ function LocationForm({ clientId, clientTimeZone, timeZones, location }: Zones &
 
 export function LocationsEditor({ clientId, locations, ...zones }: Zones & { clientId: number; locations: LocationRow[] }) {
   return (
-    <section aria-labelledby="locations-heading" className="flex flex-col gap-3">
+    <section aria-labelledby="locations-heading" className="card flex min-w-0 flex-col gap-3 p-5">
       <h2 id="locations-heading" className="section-title">Locations</h2>
       {locations.length === 0 ? (
-        <p>No locations yet.</p>
+        <p className="meta">No locations yet.</p>
       ) : (
         <ul aria-labelledby="locations-heading" className="flex flex-col gap-3">
           {locations.map((location) => (
-            <li key={location.id} className="flex flex-col gap-3 rounded-lg border p-4">
+            <li key={location.id} className="flex flex-col gap-3 rounded-md border p-4">
               <h3 className="font-medium break-words">{location.name}</h3>
               <Details
                 items={[

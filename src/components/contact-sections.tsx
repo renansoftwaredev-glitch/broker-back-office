@@ -7,7 +7,7 @@ import { formatCustomValue, formatDateTime, stageChangeText } from "@/lib/format
 
 export function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <section aria-labelledby={`${id}-heading`} className="flex flex-col gap-3">
+    <section aria-labelledby={`${id}-heading`} className="card flex min-w-0 flex-col gap-3 p-5">
       <h2 id={`${id}-heading`} className="section-title">{title}</h2>
       {children}
     </section>
@@ -16,11 +16,11 @@ export function Section({ id, title, children }: { id: string; title: string; ch
 
 export function Details({ items }: { items: [label: string, value: ReactNode][] }) {
   return (
-    <dl className="grid grid-cols-[minmax(8rem,12rem)_1fr] gap-x-4 gap-y-2 text-sm">
+    <dl className="grid grid-cols-[100px_minmax(0,1fr)] gap-x-4 gap-y-3 text-sm">
       {items.map(([label, value]) => (
         <div key={label} className="contents">
-          <dt className="text-muted-foreground">{label}</dt>
-          <dd className="break-words">{value || "Not set"}</dd>
+          <dt className="text-muted-foreground break-words">{label}</dt>
+          <dd className="min-w-0 break-words">{value || "Not set"}</dd>
         </div>
       ))}
     </dl>
@@ -57,17 +57,21 @@ type TaskRow = { id: number; title: string; due_at: string | null; done_at: stri
 
 // Open tasks first, then the done ones. Due times are shown in the client's time zone.
 export function TaskList({ tasks, timeZone, empty }: { tasks: TaskRow[]; timeZone: string; empty: string }) {
-  if (tasks.length === 0) return <p>{empty}</p>;
+  if (tasks.length === 0) return <p className="meta">{empty}</p>;
   const when = (iso: string) => formatDateTime(iso, timeZone);
   return (
-    <ul className="flex flex-col gap-2">
+    <ul className="flex flex-col">
       {[...tasks.filter((t) => !t.done_at), ...tasks.filter((t) => t.done_at)].map((task) => (
-        <li key={task.id} className="flex flex-wrap items-center gap-3">
-          <span className={task.done_at ? "line-through" : undefined}>{task.title}</span>
-          <span className="text-sm text-muted-foreground">
-            {task.done_at ? `Done ${when(task.done_at)}` : task.due_at ? `Due ${when(task.due_at)}` : "No due date"}
-          </span>
-          {!task.done_at && <DoneButton taskId={task.id} title={task.title} />}
+        <li key={task.id} className="flex items-start justify-between gap-3 border-b py-3 first:pt-0 last:border-b-0 last:pb-0">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className={`font-medium break-words ${task.done_at ? "line-through" : ""}`}>{task.title}</span>
+            <span className="meta">{task.done_at ? `Done ${when(task.done_at)}` : task.due_at ? `Due ${when(task.due_at)}` : "No due date"}</span>
+          </div>
+          {!task.done_at && (
+            <div className="flex shrink-0 flex-col items-end gap-1">
+              <DoneButton taskId={task.id} title={task.title} />
+            </div>
+          )}
         </li>
       ))}
     </ul>
@@ -90,15 +94,15 @@ const NO_NAMES: ReadonlyMap<number, string> = new Map();
 
 // stageNames and dealNames (by id) turn a stage change into "Furnace replacement: Moved from New Lead to Sold".
 export function Timeline({ activities, timeZone, stageNames = NO_NAMES, dealNames = NO_NAMES }: { activities: Activity[]; timeZone: string; stageNames?: ReadonlyMap<number, string>; dealNames?: ReadonlyMap<number, string> }) {
-  if (activities.length === 0) return <p>Nothing yet. Notes and changes will appear here.</p>;
+  if (activities.length === 0) return <p className="meta">Nothing yet. Notes and changes will appear here.</p>;
   return (
     <ol className="flex flex-col gap-3">
       {activities.map((activity) => {
         const body = typeof activity.body === "object" && activity.body !== null && !Array.isArray(activity.body) ? activity.body : {};
         const text = "text" in body && typeof body.text === "string" ? body.text : activity.type === "stage_change" ? stageChangeText(body, stageNames, dealNames.get(activity.opportunity_id ?? 0)) : "";
         return (
-          <li key={activity.id} className="rounded-lg border p-3">
-            <p className="text-sm text-muted-foreground">
+          <li key={activity.id} className="min-w-0 rounded-md border p-3">
+            <p className="meta">
               {ACTIVITY_LABEL[activity.type] ?? activity.type},{" "}
               <time dateTime={activity.created_at}>{formatDateTime(activity.created_at, timeZone)}</time>
             </p>

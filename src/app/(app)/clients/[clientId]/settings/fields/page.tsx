@@ -21,7 +21,7 @@ export default async function FieldsSettingsPage({ params }: PageProps<"/clients
   // toFieldDefs keeps only the strings of the options; the id and object travel alongside.
   const fields = defs.map((def) => ({ ...toFieldDefs([def])[0]!, id: def.id, object: def.object }));
   return (
-    <div className="flex flex-col gap-8">
+    <div className="flex flex-col gap-6">
       <p className="text-sm text-muted-foreground">
         Custom fields appear on the forms for contacts, companies and opportunities, in this order. A field&apos;s key and type are fixed once it is created.
       </p>

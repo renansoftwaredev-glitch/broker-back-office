@@ -1,30 +1,22 @@
 "use client";
 
-import { useRef } from "react";
+import { Collapsible, useCloseCollapsible } from "@/components/collapsible";
 import { ContactForm, type ContactValues } from "@/components/contact-form";
 import type { FieldDef } from "@/lib/fields/form";
 
-// The contact's edit form behind a native disclosure: keyboard operable, and closed again (with focus back on its
-// summary) once the changes are saved.
-export function EditContact(props: { clientId: number; contactId: number; fields: FieldDef[]; tagOptions: string[]; values: ContactValues }) {
-  const details = useRef<HTMLDetailsElement>(null);
-  const { contactId, values, ...rest } = props;
+type Props = { clientId: number; contactId: number; fields: FieldDef[]; tagOptions: string[]; values: ContactValues };
+
+// The form inside the disclosure: once the changes are saved the disclosure closes and focus returns to its summary.
+function Form({ contactId, values, ...rest }: Props) {
+  const close = useCloseCollapsible();
+  return <ContactForm {...rest} edit={{ contactId, values, onSaved: close }} />;
+}
+
+// The contact's edit form behind a disclosure (keyboard operable), closed again once the changes are saved.
+export function EditContact(props: Props) {
   return (
-    <details ref={details} className="rounded-lg border p-4">
-      <summary className="cursor-pointer font-medium">Edit contact</summary>
-      <div className="mt-4">
-        <ContactForm
-          {...rest}
-          edit={{
-            contactId,
-            values,
-            onSaved: () => {
-              if (details.current) details.current.open = false;
-              details.current?.querySelector("summary")?.focus();
-            },
-          }}
-        />
-      </div>
-    </details>
+    <Collapsible title="Edit contact">
+      <Form {...props} />
+    </Collapsible>
   );
 }

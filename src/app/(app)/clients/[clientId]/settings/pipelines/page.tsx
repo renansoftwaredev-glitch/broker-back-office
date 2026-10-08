@@ -14,7 +14,7 @@ export default async function PipelinesSettingsPage({ params }: PageProps<"/clie
   const pipelines = rows(pipelineRows, "load the pipelines");
   const stages = rows(stageRows, "load the stages");
   return (
-    <div className="flex flex-col gap-8">
+    <div className="flex flex-col gap-6">
       <p className="text-sm text-muted-foreground">
         Stages are shown in the order the board lists them. A stage&apos;s type (open, won or lost) is fixed once it is created, and a
         pipeline keeps at least one open stage, exactly one won stage and at least one lost stage.

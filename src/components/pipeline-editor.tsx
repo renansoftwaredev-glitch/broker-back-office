@@ -24,7 +24,7 @@ export function PipelineEditor({ clientId, pipeline, stages }: { clientId: numbe
   const kinds = STAGE_KINDS.filter(([kind]) => kind !== "won" || !stages.some((s) => s.kind === "won"));
   const heading = `pipeline-${pipeline.id}`;
   return (
-    <section aria-labelledby={heading} className="flex flex-col gap-3">
+    <section aria-labelledby={heading} className="card flex min-w-0 flex-col gap-3 p-5">
       <h2 ref={title} id={heading} tabIndex={-1} className="section-title rounded-sm">
         {pipeline.name}
       </h2>
@@ -38,11 +38,11 @@ export function PipelineEditor({ clientId, pipeline, stages }: { clientId: numbe
       <p role="status" className="sr-only">{announcement}</p>
       <FormError id={`${heading}-error`} message={error} />
       {stages.length === 0 ? (
-        <p>This pipeline has no stages yet. A pipeline needs at least one open stage, one won stage and one lost stage.</p>
+        <p className="meta">This pipeline has no stages yet. A pipeline needs at least one open stage, one won stage and one lost stage.</p>
       ) : (
         <ol aria-label={`Stages of ${pipeline.name}`} className="flex flex-col gap-3">
           {stages.map((stage, index) => (
-            <li key={stage.id} className="flex flex-wrap items-start justify-between gap-3 rounded-lg border p-4">
+            <li key={stage.id} className="flex flex-wrap items-start justify-between gap-3 rounded-md border p-4">
               <div className="min-w-0">
                 <h3 className="font-medium break-words">{stage.name}</h3>
                 <p className="text-sm text-muted-foreground">{stageKindLabel(stage.kind)}, fixed once the stage is created</p>

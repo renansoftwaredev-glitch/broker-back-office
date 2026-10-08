@@ -48,46 +48,53 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     custom: Object.fromEntries(fieldDefs.map((def) => [def.key, customFormValue(def.type, custom[def.key])])),
   };
 
+  // One column, two from 1280 px wide: the deal and its fields on the left, its tasks and history on the right.
   return (
-    <div className="flex flex-col gap-8">
+    <div className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-col gap-2">
         <AppLink href={`/clients/${clientId}/pipelines?pipeline=${deal.pipeline_id}`} className="w-fit text-sm">Back to pipeline</AppLink>
-        <h1 className="page-title">{deal.name}</h1>
+        <h1 className="page-title min-w-0 break-words">{deal.name}</h1>
       </div>
 
-      <Section id="details" title="Details">
-        <Details
-          items={[
-            ["Pipeline", one(deal.pipelines)?.name],
-            ["Stage", stageNames.get(deal.stage_id)],
-            ["Status", <StatusBadge key="status" status={deal.status} />], // key: the tuple is an array literal to the lint rule
-            ["Value", formatMoney(deal.value_cents)],
-            ["Contact", contact && deal.contact_id ? <AppLink href={`/clients/${clientId}/contacts/${deal.contact_id}`}>{contactName(contact)}</AppLink> : null],
-            ["Closed", deal.closed_at ? when(deal.closed_at) : "Still open"],
-            ["Added", when(deal.created_at)],
-          ]}
-        />
-        <MoveStageForm id={id} stages={stages} current={deal.stage_id} />
-      </Section>
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-2">
+        <div className="flex min-w-0 flex-col gap-6">
+          <Section id="details" title="Details">
+            <Details
+              items={[
+                ["Pipeline", one(deal.pipelines)?.name],
+                ["Stage", stageNames.get(deal.stage_id)],
+                ["Status", <StatusBadge key="status" status={deal.status} />], // key: the tuple is an array literal to the lint rule
+                ["Value", formatMoney(deal.value_cents)],
+                ["Contact", contact && deal.contact_id ? <AppLink href={`/clients/${clientId}/contacts/${deal.contact_id}`}>{contactName(contact)}</AppLink> : null],
+                ["Closed", deal.closed_at ? when(deal.closed_at) : "Still open"],
+                ["Added", when(deal.created_at)],
+              ]}
+            />
+            <MoveStageForm id={id} stages={stages} current={deal.stage_id} />
+          </Section>
 
-      <EditOpportunity clientId={clientId} id={id} fields={fieldDefs} values={values} />
+          <EditOpportunity clientId={clientId} id={id} fields={fieldDefs} values={values} />
 
-      {fieldDefs.length > 0 && (
-        <Section id="fields" title="Custom fields">
-          <CustomFields defs={fieldDefs} values={custom} />
-        </Section>
-      )}
+          {fieldDefs.length > 0 && (
+            <Section id="fields" title="Custom fields">
+              <CustomFields defs={fieldDefs} values={custom} />
+            </Section>
+          )}
+        </div>
 
-      <Section id="tasks" title="Tasks">
-        <TaskList tasks={rows(taskRows, "load the tasks")} timeZone={client.timezone} empty="No tasks for this opportunity." />
-        <Collapsible title="New task">
-          <TaskForm clientId={clientId} contactId={deal.contact_id} opportunityId={id} timeZone={client.timezone} userId={userId} />
-        </Collapsible>
-      </Section>
+        <div className="flex min-w-0 flex-col gap-6">
+          <Section id="tasks" title="Tasks">
+            <TaskList tasks={rows(taskRows, "load the tasks")} timeZone={client.timezone} empty="No tasks for this opportunity." />
+            <Collapsible title="New task">
+              <TaskForm clientId={clientId} contactId={deal.contact_id} opportunityId={id} timeZone={client.timezone} userId={userId} />
+            </Collapsible>
+          </Section>
 
-      <Section id="history" title="History">
-        <Timeline activities={rows(history, "load the history")} timeZone={client.timezone} stageNames={stageNames} />
-      </Section>
+          <Section id="history" title="History">
+            <Timeline activities={rows(history, "load the history")} timeZone={client.timezone} stageNames={stageNames} />
+          </Section>
+        </div>
+      </div>
     </div>
   );
 }

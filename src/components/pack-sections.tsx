@@ -1,21 +1,11 @@
-import type { ReactNode } from "react";
+import { Section } from "@/components/contact-sections";
 import { describeFilter } from "@/lib/packs/describe";
 import type { PackDefinition } from "@/lib/packs/schema";
 import { OBJECTS, fieldTypeLabel, stageKindLabel } from "@/lib/settings/labels";
 
-// Read-only sections of a pack's detail page (server components). The pack's own names are shown, not its keys, where it has them.
+// Read-only sections of a pack's detail page (server components), each one a card. The pack's own names are shown, not its keys, where it has them.
 
-
-function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
-  return (
-    <section aria-labelledby={`${id}-heading`} className="flex flex-col gap-3">
-      <h2 id={`${id}-heading`} className="section-title">{title}</h2>
-      {children}
-    </section>
-  );
-}
-
-const none = (what: string) => <p>This pack has no {what}.</p>;
+const none = (what: string) => <p className="meta">This pack has no {what}.</p>;
 
 export function PackPipelines({ pipelines }: Pick<PackDefinition, "pipelines">) {
   return (
@@ -47,7 +37,8 @@ export function PackFields({ fields }: Pick<PackDefinition, "fields">) {
         return (
           <div key={object} className="flex flex-col gap-2">
             <h3 className="font-medium">{label} fields</h3>
-            <div className="overflow-x-auto">
+            {/* the table bleeds to the card's edges and scrolls inside the card when the window is narrower */}
+            <div className="-mx-5 overflow-x-auto">
               <table className="data-table">
                 <caption className="sr-only">{label} fields</caption>
                 <thead>
@@ -82,7 +73,7 @@ export function PackTags({ tags }: Pick<PackDefinition, "tags">) {
     <Section id="tags" title="Tags">
       {tags.length === 0 ? none("suggested tags") : (
         <ul className="flex flex-wrap gap-2 text-sm">
-          {tags.map((tag) => <li key={tag} className="rounded-lg border px-3 py-1">{tag}</li>)}
+          {tags.map((tag) => <li key={tag} className="inline-flex h-6 items-center rounded-sm border bg-muted px-2 text-xs">{tag}</li>)}
         </ul>
       )}
     </Section>
@@ -112,7 +103,7 @@ export function PackFlags({ flags }: { flags: string[] }) {
     <Section id="flags" title="Compliance flags">
       {flags.length === 0 ? none("compliance flags") : (
         <ul className="flex flex-wrap gap-2 text-sm">
-          {flags.map((flag) => <li key={flag} className="rounded-lg border px-3 py-1"><code>{flag}</code></li>)}
+          {flags.map((flag) => <li key={flag} className="inline-flex h-6 items-center rounded-sm border bg-muted px-2 text-xs"><code>{flag}</code></li>)}
         </ul>
       )}
     </Section>

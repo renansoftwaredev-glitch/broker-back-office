@@ -12,10 +12,10 @@ export function EmptyFields({ labels }: { labels: string[] }) {
       <Button type="button" variant="outline" size="sm" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)} className="w-fit">
         {open ? "Hide empty fields" : `Show ${labels.length} empty ${labels.length === 1 ? "field" : "fields"}`}
       </Button>
-      <dl id={listId} hidden={!open} className="grid grid-cols-[minmax(8rem,12rem)_1fr] gap-x-4 gap-y-2 text-sm">
+      <dl id={listId} hidden={!open} className="grid grid-cols-[100px_minmax(0,1fr)] gap-x-4 gap-y-3 text-sm">
         {labels.map((label) => (
           <div key={label} className="contents">
-            <dt className="text-muted-foreground">{label}</dt>
+            <dt className="text-muted-foreground break-words">{label}</dt>
             <dd>Not set</dd>
           </div>
         ))}

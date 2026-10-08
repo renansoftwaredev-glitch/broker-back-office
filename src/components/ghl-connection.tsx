@@ -1,5 +1,6 @@
 "use client";
 
+import { CircleCheck, CircleDot, TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useId, useState } from "react";
 import { FormError, TextField } from "@/components/text-field";
@@ -7,10 +8,11 @@ import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { saveGhlConnection } from "@/lib/actions/ghl";
 
+// The same pill as StatusBadge (an icon and a word on a token fill), with this screen's own three words.
 const BADGE = {
-  connected: { text: "Connected", className: "border-green-700 text-green-800 dark:border-green-500 dark:text-green-400" },
-  invalid: { text: "Invalid", className: "border-destructive text-destructive" },
-  none: { text: "Not connected", className: "border-border text-muted-foreground" },
+  connected: { text: "Connected", Icon: CircleCheck, className: "bg-success-soft text-success" },
+  invalid: { text: "Invalid", Icon: TriangleAlert, className: "bg-destructive-soft text-destructive" },
+  none: { text: "Not connected", Icon: CircleDot, className: "bg-secondary text-secondary-foreground" },
 } as const;
 
 // The client's GHL connection: its status, and the form that checks a token with GHL and saves it.
@@ -62,10 +64,14 @@ export function GhlConnection({
   }
 
   return (
-    <section aria-labelledby="ghl-heading" className="flex max-w-xl flex-col gap-4">
+    <section aria-labelledby="ghl-heading" className="card flex max-w-xl flex-col gap-4 p-5">
       <h2 id="ghl-heading" className="section-title">GoHighLevel connection</h2>
       <p>
-        Status: <span className={`inline-block rounded-full border px-2 py-0.5 text-xs font-medium ${badge.className}`}>{badge.text}</span>
+        Status:{" "}
+        <span className={`inline-flex h-6 items-center gap-1 rounded-full px-2 align-middle text-xs font-medium whitespace-nowrap ${badge.className}`}>
+          <badge.Icon aria-hidden="true" className="size-3.5 shrink-0" />
+          {badge.text}
+        </span>
         {checkedAt && <span className="ml-2 text-sm text-muted-foreground">Last checked {checkedAt}</span>}
       </p>
       {status === "invalid" && <p className="text-sm">GHL rejected the saved token, so syncing stopped. Enter a new token to connect again, then start a new sync.</p>}

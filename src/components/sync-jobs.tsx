@@ -1,3 +1,4 @@
+import { Check } from "lucide-react";
 import { AppLink } from "@/components/app-link";
 import { JobActions } from "@/components/sync-actions";
 import { formatDateTime } from "@/lib/format";
@@ -17,10 +18,11 @@ export type JobRow = {
 
 
 // The client's recent sync jobs, newest first. `base` is /clients/<id>/settings/sync; `selected` is the job whose errors are listed below.
+// It goes in a card that has padding: the table bleeds to the card's edges and scrolls inside the card when the window is narrower than it.
 export function JobsTable({ jobs, base, timeZone, selected }: { jobs: JobRow[]; base: string; timeZone: string; selected: number | null }) {
   const when = (iso: string | null) => (iso ? formatDateTime(iso, timeZone) : "—");
   return (
-    <div className="overflow-x-auto">
+    <div className="-mx-5 overflow-x-auto">
       <table className="data-table">
         <caption className="sr-only">Sync jobs</caption>
         <thead>
@@ -52,6 +54,13 @@ export function JobsTable({ jobs, base, timeZone, selected }: { jobs: JobRow[]; 
               <td>{when(job.finished_at)}</td>
               <td>
                 <JobActions jobId={job.id} active={job.status === "queued" || job.status === "running"} errorsHref={`${base}?job=${job.id}`} />
+                {/* the selected row is told by a word and an icon as well as its tint (not in the first cell: that one reads "#<id>") */}
+                {job.id === selected && (
+                  <span className="mt-1 flex items-center gap-1 text-xs font-medium">
+                    <Check aria-hidden="true" className="size-3.5 shrink-0" />
+                    Selected
+                  </span>
+                )}
               </td>
             </tr>
           ))}
@@ -67,12 +76,12 @@ export type ErrorRow = { id: number; record_type: string; record_id: string | nu
 export function ErrorsTable({ errors, jobId, page, hasMore, base }: { errors: ErrorRow[]; jobId: number; page: number; hasMore: boolean; base: string }) {
   const link = (to: number) => `${base}?job=${jobId}&page=${to + 1}`;
   return (
-    <section aria-labelledby="errors-heading" className="flex flex-col gap-3">
+    <section aria-labelledby="errors-heading" className="card flex min-w-0 flex-col gap-3 p-5">
       <h2 id="errors-heading" className="section-title">Errors of job #{jobId}</h2>
       {errors.length === 0 ? (
-        <p>{page > 0 ? "No more errors." : "No errors were recorded for this job."}</p>
+        <p className="meta">{page > 0 ? "No more errors." : "No errors were recorded for this job."}</p>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="-mx-5 overflow-x-auto">
           <table className="data-table">
             <caption className="sr-only">Records of job {jobId} that could not be synced</caption>
             <thead>

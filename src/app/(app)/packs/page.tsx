@@ -20,16 +20,16 @@ export default async function PacksPage() {
   const archetypeName = (archetype: string) => byKey.get(archetype)?.[0]?.name ?? archetype;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
       <h1 className="page-title">Packs</h1>
-      <p className="text-sm text-muted-foreground">
+      <p className="meta">
         A pack is the starting setup (pipelines, fields, tags, saved segments) a client gets when it is created. A client keeps its own copy, so
         changing a client&apos;s setup never changes a pack.
       </p>
       {packs.length === 0 ? (
-        <p>No packs yet. Run npm run seed:packs to load them.</p>
+        <p className="meta">No packs yet. Run npm run seed:packs to load them.</p>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="card overflow-x-auto">
           <table className="data-table">
             <caption className="sr-only">Packs</caption>
             <thead>
@@ -43,11 +43,11 @@ export default async function PacksPage() {
               {packs.map(({ latest, versions }) => (
                 <tr key={latest.key}>
                   <th scope="row">
-                    <AppLink href={`/packs/${latest.key}/${latest.version}`}>{latest.name}</AppLink>
+                    <AppLink href={`/packs/${latest.key}/${latest.version}`} className="font-medium">{latest.name}</AppLink>
                   </th>
                   <td><code>{latest.key}</code></td>
                   <td>{archetypeName(latest.archetype)}</td>
-                  <td>{latest.version}</td>
+                  <td className="tabular-nums">{latest.version}</td>
                   <td>
                     <ul className="flex flex-wrap gap-x-3">
                       {versions.map((pack) => (
