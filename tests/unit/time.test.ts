@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDays, cityOf, daysBetween, localPeriod, wallClockToIso } from "@/lib/time";
+import { addDays, cityOf, daysBetween, localDate, localPeriod, wallClockToIso } from "@/lib/time";
 
 const NY = "America/New_York";
 
@@ -206,5 +206,23 @@ describe("addDays", () => {
 
   it("agrees with daysBetween", () => {
     expect(daysBetween("2026-10-08", addDays("2026-10-08", 45))).toBe(45);
+  });
+});
+
+describe("localDate", () => {
+  it("is the client calendar date", () => {
+    expect(localDate(new Date("2026-10-09T03:30:00Z"), "America/Chicago")).toBe("2026-10-08");
+    expect(localDate(new Date("2026-10-09T03:30:00Z"), "Asia/Tokyo")).toBe("2026-10-09");
+  });
+
+  it("changes at the zone local midnight, on both sides of a daylight-saving change", () => {
+    expect(localDate(new Date("2026-10-09T04:59:59Z"), "America/Chicago")).toBe("2026-10-08"); // 23:59:59 CDT
+    expect(localDate(new Date("2026-10-09T05:00:00Z"), "America/Chicago")).toBe("2026-10-09");
+    expect(localDate(new Date("2026-11-02T05:59:59Z"), "America/Chicago")).toBe("2026-11-01"); // 23:59:59 CST
+    expect(localDate(new Date("2026-11-02T06:00:00Z"), "America/Chicago")).toBe("2026-11-02");
+  });
+
+  it("zero-pads the month and day", () => {
+    expect(localDate(new Date("2026-01-02T12:00:00Z"), "UTC")).toBe("2026-01-02");
   });
 });

@@ -60,6 +60,16 @@ export const daysBetween = (from: string, to: string): number => Math.round((dat
 // Throws a RangeError on a malformed date.
 export const addDays = (date: string, days: number): string => new Date(dateMs(date) + days * DAY).toISOString().slice(0, 10);
 
+// The "YYYY-MM-DD" calendar date it is at `now` in `timeZone`. Throws a RangeError for a time zone name Intl does not know.
+export function localDate(now: Date, timeZone: string): string {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" })
+      .formatToParts(now)
+      .map((part) => [part.type, part.value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
 // The city a time zone names, for display: "America/New_York" is "New York", "UTC" stays "UTC".
 export const cityOf = (timeZone: string): string => (timeZone.split("/").pop() ?? timeZone).replaceAll("_", " ");
 

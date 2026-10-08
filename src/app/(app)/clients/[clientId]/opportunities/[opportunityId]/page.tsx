@@ -1,10 +1,12 @@
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
+import { ChecklistButton } from "@/components/checklist-button";
 import { TaskForm } from "@/components/contact-forms";
 import { Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { MoveStageForm } from "@/components/move-stage-form";
 import { EditOpportunity } from "@/components/opportunity-form";
 import { StatusBadge } from "@/components/status-badge";
+import { checklistOf } from "@/lib/checklists";
 import { getClient, getUserId, one, parseId, row, rows } from "@/lib/data/load";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { contactName, formatDateTime, formatMoney } from "@/lib/format";
@@ -30,7 +32,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
       .select("id, name, value_cents, status, closed_at, created_at, custom, pipeline_id, stage_id, contact_id, pipelines(name), contacts(first_name, last_name, email, phone)")
       .match({ ...mine, id })
       .maybeSingle(),
-    supabase.from("pipeline_stages").select("id, name, pipeline_id").match(mine).order("position").order("id"),
+    supabase.from("pipeline_stages").select("id, name, pipeline_id, checklist").match(mine).order("position").order("id"),
     supabase.from("field_definitions").select("key, label, type, options, required").match({ ...mine, object: "opportunity" }).order("position"),
     supabase.from("tasks").select("id, title, due_at, done_at").match({ ...mine, opportunity_id: id }).order("due_at", { nullsFirst: false }),
     supabase.from("activities").select("id, type, body, created_at").match({ ...mine, opportunity_id: id }).order("created_at", { ascending: false }).limit(HISTORY_LIMIT),
@@ -39,6 +41,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const stages = rows(stageRows, "load the stages").filter((s) => s.pipeline_id === deal.pipeline_id);
   const stageNames = new Map(stages.map((s) => [s.id, s.name]));
   const contact = one(deal.contacts);
+  const checklist = checklistOf(stages.find((s) => s.id === deal.stage_id)?.checklist);
   const fieldDefs = toFieldDefs(rows(defs, "load the custom fields"));
   const custom = typeof deal.custom === "object" && !Array.isArray(deal.custom) ? deal.custom : {};
   const when = (iso: string) => formatDateTime(iso, client.timezone);
@@ -84,6 +87,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
 
         <div className="flex min-w-0 flex-col gap-6">
           <Section id="tasks" title="Tasks">
+            {checklist.length > 0 && <ChecklistButton opportunityId={id} count={checklist.length} />}
             <TaskList tasks={rows(taskRows, "load the tasks")} timeZone={client.timezone} empty="No tasks for this opportunity." />
             <Collapsible flat title="New task">
               <TaskForm clientId={clientId} contactId={deal.contact_id} opportunityId={id} timeZone={client.timezone} userId={userId} />

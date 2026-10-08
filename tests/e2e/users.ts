@@ -155,6 +155,24 @@ export async function seedLongContact(clientId: number, email: string, source: s
   return row.contact_id;
 }
 
+// For a client built from the ai-agency pack: contact "Casey Checklist" with a won deal "Checklist live" at Onboarding / Live (which has a
+// checklist of five tasks) and an open deal "Checklist sourced" at Sales / Sourced (which has none). Returns the deal ids.
+export async function seedChecklistDeals(clientId: number): Promise<{ live: number; sourced: number }> {
+  const admin = adminClient();
+  const must = <T>(result: { data: T; error: Error | null }, what: string): NonNullable<T> => {
+    if (result.error || result.data === null) throw new Error(`Could not ${what}: ${result.error?.message ?? "no row"}`);
+    return result.data as NonNullable<T>;
+  };
+  const contact = must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Casey", last_name: "Checklist" }).select("id").single(), "make the contact");
+  const deal = async (pipelineKey: string, stageKey: string, name: string, won: boolean) => {
+    const pipeline = must(await admin.from("pipelines").select("id").match({ client_id: clientId, key: pipelineKey }).single(), `find pipeline ${pipelineKey}`);
+    const stage = must(await admin.from("pipeline_stages").select("id").match({ pipeline_id: pipeline.id, key: stageKey }).single(), `find stage ${stageKey}`);
+    const row = { client_id: clientId, pipeline_id: pipeline.id, stage_id: stage.id, contact_id: contact.id, name, ...(won ? { status: "won", closed_at: new Date().toISOString() } : {}) };
+    return must(await admin.from("opportunities").insert(row).select("id").single(), `make deal ${name}`).id;
+  };
+  return { live: await deal("delivery", "live", "Checklist live", true), sourced: await deal("sales", "sourced", "Checklist sourced", false) };
+}
+
 // Deletes one agency; its members' memberships and all its clients' data go with it (on delete cascade).
 export async function deleteAgency(id: number) {
   const { error } = await adminClient().from("agencies").delete().eq("id", id);
