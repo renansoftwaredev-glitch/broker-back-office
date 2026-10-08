@@ -220,6 +220,9 @@ test.describe.serial("design pass", () => {
       await page.goto(`/clients/${clientA}/pipelines`);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     }
+    const rail = page.getByRole("navigation", { name: "Jump to stage" });
+    expect(await rail.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    for (const cell of await rail.getByRole("listitem").all()) expect((await cell.boundingBox())!.width).toBeGreaterThanOrEqual(112);
   });
 
   test("empty states: icon tile, title and one sentence", async ({ page }) => {

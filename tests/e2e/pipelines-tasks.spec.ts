@@ -130,6 +130,8 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await expect(stage.locator("option:checked")).toHaveText("Diagnostic Complete");
     await page.keyboard.press("ArrowUp");
     await expect(stage.locator("option:checked")).toHaveText("Dispatched / Diagnostic Booked");
+    // The closed select may cut a long name off, but hover and assistive tech get all of it.
+    await expect(stage).toHaveAttribute("title", "Dispatched / Diagnostic Booked");
     await page.waitForTimeout(500); // a move, if one were sent, would have arrived by now
     await expect(card(page, "New Lead", keyboardDeal)).toBeVisible();
     await expect(page.getByRole("status")).toHaveText("");

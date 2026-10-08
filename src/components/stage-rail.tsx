@@ -25,7 +25,7 @@ export function StageRail({ stages, totals }: { stages: BoardStage[]; totals: St
                   {kind && <kind.Icon aria-hidden="true" className={`size-3.5 shrink-0 ${kind.tone}`} />}
                   <span className="truncate" title={stage.name}>{stage.name}</span>
                 </span>
-                <span className="text-[0.9375rem] font-semibold tabular-nums">{formatMoney(total.value_cents)}</span>
+                <span className="text-[0.9375rem] font-semibold tabular-nums [overflow-wrap:anywhere]">{formatMoney(total.value_cents)}</span>
                 <span className="text-xs text-muted-foreground tabular-nums">
                   {total.deals} {total.deals === 1 ? "deal" : "deals"}
                 </span>
