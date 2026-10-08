@@ -320,3 +320,10 @@ RLS is the same as for `proposals`. Users get select and insert only.
 8. **Annual prepay discount.** (Recommended: about 17%, two months free, like HighLevel's $970 a year against $97 a month, catalog §1.)
 9. **Option A default plan.** (Recommended: Growth. Use Complete for shops with more than about $3M in revenue or 300+ maintenance members, as the template says.)
 10. **Breakdown-only send** (moves the deal to Breakdown delivered). (Recommended: yes. It matches your pipeline stage and the Discovery held checklist.)
+
+## Renan's answers (2026-10-08)
+
+Approved as written, with every recommended default in "Decisions for Renan":
+- Decision 2: services Trifecta delivers today on GoHighLevel count as live module by module, once each passes the internal test with one real client, marked "managed stack". Missed-call text-back stays out until counsel confirms.
+- Decisions 3–10: as recommended (planned modules shown under "When these ship (not counted)"; hourly wage hidden by default with a per-proposal checkbox; 30-day link expiry and price validity; staff get no proposal access; guarantee 98% of calls answered and 95% of texts within 60 seconds, counsel reviews wording before the first send; about 17% annual prepay discount; Option A defaults to Growth; breakdown-only send allowed).
+- Decision 1 (plan prices) stays Renan's open item: he enters them on `/agency/offer`; sending is blocked until he does.
