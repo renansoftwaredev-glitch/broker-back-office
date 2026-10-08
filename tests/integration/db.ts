@@ -1,0 +1,105 @@
+// Helpers for the integration tests: the service-role client of the LOCAL Supabase, and a fixture that makes an agency with clients,
+// GHL connections (a token in Vault), contacts and sync jobs, and removes them again. Never import from app code.
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { Database, Tables, TablesUpdate } from "@/lib/database.types";
+
+const need = (name: string) => {
+  const value = process.env[name];
+  if (!value) throw new Error(`Missing ${name} (copy .env.example to .env.local and fill it from \`npx supabase status\`)`);
+  return value;
+};
+
+// The tests create and delete rows and read tokens, so they only ever talk to a local Supabase.
+export function localAdmin(): SupabaseClient<Database> {
+  const url = need("NEXT_PUBLIC_SUPABASE_URL");
+  const host = new URL(url).hostname;
+  if (host !== "127.0.0.1" && host !== "localhost") throw new Error(`Refusing to run integration tests against ${host}: point .env.local at the local Supabase.`);
+  return createClient<Database>(url, need("SUPABASE_SERVICE_ROLE_KEY"), { auth: { autoRefreshToken: false, persistSession: false } });
+}
+
+/** The finished_at that `cancel` writes: a time the worker would never write, so a test sees whether the worker overwrote it. */
+export const CANCELLED_AT = "2000-01-01T00:00:00.000Z";
+
+export type TestClient = { id: number; name: string; locationId: string; token: string };
+type JobOptions = { direction?: "export" | "import"; mode?: "contacts_only" | "full" };
+
+const ok = <T>(result: { data: T; error: { code?: string; message?: string } | null }, what: string): NonNullable<T> => {
+  if (result.error || result.data === null) throw new Error(`fixture: could not ${what}: ${result.error?.code} ${result.error?.message}`);
+  return result.data as NonNullable<T>;
+};
+
+export class Fixture {
+  private constructor(
+    readonly admin: SupabaseClient<Database>,
+    readonly agencyId: number,
+  ) {}
+
+  static async create(admin = localAdmin()) {
+    const agency = ok(await admin.from("agencies").insert({ name: `Integration ${Date.now()}` }).select("id").single(), "make the agency");
+    return new Fixture(admin, agency.id);
+  }
+
+  /** Removes the agency; its clients, connections (and their Vault tokens), contacts and jobs go with it. */
+  async cleanup() {
+    const { error } = await this.admin.from("agencies").delete().eq("id", this.agencyId);
+    if (error) throw new Error(`fixture: could not remove the agency: ${error.code}`);
+  }
+
+  /** Removes the clients (and with them their connections, contacts and jobs), so the next test starts with an empty queue. */
+  async resetClients() {
+    const { error } = await this.admin.from("clients").delete().eq("agency_id", this.agencyId);
+    if (error) throw new Error(`fixture: could not remove the clients: ${error.code}`);
+  }
+
+  /** A client with a connected GHL connection and a token in Vault (`connect: false`: no connection at all). */
+  async client(name: string, { connect = true, vault = true }: { connect?: boolean; vault?: boolean } = {}): Promise<TestClient> {
+    const row = ok(await this.admin.from("clients").insert({ agency_id: this.agencyId, name }).select("id").single(), "make a client");
+    const client = { id: row.id, name, locationId: `loc-${name}`, token: `pit-test-token-${name}` };
+    if (connect && vault) {
+      const { error } = await this.admin.rpc("ghl_connection_save", { p_client_id: client.id, p_location_id: client.locationId, p_token: client.token });
+      if (error) throw new Error(`fixture: could not save the connection: ${error.code}`);
+    } else if (connect) {
+      ok(await this.admin.from("ghl_connections").insert({ client_id: client.id, ghl_location_id: client.locationId }).select("id").single(), "make a connection without a token");
+    }
+    return client;
+  }
+
+  async contacts(client: TestClient, count: number) {
+    const rows = Array.from({ length: count }, (_, i) => ({ client_id: client.id, first_name: `Pat${i + 1}`, email: `pat${i + 1}.${client.name.toLowerCase()}@example.com` }));
+    ok(await this.admin.from("contacts").insert(rows).select("id"), "make contacts");
+  }
+
+  async job(client: TestClient, { direction = "export", mode = "contacts_only" }: JobOptions = {}): Promise<number> {
+    return ok(await this.admin.from("sync_jobs").insert({ client_id: client.id, direction, mode }).select("id").single(), "queue a job").id;
+  }
+
+  async jobRow(id: number): Promise<Tables<"sync_jobs">> {
+    return ok(await this.admin.from("sync_jobs").select("*").eq("id", id).single(), "read a job");
+  }
+
+  async connectionRow(client: TestClient): Promise<Tables<"ghl_connections">> {
+    return ok(await this.admin.from("ghl_connections").select("*").eq("client_id", client.id).single(), "read a connection");
+  }
+
+  async setConnection(client: TestClient, values: TablesUpdate<"ghl_connections">) {
+    ok(await this.admin.from("ghl_connections").update(values).eq("client_id", client.id).select("id"), "change a connection");
+  }
+
+  async cancel(jobId: number) {
+    ok(
+      await this.admin.from("sync_jobs").update({ status: "cancelled", locked_until: null, finished_at: CANCELLED_AT }).eq("id", jobId).select("id"),
+      "cancel a job",
+    );
+  }
+
+  /** The worker claims any job in the database, so a job that is not this fixture's would be run by the test. */
+  async assertQueueIsOurs() {
+    const mine = ok(await this.admin.from("clients").select("id").eq("agency_id", this.agencyId), "list the clients").map((c) => c.id);
+    const { data, error } = await this.admin.from("sync_jobs").select("id, client_id").in("status", ["queued", "running"]);
+    if (error) throw new Error(`fixture: could not read the queue: ${error.code}`);
+    const foreign = (data ?? []).filter((job) => !mine.includes(job.client_id));
+    if (foreign.length > 0) {
+      throw new Error(`The local database has queued or running sync jobs that are not this test's (ids ${foreign.map((j) => j.id).join(", ")}). Cancel or delete them, then run again.`);
+    }
+  }
+}

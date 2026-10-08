@@ -10,6 +10,7 @@
     "typecheck": "next typegen && tsc --noEmit",
     "lint": "eslint",
     "test": "vitest run",
+    "test:int": "vitest run --config vitest.integration.config.ts",
     "test:db": "supabase test db",
     "test:e2e": "playwright test",
     "gen:types": "supabase gen types typescript --local > src/lib/database.types.ts",
