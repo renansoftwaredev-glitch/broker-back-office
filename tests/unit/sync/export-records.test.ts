@@ -243,6 +243,7 @@ test.each([
   inGhl.delete(gone);
 
   const second = await runToEnd();
+  expect(ghl.count({ opportunity: "getOpportunity", task: "getTask", note: "getNote" }[type])).toBe(1); // the 404 was checked by reading the record
   expect(store.errors).toEqual([{ type, recordId: String(localId), message: "Deleted in GHL; it will be recreated on the next run" }]);
   expect(store.map.has(key)).toBe(false);
   expect(second.counts[phase]!.failed).toBe(1);
@@ -261,6 +262,7 @@ test("a contact that was deleted in GHL is forgotten, reported, and made again o
   ghl.contacts.delete(gone);
 
   const second = await runToEnd("contacts_only");
+  expect(ghl.count("getContact")).toBe(1);
   expect(store.errors).toEqual([{ type: "contact", recordId: "10", message: "Deleted in GHL; it will be recreated on the next run" }]);
   expect(store.map.has("contact:10")).toBe(false);
   expect(second.counts.contacts).toEqual(n({ updated: 2, failed: 1 }));
@@ -288,6 +290,70 @@ test.each([
   const searches = ghl.argsOf("searchOpportunities").map((a) => a[0] as { contactId: string; startAfterId: string | null });
   expect(searches.filter((s) => s.contactId === ann).map((s) => s.startAfterId)).toEqual([null, "100", "200"]); // three pages, no more
   expect(counts.opportunities).toEqual(n({ mapped, created: 2 - mapped }));
+});
+
+// Ruling 41: a 404 on an update is believed only when reading the record also says 404.
+const STILL_THERE = "GHL answered 404 to an update but the record still exists; check the integration";
+
+test.each([
+  ["opportunity", "updateOpportunity", "getOpportunity", "opportunities", 2],
+  ["task", "updateTask", "getTask", "tasks", 2],
+  ["note", "updateNote", "getNote", "notes", 1],
+] as const)("a 404 on the update of a %s that GHL still has keeps the mapping and reports it", async (type, update, read, phase, total) => {
+  await runToEnd();
+  const mappings = new Map(store.map);
+  const inGhl = { opportunity: ghl.opportunities, task: ghl.tasks, note: ghl.notes }[type];
+  ghl.answerWith(update, 404);
+
+  const second = await runToEnd();
+  expect(store.errors).toHaveLength(total);
+  expect(store.errors.every((e) => e.type === type && e.message === STILL_THERE)).toBe(true);
+  expect(second.counts[phase]).toEqual(n({ failed: total }));
+  expect(ghl.count(read)).toBe(total); // each record was read once
+  expect(store.map).toEqual(mappings); // nothing was forgotten
+
+  ghl.clearFailures();
+  store.errors.length = 0;
+  const third = await runToEnd();
+  expect(third.counts[phase]).toEqual(n({ updated: total }));
+  expect(store.errors).toEqual([]);
+  expect(inGhl.size).toBe(total); // and nothing was made twice
+});
+
+test("a 404 on the update of a contact that GHL still has keeps the mapping and reports it", async () => {
+  await runToEnd("contacts_only");
+  const mappings = new Map(store.map);
+  ghl.answerWith("updateContact", 404);
+
+  const second = await runToEnd("contacts_only");
+  expect(store.errors.map((e) => [e.type, e.message])).toEqual(Array(3).fill(["contact", STILL_THERE]));
+  expect(second.counts.contacts).toEqual(n({ failed: 3 }));
+  expect(store.map).toEqual(mappings);
+  expect(ghl.count("upsertContact")).toBe(3); // no second copy was made
+
+  ghl.clearFailures();
+  expect((await runToEnd("contacts_only")).counts.contacts).toEqual(n({ updated: 3 }));
+});
+
+test("when reading the record after a 404 fails some other way, the mapping stays and that error is the record's", async () => {
+  await runToEnd("contacts_only");
+  const mappings = new Map(store.map);
+  ghl.answerWith("updateContact", 404);
+  ghl.answerWith("getContact", 500);
+
+  await runToEnd("contacts_only");
+  expect(store.errors.map((e) => e.message)).toEqual(Array(3).fill("GHL request failed (HTTP 500): failed"));
+  expect(store.map).toEqual(mappings);
+});
+
+test("an exported contact that lost its email and phone is still updated by its id", async () => {
+  await runToEnd("contacts_only");
+  Object.assign(store.contacts.find((c) => c.id === 11)!, { email: null, phone: null, first_name: "Bobby" });
+
+  const second = await runToEnd("contacts_only");
+  expect(store.errors).toEqual([]);
+  expect(second.counts.contacts).toEqual(n({ updated: 3 }));
+  expect(ghl.contacts.get(ghlContactId("b@x.com"))).toMatchObject({ firstName: "Bobby" });
 });
 
 // ---------------------------------------------------------------- ruling 37: no duplicate deal after an ambiguous failure

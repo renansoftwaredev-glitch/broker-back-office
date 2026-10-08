@@ -29,21 +29,24 @@ test("scopedDb adds client_id to select, update, delete and insert", async () =>
 test("every operation is scoped: the whole API is covered here, and each call carries the client", async () => {
   const { fake, db } = setup(42);
   // a new operation added to scopedDb fails here until it is scoped and listed
-  expect(Object.keys(db).sort()).toEqual(["delete", "insert", "select", "update", "upsert"]);
+  expect(Object.keys(db).sort()).toEqual(["delete", "insert", "rpc", "select", "update", "upsert"]);
 
   await db.select("tasks", "id");
   await db.insert("tasks", [{ title: "a" }, { title: "b" }]);
   await db.update("tasks", { title: "c" });
   await db.upsert("tasks", { title: "d" }, { onConflict: "client_id,id" });
   await db.delete("tasks");
+  await db.rpc("find_shared_contact", { p_exclude: 1, p_email: "a@x.com" });
 
   for (const call of fake.calls) {
     const scoped = call.key.endsWith(".insert") || call.key.endsWith(".upsert")
       ? [call.payload].flat().every((row) => (row as { client_id?: number }).client_id === 42)
-      : scopeOf(call.filters).length === 1 && scopeOf(call.filters)[0]![2] === 42;
+      : call.key.startsWith("rpc.")
+        ? (call.payload as { p_client_id?: number }).p_client_id === 42
+        : scopeOf(call.filters).length === 1 && scopeOf(call.filters)[0]![2] === 42;
     expect(scoped, call.key).toBe(true);
   }
-  expect(fake.calls).toHaveLength(5);
+  expect(fake.calls).toHaveLength(6);
 });
 
 test("further filters add to the scope, they never replace it", async () => {
@@ -99,4 +102,15 @@ test("upsert needs onConflict, and onConflict must include client_id: otherwise 
   expect(() => db.upsert("sync_map", row, { onConflict: "client_identifier" })).toThrow(/client_id/);
   expect(fake.calls).toHaveLength(0);
   expect(() => db.upsert("sync_map", row, { onConflict: "record_type, client_id ,local_id" })).not.toThrow();
+});
+
+test("rpc sets p_client_id to this client, replacing one the caller gave, and returns the data and error", async () => {
+  const { fake, db } = setup();
+  fake.ok("rpc.find_shared_contact", 12);
+  const result = await db.rpc("find_shared_contact", { p_exclude: 3, p_email: "a@x.com", p_client_id: 999 } as never);
+  expect(result).toEqual({ data: 12, error: null });
+  expect(fake.one("rpc.find_shared_contact").payload).toEqual({ p_exclude: 3, p_email: "a@x.com", p_client_id: 7 });
+
+  fake.fail("rpc.find_shared_contact", { code: "42501" });
+  expect((await db.rpc("find_shared_contact", { p_exclude: 3 })).error).toEqual({ code: "42501" });
 });

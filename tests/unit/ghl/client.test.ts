@@ -264,6 +264,10 @@ const repeatable: [string, (c: GhlClient) => Promise<unknown>, unknown][] = [
   ["searchContacts", (c) => c.searchContacts({ limit: 10 }), { contacts: [], total: 0 }],
   ["listPipelines", (c) => c.listPipelines(), { pipelines: [] }],
   ["updateOpportunity", (c) => c.updateOpportunity("o1", { status: "won" }), { opportunity: { id: "o1" } }],
+  ["getContact", (c) => c.getContact("c1"), { contact: { id: "c1" } }],
+  ["getOpportunity", (c) => c.getOpportunity("o1"), { opportunity: { id: "o1" } }],
+  ["getTask", (c) => c.getTask("c1", "t1"), { task: { id: "t1" } }],
+  ["getNote", (c) => c.getNote("c1", "n1"), { note: { id: "n1" } }],
   ["updateContact", (c) => c.updateContact("c1", { email: "a@x.com" }), { succeeded: true, contact: { id: "c1" } }],
   ["updateTask", (c) => c.updateTask("c1", "t1", { completed: true }), { task: { id: "t1" } }],
   ["updateNote", (c) => c.updateNote("c1", "n1", "Called back"), { note: { id: "n1" } }],
@@ -449,6 +453,35 @@ test("createTask and listTasks use /contacts/:id/tasks", async () => {
   expect(await client.listTasks("c1")).toEqual([task]);
   expect(calls[1]).toMatchObject({ method: "GET" });
   expect(calls[1]!.url.pathname).toBe("/contacts/c1/tasks");
+});
+
+test("getContact, getOpportunity, getTask and getNote read one record; a missing one is a 404 GhlRequestError", async () => {
+  const note = { id: "n1", body: "Hi", contactId: "c1" };
+  const { client, calls } = setup([
+    json({ contact: { id: "c1", email: "a@x.com" } }),
+    json({ opportunity: { id: "o1", name: "Deal" } }),
+    json({ task: { id: "t1", title: "Call" } }),
+    json({ note }),
+    json(note),
+  ]);
+  expect(await client.getContact("c1")).toEqual({ id: "c1", email: "a@x.com" });
+  expect(await client.getOpportunity("o1")).toEqual({ id: "o1", name: "Deal" });
+  expect(await client.getTask("c1", "t1")).toEqual({ id: "t1", title: "Call" });
+  expect(await client.getNote("c1", "n1")).toEqual(note);
+  expect(await client.getNote("c1", "n1")).toEqual(note); // also accepts an unwrapped note
+  expect(calls.map((c) => [c.method, c.url.pathname])).toEqual([
+    ["GET", "/contacts/c1"],
+    ["GET", "/opportunities/o1"],
+    ["GET", "/contacts/c1/tasks/t1"],
+    ["GET", "/contacts/c1/notes/n1"],
+    ["GET", "/contacts/c1/notes/n1"],
+  ]);
+
+  for (const read of [(c: GhlClient) => c.getContact("x"), (c: GhlClient) => c.getOpportunity("x"), (c: GhlClient) => c.getTask("c", "x"), (c: GhlClient) => c.getNote("c", "x")]) {
+    const error = await read(setup([json({ message: "Not found" }, { status: 404 })]).client).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(GhlRequestError);
+    expect((error as GhlRequestError).status).toBe(404);
+  }
 });
 
 test("updateTask and updateNote put to the task and note of the contact", async () => {

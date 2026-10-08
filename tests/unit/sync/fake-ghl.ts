@@ -38,6 +38,7 @@ export class FakeGhl implements ExportGhl {
   private revokeAt: number | null = null;
   private rateLimitAt: number | null = null;
   private createThenFail = new Set<string>();
+  private answers = new Map<string, number>();
 
   private id(prefix: string) {
     return `${prefix}${++this.next}`;
@@ -53,6 +54,7 @@ export class FakeGhl implements ExportGhl {
     this.failingEmails.clear();
     this.createThenFail.clear();
     this.rateLimitAt = null;
+    this.answers.clear();
   }
   /** After `n` more calls every call is answered 401, until restoreToken(). */
   revokeAfter(n: number) {
@@ -64,6 +66,10 @@ export class FakeGhl implements ExportGhl {
   /** After `n` more calls every call is answered 429, until clearFailures(). */
   rateLimitAfter(n: number) {
     this.rateLimitAt = this.calls.length + n;
+  }
+  /** Every `method` call (updateContact) fails with this HTTP status, whether the record exists or not, until clearFailures(). */
+  answerWith(method: string, status: number) {
+    this.answers.set(method, status);
   }
   /** The next `method` call (createOpportunity) makes the record and then fails with a 503, as when GHL answers too late. */
   failAfterCreating(method: string) {
@@ -95,6 +101,8 @@ export class FakeGhl implements ExportGhl {
     this.onCall?.();
     if (this.revokeAt !== null && this.calls.length > this.revokeAt) throw new GhlAuthError(401, "token revoked");
     if (this.rateLimitAt !== null && this.calls.length > this.rateLimitAt) throw new GhlRateLimitError(5000);
+    const status = this.answers.get(method);
+    if (status !== undefined) throw new GhlRequestError(status, status === 404 ? "not found" : "failed");
   }
 
   private failIfAsked(method: string) {
@@ -141,6 +149,34 @@ export class FakeGhl implements ExportGhl {
     const id = this.id("c");
     this.contacts.set(id, { id, tags: [], ...input });
     return { id, isNew: true };
+  };
+
+  getContact: ExportGhl["getContact"] = async (id) => {
+    this.enter("getContact", [id]);
+    const contact = this.contacts.get(id);
+    if (!contact) throw new GhlRequestError(404, "contact not found");
+    return { ...contact };
+  };
+
+  getOpportunity: ExportGhl["getOpportunity"] = async (id) => {
+    this.enter("getOpportunity", [id]);
+    const opportunity = this.opportunities.get(id);
+    if (!opportunity) throw new GhlRequestError(404, "opportunity not found");
+    return { ...opportunity };
+  };
+
+  getTask: ExportGhl["getTask"] = async (contactId, taskId) => {
+    this.enter("getTask", [contactId, taskId]);
+    const task = this.tasks.get(taskId);
+    if (!task) throw new GhlRequestError(404, "task not found");
+    return { ...task };
+  };
+
+  getNote: ExportGhl["getNote"] = async (contactId, noteId) => {
+    this.enter("getNote", [contactId, noteId]);
+    const note = this.notes.get(noteId);
+    if (!note) throw new GhlRequestError(404, "note not found");
+    return { ...note };
   };
 
   updateContact: ExportGhl["updateContact"] = async (id, input) => {

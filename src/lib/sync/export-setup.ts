@@ -78,14 +78,22 @@ export function pipelinesPhase({ ghl, store }: ExportCtx, report: Report) {
     const byPosition = ghlStages.every((s) => typeof s.position === "number") ? [...ghlStages].sort((a, b) => a.position! - b.position!) : ghlStages;
     const toMap = mappedId === null ? stages : unmapped;
     for (const stage of toMap) {
-      const match = made ? byPosition[stages.indexOf(stage)] : ghlStages.find((s) => sameName(s.name, stage.name));
-      if (!match) {
-        await report("stage", String(stage.id), "The GHL pipeline has no stage with this name");
-      } else if (made) {
-        await store.setMap("stage", stage.id, match.id);
-      } else if (!(await claim(store, "stage", stage.id, match.id))) {
-        await report("stage", String(stage.id), "The GHL stage with this name is already used by another stage");
+      if (made) {
+        const match = byPosition[stages.indexOf(stage)];
+        if (match) await store.setMap("stage", stage.id, match.id);
+        else await report("stage", String(stage.id), "The GHL pipeline has no stage with this name");
+        continue;
       }
+      // By name, taking the first GHL stage of that name that no other local stage owns (names can repeat, ignoring case).
+      const named = ghlStages.filter((s) => sameName(s.name, stage.name));
+      let mapped = false;
+      for (const candidate of named) {
+        if (await claim(store, "stage", stage.id, candidate.id)) {
+          mapped = true;
+          break;
+        }
+      }
+      if (!mapped) await report("stage", String(stage.id), named.length === 0 ? "The GHL pipeline has no stage with this name" : "The GHL stages with this name are already used by other stages");
     }
 
     // Mapped last: if the export stops before this line, the next run finds the pipeline by name and finishes the stages.

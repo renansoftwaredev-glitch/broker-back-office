@@ -194,6 +194,13 @@ export function createGhlClient(opts: {
       return { id: need(r.contact?.id, "contact id"), isNew: r.new === true };
     },
 
+    // GET /contacts/:contactId -> { contact: { id, name, email, phone, locationId, ... } }. docs: ghl/contacts/get-contact.
+    // A missing contact is a GhlRequestError with status 404 (the page does not list the status; 404 is what GHL answers).
+    async getContact(id: string): Promise<GhlContact> {
+      const r = await request<{ contact?: GhlContact }>("GET", `/contacts/${enc(id)}`);
+      return need(r.contact, "contact");
+    },
+
     // PUT /contacts/:contactId { firstName, lastName, email, phone, source, customFields: [{ id, fieldValue }] } -> { succeeded, contact }
     // docs: ghl/contacts/update-contact (v3). The body has no companyName and no locationId (GHL refuses properties it does not
     // know, so neither is sent) and `tags` would overwrite the contact's tags (never sent; use addContactTags). A missing
@@ -261,6 +268,12 @@ export function createGhlClient(opts: {
       return need(r.opportunity, "opportunity");
     },
 
+    // GET /opportunities/:id -> { opportunity: { id, name, ... } }. docs: ghl/opportunities/get-opportunity. A missing one is a 404.
+    async getOpportunity(id: string): Promise<GhlOpportunity> {
+      const r = await request<{ opportunity?: GhlOpportunity }>("GET", `/opportunities/${enc(id)}`);
+      return need(r.opportunity, "opportunity");
+    },
+
     // PUT /opportunities/:id { pipelineId, pipelineStageId, name, status, monetaryValue, customFields: [{ id, fieldValue }] } -> { opportunity }
     // docs: ghl/opportunities/update-opportunity. The contact and the location cannot be changed.
     async updateOpportunity(id: string, input: Partial<Omit<OpportunityInput, "contactId">>): Promise<GhlOpportunity> {
@@ -307,6 +320,12 @@ export function createGhlClient(opts: {
       return need(r.task, "task");
     },
 
+    // GET /contacts/:contactId/tasks/:taskId -> { task }. docs: ghl/contacts/get-task. A missing one is a 404.
+    async getTask(contactId: string, taskId: string): Promise<GhlTask> {
+      const r = await request<{ task?: GhlTask }>("GET", `/contacts/${enc(contactId)}/tasks/${enc(taskId)}`);
+      return need(r.task, "task");
+    },
+
     // PUT /contacts/:contactId/tasks/:taskId { title, body, dueDate, completed, assignedTo (all optional) } -> { task }
     // docs: ghl/contacts/update-task
     async updateTask(contactId: string, taskId: string, input: { title?: string; dueDate?: string; completed?: boolean }): Promise<GhlTask> {
@@ -325,6 +344,14 @@ export function createGhlClient(opts: {
     // docs: ghl/contacts/create-note. Reads the note whether GHL wraps it or not (the docs page and the OpenAPI file differ).
     async createNote(contactId: string, body: string): Promise<GhlNote> {
       const r = await request<GhlNote & { note?: GhlNote }>("POST", `/contacts/${enc(contactId)}/notes`, { body: { body } });
+      const note = r.note ?? r;
+      need(note.id, "note id");
+      return note;
+    },
+
+    // GET /contacts/:contactId/notes/:id -> { note }. docs: ghl/contacts/get-note. A missing one is a 404. Reads the note whether wrapped or not.
+    async getNote(contactId: string, noteId: string): Promise<GhlNote> {
+      const r = await request<GhlNote & { note?: GhlNote }>("GET", `/contacts/${enc(contactId)}/notes/${enc(noteId)}`);
       const note = r.note ?? r;
       need(note.id, "note id");
       return note;

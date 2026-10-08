@@ -533,6 +533,9 @@ isOneToOne: false
 "create_client_with_pack":
 { Args: { "p_agency_id": number,"p_location": Json,"p_name": string,"p_pack_key": string,"p_pack_version": number,"p_timezone": string }; Returns: number
                            },
+"find_shared_contact":
+{ Args: { "p_client_id": number,"p_email"?: string,"p_exclude": number,"p_phone"?: string }; Returns: number
+                           },
 "ghl_connection_save":
 { Args: { "p_client_id": number,"p_location_id": string,"p_token": string }; Returns: undefined
                            },

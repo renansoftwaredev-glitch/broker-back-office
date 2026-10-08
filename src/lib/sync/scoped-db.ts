@@ -9,6 +9,10 @@ type Tables = Database["public"]["Tables"];
 /** The tables that have a client_id column (all of them except agencies, agency_members, clients and packs). */
 export type ScopedTable = { [T in keyof Tables]: Tables[T]["Row"] extends { client_id: number } ? T : never }[keyof Tables];
 
+type Functions = Database["public"]["Functions"];
+/** The database functions that take the client as `p_client_id` (the ones scopedDb can call for you). */
+export type ScopedFunction = { [F in keyof Functions]: Functions[F]["Args"] extends { p_client_id: number } ? F : never }[keyof Functions];
+
 // A row to insert: client_id is set here, so the caller leaves it out (one it gives anyway is replaced).
 type NewRow<T extends ScopedTable> = Omit<TablesInsert<T>, "client_id"> & { client_id?: number };
 type Changes<T extends ScopedTable> = Omit<TablesUpdate<T>, "client_id"> & { client_id?: number };
@@ -50,6 +54,15 @@ export function scopedDb(admin: SupabaseClient<Database>, clientId: number) {
       const rest: Record<string, unknown> = { ...values };
       delete rest.client_id;
       return table(name).update(rest as never).eq("client_id", clientId);
+    },
+
+    /**
+     * Calls a database function of this client. `p_client_id` is set here, so the caller leaves it out (one it gives anyway is
+     * replaced). Only functions that take a `p_client_id` can be called; the function itself must check that it is for that client.
+     */
+    rpc: async <F extends ScopedFunction>(name: F, args: Omit<Functions[F]["Args"], "p_client_id">) => {
+      const { data, error } = await admin.rpc(name, { ...args, p_client_id: clientId } as never);
+      return { data: data as Functions[F]["Returns"] | null, error };
     },
 
     /** Deletes this client's rows; chain a filter to narrow it down. */

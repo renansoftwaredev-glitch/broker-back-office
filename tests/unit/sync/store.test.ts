@@ -75,29 +75,19 @@ test("clearMap deletes the sync map row of one record of this client", async () 
   expect(fake.one("sync_map.delete").filters).toEqual([["eq", "client_id", 7], ["eq", "record_type", "task"], ["eq", "local_id", 50]]);
 });
 
-test("findSharedContact finds another contact with the same email (any case) or phone, the lowest id", async () => {
+test("findSharedContact asks the database function, for this client, and passes null when nothing is shared", async () => {
   const { fake, store } = setup();
-  fake.ok("contacts.select", [{ id: 9, email: "ann@x.com" }]);
-  expect(await store.findSharedContact(5, "Ann@X.com ", null)).toBe(9);
-  expect(fake.one("contacts.select").filters).toEqual([["eq", "client_id", 7], ["neq", "id", 5], ["ilike", "email", "ann@x.com"], ["order", "id"], ["limit", 50]]);
+  fake.ok("rpc.find_shared_contact", 9);
+  expect(await store.findSharedContact(5, "Ann@X.com", "+15551230001")).toBe(9);
+  expect(fake.one("rpc.find_shared_contact").payload).toEqual({ p_client_id: 7, p_exclude: 5, p_email: "Ann@X.com", p_phone: "+15551230001" });
 
-  // the pattern is matched literally: _ and % are wildcards in ilike, * is one in PostgREST, and the answer is checked exactly
   const { fake: fake2, store: store2 } = setup();
-  fake2.ok("contacts.select", [{ id: 4, email: "john.doe@x.com" }, { id: 8, email: "john_doe@x.com" }]);
-  expect(await store2.findSharedContact(5, "John_Doe@x.com", null)).toBe(8); // john.doe matched the pattern only by the _ wildcard
-  expect(fake2.one("contacts.select").filters).toContainEqual(["ilike", "email", "john\\_doe@x.com"]);
-  const { fake: fake3, store: store3 } = setup();
-  await store3.findSharedContact(5, "50%*off@x.com", null);
-  expect(fake3.one("contacts.select").filters).toContainEqual(["ilike", "email", "50\\%_off@x.com"]);
+  fake2.ok("rpc.find_shared_contact", null);
+  expect(await store2.findSharedContact(5, null, null)).toBeNull();
+  expect(fake2.one("rpc.find_shared_contact").payload).toEqual({ p_client_id: 7, p_exclude: 5 }); // nothing to compare is the function's null
 
-  const { fake: fake4, store: store4 } = setup();
-  fake4.ok("contacts.select", [{ id: 12 }]);
-  expect(await store4.findSharedContact(5, null, "+15551230001")).toBe(12);
-  expect(fake4.one("contacts.select").filters).toEqual([["eq", "client_id", 7], ["neq", "id", 5], ["eq", "phone", "+15551230001"], ["order", "id"], ["limit", 1]]);
-
-  const { fake: fake5, store: store5 } = setup();
-  expect(await store5.findSharedContact(5, null, null)).toBeNull();
-  expect(fake5.calls).toHaveLength(0); // nothing to compare, no query
+  fake2.fail("rpc.find_shared_contact", { code: "42501", message: "permission denied for function (a@x.com)" });
+  await expect(store2.findSharedContact(5, "a@x.com", null)).rejects.toThrow("Could not look for a contact with the same email or phone (database error 42501)");
 });
 
 test("a database error is thrown with its code and nothing else (its message can quote a contact's email)", async () => {

@@ -47,10 +47,6 @@ export interface SyncStore {
 // A database error carries its message, which can quote the row it failed on (an email address): only the code is kept.
 const failed = (what: string, error: { code?: string }) => new Error(`Could not ${what} (database error ${error.code ?? "unknown"})`);
 
-// ilike pattern that matches this text (and, at worst, a few look-alikes that the caller filters out): % and _ are wildcards,
-// a backslash escapes, and PostgREST reads * as a wildcard too, which becomes a one-character wildcard here.
-const likeLiteral = (text: string) => text.replace(/[\\%_]/g, "\\$&").replaceAll("*", "_");
-
 export function createSyncStore(db: ScopedDb, jobId: number): SyncStore {
   return {
     async page(table, afterId, limit) {
@@ -98,20 +94,10 @@ export function createSyncStore(db: ScopedDb, jobId: number): SyncStore {
     },
 
     async findSharedContact(contactId, email, phone) {
-      const wanted = email?.trim().toLowerCase() || null;
-      const ids: number[] = [];
-      if (wanted) {
-        // The database narrows by pattern (it cannot compare lower(email) through the API); the exact comparison is done here.
-        const { data, error } = await db.select("contacts", "id, email").neq("id", contactId).ilike("email", likeLiteral(wanted)).order("id").limit(50);
-        if (error) throw failed("read contacts", error);
-        for (const row of (data ?? []) as { id: number; email: string | null }[]) if (row.email?.trim().toLowerCase() === wanted) ids.push(row.id);
-      }
-      if (phone) {
-        const { data, error } = await db.select("contacts", "id").neq("id", contactId).eq("phone", phone).order("id").limit(1);
-        if (error) throw failed("read contacts", error);
-        for (const row of (data ?? []) as { id: number }[]) ids.push(row.id);
-      }
-      return ids.length > 0 ? Math.min(...ids) : null;
+      // find_shared_contact compares lower(email) and phone exactly, through their indexes (migration find_shared_contact).
+      const { data, error } = await db.rpc("find_shared_contact", { p_exclude: contactId, p_email: email ?? undefined, p_phone: phone ?? undefined });
+      if (error) throw failed("look for a contact with the same email or phone", error);
+      return data ?? null;
     },
 
     async logError(type, recordId, message) {

@@ -15,14 +15,18 @@ export type ExportGhl = Pick<
   | "createCustomField"
   | "listPipelines"
   | "createPipeline"
+  | "getContact"
   | "upsertContact"
   | "updateContact"
   | "addContactTags"
+  | "getOpportunity"
   | "createOpportunity"
   | "updateOpportunity"
   | "searchOpportunities"
+  | "getTask"
   | "createTask"
   | "updateTask"
+  | "getNote"
   | "createNote"
   | "updateNote"
 >;
@@ -60,16 +64,28 @@ export async function claim(store: SyncStore, type: RecordType, localId: number,
   return true;
 }
 
+const isNotFound = (error: unknown) => error instanceof GhlRequestError && error.status === 404;
+
 /**
- * Runs the update of a record that is mapped to a GHL record. If GHL says the record is gone (404), the mapping is removed so the
- * next run creates it again, and the record is reported as failed. Nothing is deleted or recreated here.
+ * Runs the update of a record that is mapped to a GHL record. A 404 on an update can mean the record is gone, but also that
+ * something else is wrong (a path, an integration that cannot see the record), and a wrong "gone" would remove the mapping and
+ * make a second copy. So a 404 counts as "deleted in GHL" only when reading the same record (`read`) also answers 404: then the
+ * mapping is removed, so the next run creates the record again, and the record is reported as failed. If the record can be
+ * read, the mapping stays and the error says so. Any other failure of the read is the record's error (the mapping stays).
+ * Nothing is deleted or recreated here.
  */
-export async function updateMapped<T>(store: SyncStore, type: RecordType, localId: number, update: () => Promise<T>): Promise<T> {
+export async function updateMapped<T>(store: SyncStore, type: RecordType, localId: number, update: () => Promise<T>, read: () => Promise<unknown>): Promise<T> {
   try {
     return await update();
   } catch (error) {
-    if (!(error instanceof GhlRequestError) || error.status !== 404) throw error;
-    await store.clearMap(type, localId);
-    throw new RecordError("Deleted in GHL; it will be recreated on the next run");
+    if (!isNotFound(error)) throw error;
+    try {
+      await read();
+    } catch (readError) {
+      if (!isNotFound(readError)) throw readError;
+      await store.clearMap(type, localId);
+      throw new RecordError("Deleted in GHL; it will be recreated on the next run");
+    }
+    throw new RecordError("GHL answered 404 to an update but the record still exists; check the integration");
   }
 }

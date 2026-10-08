@@ -93,6 +93,26 @@ test("a stage added after the pipeline was exported is mapped by name once GHL h
   expect([ghl.count("createPipeline"), ghl.count("updatePipeline")]).toEqual([1, 0]);
 });
 
+test("stages of a matched pipeline are mapped by name; stages with one name take different GHL stages", async () => {
+  ghl.pipelines.push({
+    id: "gp",
+    name: "Sales",
+    stages: [{ id: "gs1", name: "Lead" }, { id: "gs2", name: "Won" }, { id: "gs3", name: "Lost" }, { id: "gs4", name: "Done" }, { id: "gs5", name: "done" }],
+  });
+  store.stages.push(
+    stage({ id: 33, pipeline_id: 20, name: "Done", position: 3 }),
+    stage({ id: 34, pipeline_id: 20, name: "done", position: 4 }),
+    stage({ id: 35, pipeline_id: 20, name: "DONE", position: 5 }), // a third one: GHL has only two
+  );
+
+  const { counts } = await runToEnd();
+
+  expect([33, 34].map((id) => store.map.get(`stage:${id}`))).toEqual(["gs4", "gs5"]); // each one its own GHL stage
+  expect(store.map.has("stage:35")).toBe(false);
+  expect(store.errors).toEqual([{ type: "stage", recordId: "35", message: "The GHL stages with this name are already used by other stages" }]);
+  expect(counts.pipelines).toEqual(n({ mapped: 1, failed: 1 }));
+});
+
 test("stages of a pipeline made by the export are mapped by position, even with repeated names and an answer in another order", async () => {
   store.stages.push(stage({ id: 33, pipeline_id: 20, name: "lead", position: 3 })); // the name of stage 30, ignoring case
   ghl.reverseNewStages = true;

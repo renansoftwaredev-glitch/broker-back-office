@@ -64,9 +64,6 @@ export function contactsPhase({ ghl, store }: ExportCtx) {
   const companyNames = new Map<number, string | undefined>();
 
   return async (c: PageRow<"contacts">): Promise<Outcome> => {
-    // GHL matches a contact by email, then phone. With neither it could not match it on the next run and would make a new one each time.
-    if (text(c.email) === undefined && text(c.phone) === undefined) throw new RecordError("GHL needs an email or a phone number to match the contact");
-
     fields ??= await mappedFields(store, "contact");
     if (c.company_id !== null && !companyNames.has(c.company_id)) {
       companyNames.set(c.company_id, (await store.companyNames([c.company_id])).get(c.company_id));
@@ -86,9 +83,12 @@ export function contactsPhase({ ghl, store }: ExportCtx) {
     if (ghlId !== null) {
       // Ruling 39: a contact that was exported is updated by its id, never matched again by email or phone (a changed email
       // would otherwise make a second GHL contact). GHL's update has no companyName, so a company change is not sent.
+      // It needs no email or phone: it is found by its id, so a contact that lost both still updates.
       const mapped = ghlId;
-      await updateMapped(store, "contact", c.id, () => ghl.updateContact(mapped, fieldsToSend));
+      await updateMapped(store, "contact", c.id, () => ghl.updateContact(mapped, fieldsToSend), () => ghl.getContact(mapped));
     } else {
+      // GHL matches a contact by email, then phone. With neither it could not match it on the next run and would make a new one each time.
+      if (text(c.email) === undefined && text(c.phone) === undefined) throw new RecordError("GHL needs an email or a phone number to match the contact");
       // Ruling 38: GHL's upsert merges contacts with the same email or phone into one, and two local contacts would overwrite
       // each other in it on every run. Such contacts wait until they are merged here.
       const other = await store.findSharedContact(c.id, c.email, c.phone);
@@ -160,13 +160,14 @@ export function opportunitiesPhase({ ghl, store }: ExportCtx) {
 
     const known = await store.getGhlId("opportunity", o.id);
     if (known !== null) {
-      await updateMapped(store, "opportunity", o.id, () => ghl.updateOpportunity(known, deal));
+      await updateMapped(store, "opportunity", o.id, () => ghl.updateOpportunity(known, deal), () => ghl.getOpportunity(known));
       return "updated";
     }
     const existing = await findExisting(contactId, o.name);
     if (existing !== null) {
       await store.setMap("opportunity", o.id, existing);
-      await updateMapped(store, "opportunity", o.id, () => ghl.updateOpportunity(existing, deal)); // it may be an older version of this deal
+      // it may be an older version of this deal
+      await updateMapped(store, "opportunity", o.id, () => ghl.updateOpportunity(existing, deal), () => ghl.getOpportunity(existing));
       return "mapped";
     }
     const created = await ghl.createOpportunity({ ...deal, contactId });
@@ -185,7 +186,7 @@ export function tasksPhase({ ghl, store }: ExportCtx) {
     if (known !== null) {
       // A cleared due date is not sent (GHL's due date cannot be emptied by leaving it out); the others are.
       const changes = { title: t.title, completed: t.done_at !== null, ...(t.due_at !== null ? { dueDate: t.due_at } : {}) };
-      await updateMapped(store, "task", t.id, () => ghl.updateTask(contactId, known, changes));
+      await updateMapped(store, "task", t.id, () => ghl.updateTask(contactId, known, changes), () => ghl.getTask(contactId, known));
       return "updated";
     }
     if (t.due_at === null) throw new RecordError("GHL requires a due date");
@@ -202,7 +203,7 @@ export function notesPhase({ ghl, store }: ExportCtx) {
     const contactId = await ghlContact(store, n.contact_id);
     const known = await store.getGhlId("note", n.id);
     if (known !== null) {
-      await updateMapped(store, "note", n.id, () => ghl.updateNote(contactId, known, body));
+      await updateMapped(store, "note", n.id, () => ghl.updateNote(contactId, known, body), () => ghl.getNote(contactId, known));
       return "updated";
     }
     const created = await ghl.createNote(contactId, body);
