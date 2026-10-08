@@ -1,6 +1,8 @@
 // GHL (HighLevel) REST client for one sub-account (location), authenticated with a Private Integration Token.
 //
 // Every call: waits for the throttle, sends `Authorization: Bearer <token>` and `Version: v3`, times out after 20 s.
+// With a `deadline` (the worker's: when its batch must stop) a call also never runs past deadline + 5 s, and once the deadline has
+// passed nothing is retried. A call that is cut short is a GhlRequestError (status 0), like any other failure.
 //   * 429  -> GhlRateLimitError (Retry-After); not retried here, the worker pauses the job.
 //   * 401, 403 -> GhlAuthError; not retried.
 //   * other 4xx -> GhlRequestError; not retried.
@@ -40,10 +42,11 @@ import {
 
 const RETRY_DELAYS_MS = [500, 1000, 2000];
 const DEFAULT_RETRY_AFTER_MS = 10_000;
-// A retried call can take 4 x 20 s + 3.5 s of waits = 83.5 s (a create: 20 s), plus a wait for the throttle. That is inside the
-// 90 s job lock for one call, but not for a call that starts at the end of a 45 s batch: the worker must extend
-// locked_until while it works, it cannot count on the first lock.
+// Without a deadline a retried call can take 4 x 20 s + 3.5 s of waits = 83.5 s (a create: 20 s), plus a wait for the throttle. The
+// worker gives the client its batch deadline, which bounds a call to the deadline + DEADLINE_GRACE_MS: a batch then ends at most 5 s
+// after its deadline, inside both the route's 60 s and the job's 180 s lock.
 const REQUEST_TIMEOUT_MS = 20_000;
+const DEADLINE_GRACE_MS = 5_000;
 const MAX_DETAIL_LENGTH = 300;
 const MAX_PAGE_SIZE = 100;
 
@@ -76,6 +79,10 @@ export function createGhlClient(opts: {
   fetchFn?: typeof fetch;
   throttle?: Throttle;
   sleep?: (ms: number) => Promise<void>;
+  /** When the caller's batch must stop (epoch milliseconds, as Date.now()). See the head of this file. */
+  deadline?: number;
+  /** The clock the deadline is read against. Default: Date.now. */
+  now?: () => number;
 }) {
   const { token, locationId } = opts;
   // A header value cannot hold line breaks or spaces; fetch would refuse it with an error that quotes the value.
@@ -85,6 +92,8 @@ export function createGhlClient(opts: {
   const fetchFn = opts.fetchFn ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
   const sleep = opts.sleep ?? defaultSleep;
   const throttle = opts.throttle ?? createThrottle({ sleep });
+  const { deadline } = opts;
+  const now = opts.now ?? Date.now;
   const loc = enc(locationId);
 
   // Text from GHL that may end up in an error: without the token (alone or as "Bearer <token>"), then cut to a sensible
@@ -134,20 +143,27 @@ export function createGhlClient(opts: {
     if (body !== undefined) headers.set("Content-Type", "application/json");
     const payload = body === undefined ? undefined : JSON.stringify(body);
 
+    // Whether a failed attempt is tried again: the call allows it, there is a try left, and its wait ends before the deadline.
+    const mayRetry = (attempt: number) =>
+      retry && attempt < RETRY_DELAYS_MS.length && (deadline === undefined || now() + RETRY_DELAYS_MS[attempt]! < deadline);
+
     for (let attempt = 0; ; attempt++) {
       await throttle.take(); // retries count against the limit too
+      // Checked after the throttle, which can make a call wait for seconds.
+      const timeoutMs = deadline === undefined ? REQUEST_TIMEOUT_MS : Math.min(REQUEST_TIMEOUT_MS, deadline + DEADLINE_GRACE_MS - now());
+      if (timeoutMs <= 0) throw new GhlRequestError(0, "not sent: the run's time is up");
       let res: Response;
       try {
-        res = await fetchFn(url.href, { method, headers, body: payload, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+        res = await fetchFn(url.href, { method, headers, body: payload, signal: AbortSignal.timeout(timeoutMs) });
       } catch {
         // Nothing of the error is kept: a network error can quote the request it failed to send.
-        if (retry && attempt < RETRY_DELAYS_MS.length) {
+        if (mayRetry(attempt)) {
           await sleep(RETRY_DELAYS_MS[attempt]!);
           continue;
         }
         throw new GhlRequestError(0, "could not reach GHL");
       }
-      if (retry && res.status >= 500 && attempt < RETRY_DELAYS_MS.length) {
+      if (res.status >= 500 && mayRetry(attempt)) {
         await res.body?.cancel().catch(() => {}); // free the connection before trying again
         await sleep(RETRY_DELAYS_MS[attempt]!);
         continue;

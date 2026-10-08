@@ -2,7 +2,7 @@
 
 A checklist for the one check that no automated test can do: the sync against a real GoHighLevel sub-account. Renan runs it, with a GHL **test** sub-account. The code was written from GHL's documentation and its OpenAPI file; every item in section 7 is something the documentation did not settle, so the answer is only known once GHL itself has answered.
 
-Do not use a sub-account that holds real customers, and do not paste the token anywhere except the app's GHL screen. Nothing here needs the token in a file, a command line or a chat.
+Do not use a sub-account that holds real customers, and do not paste the token anywhere except the app's GHL screen (and the hidden prompt of the one optional command in section 7, item 10). Nothing here needs the token in a file, a command line or a chat.
 
 Estimated time: about 90 minutes, most of it waiting for worker runs.
 
@@ -34,7 +34,7 @@ Estimated time: about 90 minutes, most of it waiting for worker runs.
 
 ## 4. Running the worker by hand
 
-The cron job is not needed locally. After a job is queued, run this as often as the job needs (each call works for up to 45 seconds):
+The cron job is not needed locally. After a job is queued, run this as often as the job needs (each call works for about 35 seconds):
 
 ```powershell
 Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/worker -Headers @{ Authorization = "Bearer <WORKER_SECRET>" }
@@ -74,14 +74,24 @@ For each item: what the code assumes, how to see the answer, and what a wrong as
 | 10 | Task and note under another contact | `GET /contacts/<A>/tasks/<task of B>` answers 404 (and the same for notes), so a task moved to another contact is not mistaken for existing. | Move a task to another contact locally, export again; then ask GHL directly (see below). | The task is updated under the old contact, or exported twice. |
 | 11 | The `Version` header | Every call sends `Version: v3` (`GHL_API_VERSION` in `src/lib/ghl/types.ts`). GHL's older documentation uses `2021-07-28`. | Section 3: the very first save of the connection. | Every call answers 400, 401 or 404 with a message about the version, even with a right token. |
 
-For item 10, GHL can be asked directly. Run this yourself, with the token in an environment variable of your own shell, and read the status only:
+For item 10, GHL can be asked directly. Run this yourself in Windows PowerShell 5.1 (the blue one that comes with Windows). It asks for the token at a hidden prompt, so the token is never on the command line, in the shell history or in a file; it is held in memory for the length of the script and read nowhere else. It prints the status only (a 404 raises an error in PowerShell 5.1, which the script catches):
 
 ```powershell
-$h = @{ Authorization = "Bearer $env:GHL_TEST_TOKEN"; Version = "v3" }
-Invoke-WebRequest -Headers $h -Uri "https://services.leadconnectorhq.com/contacts/<contact A id>/tasks/<task of contact B id>" -SkipHttpErrorCheck | Select-Object StatusCode
+$secure = Read-Host "GHL test token" -AsSecureString
+$token = [System.Net.NetworkCredential]::new("", $secure).Password
+try {
+  $response = Invoke-WebRequest -UseBasicParsing -Headers @{ Authorization = "Bearer $token"; Version = "v3" } `
+    -Uri "https://services.leadconnectorhq.com/contacts/<contact A id>/tasks/<task of contact B id>"
+  "Status: $([int]$response.StatusCode)"
+} catch {
+  $code = $_.Exception.Response.StatusCode
+  if ($code) { "Status: $([int]$code) ($code)" } else { "No answer from GHL" }
+}
+$token = $null
+$secure.Dispose()
 ```
 
-Close that shell afterwards.
+Expected: `Status: 404 (NotFound)`. Replace the two ids with the ids you copied from GHL (a contact, and a task that belongs to a different contact); they are not secret. Then close the window. If you would rather not use a prompt at all, skip this check: the export screen's result for the moved task (the row above) already shows what the app saw.
 
 Also look at, and write down: the known issues the export screen lists. Does GHL drop gender and additional emails? Does a deal moved to another contact stay on the old one? Does GHL refuse or merge contacts that share an email or phone?
 

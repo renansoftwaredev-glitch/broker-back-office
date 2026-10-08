@@ -1,6 +1,6 @@
 import { GhlAuthError, GhlRateLimitError, GhlRequestError } from "@/lib/ghl/types";
 import { emptyCounts, parseCounts, type SyncCursor, type SyncMode } from "./cursor";
-import { RecordError } from "./export-common";
+import { mustStop, RecordError } from "./export-common";
 import { describe, type ExportProgress, type ExportResult } from "./export";
 import type { ImportCtx, ImportGhl, Phase } from "./import-common";
 import { contactsPhase } from "./import-contacts";
@@ -51,6 +51,7 @@ function decode(afterId: SyncCursor["afterId"]): { last: string | null; page: st
 
 /**
  * Runs the import from `job.cursor` until it is finished or `Date.now() >= deadline`, which is checked before every record.
+ * `keepGoing` (optional) is asked every CHECK_EVERY records whether the job is still the worker's; a no stops the batch there.
  * `cursor` points after the last record that was finished, so the next call continues right there.
  *
  * A record that cannot be imported (RecordError, or GHL refusing a read for it: GhlRequestError) is written to sync_errors and counted as
@@ -59,7 +60,7 @@ function decode(afterId: SyncCursor["afterId"]): { last: string | null; page: st
  * page, or of our own database, is not a record's fault: it also leaves this function, and the job stops.
  */
 export async function runImportBatch(
-  ctx: { ghl: ImportGhl; store: SyncStore },
+  ctx: { ghl: ImportGhl; store: SyncStore; keepGoing?: () => Promise<boolean> },
   job: { mode: SyncMode; cursor: SyncCursor | null; counts?: unknown },
   deadline: number,
 ): Promise<ImportResult> {
@@ -71,7 +72,8 @@ export async function runImportBatch(
   const resume = decode(start.afterId); // refuses a cursor that is not ours
 
   const counts = parseCounts(job.counts);
-  const full: ImportCtx = { ...ctx, mode: job.mode };
+  const full: ImportCtx = { ghl: ctx.ghl, store: ctx.store, mode: job.mode };
+  let handled = 0; // records finished in this batch
   let cursor: SyncCursor = start; // after the last finished record
 
   try {
@@ -89,7 +91,7 @@ export async function runImportBatch(
         const from = last === null ? 0 : items.findIndex((it) => phase.id(it) === last) + 1;
         last = null;
         for (let i = from; i < items.length; i++) {
-          if (Date.now() >= deadline) return { cursor, done: false, counts };
+          if (await mustStop(deadline, handled, ctx.keepGoing)) return { cursor, done: false, counts };
           const item = items[i];
           try {
             for (const outcome of [await phase.handle(item)].flat()) tally[outcome]++;
@@ -99,6 +101,7 @@ export async function runImportBatch(
             tally.failed++;
           }
           cursor = { phase: name, afterId: encode(phase.id(item), page) };
+          handled++;
         }
         if (next === null) break;
         page = next;

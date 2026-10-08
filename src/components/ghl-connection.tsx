@@ -58,7 +58,7 @@ export function GhlConnection({
         Status: <span className={`inline-block rounded-full border px-2 py-0.5 text-xs font-medium ${badge.className}`}>{badge.text}</span>
         {checkedAt && <span className="ml-2 text-sm text-muted-foreground">Last checked {checkedAt}</span>}
       </p>
-      {status === "invalid" && <p className="text-sm">GHL rejected the saved token, so syncing is paused. Enter a new token to connect again.</p>}
+      {status === "invalid" && <p className="text-sm">GHL rejected the saved token, so syncing stopped. Enter a new token to connect again, then start a new sync.</p>}
       <p className="text-sm text-muted-foreground">
         Paste a Private Integration Token for this client&apos;s GHL sub-account. It is stored encrypted and is never shown again, so to change the
         location ID, enter the token again.

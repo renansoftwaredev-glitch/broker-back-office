@@ -47,6 +47,16 @@ test("answers 200 with { processed } for the right secret, and runs the queued j
   expect(await fx.jobRow(id)).toMatchObject({ status: "done", direction: "export" });
 });
 
+test("trims the secret of the environment as the cron job trims its Vault copy: a trailing line break does not lock the worker out", async () => {
+  for (const configured of [`${SECRET}\n`, `  ${SECRET}\r\n`]) {
+    vi.stubEnv("WORKER_SECRET", configured);
+    expect((await call(`Bearer ${SECRET}`)).status, JSON.stringify(configured)).toBe(200);
+    expect((await call("Bearer wrong")).status).toBe(401);
+  }
+  vi.stubEnv("WORKER_SECRET", " \n"); // nothing but white space is no secret
+  expect((await call("Bearer ")).status).toBe(500);
+});
+
 test("says only 'Worker not configured' when the secret is not set, even for a request that sends one", async () => {
   vi.stubEnv("WORKER_SECRET", "");
   const response = await call("Bearer ");

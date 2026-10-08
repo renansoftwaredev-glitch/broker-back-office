@@ -34,6 +34,18 @@ export type ExportGhl = Pick<
 /** Local rows are read this many at a time. */
 export const PAGE_SIZE = 100;
 
+/** A batch asks `keepGoing` (when it has one) after this many finished records, and again after every this many. */
+export const CHECK_EVERY = 25;
+
+/**
+ * Whether a batch must stop before its next record: the deadline has passed, or (every CHECK_EVERY records) `keepGoing` says the job
+ * is no longer the worker's to run (it was cancelled, or its lock was taken over). Shared by the export's and the import's drivers.
+ */
+export async function mustStop(deadline: number, handled: number, keepGoing?: () => Promise<boolean>): Promise<boolean> {
+  if (Date.now() >= deadline) return true;
+  return keepGoing !== undefined && handled > 0 && handled % CHECK_EVERY === 0 && !(await keepGoing());
+}
+
 export type ExportCtx = { ghl: ExportGhl; store: SyncStore; mode: SyncMode };
 
 /** Reports a failed record the phase's handler found on the side (a stage of the pipeline it handles): logged and counted as failed. */

@@ -1,6 +1,6 @@
 import { GhlAuthError, GhlRateLimitError, GhlRequestError } from "@/lib/ghl/types";
 import { EXPORT_PHASES, emptyCounts, parseCounts, type SyncCounts, type SyncCursor, type SyncMode } from "./cursor";
-import { PAGE_SIZE, RecordError, type ExportCtx, type ExportGhl, type Outcome, type Report } from "./export-common";
+import { mustStop, PAGE_SIZE, RecordError, type ExportCtx, type ExportGhl, type Outcome, type Report } from "./export-common";
 import { contactsPhase, notesPhase, opportunitiesPhase, tasksPhase } from "./export-records";
 import { fieldsPhase, pipelinesPhase } from "./export-setup";
 import type { PageRow, PageTable, RecordType, SyncStore } from "./store";
@@ -52,6 +52,7 @@ export const describe = (error: RecordError | GhlRequestError) =>
 
 /**
  * Runs the export from `job.cursor` until it is finished or `Date.now() >= deadline`, which is checked before every record.
+ * `keepGoing` (optional) is asked every CHECK_EVERY records whether the job is still the worker's; a no stops the batch there.
  * `cursor` points after the last record that was finished, so the next call continues right there.
  *
  * A record GHL refuses (GhlRequestError) or cannot take (RecordError) is written to sync_errors and counted as failed; the export
@@ -61,7 +62,7 @@ export const describe = (error: RecordError | GhlRequestError) =>
  * run from an older cursor makes nothing twice, because what was made is already in sync_map.
  */
 export async function runExportBatch(
-  ctx: { ghl: ExportGhl; store: SyncStore },
+  ctx: { ghl: ExportGhl; store: SyncStore; keepGoing?: () => Promise<boolean> },
   job: { mode: SyncMode; cursor: SyncCursor | null; counts?: unknown },
   deadline: number,
 ): Promise<ExportResult> {
@@ -73,7 +74,8 @@ export async function runExportBatch(
   if (start.afterId !== null && typeof start.afterId !== "number") throw new Error("The export cursor is not valid");
 
   const counts = parseCounts(job.counts);
-  const full: ExportCtx = { ...ctx, mode: job.mode };
+  const full: ExportCtx = { ghl: ctx.ghl, store: ctx.store, mode: job.mode };
+  let handled = 0; // records finished in this batch
   let position: SyncCursor = start; // after the last finished record
 
   try {
@@ -92,7 +94,7 @@ export async function runExportBatch(
       for (;;) {
         const rows = await ctx.store.page(current.table, after, PAGE_SIZE);
         for (const row of rows) {
-          if (Date.now() >= deadline) return { cursor: position, done: false, counts };
+          if (await mustStop(deadline, handled, ctx.keepGoing)) return { cursor: position, done: false, counts };
           try {
             tally[await handle(row)]++;
           } catch (error) {
@@ -101,6 +103,7 @@ export async function runExportBatch(
           }
           after = row.id;
           position = { phase: name, afterId: after };
+          handled++;
         }
         if (rows.length < PAGE_SIZE) break;
       }

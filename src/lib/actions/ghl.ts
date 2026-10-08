@@ -42,7 +42,8 @@ function ghlFailure(error: unknown) {
 }
 
 // Checks the token against the GHL location, keeps it in Vault, and marks the client's connection as connected.
-// Saving again with a new token replaces the stored one (and clears an 'invalid' status, so a stopped job resumes).
+// Saving again with a new token replaces the stored one and clears an 'invalid' status. A job that failed because the token was
+// rejected does not resume: start a new sync, which continues from what was already exported or imported (sync_map).
 export async function saveGhlConnection(
   clientId: number,
   input: { locationId: string; token: string },

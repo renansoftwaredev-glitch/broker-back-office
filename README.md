@@ -36,13 +36,13 @@ npm run dev
 | `npm run lint` | ESLint |
 | `npm test` | Vitest unit tests (`tests/unit`) |
 | `npm run test:db` | pgTAP database tests (`supabase test db`, needs local Supabase) |
-| `npm run test:int` | Vitest integration tests (`tests/integration`): the sync worker and its route against the local database. Needs local Supabase and `.env.local`; it stops with a message when the database holds sync jobs that are not the test's |
-| `npm run test:e2e` | Playwright end-to-end tests (`tests/e2e`). `sync-settings.spec.ts` needs the dev server that Playwright starts (it sets `GHL_BASE_URL` to a local mock), so stop a dev server that is already running |
+| `npm run test:int` | Vitest integration tests (`tests/integration`): the sync worker and its route against the local database. Needs local Supabase and `.env.local`; `GHL_BASE_URL` is forced to an address where nothing listens, so no test reaches GHL; it stops with a message when the database holds sync jobs that are not the test's |
+| `npm run test:e2e` | Playwright end-to-end tests (`tests/e2e`). Playwright always starts its own dev server, with `GHL_BASE_URL` set to a local mock so that no test reaches GHL; with port 3000 taken it stops with an error, so stop your own dev server first |
 | `npm run gen:types` | Regenerate `src/lib/database.types.ts` from the local database |
 
 ## Sync worker
 
-GHL syncs (client Settings, Sync) run as jobs, and `POST /api/worker` runs them: it takes jobs one at a time, works on each for a batch (a whole run is limited to 45 seconds), saves where it got to, and the next run continues. It needs `Authorization: Bearer <WORKER_SECRET>` and answers `{ "processed": N }`. The host must let the route run for 60 seconds (`maxDuration`).
+GHL syncs (client Settings, Sync) run as jobs, and `POST /api/worker` runs them: it takes jobs one at a time, works on each for a batch (batches get 35 seconds in all, and a GHL call still running is cut off 5 seconds later, so a run lasts about 41 seconds at most), saves where it got to, and the next run continues. It needs `Authorization: Bearer <WORKER_SECRET>` and answers `{ "processed": N }`. The host must let the route run for 60 seconds (`maxDuration`).
 
 pg_cron calls the route every minute (migration `worker_cron`), using two Supabase Vault secrets that **each environment creates once** (SQL editor, or `npx supabase db query` locally):
 

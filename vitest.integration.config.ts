@@ -21,6 +21,8 @@ export default defineConfig({
     environment: "node",
     include: ["tests/integration/**/*.test.ts"],
     fileParallelism: false, // the files share one database and its job queue
+    // No test may reach the real GHL: whatever .env.local says, GHL calls go to a port where nothing listens (or to a fake the test passes in).
+    env: { GHL_BASE_URL: "http://127.0.0.1:9" },
     testTimeout: 30_000,
     hookTimeout: 30_000,
   },

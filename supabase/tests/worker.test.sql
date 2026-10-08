@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(36);
+select plan(39);
 
 -- Fixtures (superuser; rolled back at the end).
 -- Clients A, B, C of one agency, all connected. M is the agency's owner.
@@ -120,6 +120,16 @@ select vault.create_secret('http://localhost:3000/api/worker', 'worker_url');
 select is(private.call_sync_worker(), null, 'with only worker_url nothing is called');
 select vault.create_secret('s3cret', 'worker_secret');
 select isnt(private.call_sync_worker(), null, 'with both secrets a request is queued (its id is returned)');
+
+-- Both values are sent without the spaces and line breaks around them (a secret pasted with a trailing newline would otherwise
+-- be refused by the route, or break the header).
+select vault.update_secret((select id from vault.secrets where name = 'worker_secret'), E'  s3cret\n');
+select vault.update_secret((select id from vault.secrets where name = 'worker_url'), E'http://localhost:3000/api/worker\r\n');
+select private.call_sync_worker();
+select is((select headers ->> 'Authorization' from net.http_request_queue order by id desc limit 1), 'Bearer s3cret', 'the secret is trimmed');
+select is((select url from net.http_request_queue order by id desc limit 1), 'http://localhost:3000/api/worker', 'the address is trimmed');
+select vault.update_secret((select id from vault.secrets where name = 'worker_secret'), E' \n');
+select is(private.call_sync_worker(), null, 'a secret of only white space counts as missing');
 
 select * from finish();
 rollback;

@@ -522,3 +522,84 @@ test("the base URL is the option, else GHL_BASE_URL, else the real GHL address",
   vi.stubEnv("GHL_BASE_URL", undefined);
   expect(await originOf({})).toBe("https://services.leadconnectorhq.com");
 });
+
+// ---------------------------------------------------------------- the run's deadline
+
+// A client given the worker's deadline, with a clock the test moves. 5xx answers and network errors are what retries answer.
+function withDeadline(responses: (Response | Error)[], deadline: number, clock: { now: number }) {
+  const sleeps: number[] = [];
+  const fetchFn = vi.fn(async () => {
+    const next = responses.shift();
+    if (next instanceof Error) throw next;
+    return next ?? json({});
+  });
+  const client = createGhlClient({
+    token: TOKEN,
+    locationId: "loc1",
+    baseUrl: BASE,
+    fetchFn: fetchFn as unknown as typeof fetch,
+    sleep: async (ms) => void sleeps.push(ms),
+    deadline,
+    now: () => clock.now,
+  });
+  return { client, fetchFn, sleeps };
+}
+
+const server503 = () => new Response("{}", { status: 503 });
+
+test("before the deadline a failing read is retried as usual", async () => {
+  const { client, fetchFn, sleeps } = withDeadline([server503(), json({ customFields: [] })], 100_000, { now: 0 });
+  await client.listCustomFields("contact");
+  expect(fetchFn).toHaveBeenCalledTimes(2);
+  expect(sleeps).toEqual([500]);
+});
+
+test("after the deadline a 5xx is answered with its error and not retried", async () => {
+  const { client, fetchFn, sleeps } = withDeadline([server503(), json({})], 100_000, { now: 100_001 });
+  await expect(client.listCustomFields("contact")).rejects.toMatchObject({ status: 503 });
+  expect(fetchFn).toHaveBeenCalledTimes(1);
+  expect(sleeps).toEqual([]);
+});
+
+test("a retry whose wait would end after the deadline is not started", async () => {
+  const { client, fetchFn, sleeps } = withDeadline([server503(), json({})], 100_000, { now: 99_800 }); // 200 ms left, the wait is 500 ms
+  await expect(client.listCustomFields("contact")).rejects.toMatchObject({ status: 503 });
+  expect(fetchFn).toHaveBeenCalledTimes(1);
+  expect(sleeps).toEqual([]);
+});
+
+test("after the deadline a network error is not retried", async () => {
+  const { client, fetchFn } = withDeadline([new TypeError("fetch failed"), json({})], 100_000, { now: 100_001 });
+  await expect(client.listCustomFields("contact")).rejects.toMatchObject({ status: 0 });
+  expect(fetchFn).toHaveBeenCalledTimes(1);
+});
+
+test("a call may run until 5 s past the deadline: its timeout is the shorter of 20 s and the time left until then", async () => {
+  const timeout = vi.spyOn(AbortSignal, "timeout");
+  const clock = { now: 0 };
+  const { client } = withDeadline([], 100_000, clock);
+  await client.listCustomFields("contact"); // far from the deadline
+  clock.now = 80_000;
+  await client.listCustomFields("contact"); // 25 s to the end of the grace: the 20 s limit still applies
+  clock.now = 90_000;
+  await client.listCustomFields("contact"); // 15 s to the end of the grace (10 s to the deadline)
+  clock.now = 99_000;
+  await client.listCustomFields("contact"); // 6 s (1 s to the deadline)
+  clock.now = 104_000;
+  await client.listCustomFields("contact"); // past the deadline, 1 s of grace left
+  expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([20_000, 20_000, 15_000, 6_000, 1_000]);
+});
+
+test("a call that would start after the end of the grace is not sent, and says so", async () => {
+  const { client, fetchFn } = withDeadline([], 100_000, { now: 105_000 });
+  await expect(client.listCustomFields("contact")).rejects.toMatchObject({ status: 0 });
+  expect(fetchFn).not.toHaveBeenCalled();
+});
+
+test("without a deadline nothing changes: 20 s per call, retries as before", async () => {
+  const timeout = vi.spyOn(AbortSignal, "timeout");
+  const { client, fetchFn } = setup([server503(), json({})]);
+  await client.listCustomFields("contact");
+  expect(fetchFn).toHaveBeenCalledTimes(2);
+  expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([20_000, 20_000]);
+});

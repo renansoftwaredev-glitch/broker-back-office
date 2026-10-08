@@ -98,6 +98,9 @@ test.describe.serial("GHL connection and sync screens", () => {
     await page.getByRole("button", { name: "Test connection" }).click();
     await expect(page.getByRole("status").filter({ hasText: "Connected to E2E Mock Location" })).toBeVisible();
     expect(mock.hits).toHaveLength(2);
+    // The save ended with router.refresh(), which is still streaming. A page closed in the middle of it makes the dev server log
+    // "The destination stream errored while writing data" (harmless, but noise in the next run), so let it finish.
+    await page.waitForLoadState("networkidle");
   });
 
   test("starts a contacts-only export, sees it queued, and cancels it", async ({ page }) => {

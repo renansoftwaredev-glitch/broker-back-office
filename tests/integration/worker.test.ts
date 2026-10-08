@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { GhlClient } from "@/lib/ghl/client";
-import { DAILY_REQUEST_CAP, runWorker, utcDay, nextUtcMidnight, type WorkerDeps } from "@/lib/sync/worker";
+import { createGhlClient } from "@/lib/ghl/client";
+import { BATCH_REQUEST_MARGIN, DAILY_REQUEST_CAP, WORKER_BUDGET_MS, runWorker, utcDay, nextUtcMidnight, type WorkerDeps } from "@/lib/sync/worker";
 import { FakeGhl } from "../unit/sync/fake-ghl";
 import { FakeImportGhl } from "../unit/sync/fake-import-ghl";
 import { CANCELLED_AT, Fixture, type TestClient } from "./db";
@@ -13,6 +14,7 @@ const fakes = new Map<string, FakeGhl>(); // one fake GHL per location, kept bet
 const importFake = new FakeImportGhl();
 const batches: string[] = []; // the location of every batch, in order
 const tokens: string[] = []; // the token every batch was given
+const deadlines: number[] = []; // the deadline every batch was given
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const ghlFor = (client: TestClient) => {
@@ -24,8 +26,9 @@ const ghlFor = (client: TestClient) => {
 function deps(overrides: Partial<WorkerDeps> = {}, ghl: (locationId: string) => FakeGhl | FakeImportGhl = (id) => fakes.get(id) ?? fakes.set(id, new FakeGhl()).get(id)!): WorkerDeps {
   return {
     admin: fx.admin,
-    createGhl: (token, locationId, throttle) => {
+    createGhl: (token, locationId, { throttle, deadline }) => {
       tokens.push(token);
+      deadlines.push(deadline);
       batches.push(locationId);
       const fake = ghl(locationId);
       fake.onCall = () => void throttle.take(); // every call to GHL passes the throttle, as the real client's do
@@ -53,6 +56,7 @@ beforeEach(async () => {
   fakes.clear();
   batches.length = 0;
   tokens.length = 0;
+  deadlines.length = 0;
 });
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -66,6 +70,7 @@ test("runs an export to the end: the job is done, the token came from Vault, the
 
   expect(result).toEqual({ processed: 1 });
   expect(tokens).toEqual([client.token]); // read through ghl_token_read
+  expect(deadlines).toEqual([T + WORKER_BUDGET_MS]); // the client is told when the batch must stop
   const job = await fx.jobRow(id);
   expect(job).toMatchObject({ status: "done", locked_until: null, failures: 0, error: null, cursor: { phase: "done", afterId: null } });
   expect(job.started_at).not.toBeNull();
@@ -132,7 +137,7 @@ test("a rejected token fails the job, marks the connection invalid and stops the
 test("a connection without a saved token fails the job and is marked invalid", async () => {
   const client = await fx.client("NoToken", { vault: false });
   const id = await fx.job(client);
-  expect(await runWorker(deps())).toEqual({ processed: 1 });
+  expect(await runWorker(deps())).toEqual({ processed: 0 }); // it failed before any batch ran
   expect(await fx.jobRow(id)).toMatchObject({ status: "failed", error: "No GHL token is saved for this client" });
   expect((await fx.connectionRow(client)).status).toBe("invalid");
   expect(batches).toEqual([]); // no GHL client was made
@@ -145,13 +150,13 @@ test("the worker stops claiming jobs once the shared budget is used", async () =
     const fake = ghlFor(client);
     const original = fake.upsertContact;
     fake.upsertContact = async (input) => {
-      clock += 30_000; // each job "takes" 30 s of the 45 s budget
+      clock += 20_000; // each job "takes" 20 s of the 35 s budget
       return original(input);
     };
   }
-  const result = await runWorker(deps({ now: () => clock, budgetMs: 45_000 }));
+  const result = await runWorker(deps({ now: () => clock, budgetMs: WORKER_BUDGET_MS }));
 
-  expect(result).toEqual({ processed: 2 }); // 30 s used after the first, 60 s after the second: no third claim
+  expect(result).toEqual({ processed: 2 }); // 20 s used after the first, 40 s after the second: no third claim
   expect((await fx.jobRow(jobs[0]!.id)).status).toBe("done");
   expect((await fx.jobRow(jobs[1]!.id)).status).toBe("done");
   expect(await fx.jobRow(jobs[2]!.id)).toMatchObject({ status: "queued", last_batch_at: null, locked_until: null });
@@ -160,7 +165,7 @@ test("the worker stops claiming jobs once the shared budget is used", async () =
 
 test("a batch stops at the run's deadline, saves its cursor and counts, and lets the job go", async () => {
   const { client, id } = await jobFor(4);
-  const past = () => Date.now() - 60_000; // the run's deadline (45 s after this clock) has passed on the real clock the batch checks
+  const past = () => Date.now() - 60_000; // the run's deadline (35 s after this clock) has passed on the real clock the batch checks
   expect(await runWorker(deps({ now: past }))).toEqual({ processed: 1 });
 
   const job = await fx.jobRow(id);
@@ -297,25 +302,139 @@ test("a batch adds to today's count", async () => {
   expect((await fx.connectionRow(client)).requests_today).toBe(1000 + ghlFor(client).calls.length);
 });
 
-test("a client at the daily cap is not run: the job stays running, locked until the next UTC midnight", async () => {
+test.each([
+  ["at the daily cap", DAILY_REQUEST_CAP],
+  ["within a batch's worth of requests of it", DAILY_REQUEST_CAP - BATCH_REQUEST_MARGIN],
+])("a client %s is not run: the job stays running, locked until the next UTC midnight", async (_name, requests) => {
   const { client, id } = await jobFor(1);
   const T = Date.now();
-  await fx.setConnection(client, { requests_today: DAILY_REQUEST_CAP, requests_day: utcDay(T) });
-  expect(await runWorker(deps({ now: () => T }))).toEqual({ processed: 1 });
+  await fx.setConnection(client, { requests_today: requests, requests_day: utcDay(T) });
+  expect(await runWorker(deps({ now: () => T }))).toEqual({ processed: 0 }); // no batch ran
 
   const job = await fx.jobRow(id);
   expect(job.status).toBe("running");
   expect(Date.parse(job.locked_until!)).toBe(nextUtcMidnight(T));
   expect(job.cursor).toBeNull();
+  expect(job.last_batch_at).toBeNull(); // it took no turn, so it does not go to the back of the queue
   expect(batches).toEqual([]); // no GHL client, no request
-  expect((await fx.connectionRow(client)).requests_today).toBe(DAILY_REQUEST_CAP);
+  expect((await fx.connectionRow(client)).requests_today).toBe(requests);
   expect(await runWorker(deps({ now: () => T }))).toEqual({ processed: 0 });
 });
 
-test("one request under the cap still runs", async () => {
+test("a client one request further from the cap than a batch's worth still runs", async () => {
   const { client, id } = await jobFor(1);
-  await fx.setConnection(client, { requests_today: DAILY_REQUEST_CAP - 1, requests_day: utcDay(Date.now()) });
-  await runWorker(deps());
+  await fx.setConnection(client, { requests_today: DAILY_REQUEST_CAP - BATCH_REQUEST_MARGIN - 1, requests_day: utcDay(Date.now()) });
+  expect(await runWorker(deps())).toEqual({ processed: 1 });
   expect((await fx.jobRow(id)).status).toBe("done");
   expect(batches).toEqual([client.locationId]);
+});
+
+test("a job paused by the cap does not hold up the others", async () => {
+  const capped = await jobFor(1);
+  const other = await jobFor(1);
+  await fx.setConnection(capped.client, { requests_today: DAILY_REQUEST_CAP, requests_day: utcDay(Date.now()) });
+  expect(await runWorker(deps())).toEqual({ processed: 1 });
+  expect((await fx.jobRow(other.id)).status).toBe("done");
+});
+
+// ---------------------------------------------------------------- bounded batches and a lock that is not lost
+
+test("a GHL that never answers: the batch ends within the budget plus 25 s, with its progress saved and the lock released", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const { client, id } = await jobFor(3);
+  // A fetch that waits until the client's timeout aborts it. The client is the real one, given the batch deadline.
+  const hang = ((_url, init) =>
+    new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)))) as typeof fetch;
+  const budgetMs = 1000;
+  const started = Date.now();
+  const result = await runWorker({
+    admin: fx.admin,
+    budgetMs,
+    createGhl: (token, locationId, { throttle, deadline }) =>
+      createGhlClient({ token, locationId, throttle, deadline, baseUrl: "http://127.0.0.1:9", fetchFn: hang }),
+  });
+  const elapsed = Date.now() - started;
+
+  expect(result).toEqual({ processed: 1 });
+  expect(elapsed).toBeLessThan(budgetMs + 25_000);
+  const job = await fx.jobRow(id);
+  expect(job).toMatchObject({ status: "running", locked_until: null, failures: 0, cursor: { phase: "contacts" } });
+  expect(job.counts).toMatchObject({ contacts: { failed: 1 } }); // the call that was cut off is a failed record, as any other failure
+  expect((job.cursor as { afterId: number }).afterId).toBeGreaterThan(0); // and the batch stopped after it, with its progress saved
+  expect(job.last_batch_at).not.toBeNull();
+  const { count } = await fx.admin.from("sync_errors").select("id", { count: "exact", head: true }).eq("job_id", id);
+  expect(count).toBe(1);
+  expect((await fx.connectionRow(client)).requests_today).toBe(1); // and the request is counted
+}, 40_000);
+
+// The next worker's claim, as the database would make it: another lock value, and what that worker saved.
+const takeOver = (id: number) =>
+  fx.admin
+    .from("sync_jobs")
+    .update({
+      locked_until: new Date(Date.now() + 120_000).toISOString(),
+      cursor: { phase: "contacts", afterId: 999 },
+      counts: { contacts: { created: 7, updated: 0, mapped: 0, skipped: 0, failed: 0 } },
+    })
+    .eq("id", id);
+
+test("a batch that outlived its lock cannot overwrite a job that another worker has claimed since", async () => {
+  const { client, id } = await jobFor(2);
+  const fake = ghlFor(client);
+  const original = fake.upsertContact;
+  let taken = false;
+  fake.upsertContact = async (input) => {
+    if (!taken) {
+      taken = true;
+      await takeOver(id);
+    }
+    return original(input);
+  };
+  await runWorker(deps());
+
+  const job = await fx.jobRow(id);
+  expect(job).toMatchObject({ status: "running", cursor: { phase: "contacts", afterId: 999 }, counts: { contacts: { created: 7 } }, failures: 0 });
+  expect(Date.parse(job.locked_until!)).toBeGreaterThan(Date.now() + 60_000); // the other worker's lock, not released
+  expect(job.last_batch_at).toBeNull();
+});
+
+test.each([
+  ["cancelled", (id: number) => fx.cancel(id), "cancelled"],
+  ["claimed by another worker", async (id: number) => void (await takeOver(id)), "running"],
+])("a job %s in the middle of a long batch is left after at most 25 more records", async (_name, change, status) => {
+  const { client, id } = await jobFor(60);
+  const fake = ghlFor(client);
+  const original = fake.upsertContact;
+  let changed = false;
+  fake.upsertContact = async (input) => {
+    if (!changed) {
+      changed = true;
+      await change(id);
+    }
+    return original(input);
+  };
+  await runWorker(deps());
+
+  expect(fake.count("upsertContact")).toBe(25); // checked after 25 records: no 26th was sent
+  const job = await fx.jobRow(id);
+  expect(job.status).toBe(status);
+  expect(job.counts).not.toMatchObject({ contacts: { created: 25 } }); // nothing of this batch was saved over the change
+});
+
+test("a token saved again during a batch is not marked invalid because the old one was rejected", async () => {
+  const { client, id } = await jobFor(2);
+  const fake = ghlFor(client);
+  fake.revokeAfter(0);
+  const original = fake.upsertContact;
+  fake.upsertContact = async (input) => {
+    await fx.admin.rpc("ghl_connection_save", { p_client_id: client.id, p_location_id: client.locationId, p_token: "pit-new-token-123" });
+    return original(input);
+  };
+  const before = await fx.connectionRow(client);
+  await runWorker(deps());
+
+  expect(await fx.jobRow(id)).toMatchObject({ status: "failed", error: "GHL rejected the token" });
+  const after = await fx.connectionRow(client);
+  expect(after.status).toBe("connected"); // the new token has not been tried yet
+  expect(after.last_checked_at).not.toBe(before.last_checked_at);
 });

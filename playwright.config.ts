@@ -14,9 +14,10 @@ export default defineConfig({
   webServer: {
     command: "npm run dev",
     url: "http://localhost:3000",
-    reuseExistingServer: true,
-    // The app's calls to GHL go to the mock that tests/e2e/sync-settings.spec.ts starts. A dev server that is already running keeps
-    // its own environment, so stop it first (or start it with this GHL_BASE_URL) before running that spec.
+    // Always its own server: the app's calls to GHL must go to the mock that tests/e2e/sync-settings.spec.ts starts, and a dev server
+    // that was started earlier keeps its own environment (it could send a test token to the real GHL). With port 3000 taken, the run
+    // stops with an error that says so: stop that server first.
+    reuseExistingServer: false,
     env: { GHL_BASE_URL: GHL_MOCK_URL },
     timeout: 120_000,
   },
