@@ -405,14 +405,14 @@ isOneToOne: false
                   ]
                 },"sync_jobs": {
                   Row: {
-                    "client_id": number,"counts": NonNullable<Json>,"created_at": string,"created_by": string | null,"cursor": Json | null,"direction": string,"error": string | null,"finished_at": string | null,"id": number,"locked_until": string | null,"mode": string,"started_at": string | null,"status": string,"updated_at": string
+                    "client_id": number,"counts": NonNullable<Json>,"created_at": string,"created_by": string | null,"cursor": Json | null,"direction": string,"error": string | null,"failures": number,"finished_at": string | null,"id": number,"last_batch_at": string | null,"locked_until": string | null,"mode": string,"started_at": string | null,"status": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"counts"?: NonNullable<Json>,"created_at"?: string,"created_by"?: string | null,"cursor"?: Json | null,"direction": string,"error"?: string | null,"finished_at"?: string | null,"id"?: never,"locked_until"?: string | null,"mode": string,"started_at"?: string | null,"status"?: string,"updated_at"?: string
+                    "client_id": number,"counts"?: NonNullable<Json>,"created_at"?: string,"created_by"?: string | null,"cursor"?: Json | null,"direction": string,"error"?: string | null,"failures"?: number,"finished_at"?: string | null,"id"?: never,"last_batch_at"?: string | null,"locked_until"?: string | null,"mode": string,"started_at"?: string | null,"status"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "client_id"?: number,"counts"?: NonNullable<Json>,"created_at"?: string,"created_by"?: string | null,"cursor"?: Json | null,"direction"?: string,"error"?: string | null,"finished_at"?: string | null,"id"?: never,"locked_until"?: string | null,"mode"?: string,"started_at"?: string | null,"status"?: string,"updated_at"?: string
+                    "client_id"?: number,"counts"?: NonNullable<Json>,"created_at"?: string,"created_by"?: string | null,"cursor"?: Json | null,"direction"?: string,"error"?: string | null,"failures"?: number,"finished_at"?: string | null,"id"?: never,"last_batch_at"?: string | null,"locked_until"?: string | null,"mode"?: string,"started_at"?: string | null,"status"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -493,8 +493,10 @@ isOneToOne: false
 "cursor": Json | null,
 "direction": string,
 "error": string | null,
+"failures": number,
 "finished_at": string | null,
 "id": number,
+"last_batch_at": string | null,
 "locked_until": string | null,
 "mode": string,
 "started_at": string | null,
@@ -538,6 +540,9 @@ isOneToOne: false
                            },
 "ghl_connection_save":
 { Args: { "p_client_id": number,"p_location_id": string,"p_token": string }; Returns: undefined
+                           },
+"ghl_requests_add":
+{ Args: { "p_client_id": number,"p_count": number }; Returns: number
                            },
 "ghl_token_read":
 { Args: { "p_client_id": number }; Returns: string

@@ -188,7 +188,7 @@ select is((select count(*) from c1), 1::bigint, 'a claim returns the job as one 
 select is((select client_id from c1), (select a from fx), 'claims the lowest job id first, not the oldest created_at');
 select is((select status from c1), 'running', 'a claimed job is running');
 select ok((select started_at is not null from c1), 'claiming sets started_at');
-select is((select locked_until - now() from c1), interval '90 seconds', 'claiming locks the job for 90 seconds');
+select is((select locked_until - now() from c1), interval '180 seconds', 'claiming locks the job for 180 seconds');
 select is((select client_id from public.claim_sync_job()), (select c from fx), 'a locked job is skipped, so the next client''s job is claimed');
 select is((select count(*) from public.claim_sync_job()), 0::bigint,
   'nothing else is claimable (A and C are locked, D has an invalid connection, B is done): an empty result');
@@ -205,7 +205,7 @@ set local role service_role;
 create temp table c3 as select * from public.claim_sync_job();
 select is((select client_id from c3), (select a from fx), 'a job whose lock ran out is claimed again');
 select is((select started_at from c3), '2001-01-01'::timestamptz, 'a second claim keeps the original started_at');
-select is((select locked_until - now() from c3), interval '90 seconds', 'a second claim locks for 90 seconds again');
+select is((select locked_until - now() from c3), interval '180 seconds', 'a second claim locks for 180 seconds again');
 
 reset role;
 update ghl_connections set status = 'invalid' where client_id = (select c from fx);
