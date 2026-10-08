@@ -187,3 +187,42 @@ test("hvac gas and CO rule: the prohibition in never, the steps in jobs, and the
   ]);
   expect(pack("hvac").compliance_flags).toContain("gas_co_emergency_script_needs_owner_counsel_insurer_signoff");
 });
+
+// Task 18b (P2): the plumbing gas rule mirrors the HVAC one; the wording is pinned, and the exact script still needs owner, counsel and
+// insurer sign-off (the same flag). Plumbers service gas lines and gas water heaters, so a gas smell is not a rare call.
+test("plumbing gas and CO rule: the prohibition in never, the steps in jobs, and the sign-off flag", () => {
+  const scripts = pack("plumbing").extensions.ai_scripts as { jobs: string[]; never: string[] };
+  const gas = (lines: string[]) => lines.filter((line) => /gas smell|carbon-monoxide/i.test(line));
+  expect(gas(scripts.never)).toEqual(["Treat a gas smell or carbon-monoxide alarm as routine, keep that caller on the line, or transfer them live"]);
+  expect(gas(scripts.jobs)).toEqual([
+    "On a gas smell or carbon-monoxide alarm, tell the caller to hang up, leave the building and call 911 from outside, then text the on-call plumber",
+  ]);
+  expect(pack("plumbing").compliance_flags).toContain("gas_co_emergency_script_needs_owner_counsel_insurer_signoff");
+});
+
+test("plumbing and hvac pin the same prohibition and the same flag", () => {
+  const never = (key: string) => (pack(key).extensions.ai_scripts as { never: string[] }).never.filter((line) => /gas smell/i.test(line));
+  expect(never("plumbing")).toEqual(never("hvac"));
+  expect(pack("plumbing").compliance_flags).toContain("gas_co_emergency_script_needs_owner_counsel_insurer_signoff");
+});
+
+// Task 18b (P2) and ruling 16: the permit comes after the sale, so it belongs to a delivery pipeline and not to the large-ticket sales
+// pipeline, which ends at "Sold". A job that needs no permit is moved on from the permit stage by the office (stages can be skipped).
+test("plumbing: a permit stage sits at the start of the delivery pipeline, not in any sales pipeline", () => {
+  const stages = (key: string) => pack("plumbing").pipelines.find((p) => p.key === key)?.stages.map((s) => s.key);
+  expect(stages("delivery")).toEqual(["permit", "scheduled", "in_progress", "completed", "invoiced", "paid", "cancelled"]);
+  const permit = pack("plumbing").pipelines.find((p) => p.key === "delivery")!.stages[0]!;
+  expect(permit).toMatchObject({ key: "permit", kind: "open" });
+  for (const key of ["sales", "large_ticket", "unsold_estimates"]) expect(stages(key), key).not.toContain("permit");
+  expect(stages("large_ticket")!.at(-2)).toBe("sold"); // still ends at the sale (before Lost)
+  // The delivery pipeline still ends in its own won and lost stages, like the base's.
+  const delivery = pack("plumbing").pipelines.find((p) => p.key === "delivery")!.stages;
+  expect(delivery.filter((s) => s.kind === "won").map((s) => s.key)).toEqual(["paid"]);
+  expect(delivery.filter((s) => s.kind === "lost").map((s) => s.key)).toEqual(["cancelled"]);
+});
+
+test("the other job-estimate packs keep the base delivery pipeline without a permit stage", () => {
+  for (const key of ["job-estimate", "hvac"]) {
+    expect(pack(key).pipelines.find((p) => p.key === "delivery")?.stages.map((s) => s.key), key).toEqual(["scheduled", "in_progress", "completed", "invoiced", "paid", "cancelled"]);
+  }
+});

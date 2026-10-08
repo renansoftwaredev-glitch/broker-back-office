@@ -16,6 +16,19 @@
       ]
     },
     {
+      "key": "delivery",
+      "name": "Job delivery",
+      "stages": [
+        { "key": "permit", "name": "Permit (Large Jobs)", "kind": "open" },
+        { "key": "scheduled", "name": "Scheduled", "kind": "open" },
+        { "key": "in_progress", "name": "In Progress", "kind": "open" },
+        { "key": "completed", "name": "Completed", "kind": "open" },
+        { "key": "invoiced", "name": "Invoiced", "kind": "open" },
+        { "key": "paid", "name": "Paid", "kind": "won" },
+        { "key": "cancelled", "name": "Cancelled", "kind": "lost" }
+      ]
+    },
+    {
       "key": "large_ticket",
       "name": "Large-ticket jobs",
       "stages": [
@@ -76,7 +89,7 @@
     { "key": "serviced_no_plan", "name": "Past customers without a plan", "filter": { "all": [{ "field": "custom.membership_plan", "op": "is_empty" }, { "field": "custom.last_service_date", "op": "older_than_days", "value": 180 }] } },
     { "key": "septic_customers", "name": "Septic customers", "filter": { "all": [{ "field": "custom.sewer_type", "op": "eq", "value": "Septic" }] } }
   ],
-  "compliance_flags": ["membership_auto_renewal"],
+  "compliance_flags": ["membership_auto_renewal", "gas_co_emergency_script_needs_owner_counsel_insurer_signoff"],
   "extensions": {
     "modules": {
       "core": ["crm", "inbox", "ai_agents", "campaigns", "attribution", "website_forms", "calendar", "billing", "integrations"]
@@ -87,11 +100,13 @@
         "Page the on-call plumber and confirm an arrival window to the caller",
         "Book standard calls",
         "Follow up on water-heater, repipe and sewer estimates with financing links",
-        "Remind members of annual inspections"
+        "Remind members of annual inspections",
+        "On a gas smell or carbon-monoxide alarm, tell the caller to hang up, leave the building and call 911 from outside, then text the on-call plumber"
       ],
       "never": [
         "Diagnose or quote a repair price before a plumber sees the job",
         "Give instructions beyond locating the main shut-off if safe, per the tenant's approved script",
+        "Treat a gas smell or carbon-monoxide alarm as routine, keep that caller on the line, or transfer them live",
         "State financing payments without Reg Z disclosures",
         "Make outbound AI calls without consent"
       ]

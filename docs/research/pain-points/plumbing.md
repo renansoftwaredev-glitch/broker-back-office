@@ -51,7 +51,7 @@ Supporting facts (not owner voice):
 
 ## 4. Solution design per pain
 
-Status key as in [hvac.md](hvac.md#4-solution-design-per-pain): **Now** = core CRM (#1) with the plumbing pack (pipelines **Service calls**, **Large-ticket jobs**, **Maintenance memberships**, **Unsold estimates**; segments **Plan past its renewal date**, **Past customers without a plan**, **Septic customers**). **#n** = roadmap sub-project.
+Status key as in [hvac.md](hvac.md#4-solution-design-per-pain): **Now** = core CRM (#1) with the plumbing pack (pipelines **Service calls**, **Job delivery** (its first stage, **Permit**, is for large jobs and comes after the sale, so it is not in **Large-ticket jobs**), **Large-ticket jobs**, **Maintenance memberships**, **Unsold estimates**; segments **Plan past its renewal date**, **Past customers without a plan**, **Septic customers**). **#n** = roadmap sub-project.
 
 ### P1. Emergency and after-hours calls
 
