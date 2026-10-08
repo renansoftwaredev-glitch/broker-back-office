@@ -101,7 +101,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
             {inForce.length === 0 ? (
               <p className="meta">No consent has been recorded for this contact.</p>
             ) : (
-              <div className="-mx-5 overflow-x-auto [&_.data-table_:is(th,td)]:px-2">
+              <div className="-mx-2 overflow-x-auto [&_.data-table_:is(th,td)]:px-2">
                 <table className="data-table">
                   <caption className="sr-only">Consent in force</caption>
                   <thead>
@@ -168,8 +168,8 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
             {opportunityRows.length === 0 ? (
               <p className="meta">No opportunities for this contact.</p>
             ) : (
-              // The tables bleed to the card's edges with tighter cells, and scroll inside the card when the column is narrower than they are.
-              <div className="-mx-5 overflow-x-auto [&_.data-table_:is(th,td)]:px-2">
+              // Tighter cells, with the text lined up on the card title; the tables scroll inside the card when the column is narrower than they are.
+              <div className="-mx-2 overflow-x-auto [&_.data-table_:is(th,td)]:px-2">
                 <table className="data-table">
                   <caption className="sr-only">Opportunities</caption>
                   <thead>

@@ -12,7 +12,7 @@ export const control =
 function Field({ label, id, errorId, error, children }: FieldProps & { children: (a11y: Record<string, unknown>) => ReactNode }) {
   const describedBy = error ? `${id}-error` : errorId;
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex max-w-full min-w-0 flex-col gap-1.5">
       <label htmlFor={id} className="text-sm font-medium">
         {label}
       </label>
