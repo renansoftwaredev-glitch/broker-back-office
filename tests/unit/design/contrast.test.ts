@@ -1,0 +1,75 @@
+import { readFileSync } from "node:fs";
+import { expect, test } from "vitest";
+
+// Reads the oklch(L C H) tokens of src/app/globals.css (`:root` = light, `:root` overlaid with `.dark` = dark) and checks the WCAG 2.2 AA
+// contrast of every pair in PAIRS. A token that is missing, or that is not a plain oklch(L C H), fails the pair that uses it.
+const css = readFileSync(new URL("../../../src/app/globals.css", import.meta.url), "utf8");
+
+function tokens(selector: RegExp): Map<string, string> {
+  const body = selector.exec(css)?.[1] ?? "";
+  return new Map([...body.matchAll(/--([\w-]+)\s*:\s*([^;]+);/g)].map((m) => [m[1]!, m[2]!.trim()]));
+}
+const LIGHT = tokens(/:root\s*\{([^}]*)\}/);
+const DARK = new Map([...LIGHT, ...tokens(/\.dark\s*\{([^}]*)\}/)]);
+
+type Theme = "light" | "dark";
+
+/** `oklch(L C H)` -> relative luminance (CSS Color 4: OKLCH -> OKLab -> linear sRGB, clamped to 0..1; WCAG 2.x luminance weights). */
+function luminance(color: string): number {
+  const m = /^oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\)$/.exec(color);
+  if (!m) throw new Error(`not a plain oklch(L C H) color: ${color}`);
+  const [L, C, H] = [Number(m[1]), Number(m[2]), (Number(m[3]) * Math.PI) / 180];
+  const a = C * Math.cos(H);
+  const b = C * Math.sin(H);
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const mm = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const clamp = (x: number) => Math.min(1, Math.max(0, x));
+  const r = clamp(4.0767416621 * l - 3.3077115913 * mm + 0.2309699292 * s);
+  const g = clamp(-1.2684380046 * l + 2.6097574011 * mm - 0.3413193965 * s);
+  const bl = clamp(-0.0041960863 * l - 0.7034186147 * mm + 1.707614701 * s);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+}
+
+function contrast(fg: string, bg: string): number {
+  const [hi, lo] = [luminance(fg), luminance(bg)].sort((x, y) => y - x);
+  return (hi! + 0.05) / (lo! + 0.05);
+}
+
+function ratio(theme: Theme, fg: string, bg: string): number {
+  const map = theme === "light" ? LIGHT : DARK;
+  const get = (name: string) => {
+    const v = map.get(name);
+    if (v === undefined) throw new Error(`--${name} is not defined in the ${theme} theme`);
+    return v;
+  };
+  return contrast(get(fg), get(bg));
+}
+
+test("the converter reproduces the direction's figures", () => {
+  expect(contrast("oklch(1 0 0)", "oklch(0 0 0)")).toBeCloseTo(21, 1);
+  expect(ratio("light", "foreground", "background")).toBeCloseTo(17.03, 1);
+  expect(ratio("dark", "sidebar-primary", "sidebar")).toBeCloseTo(11.41, 1);
+});
+
+const TEXT = 4.5;
+const UI = 3;
+const PAIRS: [string, string, number][] = [
+  ["foreground", "background", TEXT], ["foreground", "card", TEXT], ["foreground", "muted", TEXT],
+  ["card-foreground", "card", TEXT], ["popover-foreground", "popover", TEXT], ["accent-foreground", "accent", TEXT],
+  ["muted-foreground", "card", TEXT], ["muted-foreground", "background", TEXT], ["muted-foreground", "muted", TEXT],
+  ["primary-foreground", "primary", TEXT], ["secondary-foreground", "secondary", TEXT],
+  ["success", "success-soft", TEXT], ["destructive", "destructive-soft", TEXT], ["destructive", "card", TEXT],
+  ["primary-foreground", "destructive", TEXT], ["brand", "card", TEXT],
+  ["sidebar-foreground", "sidebar", TEXT], ["sidebar-muted", "sidebar", TEXT], ["sidebar-primary", "sidebar", TEXT],
+  ["sidebar-accent-foreground", "sidebar-accent", TEXT],
+  ["ring", "card", UI], ["ring", "background", UI], ["ring", "muted", UI],
+  ["sidebar-ring", "sidebar", UI], ["sidebar-ring", "sidebar-accent", UI], ["input", "card", UI], ["chart-2", "card", UI],
+];
+const CASES: [Theme, string, string, number][] = (["light", "dark"] as const).flatMap((t) =>
+  PAIRS.map(([fg, bg, min]): [Theme, string, string, number] => [t, fg, bg, min]),
+);
+
+test.each(CASES)("%s: %s on %s is at least %d:1", (theme, fg, bg, min) => {
+  expect(ratio(theme, fg, bg)).toBeGreaterThanOrEqual(min);
+});
