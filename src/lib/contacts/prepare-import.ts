@@ -54,10 +54,12 @@ function fromCsv(type: string | undefined, value: unknown): unknown {
   return value;
 }
 
-// Cleans CSV rows for import_contacts and reports what it changed or dropped:
+// Cleans CSV rows (and contacts imported from GHL) for import_contacts and reports what it changed or dropped:
 // - text is trimmed (blank -> null); email case is kept, the database compares it in lower case
 // - an invalid phone or email becomes null and the row is kept
-// - a row that breaks a text limit or has an invalid custom value (spec section 5), or has nothing left, is skipped
+// - a value over a limit is cut or dropped and the row is kept (ruling 49): names and source are cut to 100 characters,
+//   tags over 50 characters are left out, and only the first 50 tags are kept; each with a warning that names the field only
+// - a row with an invalid custom value (spec section 5), or with nothing left, is skipped
 // - required custom fields are not enforced here: a row lacking one is kept with the key in `missing_required`,
 //   because only creating a contact needs it and import_contacts knows whether a row creates one
 // `rowNumbers[i]` is the 1-based row (in `rows`) that `result.rows[i]` came from.
@@ -76,7 +78,23 @@ export function prepareImportRows(
     const warn = (message: string) => warnings.push({ row, message });
 
     const text = { first_name: clean(raw.first_name), last_name: clean(raw.last_name), source: clean(raw.source) };
-    const tags = [...new Set((raw.tags ?? []).map((tag) => tag.trim()).filter(Boolean))];
+    for (const field of ["first_name", "last_name", "source"] as const) {
+      const value = text[field];
+      if (value && value.length > MAX_TEXT) {
+        text[field] = value.slice(0, MAX_TEXT).replace(/[\uD800-\uDBFF]$/, ""); // never half of a two-part character
+        warn(`${field}: cut to ${MAX_TEXT} characters`);
+      }
+    }
+    let tags = [...new Set((raw.tags ?? []).map((tag) => tag.trim()).filter(Boolean))];
+    const longTags = tags.filter((tag) => tag.length > MAX_TAG).length;
+    if (longTags > 0) {
+      tags = tags.filter((tag) => tag.length <= MAX_TAG);
+      warn(`tags: ${longTags} ${longTags === 1 ? "tag" : "tags"} over ${MAX_TAG} characters left out`);
+    }
+    if (tags.length > MAX_TAGS) {
+      warn(`tags: only the first ${MAX_TAGS} tags kept, ${tags.length - MAX_TAGS} left out`);
+      tags = tags.slice(0, MAX_TAGS);
+    }
 
     let email = clean(raw.email);
     if (email && !(email.length <= 254 && emailSchema.safeParse(email).success)) {
@@ -89,15 +107,9 @@ export function prepareImportRows(
       if (!phone) warn("Phone not valid, left empty");
     }
 
-    const problems = Object.entries(text)
-      .filter(([, value]) => (value?.length ?? 0) > MAX_TEXT)
-      .map(([field]) => `${field}: Use ${MAX_TEXT} characters or fewer`);
-    if (tags.length > MAX_TAGS) problems.push(`tags: Use ${MAX_TAGS} tags or fewer`);
-    else if (tags.some((tag) => tag.length > MAX_TAG)) problems.push(`tags: Use ${MAX_TAG} characters or fewer per tag`);
     const input = Object.fromEntries(Object.entries(raw.custom ?? {}).map(([key, v]) => [key, fromCsv(types.get(key), v)]));
     const custom = validateCustom(optional, input);
-    if (!custom.ok) problems.push(...Object.entries(custom.errors).map(([field, message]) => `${field}: ${message}`));
-    if (problems.length > 0 || !custom.ok) return warn(`Row skipped. ${problems.join("; ")}`);
+    if (!custom.ok) return warn(`Row skipped. ${Object.entries(custom.errors).map(([field, message]) => `${field}: ${message}`).join("; ")}`);
 
     const value = custom.value as Record<string, Json>; // validation only produces JSON values
     if (!email && !phone && !tags.length && !Object.keys(value).length && !Object.values(text).some(Boolean)) {

@@ -46,6 +46,26 @@ test("a contact with nothing to import is skipped and says so", async () => {
   expect(messages()).toContain("contact gc9: Row skipped. It has no data");
 });
 
+// ---------------------------------------------------------------- length limits (ruling 49)
+
+test("a contact over the length limits is imported cut down, with one warning per field and no contact data in it", async () => {
+  const tags = Array.from({ length: 55 }, (_, i) => `automation-tag-${i}`);
+  ghl.contacts.push({ id: "gc9", firstName: "Long" + "n".repeat(120), email: "long@x.com", source: "s".repeat(150), tags: [...tags, "t".repeat(80)] });
+  const { counts } = await runToEnd("contacts_only");
+
+  const imported = localContact("long@x.com");
+  expect(imported.first_name).toHaveLength(100);
+  expect(imported.source).toHaveLength(100);
+  expect(imported.tags).toEqual(tags.slice(0, 50));
+  expect(counts.contacts).toEqual(n({ created: 4 }));
+  expect(messages().filter((m) => m.startsWith("contact gc9"))).toEqual([
+    "contact gc9: first_name: cut to 100 characters",
+    "contact gc9: source: cut to 100 characters",
+    "contact gc9: tags: 1 tag over 50 characters left out",
+    "contact gc9: tags: only the first 50 tags kept, 5 left out",
+  ]);
+});
+
 // ---------------------------------------------------------------- required fields (ruling 25)
 
 test("a new contact missing a required field is not created; a contact that already exists still updates", async () => {

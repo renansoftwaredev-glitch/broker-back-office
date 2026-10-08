@@ -6,7 +6,8 @@ import { readAll, type ImportCtx, type Phase } from "./import-common";
 import type { ContactChanges, PageRow, SyncStore } from "./store";
 
 // The import's contacts phase. A contact GHL sends is cleaned like a CSV row (prepareImportRows: email, phone, limits, required fields),
-// with one difference: a custom value that is not valid is dropped and logged, and the contact still imports.
+// with one difference: a custom value that is not valid is dropped and logged, and the contact still imports. Values over a length
+// limit are cut or dropped with a note, never the whole contact (ruling 49).
 
 type Def = PageRow<"field_definitions">;
 type Fields = { defs: Def[]; byGhlId: Map<string, Def> };

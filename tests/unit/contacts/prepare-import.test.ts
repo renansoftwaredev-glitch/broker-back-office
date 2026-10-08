@@ -110,13 +110,27 @@ test("every custom problem of a row is reported in one warning", () => {
   expect(warnings[0]!.message).toContain("job_value");
 });
 
-test("text longer than the contact form allows skips the row", () => {
-  const { rows, warnings } = prepareImportRows([{ first_name: "x".repeat(101) }, { email: "a@x.com", tags: ["t".repeat(51)] }], []);
-  expect(rows).toEqual([]);
-  expect(warnings.map((w) => [w.row, w.message.includes("first_name"), w.message.includes("tags")])).toEqual([
-    [1, true, false],
-    [2, false, true],
+// Ruling 49: a value over a limit never costs the whole row (GHL automations make long and many tags; nothing here could fix them).
+test("names and source over 100 characters are cut to 100, with a warning that names only the field", () => {
+  const long = "Ann" + "x".repeat(120);
+  const { rows, warnings } = prepareImportRows([{ first_name: long, last_name: "Lee", source: "s".repeat(101), email: "a@x.com" }], []);
+  expect(rows).toMatchObject([{ first_name: long.slice(0, 100), last_name: "Lee", source: "s".repeat(100), email: "a@x.com" }]);
+  expect(warnings).toEqual([
+    { row: 1, message: "first_name: cut to 100 characters" },
+    { row: 1, message: "source: cut to 100 characters" },
   ]);
+  expect(JSON.stringify(warnings)).not.toContain("Annx"); // no contact data in the message
+});
+
+test("a cut never leaves half of a two-part character", () => {
+  const { rows } = prepareImportRows([{ last_name: "x".repeat(99) + "😀" }], []);
+  expect(rows[0]!.last_name).toBe("x".repeat(99));
+});
+
+test("tags over 50 characters are left out and the rest are kept, with a warning", () => {
+  const { rows, warnings } = prepareImportRows([{ email: "a@x.com", tags: ["vip", "t".repeat(51), "u".repeat(60), "hot"] }], []);
+  expect(rows[0]!.tags).toEqual(["vip", "hot"]);
+  expect(warnings).toEqual([{ row: 1, message: "tags: 2 tags over 50 characters left out" }]);
 });
 
 test("a row with no data left is skipped (for example a line of commas)", () => {
@@ -134,11 +148,19 @@ test("no rows, no output", () => {
   expect(prepareImportRows([], [])).toEqual({ rows: [], warnings: [], rowNumbers: [] });
 });
 
-test("a row may have 50 tags but not 51", () => {
+test("a row keeps its first 50 tags and says how many were left out", () => {
   const tags = (n: number) => Array.from({ length: n }, (_, i) => `t${i}`);
-  const { rows, warnings } = prepareImportRows([{ email: "a@x.com", tags: tags(50) }, { email: "b@x.com", tags: tags(51) }], []);
-  expect(rows.map((r) => r.email)).toEqual(["a@x.com"]);
-  expect(warnings).toEqual([{ row: 2, message: "Row skipped. tags: Use 50 tags or fewer" }]);
+  const { rows, warnings } = prepareImportRows([{ email: "a@x.com", tags: tags(50) }, { email: "b@x.com", tags: tags(53) }], []);
+  expect(rows.map((r) => r.tags)).toEqual([tags(50), tags(50)]);
+  expect(warnings).toEqual([{ row: 2, message: "tags: only the first 50 tags kept, 3 left out" }]);
+});
+
+test("long tags are left out before the first 50 are counted", () => {
+  const tags = ["x".repeat(51), ...Array.from({ length: 50 }, (_, i) => `t${i}`)];
+  const { rows, warnings } = prepareImportRows([{ email: "a@x.com", tags }], []);
+  expect(rows[0]!.tags).toHaveLength(50);
+  expect(rows[0]!.tags[0]).toBe("t0");
+  expect(warnings).toEqual([{ row: 1, message: "tags: 1 tag over 50 characters left out" }]);
 });
 
 test("repeated tags count once toward the 50", () => {
