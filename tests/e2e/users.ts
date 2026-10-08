@@ -36,6 +36,12 @@ export async function deleteUserByEmail(email: string) {
   }
 }
 
+// Deletes the clients with exactly this name; their contacts, notes and settings go with them (on delete cascade).
+export async function deleteClientsNamed(name: string) {
+  const { error } = await adminClient().from("clients").delete().eq("name", name);
+  if (error) throw error;
+}
+
 // Recreates the user with a fresh random password and makes them an owner of the single agency
 // (created only if none exists, so scripts/add-member.ts keeps working against this database).
 export async function createMember(email: string) {

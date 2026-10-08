@@ -9,6 +9,7 @@ try {
 export default defineConfig({
   testDir: "tests/e2e",
   globalSetup: "./tests/e2e/global-setup.ts",
+  workers: 1, // every spec signs in as the same e2e owner (one TOTP factor); with specs in parallel those sign-ins failed intermittently
   use: { baseURL: "http://localhost:3000" },
   webServer: {
     command: "npm run dev",

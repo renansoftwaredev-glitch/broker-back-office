@@ -1,0 +1,23 @@
+import { NewClientForm } from "@/components/new-client-form";
+import { rows } from "@/lib/data/load";
+import { createServerSupabase } from "@/lib/supabase/server";
+
+export const metadata = { title: "New client" };
+
+export default async function NewClientPage() {
+  const supabase = await createServerSupabase();
+  // Highest version first, so the first row seen for a key is its latest version.
+  const all = rows(await supabase.from("packs").select("key, version, name").order("version", { ascending: false }), "load the packs");
+  const latest = new Map<string, { key: string; version: number; name: string }>();
+  for (const pack of all) if (!latest.has(pack.key)) latest.set(pack.key, pack);
+  const packs = [...latest.values()].sort((a, b) => a.name.localeCompare(b.name)).map((p) => ({ value: `${p.key}@${p.version}`, label: p.name }));
+
+  // The same list the create action accepts (see timeZone in lib/actions/common.ts).
+  const timeZones = [...Intl.supportedValuesOf("timeZone"), "UTC"];
+  return (
+    <div className="flex max-w-xl flex-col gap-4">
+      <h1 className="text-2xl font-semibold">New client</h1>
+      <NewClientForm packs={packs} timeZones={timeZones} />
+    </div>
+  );
+}

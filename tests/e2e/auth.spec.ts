@@ -1,28 +1,6 @@
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { owner, script, signIn, submitCode } from "./helpers";
 import { clearMail, createMember, deleteUserByEmail, enrollTotp, randomPassword, totp, waitForTokenLink } from "./users";
-
-const owner = () => JSON.parse(readFileSync("tests/e2e/.auth/totp.json", "utf8")) as { email: string; password: string; totpSecret: string };
-
-// Runs one of the real admin scripts against the local database.
-const script = (name: string, ...args: string[]) =>
-  execFileSync(process.execPath, ["--import", "tsx", `scripts/${name}.ts`, ...args], {
-    encoding: "utf8",
-    env: { ...process.env, SITE_URL: "http://localhost:3000" },
-  });
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto("/login");
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-}
-
-async function submitCode(page: Page, code: string) {
-  await page.getByLabel("6-digit code").fill(code);
-  await page.getByRole("button", { name: /^Verify/ }).click();
-}
 
 async function savePassword(page: Page, password: string) {
   await page.getByLabel("New password").fill(password);
