@@ -30,6 +30,8 @@ export class FakeGhl implements ExportGhl {
   onCall: (() => void) | null = null;
   /** When true, searchOpportunities ignores `contactId` (as if GHL did not know the parameter). */
   ignoreContactFilter = false;
+  /** When true, createPipeline answers with its stages in reverse order (their `position` still says the real order). */
+  reverseNewStages = false;
 
   private next = 0;
   private failingEmails = new Map<string, { status: number; code?: string }>();
@@ -50,6 +52,7 @@ export class FakeGhl implements ExportGhl {
   clearFailures() {
     this.failingEmails.clear();
     this.createThenFail.clear();
+    this.rateLimitAt = null;
   }
   /** After `n` more calls every call is answered 401, until restoreToken(). */
   revokeAfter(n: number) {
@@ -119,9 +122,10 @@ export class FakeGhl implements ExportGhl {
 
   createPipeline: ExportGhl["createPipeline"] = async (input) => {
     this.enter("createPipeline", [input]);
-    const pipeline = { id: this.id("p"), name: input.name, stages: input.stages.map((s) => ({ id: this.id("s"), name: s.name })) };
+    const stages = input.stages.map((s, position) => ({ id: this.id("s"), name: s.name, position }));
+    const pipeline = { id: this.id("p"), name: input.name, stages };
     this.pipelines.push(pipeline);
-    return structuredClone(pipeline);
+    return structuredClone({ ...pipeline, stages: this.reverseNewStages ? [...stages].reverse() : stages });
   };
 
   upsertContact: ExportGhl["upsertContact"] = async (input: UpsertContactInput) => {
@@ -137,6 +141,13 @@ export class FakeGhl implements ExportGhl {
     const id = this.id("c");
     this.contacts.set(id, { id, tags: [], ...input });
     return { id, isNew: true };
+  };
+
+  updateContact: ExportGhl["updateContact"] = async (id, input) => {
+    this.enter("updateContact", [id, input]);
+    const contact = this.contacts.get(id);
+    if (!contact) throw new GhlRequestError(404, "contact not found");
+    Object.assign(contact, Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)));
   };
 
   addContactTags: ExportGhl["addContactTags"] = async (contactId, tags) => {
@@ -162,10 +173,13 @@ export class FakeGhl implements ExportGhl {
     return { ...opportunity };
   };
 
+  // Pages of `limit`, as GHL does; the cursor is the index to continue from.
   searchOpportunities: ExportGhl["searchOpportunities"] = async (input) => {
     this.enter("searchOpportunities", [input]);
     const all = [...this.opportunities.values()].filter((o) => this.ignoreContactFilter || !input.contactId || o.contactId === input.contactId);
-    return { opportunities: all.map((o) => ({ ...o })), total: all.length, nextStartAfterId: null };
+    const from = input.startAfterId ? Number(input.startAfterId) : 0;
+    const page = all.slice(from, from + input.limit);
+    return { opportunities: page.map((o) => ({ ...o })), total: all.length, nextStartAfterId: from + input.limit < all.length ? String(from + input.limit) : null };
   };
 
   createTask: ExportGhl["createTask"] = async (contactId, input) => {
@@ -173,6 +187,22 @@ export class FakeGhl implements ExportGhl {
     const task = { id: this.id("t"), contactId, ...input };
     this.tasks.set(task.id, task);
     return { ...task };
+  };
+
+  updateTask: ExportGhl["updateTask"] = async (contactId, taskId, input) => {
+    this.enter("updateTask", [contactId, taskId, input]);
+    const task = this.tasks.get(taskId);
+    if (!task) throw new GhlRequestError(404, "task not found");
+    Object.assign(task, input);
+    return { ...task };
+  };
+
+  updateNote: ExportGhl["updateNote"] = async (contactId, noteId, body) => {
+    this.enter("updateNote", [contactId, noteId, body]);
+    const note = this.notes.get(noteId);
+    if (!note) throw new GhlRequestError(404, "note not found");
+    note.body = body;
+    return { ...note };
   };
 
   createNote: ExportGhl["createNote"] = async (contactId, body) => {

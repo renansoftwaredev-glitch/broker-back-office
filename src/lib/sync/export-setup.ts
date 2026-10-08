@@ -1,11 +1,11 @@
 import { GHL_BOOLEAN_OPTIONS, toGhlType } from "@/lib/ghl/field-types";
 import type { GhlCustomField, GhlModel, GhlPipeline } from "@/lib/ghl/types";
-import type { ExportCtx, Outcome } from "./export-common";
+import type { ExportCtx, Outcome, Report } from "./export-common";
 import { claim, RecordError, sameName } from "./export-common";
-import type { PageRow } from "./store";
+import type { PageRow, StageRow } from "./store";
 
 // The export's first two phases: the custom fields and the pipelines. Both look for a GHL record with the same name
-// before creating one, and neither ever changes a GHL record that exists.
+// before creating one, and neither ever changes a GHL record that exists (a pipeline is never updated).
 
 const choices = (options: unknown): string[] => (Array.isArray(options) ? options.filter((o): o is string => typeof o === "string") : []);
 
@@ -35,34 +35,61 @@ export function fieldsPhase({ ghl, store, mode }: ExportCtx) {
   };
 }
 
-export function pipelinesPhase({ ghl, store }: ExportCtx) {
+export function pipelinesPhase({ ghl, store }: ExportCtx, report: Report) {
   let known: GhlPipeline[] | undefined; // GHL's pipelines, read once per batch, and the ones made since
 
   return async (local: PageRow<"pipelines">): Promise<Outcome> => {
-    if ((await store.getGhlId("pipeline", local.id)) !== null) return "skipped";
-
+    const mappedId = await store.getGhlId("pipeline", local.id);
     const stages = await store.stagesFor(local.id);
+    const unmapped: StageRow[] = [];
+    for (const stage of stages) if ((await store.getGhlId("stage", stage.id)) === null) unmapped.push(stage);
+    if (mappedId !== null && unmapped.length === 0) return "skipped";
+
     known ??= await ghl.listPipelines();
-    let target = known.find((p) => sameName(p.name, local.name));
-    const outcome: Outcome = target ? "mapped" : "created";
-    if (target) {
-      const owner = await store.getLocalId("pipeline", target.id);
-      if (owner !== null && owner !== local.id) throw new RecordError("A GHL pipeline with this name is already used by another pipeline");
+    let target: GhlPipeline | undefined;
+    let outcome: Outcome;
+    let made = false;
+    if (mappedId !== null) {
+      // Already exported, but a stage was added since: it can only be mapped if the pipeline in GHL has a stage with its name.
+      target = known.find((p) => p.id === mappedId);
+      if (!target) {
+        await store.clearMap("pipeline", local.id);
+        throw new RecordError("Deleted in GHL; it will be recreated on the next run");
+      }
+      outcome = "skipped";
     } else {
-      target = await ghl.createPipeline({ name: local.name, stages: stages.map((s) => ({ name: s.name })) });
-      known.push(target);
+      target = known.find((p) => sameName(p.name, local.name));
+      if (target) {
+        const owner = await store.getLocalId("pipeline", target.id);
+        if (owner !== null && owner !== local.id) throw new RecordError("A GHL pipeline with this name is already used by another pipeline");
+        outcome = "mapped";
+      } else {
+        target = await ghl.createPipeline({ name: local.name, stages: stages.map((s) => ({ name: s.name })) });
+        known.push(target);
+        outcome = "created";
+        made = true;
+      }
     }
 
-    // The stages are matched by name. A local stage GHL does not have stays unmapped: adding it would mean updating the
-    // pipeline, which replaces all its stages, so the export never does it. Its deals are reported when they are exported.
-    for (const stage of stages) {
-      const match = (target.stages ?? []).find((s) => sameName(s.name, stage.name));
-      if (match && (await claim(store, "stage", stage.id, match.id))) continue;
-      await store.logError("stage", String(stage.id), match ? "The GHL stage with this name is already used by another stage" : "The GHL pipeline has no stage with this name");
+    // Stages of a pipeline made just now are matched by position (we sent them in order; names can repeat, ignoring case).
+    // Others are matched by name. A local stage GHL does not have stays unmapped and is reported on every run: adding it would
+    // mean updating the pipeline, which replaces all its stages, so the export never does it. Its deals are reported too.
+    const ghlStages = target.stages ?? [];
+    const byPosition = ghlStages.every((s) => typeof s.position === "number") ? [...ghlStages].sort((a, b) => a.position! - b.position!) : ghlStages;
+    const toMap = mappedId === null ? stages : unmapped;
+    for (const stage of toMap) {
+      const match = made ? byPosition[stages.indexOf(stage)] : ghlStages.find((s) => sameName(s.name, stage.name));
+      if (!match) {
+        await report("stage", String(stage.id), "The GHL pipeline has no stage with this name");
+      } else if (made) {
+        await store.setMap("stage", stage.id, match.id);
+      } else if (!(await claim(store, "stage", stage.id, match.id))) {
+        await report("stage", String(stage.id), "The GHL stage with this name is already used by another stage");
+      }
     }
 
-    // The pipeline is mapped last: if the export stops before this line, the next run finds the pipeline by name and finishes the stages.
-    await store.setMap("pipeline", local.id, target.id);
+    // Mapped last: if the export stops before this line, the next run finds the pipeline by name and finishes the stages.
+    if (mappedId === null) await store.setMap("pipeline", local.id, target.id);
     return outcome;
   };
 }

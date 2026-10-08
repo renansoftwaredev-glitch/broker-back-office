@@ -72,6 +72,9 @@ export type GhlCustomField = {
 /** A custom field value on the way in. A multi-select value is an array of the chosen options. */
 export type GhlFieldValue = string | number | boolean | string[];
 
+/** One custom field value on the way in. GHL's v3 docs name the value `fieldValue` (the older 2021-07-28 API called it `field_value`). */
+export type GhlCustomFieldInput = { id: string; fieldValue: GhlFieldValue };
+
 /** What upsertContact accepts. `tags` is left out on purpose: GHL's upsert overwrites a contact's tags; use addContactTags. */
 export type UpsertContactInput = {
   firstName?: string | null;
@@ -80,8 +83,11 @@ export type UpsertContactInput = {
   phone?: string | null;
   companyName?: string | null;
   source?: string | null;
-  customFields?: { id: string; field_value: GhlFieldValue }[];
+  customFields?: GhlCustomFieldInput[];
 };
+
+/** What updateContact accepts: the upsert's fields except companyName (the update endpoint has no such property). */
+export type UpdateContactInput = Omit<UpsertContactInput, "companyName">;
 
 export type GhlDndChannel = "Call" | "Email" | "SMS" | "WhatsApp" | "GMB" | "FB";
 
@@ -95,7 +101,7 @@ export type GhlContact = {
   companyName?: string | null;
   source?: string | null;
   tags?: string[];
-  /** On the way out a value is under `value` (on the way in it is `field_value`). */
+  /** On the way out a value is under `value` (on the way in it is `fieldValue`). */
   customFields?: { id: string; value?: unknown }[];
   /** "Do not disturb" for every channel. */
   dnd?: boolean;
@@ -118,6 +124,7 @@ export type OpportunityInput = {
   name: string;
   status: OpportunityStatus;
   monetaryValue?: number;
+  customFields?: GhlCustomFieldInput[];
 };
 
 export type GhlOpportunity = {

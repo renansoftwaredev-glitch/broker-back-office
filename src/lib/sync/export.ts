@@ -1,6 +1,6 @@
-import { GhlRequestError } from "@/lib/ghl/types";
+import { GhlAuthError, GhlRateLimitError, GhlRequestError } from "@/lib/ghl/types";
 import { EXPORT_PHASES, emptyCounts, parseCounts, type SyncCounts, type SyncCursor, type SyncMode } from "./cursor";
-import { PAGE_SIZE, RecordError, type ExportCtx, type ExportGhl, type Outcome } from "./export-common";
+import { PAGE_SIZE, RecordError, type ExportCtx, type ExportGhl, type Outcome, type Report } from "./export-common";
 import { contactsPhase, notesPhase, opportunitiesPhase, tasksPhase } from "./export-records";
 import { fieldsPhase, pipelinesPhase } from "./export-setup";
 import type { PageRow, PageTable, RecordType, SyncStore } from "./store";
@@ -19,8 +19,19 @@ export type ExportResult = {
   counts: SyncCounts;
 };
 
-type Phase = { table: PageTable; type: RecordType; make: (ctx: ExportCtx) => (row: { id: number }) => Promise<Outcome> };
-const phase = <T extends PageTable>(table: T, type: RecordType, make: (ctx: ExportCtx) => (row: PageRow<T>) => Promise<Outcome>): Phase => ({
+/** How far a batch got when GHL stopped it. */
+export type ExportProgress = { cursor: SyncCursor; counts: SyncCounts };
+
+/**
+ * The progress a GhlAuthError or GhlRateLimitError carries out of runExportBatch (in its `interrupted` property): the cursor after
+ * the last record that was finished and the counts up to there. The worker saves it, so the next run (after the Retry-After
+ * wait, or with a new token) continues there instead of walking the whole batch again.
+ */
+export const interruptedProgress = (error: unknown): ExportProgress | undefined =>
+  typeof error === "object" && error !== null ? (error as { interrupted?: ExportProgress }).interrupted : undefined;
+
+type Phase = { table: PageTable; type: RecordType; make: (ctx: ExportCtx, report: Report) => (row: { id: number }) => Promise<Outcome> };
+const phase = <T extends PageTable>(table: T, type: RecordType, make: (ctx: ExportCtx, report: Report) => (row: PageRow<T>) => Promise<Outcome>): Phase => ({
   table,
   type,
   make: make as Phase["make"],
@@ -45,8 +56,9 @@ const describe = (error: RecordError | GhlRequestError) =>
  *
  * A record GHL refuses (GhlRequestError) or cannot take (RecordError) is written to sync_errors and counted as failed; the export
  * goes on. A create is not retried, so the next job tries that record again. GhlAuthError (token revoked) and GhlRateLimitError
- * are not caught: they leave this function for the worker. A caller that keeps the cursor of its last finished batch can run again
- * from it with a new token; what the failed batch already made is in sync_map, so nothing is made twice.
+ * are not caught: they leave this function for the worker, with `interruptedProgress(error)` giving the cursor and counts up to the
+ * last finished record. The worker saves those; a run from them (after the wait, or with a new token) repeats nothing, and even a
+ * run from an older cursor makes nothing twice, because what was made is already in sync_map.
  */
 export async function runExportBatch(
   ctx: { ghl: ExportGhl; store: SyncStore },
@@ -62,29 +74,42 @@ export async function runExportBatch(
 
   const counts = parseCounts(job.counts);
   const full: ExportCtx = { ...ctx, mode: job.mode };
+  let position: SyncCursor = start; // after the last finished record
 
-  for (const name of names.slice(from)) {
-    const current = PHASES.get(name);
-    if (!current) break; // "done"
-    const tally = (counts[name] ??= emptyCounts());
-    const handle = current.make(full);
-    let after = name === start.phase ? start.afterId : null;
+  try {
+    for (const name of names.slice(from)) {
+      const current = PHASES.get(name);
+      if (!current) break; // "done"
+      const tally = (counts[name] ??= emptyCounts());
+      const report: Report = async (type, recordId, message) => {
+        await ctx.store.logError(type, recordId, message);
+        tally.failed++;
+      };
+      const handle = current.make(full, report);
+      let after = name === start.phase ? start.afterId : null;
+      position = { phase: name, afterId: after };
 
-    for (;;) {
-      const rows = await ctx.store.page(current.table, after, PAGE_SIZE);
-      for (const row of rows) {
-        if (Date.now() >= deadline) return { cursor: { phase: name, afterId: after }, done: false, counts };
-        try {
-          tally[await handle(row)]++;
-        } catch (error) {
-          if (!(error instanceof RecordError || error instanceof GhlRequestError)) throw error; // auth, rate limit, database: not a record's fault
-          await ctx.store.logError(current.type, String(row.id), describe(error));
-          tally.failed++;
+      for (;;) {
+        const rows = await ctx.store.page(current.table, after, PAGE_SIZE);
+        for (const row of rows) {
+          if (Date.now() >= deadline) return { cursor: position, done: false, counts };
+          try {
+            tally[await handle(row)]++;
+          } catch (error) {
+            if (!(error instanceof RecordError || error instanceof GhlRequestError)) throw error; // auth, rate limit, database: not a record's fault
+            await report(current.type, String(row.id), describe(error));
+          }
+          after = row.id;
+          position = { phase: name, afterId: after };
         }
-        after = row.id;
+        if (rows.length < PAGE_SIZE) break;
       }
-      if (rows.length < PAGE_SIZE) break;
     }
+  } catch (error) {
+    if (error instanceof GhlAuthError || error instanceof GhlRateLimitError) {
+      (error as { interrupted?: ExportProgress }).interrupted = { cursor: position, counts: structuredClone(counts) };
+    }
+    throw error;
   }
   return { cursor: { phase: "done", afterId: null }, done: true, counts };
 }

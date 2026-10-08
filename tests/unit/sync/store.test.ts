@@ -69,6 +69,37 @@ test("setMap upserts on client, type and local id; logError inserts into the job
   expect(fake.one("sync_errors.insert").payload).toEqual([{ job_id: 99, record_type: "contact", record_id: "11", message: "GHL request failed (HTTP 422)", client_id: 7 }]);
 });
 
+test("clearMap deletes the sync map row of one record of this client", async () => {
+  const { fake, store } = setup();
+  await store.clearMap("task", 50);
+  expect(fake.one("sync_map.delete").filters).toEqual([["eq", "client_id", 7], ["eq", "record_type", "task"], ["eq", "local_id", 50]]);
+});
+
+test("findSharedContact finds another contact with the same email (any case) or phone, the lowest id", async () => {
+  const { fake, store } = setup();
+  fake.ok("contacts.select", [{ id: 9, email: "ann@x.com" }]);
+  expect(await store.findSharedContact(5, "Ann@X.com ", null)).toBe(9);
+  expect(fake.one("contacts.select").filters).toEqual([["eq", "client_id", 7], ["neq", "id", 5], ["ilike", "email", "ann@x.com"], ["order", "id"], ["limit", 50]]);
+
+  // the pattern is matched literally: _ and % are wildcards in ilike, * is one in PostgREST, and the answer is checked exactly
+  const { fake: fake2, store: store2 } = setup();
+  fake2.ok("contacts.select", [{ id: 4, email: "john.doe@x.com" }, { id: 8, email: "john_doe@x.com" }]);
+  expect(await store2.findSharedContact(5, "John_Doe@x.com", null)).toBe(8); // john.doe matched the pattern only by the _ wildcard
+  expect(fake2.one("contacts.select").filters).toContainEqual(["ilike", "email", "john\\_doe@x.com"]);
+  const { fake: fake3, store: store3 } = setup();
+  await store3.findSharedContact(5, "50%*off@x.com", null);
+  expect(fake3.one("contacts.select").filters).toContainEqual(["ilike", "email", "50\\%_off@x.com"]);
+
+  const { fake: fake4, store: store4 } = setup();
+  fake4.ok("contacts.select", [{ id: 12 }]);
+  expect(await store4.findSharedContact(5, null, "+15551230001")).toBe(12);
+  expect(fake4.one("contacts.select").filters).toEqual([["eq", "client_id", 7], ["neq", "id", 5], ["eq", "phone", "+15551230001"], ["order", "id"], ["limit", 1]]);
+
+  const { fake: fake5, store: store5 } = setup();
+  expect(await store5.findSharedContact(5, null, null)).toBeNull();
+  expect(fake5.calls).toHaveLength(0); // nothing to compare, no query
+});
+
 test("a database error is thrown with its code and nothing else (its message can quote a contact's email)", async () => {
   const { fake, store } = setup();
   fake.fail("contacts.select", { code: "XX000", message: 'duplicate key value (a@x.com)' });

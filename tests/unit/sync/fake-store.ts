@@ -72,6 +72,18 @@ export class FakeStore implements SyncStore {
     this.map.set(`${type}:${localId}`, ghlId);
   }
 
+  async clearMap(type: RecordType, localId: number) {
+    this.map.delete(`${type}:${localId}`);
+  }
+
+  async findSharedContact(contactId: number, email: string | null, phone: string | null) {
+    const wanted = email?.trim().toLowerCase();
+    const ids = this.contacts
+      .filter((c) => c.id !== contactId && ((wanted && c.email?.trim().toLowerCase() === wanted) || (phone && c.phone === phone)))
+      .map((c) => c.id);
+    return ids.length > 0 ? Math.min(...ids) : null;
+  }
+
   async logError(type: RecordType, recordId: string, message: string) {
     this.errors.push({ type, recordId, message });
   }

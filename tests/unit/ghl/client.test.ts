@@ -264,6 +264,9 @@ const repeatable: [string, (c: GhlClient) => Promise<unknown>, unknown][] = [
   ["searchContacts", (c) => c.searchContacts({ limit: 10 }), { contacts: [], total: 0 }],
   ["listPipelines", (c) => c.listPipelines(), { pipelines: [] }],
   ["updateOpportunity", (c) => c.updateOpportunity("o1", { status: "won" }), { opportunity: { id: "o1" } }],
+  ["updateContact", (c) => c.updateContact("c1", { email: "a@x.com" }), { succeeded: true, contact: { id: "c1" } }],
+  ["updateTask", (c) => c.updateTask("c1", "t1", { completed: true }), { task: { id: "t1" } }],
+  ["updateNote", (c) => c.updateNote("c1", "n1", "Called back"), { note: { id: "n1" } }],
   ["searchOpportunities", (c) => c.searchOpportunities({ limit: 10 }), { opportunities: [], meta: { total: 0 } }],
   ["listTasks", (c) => c.listTasks("c1"), { tasks: [] }],
   ["listNotes", (c) => c.listNotes("c1"), { notes: [] }],
@@ -307,12 +310,28 @@ test("createCustomField posts name, dataType, model and options", async () => {
 
 test("upsertContact posts to /contacts/upsert with the location, and never sends tags", async () => {
   const { client, calls } = setup([json({ new: true, contact: { id: "c1" }, traceId: "t" }), json({ new: false, contact: { id: "c2" } })]);
-  const input = { email: "a@x.com", firstName: "A", customFields: [{ id: "f1", field_value: "Gold" }], tags: ["vip"], locationId: "other" };
+  const input = { email: "a@x.com", firstName: "A", customFields: [{ id: "f1", fieldValue: "Gold" }], tags: ["vip"], locationId: "other" };
   expect(await client.upsertContact(input as never)).toEqual({ id: "c1", isNew: true });
-  expect(calls[0]).toMatchObject({ method: "POST", body: { email: "a@x.com", firstName: "A", customFields: [{ id: "f1", field_value: "Gold" }], locationId: "loc1" } });
+  expect(calls[0]).toMatchObject({ method: "POST", body: { email: "a@x.com", firstName: "A", customFields: [{ id: "f1", fieldValue: "Gold" }], locationId: "loc1" } });
   expect(calls[0]!.body).not.toHaveProperty("tags"); // upsert would overwrite the contact's tags; they go through addContactTags
   expect(calls[0]!.url.pathname).toBe("/contacts/upsert");
   expect(await client.upsertContact({ phone: "+12125551234" })).toEqual({ id: "c2", isNew: false });
+});
+
+test("updateContact puts to /contacts/:id without tags, company name or location", async () => {
+  const { client, calls } = setup([json({ succeeded: true, contact: { id: "c1" } })]);
+  const input = { email: "a@x.com", firstName: "A", customFields: [{ id: "f1", fieldValue: "Gold" }], tags: ["vip"], companyName: "Acme", locationId: "other" };
+  await client.updateContact("c1", input as never);
+  expect(calls[0]).toMatchObject({ method: "PUT", body: { email: "a@x.com", firstName: "A", customFields: [{ id: "f1", fieldValue: "Gold" }] } });
+  expect(calls[0]!.url.pathname).toBe("/contacts/c1");
+  // the update endpoint does not take these (GHL refuses properties it does not know), and tags would overwrite the contact's
+  for (const key of ["tags", "companyName", "locationId"]) expect(calls[0]!.body).not.toHaveProperty(key);
+});
+
+test("updateContact: 404 is a GhlRequestError the caller can recognise", async () => {
+  const error = await setup([json({ message: "Contact not found" }, { status: 404 })]).client.updateContact("gone", { email: "a@x.com" }).catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(GhlRequestError);
+  expect((error as GhlRequestError).status).toBe(404);
 });
 
 test("upsertContact fails when GHL returns no contact id", async () => {
@@ -383,13 +402,13 @@ test("createPipeline posts the name and the stages in order", async () => {
 
 test("createOpportunity posts to /opportunities/ and updateOpportunity puts to /opportunities/:id", async () => {
   const { client, calls } = setup([json({ opportunity: { id: "o1" } }, { status: 201 }), json({ opportunity: { id: "o1", status: "won" } })]);
-  const input = { pipelineId: "p1", pipelineStageId: "s1", contactId: "c1", name: "Deal", status: "open" as const, monetaryValue: 250.5 };
+  const input = { pipelineId: "p1", pipelineStageId: "s1", contactId: "c1", name: "Deal", status: "open" as const, monetaryValue: 250.5, customFields: [{ id: "f9", fieldValue: "High" }] };
   expect(await client.createOpportunity(input)).toEqual({ id: "o1" });
   expect(calls[0]).toMatchObject({ method: "POST", body: { ...input, locationId: "loc1" } });
   expect(calls[0]!.url.pathname).toBe("/opportunities/");
 
-  expect(await client.updateOpportunity("o1", { status: "won" })).toMatchObject({ id: "o1", status: "won" });
-  expect(calls[1]).toMatchObject({ method: "PUT", body: { status: "won" } });
+  expect(await client.updateOpportunity("o1", { status: "won", customFields: [{ id: "f9", fieldValue: "Low" }] })).toMatchObject({ id: "o1", status: "won" });
+  expect(calls[1]).toMatchObject({ method: "PUT", body: { status: "won", customFields: [{ id: "f9", fieldValue: "Low" }] } });
   expect(calls[1]!.url.pathname).toBe("/opportunities/o1");
 });
 
@@ -430,6 +449,19 @@ test("createTask and listTasks use /contacts/:id/tasks", async () => {
   expect(await client.listTasks("c1")).toEqual([task]);
   expect(calls[1]).toMatchObject({ method: "GET" });
   expect(calls[1]!.url.pathname).toBe("/contacts/c1/tasks");
+});
+
+test("updateTask and updateNote put to the task and note of the contact", async () => {
+  const task = { id: "t1", title: "Call", dueDate: "2026-10-09T15:00:00.000Z", completed: true };
+  const note = { id: "n1", body: "Called back twice", contactId: "c1" };
+  const { client, calls } = setup([json({ task }), json({ note }), json(note)]);
+  expect(await client.updateTask("c1", "t1", { title: "Call", dueDate: "2026-10-09T15:00:00.000Z", completed: true })).toEqual(task);
+  expect(calls[0]).toMatchObject({ method: "PUT", body: { title: "Call", dueDate: "2026-10-09T15:00:00.000Z", completed: true } });
+  expect(calls[0]!.url.pathname).toBe("/contacts/c1/tasks/t1");
+  expect(await client.updateNote("c1", "n1", "Called back twice")).toEqual(note);
+  expect(calls[1]).toMatchObject({ method: "PUT", body: { body: "Called back twice" } });
+  expect(calls[1]!.url.pathname).toBe("/contacts/c1/notes/n1");
+  expect(await client.updateNote("c1", "n1", "Called back twice")).toEqual(note); // also accepts an unwrapped note
 });
 
 test("createNote and listNotes use /contacts/:id/notes", async () => {

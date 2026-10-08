@@ -1,4 +1,5 @@
 import type { GhlClient } from "@/lib/ghl/client";
+import { GhlRequestError } from "@/lib/ghl/types";
 import type { SyncMode } from "./cursor";
 import type { RecordType, SyncStore } from "./store";
 
@@ -15,18 +16,24 @@ export type ExportGhl = Pick<
   | "listPipelines"
   | "createPipeline"
   | "upsertContact"
+  | "updateContact"
   | "addContactTags"
   | "createOpportunity"
   | "updateOpportunity"
   | "searchOpportunities"
   | "createTask"
+  | "updateTask"
   | "createNote"
+  | "updateNote"
 >;
 
 /** Local rows are read this many at a time. */
 export const PAGE_SIZE = 100;
 
-export type ExportCtx ={ ghl: ExportGhl; store: SyncStore; mode: SyncMode };
+export type ExportCtx = { ghl: ExportGhl; store: SyncStore; mode: SyncMode };
+
+/** Reports a failed record the phase's handler found on the side (a stage of the pipeline it handles): logged and counted as failed. */
+export type Report = (type: RecordType, recordId: string, message: string) => Promise<void>;
 
 /** What happened to one record. */
 export type Outcome = "created" | "updated" | "mapped" | "skipped";
@@ -51,4 +58,18 @@ export async function claim(store: SyncStore, type: RecordType, localId: number,
   if (owner !== null && owner !== localId) return false;
   await store.setMap(type, localId, ghlId);
   return true;
+}
+
+/**
+ * Runs the update of a record that is mapped to a GHL record. If GHL says the record is gone (404), the mapping is removed so the
+ * next run creates it again, and the record is reported as failed. Nothing is deleted or recreated here.
+ */
+export async function updateMapped<T>(store: SyncStore, type: RecordType, localId: number, update: () => Promise<T>): Promise<T> {
+  try {
+    return await update();
+  } catch (error) {
+    if (!(error instanceof GhlRequestError) || error.status !== 404) throw error;
+    await store.clearMap(type, localId);
+    throw new RecordError("Deleted in GHL; it will be recreated on the next run");
+  }
 }

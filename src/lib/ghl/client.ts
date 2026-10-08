@@ -6,7 +6,7 @@
 //   * other 4xx -> GhlRequestError; not retried.
 //   * 5xx, network errors and timeouts -> retried 3 times (500, 1000, 2000 ms), then GhlRequestError (status 0 when
 //     GHL could not be reached), but ONLY for calls that give the same result when repeated: reads, the contact upsert
-//     (GHL matches the existing contact), adding tags, and updateOpportunity (PUT).
+//     (GHL matches the existing contact), adding tags, and the PUTs (updateContact, updateOpportunity, updateTask, updateNote).
 //     The creates (custom field, pipeline, opportunity, task, note) are tried once: after a 5xx or a timeout GHL may
 //     have made the record anyway, a retry would make a second one, and sync_map is written only once an answer arrives.
 //     The caller gets the error and reports that record as failed.
@@ -34,6 +34,7 @@ import {
   type GhlPipeline,
   type GhlTask,
   type OpportunityInput,
+  type UpdateContactInput,
   type UpsertContactInput,
 } from "./types";
 
@@ -182,7 +183,7 @@ export function createGhlClient(opts: {
       return need(r.customField, "customField");
     },
 
-    // POST /contacts/upsert { locationId, email, phone, firstName, lastName, companyName, source, customFields: [{ id, field_value }] }
+    // POST /contacts/upsert { locationId, email, phone, firstName, lastName, companyName, source, customFields: [{ id, fieldValue }] }
     //   -> { new, contact: { id, ... }, traceId }. docs: ghl/contacts/upsert-contact. GHL matches by email, then phone,
     //   following the location's "allow duplicate contact" setting.
     // Tags are never sent: the upsert overwrites a contact's tags, and the export only ever adds them (addContactTags).
@@ -191,6 +192,16 @@ export function createGhlClient(opts: {
       delete body.tags; // the type leaves tags out; this covers a caller that casts around it
       const r = await request<{ new?: boolean; contact?: GhlContact }>("POST", "/contacts/upsert", { body, retry: true });
       return { id: need(r.contact?.id, "contact id"), isNew: r.new === true };
+    },
+
+    // PUT /contacts/:contactId { firstName, lastName, email, phone, source, customFields: [{ id, fieldValue }] } -> { succeeded, contact }
+    // docs: ghl/contacts/update-contact (v3). The body has no companyName and no locationId (GHL refuses properties it does not
+    // know, so neither is sent) and `tags` would overwrite the contact's tags (never sent; use addContactTags). A missing
+    // contact answers 404 (GhlRequestError, status 404).
+    async updateContact(id: string, input: UpdateContactInput): Promise<void> {
+      const body: Record<string, unknown> = { ...input };
+      for (const key of ["tags", "companyName", "locationId"]) delete body[key]; // the type leaves them out; this covers a caller that casts around it
+      await request("PUT", `/contacts/${enc(id)}`, { body, retry: true });
     },
 
     // POST /contacts/:contactId/tags { tags } -> { tags } (all the contact's tags). Adds only; GHL has a separate call to remove.
@@ -243,14 +254,14 @@ export function createGhlClient(opts: {
       return pipeline;
     },
 
-    // POST /opportunities/ { locationId, pipelineId, pipelineStageId, contactId, name, status, monetaryValue } -> { opportunity: { id, ... } }
+    // POST /opportunities/ { locationId, pipelineId, pipelineStageId, contactId, name, status, monetaryValue, customFields: [{ id, fieldValue }] } -> { opportunity: { id, ... } }
     // docs: ghl/opportunities/create-opportunity. contactId is required by GHL. monetaryValue is in dollars, not cents.
     async createOpportunity(input: OpportunityInput): Promise<GhlOpportunity> {
       const r = await request<{ opportunity?: GhlOpportunity }>("POST", "/opportunities/", { body: { ...input, locationId } });
       return need(r.opportunity, "opportunity");
     },
 
-    // PUT /opportunities/:id { pipelineStageId, name, status, monetaryValue, ... } -> { opportunity }
+    // PUT /opportunities/:id { pipelineId, pipelineStageId, name, status, monetaryValue, customFields: [{ id, fieldValue }] } -> { opportunity }
     // docs: ghl/opportunities/update-opportunity. The contact and the location cannot be changed.
     async updateOpportunity(id: string, input: Partial<Omit<OpportunityInput, "contactId">>): Promise<GhlOpportunity> {
       const r = await request<{ opportunity?: GhlOpportunity }>("PUT", `/opportunities/${enc(id)}`, { body: input, retry: true });
@@ -296,6 +307,13 @@ export function createGhlClient(opts: {
       return need(r.task, "task");
     },
 
+    // PUT /contacts/:contactId/tasks/:taskId { title, body, dueDate, completed, assignedTo (all optional) } -> { task }
+    // docs: ghl/contacts/update-task
+    async updateTask(contactId: string, taskId: string, input: { title?: string; dueDate?: string; completed?: boolean }): Promise<GhlTask> {
+      const r = await request<{ task?: GhlTask }>("PUT", `/contacts/${enc(contactId)}/tasks/${enc(taskId)}`, { body: input, retry: true });
+      return need(r.task, "task");
+    },
+
     // GET /contacts/:contactId/tasks -> { tasks: [{ id, title, body, dueDate, completed, contactId }] } (no paging)
     // docs: ghl/contacts/get-all-tasks
     async listTasks(contactId: string): Promise<GhlTask[]> {
@@ -307,6 +325,15 @@ export function createGhlClient(opts: {
     // docs: ghl/contacts/create-note. Reads the note whether GHL wraps it or not (the docs page and the OpenAPI file differ).
     async createNote(contactId: string, body: string): Promise<GhlNote> {
       const r = await request<GhlNote & { note?: GhlNote }>("POST", `/contacts/${enc(contactId)}/notes`, { body: { body } });
+      const note = r.note ?? r;
+      need(note.id, "note id");
+      return note;
+    },
+
+    // PUT /contacts/:contactId/notes/:id { body } -> { note }. docs: ghl/contacts/update-note (also title, userId, color, pinned; all optional).
+    // Reads the note whether GHL wraps it or not, like createNote.
+    async updateNote(contactId: string, noteId: string, body: string): Promise<GhlNote> {
+      const r = await request<GhlNote & { note?: GhlNote }>("PUT", `/contacts/${enc(contactId)}/notes/${enc(noteId)}`, { body: { body }, retry: true });
       const note = r.note ?? r;
       need(note.id, "note id");
       return note;
