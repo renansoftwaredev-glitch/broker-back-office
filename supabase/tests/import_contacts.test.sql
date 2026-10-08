@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(59);
+select plan(70);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -40,6 +40,12 @@ insert into contacts (client_id, first_name, phone)
   select id, 'Priority Y', '+12125551234' from clients where name = 'A';
 insert into contacts (client_id, first_name, email, phone)
   select id, 'Other agency', 'john@x.com', '+15551234567' from clients where name = 'C';
+
+-- Tag cap (P5): Tagful has 49 tags, Overfull has 52 (stored before the cap existed).
+insert into contacts (client_id, first_name, email, tags)
+  select id, 'Tagful', 'tagful@x.com', array(select 'tag' || lpad(i::text, 2, '0') from generate_series(1, 49) i) from clients where name = 'A';
+insert into contacts (client_id, first_name, email, tags)
+  select id, 'Overfull', 'overfull@x.com', array(select 'tag' || lpad(i::text, 2, '0') from generate_series(1, 52) i) from clients where name = 'A';
 
 create temp table fx as
 select
@@ -157,6 +163,29 @@ select throws_ok($$select * from import_contacts((select c from fx), '[]'::jsonb
   'a client the caller cannot see raises before doing any work');
 select throws_ok($$select * from import_contacts(0, '[]'::jsonb)$$, '42501', 'client not found', 'so does a client that does not exist');
 
+-- a contact has at most 50 tags (P5): the stored tags stay first, the new ones fill the room that is left, and the rest is reported
+create temp table r_cap as
+  select * from import_contacts((select a from fx), '[{"email":"tagful@x.com","tags":["tag01","new1","new2","new3"]}]'::jsonb);
+select is((select array[tags_dropped::text, created::text] from r_cap), array['2', 'false'],
+  '49 stored tags and 3 new ones: 1 fits, 2 are reported as dropped');
+select is((select array[cardinality(tags)::text, tags[1], tags[49], tags[50]] from contacts where email = 'tagful@x.com'),
+  array['50', 'tag01', 'tag49', 'new1'], 'the contact has 50 tags, the stored ones first and the first new tag after them');
+create temp table r_full as
+  select * from import_contacts((select a from fx), '[{"email":"tagful@x.com","tags":["new1","tag02","late"]}]'::jsonb);
+select is((select tags_dropped from r_full), 1, 'a full contact drops a new tag, and a tag it already has counts as nothing new');
+select is((select cardinality(tags) from contacts where email = 'tagful@x.com'), 50, 'and stays at 50');
+create temp table r_over as
+  select * from import_contacts((select a from fx), '[{"email":"overfull@x.com","tags":["tag01","zzz"]}]'::jsonb);
+select is((select array[tags_dropped::text, created::text] from r_over), array['1', 'false'], 'a contact stored with more than 50 tags takes no new tag');
+select is((select cardinality(tags) from contacts where email = 'overfull@x.com'), 52, 'and keeps every tag it had');
+create temp table r_many as
+  select * from import_contacts((select a from fx), jsonb_build_array(jsonb_build_object('email', 'many@x.com', 'tags', (select jsonb_agg('t' || i) from generate_series(1, 55) i))));
+select is((select array[tags_dropped::text, created::text] from r_many), array['5', 'true'], 'a new contact is created with 50 tags and the other 5 are reported');
+select is((select array[cardinality(tags)::text, tags[50]] from contacts where email = 'many@x.com'), array['50', 't50'], 'the first 50 are kept in order');
+select is((select array_agg(tags_dropped order by idx) from import_contacts((select a from fx),
+  '[{"email":"fill@x.com","tags":["a","c"]},{"first_name":"Req","missing_required":["k"]},{"email":"plain@x.com","tags":["p"]}]'::jsonb)),
+  array[0, 0, 0], 'a row that drops nothing, and a row that is not created, report 0');
+
 -- overlapping imports into one client wait for each other: the transaction holds an advisory lock on the client
 select is(
   (select count(*) from pg_locks l cross join (select hashtextextended('import_contacts:' || a, 0) as k from fx) f
@@ -209,6 +238,13 @@ select lives_ok(
 select is((select custom from contacts where email = 'fill@x.com'), '{"k1":5,"k2":"csv","k3":"added"}'::jsonb,
   'and without it the incoming key wins');
 
+-- the cap holds in fill-only mode too, and does not touch the custom keys it fills
+select is((select array[tags_dropped::text, created::text] from import_contacts((select a from fx),
+  '[{"email":"tagful@x.com","tags":["one-more"],"custom":{"k9":1}}]'::jsonb, true)),
+  array['1', 'false'], 'with p_fill_only a full contact also drops the new tag');
+select is((select array[cardinality(tags)::text, custom::text] from contacts where email = 'tagful@x.com'),
+  array['50', '{"k9": 1}'], 'and its custom key is still filled');
+
 -- the tenant boundary: client C has a contact with the same email and phone as one in A; an import into A never touches it
 select lives_ok(
   $$select * from import_contacts((select a from fx), '[{"email":"john@x.com","phone":"+15551234567","first_name":"Hacked","custom":{"k":1}}]'::jsonb, true)$$,
@@ -231,7 +267,7 @@ select is(
   0::bigint, 'import_contacts is security invoker with an empty search_path');
 select is(
   (select pg_get_function_result('public.import_contacts(bigint, jsonb, boolean)'::regprocedure)),
-  'TABLE(idx integer, contact_id bigint, created boolean)', 'import_contacts returns idx, contact_id and created');
+  'TABLE(idx integer, contact_id bigint, created boolean, tags_dropped integer)', 'import_contacts returns idx, contact_id, created and tags_dropped');
 select is(
   (select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname = 'import_contacts'),
   1::bigint, 'there is one import_contacts (the two-argument version was replaced, not overloaded)');

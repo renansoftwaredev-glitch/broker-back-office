@@ -66,6 +66,38 @@ test("a contact over the length limits is imported cut down, with one warning pe
   ]);
 });
 
+// ---------------------------------------------------------------- the 50-tag cap (P5)
+
+test("a mapped contact never goes over 50 tags: its own stay first, the new ones fill the room, the rest is reported without naming a tag", async () => {
+  await runToEnd("contacts_only");
+  const ann = localContact("a@x.com");
+  ann.tags = Array.from({ length: 49 }, (_, i) => `own-${i}`);
+  Object.assign(ghl.contacts[0]!, { tags: ["own-0", "fresh-1", "fresh-2", "fresh-3"] });
+  const { counts } = await runToEnd("contacts_only");
+
+  expect(ann.tags).toHaveLength(50);
+  expect(ann.tags.slice(0, 49)).toEqual(Array.from({ length: 49 }, (_, i) => `own-${i}`));
+  expect(ann.tags[49]).toBe("fresh-1");
+  expect(counts.contacts).toEqual(n({ updated: 1, skipped: 2 }));
+  expect(messages().filter((m) => m.includes("not added"))).toEqual(["contact gc1: tags: 2 tags not added, a contact keeps at most 50"]);
+
+  // a contact that already has more than 50 (stored before the cap) keeps them all and takes none
+  ann.tags = Array.from({ length: 52 }, (_, i) => `own-${i}`);
+  Object.assign(ghl.contacts[0]!, { tags: ["fresh-1"] });
+  await runToEnd("contacts_only");
+  expect(ann.tags).toHaveLength(52);
+  expect(messages().filter((m) => m.includes("not added")).at(-1)).toBe("contact gc1: tags: 1 tag not added, a contact keeps at most 50");
+});
+
+test("a GHL contact merged into an existing local contact by email cannot push it over 50 tags either (import_contacts)", async () => {
+  store.contacts.push(contact({ id: 90, first_name: "Existing", email: "e@x.com", tags: Array.from({ length: 48 }, (_, i) => `own-${i}`) }));
+  ghl.contacts.push({ id: "gc9", firstName: "Ex", email: "E@x.com", tags: ["a", "b", "c", "own-1"] });
+  await runToEnd("contacts_only");
+
+  expect(localContact("e@x.com").tags).toEqual([...Array.from({ length: 48 }, (_, i) => `own-${i}`), "a", "b"]);
+  expect(messages().filter((m) => m.startsWith("contact gc9"))).toEqual(["contact gc9: tags: 1 tag not added, a contact keeps at most 50"]);
+});
+
 // ---------------------------------------------------------------- required fields (ruling 25)
 
 test("a new contact missing a required field is not created; a contact that already exists still updates", async () => {

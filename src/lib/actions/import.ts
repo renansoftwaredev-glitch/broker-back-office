@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { importRowSchema, type ImportRow, prepareImportRows } from "@/lib/contacts/prepare-import";
+import { importRowSchema, type ImportRow, prepareImportRows, tagsNotAdded } from "@/lib/contacts/prepare-import";
 import { attempt, begin, dbFailure, recordId } from "./common";
 import type { ActionResult } from "./result";
 
@@ -33,11 +33,12 @@ export async function importCsvChunk(
     if (error) throw dbFailure(error, "import the contacts");
 
     // A row the database matched is updated; a row that would have created a contact but lacks a required field
-    // comes back as (idx, null, false) and is reported against its row in the file.
+    // comes back as (idx, null, false, 0) and is reported against its row in the file. Tags the 50-tag cap left out are reported too.
     let created = 0;
     let updated = 0;
     const warnings = [...prepared.warnings];
     for (const result of results ?? []) {
+      if (result.tags_dropped > 0) warnings.push({ row: prepared.rowNumbers[result.idx - 1]!, message: tagsNotAdded(result.tags_dropped) });
       if (result.created) created++;
       else if (result.contact_id !== null) updated++;
       else {

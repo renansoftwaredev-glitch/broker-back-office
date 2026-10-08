@@ -35,7 +35,10 @@ const emailSchema = z.email();
 // The same limits as the contact form (createContact).
 const MAX_TEXT = 100;
 const MAX_TAG = 50;
-const MAX_TAGS = 50;
+export const MAX_TAGS = 50; // the same number as in import_contacts (a contact keeps at most this many tags)
+
+/** The warning for tags import_contacts (or the GHL import) did not add because the contact already has MAX_TAGS. Names no tag. */
+export const tagsNotAdded = (count: number) => `tags: ${count} ${count === 1 ? "tag" : "tags"} not added, a contact keeps at most ${MAX_TAGS}`;
 
 const clean = (value: string | null | undefined) => value?.trim() || null;
 

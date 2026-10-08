@@ -549,7 +549,7 @@ isOneToOne: false
                            },
 "import_contacts":
 { Args: { "p_client_id": number,"p_fill_only"?: boolean,"p_rows": Json }; Returns: {
-              "contact_id": number,"created": boolean,"idx": number
+              "contact_id": number,"created": boolean,"idx": number,"tags_dropped": number
             }[]
                            },
 "move_opportunity":

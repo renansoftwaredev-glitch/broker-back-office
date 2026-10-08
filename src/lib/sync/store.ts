@@ -55,9 +55,10 @@ export interface SyncStore {
   /**
    * Puts rows through import_contacts in its fill-only mode: dedupe by email, then phone; a matched contact keeps everything it has
    * (scalars and custom keys) and only gains what it lacks; a row with `missing_required` that would create a contact is not
-   * created. One result per row, in order: `contactId` is null for a row that was not created.
+   * created. One result per row, in order: `contactId` is null for a row that was not created; `tagsDropped` is how many of the
+   * row's new tags did not fit in the contact's 50.
    */
-  importContacts(rows: PreparedRow[]): Promise<{ contactId: number | null; created: boolean }[]>;
+  importContacts(rows: PreparedRow[]): Promise<{ contactId: number | null; created: boolean; tagsDropped: number }[]>;
   /** One contact of this client, or null. */
   getContact(id: number): Promise<Tables<"contacts"> | null>;
   updateContact(id: number, changes: ContactChanges): Promise<void>;
@@ -142,7 +143,7 @@ export function createSyncStore(db: ScopedDb, jobId: number): SyncStore {
     async importContacts(rows) {
       const { data, error } = await db.rpc("import_contacts", { p_rows: rows as unknown as Json, p_fill_only: true });
       if (error) throw failed("import contacts", error);
-      return [...(data ?? [])].sort((a, b) => a.idx - b.idx).map((r) => ({ contactId: r.contact_id as number | null, created: r.created }));
+      return [...(data ?? [])].sort((a, b) => a.idx - b.idx).map((r) => ({ contactId: r.contact_id as number | null, created: r.created, tagsDropped: r.tags_dropped }));
     },
 
     async getContact(id) {

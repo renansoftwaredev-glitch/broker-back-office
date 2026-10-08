@@ -107,14 +107,16 @@ export class FakeStore implements SyncStore {
         found.email ??= row.email;
         found.phone ??= row.phone;
         found.source ??= row.source;
-        found.tags = [...new Set([...found.tags, ...row.tags])];
+        const fresh = row.tags.filter((tag) => !found.tags.includes(tag));
+        const added = fresh.slice(0, Math.max(50 - found.tags.length, 0)); // a contact keeps at most 50 tags; its own are never removed
+        found.tags = [...found.tags, ...added];
         found.custom = { ...row.custom, ...Object.fromEntries(Object.entries(found.custom as object).filter(([, v]) => v !== null)) }; // stored keys win
-        return { contactId: found.id, created: false };
+        return { contactId: found.id, created: false, tagsDropped: fresh.length - added.length };
       }
-      if (row.missing_required.length > 0) return { contactId: null, created: false };
+      if (row.missing_required.length > 0) return { contactId: null, created: false, tagsDropped: 0 };
       const id = this.nextId(this.contacts);
-      this.contacts.push(contact({ id, first_name: row.first_name, last_name: row.last_name, email: row.email, phone: row.phone, source: row.source, tags: row.tags, custom: row.custom }));
-      return { contactId: id, created: true };
+      this.contacts.push(contact({ id, first_name: row.first_name, last_name: row.last_name, email: row.email, phone: row.phone, source: row.source, tags: row.tags.slice(0, 50), custom: row.custom }));
+      return { contactId: id, created: true, tagsDropped: Math.max(row.tags.length - 50, 0) };
     });
   }
 

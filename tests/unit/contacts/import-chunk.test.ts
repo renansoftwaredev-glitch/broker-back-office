@@ -66,6 +66,24 @@ test("custom values are checked against the client's contact fields; an invalid 
   expect((fake.one("rpc.import_contacts").payload as { p_rows: object[] }).p_rows).toMatchObject([{ email: "b@x.com", custom: { system_type: "ac" } }]);
 });
 
+// The 50-tag cap (P5): import_contacts reports how many tags it left out; the warning is against the row and names no tag.
+test("tags the database left out are a warning on their row, in row order", async () => {
+  fake.ok("rpc.import_contacts", [
+    { idx: 1, contact_id: 10, created: false, tags_dropped: 0 },
+    { idx: 2, contact_id: 11, created: false, tags_dropped: 2 },
+    { idx: 3, contact_id: 12, created: true, tags_dropped: 1 },
+  ]);
+  const r = await importCsvChunk(clientId, [{ email: "a@x.com" }, { email: "b@x.com", tags: ["x"] }, { email: "c@x.com", phone: "bad" }]);
+
+  expect(r).toMatchObject({ ok: true, data: { created: 1, updated: 2 } });
+  const warnings = (r as { data: { warnings: { row: number; message: string }[] } }).data.warnings;
+  expect(warnings).toEqual([
+    { row: 2, message: "tags: 2 tags not added, a contact keeps at most 50" },
+    { row: 3, message: "Phone not valid, left empty" },
+    { row: 3, message: "tags: 1 tag not added, a contact keeps at most 50" },
+  ]);
+});
+
 // Required fields apply only to rows that create a contact (ruling 25); import_contacts decides which rows those are.
 test("a row without a required field is sent with the field listed, and updates a matching contact without a warning", async () => {
   fake.ok("field_definitions.select", [systemType]);

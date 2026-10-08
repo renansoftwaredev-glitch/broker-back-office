@@ -1,4 +1,4 @@
-import { prepareImportRows, type PreparedRow } from "@/lib/contacts/prepare-import";
+import { MAX_TAGS, prepareImportRows, tagsNotAdded, type PreparedRow } from "@/lib/contacts/prepare-import";
 import { validateCustom } from "@/lib/fields/validate";
 import type { GhlContact, GhlDndChannel } from "@/lib/ghl/types";
 import { PAGE_SIZE, type Outcome } from "./export-common";
@@ -63,12 +63,15 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 const isBlank = (value: unknown) => value == null || (typeof value === "string" && value.trim() === "") || (Array.isArray(value) && value.length === 0);
 
 // What a contact we already have lacks and GHL has (ruling 42: an import never overwrites a value that is there). Null when there is nothing to add.
-function gaps(existing: PageRow<"contacts">, row: PreparedRow): ContactChanges | null {
+// Tags are added only up to MAX_TAGS (the contact's own are never removed); the ones that do not fit are reported in `notes`.
+function gaps(existing: PageRow<"contacts">, row: PreparedRow, notes: string[]): ContactChanges | null {
   const changes: ContactChanges = {};
   for (const key of ["first_name", "last_name", "email", "phone", "source"] as const) {
     if (row[key] !== null && isBlank(existing[key])) changes[key] = row[key];
   }
-  const tags = row.tags.filter((tag) => !existing.tags.includes(tag));
+  const fresh = row.tags.filter((tag) => !existing.tags.includes(tag));
+  const tags = fresh.slice(0, Math.max(MAX_TAGS - existing.tags.length, 0));
+  if (fresh.length > tags.length) notes.push(tagsNotAdded(fresh.length - tags.length));
   if (tags.length > 0) changes.tags = [...existing.tags, ...tags];
   const stored = isObject(existing.custom) ? existing.custom : {};
   const missing = Object.entries(row.custom).filter(([key]) => !Object.hasOwn(stored, key) || isBlank(stored[key]));
@@ -103,7 +106,7 @@ async function importContact(c: GhlContact, fields: Fields, store: SyncStore, no
   let contactId: number;
   let outcome: Outcome = "skipped"; // nothing to add
   if (existing) {
-    const changes = gaps(existing, row);
+    const changes = gaps(existing, row, notes);
     if (changes) {
       await store.updateContact(existing.id, changes);
       outcome = "updated";
@@ -120,6 +123,7 @@ async function importContact(c: GhlContact, fields: Fields, store: SyncStore, no
     }
     contactId = result.contactId;
     outcome = result.created ? "created" : "updated";
+    if (result.tagsDropped > 0) notes.push(tagsNotAdded(result.tagsDropped));
     const owner = await store.getGhlId("contact", contactId);
     if (owner === null || owner === c.id) {
       await store.setMap("contact", contactId, c.id);
