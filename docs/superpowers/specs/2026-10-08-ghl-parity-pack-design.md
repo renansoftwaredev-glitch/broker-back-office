@@ -399,7 +399,7 @@ Every value is an id, an enum, a number, a date, a tag or a dropdown option, nev
 
 **Design.**
 - The reason list is the client's deal field with key `lost_reason` (type dropdown), which every base pack defines. If the client removed that field, or changed its type, no prompt appears, the "require" switch is disabled, and Settings says why.
-- Settings → Pipelines gets a "Require a lost reason" switch per pipeline (`pipelines.require_lost_reason`), owners and admins only. It is off by default (open question 2).
+- Settings → Pipelines gets a "Require a lost reason" switch per pipeline (`pipelines.require_lost_reason`), owners and admins only. It is on by default for pipelines created from a pack, including existing ones at migration time (owner decision 2, §12).
 - Moving a deal to a lost stage, whether by drag, by "Move to stage" or in bulk, opens a dialog: "Why was this deal lost?" with the reason dropdown and an optional note (up to 500 characters).
   - Cancel leaves the deal in its old stage. Ruling 33 already commits a board move only on an explicit action.
   - When the reason is required, "Mark lost" stays disabled until a reason is chosen.
@@ -728,11 +728,11 @@ Steps 4–6 can run in parallel once step 2 is in; so can steps 10 and 11.
 
 ## 12. Open questions and build-time checks
 
-### For the owner
+### Owner decisions (answered 2026-10-08)
 
-1. **Can staff create clients?** Default in this spec: no, only owners and admins (§7.9). The alternative is to let staff create clients and assign them to each new client automatically.
-2. **Lost reason required by default?** Default: the switch is off on every pipeline, and owners turn it on. The alternative is on by default for pack pipelines, so lost-reason reporting (#6) has data from day one.
-3. **Who can import CSV files?** Default: any member who reaches the client, as today. GHL limits imports to admins. Imports only add or update records and are serialised per client.
+1. **Can staff create clients?** No — only owners and admins (§7.9).
+2. **Lost reason required by default?** Yes — `pipelines.require_lost_reason` defaults to true for pipelines created from a pack (and in the migration for existing pack pipelines); owners and admins can turn it off per pipeline. This overrides the "off by default" text in §7.6.
+3. **Who can import CSV files?** Any member who reaches the client (staff only for their assigned clients), as today.
 
 ### To confirm during the build
 
