@@ -103,6 +103,18 @@ test.describe.serial("agency os", () => {
     await expect(page.getByLabel("Monthly fee ($)")).toHaveValue("497.00");
     await expect(page.getByLabel("Billing status")).toHaveValue("past_due");
     await expect(page.getByLabel("Started on")).toHaveValue("2026-10-01");
+    await expect(page.getByLabel("Monthly fee ($)")).toHaveAccessibleDescription("Dollars, for example 497 or 497.50");
+
+    // A second save changes the record that exists now (the update path).
+    await hydrated(page);
+    await page.getByLabel("Billing status").selectOption({ label: "Paused" });
+    await page.getByLabel("Monthly fee ($)").fill("600");
+    await page.getByRole("button", { name: "Save billing" }).click();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(page.getByLabel("Billing status")).toHaveValue("paused");
+    await expect(page.getByLabel("Monthly fee ($)")).toHaveValue("600.00");
+    await expect(page.getByLabel("Started on")).toHaveValue("2026-10-01"); // the fields left alone kept their values
   });
 
   test("the Billing tab shows a field error and keeps the saved record", async ({ page }) => {
@@ -113,10 +125,11 @@ test.describe.serial("agency os", () => {
     await page.getByRole("button", { name: "Save billing" }).click();
     await expect(page.getByText("Go-live cannot be before the start", { exact: true })).toBeVisible();
     await expect(page.getByText("Enter an amount like 497 or 497.50", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("Monthly fee ($)")).toHaveAccessibleDescription("Enter an amount like 497 or 497.50 Dollars, for example 497 or 497.50"); // the error first
     await expect(page.getByText("Saved.", { exact: true })).toHaveCount(0);
     await page.reload();
     await expect(page.getByLabel("Went live on")).toHaveValue("");
-    await expect(page.getByLabel("Monthly fee ($)")).toHaveValue("497.00");
+    await expect(page.getByLabel("Monthly fee ($)")).toHaveValue("600.00");
   });
 
   test("staff sees no Billing tab and gets a 404 at its address", async ({ page }) => {
@@ -127,7 +140,8 @@ test.describe.serial("agency os", () => {
     await expect(tabs.getByRole("link", { name: "Locations", exact: true })).toBeVisible(); // the page loaded
     await expect(tabs.getByRole("link", { name: "Billing" })).toHaveCount(0);
     await expect(tabs.getByRole("link")).toHaveCount(6);
-    await page.goto(`/clients/${clientId}/settings/billing`);
+    const response = await page.goto(`/clients/${clientId}/settings/billing`);
+    expect(response?.status()).toBe(404);
     await expect(page.getByText("This page could not be found.")).toBeVisible();
     await expect(page.getByLabel("Monthly fee ($)")).toHaveCount(0);
   });

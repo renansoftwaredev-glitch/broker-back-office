@@ -107,6 +107,16 @@ test("notes are trimmed, kept up to 2000 characters, and blank means none", asyn
   expect(await errorsFor({ notes: "x".repeat(2001) })).toEqual({ notes: "Use 2000 characters or fewer" });
 });
 
+test("notes must be sent, so a partial input cannot clear the stored notes", async () => {
+  const withoutNotes = Object.fromEntries(Object.entries(form).filter(([name]) => name !== "notes"));
+  for (const input of [withoutNotes, { ...form, notes: undefined }, { ...form, notes: null }]) {
+    expect(await saveClientBilling(input as typeof form)).toMatchObject({ ok: false, fieldErrors: { notes: expect.any(String) } });
+  }
+  expect(fake.all("client_billing.upsert")).toHaveLength(0);
+  await saveClientBilling({ ...form, notes: "" }); // an empty box is the way to clear them
+  expect(fake.one("client_billing.upsert").payload).toMatchObject({ notes: null });
+});
+
 test("the client id must be a positive whole number", async () => {
   for (const id of [0, -1, 1.5, Number.NaN]) {
     expect(await saveClientBilling({ ...form, client_id: id })).toMatchObject({ ok: false, fieldErrors: { client_id: expect.any(String) } });

@@ -10,6 +10,8 @@ import type { BillingStatus } from "@/lib/hq/flags";
 
 const STATUS_LABELS: Record<BillingStatus, string> = { active: "Active", past_due: "Past due", paused: "Paused", canceled: "Canceled" };
 
+const MONEY_HINT = "Dollars, for example 497 or 497.50";
+
 // The client's billing record. Each input's id is its name in the action's input, so a field error lands under the right input.
 export function BillingForm({ clientId, values }: { clientId: number; values: Omit<BillingInput, "client_id"> }) {
   const router = useRouter();
@@ -47,8 +49,8 @@ export function BillingForm({ clientId, values }: { clientId: number; values: Om
         ))}
       </SelectField>
       <div className="grid gap-4 sm:grid-cols-2">
-        <TextField label="Monthly fee ($)" id="monthly_fee" inputMode="decimal" autoComplete="off" defaultValue={values.monthly_fee} error={fieldErrors.monthly_fee} />
-        <TextField label="Setup fee ($)" id="setup_fee" inputMode="decimal" autoComplete="off" defaultValue={values.setup_fee} error={fieldErrors.setup_fee} />
+        <TextField label="Monthly fee ($)" id="monthly_fee" inputMode="decimal" autoComplete="off" hint={MONEY_HINT} defaultValue={values.monthly_fee} error={fieldErrors.monthly_fee} />
+        <TextField label="Setup fee ($)" id="setup_fee" inputMode="decimal" autoComplete="off" hint={MONEY_HINT} defaultValue={values.setup_fee} error={fieldErrors.setup_fee} />
       </div>
       <TextField label="Term (months)" id="term_months" inputMode="numeric" autoComplete="off" defaultValue={values.term_months} error={fieldErrors.term_months} />
       <TextField label="Started on" id="started_on" type="date" defaultValue={values.started_on} error={fieldErrors.started_on} />

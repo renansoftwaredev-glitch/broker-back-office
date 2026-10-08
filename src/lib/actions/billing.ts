@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { BILLING_STATUSES } from "@/lib/hq/flags";
 import { toCents } from "@/lib/money";
-import { attempt, begin, dbFailure, fail, optionalText, recordId } from "./common";
+import { attempt, begin, dbFailure, fail, recordId } from "./common";
 import type { ActionResult } from "./result";
 
 // The text of each form field, as typed. Money is in dollars here and in cents in the database.
@@ -43,6 +43,13 @@ const term = z
     return months;
   });
 
+// Always sent, so that an input that leaves it out cannot clear the stored notes. Blank is null.
+const notes = z
+  .string()
+  .trim()
+  .max(2000, "Use 2000 characters or fewer")
+  .transform((text) => text || null);
+
 // A real calendar day, as the date column reads it (the column has no year 0).
 const isDay = (text: unknown): text is string => typeof text === "string" && text >= "0001-01-01" && z.iso.date().safeParse(text).success;
 // Blank is null.
@@ -67,7 +74,7 @@ const billingSchema = z
     went_live_on: day,
     term_ends_on: day,
     billing_status: z.enum(BILLING_STATUSES, { error: "Choose a billing status" }),
-    notes: optionalText(2000),
+    notes,
   })
   .refine((v) => notBefore(v.went_live_on, v.started_on), { path: ["went_live_on"], error: "Go-live cannot be before the start", when: isObject })
   .refine((v) => notBefore(v.term_ends_on, v.started_on), { path: ["term_ends_on"], error: "The term cannot end before it starts", when: isObject });
@@ -89,7 +96,7 @@ export async function saveClientBilling(input: BillingInput): Promise<ActionResu
           went_live_on: data.went_live_on,
           term_ends_on: data.term_ends_on,
           billing_status: data.billing_status,
-          notes: data.notes ?? null,
+          notes: data.notes,
         },
         { onConflict: "client_id" },
       )
