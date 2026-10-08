@@ -44,6 +44,7 @@ function ghlFailure(error: unknown) {
 // Checks the token against the GHL location, keeps it in Vault, and marks the client's connection as connected.
 // Saving again with a new token replaces the stored one and clears an 'invalid' status. A job that failed because the token was
 // rejected does not resume: start a new sync, which continues from what was already exported or imported (sync_map).
+// Saving a different location clears the client's sync_map in the same call (ruling 47): the next sync starts from scratch.
 export async function saveGhlConnection(
   clientId: number,
   input: { locationId: string; token: string },
@@ -72,6 +73,10 @@ export async function saveGhlConnection(
       p_token: data.token,
     });
     if (saveError?.code === "CR003") throw fail("Client not found");
+    // One GHL location belongs to one client (ruling 47): a unique index refuses a location another client is connected to.
+    if (saveError?.code === "23505") throw fail("This GHL location is already connected to another client");
+    // A new location clears the client's GHL mapping, which a queued or running job is still working from.
+    if (saveError?.code === "CR004") throw fail("A sync job is queued or running. Cancel it or let it finish before changing the location.");
     if (saveError) {
       console.error("could not save the GHL connection", { code: saveError.code }); // the code only: never the message
       throw fail("Could not save the GHL connection. Please try again.");

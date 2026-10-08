@@ -29,6 +29,7 @@ export function GhlConnection({
   const [location, token] = [`${uid}-location`, `${uid}-token`];
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [notice, setNotice] = useState<string | null>(null);
+  const [warnedLocation, setWarnedLocation] = useState<string | null>(null);
   const badge = BADGE[status ?? "none"];
 
   // Save and Test connection do the same thing: the only way to check a token is to send it to GHL, and a token that works is kept.
@@ -37,6 +38,15 @@ export function GhlConnection({
     const data = new FormData(form);
     if (testing && !String(data.get(token) ?? "").trim()) {
       setNotice("Enter the token to test the connection. The saved token is never shown or read back, so a test needs it typed again.");
+      return;
+    }
+    // A different location clears the client's GHL mapping when saved (ruling 47), so the first click only warns.
+    const newLocation = String(data.get(location) ?? "").trim();
+    if (locationId && newLocation && newLocation !== locationId && warnedLocation !== newLocation) {
+      setWarnedLocation(newLocation);
+      setNotice(
+        `Changing the location starts the sync from scratch: what was matched with the old GHL sub-account is forgotten here, and nothing in GHL is deleted. Select ${testing ? "Test connection" : "Save connection"} again to change it.`,
+      );
       return;
     }
     const saved = await submit(() => saveGhlConnection(clientId, { locationId: String(data.get(location) ?? ""), token: String(data.get(token) ?? "") }));
@@ -61,7 +71,7 @@ export function GhlConnection({
       {status === "invalid" && <p className="text-sm">GHL rejected the saved token, so syncing stopped. Enter a new token to connect again, then start a new sync.</p>}
       <p className="text-sm text-muted-foreground">
         Paste a Private Integration Token for this client&apos;s GHL sub-account. It is stored encrypted and is never shown again, so to change the
-        location ID, enter the token again.
+        location ID, enter the token again. Changing the location starts the sync from scratch, and a location can belong to one client only.
       </p>
       <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
         <TextField label="Location ID (required)" id={location} autoComplete="off" defaultValue={locationId} error={fieldErrors.locationId} />

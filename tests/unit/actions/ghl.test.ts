@@ -119,6 +119,20 @@ test("a client deleted meanwhile (CR003) is 'Client not found'", async () => {
   expect(await connect()).toEqual({ ok: false, error: "Client not found" });
 });
 
+// Ruling 47 (pgTAP: supabase/tests/ghl_location.test.sql).
+test("a location another client is connected to (23505) is refused in plain words", async () => {
+  adminFake.fail("rpc.ghl_connection_save", { code: "23505", message: 'duplicate key value violates unique constraint "ghl_connections_location_idx"' });
+  expect(await connect()).toEqual({ ok: false, error: "This GHL location is already connected to another client" });
+});
+
+test("a location change while a sync job is queued or running (CR004) says to cancel the job first", async () => {
+  adminFake.fail("rpc.ghl_connection_save", { code: "CR004", message: "a sync job is queued or running" });
+  expect(await connect({ locationId: "loc999" })).toEqual({
+    ok: false,
+    error: "A sync job is queued or running. Cancel it or let it finish before changing the location.",
+  });
+});
+
 // ---------------------------------------------------------------- startSyncJob
 
 beforeEach(() => {

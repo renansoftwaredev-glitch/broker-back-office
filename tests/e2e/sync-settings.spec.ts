@@ -9,6 +9,7 @@ import { createMember, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedSy
 const memberEmail = "e2e-sync@example.com"; // this spec's own member, with its own TOTP factor
 const clientName = `E2E Sync ${Date.now()}`;
 const LOCATION = "e2eLocation123";
+const OTHER_LOCATION = "e2eLocation456";
 const TOKEN = "e2e-fake-token-0123456789";
 let member: Credentials;
 let mock: MockGhl;
@@ -98,9 +99,21 @@ test.describe.serial("GHL connection and sync screens", () => {
     await page.getByRole("button", { name: "Test connection" }).click();
     await expect(page.getByRole("status").filter({ hasText: "Connected to E2E Mock Location" })).toBeVisible();
     expect(mock.hits).toHaveLength(2);
+    await page.waitForLoadState("networkidle");
+
+    // another location: the first save only warns that the sync starts from scratch (ruling 47); the second one changes it
+    await page.getByLabel("Location ID (required)").fill(OTHER_LOCATION);
+    await page.getByLabel("Private integration token (required)").fill(TOKEN);
+    await page.getByRole("button", { name: "Save connection" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Changing the location starts the sync from scratch" })).toBeVisible();
+    expect(mock.hits).toHaveLength(2); // nothing was sent
+    await page.getByRole("button", { name: "Save connection" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Connected to E2E Mock Location" })).toBeVisible();
+    expect(mock.hits.at(-1)).toEqual({ path: `/locations/${OTHER_LOCATION}`, authorization: `Bearer ${TOKEN}` });
     // The save ended with router.refresh(), which is still streaming. A page closed in the middle of it makes the dev server log
     // "The destination stream errored while writing data" (harmless, but noise in the next run), so let it finish.
     await page.waitForLoadState("networkidle");
+    await expect(page.getByLabel("Location ID (required)")).toHaveValue(OTHER_LOCATION);
   });
 
   test("starts a contacts-only export, sees it queued, and cancels it", async ({ page }) => {
