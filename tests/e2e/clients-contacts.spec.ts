@@ -15,6 +15,9 @@ async function open(page: Page, path: string) {
   await hydrated(page);
 }
 
+// The contact page keeps its add forms closed; this opens one (the summary is the disclosure's title, not a button).
+const openForm = (page: Page, title: string) => page.locator("summary", { hasText: title }).click();
+
 // One client built through the real screens, then used by every test below.
 test.describe.serial("clients and contacts", () => {
   test.beforeAll(async () => {
@@ -68,6 +71,8 @@ test.describe.serial("clients and contacts", () => {
 
     // note
     await hydrated(page);
+    await expect(page.getByLabel("Note", { exact: true })).toBeHidden(); // closed until asked for
+    await openForm(page, "Add note");
     await page.getByLabel("Note", { exact: true }).fill(note);
     await page.getByRole("button", { name: "Add note" }).click();
     await expect(page.getByText(note)).toBeVisible();
@@ -160,6 +165,7 @@ test.describe.serial("clients and contacts", () => {
     await page.getByRole("link", { name: contactName }).click();
     await hydrated(page);
 
+    await openForm(page, "New task");
     await page.getByLabel("Task", { exact: true }).fill("Send the quote");
     await page.getByLabel(/^Due \(optional, America\/New_York time\)/).fill("2026-12-01T09:00");
     await page.getByRole("button", { name: "Add task" }).click();
@@ -170,6 +176,7 @@ test.describe.serial("clients and contacts", () => {
     await expect(page.getByText(/^Done /)).toBeVisible();
     await expect(page.getByRole("button", { name: "Mark done: Send the quote" })).toBeHidden();
 
+    await openForm(page, "Record consent");
     await page.getByLabel("Status", { exact: true }).selectOption("granted");
     await page.getByRole("button", { name: "Record consent" }).click();
     await expect(page.getByRole("table", { name: "Consent in force" })).toContainText("granted");

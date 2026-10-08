@@ -19,7 +19,14 @@ type Props = {
 // One deal. It can be dragged to another column, or moved with its stage list and Move button, which needs no
 // dragging (WCAG 2.5.7) and sends nothing while the list is being arrowed through (WCAG 3.2.2).
 export function DealCard({ clientId, card, stages, pending, onMove, onDragStart, onDragEnd }: Props) {
-  const [chosen, setChosen] = useState(card.stage_id); // a card that moves to another column is drawn again with its new stage
+  const [chosen, setChosen] = useState(card.stage_id);
+  const [wasPending, setWasPending] = useState(pending);
+  // A move was answered (done, or refused and dropped): the list starts again from the stage the card is in, so a
+  // refused stage is never left chosen with Move ready to press.
+  if (wasPending !== pending) {
+    setWasPending(pending);
+    if (!pending) setChosen(card.stage_id);
+  }
   return (
     <li
       draggable={!pending}

@@ -46,7 +46,9 @@ async function addOpportunity(page: Page, name: string, dollars: string, stage: 
   await expect(page.getByRole("link", { name })).toBeVisible();
 }
 
+// The contact page keeps its task form in a disclosure that starts closed.
 async function addTask(page: Page, title: string, due?: string) {
+  if (!(await page.getByLabel("Task", { exact: true }).isVisible())) await page.locator("summary", { hasText: "New task" }).click();
   await page.getByLabel("Task", { exact: true }).fill(title);
   if (due) await page.getByLabel(/^Due \(optional/).fill(due);
   await page.getByRole("button", { name: "Add task" }).click();
@@ -169,7 +171,10 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await expect(page.getByRole("alert").filter({ hasText: "Could not reach the server" })).toBeVisible();
     await expect(card(page, "New Lead", failingDeal)).toContainText("Status: Open"); // back where it was
     await expect(column(page, "Sold").getByText(failingDeal)).toHaveCount(0);
-    await expect(page.getByLabel(`Stage for ${failingDeal}`)).toBeEnabled();
+    const failedStage = page.getByLabel(`Stage for ${failingDeal}`);
+    await expect(failedStage).toBeEnabled();
+    await expect(failedStage.locator("option:checked")).toHaveText("New Lead"); // the attempted stage is not left in the list
+    await expect(page.getByRole("button", { name: `Move ${failingDeal}`, exact: true })).toBeDisabled();
     await page.unroute("**/pipelines");
 
     // the server answers "no": another team member deleted the deal while this board was open

@@ -97,14 +97,18 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
       )}
 
       <Section id="timeline" title="Notes and timeline">
-        <NoteForm clientId={clientId} contactId={contactId} />
+        <Collapsible title="Add note">
+          <NoteForm clientId={clientId} contactId={contactId} />
+        </Collapsible>
         <Timeline activities={timeline} timeZone={client.timezone} stageNames={stageNames} dealNames={new Map(opportunityRows.map((o) => [o.id, o.name]))} />
         {timeline.length === TIMELINE_LIMIT && <p className="text-sm text-muted-foreground">Showing the latest {TIMELINE_LIMIT} entries.</p>}
       </Section>
 
       <Section id="tasks" title="Tasks">
         <TaskList tasks={rows(tasks, "load the tasks")} timeZone={client.timezone} empty="No tasks for this contact." />
-        <TaskForm clientId={clientId} contactId={contactId} timeZone={client.timezone} userId={userId} />
+        <Collapsible title="New task">
+          <TaskForm clientId={clientId} contactId={contactId} timeZone={client.timezone} userId={userId} />
+        </Collapsible>
       </Section>
 
       <Section id="opportunities" title="Opportunities">
@@ -178,7 +182,9 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
             </ul>
           </details>
         )}
-        <ConsentForm contactId={contactId} />
+        <Collapsible title="Record consent">
+          <ConsentForm contactId={contactId} />
+        </Collapsible>
       </Section>
     </div>
   );
