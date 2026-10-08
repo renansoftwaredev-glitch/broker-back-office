@@ -2,7 +2,9 @@ import { AppLink } from "@/components/app-link";
 import type { ContactListRow } from "@/lib/contacts/search";
 
 // The contacts table, for the page's own list and for search results alike. `base` is /clients/<id>/contacts.
-// It sits straight in ContactList's card (no wrapper of its own), so its header can stick to the top of the window.
+// It sits straight in ContactList's card (no wrapper of its own), so its header can stick to the top of the window. The card clips
+// from 1024 px up, so free text (name, email, source, tags) may break anywhere: no column is ever pushed out of the card.
+const WRAP = "[overflow-wrap:anywhere]";
 export function ContactTable({ base, contacts }: { base: string; contacts: ContactListRow[] }) {
   return (
     <table className="data-table">
@@ -17,13 +19,13 @@ export function ContactTable({ base, contacts }: { base: string; contacts: Conta
       <tbody>
         {contacts.map((c) => (
           <tr key={c.id}>
-            <th scope="row">
+            <th scope="row" className={WRAP}>
               <AppLink href={`${base}/${c.id}`} className="font-medium">{c.name}</AppLink>
             </th>
-            <td>{c.email}</td>
+            <td className={WRAP}>{c.email}</td>
             <td className="tabular-nums">{c.phone}</td>
-            <td>{c.source}</td>
-            <td>{c.tags.join(", ")}</td>
+            <td className={WRAP}>{c.source}</td>
+            <td className={WRAP}>{c.tags.join(", ")}</td>
           </tr>
         ))}
       </tbody>

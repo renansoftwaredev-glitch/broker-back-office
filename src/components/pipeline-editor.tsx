@@ -28,7 +28,7 @@ export function PipelineEditor({ clientId, pipeline, stages }: { clientId: numbe
       <h2 ref={title} id={heading} tabIndex={-1} className="section-title rounded-sm">
         {pipeline.name}
       </h2>
-      <Collapsible title={`Rename pipeline ${pipeline.name}`}>
+      <Collapsible flat title={`Rename pipeline ${pipeline.name}`}>
         <NameForm
           submitLabel="Save name"
           initial={pipeline.name}
@@ -52,7 +52,7 @@ export function PipelineEditor({ clientId, pipeline, stages }: { clientId: numbe
                 <DeleteStageButton stageId={stage.id} name={stage.name} onDeleted={() => title.current?.focus()} />
               </div>
               <div className="basis-full">
-                <Collapsible title={`Rename ${stage.name}`}>
+                <Collapsible flat title={`Rename ${stage.name}`}>
                   <NameForm
                     submitLabel="Save name"
                     initial={stage.name}
@@ -64,7 +64,7 @@ export function PipelineEditor({ clientId, pipeline, stages }: { clientId: numbe
           ))}
         </ol>
       )}
-      <Collapsible title={`Add stage to ${pipeline.name}`}>
+      <Collapsible flat title={`Add stage to ${pipeline.name}`}>
         <NameForm
           submitLabel="Add stage"
           kinds={kinds}

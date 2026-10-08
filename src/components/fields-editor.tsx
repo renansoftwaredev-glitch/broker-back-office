@@ -35,7 +35,7 @@ export function FieldsEditor({ clientId, object, title, fields }: { clientId: nu
               </div>
               <MoveButtons prefix={`field-${object}`} id={field.id} name={field.label} index={index} count={fields.length} onMove={move} />
               <div className="basis-full">
-                <Collapsible title={`Edit ${field.label}`}>
+                <Collapsible flat title={`Edit ${field.label}`}>
                   <FieldForm clientId={clientId} object={object} takenKeys={takenKeys} field={field} />
                 </Collapsible>
               </div>
@@ -43,7 +43,7 @@ export function FieldsEditor({ clientId, object, title, fields }: { clientId: nu
           ))}
         </ul>
       )}
-      <Collapsible title={`Add ${object} field`}>
+      <Collapsible flat title={`Add ${object} field`}>
         <FieldForm clientId={clientId} object={object} takenKeys={takenKeys} />
       </Collapsible>
     </section>

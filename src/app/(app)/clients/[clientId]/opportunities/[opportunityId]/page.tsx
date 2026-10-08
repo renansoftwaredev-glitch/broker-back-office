@@ -85,7 +85,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
         <div className="flex min-w-0 flex-col gap-6">
           <Section id="tasks" title="Tasks">
             <TaskList tasks={rows(taskRows, "load the tasks")} timeZone={client.timezone} empty="No tasks for this opportunity." />
-            <Collapsible title="New task">
+            <Collapsible flat title="New task">
               <TaskForm clientId={clientId} contactId={deal.contact_id} opportunityId={id} timeZone={client.timezone} userId={userId} />
             </Collapsible>
           </Section>

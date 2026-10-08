@@ -35,11 +35,11 @@ export function JobsTable({ jobs, base, timeZone, selected }: { jobs: JobRow[]; 
         <tbody>
           {jobs.map((job) => (
             <tr key={job.id} aria-current={job.id === selected ? "true" : undefined} className={job.id === selected ? "bg-muted/50" : undefined}>
-              <th scope="row">#{job.id}</th>
+              <th scope="row" className="tabular-nums">#{job.id}</th>
               <td>{directionLabel(job.direction)}</td>
               <td>{modeLabel(job.mode)}</td>
               <td>{phaseLabel(job.cursor, job.status)}</td>
-              <td>
+              <td className="tabular-nums">
                 <ul>
                   {countsSummary(job.counts).map(({ phase, text }) => (
                     <li key={phase}>{phase}: {text}</li>
@@ -50,8 +50,8 @@ export function JobsTable({ jobs, base, timeZone, selected }: { jobs: JobRow[]; 
                 {statusLabel(job.status)}
                 {job.error && <span className="block text-destructive">{job.error}</span>}
               </td>
-              <td>{when(job.started_at)}</td>
-              <td>{when(job.finished_at)}</td>
+              <td className="tabular-nums">{when(job.started_at)}</td>
+              <td className="tabular-nums">{when(job.finished_at)}</td>
               <td>
                 <JobActions jobId={job.id} active={job.status === "queued" || job.status === "running"} errorsHref={`${base}?job=${job.id}`} />
                 {/* the selected row is told by a word and an icon as well as its tint (not in the first cell: that one reads "#<id>") */}

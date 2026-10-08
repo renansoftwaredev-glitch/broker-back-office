@@ -12,6 +12,8 @@ test.each([
   ["overdue", "Overdue", "bg-destructive-soft text-destructive"],
   ["granted", "Granted", "bg-success-soft text-success"],
   ["revoked", "Revoked", "bg-destructive-soft text-destructive"],
+  ["active", "Active", "bg-success-soft text-success"],
+  ["archived", "Archived", "bg-secondary text-secondary-foreground"],
 ])("%s is the word %s with an aria-hidden icon", (status, word, tone) => {
   const out = html(status);
   expect(out).toContain('data-slot="status-badge"');

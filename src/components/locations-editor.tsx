@@ -86,14 +86,14 @@ export function LocationsEditor({ clientId, locations, ...zones }: Zones & { cli
                   ["Time zone", location.timezone ?? `${zones.clientTimeZone} (the client's)`],
                 ]}
               />
-              <Collapsible title={`Edit ${location.name}`}>
+              <Collapsible flat title={`Edit ${location.name}`}>
                 <LocationForm clientId={clientId} location={location} {...zones} />
               </Collapsible>
             </li>
           ))}
         </ul>
       )}
-      <Collapsible title="Add location">
+      <Collapsible flat title="Add location">
         <LocationForm clientId={clientId} {...zones} />
       </Collapsible>
     </section>

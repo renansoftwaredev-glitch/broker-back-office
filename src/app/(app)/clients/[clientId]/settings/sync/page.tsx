@@ -61,10 +61,10 @@ export default async function SyncSettingsPage({ params, searchParams }: PagePro
         ) : (
           <>
             <p className="text-sm text-muted-foreground">A started job is picked up by the sync worker within a minute.</p>
-            <Collapsible title="Start export to GHL">
+            <Collapsible flat title="Start export to GHL">
               <StartSyncForm clientId={client.id} direction="export" />
             </Collapsible>
-            <Collapsible title="Start import from GHL">
+            <Collapsible flat title="Start import from GHL">
               <StartSyncForm clientId={client.id} direction="import" />
             </Collapsible>
           </>

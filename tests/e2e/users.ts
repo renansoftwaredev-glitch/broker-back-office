@@ -145,6 +145,16 @@ export async function seedImportedContact(clientId: number): Promise<number> {
   return row.contact_id;
 }
 
+// One contact made by an import (so the dashboard does not count it as a new lead) with a long unbroken email and source, to see whether the
+// contacts table copes with text that has no place to wrap. Returns its id.
+export async function seedLongContact(clientId: number, email: string, source: string): Promise<number> {
+  const { data, error } = await adminClient().rpc("import_contacts", { p_client_id: clientId, p_rows: [{ first_name: "Long", last_name: "Unbroken", email, source }] });
+  if (error) throw error;
+  const row = data?.[0];
+  if (!row?.created || row.contact_id === null) throw new Error("The import did not create the contact");
+  return row.contact_id;
+}
+
 // Deletes one agency; its members' memberships and all its clients' data go with it (on delete cascade).
 export async function deleteAgency(id: number) {
   const { error } = await adminClient().from("agencies").delete().eq("id", id);

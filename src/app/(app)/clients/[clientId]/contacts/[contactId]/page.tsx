@@ -100,7 +100,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
 
         <div className="flex min-w-0 flex-col gap-6">
           <Section id="timeline" title="Notes and timeline">
-            <Collapsible title="Add note">
+            <Collapsible flat title="Add note">
               <NoteForm clientId={clientId} contactId={contactId} />
             </Collapsible>
             <Timeline activities={timeline} timeZone={client.timezone} stageNames={stageNames} dealNames={new Map(opportunityRows.map((o) => [o.id, o.name]))} />
@@ -111,7 +111,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
         <div className="flex min-w-0 flex-col gap-6">
           <Section id="tasks" title="Tasks">
             <TaskList tasks={rows(tasks, "load the tasks")} timeZone={client.timezone} empty="No tasks for this contact." />
-            <Collapsible title="New task">
+            <Collapsible flat title="New task">
               <TaskForm clientId={clientId} contactId={contactId} timeZone={client.timezone} userId={userId} />
             </Collapsible>
           </Section>
@@ -147,7 +147,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
             {stageGroups.length === 0 ? (
               <p className="meta">This client has no pipelines yet, so a deal cannot be added.</p>
             ) : (
-              <Collapsible title="New opportunity">
+              <Collapsible flat title="New opportunity">
                 <OpportunityForm clientId={clientId} fields={toFieldDefs(rows(opportunityDefs, "load the opportunity fields"))} create={{ contactId, groups: stageGroups }} />
               </Collapsible>
             )}
@@ -172,7 +172,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
                         <td>{c.purpose}</td>
                         <td><StatusBadge status={c.status} /></td>
                         <td>{c.source}</td>
-                        <td>{when(c.captured_at)}</td>
+                        <td className="tabular-nums">{when(c.captured_at)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -180,11 +180,11 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
               </div>
             )}
             {consentRows.length > inForce.length && (
-              <Collapsible title={`Consent history (${consentRows.length} entries)`}>
+              <Collapsible flat title={`Consent history (${consentRows.length} entries)`}>
                 <ul className="flex flex-col gap-2 text-sm">
                   {consentRows.map((c) => (
                     <li key={c.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <span>{when(c.captured_at)}:</span>
+                      <span className="tabular-nums">{when(c.captured_at)}:</span>
                       <StatusBadge status={c.status} />
                       <span className="min-w-0 break-words">
                         {c.channel} {c.purpose}
@@ -195,7 +195,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
                 </ul>
               </Collapsible>
             )}
-            <Collapsible title="Record consent">
+            <Collapsible flat title="Record consent">
               <ConsentForm contactId={contactId} />
             </Collapsible>
           </Section>

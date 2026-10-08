@@ -2,7 +2,7 @@ import { statSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { expectColor } from "./helpers/color";
 import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
-import { createClientAsAdmin, createMember, createMemberInEmptyAgency, deleteAgency, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDesignData, seedImportedContact } from "./users";
+import { createClientAsAdmin, createMember, createMemberInEmptyAgency, deleteAgency, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDesignData, seedImportedContact, seedLongContact } from "./users";
 
 test("login page: Trifecta title and icons, Petrona loaded, theme from the cookie", async ({ page, context, request }) => {
   await page.goto("/login");
@@ -288,6 +288,35 @@ test.describe.serial("design pass", () => {
     await expect(tab).toHaveCSS("border-bottom-width", "2px");
     // the other tabs have no underline colour: brass marks the current page only
     await expectColor(tabs.getByRole("link", { name: "Fields", exact: true }), "border-bottom-color", "rgba(0, 0, 0, 0)");
+  });
+
+  test("settings tabs stay on one line at 375 px and scroll inside their row", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto(`/clients/${clientA}/settings/locations`);
+    const tabs = page.getByRole("navigation", { name: "Settings pages" });
+    const tops = await tabs.getByRole("link").evaluateAll((links) => links.map((link) => Math.round(link.getBoundingClientRect().top)));
+    expect(tops).toHaveLength(6);
+    expect(new Set(tops).size, "every tab is on the same line").toBe(1);
+    expect(await tabs.evaluate((nav) => nav.scrollWidth > nav.clientWidth), "the row scrolls inside itself").toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "the page does not scroll sideways").toBe(true);
+    // a tab's keyboard focus ring is not cut off by the row's own scrolling: it is drawn inside the tab
+    const fields = tabs.getByRole("link", { name: "Fields", exact: true });
+    await fields.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(fields).toBeFocused();
+    await expect(fields).toHaveCSS("outline-style", "solid");
+    await expect(fields).toHaveCSS("outline-offset", "-2px");
+  });
+
+  test("the contacts table header sticks to the top of the window", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 360 });
+    await page.goto(`/clients/${clientA}/contacts`);
+    const header = page.locator("table.data-table thead th").first();
+    expect(Math.round((await header.boundingBox())!.y), "below the page header to begin with").toBeGreaterThan(100);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
+    expect(Math.round((await header.boundingBox())!.y)).toBe(0);
   });
 
   test("the destructive button keeps the brass focus ring", async ({ page }) => {
@@ -695,12 +724,47 @@ test.describe.serial("design pass", () => {
     await page.getByRole("link", { name: "Search contacts" }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${clientA}/contacts\\?search=1$`));
   });
+
+  test("a long unbroken email and source never clip a column of the contacts table", async ({ page }) => {
+    const email = `${"a".repeat(60)}@${"b".repeat(60)}.example.com`; // no place to wrap
+    const source = "Source".repeat(14); // 84 characters
+    await seedLongContact(clientA, email, source);
+    await page.setViewportSize({ width: 1024, height: 900 }); // the narrowest width at which the card clips instead of scrolling
+    await page.goto(`/clients/${clientA}/contacts`);
+    await expect(page.getByRole("cell", { name: email })).toBeVisible();
+    await expect(page.getByRole("cell", { name: source })).toBeVisible();
+    const fit = await page.getByRole("table", { name: "Contacts" }).evaluate((table) => {
+      const card = table.closest(".card")!;
+      const inner = card.getBoundingClientRect().left + card.clientLeft + card.clientWidth; // the card's right edge inside its border
+      const last = table.querySelector("thead th:last-child")!.getBoundingClientRect();
+      return { table: table.scrollWidth, card: card.clientWidth, lastRight: last.right, inner };
+    });
+    expect(fit.table).toBeLessThanOrEqual(fit.card);
+    expect(fit.lastRight).toBeLessThanOrEqual(fit.inner);
+  });
 });
 
 // Signed out: the auth pages carry the horizontal logo (dark in the light theme) and never a slogan.
 test("auth pages show the logo without a slogan", async ({ page }) => {
   await page.goto("/login");
-  await expect(page.getByRole("img", { name: "Trifecta" }).first()).toHaveAttribute("src", /logo-horizontal-dark/);
+  const logo = page.getByRole("img", { name: "Trifecta" }); // the hidden one (the other theme's) is not in the accessibility tree
+  await expect(logo).toHaveCount(1);
+  await expect(logo).toHaveAttribute("src", /logo-horizontal-dark/);
+  await expect(page.locator('img[src*="slogan"]')).toHaveCount(0);
+  // the card around the page is 400 px wide, as wide as the column
+  await page.setViewportSize({ width: 1280, height: 800 });
+  expect(Math.round((await page.locator("main .card").first().boundingBox())!.width)).toBe(400);
+});
+
+test("auth pages show the white logo in the dark theme", async ({ page, context }) => {
+  await context.addCookies([{ name: "theme", value: "dark", url: "http://localhost:3000" }]);
+  await page.goto("/login");
+  await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+  const logo = page.getByRole("img", { name: "Trifecta" });
+  await expect(logo).toHaveCount(1);
+  await expect(logo).toBeVisible();
+  await expect(logo).toHaveAttribute("src", /logo-horizontal-white/);
+  await expect(page.locator('img[src*="logo-horizontal-dark"]')).toBeHidden();
   await expect(page.locator('img[src*="slogan"]')).toHaveCount(0);
 });
 

@@ -82,7 +82,7 @@ export function TagsEditor({ clientId, tags }: { clientId: number; tags: string[
           ))}
         </ul>
       )}
-      <Collapsible title="Add tag">
+      <Collapsible flat title="Add tag">
         <AddTag clientId={clientId} tags={tags} />
       </Collapsible>
     </section>
