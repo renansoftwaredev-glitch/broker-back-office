@@ -1,0 +1,173 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+vi.mock("@/lib/supabase/server", async () => {
+  const { fake } = await import("./fake-supabase");
+  return {
+    createServerSupabase: async () => {
+      const client = fake.client();
+      return { ...client, auth: { ...client.auth, getClaims: async () => ({ data: { claims: { sub: "user-1" } } }) } };
+    },
+  };
+});
+
+import { saveClientBilling } from "@/lib/actions/billing";
+import { canManageBilling, getMemberRoles, type MemberRole } from "@/lib/data/load";
+import { fake } from "./fake-supabase";
+
+const form = { client_id: 7, monthly_fee: "497", setup_fee: "1500.00", term_months: "3", started_on: "2026-10-01", went_live_on: "", term_ends_on: "2027-01-01", billing_status: "active", notes: " " };
+const blank = { client_id: 7, monthly_fee: "", setup_fee: "", term_months: "", started_on: "", went_live_on: "", term_ends_on: "", billing_status: "paused", notes: "" };
+
+beforeEach(() => {
+  fake.reset();
+  fake.ok("client_billing.upsert", [{ client_id: 7 }]);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+// What the action tells the form about one input: its field errors, or null when the save went through.
+async function errorsFor(input: Partial<typeof form>) {
+  const result = await saveClientBilling({ ...form, ...input });
+  return result.ok ? null : (result.fieldErrors ?? {});
+}
+
+// ---------------------------------------------------------------- saveClientBilling
+
+test("saves dollars as cents and blanks as null, upserting on the client", async () => {
+  fake.ok("client_billing.upsert", [{ client_id: 7 }]);
+  expect(await saveClientBilling(form)).toEqual({ ok: true, data: { client_id: 7 } });
+  const call = fake.one("client_billing.upsert");
+  expect(call.payload).toEqual({ client_id: 7, monthly_fee_cents: 49700, setup_fee_cents: 150000, term_months: 3, started_on: "2026-10-01", went_live_on: null, term_ends_on: "2027-01-01", billing_status: "active", notes: null });
+  expect(call.options).toEqual({ onConflict: "client_id" });
+});
+
+test("rejects a bad amount, status, term and dates before any write", async () => {
+  const result = await saveClientBilling({ ...form, monthly_fee: "4.975", billing_status: "unpaid", term_months: "0", went_live_on: "2026-09-01", term_ends_on: "2026-09-30" });
+  expect(result).toMatchObject({ ok: false, fieldErrors: { monthly_fee: expect.any(String), billing_status: expect.any(String), term_months: expect.any(String), went_live_on: "Go-live cannot be before the start", term_ends_on: "The term cannot end before it starts" } });
+  expect(fake.all("client_billing.upsert")).toHaveLength(0);
+});
+
+test("a staff member's save is refused by the database with the access message", async () => {
+  fake.fail("client_billing.upsert", { code: "42501", message: "new row violates row-level security policy" });
+  expect(await saveClientBilling(form)).toEqual({ ok: false, error: "You do not have access to this client. Sign in again with MFA and retry." });
+});
+
+test("blank fees are zero and a blank term and blank dates are null", async () => {
+  await saveClientBilling(blank);
+  expect(fake.one("client_billing.upsert").payload).toEqual({ client_id: 7, monthly_fee_cents: 0, setup_fee_cents: 0, term_months: null, started_on: null, went_live_on: null, term_ends_on: null, billing_status: "paused", notes: null });
+});
+
+test("every billing status is accepted and nothing else", async () => {
+  for (const status of ["active", "past_due", "paused", "canceled"]) expect(await errorsFor({ billing_status: status })).toBeNull();
+  for (const status of ["", "Active", "unpaid", "past due"]) expect(await errorsFor({ billing_status: status })).toEqual({ billing_status: "Choose a billing status" });
+});
+
+test("an amount is dollars with at most two decimals, up to $100,000,000", async () => {
+  const message = "Enter an amount like 497 or 497.50";
+  for (const amount of ["497.50", "0", "0.05", " 12 ", "100000000"]) expect(await errorsFor({ monthly_fee: amount, setup_fee: amount })).toBeNull();
+  for (const amount of ["-1", "1e3", "$497", "497,50", "497.", ".5", "four", "4.975"]) expect(await errorsFor({ monthly_fee: amount, setup_fee: amount })).toEqual({ monthly_fee: message, setup_fee: message });
+  const tooMuch = "Use an amount up to 100,000,000";
+  expect(await errorsFor({ setup_fee: "100000000.01" })).toEqual({ setup_fee: tooMuch });
+  expect(await errorsFor({ monthly_fee: "9999999999999" })).toEqual({ monthly_fee: tooMuch });
+  expect(await errorsFor({ monthly_fee: "9007199254740991" })).toEqual({ monthly_fee: expect.any(String) }); // too large for a safe integer of cents
+  fake.calls = [];
+  await saveClientBilling({ ...form, monthly_fee: "497.5" });
+  expect(fake.one("client_billing.upsert").payload).toMatchObject({ monthly_fee_cents: 49750 });
+});
+
+test("the term is whole months from 1 to 120", async () => {
+  const message = "Use whole months from 1 to 120";
+  for (const term of ["1", "120", " 12 ", "012"]) expect(await errorsFor({ term_months: term })).toBeNull();
+  for (const term of ["0", "121", "-3", "1.5", "3 months", "1e2", "12345678901234567890"]) expect(await errorsFor({ term_months: term })).toEqual({ term_months: message });
+});
+
+test("a date is a real calendar day", async () => {
+  for (const date of ["2026-02-28", "2028-02-29", "0001-01-01"]) expect(await errorsFor({ started_on: date, term_ends_on: "" })).toBeNull();
+  for (const date of ["2026-02-30", "2027-02-29", "2026-13-01", "10/01/2026", "2026-1-5", "0000-01-01", "soon"]) expect(await errorsFor({ started_on: date })).toEqual({ started_on: "Use a date" });
+});
+
+test("go-live and the term end may fall on the start day but not before it", async () => {
+  expect(await errorsFor({ went_live_on: "2026-10-01", term_ends_on: "2026-10-01" })).toBeNull();
+  expect(await errorsFor({ went_live_on: "2026-09-30" })).toEqual({ went_live_on: "Go-live cannot be before the start" });
+  expect(await errorsFor({ term_ends_on: "2026-09-30" })).toEqual({ term_ends_on: "The term cannot end before it starts" });
+});
+
+test("no order is checked without a start, or against a date that is not a date", async () => {
+  expect(await errorsFor({ started_on: "", went_live_on: "2020-01-01", term_ends_on: "2020-01-02" })).toBeNull();
+  expect(await errorsFor({ started_on: "2026-02-30", went_live_on: "2026-02-15", term_ends_on: "2026-02-16" })).toEqual({ started_on: "Use a date" });
+  expect(await errorsFor({ went_live_on: "2026-13-40" })).toEqual({ went_live_on: "Use a date" });
+});
+
+test("notes are trimmed, kept up to 2000 characters, and blank means none", async () => {
+  await saveClientBilling({ ...form, notes: "  Net 30  " });
+  expect(fake.one("client_billing.upsert").payload).toMatchObject({ notes: "Net 30" });
+  expect(await errorsFor({ notes: "x".repeat(2000) })).toBeNull();
+  expect(await errorsFor({ notes: "x".repeat(2001) })).toEqual({ notes: "Use 2000 characters or fewer" });
+});
+
+test("the client id must be a positive whole number", async () => {
+  for (const id of [0, -1, 1.5, Number.NaN]) {
+    expect(await saveClientBilling({ ...form, client_id: id })).toMatchObject({ ok: false, fieldErrors: { client_id: expect.any(String) } });
+  }
+  expect(fake.all("client_billing.upsert")).toHaveLength(0);
+});
+
+test("the write is signed-in only, and nothing from the input but the form fields reaches it", async () => {
+  fake.user = null;
+  expect(await saveClientBilling(form)).toEqual({ ok: false, error: "Sign in to continue." });
+  expect(fake.all("client_billing.upsert")).toHaveLength(0);
+  fake.user = { id: "user-1" };
+  await saveClientBilling({ ...form, user_id: "someone-else", created_at: "2020-01-01" } as typeof form);
+  expect(Object.keys(fake.one("client_billing.upsert").payload as object).sort()).toEqual(
+    ["billing_status", "client_id", "monthly_fee_cents", "notes", "setup_fee_cents", "started_on", "term_ends_on", "term_months", "went_live_on"],
+  );
+});
+
+test("input that is not even an object ends with a message, not a crash", async () => {
+  for (const input of [null, undefined, "x", 7, []]) expect(await saveClientBilling(input as never)).toMatchObject({ ok: false });
+  expect(fake.all("client_billing.upsert")).toHaveLength(0);
+});
+
+test("a write that returns no row is a client that is not there", async () => {
+  fake.ok("client_billing.upsert", []);
+  expect(await saveClientBilling(form)).toEqual({ ok: false, error: "Client not found." });
+});
+
+test("another database error is a plain message, and only its code and message are logged", async () => {
+  fake.fail("client_billing.upsert", { code: "23514", message: "new row violates check constraint" });
+  expect(await saveClientBilling(form)).toEqual({ ok: false, error: "Could not save the billing record. Please try again." });
+  expect(console.error).toHaveBeenCalledWith("could not save the billing record", { code: "23514", message: "new row violates check constraint" });
+});
+
+// ---------------------------------------------------------------- who may see billing
+
+const roles = (...entries: [number, MemberRole["role"]][]): MemberRole[] => entries.map(([agency_id, role]) => ({ agency_id, role }));
+
+test("owners and admins manage billing, staff and nobody do not", () => {
+  expect(canManageBilling(roles([1, "owner"]))).toBe(true);
+  expect(canManageBilling(roles([1, "admin"]))).toBe(true);
+  expect(canManageBilling(roles([1, "staff"]))).toBe(false);
+  expect(canManageBilling([])).toBe(false);
+});
+
+test("billing is managed per agency when an agency is given", () => {
+  const mixed = roles([1, "staff"], [2, "admin"]);
+  expect(canManageBilling(mixed)).toBe(true);
+  expect(canManageBilling(mixed, 2)).toBe(true);
+  expect(canManageBilling(mixed, 1)).toBe(false);
+  expect(canManageBilling(mixed, 3)).toBe(false);
+});
+
+test("getMemberRoles reads the signed-in user's own memberships and drops a role it does not know", async () => {
+  fake.ok("agency_members.select", [{ agency_id: 1, role: "owner" }, { agency_id: 2, role: "janitor" }, { agency_id: 3, role: "staff" }]);
+  expect(await getMemberRoles()).toEqual(roles([1, "owner"], [3, "staff"]));
+  const call = fake.one("agency_members.select");
+  expect(call.filters).toEqual(expect.arrayContaining([["eq", "user_id", "user-1"]]));
+});
+
+test("a failed read of the memberships goes to the error page", async () => {
+  fake.fail("agency_members.select", { code: "XX000", message: "boom" });
+  await expect(getMemberRoles()).rejects.toThrow("Could not load your team roles.");
+});

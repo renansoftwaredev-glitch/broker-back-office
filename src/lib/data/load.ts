@@ -34,11 +34,27 @@ export const getUserId = cache(async () => {
 export const getClient = cache(async (clientId: number) => {
   const supabase = await createServerSupabase();
   const client = row(
-    await supabase.from("clients").select("id, name, timezone, pack_key, pack_version, tag_options").eq("id", clientId).maybeSingle(),
+    await supabase.from("clients").select("id, agency_id, name, timezone, pack_key, pack_version, tag_options").eq("id", clientId).maybeSingle(),
     "load the client",
   );
   return client ?? notFound();
 });
+
+export type MemberRole = { agency_id: number; role: "owner" | "admin" | "staff" };
+const isMemberRole = (row: { agency_id: number; role: string }): row is MemberRole => row.role === "owner" || row.role === "admin" || row.role === "staff";
+
+// The signed-in user's role in each agency they belong to, through the RLS client. One query per request. A role this code does not know
+// is left out, so it grants nothing.
+export const getMemberRoles = cache(async (): Promise<MemberRole[]> => {
+  const supabase = await createServerSupabase();
+  const userId = await getUserId();
+  return rows(await supabase.from("agency_members").select("agency_id, role").eq("user_id", userId), "load your team roles").filter(isMemberRole);
+});
+
+// Billing is for owners and admins: of the given agency, or of any agency when none is given. The database enforces the same rule; this
+// only decides what to show.
+export const canManageBilling = (roles: MemberRole[], agencyId?: number): boolean =>
+  roles.some((member) => (member.role === "owner" || member.role === "admin") && (agencyId === undefined || member.agency_id === agencyId));
 
 // The clients the user can see, by name. One query per request, shared by the app shell's sidebar and the client list. The raw result is
 // returned so that each caller decides what a failure means: the list shows the error page, the sidebar goes on with no clients.

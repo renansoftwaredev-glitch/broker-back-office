@@ -3,9 +3,11 @@ import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
 import { createMember, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedChecklistDeals } from "./users";
 
 const memberEmail = "e2e-agency-os@example.com"; // this spec's own owner, with its own TOTP factor
+const staffEmail = "e2e-agency-os-staff@example.com"; // a staff member of the same agency, with a TOTP factor of their own
 const stamp = Date.now();
 const clientName = `E2E Agency OS ${stamp}`;
 let member: Credentials;
+let staff: Credentials;
 let clientId = 0; // set by the first test, used by the later ones
 let deals = { live: 0, sourced: 0 }; // set by the checklist test, used by the one after it
 
@@ -14,9 +16,12 @@ test.describe.serial("agency os", () => {
     script("seed-packs");
     const { password } = await createMember(memberEmail);
     member = { email: memberEmail, password, totpSecret: await enrollTotp(memberEmail, password) };
+    const { password: staffPassword } = await createMember(staffEmail, "staff"); // joins the agency the owner just made or found
+    staff = { email: staffEmail, password: staffPassword, totpSecret: await enrollTotp(staffEmail, staffPassword) };
   });
   test.afterAll(async () => {
     await deleteClientsNamed(clientName);
+    await deleteUserByEmail(staffEmail);
     await deleteUserByEmail(memberEmail);
   });
   test.beforeEach(async ({ page }) => {
@@ -80,5 +85,50 @@ test.describe.serial("agency os", () => {
     await page.goto(`/clients/${clientId}/opportunities/${deals.sourced}`);
     await expect(page.getByRole("heading", { name: "Checklist sourced" })).toBeVisible(); // the page loaded, so an absent button means no checklist
     await expect(page.getByRole("button", { name: /for this stage$/ })).toHaveCount(0);
+  });
+
+  test("an owner fills the Billing tab and it keeps the values", async ({ page }) => {
+    await page.goto(`/clients/${clientId}/settings/locations`);
+    await page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Billing", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/settings/billing$`));
+    await hydrated(page);
+    await expect(page.getByLabel("Billing status")).toHaveValue("active"); // no record yet: the defaults
+    await expect(page.getByLabel("Monthly fee ($)")).toHaveValue("0.00");
+    await page.getByLabel("Billing status").selectOption({ label: "Past due" });
+    await page.getByLabel("Monthly fee ($)").fill("497");
+    await page.getByLabel("Started on").fill("2026-10-01");
+    await page.getByRole("button", { name: "Save billing" }).click();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(page.getByLabel("Monthly fee ($)")).toHaveValue("497.00");
+    await expect(page.getByLabel("Billing status")).toHaveValue("past_due");
+    await expect(page.getByLabel("Started on")).toHaveValue("2026-10-01");
+  });
+
+  test("the Billing tab shows a field error and keeps the saved record", async ({ page }) => {
+    await page.goto(`/clients/${clientId}/settings/billing`);
+    await hydrated(page);
+    await page.getByLabel("Went live on").fill("2026-09-01"); // before the start saved above
+    await page.getByLabel("Monthly fee ($)").fill("4.975");
+    await page.getByRole("button", { name: "Save billing" }).click();
+    await expect(page.getByText("Go-live cannot be before the start", { exact: true })).toBeVisible();
+    await expect(page.getByText("Enter an amount like 497 or 497.50", { exact: true })).toBeVisible();
+    await expect(page.getByText("Saved.", { exact: true })).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByLabel("Went live on")).toHaveValue("");
+    await expect(page.getByLabel("Monthly fee ($)")).toHaveValue("497.00");
+  });
+
+  test("staff sees no Billing tab and gets a 404 at its address", async ({ page }) => {
+    await page.context().clearCookies();
+    await loginWithMfa(page, staff);
+    await page.goto(`/clients/${clientId}/settings/locations`);
+    const tabs = page.getByRole("navigation", { name: "Settings pages" });
+    await expect(tabs.getByRole("link", { name: "Locations", exact: true })).toBeVisible(); // the page loaded
+    await expect(tabs.getByRole("link", { name: "Billing" })).toHaveCount(0);
+    await expect(tabs.getByRole("link")).toHaveCount(6);
+    await page.goto(`/clients/${clientId}/settings/billing`);
+    await expect(page.getByText("This page could not be found.")).toBeVisible();
+    await expect(page.getByLabel("Monthly fee ($)")).toHaveCount(0);
   });
 });

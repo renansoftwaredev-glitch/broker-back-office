@@ -18,6 +18,7 @@ export const GO_LIVE_BUSINESS_DAYS = 10;
 
 export const BILLING_STATUSES = ["active", "past_due", "paused", "canceled"] as const;
 export type BillingStatus = (typeof BILLING_STATUSES)[number];
+export const isBillingStatus = (value: string): value is BillingStatus => BILLING_STATUSES.some((status) => status === value);
 
 // The six flags, in the order they are shown.
 export type FlagKey = "no_leads" | "overdue_work" | "sync_failed" | "payment_problem" | "renewal_due" | "onboarding_slow";

@@ -179,10 +179,10 @@ export async function deleteAgency(id: number) {
   if (error) throw error;
 }
 
-// Recreates the user with a fresh random password and makes them an owner of the single agency
-// (created only if none exists, so scripts/add-member.ts keeps working against this database).
+// Recreates the user with a fresh random password and makes them a member of the single agency, an owner unless `role` says otherwise
+// (the agency is created only if none exists, so scripts/add-member.ts keeps working against this database).
 // `createdAgencyId` is the agency's id when this call created it, so whoever started the run can remove it again.
-export async function createMember(email: string): Promise<{ email: string; password: string; createdAgencyId: number | null }> {
+export async function createMember(email: string, role: "owner" | "admin" | "staff" = "owner"): Promise<{ email: string; password: string; createdAgencyId: number | null }> {
   const admin = adminClient();
   await deleteUserByEmail(email);
   const password = randomPassword();
@@ -199,7 +199,7 @@ export async function createMember(email: string): Promise<{ email: string; pass
     if (insertError) throw insertError;
     agencyId = createdAgencyId = agency.id;
   }
-  const { error: memberError } = await admin.from("agency_members").insert({ agency_id: agencyId, user_id: created.user.id, role: "owner" });
+  const { error: memberError } = await admin.from("agency_members").insert({ agency_id: agencyId, user_id: created.user.id, role });
   if (memberError) throw memberError;
   return { email, password, createdAgencyId };
 }

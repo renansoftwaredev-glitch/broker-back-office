@@ -1,4 +1,4 @@
-import { Archive, Check, CircleCheck, CircleDot, CircleX, type LucideIcon, TriangleAlert, X } from "lucide-react";
+import { Archive, Check, CircleCheck, CircleDot, CirclePause, CircleX, type LucideIcon, TriangleAlert, X } from "lucide-react";
 
 // Status is always an icon plus a word, never colour alone (direction section 6, Badges). The fills are the success, destructive and
 // secondary tokens, which have contrast pairs in tests/unit/design/contrast.test.ts for both themes.
@@ -14,9 +14,12 @@ const KNOWN = new Map<string, { word: string; Icon: LucideIcon; tone: string }>(
   ["revoked", { word: "Revoked", Icon: X, tone: BAD }],
   ["active", { word: "Active", Icon: CircleCheck, tone: GOOD }], // a client
   ["archived", { word: "Archived", Icon: Archive, tone: OPEN }],
+  ["past_due", { word: "Past due", Icon: TriangleAlert, tone: BAD }], // billing statuses; "active" above serves billing too
+  ["paused", { word: "Paused", Icon: CirclePause, tone: OPEN }],
+  ["canceled", { word: "Canceled", Icon: CircleX, tone: BAD }],
 ]);
 
-/** A 24 px pill. Any status that is not one of the eight shows its own text on the quiet fill, with no icon. */
+/** A 24 px pill. Any status that is not one of the eleven shows its own text on the quiet fill, with no icon. */
 export function StatusBadge({ status }: { status: string }) {
   const known = KNOWN.get(status);
   const Icon = known?.Icon;

@@ -14,6 +14,9 @@ test.each([
   ["revoked", "Revoked", "bg-destructive-soft text-destructive"],
   ["active", "Active", "bg-success-soft text-success"],
   ["archived", "Archived", "bg-secondary text-secondary-foreground"],
+  ["past_due", "Past due", "bg-destructive-soft text-destructive"],
+  ["paused", "Paused", "bg-secondary text-secondary-foreground"],
+  ["canceled", "Canceled", "bg-destructive-soft text-destructive"],
 ])("%s is the word %s with an aria-hidden icon", (status, word, tone) => {
   const out = html(status);
   expect(out).toContain('data-slot="status-badge"');
@@ -24,10 +27,10 @@ test.each([
 });
 
 test("any other status shows its own text on the quiet fill, with no icon", () => {
-  const out = html("paused");
+  const out = html("pending");
   expect(out).toContain("bg-secondary text-secondary-foreground");
   expect(out).not.toContain("<svg");
-  expect(out).toMatch(/>paused<\/span>$/);
+  expect(out).toMatch(/>pending<\/span>$/);
   expect(html("constructor")).toMatch(/>constructor<\/span>$/); // a property of every object is still just text
 });
 

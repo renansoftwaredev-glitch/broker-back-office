@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clientFlags, FLAG_LABELS, type FlagInput, NO_LEADS_DAYS } from "@/lib/hq/flags";
+import { BILLING_STATUSES, clientFlags, FLAG_LABELS, type FlagInput, isBillingStatus, NO_LEADS_DAYS } from "@/lib/hq/flags";
 
 const TODAY = "2026-10-08";
 const base: FlagInput = {
@@ -117,4 +117,9 @@ describe("clientFlags", () => {
 describe("FLAG_LABELS", () => {
   it("names each flag in words, in output order", () =>
     expect(Object.values(FLAG_LABELS)).toEqual(["No new leads", "Overdue work", "Sync failed", "Payment problem", "Renewal due", "Onboarding slow"]));
+});
+
+it("isBillingStatus accepts the four statuses and nothing else", () => {
+  for (const status of BILLING_STATUSES) expect(isBillingStatus(status)).toBe(true);
+  for (const other of ["", "Active", "unpaid", "past due", "constructor"]) expect(isBillingStatus(other)).toBe(false);
 });
