@@ -38,7 +38,10 @@ export function NoteForm({ clientId, contactId }: { clientId: number; contactId:
   );
 }
 
-export function TaskForm({ clientId, contactId, timeZone }: { clientId: number; contactId: number; timeZone: string }) {
+type TaskFormProps = { clientId: number; contactId?: number | null; opportunityId?: number | null; timeZone: string; userId: string };
+
+// Adds a task to a contact, to an opportunity, or to both. It is assigned to the signed-in user unless "Assign to me" is cleared.
+export function TaskForm({ clientId, contactId, opportunityId, timeZone, userId }: TaskFormProps) {
   const router = useRouter();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
 
@@ -51,7 +54,14 @@ export function TaskForm({ clientId, contactId, timeZone }: { clientId: number; 
     const dueAt = due ? wallClockToIso(due, timeZone) : null;
     const saved = await submit(async () => {
       if (due && !dueAt) return { ok: false, error: "Check the highlighted fields.", fieldErrors: { due_at: "Enter a valid date and time" } };
-      return createTask({ client_id: clientId, contact_id: contactId, title: String(data.get("title") ?? ""), due_at: dueAt });
+      return createTask({
+        client_id: clientId,
+        contact_id: contactId,
+        opportunity_id: opportunityId,
+        title: String(data.get("title") ?? ""),
+        due_at: dueAt,
+        assignee_user_id: data.get("assign-me") ? userId : null,
+      });
     });
     if (saved) {
       form.reset();
@@ -63,9 +73,11 @@ export function TaskForm({ clientId, contactId, timeZone }: { clientId: number; 
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-wrap items-start gap-3">
       <TextField label="Task" id="title" autoComplete="off" error={fieldErrors.title} />
       <TextField label={`Due (optional, ${timeZone} time)`} id="due_at" type="datetime-local" error={fieldErrors.due_at} />
-      <div className="flex flex-col gap-1.5">
-        <Button type="submit" disabled={busy} className="mt-6">Add task</Button>
-      </div>
+      <label className="mt-7 flex items-center gap-2 text-sm">
+        <input type="checkbox" name="assign-me" defaultChecked />
+        Assign to me
+      </label>
+      <Button type="submit" disabled={busy} className="mt-6">Add task</Button>
       <FormError id="task-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
     </form>
   );

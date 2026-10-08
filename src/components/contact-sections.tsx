@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { formatCustomValue, formatDateTime } from "@/lib/format";
+import { DoneButton } from "@/components/contact-forms";
+import { formatCustomValue, formatDateTime, stageChangeText } from "@/lib/format";
 
 // Read-only pieces of the contact page (server components).
 
@@ -40,6 +41,27 @@ export function CustomFields({ defs, values }: { defs: FieldDef[]; values: Recor
   return <Details items={defs.map((def) => [def.label, fieldValue(def, values[def.key])])} />;
 }
 
+type TaskRow = { id: number; title: string; due_at: string | null; done_at: string | null };
+
+// Open tasks first, then the done ones. Due times are shown in the client's time zone.
+export function TaskList({ tasks, timeZone, empty }: { tasks: TaskRow[]; timeZone: string; empty: string }) {
+  if (tasks.length === 0) return <p>{empty}</p>;
+  const when = (iso: string) => formatDateTime(iso, timeZone);
+  return (
+    <ul className="flex flex-col gap-2">
+      {[...tasks.filter((t) => !t.done_at), ...tasks.filter((t) => t.done_at)].map((task) => (
+        <li key={task.id} className="flex flex-wrap items-center gap-3">
+          <span className={task.done_at ? "line-through" : undefined}>{task.title}</span>
+          <span className="text-sm text-muted-foreground">
+            {task.done_at ? `Done ${when(task.done_at)}` : task.due_at ? `Due ${when(task.due_at)}` : "No due date"}
+          </span>
+          {!task.done_at && <DoneButton taskId={task.id} title={task.title} />}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 const ACTIVITY_LABEL: Record<string, string> = {
   note: "Note",
   call: "Call",
@@ -50,15 +72,18 @@ const ACTIVITY_LABEL: Record<string, string> = {
   system: "System",
 };
 
-export type Activity = { id: number; type: string; body: unknown; created_at: string };
+export type Activity = { id: number; type: string; body: unknown; created_at: string; opportunity_id?: number | null };
 
-export function Timeline({ activities, timeZone }: { activities: Activity[]; timeZone: string }) {
+const NO_NAMES: ReadonlyMap<number, string> = new Map();
+
+// stageNames and dealNames (by id) turn a stage change into "Furnace replacement: Moved from New Lead to Sold".
+export function Timeline({ activities, timeZone, stageNames = NO_NAMES, dealNames = NO_NAMES }: { activities: Activity[]; timeZone: string; stageNames?: ReadonlyMap<number, string>; dealNames?: ReadonlyMap<number, string> }) {
   if (activities.length === 0) return <p>Nothing yet. Notes and changes will appear here.</p>;
   return (
     <ol className="flex flex-col gap-3">
       {activities.map((activity) => {
         const body = typeof activity.body === "object" && activity.body !== null && !Array.isArray(activity.body) ? activity.body : {};
-        const text = "text" in body && typeof body.text === "string" ? body.text : activity.type === "stage_change" ? "The opportunity moved to another stage." : "";
+        const text = "text" in body && typeof body.text === "string" ? body.text : activity.type === "stage_change" ? stageChangeText(body, stageNames, dealNames.get(activity.opportunity_id ?? 0)) : "";
         return (
           <li key={activity.id} className="rounded-lg border p-3">
             <p className="text-sm text-muted-foreground">

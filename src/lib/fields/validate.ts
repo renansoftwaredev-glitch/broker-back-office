@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { normalizePhone } from "@/lib/contacts/phone";
+import { toCents } from "@/lib/money";
 
 // The columns of a field_definitions row that validation needs; a database row fits.
 export type FieldDefinition = { key: string; type: string; options?: unknown; required?: boolean };
@@ -18,15 +19,6 @@ function toNumber(raw: unknown): number | null {
   if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
   if (typeof raw === "string" && /^-?\d+(\.\d+)?$/.test(raw.trim())) return Number(raw.trim());
   return null;
-}
-
-// Dollars ("7500.50" or 7500.5) to integer cents, read from the digits so floating point cannot shift a cent.
-function toCents(raw: unknown): number | null {
-  const text = typeof raw === "number" ? String(raw) : typeof raw === "string" ? raw.trim() : "";
-  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(text);
-  if (!match) return null;
-  const cents = Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
-  return Number.isSafeInteger(cents) ? cents : null;
 }
 
 // A real calendar day written YYYY-MM-DD ("2026-02-30" is refused).

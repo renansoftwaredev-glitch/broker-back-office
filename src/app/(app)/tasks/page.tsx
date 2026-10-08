@@ -1,0 +1,88 @@
+import { AppLink } from "@/components/app-link";
+import { DoneButton } from "@/components/contact-forms";
+import { SelectField } from "@/components/text-field";
+import { Button } from "@/components/ui/button";
+import { getUserId, one, rows } from "@/lib/data/load";
+import { contactName, formatDateTime } from "@/lib/format";
+import { positiveInt } from "@/lib/ids";
+import { createServerSupabase } from "@/lib/supabase/server";
+
+export const metadata = { title: "My tasks" };
+
+const TASK_LIMIT = 200;
+const isPast = (iso: string) => new Date(iso).getTime() < Date.now(); // read when the page is rendered, which is on every request
+const param = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
+
+// The signed-in user's open tasks across every client they can see, soonest due first and undated ones last.
+// The client filter is an id, so it lives in the URL.
+export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
+  const clientId = positiveInt(param((await searchParams).client));
+  const supabase = await createServerSupabase();
+  const userId = await getUserId();
+
+  let tasksQuery = supabase
+    .from("tasks")
+    .select("id, title, due_at, client_id, contact_id, opportunity_id, clients(name, timezone), contacts(first_name, last_name, email, phone), opportunities(name)")
+    .eq("assignee_user_id", userId)
+    .is("done_at", null);
+  if (clientId) tasksQuery = tasksQuery.eq("client_id", clientId);
+  const [clientRows, taskRows] = await Promise.all([
+    supabase.from("clients").select("id, name").order("name"),
+    tasksQuery.order("due_at", { ascending: true, nullsFirst: false }).order("id").limit(TASK_LIMIT),
+  ]);
+  const clients = rows(clientRows, "load the clients");
+  const tasks = rows(taskRows, "load the tasks");
+
+  return (
+    <div className="flex flex-col gap-4">
+      <h1 className="text-2xl font-semibold">My tasks</h1>
+      <form aria-label="Filter tasks" action="/tasks" method="get" className="flex flex-wrap items-end gap-3">
+        <SelectField label="Client" id="client" defaultValue={clientId ? String(clientId) : ""}>
+          <option value="">All clients</option>
+          {clients.map((c) => (
+            <option key={c.id} value={c.id}>{c.name}</option>
+          ))}
+        </SelectField>
+        <Button type="submit" variant="secondary">Apply</Button>
+        {clientId && <AppLink href="/tasks" className="self-center text-sm">Clear filter</AppLink>}
+      </form>
+
+      {tasks.length === 0 ? (
+        <p>{clientId ? "You have no open tasks for this client." : "You have no open tasks."}</p>
+      ) : (
+        <ul aria-label="Open tasks" className="flex flex-col gap-3">
+          {tasks.map((task) => {
+            const client = one(task.clients);
+            const contact = one(task.contacts);
+            const deal = one(task.opportunities);
+            const overdue = task.due_at !== null && isPast(task.due_at);
+            return (
+              <li key={task.id} className="flex flex-col gap-1 rounded-lg border p-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="font-medium">{task.title}</span>
+                  <DoneButton taskId={task.id} title={task.title} />
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  {task.due_at && client ? (
+                    <>
+                      {overdue && <strong className="text-foreground">Overdue, </strong>}
+                      Due {formatDateTime(task.due_at, client.timezone)}
+                    </>
+                  ) : (
+                    "No due date"
+                  )}
+                </p>
+                <p className="flex flex-wrap gap-x-4 text-sm">
+                  {client && <AppLink href={`/clients/${task.client_id}/contacts`}>{client.name}</AppLink>}
+                  {contact && task.contact_id && <AppLink href={`/clients/${task.client_id}/contacts/${task.contact_id}`}>{contactName(contact)}</AppLink>}
+                  {deal && task.opportunity_id && <AppLink href={`/clients/${task.client_id}/opportunities/${task.opportunity_id}`}>{deal.name}</AppLink>}
+                </p>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {tasks.length === TASK_LIMIT && <p className="text-sm">Showing the first {TASK_LIMIT} tasks.</p>}
+    </div>
+  );
+}

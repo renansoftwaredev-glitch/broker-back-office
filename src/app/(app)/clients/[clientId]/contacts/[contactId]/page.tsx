@@ -1,13 +1,15 @@
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
-import { ConsentForm, DoneButton, NoteForm, TaskForm } from "@/components/contact-forms";
-import { CustomFields, Details, Section, Timeline } from "@/components/contact-sections";
+import { ConsentForm, NoteForm, TaskForm } from "@/components/contact-forms";
+import { CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { DeleteContactButton } from "@/components/delete-contact-button";
 import { EditContact } from "@/components/edit-contact";
+import { OpportunityForm, type StageGroup } from "@/components/opportunity-form";
 import { consentsInForce } from "@/lib/consents";
-import { getClient, parseId, row, rows } from "@/lib/data/load";
+import { getClient, getUserId, parseId, row, rows } from "@/lib/data/load";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { contactName, formatDateTime, formatMoney, formatPhone } from "@/lib/format";
+import { statusLabel } from "@/lib/pipelines/board";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Contact" };
@@ -25,26 +27,34 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   const mine = { client_id: clientId };
 
   // One round trip's worth of independent queries; row-level security limits all of them to this agency's clients.
-  const [client, contactResult, defs, activities, tasks, opportunities, consents] = await Promise.all([
+  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs] = await Promise.all([
     getClient(clientId),
+    getUserId(),
     supabase.from("contacts").select("*").match({ ...mine, id: contactId }).maybeSingle(),
     supabase.from("field_definitions").select("key, label, type, options, required").match({ ...mine, object: "contact" }).order("position"),
-    supabase.from("activities").select("id, type, body, created_at").match({ ...mine, contact_id: contactId }).order("created_at", { ascending: false }).limit(TIMELINE_LIMIT),
+    supabase.from("activities").select("id, type, body, created_at, opportunity_id").match({ ...mine, contact_id: contactId }).order("created_at", { ascending: false }).limit(TIMELINE_LIMIT),
     supabase.from("tasks").select("id, title, due_at, done_at").match({ ...mine, contact_id: contactId }).order("due_at", { nullsFirst: false }),
-    supabase.from("opportunities").select("id, name, status, value_cents, pipeline_stages(name)").match({ ...mine, contact_id: contactId }).order("id"),
+    supabase.from("opportunities").select("id, name, status, value_cents, stage_id").match({ ...mine, contact_id: contactId }).order("id"),
     supabase.from("consents").select("id, channel, purpose, status, source, captured_at").match({ ...mine, contact_id: contactId }).order("captured_at", { ascending: false }).order("id", { ascending: false }),
+    supabase.from("pipelines").select("id, name").match(mine).order("position").order("id"),
+    supabase.from("pipeline_stages").select("id, name, kind, pipeline_id").match(mine).order("position").order("id"),
+    supabase.from("field_definitions").select("key, label, type, options, required").match({ ...mine, object: "opportunity" }).order("position"),
   ]);
   const contact = row(contactResult, "load the contact") ?? notFound();
   const when = (iso: string) => formatDateTime(iso, client.timezone);
   const name = contactName(contact);
 
-  const taskRows = rows(tasks, "load the tasks");
-  const orderedTasks = [...taskRows.filter((t) => !t.done_at), ...taskRows.filter((t) => t.done_at)];
   const consentRows = rows(consents, "load the consents");
   const inForce = consentsInForce(consentRows);
   const timeline = rows(activities, "load the timeline");
   const fieldDefs = toFieldDefs(rows(defs, "load the custom fields"));
   const opportunityRows = rows(opportunities, "load the opportunities");
+  const stages = rows(stageRows, "load the stages");
+  const stageNames = new Map(stages.map((s) => [s.id, s.name]));
+  // A new deal starts in an open stage of any of the client's pipelines.
+  const stageGroups: StageGroup[] = rows(pipelineRows, "load the pipelines")
+    .map((p) => ({ pipelineId: p.id, pipeline: p.name, stages: stages.filter((s) => s.pipeline_id === p.id && s.kind === "open") }))
+    .filter((group) => group.stages.length > 0);
   const custom = typeof contact.custom === "object" && !Array.isArray(contact.custom) ? contact.custom : {};
   const values = {
     first_name: contact.first_name ?? "",
@@ -88,27 +98,13 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
 
       <Section id="timeline" title="Notes and timeline">
         <NoteForm clientId={clientId} contactId={contactId} />
-        <Timeline activities={timeline} timeZone={client.timezone} />
+        <Timeline activities={timeline} timeZone={client.timezone} stageNames={stageNames} dealNames={new Map(opportunityRows.map((o) => [o.id, o.name]))} />
         {timeline.length === TIMELINE_LIMIT && <p className="text-sm text-muted-foreground">Showing the latest {TIMELINE_LIMIT} entries.</p>}
       </Section>
 
       <Section id="tasks" title="Tasks">
-        {orderedTasks.length === 0 ? (
-          <p>No tasks for this contact.</p>
-        ) : (
-          <ul className="flex flex-col gap-2">
-            {orderedTasks.map((task) => (
-              <li key={task.id} className="flex flex-wrap items-center gap-3">
-                <span className={task.done_at ? "line-through" : undefined}>{task.title}</span>
-                <span className="text-sm text-muted-foreground">
-                  {task.done_at ? `Done ${when(task.done_at)}` : task.due_at ? `Due ${when(task.due_at)}` : "No due date"}
-                </span>
-                {!task.done_at && <DoneButton taskId={task.id} title={task.title} />}
-              </li>
-            ))}
-          </ul>
-        )}
-        <TaskForm clientId={clientId} contactId={contactId} timeZone={client.timezone} />
+        <TaskList tasks={rows(tasks, "load the tasks")} timeZone={client.timezone} empty="No tasks for this contact." />
+        <TaskForm clientId={clientId} contactId={contactId} timeZone={client.timezone} userId={userId} />
       </Section>
 
       <Section id="opportunities" title="Opportunities">
@@ -125,14 +121,21 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
             <tbody>
               {opportunityRows.map((o) => (
                 <tr key={o.id}>
-                  <th scope="row" className={`${td} text-left font-normal`}>{o.name}</th>
-                  <td className={td}>{(Array.isArray(o.pipeline_stages) ? o.pipeline_stages[0] : o.pipeline_stages)?.name}</td>
-                  <td className={td}>{o.status}</td>
+                  <th scope="row" className={`${td} text-left font-normal`}>
+                    <AppLink href={`/clients/${clientId}/opportunities/${o.id}`}>{o.name}</AppLink>
+                  </th>
+                  <td className={td}>{stageNames.get(o.stage_id)}</td>
+                  <td className={td}>{statusLabel(o.status)}</td>
                   <td className={td}>{formatMoney(o.value_cents)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+        )}
+        {stageGroups.length === 0 ? (
+          <p>This client has no pipelines yet, so a deal cannot be added.</p>
+        ) : (
+          <OpportunityForm clientId={clientId} fields={toFieldDefs(rows(opportunityDefs, "load the opportunity fields"))} create={{ contactId, groups: stageGroups }} />
         )}
       </Section>
 

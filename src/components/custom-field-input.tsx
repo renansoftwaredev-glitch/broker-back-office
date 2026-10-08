@@ -1,10 +1,11 @@
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import type { FieldDef } from "@/lib/fields/form";
 
-// One input per custom field type (spec section 5). The input is named "custom.<key>", the key the action reports errors under.
+// One input per custom field type (spec section 5). The input is named "custom.<key>" (the key the action reports errors under), after any prefix.
 // Money is typed in dollars ("1250.50"); the action stores cents. `value` is the starting value (see customFormValue).
-export function CustomFieldInput({ def, error, value }: { def: FieldDef; error?: string; value?: string | string[] }) {
-  const id = `custom.${def.key}`;
+// `idPrefix` keeps ids unique when two forms with custom fields share a page ("opp-" gives "opp-custom.<key>").
+export function CustomFieldInput({ def, error, value, idPrefix = "" }: { def: FieldDef; error?: string; value?: string | string[]; idPrefix?: string }) {
+  const id = `${idPrefix}custom.${def.key}`;
   const label = `${def.label}${def.type === "money" ? " (USD)" : ""}${def.required ? " (required)" : ""}`;
   const text = typeof value === "string" ? value : "";
   const common = { id, label, required: def.required, error };

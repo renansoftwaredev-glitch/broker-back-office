@@ -1,4 +1,4 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { positiveInt } from "@/lib/ids";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -19,6 +19,16 @@ function ok<T>(result: Result<T>, what: string): T {
 
 export const rows = <T>(result: Result<T[] | null>, what: string): T[] => ok(result, what) ?? [];
 export const row = <R>(result: Result<R>, what: string): R => ok(result, what);
+
+// A to-one embed ("clients(name)") arrives as an object; the generated types also allow a list.
+export const one = <T>(value: T | T[] | null | undefined): T | null => (Array.isArray(value) ? (value[0] ?? null) : (value ?? null));
+
+// The signed-in user's id, from the session's verified claims. The (app) layout has already required a full MFA session.
+export const getUserId = cache(async () => {
+  const supabase = await createServerSupabase();
+  const { data } = await supabase.auth.getClaims();
+  return data?.claims.sub ?? redirect("/login");
+});
 
 // Shared by the client layout and its pages: one query per request. A client the user cannot see is a 404.
 export const getClient = cache(async (clientId: number) => {

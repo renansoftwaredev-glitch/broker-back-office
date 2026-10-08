@@ -1,0 +1,91 @@
+import { notFound } from "next/navigation";
+import { AppLink } from "@/components/app-link";
+import { TaskForm } from "@/components/contact-forms";
+import { CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
+import { MoveStageForm } from "@/components/move-stage-form";
+import { EditOpportunity } from "@/components/opportunity-form";
+import { getClient, getUserId, one, parseId, row, rows } from "@/lib/data/load";
+import { customFormValue, toFieldDefs } from "@/lib/fields/form";
+import { contactName, formatDateTime, formatMoney } from "@/lib/format";
+import { statusLabel } from "@/lib/pipelines/board";
+import { createServerSupabase } from "@/lib/supabase/server";
+
+export const metadata = { title: "Opportunity" };
+
+const HISTORY_LIMIT = 100;
+
+export default async function OpportunityPage({ params }: PageProps<"/clients/[clientId]/opportunities/[opportunityId]">) {
+  const route = await params;
+  const clientId = parseId(route.clientId);
+  const id = parseId(route.opportunityId);
+  const supabase = await createServerSupabase();
+  const mine = { client_id: clientId };
+
+  // Independent queries, one round trip's worth; row-level security limits all of them to this agency's clients.
+  const [client, userId, dealResult, stageRows, defs, taskRows, history] = await Promise.all([
+    getClient(clientId),
+    getUserId(),
+    supabase
+      .from("opportunities")
+      .select("id, name, value_cents, status, closed_at, created_at, custom, pipeline_id, stage_id, contact_id, pipelines(name), contacts(first_name, last_name, email, phone)")
+      .match({ ...mine, id })
+      .maybeSingle(),
+    supabase.from("pipeline_stages").select("id, name, pipeline_id").match(mine).order("position").order("id"),
+    supabase.from("field_definitions").select("key, label, type, options, required").match({ ...mine, object: "opportunity" }).order("position"),
+    supabase.from("tasks").select("id, title, due_at, done_at").match({ ...mine, opportunity_id: id }).order("due_at", { nullsFirst: false }),
+    supabase.from("activities").select("id, type, body, created_at").match({ ...mine, opportunity_id: id }).order("created_at", { ascending: false }).limit(HISTORY_LIMIT),
+  ]);
+  const deal = row(dealResult, "load the opportunity") ?? notFound();
+  const stages = rows(stageRows, "load the stages").filter((s) => s.pipeline_id === deal.pipeline_id);
+  const stageNames = new Map(stages.map((s) => [s.id, s.name]));
+  const contact = one(deal.contacts);
+  const fieldDefs = toFieldDefs(rows(defs, "load the custom fields"));
+  const custom = typeof deal.custom === "object" && !Array.isArray(deal.custom) ? deal.custom : {};
+  const when = (iso: string) => formatDateTime(iso, client.timezone);
+  const values = {
+    name: deal.name,
+    value: customFormValue("money", deal.value_cents) as string,
+    custom: Object.fromEntries(fieldDefs.map((def) => [def.key, customFormValue(def.type, custom[def.key])])),
+  };
+
+  return (
+    <div className="flex flex-col gap-8">
+      <div className="flex flex-col gap-2">
+        <AppLink href={`/clients/${clientId}/pipelines?pipeline=${deal.pipeline_id}`} className="w-fit text-sm">Back to pipeline</AppLink>
+        <h1 className="text-2xl font-semibold">{deal.name}</h1>
+      </div>
+
+      <Section id="details" title="Details">
+        <Details
+          items={[
+            ["Pipeline", one(deal.pipelines)?.name],
+            ["Stage", stageNames.get(deal.stage_id)],
+            ["Status", statusLabel(deal.status)],
+            ["Value", formatMoney(deal.value_cents)],
+            ["Contact", contact && deal.contact_id ? <AppLink href={`/clients/${clientId}/contacts/${deal.contact_id}`}>{contactName(contact)}</AppLink> : null],
+            ["Closed", deal.closed_at ? when(deal.closed_at) : "Still open"],
+            ["Added", when(deal.created_at)],
+          ]}
+        />
+        <MoveStageForm id={id} stages={stages} current={deal.stage_id} />
+      </Section>
+
+      <EditOpportunity clientId={clientId} id={id} fields={fieldDefs} values={values} />
+
+      {fieldDefs.length > 0 && (
+        <Section id="fields" title="Custom fields">
+          <CustomFields defs={fieldDefs} values={custom} />
+        </Section>
+      )}
+
+      <Section id="tasks" title="Tasks">
+        <TaskList tasks={rows(taskRows, "load the tasks")} timeZone={client.timezone} empty="No tasks for this opportunity." />
+        <TaskForm clientId={clientId} contactId={deal.contact_id} opportunityId={id} timeZone={client.timezone} userId={userId} />
+      </Section>
+
+      <Section id="history" title="History">
+        <Timeline activities={rows(history, "load the history")} timeZone={client.timezone} stageNames={stageNames} />
+      </Section>
+    </div>
+  );
+}

@@ -14,6 +14,10 @@ export default async function ClientLayout({ children, params }: LayoutProps<"/c
           {client.pack_key ? `, ${client.pack_key} pack` : ""}
         </span>
       </nav>
+      <nav aria-label="Client sections" className="flex gap-4 text-sm">
+        <AppLink href={`/clients/${client.id}/contacts`}>Contacts</AppLink>
+        <AppLink href={`/clients/${client.id}/pipelines`}>Pipelines</AppLink>
+      </nav>
       {children}
     </div>
   );

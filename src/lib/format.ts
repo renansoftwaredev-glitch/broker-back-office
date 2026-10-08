@@ -30,3 +30,13 @@ export function formatCustomValue(type: string, value: unknown): string {
   if (type === "phone" && typeof value === "string") return formatPhone(value);
   return String(value);
 }
+
+// A stage_change activity ({from_stage_id, to_stage_id}) as a sentence, led by the deal's name when it is given.
+// Stage names are looked up by id; a stage that has since been deleted is left out.
+export function stageChangeText(body: unknown, names: ReadonlyMap<number, string>, deal?: string): string {
+  const fields = typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  const name = (key: string) => (typeof fields[key] === "number" ? names.get(fields[key]) : undefined);
+  const [from, to] = [name("from_stage_id"), name("to_stage_id")];
+  const sentence = from && to ? `Moved from ${from} to ${to}` : to ? `Moved to ${to}` : "The opportunity moved to another stage.";
+  return deal ? `${deal}: ${sentence}` : sentence;
+}
