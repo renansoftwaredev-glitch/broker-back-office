@@ -1,5 +1,6 @@
 // Helpers for the integration tests: the service-role client of the LOCAL Supabase, and a fixture that makes an agency with clients,
 // GHL connections (a token in Vault), contacts and sync jobs, and removes them again. Never import from app code.
+import { randomUUID } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Tables, TablesUpdate } from "@/lib/database.types";
 
@@ -29,6 +30,9 @@ const ok = <T>(result: { data: T; error: { code?: string; message?: string } | n
 };
 
 export class Fixture {
+  // Run stamp: a GHL location is unique across clients, so locations left behind by an interrupted run must not collide with this one.
+  private readonly stamp = randomUUID().slice(0, 8);
+
   private constructor(
     readonly admin: SupabaseClient<Database>,
     readonly agencyId: number,
@@ -54,7 +58,7 @@ export class Fixture {
   /** A client with a connected GHL connection and a token in Vault (`connect: false`: no connection at all). */
   async client(name: string, { connect = true, vault = true }: { connect?: boolean; vault?: boolean } = {}): Promise<TestClient> {
     const row = ok(await this.admin.from("clients").insert({ agency_id: this.agencyId, name }).select("id").single(), "make a client");
-    const client = { id: row.id, name, locationId: `loc-${name}`, token: `pit-test-token-${name}` };
+    const client = { id: row.id, name, locationId: `loc-${this.stamp}-${name}`, token: `pit-test-token-${name}` };
     if (connect && vault) {
       const { error } = await this.admin.rpc("ghl_connection_save", { p_client_id: client.id, p_location_id: client.locationId, p_token: client.token });
       if (error) throw new Error(`fixture: could not save the connection: ${error.code}`);

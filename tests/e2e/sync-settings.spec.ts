@@ -7,9 +7,11 @@ import { createMember, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedSy
 // mock of mock-ghl.ts (playwright.config.ts), which answers the one call a connection check makes.
 
 const memberEmail = "e2e-sync@example.com"; // this spec's own member, with its own TOTP factor
-const clientName = `E2E Sync ${Date.now()}`;
-const LOCATION = "e2eLocation123";
-const OTHER_LOCATION = "e2eLocation456";
+const stamp = Date.now();
+const clientName = `E2E Sync ${stamp}`;
+// Run-stamped: a GHL location is unique across clients, so a connection left by an interrupted run must not block the next one.
+const LOCATION = `e2eLocation${stamp}a`;
+const OTHER_LOCATION = `e2eLocation${stamp}b`;
 const TOKEN = "e2e-fake-token-0123456789";
 let member: Credentials;
 let mock: MockGhl;

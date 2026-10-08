@@ -12,7 +12,7 @@ const memberEmail = "e2e-flow@example.com"; // this spec's own member, with its 
 const clientName = `E2E HVAC ${stamp}`;
 const contactEmail = `e2e-${stamp}@example.com`;
 const dealName = "E2E Furnace replacement";
-const LOCATION = "e2eFlowLocation1";
+const LOCATION = `e2eFlowLocation${stamp}`; // run-stamped: a location is unique across clients, so an interrupted run must not block the next one
 const TOKEN = "e2e-flow-fake-token-0123456789";
 let member: Credentials;
 let mock: MockGhl;
