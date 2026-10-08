@@ -29,12 +29,22 @@ Business model: a client stops paying for the separate tools they use today and 
 
 ## Gaps found by the pain-point research (2026-10-08)
 
-Source: `docs/research/pain-points/README.md`. Pains owners raise that no sub-project fully solves yet, ranked by how many owner sources raised them:
-1. **Hiring and keeping technicians and crews** (16 sources; EGIA 2025/2026 HVAC surveys rank it #1). Candidate: a hiring pack — applicant pipeline, application form (#7), AI screening texts (#3/#4), interview booking (#8).
-2. **Getting paid on one-off work** (7 sources). Candidate: an invoice chaser in #9 that covers one-off invoices, not only memberships. Law trust accounts need counsel first.
-3. **Price-only buyers and low-ball competitors** (6 sources). Candidate: good / better / best estimates with financing links and view tracking (with #2).
+Source: `docs/research/pain-points/README.md` §3 (counts, evidence and label map), built from the 12 deep dives and `new-industries.md`. Pains owners raise that no sub-project fully solves yet, ranked by total source count (assumption-only mentions not counted):
+1. **G1 Hiring and retention** (43 sources, 18 industries; EGIA 2025/2026 rank it #1 for HVAC). Would extend #1, #4, #7, #8: hiring pack with applicant pipeline, application form, AI screening texts, interview booking. Employment-law review first; healthcare variants wait for the HIPAA cell.
+2. **G4 Rising costs** (17). Outside a CRM; kept for context. No feature; at most estimate-expiry reminders.
+3. **G2 Options-based estimates, price-only buyers** (9). Would extend #2 and #7: good / better / best, financing links, view tracking, e-sign.
+4. **G3 One-off invoice collection** (9). Would extend #9: invoice chaser, milestone and draw invoices. Law trust accounts need counsel first.
+5. **G7 Capacity, waitlists and cancellation backfill** (5). Would extend #8: waitlist and ASAP auto-offer, shift broadcast.
+6. **G5 Customer document collection** (5; includes the roofing supplement tracker). Would extend #7 with custom objects (#4).
+7. **G9 Payer admin for dental and PT** (4). Eligibility and pre-authorization assistant inside the HIPAA cell, through a clearinghouse (#10).
+8. **G10 Capturing delivery-app customers** for restaurants (2). Would extend #7, #5, #6 plus the POS link (#10).
+9. **G6 Referral-partner management** (1). Would extend #5 and #6 with custom objects (#4).
+10. **G11 Social content creation and posting** (1). Would extend #5; no social planner is planned (GHL-PARITY.md U3).
+11. **G8 Client, family or owner portal** (0 sourced; named for 6 industries). Lowest priority: connect (#10) first, then a read-only portal on #9 + G5.
 
 Not on the roadmap yet but needed for some packs: a solar compliance engine, insurance and mortgage packs, and white-label sub-accounts for agencies.
+
+Next industries to add: electricians, restoration, pest control, garage door, remodelers (from `docs/research/pain-points/new-industries.md`; remodelers wait for G2 and G3).
 
 ## 2. Business Breakdown & Proposal Generator — requirements collected so far
 
