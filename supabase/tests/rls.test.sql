@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(58);
+select plan(63);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -191,6 +191,10 @@ select isnt_empty(
 select throws_ok($$insert into agencies (name) values ('mine')$$, '42501', null, 'member cannot create an agency');
 select throws_ok($$update agencies set name = 'renamed'$$, '42501', null, 'member cannot rename an agency');
 select throws_ok($$delete from agencies$$, '42501', null, 'member cannot delete an agency');
+-- agencies.is_demo (the demo workspace flag) is written by service_role only: a member can read it but cannot set or flip it
+select is((select is_demo from agencies), false, 'member can read is_demo, and an ordinary agency is not a demo');
+select throws_ok($$update agencies set is_demo = true$$, '42501', null, 'member cannot flag their agency as a demo');
+select throws_ok($$insert into agencies (name, is_demo) values ('mine', true)$$, '42501', null, 'member cannot create a demo agency');
 select throws_ok(
   $$insert into agency_members (agency_id, user_id, role) select agency2, '11111111-1111-1111-1111-111111111111', 'owner' from fx$$,
   '42501', null, 'member cannot add themselves to another agency');
@@ -253,15 +257,22 @@ select isnt_empty(
 
 -- ---------------------------------------------------------------- member M2 of the other agency
 reset role;
+update agencies set is_demo = true where name = 'agency-2'; -- as service_role would
 set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 set local role authenticated;
 
 select is(
   (select string_agg(first_name, ',') from contacts), 'cC',
   'the other agency''s member sees only their own contact');
+select is((select is_demo from agencies), true, 'a member of a demo agency reads is_demo as true');
 
 -- ---------------------------------------------------------------- catalog guards
 reset role;
+
+select is(
+  has_column_privilege('authenticated', 'public.agencies', 'is_demo', 'insert,update')
+    or has_column_privilege('anon', 'public.agencies', 'is_demo', 'select,insert,update'),
+  false, 'API roles cannot write is_demo, and anon cannot read it');
 
 select is(
   (select array_agg(has_function_privilege(r.role, f.sig, 'execute') order by f.sig, r.role)
