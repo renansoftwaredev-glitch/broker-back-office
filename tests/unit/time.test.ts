@@ -177,6 +177,19 @@ describe("daysBetween", () => {
     expect(daysBetween("2026-10-08", "2026-10-08")).toBe(0);
     expect(daysBetween("2026-10-08", "2026-10-07")).toBe(-1);
   });
+
+  it("counts the leap day in a leap year only", () => {
+    expect(daysBetween("2028-02-28", "2028-03-01")).toBe(2);
+    expect(daysBetween("2027-02-28", "2027-03-01")).toBe(1);
+  });
+
+  it("throws a RangeError on a malformed or impossible date instead of returning NaN", () => {
+    for (const bad of ["", "2026-10-8", "10/08/2026", "2026-10-08T00:00", "2026-02-30", "2026-13-01", "not a date"]) {
+      expect(() => daysBetween(bad, "2026-10-08")).toThrow(RangeError);
+      expect(() => daysBetween("2026-10-08", bad)).toThrow(RangeError);
+      expect(() => addDays(bad, 1)).toThrow(RangeError);
+    }
+  });
 });
 
 describe("addDays", () => {
@@ -184,6 +197,9 @@ describe("addDays", () => {
     expect(addDays("2026-10-31", 1)).toBe("2026-11-01");
     expect(addDays("2026-12-31", 1)).toBe("2027-01-01");
     expect(addDays("2028-02-28", 1)).toBe("2028-02-29");
+    expect(addDays("2028-02-29", 1)).toBe("2028-03-01");
+    expect(addDays("2027-02-28", 1)).toBe("2027-03-01");
+    expect(addDays("2027-01-01", -1)).toBe("2026-12-31");
     expect(addDays("2026-03-01", -1)).toBe("2026-02-28");
     expect(addDays("2026-10-08", 0)).toBe("2026-10-08");
   });

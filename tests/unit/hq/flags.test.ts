@@ -71,23 +71,47 @@ describe("clientFlags", () => {
     expect(clientFlags({ ...onboarding, went_live_on: "2026-10-12" }, "2026-10-30")).toEqual([]);
   });
 
-  it("onboarding slow skips weekends, ignores canceled clients and a start date still ahead", () => {
+  it("onboarding slow skips weekends, and ignores a start date still ahead", () => {
     const onboarding = { ...base, billing_status: "active" as const, started_on: "2026-10-03", went_live_on: null }; // a Saturday
     expect(clientFlags(onboarding, "2026-10-16")).toEqual(["onboarding_slow"]); // Mon the 5th is the first business day after it
     expect(clientFlags(onboarding, "2026-10-15")).toEqual([]);
-    expect(clientFlags({ ...onboarding, billing_status: "canceled" }, "2026-10-30")).toEqual([]);
     expect(clientFlags({ ...onboarding, started_on: "2026-12-01" }, "2026-10-30")).toEqual([]);
+  });
+
+  it("onboarding slow holds on a weekend today once 10 business days have passed, and not before", () => {
+    const onboarding = { ...base, billing_status: "active" as const, started_on: "2026-10-02", went_live_on: null }; // a Friday
+    expect(clientFlags(onboarding, "2026-10-17")).toEqual(["onboarding_slow"]); // Saturday: Oct 5 to 16 holds 10 business days
+    expect(clientFlags(onboarding, "2026-10-18")).toEqual(["onboarding_slow"]); // Sunday
+    expect(clientFlags({ ...onboarding, started_on: "2026-10-05" }, "2026-10-17")).toEqual([]); // Saturday, only 9 so far
+  });
+
+  it("onboarding slow applies to every open billing status and never to canceled", () => {
+    const onboarding = { ...base, started_on: "2026-10-05", went_live_on: null };
+    const today = "2026-10-19";
+    expect(clientFlags({ ...onboarding, billing_status: "active" }, today)).toEqual(["onboarding_slow"]);
+    expect(clientFlags({ ...onboarding, billing_status: "paused" }, today)).toEqual(["onboarding_slow"]);
+    expect(clientFlags({ ...onboarding, billing_status: "past_due" }, today)).toEqual(["payment_problem", "onboarding_slow"]);
+    expect(clientFlags({ ...onboarding, billing_status: "canceled" }, today)).toEqual([]);
+  });
+
+  it("a canceled client has no flags at all, whatever else is wrong", () => {
+    const canceled = { ...base, billing_status: "canceled" as const, went_live_on: "2026-01-01" };
+    expect(clientFlags({ ...canceled, last_lead_on: null, oldest_overdue_on: "2026-10-03" }, TODAY)).toEqual([]);
+    expect(clientFlags({ ...canceled, last_sync_status: "failed", term_ends_on: "2026-10-20" }, TODAY)).toEqual([]);
   });
 
   it("billing flags never fire without a billing record", () =>
     expect(clientFlags({ ...base, billing_status: null, term_ends_on: "2026-10-10", started_on: "2026-01-01" }, TODAY)).toEqual([]));
 
-  it("several flags come in the fixed order", () =>
-    expect(clientFlags({ ...base, last_sync_status: "failed", oldest_overdue_on: "2026-09-01", last_lead_on: null }, TODAY)).toEqual([
-      "no_leads",
-      "overdue_work",
-      "sync_failed",
-    ]));
+  it("several flags come in the fixed order, FLAG_LABELS order", () => {
+    // no_leads needs a go-live date and onboarding_slow needs none, so no client has all six at once; two clients between them have all six.
+    const trouble = { ...base, billing_status: "past_due" as const, last_lead_on: null, oldest_overdue_on: "2026-09-01", last_sync_status: "failed", term_ends_on: "2026-10-20" };
+    const live = clientFlags({ ...trouble, started_on: "2026-07-01", went_live_on: "2026-08-01" }, TODAY);
+    const onboarding = clientFlags({ ...trouble, started_on: "2026-09-01", went_live_on: null }, TODAY);
+    expect(live).toEqual(["no_leads", "overdue_work", "sync_failed", "payment_problem", "renewal_due"]);
+    expect(onboarding).toEqual(["overdue_work", "sync_failed", "payment_problem", "renewal_due", "onboarding_slow"]);
+    expect([...new Set([...live, ...onboarding])]).toEqual(Object.keys(FLAG_LABELS));
+  });
 });
 
 describe("FLAG_LABELS", () => {

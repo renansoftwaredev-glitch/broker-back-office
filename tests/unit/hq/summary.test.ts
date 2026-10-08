@@ -103,10 +103,23 @@ describe("filterHq", () => {
 
   it("no filter keeps everything, in order", () => expect(filterHq(clients, null, true)).toEqual(clients));
 
-  it("the money filters show all clients to staff; attention still filters", () => {
-    expect(filterHq(clients, "renewals", false)).toEqual(clients);
-    expect(filterHq(clients, "billed", false)).toEqual(clients);
-    expect(names(filterHq(clients, "attention", false)).sort()).toEqual(["Failing", "Late", "Renewing"]);
+  it("staff get rows with every billing column null: money filters show all, attention keeps the non-billing flags", () => {
+    // What agency_hq_summary returns to staff: billing_status, monthly_fee_cents, term_ends_on, started_on and went_live_on are all null.
+    const staff = summarizeHq(
+      [
+        row({ name: "Failing", ...failing }),
+        row({ name: "Overdue", ...overdue }),
+        row({ name: "Quiet", last_lead_on: null }), // client_since 2026-01-01, so no_leads
+        row({ name: "Plain" }),
+        row({ name: "Fresh", last_lead_on: null, client_since: "2026-10-01" }), // too new for no_leads
+      ],
+      false,
+    ).clients;
+    expect(staff.every((c) => c.billing_status === null && c.monthly_fee_cents === null)).toBe(true);
+    expect(names(filterHq(staff, "attention", false)).sort()).toEqual(["Failing", "Overdue", "Quiet"]);
+    expect(filterHq(staff, "renewals", false)).toEqual(staff);
+    expect(filterHq(staff, "billed", false)).toEqual(staff);
+    expect(filterHq(staff, null, false)).toEqual(staff);
   });
 });
 

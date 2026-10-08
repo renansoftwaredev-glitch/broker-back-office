@@ -58,9 +58,11 @@ function businessDaysReach(start: string, end: string, target: number): boolean 
 }
 
 // The flags that apply to one client on `today` (the client's own local date), in FLAG_LABELS order. The three billing flags need a
-// billing record, so they never fire for staff or for a client without one.
+// billing record, so they never fire for staff or for a client without one. A canceled client gets no flags.
 export function clientFlags(summary: FlagInput, today: string): FlagKey[] {
   const { billing_status: billing } = summary;
+  // A canceled client has churned: it is not waiting on anyone, and the owner archives it. (AF30)
+  if (billing === "canceled") return [];
   const flags: FlagKey[] = [];
 
   // Live since the go-live date when there is a billing record, otherwise since the client was added.
@@ -72,12 +74,11 @@ export function clientFlags(summary: FlagInput, today: string): FlagKey[] {
   if (summary.last_sync_status === "failed") flags.push("sync_failed");
   if (billing === "past_due") flags.push("payment_problem");
 
-  const open = billing !== null && billing !== "canceled";
-  if (open && summary.term_ends_on !== null) {
+  if (billing !== null && summary.term_ends_on !== null) {
     const left = daysBetween(today, summary.term_ends_on);
     if (left >= 0 && left <= RENEWAL_DAYS) flags.push("renewal_due");
   }
-  if (open && summary.started_on !== null && summary.went_live_on === null && businessDaysReach(summary.started_on, today, GO_LIVE_BUSINESS_DAYS)) {
+  if (billing !== null && summary.started_on !== null && summary.went_live_on === null && businessDaysReach(summary.started_on, today, GO_LIVE_BUSINESS_DAYS)) {
     flags.push("onboarding_slow");
   }
   return flags;

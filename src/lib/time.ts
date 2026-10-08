@@ -44,12 +44,21 @@ export function wallClockToIso(local: string, timeZone: string): string | null {
   return new Date(early).toISOString();
 }
 
+// A "YYYY-MM-DD" date as the instant of its UTC midnight. Throws a RangeError for anything else, including a day that does not
+// exist ("2026-02-30"), so a bad value cannot become NaN and quietly make a comparison false.
+function dateMs(date: string): number {
+  const ms = /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(`${date}T00:00:00Z`) : NaN;
+  if (Number.isNaN(ms) || new Date(ms).toISOString().slice(0, 10) !== date) throw new RangeError(`Not a YYYY-MM-DD date: "${date}"`);
+  return ms;
+}
+
 // Whole calendar days from one "YYYY-MM-DD" date to another (negative when `to` is earlier). Both are read as UTC dates, so
-// daylight-saving changes cannot move the count.
-export const daysBetween = (from: string, to: string): number => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY);
+// daylight-saving changes cannot move the count. Throws a RangeError on a malformed date.
+export const daysBetween = (from: string, to: string): number => Math.round((dateMs(to) - dateMs(from)) / DAY);
 
 // The "YYYY-MM-DD" date `days` calendar days after `date` (before it when negative), by the same UTC date arithmetic.
-export const addDays = (date: string, days: number): string => new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10);
+// Throws a RangeError on a malformed date.
+export const addDays = (date: string, days: number): string => new Date(dateMs(date) + days * DAY).toISOString().slice(0, 10);
 
 // The city a time zone names, for display: "America/New_York" is "New York", "UTC" stays "UTC".
 export const cityOf = (timeZone: string): string => (timeZone.split("/").pop() ?? timeZone).replaceAll("_", " ");
