@@ -1,0 +1,63 @@
+import { clientFlags, type FlagInput, type FlagKey } from "@/lib/hq/flags";
+
+// One row of public.agency_hq_summary(), typed by hand: the generated type marks every column non-null, but the billing columns are null
+// for staff and for a client without a billing record, and the lead, overdue and sync dates are null when there is nothing to date.
+export type HqRow = FlagInput & {
+  client_id: number;
+  name: string;
+  pack_key: string | null;
+  pack_version: number | null;
+  timezone: string;
+  today: string;
+  leads_7d: number;
+  leads_week: number;
+  open_value_cents: number;
+  won_month_cents: number;
+  overdue_tasks: number;
+  monthly_fee_cents: number | null;
+};
+
+export type HqClient = HqRow & { flags: FlagKey[] };
+
+// mrrCents and renewals are null when the viewer may not see money (staff).
+export type HqTiles = { mrrCents: number | null; renewals: number | null; attention: number; wonCents: number; newLeads: number };
+
+const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
+const bills = (client: HqRow) => client.billing_status === "active" || client.billing_status === "past_due";
+
+// Flags each client against its own local date, sorts the most flagged first (then by name, then id), and totals the tiles.
+export function summarizeHq(rows: HqRow[], money: boolean): { clients: HqClient[]; tiles: HqTiles } {
+  const clients = rows
+    .map((row) => ({ ...row, flags: clientFlags(row, row.today) }))
+    .sort((a, b) => b.flags.length - a.flags.length || a.name.localeCompare(b.name, "en") || a.client_id - b.client_id);
+  return {
+    clients,
+    tiles: {
+      // Only active and past_due clients pay; a client with no billing row has a null fee and adds nothing.
+      mrrCents: money ? sum(clients.filter(bills).map((client) => client.monthly_fee_cents ?? 0)) : null,
+      renewals: money ? clients.filter((client) => client.flags.includes("renewal_due")).length : null,
+      attention: clients.filter((client) => client.flags.length > 0).length,
+      wonCents: sum(clients.map((client) => client.won_month_cents)),
+      newLeads: sum(clients.map((client) => client.leads_week)),
+    },
+  };
+}
+
+// The ?show= filter on the HQ page.
+const SHOWS = ["attention", "renewals", "billed"] as const;
+export type HqShow = (typeof SHOWS)[number];
+
+// A query-string value (the first one when it repeats) as a filter, or null when it is not one of the three words.
+export function parseShow(raw: string | string[] | undefined): HqShow | null {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return SHOWS.find((show) => show === value) ?? null;
+}
+
+// The clients a filter keeps. The money filters (renewals, billed) keep everyone when the viewer may not see money: staff have no billing data.
+export function filterHq(clients: HqClient[], show: HqShow | null, money: boolean): HqClient[] {
+  if (show === "attention") return clients.filter((client) => client.flags.length > 0);
+  if (!money) return clients;
+  if (show === "renewals") return clients.filter((client) => client.flags.includes("renewal_due"));
+  if (show === "billed") return clients.filter(bills);
+  return clients;
+}

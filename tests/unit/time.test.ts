@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cityOf, localPeriod, wallClockToIso } from "@/lib/time";
+import { addDays, cityOf, daysBetween, localPeriod, wallClockToIso } from "@/lib/time";
 
 const NY = "America/New_York";
 
@@ -165,5 +165,30 @@ describe("cityOf", () => {
     expect(cityOf("America/New_York")).toBe("New York");
     expect(cityOf("America/Argentina/Buenos_Aires")).toBe("Buenos Aires");
     expect(cityOf("UTC")).toBe("UTC");
+  });
+});
+
+describe("daysBetween", () => {
+  it("counts calendar days, across months, years and DST, and is negative when the end is earlier", () => {
+    expect(daysBetween("2026-10-08", "2026-11-07")).toBe(30);
+    expect(daysBetween("2026-10-31", "2026-11-02")).toBe(2); // US clocks go back on 2026-11-01
+    expect(daysBetween("2026-03-07", "2026-03-09")).toBe(2); // US clocks go forward on 2026-03-08
+    expect(daysBetween("2026-12-31", "2027-01-01")).toBe(1);
+    expect(daysBetween("2026-10-08", "2026-10-08")).toBe(0);
+    expect(daysBetween("2026-10-08", "2026-10-07")).toBe(-1);
+  });
+});
+
+describe("addDays", () => {
+  it("rolls months, years and leap days, forwards and back", () => {
+    expect(addDays("2026-10-31", 1)).toBe("2026-11-01");
+    expect(addDays("2026-12-31", 1)).toBe("2027-01-01");
+    expect(addDays("2028-02-28", 1)).toBe("2028-02-29");
+    expect(addDays("2026-03-01", -1)).toBe("2026-02-28");
+    expect(addDays("2026-10-08", 0)).toBe("2026-10-08");
+  });
+
+  it("agrees with daysBetween", () => {
+    expect(daysBetween("2026-10-08", addDays("2026-10-08", 45))).toBe(45);
   });
 });

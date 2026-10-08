@@ -44,6 +44,13 @@ export function wallClockToIso(local: string, timeZone: string): string | null {
   return new Date(early).toISOString();
 }
 
+// Whole calendar days from one "YYYY-MM-DD" date to another (negative when `to` is earlier). Both are read as UTC dates, so
+// daylight-saving changes cannot move the count.
+export const daysBetween = (from: string, to: string): number => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY);
+
+// The "YYYY-MM-DD" date `days` calendar days after `date` (before it when negative), by the same UTC date arithmetic.
+export const addDays = (date: string, days: number): string => new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10);
+
 // The city a time zone names, for display: "America/New_York" is "New York", "UTC" stays "UTC".
 export const cityOf = (timeZone: string): string => (timeZone.split("/").pop() ?? timeZone).replaceAll("_", " ");
 
