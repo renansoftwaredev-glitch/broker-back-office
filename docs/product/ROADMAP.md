@@ -10,7 +10,7 @@ Business model: a client stops paying for the separate tools they use today and 
 
 ## Sub-projects, in build order
 
-Order from 2026-10-08 (Renan): design pass (1c), then Agency HQ (1d), then the Proposal Generator (2), then the Claude panel (2b), then the automation engine with connectors (4), then the GHL parity pack (1a), then #3 onward. The agency side comes first because it is how Trifecta runs and sells; the client side already works.
+Order from 2026-10-08 (Renan): design pass (1c), then Agency HQ (1d), then the Proposal Generator (2), then the Claude panel (2b), then brand kit + templates + guided onboarding (1b), then the automation engine with connectors (4), then the GHL parity pack (1a), then #3 onward. The agency side comes first because it is how Trifecta runs and sells; the client side already works.
 
 | # | Sub-project | Status |
 |---|---|---|
@@ -19,7 +19,7 @@ Order from 2026-10-08 (Renan): design pass (1c), then Agency HQ (1d), then the P
 | 2 | Business Breakdown & Proposal Generator | Approved 2026-10-08 to follow Agency HQ, before the parity pack; requirements below |
 | 2b | Claude panel: Claude inside the app (top-bar button opens a side panel that knows the current page). v1: answers questions on the data the user may see (RLS-scoped), summarizes contacts/deals/timelines, drafts texts, emails and notes for a human to send, writes proposal prose (numbers stay from the calculator), and takes actions (create task, move deal, start workflow) only after the user confirms. Per-agency usage and cost caps; no contact data in logs; healthcare excluded until the HIPAA cell. Renan supplies the Anthropic API key himself | Approved 2026-10-08 (Renan): right after the Proposal Generator, before the automation engine; spec not started |
 | 1a | GHL parity pack (roles, trash, smart lists, search, deal views, bulk actions, CSV export, merge, deal import) | Approved; plan `docs/superpowers/plans/2026-10-08-ghl-parity-pack.md` (Tasks 19–39); runs after the Proposal Generator (Renan, 2026-10-08) |
-| 1b | Guided client onboarding, Phase 1 (industry → pack, contacts, setup checklist) | Proposed, awaiting approval |
+| 1b | Brand kit + templates + guided onboarding: one brand kit per client (name, logo, colors, phone, address, hours, service area, owner, booking and review links, tone) that every template fills through placeholders (texts, emails, workflows, forms, proposals, receptionist script); pick an industry pack and a workflow set; "save as template" from any client; paste the client's website and Claude drafts the brand kit for a person to check; everything is created switched off until reviewed | Approved 2026-10-08 (Renan): after the Claude panel, before the automation engine; spec not started |
 | 1c | Design pass: premium Trifecta look (GHL-familiar layout, own branding, brass accent) | Done, merged to main 2026-10-08 (plan `docs/superpowers/plans/2026-10-08-design-pass.md`) |
 | 3 | Conversations inbox + AI receptionist + instant text-back | Not started |
 | 3b | Hiring pack (gap G1): applicant pipeline, application form, AI screening texts, interview booking | Approved to follow #3 (Renan, 2026-10-08); employment-law review first |
