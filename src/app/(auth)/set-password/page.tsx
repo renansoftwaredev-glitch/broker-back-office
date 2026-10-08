@@ -54,7 +54,7 @@ export default function SetPasswordPage() {
     <>
       <h1 className="text-2xl font-semibold">Choose a password</h1>
       <p className="text-sm text-muted-foreground">Use at least {MIN_LENGTH} characters. A password manager helps.</p>
-      <form onSubmit={onSubmit} className="flex flex-col gap-4">
+      <form method="post" onSubmit={onSubmit} className="flex flex-col gap-4">
         <TextField
           label="New password"
           id="password"

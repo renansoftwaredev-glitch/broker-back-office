@@ -3,7 +3,10 @@ import { AppLink } from "@/components/app-link";
 import { ConsentForm, DoneButton, NoteForm, TaskForm } from "@/components/contact-forms";
 import { CustomFields, Details, Section, Timeline } from "@/components/contact-sections";
 import { DeleteContactButton } from "@/components/delete-contact-button";
+import { EditContact } from "@/components/edit-contact";
+import { consentsInForce } from "@/lib/consents";
 import { getClient, parseId, row, rows } from "@/lib/data/load";
+import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { contactName, formatDateTime, formatMoney, formatPhone } from "@/lib/format";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -25,7 +28,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   const [client, contactResult, defs, activities, tasks, opportunities, consents] = await Promise.all([
     getClient(clientId),
     supabase.from("contacts").select("*").match({ ...mine, id: contactId }).maybeSingle(),
-    supabase.from("field_definitions").select("key, label, type").match({ ...mine, object: "contact" }).order("position"),
+    supabase.from("field_definitions").select("key, label, type, options, required").match({ ...mine, object: "contact" }).order("position"),
     supabase.from("activities").select("id, type, body, created_at").match({ ...mine, contact_id: contactId }).order("created_at", { ascending: false }).limit(TIMELINE_LIMIT),
     supabase.from("tasks").select("id, title, due_at, done_at").match({ ...mine, contact_id: contactId }).order("due_at", { nullsFirst: false }),
     supabase.from("opportunities").select("id, name, status, value_cents, pipeline_stages(name)").match({ ...mine, contact_id: contactId }).order("id"),
@@ -38,12 +41,20 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   const taskRows = rows(tasks, "load the tasks");
   const orderedTasks = [...taskRows.filter((t) => !t.done_at), ...taskRows.filter((t) => t.done_at)];
   const consentRows = rows(consents, "load the consents");
-  // The newest row for a channel and purpose is the one in force (rows come newest first).
-  const inForce = consentRows.filter((c, i) => consentRows.findIndex((o) => o.channel === c.channel && o.purpose === c.purpose) === i);
+  const inForce = consentsInForce(consentRows);
   const timeline = rows(activities, "load the timeline");
-  const fieldDefs = rows(defs, "load the custom fields");
+  const fieldDefs = toFieldDefs(rows(defs, "load the custom fields"));
   const opportunityRows = rows(opportunities, "load the opportunities");
   const custom = typeof contact.custom === "object" && !Array.isArray(contact.custom) ? contact.custom : {};
+  const values = {
+    first_name: contact.first_name ?? "",
+    last_name: contact.last_name ?? "",
+    email: contact.email ?? "",
+    phone: formatPhone(contact.phone),
+    source: contact.source ?? "",
+    tags: contact.tags.join(", "),
+    custom: Object.fromEntries(fieldDefs.map((def) => [def.key, customFormValue(def.type, custom[def.key])])),
+  };
 
   return (
     <div className="flex flex-col gap-8">
@@ -54,6 +65,8 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
           <DeleteContactButton clientId={clientId} contactId={contactId} name={name} />
         </div>
       </div>
+
+      <EditContact clientId={clientId} contactId={contactId} fields={fieldDefs} tagOptions={client.tag_options} values={values} />
 
       <Section id="details" title="Details">
         <Details
@@ -95,7 +108,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
             ))}
           </ul>
         )}
-        <TaskForm clientId={clientId} contactId={contactId} />
+        <TaskForm clientId={clientId} contactId={contactId} timeZone={client.timezone} />
       </Section>
 
       <Section id="opportunities" title="Opportunities">

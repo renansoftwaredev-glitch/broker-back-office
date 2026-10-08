@@ -5,7 +5,7 @@ vi.mock("@/lib/supabase/server", async () => {
   return { createServerSupabase: async () => fake.client() };
 });
 
-import { createContact, deleteContact, updateContact } from "@/lib/actions/contacts";
+import { createContact, deleteContact, searchContacts, updateContact } from "@/lib/actions/contacts";
 import { fake } from "./fake-supabase";
 
 const ME = "11111111-1111-1111-1111-111111111111";
@@ -281,4 +281,73 @@ test("delete refuses a bad id and a signed-out caller before any query", async (
   fake.user = null;
   expect(await deleteContact(5)).toEqual({ ok: false, error: "Sign in to continue." });
   expect(fake.calls).toHaveLength(0);
+});
+
+// ---------------------------------------------------------------- searchContacts
+
+const person = (id: number) => ({ id, first_name: "Pat", last_name: `P${id}`, email: null, phone: "+12124567890", source: null, tags: ["vip"] });
+
+test("searches one client's contacts and returns display-ready rows", async () => {
+  fake.ok("contacts.select", [person(1), person(2)]);
+  const result = await searchContacts(7, "pat riv", "", 0);
+  expect(result).toEqual({
+    ok: true,
+    data: {
+      contacts: [
+        { id: 1, name: "Pat P1", email: null, phone: "(212) 456-7890", source: null, tags: ["vip"] },
+        { id: 2, name: "Pat P2", email: null, phone: "(212) 456-7890", source: null, tags: ["vip"] },
+      ],
+      hasMore: false,
+    },
+  });
+  const { filters } = fake.one("contacts.select");
+  expect(filters).toContainEqual(["eq", "client_id", 7]);
+  expect(filters).toContainEqual(["or", expect.stringContaining('first_name.ilike."%pat riv%"')]);
+  expect(filters).toContainEqual(["or", expect.stringContaining('and(first_name.ilike."%pat%",last_name.ilike."%riv%")')]);
+  expect(filters).toContainEqual(["order", "id"]);
+  expect(filters).toContainEqual(["range", 0, 50]);
+});
+
+test("a hostile search text stays inside the quotes of the filter", async () => {
+  fake.ok("contacts.select", []);
+  await searchContacts(7, 'x),id.gt.0,(y"', "", 0);
+  const [, filter] = fake.one("contacts.select").filters.find(([name]) => name === "or") as [string, string];
+  expect(filter.replace(/"[^"]*"/g, '""')).toMatch(/^(\w+\.ilike\.""|and\(\w+\.ilike\.""\)|,)+$/);
+});
+
+test("blank text and tag list the client's contacts without a search or tag filter", async () => {
+  fake.ok("contacts.select", [person(1)]);
+  await searchContacts(7, "  ", "", 2);
+  const { filters } = fake.one("contacts.select");
+  expect(filters.map(([name]) => name)).toEqual(["eq", "order", "range"]);
+  expect(filters).toContainEqual(["range", 100, 150]);
+});
+
+test("a tag filter matches contacts carrying that tag", async () => {
+  fake.ok("contacts.select", []);
+  await searchContacts(7, "", "vip", 0);
+  expect(fake.one("contacts.select").filters).toContainEqual(["contains", "tags", ["vip"]]);
+});
+
+test("the 51st row only says there is another page", async () => {
+  fake.ok("contacts.select", Array.from({ length: 51 }, (_, i) => person(i + 1)));
+  const result = await searchContacts(7, "", "", 0);
+  expect(result).toMatchObject({ ok: true, data: { hasMore: true } });
+  if (result.ok) expect(result.data.contacts).toHaveLength(50);
+});
+
+test("search refuses bad input and a signed-out caller before any query", async () => {
+  expect(await searchContacts(0, "", "", 0)).toMatchObject({ ok: false, fieldErrors: { clientId: expect.any(String) } });
+  expect(await searchContacts(7, "x".repeat(201), "", 0)).toMatchObject({ ok: false, fieldErrors: { q: expect.any(String) } });
+  expect(await searchContacts(7, "", "a,b", 0)).toMatchObject({ ok: false, fieldErrors: { tag: "Tag not valid" } });
+  expect(await searchContacts(7, "", "", -1)).toMatchObject({ ok: false, fieldErrors: { page: expect.any(String) } });
+  fake.user = null;
+  expect(await searchContacts(7, "", "", 0)).toEqual({ ok: false, error: "Sign in to continue." });
+  expect(fake.calls).toHaveLength(0);
+});
+
+test("search maps database errors without leaking text", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  fake.fail("contacts.select", { code: "XX000", message: "secret" });
+  expect(await searchContacts(7, "a", "", 0)).toEqual({ ok: false, error: "Could not search the contacts. Please try again." });
 });

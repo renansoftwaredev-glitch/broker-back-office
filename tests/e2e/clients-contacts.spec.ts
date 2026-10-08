@@ -1,22 +1,33 @@
-import { expect, test } from "@playwright/test";
-import { loginWithMfa, script } from "./helpers";
-import { deleteClientsNamed } from "./users";
+import { expect, test, type Page } from "@playwright/test";
+import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
+import { createMember, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
 
+const memberEmail = "e2e-clients@example.com"; // this spec's own member, with its own TOTP factor
 const clientName = `E2E HVAC ${Date.now()}`;
 const contactName = "Pat Rivera";
 const note = "Called about the spring tune-up";
+let member: Credentials;
 let contactsUrl = ""; // set by the first test, used by the rest
+
+// Opens a page and waits until its forms are live, so nothing is typed into a form that is not hydrated yet.
+async function open(page: Page, path: string) {
+  await page.goto(path);
+  await hydrated(page);
+}
 
 // One client built through the real screens, then used by every test below.
 test.describe.serial("clients and contacts", () => {
-  test.beforeAll(() => {
+  test.beforeAll(async () => {
     script("seed-packs"); // the pack picker reads the packs table; seeding is idempotent
+    const { password } = await createMember(memberEmail);
+    member = { email: memberEmail, password, totpSecret: await enrollTotp(memberEmail, password) };
   });
   test.afterAll(async () => {
     await deleteClientsNamed(clientName);
+    await deleteUserByEmail(memberEmail);
   });
   test.beforeEach(async ({ page }) => {
-    await loginWithMfa(page);
+    await loginWithMfa(page, member);
   });
 
   test("creates a client with the HVAC pack, a contact with a custom field, and a note", async ({ page }) => {
@@ -25,10 +36,11 @@ test.describe.serial("clients and contacts", () => {
 
     // client
     await page.getByRole("link", { name: "New client" }).click();
-    await page.getByLabel("Name", { exact: true }).fill(clientName);
-    await page.getByLabel("Time zone").selectOption("America/New_York");
-    await page.getByLabel("Location name").fill("Main office");
-    await page.getByLabel("Industry pack").selectOption({ label: "HVAC" });
+    await hydrated(page);
+    await page.getByLabel("Name (required)", { exact: true }).fill(clientName);
+    await page.getByLabel("Time zone (required)").selectOption("America/New_York");
+    await page.getByLabel("Location name (required)").fill("Main office");
+    await page.getByLabel("Industry pack (required)").selectOption({ label: "HVAC" });
     await page.getByRole("button", { name: "Create client" }).click();
     await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/);
     contactsUrl = new URL(page.url()).pathname;
@@ -37,22 +49,25 @@ test.describe.serial("clients and contacts", () => {
     await expect(page.getByRole("link", { name: clientName })).toBeVisible();
 
     // contact, with fields the HVAC pack defined
-    await page.goto(contactsUrl);
+    await open(page, contactsUrl);
     await page.getByRole("link", { name: "Add contact" }).click();
+    await hydrated(page);
     await page.getByLabel("First name").fill("Pat");
     await page.getByLabel("Last name").fill("Rivera");
     await page.getByLabel("Email", { exact: true }).fill("pat.rivera@example.com");
     await page.getByLabel("Phone", { exact: true }).fill("(212) 456-7890");
-    await page.getByLabel("Tags", { exact: false }).fill("maintenance_member");
+    await page.getByLabel("Tags").fill("maintenance_member");
     await page.getByLabel("Maintenance plan").fill("Gold plan");
     await page.getByLabel("Equipment brand").selectOption("Carrier");
     await page.getByRole("button", { name: "Save contact" }).click();
     await expect(page.getByRole("heading", { name: contactName })).toBeVisible();
-    await expect(page.getByText("Gold plan")).toBeVisible();
-    await expect(page.getByText("Carrier")).toBeVisible();
+    const fields = page.getByRole("region", { name: "Custom fields" }); // the edit form's options are text too
+    await expect(fields.getByText("Gold plan")).toBeVisible();
+    await expect(fields.getByText("Carrier")).toBeVisible();
     await expect(page.getByText("(212) 456-7890")).toBeVisible();
 
     // note
+    await hydrated(page);
     await page.getByLabel("Note", { exact: true }).fill(note);
     await page.getByRole("button", { name: "Add note" }).click();
     await expect(page.getByText(note)).toBeVisible();
@@ -64,38 +79,52 @@ test.describe.serial("clients and contacts", () => {
   });
 
   test("an invalid phone shows an error next to the phone field", async ({ page }) => {
-    await page.goto(`${contactsUrl}/new`);
+    await open(page, `${contactsUrl}/new`);
     await page.getByLabel("First name").fill("Sam");
     await page.getByLabel("Phone", { exact: true }).fill("not a phone");
     await page.getByRole("button", { name: "Save contact" }).click();
     const phone = page.getByLabel("Phone", { exact: true });
     await expect(phone).toHaveAttribute("aria-invalid", "true");
     await expect(phone).toHaveAccessibleDescription("Phone not valid");
+    await expect(phone).toBeFocused(); // focus moves to the first field in error
     await expect(page).toHaveURL(/\/contacts\/new$/);
   });
 
   test("search, tag filter and segment picker narrow the contact list", async ({ page }) => {
     const row = page.getByRole("link", { name: contactName });
     const search = async (term: string) => {
-      await page.goto(contactsUrl);
-      await page.getByLabel("Search").fill(term);
-      await page.getByRole("button", { name: "Apply" }).click();
+      await open(page, contactsUrl);
+      await page.getByLabel("Search", { exact: true }).fill(term);
+      await page.getByRole("button", { name: "Search", exact: true }).click();
     };
 
     for (const term of ["rivera", "pat riv", "PAT.RIVERA@EXAMPLE", "212456"]) {
       await search(term);
       await expect(row, `search "${term}"`).toBeVisible();
+      // the text stays out of the address bar (and so out of request logs and history)
+      expect(page.url()).toBe(new URL(contactsUrl, page.url()).href);
     }
     await search("zzz, (nobody)");
     await expect(row).toBeHidden();
-    await expect(page.getByText("No contacts match")).toBeVisible();
+    await expect(page.getByText("No contacts match your search.")).toBeVisible();
+    await page.getByRole("button", { name: "Clear search" }).click();
+    await expect(row).toBeVisible(); // the page's own list is back
 
-    await page.goto(contactsUrl);
-    await page.getByLabel("Tag").selectOption("maintenance_member");
+    await open(page, contactsUrl);
+    await page.getByLabel("Tag", { exact: true }).selectOption("maintenance_member");
     await page.getByRole("button", { name: "Apply" }).click();
     await expect(row).toBeVisible();
+    await expect(page).toHaveURL(/[?&]tag=maintenance_member/);
+    // a search inside the tag filter
+    await hydrated(page);
+    await page.getByLabel("Search", { exact: true }).fill("rivera");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(row).toBeVisible();
+    await page.getByLabel("Search", { exact: true }).fill("zzz");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.getByText("No contacts match your search.")).toBeVisible();
 
-    await page.goto(contactsUrl);
+    await open(page, contactsUrl);
     await page.getByLabel("Segment").selectOption({ label: "Maintenance plan members" });
     await page.getByRole("button", { name: "Apply" }).click();
     await expect(row).toBeVisible();
@@ -105,13 +134,38 @@ test.describe.serial("clients and contacts", () => {
     await expect(page.getByText("No contacts match these filters.")).toBeVisible(); // an empty result, not a failed query
   });
 
-  test("adds a task and marks it done, and records a consent", async ({ page }) => {
-    await page.goto(contactsUrl);
+  test("edits a contact and shows the new values", async ({ page }) => {
+    await open(page, contactsUrl);
     await page.getByRole("link", { name: contactName }).click();
+    await hydrated(page);
+
+    await page.getByText("Edit contact", { exact: true }).click(); // the disclosure's summary
+    // the form starts with the stored values
+    await expect(page.getByLabel("Phone", { exact: true })).toHaveValue("(212) 456-7890");
+    await expect(page.getByLabel("Maintenance plan")).toHaveValue("Gold plan");
+    await expect(page.getByLabel("Equipment brand")).toHaveValue("Carrier");
+
+    await page.getByLabel("Phone", { exact: true }).fill("415 456 7890");
+    await page.getByLabel("Maintenance plan").fill("Silver plan");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("(415) 456-7890")).toBeVisible();
+    await expect(page.getByText("Silver plan")).toBeVisible();
+    await expect(page.getByText("Gold plan")).toBeHidden();
+    await expect(page.getByRole("region", { name: "Custom fields" }).getByText("Carrier")).toBeVisible(); // fields left alone keep their values
+    await expect(page.getByText("(212) 456-7890")).toBeHidden();
+  });
+
+  test("adds a task due in the client's time zone and marks it done, and records a consent", async ({ page }) => {
+    await open(page, contactsUrl);
+    await page.getByRole("link", { name: contactName }).click();
+    await hydrated(page);
 
     await page.getByLabel("Task", { exact: true }).fill("Send the quote");
+    await page.getByLabel(/^Due \(optional, America\/New_York time\)/).fill("2026-12-01T09:00");
     await page.getByRole("button", { name: "Add task" }).click();
     await expect(page.getByText("Send the quote")).toBeVisible();
+    // typed as 9:00 in the client's zone, shown as 9:00 in the client's zone
+    await expect(page.getByText("Due Dec 1, 2026, 9:00 AM EST")).toBeVisible();
     await page.getByRole("button", { name: "Mark done: Send the quote" }).click();
     await expect(page.getByText(/^Done /)).toBeVisible();
     await expect(page.getByRole("button", { name: "Mark done: Send the quote" })).toBeHidden();
@@ -122,7 +176,7 @@ test.describe.serial("clients and contacts", () => {
   });
 
   test("deleting a contact asks first, then removes it", async ({ page }) => {
-    await page.goto(contactsUrl);
+    await open(page, contactsUrl);
     await page.getByRole("link", { name: contactName }).click();
     await expect(page.getByRole("heading", { name: contactName })).toBeVisible();
 

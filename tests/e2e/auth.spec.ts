@@ -1,11 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
-import { owner, script, signIn, submitCode } from "./helpers";
+import { expect, test } from "@playwright/test";
+import { hydrated, owner, savePassword, script, signIn, submitCode } from "./helpers";
 import { clearMail, createMember, deleteUserByEmail, enrollTotp, randomPassword, totp, waitForTokenLink } from "./users";
-
-async function savePassword(page: Page, password: string) {
-  await page.getByLabel("New password").fill(password);
-  await page.getByRole("button", { name: "Save password" }).click();
-}
 
 test("unauthenticated visits to /clients and /set-password land on /login", async ({ page }) => {
   await page.goto("/clients");
@@ -70,6 +65,7 @@ test("a bad link goes to /login with a plain message", async ({ page }) => {
 
 test("forgot password gives the same answer whether or not the email has an account", async ({ page }) => {
   await page.goto("/login");
+  await hydrated(page);
   await page.getByLabel("Email").fill("nobody-here@example.com");
   await page.getByRole("button", { name: "Forgot password?" }).click();
   await expect(page.getByText("If that email has an account, we sent a link.")).toBeVisible();
@@ -118,6 +114,7 @@ test.describe("members who need a link, a password or an authenticator", () => {
     await clearMail(email);
 
     await page.goto("/login");
+    await hydrated(page);
     await page.getByLabel("Email").fill(email);
     await page.getByRole("button", { name: "Forgot password?" }).click();
     await expect(page.getByText("If that email has an account, we sent a link.")).toBeVisible();

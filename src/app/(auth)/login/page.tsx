@@ -64,7 +64,7 @@ function LoginForm() {
 
   const errorId = error ? "form-error" : undefined;
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-4">
+    <form method="post" onSubmit={onSubmit} className="flex flex-col gap-4">
       <TextField label="Email" id="email" type="email" autoComplete="username" required errorId={errorId} />
       <TextField label="Password" id="password" type="password" autoComplete="current-password" required errorId={errorId} />
       <FormError id="form-error" message={error} />

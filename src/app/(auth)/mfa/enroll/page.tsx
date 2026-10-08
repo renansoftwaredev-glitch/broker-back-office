@@ -74,7 +74,7 @@ export default function EnrollMfaPage() {
           </p>
         </div>
       )}
-      <form onSubmit={onSubmit} className="flex flex-col gap-4">
+      <form method="post" onSubmit={onSubmit} className="flex flex-col gap-4">
         <TextField
           label="6-digit code"
           id="code"

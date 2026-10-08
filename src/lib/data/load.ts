@@ -1,13 +1,10 @@
 import { notFound } from "next/navigation";
 import { cache } from "react";
+import { positiveInt } from "@/lib/ids";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 // A route id ("12") as a number; anything else is a 404.
-export function parseId(raw: string): number {
-  const id = Number(raw);
-  if (!Number.isSafeInteger(id) || id < 1) notFound();
-  return id;
-}
+export const parseId = (raw: string): number => positiveInt(raw) ?? notFound();
 
 type Result<T> = { data: T; error: { code?: string } | null };
 

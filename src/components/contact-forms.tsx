@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { addNote } from "@/lib/actions/activities";
 import { recordConsent } from "@/lib/actions/consents";
 import { completeTask, createTask } from "@/lib/actions/tasks";
+import { wallClockToIso } from "@/lib/time";
 
 // The small forms on a contact's page. Each sends one action, then refreshes the page's server data in place.
 
@@ -27,7 +28,7 @@ export function NoteForm({ clientId, contactId }: { clientId: number; contactId:
   }
 
   return (
-    <form ref={formRef} onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
       <TextAreaField label="Note" id="body" error={fieldErrors.body ?? fieldErrors.contact_id} />
       <FormError id="note-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
       <div>
@@ -37,7 +38,7 @@ export function NoteForm({ clientId, contactId }: { clientId: number; contactId:
   );
 }
 
-export function TaskForm({ clientId, contactId }: { clientId: number; contactId: number }) {
+export function TaskForm({ clientId, contactId, timeZone }: { clientId: number; contactId: number; timeZone: string }) {
   const router = useRouter();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
 
@@ -46,10 +47,12 @@ export function TaskForm({ clientId, contactId }: { clientId: number; contactId:
     const form = event.currentTarget;
     const data = new FormData(form);
     const due = String(data.get("due_at") ?? "");
-    // The date box holds local time without a zone; the action wants an instant.
-    const saved = await submit(() =>
-      createTask({ client_id: clientId, contact_id: contactId, title: String(data.get("title") ?? ""), due_at: due ? new Date(due).toISOString() : null }),
-    );
+    // The box holds a wall-clock time. The page shows times in the client's zone, so that is the zone it is read in.
+    const dueAt = due ? wallClockToIso(due, timeZone) : null;
+    const saved = await submit(async () => {
+      if (due && !dueAt) return { ok: false, error: "Check the highlighted fields.", fieldErrors: { due_at: "Enter a valid date and time" } };
+      return createTask({ client_id: clientId, contact_id: contactId, title: String(data.get("title") ?? ""), due_at: dueAt });
+    });
     if (saved) {
       form.reset();
       router.refresh();
@@ -57,9 +60,9 @@ export function TaskForm({ clientId, contactId }: { clientId: number; contactId:
   }
 
   return (
-    <form ref={formRef} onSubmit={onSubmit} noValidate className="flex flex-wrap items-start gap-3">
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-wrap items-start gap-3">
       <TextField label="Task" id="title" autoComplete="off" error={fieldErrors.title} />
-      <TextField label="Due (optional)" id="due_at" type="datetime-local" error={fieldErrors.due_at} />
+      <TextField label={`Due (optional, ${timeZone} time)`} id="due_at" type="datetime-local" error={fieldErrors.due_at} />
       <div className="flex flex-col gap-1.5">
         <Button type="submit" disabled={busy} className="mt-6">Add task</Button>
       </div>
@@ -102,11 +105,11 @@ export function ConsentForm({ contactId }: { contactId: number }) {
     const saved = await submit(() =>
       recordConsent(
         contactId,
-        text("channel") as "sms" | "email" | "voice",
-        text("purpose") as "marketing" | "transactional",
-        text("status") as "granted" | "revoked",
-        text("source"),
-        text("evidence"),
+        text("consent-channel") as "sms" | "email" | "voice",
+        text("consent-purpose") as "marketing" | "transactional",
+        text("consent-status") as "granted" | "revoked",
+        text("consent-source"),
+        text("consent-evidence"),
       ),
     );
     if (saved) {
@@ -116,22 +119,22 @@ export function ConsentForm({ contactId }: { contactId: number }) {
   }
 
   return (
-    <form ref={formRef} onSubmit={onSubmit} noValidate className="flex flex-wrap items-start gap-3">
-      <SelectField label="Channel" id="channel" defaultValue="sms" error={fieldErrors.channel}>
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-wrap items-start gap-3">
+      <SelectField label="Channel" id="consent-channel" defaultValue="sms" error={fieldErrors.channel}>
         <option value="sms">Text message</option>
         <option value="email">Email</option>
         <option value="voice">Voice call</option>
       </SelectField>
-      <SelectField label="Purpose" id="purpose" defaultValue="marketing" error={fieldErrors.purpose}>
+      <SelectField label="Purpose" id="consent-purpose" defaultValue="marketing" error={fieldErrors.purpose}>
         <option value="marketing">Marketing</option>
         <option value="transactional">Transactional</option>
       </SelectField>
-      <SelectField label="Status" id="status" defaultValue="granted" error={fieldErrors.status}>
+      <SelectField label="Status" id="consent-status" defaultValue="granted" error={fieldErrors.status}>
         <option value="granted">Granted</option>
         <option value="revoked">Revoked</option>
       </SelectField>
-      <TextField label="Source (optional)" id="source" autoComplete="off" error={fieldErrors.source} />
-      <TextField label="Evidence (optional)" id="evidence" autoComplete="off" error={fieldErrors.evidence} />
+      <TextField label="Source (optional)" id="consent-source" autoComplete="off" error={fieldErrors.source} />
+      <TextField label="Evidence (optional)" id="consent-evidence" autoComplete="off" error={fieldErrors.evidence} />
       <Button type="submit" disabled={busy} className="mt-6">Record consent</Button>
       <FormError id="consent-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
     </form>

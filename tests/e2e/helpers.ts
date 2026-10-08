@@ -4,7 +4,9 @@ import { readFileSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
 import { totp } from "./users";
 
-export const owner = () => JSON.parse(readFileSync("tests/e2e/.auth/totp.json", "utf8")) as { email: string; password: string; totpSecret: string };
+export type Credentials = { email: string; password: string; totpSecret: string };
+
+export const owner = () => JSON.parse(readFileSync("tests/e2e/.auth/totp.json", "utf8")) as Credentials;
 
 // Runs one of the real admin scripts against the local database.
 export const script = (name: string, ...args: string[]) =>
@@ -13,21 +15,38 @@ export const script = (name: string, ...args: string[]) =>
     env: { ...process.env, SITE_URL: "http://localhost:3000" },
   });
 
+// Waits until React has taken over every form on the page. A form filled and sent before that does a plain browser
+// submit instead of running its handler, which can put what was typed into the address bar. Call it after each
+// navigation and before the first fill.
+export async function hydrated(page: Page) {
+  await page.waitForFunction(() => {
+    const forms = [...document.querySelectorAll("form")];
+    return forms.length > 0 && forms.every((form) => Object.keys(form).some((key) => key.startsWith("__reactProps$")));
+  });
+}
+
 export async function signIn(page: Page, email: string, password: string) {
   await page.goto("/login");
+  await hydrated(page);
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
 }
 
 export async function submitCode(page: Page, code: string) {
+  await hydrated(page);
   await page.getByLabel("6-digit code").fill(code);
   await page.getByRole("button", { name: /^Verify/ }).click();
 }
 
+export async function savePassword(page: Page, password: string) {
+  await hydrated(page);
+  await page.getByLabel("New password").fill(password);
+  await page.getByRole("button", { name: "Save password" }).click();
+}
+
 // Password, then the TOTP code: ends on /clients with a full (aal2) session.
-export async function loginWithMfa(page: Page) {
-  const { email, password, totpSecret } = owner();
+export async function loginWithMfa(page: Page, { email, password, totpSecret }: Credentials = owner()) {
   await signIn(page, email, password);
   await expect(page).toHaveURL(/\/mfa$/);
   await submitCode(page, totp(totpSecret).generate());

@@ -31,9 +31,9 @@ export function NewClientForm({ packs, timeZones }: { packs: { value: string; la
   }
 
   return (
-    <form ref={formRef} onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
-      <TextField label="Name" id="name" autoComplete="off" required error={fieldErrors.name} />
-      <SelectField label="Time zone" id="timezone" required defaultValue="" error={fieldErrors.timezone}>
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+      <TextField label="Name (required)" id="name" autoComplete="off" required error={fieldErrors.name} />
+      <SelectField label="Time zone (required)" id="timezone" required defaultValue="" error={fieldErrors.timezone}>
         <option value="" disabled>
           Choose a time zone
         </option>
@@ -45,7 +45,7 @@ export function NewClientForm({ packs, timeZones }: { packs: { value: string; la
       </SelectField>
       <fieldset className="flex flex-col gap-4">
         <legend className="mb-2 font-medium">First location</legend>
-        <TextField label="Location name" id="location.name" autoComplete="off" required error={fieldErrors["location.name"]} />
+        <TextField label="Location name (required)" id="location.name" autoComplete="off" required error={fieldErrors["location.name"]} />
         <TextField label="Location address (optional)" id="location.address" autoComplete="off" error={fieldErrors["location.address"]} />
         <TextField
           label="Location phone (optional, like +14155550123)"
@@ -55,7 +55,7 @@ export function NewClientForm({ packs, timeZones }: { packs: { value: string; la
           error={fieldErrors["location.phone"]}
         />
       </fieldset>
-      <SelectField label="Industry pack" id="packKey" required defaultValue="" error={fieldErrors.packKey ?? fieldErrors.packVersion}>
+      <SelectField label="Industry pack (required)" id="packKey" required defaultValue="" error={fieldErrors.packKey ?? fieldErrors.packVersion}>
         <option value="" disabled>
           Choose a pack
         </option>

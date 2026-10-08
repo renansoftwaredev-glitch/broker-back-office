@@ -1,8 +1,9 @@
 "use server";
 
 import { z } from "zod";
+import { type ContactListRow, contactSearchFilter, TAG_FILTER, toListRow } from "@/lib/contacts/search";
 import {
-  attempt, begin, changes, checkReferences, customInput, email, idOnly, optionalText, phone, recordId, tagList, teamMember, writtenId,
+  attempt, begin, changes, checkReferences, customInput, dbFailure, email, idOnly, optionalText, phone, recordId, tagList, teamMember, writtenId,
 } from "./common";
 import type { ActionResult } from "./result";
 
@@ -66,5 +67,37 @@ export async function deleteContact(id: number): Promise<ActionResult<{ id: numb
     const { data, supabase } = await begin(idOnly, { id });
     const { data: rows, error } = await supabase.from("contacts").delete().eq("id", data.id).select("id");
     return writtenId(rows, error, "delete the contact", "Contact not found.");
+  });
+}
+
+const PAGE_SIZE = 50;
+const searchSchema = z.object({
+  clientId: recordId(),
+  q: z.string().max(200, "Use 200 characters or fewer"),
+  tag: z.string().refine((tag) => tag === "" || TAG_FILTER.test(tag), "Tag not valid"),
+  page: z.int().min(0),
+});
+
+// One page (50 contacts, `page` counts from 0) of a client's contacts in id order: those matching the search text
+// (name, "first last", email or phone; blank matches all) that carry the tag (blank = any tag). The search text goes
+// through contactSearchFilter, which quotes it so it cannot add conditions to the query.
+export async function searchContacts(
+  clientId: number,
+  q: string,
+  tag: string,
+  page: number,
+): Promise<ActionResult<{ contacts: ContactListRow[]; hasMore: boolean }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(searchSchema, { clientId, q, tag, page });
+    let list = supabase.from("contacts").select("id, first_name, last_name, email, phone, source, tags").eq("client_id", data.clientId);
+    const search = contactSearchFilter(data.q);
+    if (search) list = list.or(search);
+    if (data.tag) list = list.contains("tags", [data.tag]);
+    const from = data.page * PAGE_SIZE;
+    // One row more than the page: it tells whether another page follows.
+    const { data: rows, error } = await list.order("id").range(from, from + PAGE_SIZE);
+    if (error) throw dbFailure(error, "search the contacts");
+    const found = rows ?? [];
+    return { ok: true, data: { contacts: found.slice(0, PAGE_SIZE).map(toListRow), hasMore: found.length > PAGE_SIZE } };
   });
 }
