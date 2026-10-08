@@ -3,12 +3,12 @@
 import { Building2, Check, ChevronsUpDown, LayoutDashboard, ListChecks, type LucideIcon, Package, Settings, SquareKanban, Users } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useId, useRef } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useId, useRef } from "react";
+import { cn } from "cn";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLinkItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { currentClient, monogram, type SidebarClient } from "@/lib/shell";
-import { cn } from "@/lib/utils";
+import { clientIdIn, currentClient, monogram, type SidebarClient } from "@/lib/shell";
 
 // The ink sidebar. `rail` is the always-present sidebar: it is an icon rail from 768 to 1279 px (labels stay for screen readers, a tooltip
 // names each icon) and full width from 1280 px. Without `rail` it is full width at any size (the sheet that opens below 768 px).
@@ -23,26 +23,41 @@ export function AppSidebar({ clients }: { clients: SidebarClient[] }) {
 type Current = "page" | "true" | undefined;
 type Item = { href: string; label: string; icon: LucideIcon; current: Current };
 
+// Client ids whose pages were opened before the layout's client list had them. The refresh is asked for once per id, however many
+// sidebars (the rail and the sheet) are on the page and however often they render.
+const refreshedFor = new Set<number>();
+
 export function SidebarContent({ clients, rail }: { clients: SidebarClient[]; rail: boolean }) {
   const pathname = usePathname();
+  const router = useRouter();
   const root = useRef<HTMLDivElement>(null);
+  const id = clientIdIn(pathname);
   const client = currentClient(pathname, clients);
+  // The list comes from the (app) layout, which a client-side navigation does not render again, so a client created meanwhile is in the
+  // address but not in the list. The pages are built from the address (they answer 404 for a client the user cannot see); the refresh
+  // brings the list, and with it the name in the switcher.
+  useEffect(() => {
+    if (id === undefined || client || refreshedFor.has(id)) return;
+    refreshedFor.add(id);
+    router.refresh();
+  }, [id, client, router]);
   // "page" on the page itself; "true" on a page below it (or, for a section, anywhere in it).
   const mark = (href: string, below = false): Current => (pathname === href ? "page" : below && pathname.startsWith(`${href}/`) ? "true" : undefined);
-  const base = client ? `/clients/${client.id}` : "";
-  const workspace: Item[] = client
-    ? [
-        { href: base, label: "Dashboard", icon: LayoutDashboard, current: mark(base) },
-        { href: `${base}/contacts`, label: "Contacts", icon: Users, current: mark(`${base}/contacts`, true) },
-        { href: `${base}/pipelines`, label: "Pipelines", icon: SquareKanban, current: mark(`${base}/pipelines`, true) },
-        {
-          href: `${base}/settings/locations`,
-          label: "Settings",
-          icon: Settings,
-          current: pathname.startsWith(`${base}/settings/`) ? "true" : undefined,
-        },
-      ]
-    : [];
+  const base = `/clients/${id}`;
+  const workspace: Item[] =
+    id === undefined
+      ? []
+      : [
+          { href: base, label: "Dashboard", icon: LayoutDashboard, current: mark(base) },
+          { href: `${base}/contacts`, label: "Contacts", icon: Users, current: mark(`${base}/contacts`, true) },
+          { href: `${base}/pipelines`, label: "Pipelines", icon: SquareKanban, current: mark(`${base}/pipelines`, true) },
+          {
+            href: `${base}/settings/locations`,
+            label: "Settings",
+            icon: Settings,
+            current: pathname.startsWith(`${base}/settings/`) ? "true" : undefined,
+          },
+        ];
   const agency: Item[] = [
     { href: "/clients", label: "All clients", icon: Building2, current: mark("/clients") },
     { href: "/tasks", label: "My tasks", icon: ListChecks, current: mark("/tasks") },

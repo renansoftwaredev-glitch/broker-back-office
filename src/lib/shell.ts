@@ -17,10 +17,17 @@ export function toSidebarClients(clients: ClientRow[], packs: { key: string; nam
   }));
 }
 
-// The client whose pages the address belongs to, if the user can see it.
+// The id in a client page's address (/clients/12, /clients/12/contacts/7), whether or not the user's client list holds it yet.
+export function clientIdIn(pathname: string): number | undefined {
+  const id = Number(/^\/clients\/(\d+)(?:\/|$)/.exec(pathname)?.[1]);
+  return Number.isSafeInteger(id) ? id : undefined;
+}
+
+// The listed client whose pages the address belongs to. The list comes from the (app) layout, which Next does not render again on a
+// client-side navigation, so a client created meanwhile (another tab, another person) is in the address but not in the list.
 export function currentClient(pathname: string, clients: SidebarClient[]): SidebarClient | undefined {
-  const id = /^\/clients\/(\d+)(?:\/|$)/.exec(pathname)?.[1];
-  return id === undefined ? undefined : clients.find((client) => client.id === Number(id));
+  const id = clientIdIn(pathname);
+  return id === undefined ? undefined : clients.find((client) => client.id === id);
 }
 
 // The initials of the first two words of a name.

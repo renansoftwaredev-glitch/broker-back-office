@@ -166,6 +166,37 @@ export async function createMember(email: string): Promise<{ email: string; pass
   return { email, password, createdAgencyId };
 }
 
+// A client made straight in the database, as if another person had created it in another session. Goes into the single agency.
+export async function createClientAsAdmin(name: string): Promise<number> {
+  const admin = adminClient();
+  const { data: agencies, error } = await admin.from("agencies").select("id").limit(2);
+  if (error) throw error;
+  if (agencies.length !== 1) throw new Error("The e2e suite expects a single agency.");
+  const { data: client, error: insertError } = await admin.from("clients").insert({ agency_id: agencies[0]!.id, name, timezone: "America/Chicago" }).select("id").single();
+  if (insertError) throw insertError;
+  return client.id;
+}
+
+const EMPTY_AGENCY = "E2E Empty Agency";
+
+// A member of an agency of their own that has no clients, for the screens an empty agency shows. The suite expects a single agency
+// (createMember refuses otherwise), so remove it with deleteAgency(agencyId) as soon as the test is done. An agency a crashed run left
+// behind is removed first.
+export async function createMemberInEmptyAgency(email: string): Promise<{ email: string; password: string; agencyId: number }> {
+  const admin = adminClient();
+  await deleteUserByEmail(email);
+  const { error: staleError } = await admin.from("agencies").delete().eq("name", EMPTY_AGENCY);
+  if (staleError) throw staleError;
+  const password = randomPassword();
+  const { data: created, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+  if (error) throw error;
+  const { data: agency, error: agencyError } = await admin.from("agencies").insert({ name: EMPTY_AGENCY }).select("id").single();
+  if (agencyError) throw agencyError;
+  const { error: memberError } = await admin.from("agency_members").insert({ agency_id: agency.id, user_id: created.user.id, role: "owner" });
+  if (memberError) throw memberError;
+  return { email, password, agencyId: agency.id };
+}
+
 // Signs in with the password and completes TOTP enrollment. Returns the base32 secret.
 export async function enrollTotp(email: string, password: string) {
   const user = createClient<Database>(localSupabaseUrl(), need("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"), options);

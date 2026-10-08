@@ -1,0 +1,57 @@
+import { isValidElement, type ReactElement, type ReactNode } from "react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+const read = vi.hoisted(() => ({
+  clients: { data: null, error: { code: "XX000", message: 'permission denied for table "clients"' } } as { data: unknown[] | null; error: { code: string; message: string } | null },
+  packs: { data: [] as unknown[], error: null as { code: string; message: string } | null },
+}));
+
+vi.mock("@/lib/supabase/server", () => ({
+  createServerSupabase: async () => ({ auth: { getClaims: async () => ({ data: { claims: { aal: "aal2", email: "me@example.com" } } }) } }),
+}));
+vi.mock("@/lib/data/load", () => ({ getClients: async () => read.clients, getPackNames: async () => read.packs }));
+
+import AppLayout from "@/app/(app)/layout";
+import { AppSidebar } from "@/components/app-sidebar";
+import { TopBar } from "@/components/top-bar";
+
+// The first element of this component type in a rendered tree (the layout is an async server component: awaiting it gives the tree).
+function find(node: ReactNode, type: unknown): ReactElement<Record<string, unknown>> | undefined {
+  if (Array.isArray(node)) return node.map((child) => find(child, type)).find(Boolean);
+  if (!isValidElement<Record<string, unknown>>(node)) return undefined;
+  return node.type === type ? node : find(node.props.children as ReactNode, type);
+}
+
+beforeEach(() => {
+  read.clients = { data: null, error: { code: "XX000", message: 'permission denied for table "clients"' } };
+  read.packs = { data: [], error: null };
+});
+afterEach(() => vi.restoreAllMocks());
+
+// (app)/error.tsx sits below this layout and cannot catch what the layout throws, so a failed read must not throw from it.
+test("a failed clients read still renders the shell, with no clients, and logs only the error code", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const tree = await AppLayout({ children: "page" });
+  expect(find(tree, AppSidebar)?.props.clients).toEqual([]);
+  expect(find(tree, TopBar)?.props).toMatchObject({ email: "me@example.com", clients: [] });
+  expect(log).toHaveBeenCalledOnce();
+  expect(log).toHaveBeenCalledWith("could not load the sidebar", { code: "XX000" });
+  expect(JSON.stringify(log.mock.calls)).not.toContain("permission denied"); // the message can carry row values
+});
+
+test("a failed pack read keeps the clients and names their packs by key", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  read.clients = { data: [{ id: 3, name: "Acme", timezone: "America/Chicago", pack_key: "hvac", pack_version: 1, status: "active" }], error: null };
+  read.packs = { data: [], error: { code: "XX000", message: "boom" } };
+  const tree = await AppLayout({ children: "page" });
+  expect(find(tree, AppSidebar)?.props.clients).toEqual([{ id: 3, name: "Acme", city: "Chicago", pack: "hvac pack v1" }]);
+});
+
+test("with both reads working, nothing is logged and the clients come with their pack names", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  read.clients = { data: [{ id: 3, name: "Acme", timezone: "America/Chicago", pack_key: "hvac", pack_version: 1, status: "active" }], error: null };
+  read.packs = { data: [{ key: "hvac", name: "HVAC" }], error: null };
+  const tree = await AppLayout({ children: "page" });
+  expect(find(tree, AppSidebar)?.props.clients).toEqual([{ id: 3, name: "Acme", city: "Chicago", pack: "HVAC pack v1" }]);
+  expect(log).not.toHaveBeenCalled();
+});

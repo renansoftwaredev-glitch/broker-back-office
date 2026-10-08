@@ -6,16 +6,17 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { SidebarContent } from "@/components/app-sidebar";
 import { SignOutButton } from "@/components/sign-out-button";
+import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { setTheme } from "@/lib/actions/theme";
-import { currentClient, monogram, type SidebarClient } from "@/lib/shell";
+import { clientIdIn, monogram, type SidebarClient } from "@/lib/shell";
 
 export function TopBar({ email, clients }: { email: string; clients: SidebarClient[] }) {
   return (
     <header className="flex h-16 shrink-0 items-center gap-3 border-b bg-card px-4 text-card-foreground md:px-8">
       <MobileNav clients={clients} />
-      <SearchEntry clients={clients} />
+      <SearchEntry />
       <div className="ml-auto shrink-0">
         <UserMenu email={email} />
       </div>
@@ -29,6 +30,13 @@ function MobileNav({ clients }: { clients: SidebarClient[] }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const pathname = usePathname();
   useEffect(() => dialog.current?.close(), [pathname]);
+  // The sheet is for narrow screens: a modal dialog left open while the window grows would keep the page behind it inert.
+  useEffect(() => {
+    const wide = window.matchMedia("(min-width: 768px)");
+    const close = (event: MediaQueryListEvent) => event.matches && dialog.current?.close();
+    wide.addEventListener("change", close);
+    return () => wide.removeEventListener("change", close);
+  }, []);
   return (
     <>
       <Button type="button" variant="ghost" size="icon" aria-label="Open navigation" className="md:hidden" onClick={() => dialog.current?.showModal()}>
@@ -59,14 +67,15 @@ function MobileNav({ clients }: { clients: SidebarClient[] }) {
   );
 }
 
-// Client pages only. A link that looks like a search field; the search itself is on the contacts page. Where that page's field is already
-// on screen, the link moves focus to it instead. Parity Task 27 replaces this with the Ctrl K trigger.
-function SearchEntry({ clients }: { clients: SidebarClient[] }) {
-  const client = currentClient(usePathname(), clients);
-  if (!client) return null;
+// Client pages only (the address names the client, so this does not wait for the layout's client list). A link that looks like a search
+// field; the search itself is on the contacts page. Where that page's field is already on screen, the link moves focus to it instead.
+// Parity Task 27 replaces this with the Ctrl K trigger.
+function SearchEntry() {
+  const id = clientIdIn(usePathname());
+  if (id === undefined) return null;
   return (
     <Link
-      href={`/clients/${client.id}/contacts?search=1`}
+      href={`/clients/${id}/contacts?search=1`}
       onClick={(event) => {
         const field = document.getElementById("q");
         if (!field) return;
@@ -85,10 +94,17 @@ function UserMenu({ email }: { email: string }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [dark, setDark] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
 
+  // The menu stays open on a failure, so the message is where the user is looking.
   async function choose(theme: "light" | "dark") {
+    try {
+      await setTheme(theme);
+    } catch {
+      setProblem("Could not change the theme. Try again.");
+      return;
+    }
     setOpen(false);
-    await setTheme(theme);
     router.refresh(); // the root layout reads the cookie, so the page re-renders with the other theme
   }
 
@@ -96,7 +112,10 @@ function UserMenu({ email }: { email: string }) {
     <Popover
       open={open}
       onOpenChange={(next) => {
-        if (next) setDark(document.documentElement.classList.contains("dark")); // read when opened, never during render
+        if (next) {
+          setDark(document.documentElement.classList.contains("dark")); // read when opened, never during render
+          setProblem(null);
+        }
         setOpen(next);
       }}
     >
@@ -123,6 +142,7 @@ function UserMenu({ email }: { email: string }) {
             })}
           </div>
         </div>
+        <FormError id="theme-error" message={problem} />
         <SignOutButton />
       </PopoverContent>
     </Popover>

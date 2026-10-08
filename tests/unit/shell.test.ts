@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { currentClient, monogram, type SidebarClient, toSidebarClients } from "@/lib/shell";
+import { clientIdIn, currentClient, monogram, type SidebarClient, toSidebarClients } from "@/lib/shell";
 
 const clients: SidebarClient[] = [
   { id: 4, name: "Smith Heating", city: "Chicago", pack: "HVAC pack v1" },
@@ -20,6 +20,16 @@ describe("toSidebarClients", () => {
   it("has no pack for a client without one, and falls back to the key for a pack that is not listed", () => {
     expect(toSidebarClients([{ ...row, pack_key: null, pack_version: null }], packs)[0]!.pack).toBeNull();
     expect(toSidebarClients([{ ...row, pack_key: "roofing", pack_version: 1 }], packs)[0]!.pack).toBe("roofing pack v1");
+  });
+});
+
+describe("clientIdIn", () => {
+  it("is the id in a client page's address, listed or not", () => {
+    expect(clientIdIn("/clients/4")).toBe(4);
+    expect(clientIdIn("/clients/99/settings/locations")).toBe(99);
+  });
+  it("is none for other addresses and for ids that are not safe integers", () => {
+    for (const path of ["/clients", "/clients/new", "/tasks", "/clients/4x", "/clients/99999999999999999999/contacts"]) expect(clientIdIn(path)).toBeUndefined();
   });
 });
 

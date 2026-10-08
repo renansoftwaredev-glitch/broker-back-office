@@ -2,7 +2,7 @@ import { statSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { expectColor } from "./helpers/color";
 import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
-import { createMember, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDesignData } from "./users";
+import { createClientAsAdmin, createMember, createMemberInEmptyAgency, deleteAgency, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDesignData } from "./users";
 
 test("login page: Trifecta title and icons, Petrona loaded, theme from the cookie", async ({ page, context, request }) => {
   await page.goto("/login");
@@ -81,6 +81,7 @@ const memberEmail = "e2e-design@example.com"; // this spec's own member, with it
 const stamp = Date.now();
 const clientAName = `E2E Design ${stamp} Smith Heating and Air Conditioning of Greater Chicagoland`; // 72+ characters: later tasks check the long name
 const clientBName = `E2E Design Empty ${stamp}`;
+const elsewhereName = `E2E Design Elsewhere ${stamp}`; // made behind the page's back, see "a client created elsewhere"
 let member: Credentials;
 let clientA = 0;
 let clientB = 0;
@@ -111,6 +112,7 @@ test.describe.serial("design pass", () => {
   test.afterAll(async () => {
     await deleteClientsNamed(clientAName);
     await deleteClientsNamed(clientBName);
+    await deleteClientsNamed(elsewhereName);
     await deleteUserByEmail(memberEmail);
   });
   test.beforeEach(async ({ page }) => {
@@ -306,11 +308,16 @@ test.describe.serial("design pass", () => {
     await expect(page.getByRole("link", { name: "Search contacts" })).toHaveCount(0); // client pages only
   });
 
-  test("the skip link is the first thing a keyboard reaches", async ({ page }) => {
+  test("the skip link is the first thing a keyboard reaches, and it moves focus to the content", async ({ page }) => {
     await page.goto(`/clients/${clientA}`);
     await hydrated(page);
     await page.keyboard.press("Tab");
-    await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
+    const skip = page.getByRole("link", { name: "Skip to content" });
+    await expect(skip).toBeFocused();
+    await expect(skip).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#main")).toBeFocused();
+    await expect(page).toHaveURL(/#main$/);
   });
 
   test("client switcher works by keyboard", async ({ page }) => {
@@ -347,6 +354,65 @@ test.describe.serial("design pass", () => {
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(new RegExp(`/clients/${clientB}$`));
     await expect(page.getByRole("button", { name: `Switch client. Current client: E2E Design Empty ${stamp}` })).toBeVisible();
+  });
+
+  test("client switcher: aria-expanded follows the menu, and typing a name selects that client", async ({ page }) => {
+    await page.goto(`/clients/${clientA}`);
+    await hydrated(page);
+    const trigger = page.getByRole("button", { name: /^Switch client\. Current client: E2E Design \d+ Smith/ });
+    await expect(trigger).toHaveAttribute("aria-haspopup", "menu");
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await trigger.focus();
+    await page.keyboard.press("Enter");
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const empty = page.getByRole("menuitem", { name: `E2E Design Empty ${stamp}` });
+    await expect(empty).toBeVisible();
+    await page.keyboard.type("E2E Design Empty"); // type-ahead matches the start of a client's name (spaces included)
+    await expect(empty).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(trigger).toBeFocused();
+  });
+
+  test("a client created elsewhere: the pages are reachable at once and the switcher catches up once", async ({ page }) => {
+    // The page below was rendered before the client existed, as another tab's or another person's new client would be.
+    await page.goto(`/clients/${clientA}/contacts`);
+    await hydrated(page);
+    const id = await createClientAsAdmin(elsewhereName);
+    // The navigation's own request goes through; the refresh that follows is held, so the stale list can be looked at.
+    const asked: string[] = [];
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(
+      (url) => url.pathname === `/clients/${id}`,
+      async (route) => {
+        if (route.request().headers()["rsc"] !== "1") return route.continue();
+        asked.push(route.request().url());
+        if (asked.length > 1) await held;
+        await route.continue();
+      },
+    );
+    await page.evaluate((to) => (window as unknown as { next: { router: { push(href: string): void } } }).next.router.push(to), `/clients/${id}`);
+    await expect(page).toHaveURL(new RegExp(`/clients/${id}$`));
+    // The Workspace links come from the address, not from the (stale) client list, which does not have this client yet.
+    const nav = page.getByRole("navigation", { name: "Main" });
+    await expect(nav.getByRole("link", { name: "Dashboard", exact: true })).toHaveAttribute("aria-current", "page");
+    for (const [name, path] of [["Contacts", "contacts"], ["Pipelines", "pipelines"], ["Settings", "settings/locations"]])
+      await expect(nav.getByRole("link", { name, exact: true })).toHaveAttribute("href", `/clients/${id}/${path}`);
+    await expect(page.getByRole("link", { name: "Search contacts" })).toHaveAttribute("href", `/clients/${id}/contacts?search=1`);
+    await expect.poll(() => asked.length).toBe(2); // the refresh was asked for, and is waiting
+    await expect(page.getByRole("button", { name: "Choose a client" })).toBeVisible(); // the switcher cannot name the client yet
+    // One refresh brings the list, and the switcher then names the client.
+    release();
+    const named = page.getByRole("button", { name: `Switch client. Current client: ${elsewhereName}` });
+    await expect(named).toBeVisible();
+    await page.waitForTimeout(1500);
+    const settled = asked.length;
+    await named.click();
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(500);
+    expect(asked.length).toBe(settled); // no further refresh, no loop
+    await deleteClientsNamed(elsewhereName);
   });
 
   test("long client name never widens the page", async ({ page }) => {
@@ -400,6 +466,13 @@ test.describe.serial("design pass", () => {
     await page.getByRole("menuitem", { name: `E2E Design Empty ${stamp}` }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${clientB}$`));
     await expect(page.getByRole("dialog")).toBeHidden();
+    // a sheet left open while the window grows past 768 px closes, so the page behind it is not left inert
+    await open.click();
+    await expect(sheet).toBeVisible();
+    await page.setViewportSize({ width: 900, height: 800 });
+    await expect(page.locator('dialog[aria-label="Navigation"]')).toHaveJSProperty("open", false);
+    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Contacts", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientB}/contacts$`));
   });
 
   test("theme switch persists; sign out from the user menu", async ({ page }) => {
@@ -424,20 +497,61 @@ test.describe.serial("design pass", () => {
     await expect(page).toHaveURL(/\/login$/);
   });
 
+  test("a theme change that fails says so and leaves the menu open", async ({ page }) => {
+    await page.goto(`/clients/${clientA}`);
+    await hydrated(page);
+    await page.route("**/*", (route) => (route.request().headers()["next-action"] ? route.abort() : route.continue())); // every server action fails
+    await page.getByRole("button", { name: /e2e-design@example\.com/ }).click();
+    await page.getByRole("button", { name: "Dark" }).click();
+    const alert = page.getByRole("alert").filter({ hasText: "Could not change the theme" }); // (Next adds an empty alert of its own)
+    await expect(alert).toHaveText("Could not change the theme. Try again.");
+    await expect(alert.locator("svg")).toHaveAttribute("aria-hidden", "true");
+    await expect(page.getByRole("button", { name: "Light" })).toBeVisible(); // still open
+    await expect(page.locator("html")).not.toHaveClass(/\bdark\b/);
+    await page.unroute("**/*");
+    await page.getByRole("button", { name: "Dark" }).click(); // and trying again works
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    await expect(alert).toHaveCount(0);
+  });
+
   test("search entry opens the client's contact search, with no term in the address", async ({ page }) => {
     await page.goto(`/clients/${clientA}`);
     await hydrated(page);
     await page.getByRole("link", { name: "Search contacts" }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${clientA}/contacts\\?search=1$`));
     await expect(page.getByLabel("Search", { exact: true })).toBeFocused();
-    // already on the page that has the field: no navigation, the field takes focus
+    // Already on the page that has the field: the field takes focus and nothing is requested (a link that went to the same address would
+    // ask the server for the page again).
     await page.getByLabel("Search", { exact: true }).blur();
+    const requests: string[] = [];
+    page.on("request", (request) => requests.push(request.url()));
     await page.getByRole("link", { name: "Search contacts" }).click();
-    await expect(page).toHaveURL(new RegExp(`/clients/${clientA}/contacts\\?search=1$`));
     await expect(page.getByLabel("Search", { exact: true })).toBeFocused();
+    await page.waitForTimeout(500); // a navigation would have started by now
+    expect(requests).toEqual([]);
     // on a client page without that field the link still goes to the contacts page
     await page.goto(`/clients/${clientA}/pipelines`);
     await page.getByRole("link", { name: "Search contacts" }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${clientA}/contacts\\?search=1$`));
   });
+});
+
+// A member of an agency without clients (a separate agency, removed at the end: the rest of the suite expects a single one).
+test("an agency with no clients: the shell still renders and the switcher says so", async ({ page }) => {
+  const email = "e2e-design-empty@example.com";
+  const { password, agencyId } = await createMemberInEmptyAgency(email);
+  try {
+    await loginWithMfa(page, { email, password, totpSecret: await enrollTotp(email, password) });
+    await hydrated(page);
+    await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "All clients", exact: true })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Dashboard", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Choose a client" }).click();
+    const none = page.getByRole("menuitem", { name: "No clients yet" });
+    await expect(none).toBeVisible();
+    await expect(none).toHaveAttribute("aria-disabled", "true");
+    await expect(page.getByRole("menuitem")).toHaveCount(1);
+  } finally {
+    await deleteAgency(agencyId);
+    await deleteUserByEmail(email);
+  }
 });
