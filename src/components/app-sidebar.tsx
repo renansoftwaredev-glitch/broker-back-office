@@ -1,0 +1,202 @@
+"use client";
+
+import { Building2, Check, ChevronsUpDown, LayoutDashboard, ListChecks, type LucideIcon, Package, Settings, SquareKanban, Users } from "lucide-react";
+import Image from "next/image";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useId, useRef } from "react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLinkItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { currentClient, monogram, type SidebarClient } from "@/lib/shell";
+import { cn } from "@/lib/utils";
+
+// The ink sidebar. `rail` is the always-present sidebar: it is an icon rail from 768 to 1279 px (labels stay for screen readers, a tooltip
+// names each icon) and full width from 1280 px. Without `rail` it is full width at any size (the sheet that opens below 768 px).
+export function AppSidebar({ clients }: { clients: SidebarClient[] }) {
+  return (
+    <aside className="sticky top-0 hidden h-dvh w-18 shrink-0 border-r border-sidebar-border bg-sidebar md:block xl:w-64">
+      <SidebarContent clients={clients} rail />
+    </aside>
+  );
+}
+
+type Current = "page" | "true" | undefined;
+type Item = { href: string; label: string; icon: LucideIcon; current: Current };
+
+export function SidebarContent({ clients, rail }: { clients: SidebarClient[]; rail: boolean }) {
+  const pathname = usePathname();
+  const root = useRef<HTMLDivElement>(null);
+  const client = currentClient(pathname, clients);
+  // "page" on the page itself; "true" on a page below it (or, for a section, anywhere in it).
+  const mark = (href: string, below = false): Current => (pathname === href ? "page" : below && pathname.startsWith(`${href}/`) ? "true" : undefined);
+  const base = client ? `/clients/${client.id}` : "";
+  const workspace: Item[] = client
+    ? [
+        { href: base, label: "Dashboard", icon: LayoutDashboard, current: mark(base) },
+        { href: `${base}/contacts`, label: "Contacts", icon: Users, current: mark(`${base}/contacts`, true) },
+        { href: `${base}/pipelines`, label: "Pipelines", icon: SquareKanban, current: mark(`${base}/pipelines`, true) },
+        {
+          href: `${base}/settings/locations`,
+          label: "Settings",
+          icon: Settings,
+          current: pathname.startsWith(`${base}/settings/`) ? "true" : undefined,
+        },
+      ]
+    : [];
+  const agency: Item[] = [
+    { href: "/clients", label: "All clients", icon: Building2, current: mark("/clients") },
+    { href: "/tasks", label: "My tasks", icon: ListChecks, current: mark("/tasks") },
+    { href: "/packs", label: "Industry packs", icon: Package, current: mark("/packs", true) },
+  ];
+  return (
+    <div ref={root} className="flex h-full min-h-0 flex-col gap-4 bg-sidebar px-3 py-4 text-sidebar-foreground [--ring:var(--sidebar-ring)]">
+      <Logo rail={rail} />
+      {/* In the sheet (a modal <dialog>, which sits above everything else) the menu has to open inside it to be seen. */}
+      <ClientSwitcher clients={clients} current={client} rail={rail} menuContainer={rail ? undefined : root} />
+      <nav aria-label="Main" className="-m-1 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-1">
+        {workspace.length > 0 && <NavGroup label="Workspace" items={workspace} rail={rail} />}
+        <NavGroup label="Agency" items={agency} rail={rail} />
+      </nav>
+    </div>
+  );
+}
+
+function Logo({ rail }: { rail: boolean }) {
+  return (
+    <Link href="/clients" className={cn("flex h-9 shrink-0 items-center rounded-md", rail && "max-xl:justify-center")}>
+      <Image
+        src="/brand/logo-horizontal-white.png"
+        alt="Trifecta home"
+        width={1153}
+        height={288}
+        loading={rail ? "eager" : "lazy"}
+        className={cn("h-[34px] w-auto", rail && "max-xl:hidden")}
+      />
+      {rail && (
+        <Image src="/brand/logo-mark-white.png" alt="Trifecta home" width={638} height={523} loading="eager" className="hidden h-[34px] w-auto max-xl:block" />
+      )}
+    </Link>
+  );
+}
+
+function Tile({ name, className }: { name?: string; className?: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      data-slot="client-monogram"
+      className={cn("flex size-10 shrink-0 items-center justify-center rounded-lg bg-sidebar font-heading text-[0.9375rem] font-semibold text-sidebar-primary", className)}
+    >
+      {name ? monogram(name) : <Building2 className="size-5" />}
+    </span>
+  );
+}
+
+function ClientSwitcher({
+  clients,
+  current,
+  rail,
+  menuContainer,
+}: {
+  clients: SidebarClient[];
+  current: SidebarClient | undefined;
+  rail: boolean;
+  menuContainer?: React.RefObject<HTMLElement | null>;
+}) {
+  const detail = (client: SidebarClient) => [client.city, client.pack].filter(Boolean).join(" · ");
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={current ? `Switch client. Current client: ${current.name}` : "Choose a client"}
+        className={cn(
+          "flex w-full shrink-0 items-center gap-3 rounded-lg border border-sidebar-border bg-sidebar-accent p-2 text-left transition-colors hover:border-sidebar-muted",
+          rail && "max-xl:justify-center max-xl:border-0 max-xl:bg-transparent max-xl:p-0",
+        )}
+      >
+        <Tile name={current?.name} />
+        <span className={cn("flex min-w-0 flex-1 flex-col", rail && "max-xl:hidden")}>
+          <span className="truncate text-sm font-semibold text-sidebar-accent-foreground">{current?.name ?? "Choose a client"}</span>
+          {current && <span className="truncate text-xs text-sidebar-muted">{detail(current)}</span>}
+        </span>
+        <ChevronsUpDown aria-hidden="true" className={cn("size-4 shrink-0 text-sidebar-muted", rail && "max-xl:hidden")} />
+      </DropdownMenuTrigger>
+      {/* The menu is a light surface: inside the ink sheet it takes the page's brass ring back (--brand is the same colour as --ring). */}
+      <DropdownMenuContent
+        side="bottom"
+        align="start"
+        sideOffset={6}
+        container={menuContainer}
+        className="w-72 max-w-[calc(100vw-1.5rem)] [--ring:var(--brand)]"
+      >
+        {clients.length === 0 ? (
+          <DropdownMenuItem disabled>No clients yet</DropdownMenuItem>
+        ) : (
+          clients.map((client) => (
+            <DropdownMenuLinkItem
+              key={client.id}
+              label={client.name}
+              closeOnClick
+              aria-current={client.id === current?.id ? "true" : undefined}
+              render={<Link href={`/clients/${client.id}`} />}
+              className="gap-3 py-2"
+            >
+              <Tile name={client.name} className="size-9 bg-secondary text-secondary-foreground" />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="font-medium [overflow-wrap:anywhere]">{client.name}</span>
+                <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{detail(client)}</span>
+              </span>
+              {client.id === current?.id && <Check aria-hidden="true" className="size-4 shrink-0" />}
+            </DropdownMenuLinkItem>
+          ))
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function NavGroup({ label, items, rail }: { label: string; items: Item[]; rail: boolean }) {
+  const id = useId();
+  return (
+    <div className={cn(rail && "max-xl:not-first:border-t max-xl:not-first:border-sidebar-border max-xl:not-first:pt-4")}>
+      <p id={id} className={cn("px-3 pb-1.5 text-xs font-medium tracking-wide text-sidebar-muted uppercase", rail && "max-xl:sr-only")}>
+        {label}
+      </p>
+      <ul aria-labelledby={id} className="flex flex-col gap-0.5">
+        {items.map((item) => (
+          <li key={item.href}>
+            <NavLink item={item} rail={rail} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function NavLink({ item: { href, label, icon: Icon, current }, rail }: { item: Item; rail: boolean }) {
+  const className = cn(
+    "flex h-9 items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors",
+    current
+      ? "bg-sidebar-accent text-sidebar-accent-foreground shadow-[inset_0_0_0_1px_var(--sidebar-border)]"
+      : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+    rail && "max-xl:justify-center max-xl:px-0",
+  );
+  const content = (
+    <>
+      <Icon aria-hidden="true" className={cn("size-[18px] shrink-0", current ? "text-sidebar-primary" : "text-sidebar-muted")} />
+      <span className={cn("truncate", rail && "max-xl:sr-only")}>{label}</span>
+    </>
+  );
+  if (!rail)
+    return (
+      <Link href={href} aria-current={current} className={className}>
+        {content}
+      </Link>
+    );
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<Link href={href} aria-current={current} className={className} />}>{content}</TooltipTrigger>
+      <TooltipContent side="right" className="xl:hidden">
+        {label}
+      </TooltipContent>
+    </Tooltip>
+  );
+}

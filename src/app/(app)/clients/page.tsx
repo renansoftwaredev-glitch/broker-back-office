@@ -3,17 +3,12 @@ import Link from "next/link";
 import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
 import { buttonVariants } from "@/components/ui/button";
-import { rows } from "@/lib/data/load";
-import { createServerSupabase } from "@/lib/supabase/server";
+import { getClients, rows } from "@/lib/data/load";
 
 export const metadata = { title: "Clients" };
 
 export default async function ClientsPage() {
-  const supabase = await createServerSupabase();
-  const clients = rows(
-    await supabase.from("clients").select("id, name, timezone, pack_key, pack_version, status").order("name"),
-    "load the clients",
-  );
+  const clients = rows(await getClients(), "load the clients");
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">

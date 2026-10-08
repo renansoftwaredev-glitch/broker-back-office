@@ -1,5 +1,6 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { timeZone } from "./common";
@@ -66,5 +67,7 @@ export async function createClientWithPack(
     p_pack_version: packVersion,
   });
   if (error) return { ok: false, error: describeError(error) };
+  // The sidebar's client list is read in the (app) layout, which a client-side navigation does not render again.
+  revalidatePath("/", "layout");
   return { ok: true, data: { clientId } };
 }

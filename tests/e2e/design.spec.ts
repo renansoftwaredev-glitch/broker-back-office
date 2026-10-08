@@ -96,6 +96,9 @@ async function createClient(page: Page, name: string) {
   await page.getByLabel("Industry pack (required)").selectOption({ label: "HVAC" });
   await page.getByRole("button", { name: "Create client" }).click();
   await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/);
+  // No reload: the layout's client list was refreshed by the create action, so the shell already names the new client and offers its pages.
+  await expect(page.getByRole("button", { name: `Switch client. Current client: ${name}` })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Dashboard", exact: true })).toBeVisible();
   return Number(/\/clients\/(\d+)\/contacts$/.exec(new URL(page.url()).pathname)![1]);
 }
 
@@ -255,5 +258,186 @@ test.describe.serial("design pass", () => {
     await expect(page.getByRole("region", { name: "Service and install" })).toContainText("Open value by stage · 0 deals · $0.00");
     await expect(page.getByText("No tasks due today", { exact: true })).toBeVisible();
     await expect(page.getByText("Tasks assigned to you that are due today or overdue show here.")).toBeVisible();
+  });
+
+  test("sidebar: one Main navigation, current page marked", async ({ page }) => {
+    await page.goto(`/clients/${clientA}/contacts`);
+    const nav = page.getByRole("navigation", { name: "Main" });
+    for (const name of ["Dashboard", "Contacts", "Pipelines", "Settings", "All clients", "My tasks", "Industry packs"])
+      await expect(nav.getByRole("link", { name, exact: true })).toBeVisible();
+    await expect(nav.getByRole("link", { name: "Contacts", exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("link", { name: "Dashboard", exact: true })).not.toHaveAttribute("aria-current", /.*/);
+    await expect(nav.getByRole("list", { name: "Workspace" }).getByRole("link")).toHaveCount(4);
+    await expect(nav.getByRole("list", { name: "Agency" }).getByRole("link")).toHaveCount(3);
+    await expect(page.getByRole("img", { name: "Trifecta home" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Trifecta home" })).toHaveAttribute("href", "/clients");
+    // the link to a section is "true" below it; the dashboard link is "page" on the dashboard itself, where the breadcrumb ends
+    await page.goto(`/clients/${clientA}/settings/locations`);
+    await expect(nav.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("aria-current", "true");
+    await page.goto(`/clients/${clientA}`);
+    await expect(nav.getByRole("link", { name: "Dashboard", exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: clientAName })).toHaveAttribute("aria-current", "page");
+    // inside the ink sidebar the focus outline is the sidebar's brass; Shift+Tab then Tab makes it a keyboard focus (:focus-visible)
+    const contacts = nav.getByRole("link", { name: "Contacts", exact: true });
+    await contacts.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(contacts).toBeFocused();
+    await expectColor(contacts, "outline-color", "oklch(0.82 0.09 82)");
+    // the monogram is Petrona, loaded at weight 600
+    const monogram = page.locator('[data-slot="client-monogram"]:visible').first();
+    await expect(monogram).toHaveText("ED");
+    await expect(monogram).toHaveCSS("font-family", /Petrona/);
+    expect(
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        return document.fonts.check("600 16px Petrona"); // false while the weight-600 face is still unloaded
+      }),
+    ).toBe(true);
+  });
+
+  test("outside a client the sidebar shows the Agency group only", async ({ page }) => {
+    await page.goto("/clients");
+    const nav = page.getByRole("navigation", { name: "Main" });
+    await expect(nav.getByRole("link", { name: "All clients", exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("link", { name: "Dashboard", exact: true })).toHaveCount(0);
+    await expect(nav.getByRole("list", { name: "Workspace" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Choose a client" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Search contacts" })).toHaveCount(0); // client pages only
+  });
+
+  test("the skip link is the first thing a keyboard reaches", async ({ page }) => {
+    await page.goto(`/clients/${clientA}`);
+    await hydrated(page);
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
+  });
+
+  test("client switcher works by keyboard", async ({ page }) => {
+    await page.goto(`/clients/${clientA}`);
+    await hydrated(page);
+    const trigger = page.getByRole("button", { name: /^Switch client\. Current client: E2E Design \d+ Smith/ });
+    await expect(trigger).toContainText("Chicago · HVAC pack v1");
+    await trigger.focus();
+    await page.keyboard.press("Enter");
+    const empty = page.getByRole("menuitem", { name: `E2E Design Empty ${stamp}` });
+    await expect(empty).toBeVisible();
+    await expect(page.getByRole("menuitem").first()).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(empty).toBeVisible();
+    // The arrow keys move the selection: End is the last client, ArrowUp the one before it, ArrowDown back. The focus moves a moment
+    // after the key, so each step is an assertion that waits. (The agency may hold other clients too: positions come from the list.)
+    const items = await page.getByRole("menuitem").allTextContents();
+    expect(items.length).toBeGreaterThanOrEqual(2);
+    const selected = page.locator('[role="menuitem"]:focus');
+    await page.keyboard.press("End");
+    await expect(selected).toHaveText(items.at(-1)!);
+    await page.keyboard.press("ArrowUp");
+    await expect(selected).toHaveText(items.at(-2)!);
+    await page.keyboard.press("ArrowDown");
+    await expect(selected).toHaveText(items.at(-1)!);
+    // then to the empty client: Home, and one ArrowDown per client before it
+    await page.keyboard.press("Home");
+    await expect(selected).toHaveText(items[0]!);
+    for (let i = 0; i < items.findIndex((text) => text.includes(`Empty ${stamp}`)); i++) await page.keyboard.press("ArrowDown");
+    await expect(empty).toBeFocused();
+    await expect(empty).toHaveAttribute("data-highlighted", "");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientB}$`));
+    await expect(page.getByRole("button", { name: `Switch client. Current client: E2E Design Empty ${stamp}` })).toBeVisible();
+  });
+
+  test("long client name never widens the page", async ({ page }) => {
+    for (const [width, height] of [[1440, 900], [1280, 720], [1024, 800], [375, 812]] as const) {
+      await page.setViewportSize({ width, height });
+      // The pipeline board scrolls inside itself, not the page. The contact page's tables are Task 7's; they are checked from 768 px up.
+      for (const path of ["", "/contacts", "/pipelines", `/contacts/${seeded.contactId}`, "/settings/locations"]) {
+        if (width < 768 && path.startsWith("/contacts/")) continue;
+        await page.goto(`/clients/${clientA}${path}`);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${width}px ${path}`).toBe(true);
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
+    for (const path of ["/clients", "/tasks", "/packs"]) {
+      await page.goto(path);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), path).toBe(true);
+    }
+  });
+
+  test("icon rail and mobile navigation", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto(`/clients/${clientA}`);
+    await expect(page.locator("aside")).toHaveCSS("width", "256px");
+    await expect(page.getByRole("banner")).toHaveCSS("height", "64px");
+    await page.setViewportSize({ width: 1024, height: 800 });
+    await page.reload();
+    await expect(page.locator("aside")).toHaveCSS("width", "72px");
+    await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Pipelines", exact: true })).toBeVisible();
+    await expect(page.getByRole("img", { name: "Trifecta home" })).toHaveAttribute("src", /logo-mark-white/);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.reload();
+    await hydrated(page);
+    await expect(page.locator("aside")).toBeHidden();
+    await expect(page.getByRole("dialog")).toHaveCount(0); // closed: not in the page's accessibility tree
+    const open = page.getByRole("button", { name: "Open navigation" });
+    await open.click();
+    const sheet = page.getByRole("dialog", { name: "Navigation" });
+    await expect(sheet.getByRole("navigation", { name: "Main" })).toBeVisible();
+    await expect(sheet.getByRole("button", { name: "Close navigation" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await expect(open).toBeFocused();
+    // choosing a page closes the sheet
+    await open.click();
+    await sheet.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Contacts", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientA}/contacts$`));
+    await expect(page.getByRole("dialog")).toBeHidden();
+    // the client switcher opens inside the sheet (a modal dialog covers everything outside it), and choosing a client closes both
+    await open.click();
+    await sheet.getByRole("button", { name: /^Switch client/ }).click();
+    await page.getByRole("menuitem", { name: `E2E Design Empty ${stamp}` }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientB}$`));
+    await expect(page.getByRole("dialog")).toBeHidden();
+  });
+
+  test("theme switch persists; sign out from the user menu", async ({ page }) => {
+    await page.goto(`/clients/${clientA}`);
+    await hydrated(page);
+    await page.getByRole("button", { name: /e2e-design@example\.com/ }).click();
+    await page.getByRole("button", { name: "Dark" }).click();
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    await page.reload();
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    await hydrated(page);
+    await page.getByRole("button", { name: /e2e-design@example\.com/ }).click();
+    await expect(page.getByRole("button", { name: "Dark" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: "Light" })).toHaveAttribute("aria-pressed", "false");
+    await page.getByRole("button", { name: "Light" }).click();
+    await expect(page.locator("html")).not.toHaveClass(/\bdark\b/);
+    const cookie = (await page.context().cookies()).find((c) => c.name === "theme");
+    expect(cookie).toMatchObject({ value: "light", path: "/", sameSite: "Lax", httpOnly: true });
+    expect(cookie!.expires - Date.now() / 1000).toBeGreaterThan(364 * 24 * 3600);
+    await page.getByRole("button", { name: /e2e-design@example\.com/ }).click();
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page).toHaveURL(/\/login$/);
+  });
+
+  test("search entry opens the client's contact search, with no term in the address", async ({ page }) => {
+    await page.goto(`/clients/${clientA}`);
+    await hydrated(page);
+    await page.getByRole("link", { name: "Search contacts" }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientA}/contacts\\?search=1$`));
+    await expect(page.getByLabel("Search", { exact: true })).toBeFocused();
+    // already on the page that has the field: no navigation, the field takes focus
+    await page.getByLabel("Search", { exact: true }).blur();
+    await page.getByRole("link", { name: "Search contacts" }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientA}/contacts\\?search=1$`));
+    await expect(page.getByLabel("Search", { exact: true })).toBeFocused();
+    // on a client page without that field the link still goes to the contacts page
+    await page.goto(`/clients/${clientA}/pipelines`);
+    await page.getByRole("link", { name: "Search contacts" }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientA}/contacts\\?search=1$`));
   });
 });

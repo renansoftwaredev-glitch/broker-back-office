@@ -18,7 +18,8 @@ export const metadata = { title: "Contacts" };
 const param = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
 
 // Search text is deliberately not read from the URL: the search box sends it to a server action (see ContactList),
-// so a name, email or phone never lands in an address, a request log or the browser history.
+// so a name, email or phone never lands in an address, a request log or the browser history. `?search=1` (from the top bar's search
+// entry) only asks for the field to take focus.
 export default async function ContactsPage({ params, searchParams }: PageProps<"/clients/[clientId]/contacts">) {
   const clientId = parseId((await params).clientId);
   const query = await searchParams;
@@ -90,7 +91,7 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
       {segmentId && tag && <p role="status" className="text-sm">The tag does not apply while a segment is chosen.</p>}
       {problem && <p role="alert" className="text-destructive">{problem}</p>}
 
-      <ContactList clientId={clientId} tag={segmentId ? "" : tag} canSearch={!segmentId}>
+      <ContactList clientId={clientId} tag={segmentId ? "" : tag} canSearch={!segmentId} focusSearch={param(query.search) === "1"}>
         {contacts.length === 0 ? (
           problem ? null : filtered ? (
             <EmptyState icon={SearchX} title="No contacts match these filters">Change the tag or segment, or clear the filters.</EmptyState>

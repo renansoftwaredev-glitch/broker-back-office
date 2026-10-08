@@ -39,3 +39,16 @@ export const getClient = cache(async (clientId: number) => {
   );
   return client ?? notFound();
 });
+
+// The clients the user can see, by name. One query per request, shared by the app shell's sidebar and the client list. The raw result is
+// returned so that each caller decides what a failure means: the list shows the error page, the sidebar goes on with no clients.
+export const getClients = cache(async () => {
+  const supabase = await createServerSupabase();
+  return supabase.from("clients").select("id, name, timezone, pack_key, pack_version, status").order("name");
+});
+
+// Pack names for the sidebar, newest version first (so the first name seen for a key is the current one).
+export const getPackNames = cache(async () => {
+  const supabase = await createServerSupabase();
+  return supabase.from("packs").select("key, name").order("version", { ascending: false });
+});

@@ -12,13 +12,15 @@ export const owner = () => JSON.parse(readFileSync("tests/e2e/.auth/totp.json", 
 export const script = (name: string, ...args: string[]) =>
   execFileSync(process.execPath, ["--import", "tsx", `scripts/${name}.ts`, ...args], { encoding: "utf8" });
 
-// Waits until React has taken over every form on the page. A form filled and sent before that does a plain browser
-// submit instead of running its handler, which can put what was typed into the address bar. Call it after each
-// navigation and before the first fill.
+// Waits until React has taken over every form and every button on the page. A form filled and sent before that does a plain browser
+// submit instead of running its handler, which can put what was typed into the address bar; a button clicked before that does nothing
+// (the menus and switches of the app shell are buttons on pages without a form). Call it after each navigation and before the first
+// fill or click.
 export async function hydrated(page: Page) {
   await page.waitForFunction(() => {
-    const forms = [...document.querySelectorAll("form")];
-    return forms.length > 0 && forms.every((form) => Object.keys(form).some((key) => key.startsWith("__reactProps$")));
+    const live = (element: Element) => Object.keys(element).some((key) => key.startsWith("__reactProps$"));
+    const controls = [...document.querySelectorAll("form, button")];
+    return controls.length > 0 && controls.every(live);
   });
 }
 

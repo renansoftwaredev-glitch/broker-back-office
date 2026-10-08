@@ -12,7 +12,19 @@ type Shown = { q: string; page: number; contacts: ContactListRow[]; hasMore: boo
 
 // The search box and its results. The search text goes to a server action and never into the address bar, so it
 // stays out of request logs and browser history. With no search active, `children` (the page's own list) show.
-export function ContactList({ clientId, tag, canSearch, children }: { clientId: number; tag: string; canSearch: boolean; children: ReactNode }) {
+export function ContactList({
+  clientId,
+  tag,
+  canSearch,
+  focusSearch = false,
+  children,
+}: {
+  clientId: number;
+  tag: string;
+  canSearch: boolean;
+  focusSearch?: boolean; // the search field takes focus when the page opens
+  children: ReactNode;
+}) {
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [shown, setShown] = useState<Shown | null>(null);
 
@@ -34,7 +46,7 @@ export function ContactList({ clientId, tag, canSearch, children }: { clientId: 
       {canSearch ? (
         <form ref={formRef} role="search" aria-label="Search contacts" method="post" onSubmit={onSubmit} noValidate className="flex flex-wrap items-end gap-3">
           <div className="w-72 max-w-full">
-            <TextField label="Search" id="q" type="search" placeholder="Name, email or phone" autoComplete="off" error={fieldErrors.q} />
+            <TextField label="Search" id="q" type="search" placeholder="Name, email or phone" autoComplete="off" autoFocus={focusSearch} error={fieldErrors.q} />
           </div>
           <Button type="submit" variant="secondary" disabled={busy}>Search</Button>
           {shown && (

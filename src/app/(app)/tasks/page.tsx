@@ -73,7 +73,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
                   {task.due_at ? `Due ${formatDateTime(task.due_at, client?.timezone ?? "UTC")}` : "No due date"}
                 </p>
                 <p className="flex flex-wrap gap-x-4 text-sm">
-                  {client && <AppLink href={`/clients/${task.client_id}/contacts`}>{client.name}</AppLink>}
+                  {client && <AppLink href={`/clients/${task.client_id}`}>{client.name}</AppLink>}
                   {contact && task.contact_id && <AppLink href={`/clients/${task.client_id}/contacts/${task.contact_id}`}>{contactName(contact)}</AppLink>}
                   {deal && task.opportunity_id && <AppLink href={`/clients/${task.client_id}/opportunities/${task.opportunity_id}`}>{deal.name}</AppLink>}
                 </p>

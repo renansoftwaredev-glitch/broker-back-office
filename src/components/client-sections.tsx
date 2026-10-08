@@ -3,41 +3,34 @@
 import { usePathname } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 
-// The link to the page being shown is marked as the current page. A link to a section holding the page is marked as current too.
-function Sections({ label, links }: { label: string; links: { href: string; text: string; section?: string }[] }) {
-  const pathname = usePathname();
+// "Clients / <client>". On the client's dashboard the last item is the current page.
+export function ClientBreadcrumb({ clientId, name }: { clientId: number; name: string }) {
+  const href = `/clients/${clientId}`;
   return (
-    <nav aria-label={label} className="flex flex-wrap gap-4 text-sm">
-      {links.map(({ href, text, section }) => (
-        <AppLink
-          key={href}
-          href={href}
-          aria-current={section ? (pathname.startsWith(`${section}/`) ? "true" : undefined) : pathname === href ? "page" : undefined}
-        >
-          {text}
-        </AppLink>
-      ))}
+    <nav aria-label="Breadcrumb" className="meta flex flex-wrap items-center gap-2">
+      <AppLink href="/clients">Clients</AppLink>
+      <span aria-hidden="true">/</span>
+      <AppLink href={href} aria-current={usePathname() === href ? "page" : undefined} className="min-w-0 break-words">
+        {name}
+      </AppLink>
     </nav>
   );
 }
 
-// Links to a client's other pages. The dashboard is the breadcrumb's client link, so it is not repeated here.
-export function ClientSections({ clientId }: { clientId: number }) {
-  const base = `/clients/${clientId}`;
-  return (
-    <Sections
-      label="Client pages"
-      links={[
-        { href: `${base}/contacts`, text: "Contacts" },
-        { href: `${base}/pipelines`, text: "Pipelines" },
-        { href: `${base}/settings/locations`, text: "Settings", section: `${base}/settings` },
-      ]}
-    />
-  );
-}
-
+// The link to the page being shown is marked as the current page.
 export function SettingsSections({ clientId }: { clientId: number }) {
+  const pathname = usePathname();
   const base = `/clients/${clientId}/settings`;
-  const links = ["Locations", "Fields", "Pipelines", "Tags", "GHL", "Sync"].map((text) => ({ href: `${base}/${text.toLowerCase()}`, text }));
-  return <Sections label="Settings pages" links={links} />;
+  return (
+    <nav aria-label="Settings pages" className="flex flex-wrap gap-4 text-sm">
+      {["Locations", "Fields", "Pipelines", "Tags", "GHL", "Sync"].map((text) => {
+        const href = `${base}/${text.toLowerCase()}`;
+        return (
+          <AppLink key={href} href={href} aria-current={pathname === href ? "page" : undefined}>
+            {text}
+          </AppLink>
+        );
+      })}
+    </nav>
+  );
 }

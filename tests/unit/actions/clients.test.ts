@@ -16,6 +16,10 @@ vi.mock("@/lib/supabase/server", () => ({
   }),
 }));
 
+// revalidatePath only works inside a running Next request; here it is a spy.
+const revalidate = vi.hoisted(() => vi.fn());
+vi.mock("next/cache", () => ({ revalidatePath: revalidate }));
+
 import { createClientWithPack } from "@/lib/actions/clients";
 
 const valid = {
@@ -27,6 +31,7 @@ const valid = {
 };
 
 beforeEach(() => {
+  revalidate.mockReset();
   supabase.user = { id: "user-1" };
   supabase.memberships = [{ agency_id: 7 }];
   supabase.membershipError = null;
@@ -50,6 +55,18 @@ test("creates the client in the caller's agency with one database call", async (
     p_pack_key: "hvac",
     p_pack_version: 1,
   });
+});
+
+test("a created client refreshes the layout (the sidebar's client list), a failed create does not", async () => {
+  await createClientWithPack(valid);
+  expect(revalidate).toHaveBeenCalledOnce();
+  expect(revalidate).toHaveBeenCalledWith("/", "layout");
+  revalidate.mockReset();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  supabase.rpcResult = { data: null, error: { code: "XX000", message: "boom" } };
+  await createClientWithPack(valid);
+  await createClientWithPack({ ...valid, name: "" });
+  expect(revalidate).not.toHaveBeenCalled();
 });
 
 test("blank optional location fields become null; UTC is accepted", async () => {
