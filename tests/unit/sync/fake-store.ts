@@ -11,7 +11,7 @@ export const fieldDef = (o: Pick<Tables<"field_definitions">, "id" | "key" | "la
   ({ ...base, object: "contact", options: null, required: false, position: 0, ...o });
 export const company = (o: Pick<Tables<"companies">, "id" | "name">): Tables<"companies"> => ({ ...base, domain: null, custom: {}, ...o });
 export const contact = (o: Pick<Tables<"contacts">, "id"> & Partial<Tables<"contacts">>): Tables<"contacts"> =>
-  ({ ...base, location_id: null, company_id: null, first_name: null, last_name: null, email: null, phone: null, source: null, owner_user_id: null, tags: [], custom: {}, ...o });
+  ({ ...base, location_id: null, company_id: null, first_name: null, last_name: null, email: null, phone: null, source: null, owner_user_id: null, tags: [], custom: {}, imported_at: null, ...o });
 export const pipeline = (o: Pick<Tables<"pipelines">, "id" | "name">): Tables<"pipelines"> => ({ ...base, key: o.name.toLowerCase(), position: 0, ...o });
 export const stage = (o: Pick<Tables<"pipeline_stages">, "id" | "pipeline_id" | "name"> & Partial<Tables<"pipeline_stages">>): StageRow =>
   ({ ...base, key: o.name.toLowerCase(), position: 0, kind: "open", ...o });
@@ -115,7 +115,7 @@ export class FakeStore implements SyncStore {
       }
       if (row.missing_required.length > 0) return { contactId: null, created: false, tagsDropped: 0 };
       const id = this.nextId(this.contacts);
-      this.contacts.push(contact({ id, first_name: row.first_name, last_name: row.last_name, email: row.email, phone: row.phone, source: row.source, tags: row.tags.slice(0, MAX_TAGS), custom: row.custom }));
+      this.contacts.push(contact({ id, first_name: row.first_name, last_name: row.last_name, email: row.email, phone: row.phone, source: row.source, tags: row.tags.slice(0, MAX_TAGS), custom: row.custom, imported_at: STAMP })); // as import_contacts sets it
       return { contactId: id, created: true, tagsDropped: Math.max(row.tags.length - MAX_TAGS, 0) };
     });
   }

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(70);
+select plan(80);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -185,6 +185,24 @@ select is((select array[cardinality(tags)::text, tags[50]] from contacts where e
 select is((select array_agg(tags_dropped order by idx) from import_contacts((select a from fx),
   '[{"email":"fill@x.com","tags":["a","c"]},{"first_name":"Req","missing_required":["k"]},{"email":"plain@x.com","tags":["p"]}]'::jsonb)),
   array[0, 0, 0], 'a row that drops nothing, and a row that is not created, report 0');
+
+-- imported_at (design pass ruling D-R2): set when an import CREATES a contact and by nothing else, so the dashboard's "New leads this week" can leave imports out
+select col_type_is('public', 'contacts', 'imported_at', 'timestamp with time zone', 'imported_at is a timestamptz');
+select col_is_null('public', 'contacts', 'imported_at', 'imported_at may be null (a contact made by hand has none)');
+select is((select count(*) from contacts where client_id = (select a from fx) and lower(email) in ('john@x.com', 'many@x.com', 'plain@x.com') and imported_at = now()),
+  3::bigint, 'contacts an import created have imported_at set');
+select is((select count(*) from contacts where client_id = (select a from fx) and first_name = 'Anon' and imported_at is not null),
+  2::bigint, 'including rows with neither email nor phone');
+select is((select count(*) from contacts where client_id = (select a from fx) and first_name in ('PhoneOnly', 'Existing', 'Priority X', 'Priority Y', 'Tagful', 'Overfull') and imported_at is not null),
+  0::bigint, 'contacts an import only updated (their email, phone, tags and custom filled) keep imported_at null');
+select is((select count(*) from contacts where email = 'req@x.com' and imported_at is null), 0::bigint, 'a contact created by a later row has it too');
+create temp table r_ghl as select * from import_contacts((select a from fx), '[{"email":"ghl@x.com"}]'::jsonb, true);
+select is((select imported_at from contacts where email = 'ghl@x.com'), now(), 'a fill-only import (the GHL import) sets imported_at on the contacts it creates');
+select lives_ok($$insert into contacts (client_id, first_name) select a, 'Manual' from fx$$, 'a contact can be made by hand');
+select is((select imported_at from contacts where first_name = 'Manual' and client_id = (select a from fx)), null::timestamptz, 'and it has no imported_at');
+update contacts set imported_at = '2020-01-01T00:00:00Z' where email = 'many@x.com';
+create temp table r_again as select * from import_contacts((select a from fx), '[{"email":"many@x.com","last_name":"Again"}]'::jsonb);
+select is((select imported_at from contacts where email = 'many@x.com'), '2020-01-01T00:00:00Z'::timestamptz, 'a later import that matches the contact does not touch imported_at');
 
 -- overlapping imports into one client wait for each other: the transaction holds an advisory lock on the client
 select is(

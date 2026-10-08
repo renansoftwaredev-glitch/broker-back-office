@@ -2,7 +2,7 @@ import { statSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { expectColor } from "./helpers/color";
 import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
-import { createClientAsAdmin, createMember, createMemberInEmptyAgency, deleteAgency, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDesignData } from "./users";
+import { createClientAsAdmin, createMember, createMemberInEmptyAgency, deleteAgency, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDesignData, seedImportedContact } from "./users";
 
 test("login page: Trifecta title and icons, Petrona loaded, theme from the cookie", async ({ page, context, request }) => {
   await page.goto("/login");
@@ -75,6 +75,31 @@ test("a form error names the problem with an icon", async ({ page }) => {
   await expect(page.getByLabel("Email")).toHaveAttribute("aria-invalid", "true");
 });
 
+// The address of every link on a client page carries ids only: each path segment is a number or one of the app's route words, and each
+// query key is one of the app's own. Returns what is wrong with `href`, or null. (A name, an email or a phone number cannot pass.)
+const ROUTE_WORDS = new Set(["clients", "contacts", "pipelines", "settings", "tasks", "opportunities", "packs", "import", "sync", "ghl", "fields", "locations", "tags"]);
+const QUERY_KEYS = new Set(["view", "search", "segment", "tag", "page", "pipeline", "client"]);
+function hrefProblem(href: string): string | null {
+  const [path = "", query, ...more] = href.split("?");
+  if (more.length > 0 || !path.startsWith("/")) return "not a path with at most one query";
+  for (const segment of path.split("/").slice(1).filter(Boolean)) {
+    if (!/^\d+$/.test(segment) && !ROUTE_WORDS.has(segment)) return `segment "${segment}" is neither a number nor a route word`;
+  }
+  for (const pair of query === undefined ? [] : query.split("&")) {
+    const [key = "", value = "", ...rest] = pair.split("=");
+    if (rest.length > 0 || !QUERY_KEYS.has(key)) return `query key "${key}" is not allowed`;
+    if (!/^[a-z0-9-]*$/.test(value)) return `query value of "${key}" is not an id or a plain word`;
+  }
+  return null;
+}
+
+test("the link allow-list lets ids and route words through and refuses anything else", () => {
+  for (const ok of ["/clients", "/clients/12/contacts", "/clients/12/contacts/345", "/clients/12/settings/locations", "/tasks?client=12", "/clients/12/pipelines?view=list", "/clients/12/contacts?search=1&page=2&tag=vip&segment=3&pipeline=4"])
+    expect(hrefProblem(ok), ok).toBeNull();
+  for (const bad of ["/clients/12/contacts/dana", "/clients/dana-design", "/clients/12/contacts/dana@example.com", "/clients/12/other", "/clients/12/contacts?q=dana", "/clients/12/contacts?tag=Dana%20Design", "/clients/12/contacts?search=dana@x.com", "/tasks?client=12?x=1", "https://example.com/clients", "clients/12"])
+    expect(hrefProblem(bad), bad).not.toBeNull();
+});
+
 // ---- the design pass on seeded data: one client with a spread of deals, tasks and a consent (see seedDesignData), one empty client
 
 const memberEmail = "e2e-design@example.com"; // this spec's own member, with its own TOTP factor
@@ -82,6 +107,7 @@ const stamp = Date.now();
 const clientAName = `E2E Design ${stamp} Smith Heating and Air Conditioning of Greater Chicagoland`; // 72+ characters: later tasks check the long name
 const clientBName = `E2E Design Empty ${stamp}`;
 const elsewhereName = `E2E Design Elsewhere ${stamp}`; // made behind the page's back, see "a client created elsewhere"
+const bareName = `E2E Design No Pipelines ${stamp}`; // made without a pack, see "a client without pipelines"
 let member: Credentials;
 let clientA = 0;
 let clientB = 0;
@@ -113,6 +139,7 @@ test.describe.serial("design pass", () => {
     await deleteClientsNamed(clientAName);
     await deleteClientsNamed(clientBName);
     await deleteClientsNamed(elsewhereName);
+    await deleteClientsNamed(bareName);
     await deleteUserByEmail(memberEmail);
   });
   test.beforeEach(async ({ page }) => {
@@ -128,9 +155,10 @@ test.describe.serial("design pass", () => {
     seeded = await seedDesignData(clientA, memberEmail);
     expect(seeded.contactId).toBeGreaterThan(0);
     expect(seeded.dealId).toBeGreaterThan(0);
+    expect(await seedImportedContact(clientA)).toBeGreaterThan(0); // this week, but imported: the dashboard leaves it out of the new leads
 
     await page.goto(`/clients/${clientA}/contacts`);
-    for (const name of ["Dana Design", "Eli Design", "Fay Design", "Gus Design", "Old Design"]) {
+    for (const name of ["Dana Design", "Eli Design", "Fay Design", "Gus Design", "Old Design", "Ivy Design"]) {
       await expect(page.getByRole("link", { name })).toBeVisible();
     }
     await page.goto(`/clients/${clientA}/contacts/${seeded.contactId}`);
@@ -220,6 +248,10 @@ test.describe.serial("design pass", () => {
     await expect(kpis.locator("svg")).toHaveCount(5);
     await expect(kpis.getByRole("link", { name: "Open pipeline value $3,500.00" })).toBeVisible(); // each link is named by its label and value
     await expect(kpis.getByRole("link", { name: "Your tasks due today 2" })).toBeVisible();
+    // Four leads this week (Dana, Eli, Fay, Gus). Ivy, made this week by an import, is not one, and Old is from last week. The name is
+    // anchored on both sides of the number, so 40 or 5 would not pass.
+    await expect(kpis.getByRole("link", { name: /^New leads this week 4, Since / })).toBeVisible();
+    await expect(kpis.getByRole("link", { name: /^New leads this week 4, .*Google Ads 2 · Referral 1 · No source 1\. Open contacts$/ })).toBeVisible();
     await expect(page.getByRole("region", { name: "Service and install" })).toContainText("Open value by stage · 2 deals · $3,500.00");
     const due = page.getByRole("region", { name: "Due today" });
     await expect(due).toContainText("Design overdue");
@@ -242,7 +274,7 @@ test.describe.serial("design pass", () => {
     const all = (await hrefs(page.locator("a[href]"))) as string[];
     expect(all.length).toBeGreaterThan(8);
     for (const href of all.filter((href) => !href.startsWith("#"))) {
-      expect(href).toMatch(/^\/(clients|tasks|packs)(\/[a-z0-9-]+)*(\?[a-z0-9=&-]+)?$/);
+      expect(hrefProblem(href), href).toBeNull();
       expect(href).not.toMatch(/@|\d{7,}|dana|design/i);
     }
   });
@@ -260,6 +292,24 @@ test.describe.serial("design pass", () => {
     await expect(page.getByRole("region", { name: "Service and install" })).toContainText("Open value by stage · 0 deals · $0.00");
     await expect(page.getByText("No tasks due today", { exact: true })).toBeVisible();
     await expect(page.getByText("Tasks assigned to you that are due today or overdue show here.")).toBeVisible();
+  });
+
+  test("a client without pipelines: the dashboard says so instead of drawing a stage panel", async ({ page }) => {
+    const id = await createClientAsAdmin(bareName); // no pack, so no pipelines
+    await page.goto(`/clients/${id}`);
+    await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
+    await expect(page.getByText("No pipelines yet", { exact: true })).toBeVisible();
+    await expect(page.getByText("Pipelines come from the client's industry pack.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "No pipelines yet" })).toHaveCount(0); // a paragraph, like the other empty states
+    await expect(page.getByRole("region", { name: "Service and install" })).toHaveCount(0);
+    // the rest of the page still works: the numbers are zero and the task panel has its own empty state
+    const kpis = page.getByRole("region", { name: "Key numbers" });
+    await expect(kpis).toContainText("$0.00");
+    await expect(kpis).toContainText("0 open deals");
+    await expect(kpis.getByRole("link", { name: /^New leads this week 0, / })).toBeVisible();
+    await expect(kpis).not.toContainText("NaN");
+    await expect(page.getByText("No tasks due today", { exact: true })).toBeVisible();
+    await deleteClientsNamed(bareName);
   });
 
   test("sidebar: one Main navigation, current page marked", async ({ page }) => {
@@ -367,7 +417,9 @@ test.describe.serial("design pass", () => {
     await expect(trigger).toHaveAttribute("aria-expanded", "true");
     const empty = page.getByRole("menuitem", { name: `E2E Design Empty ${stamp}` });
     await expect(empty).toBeVisible();
-    await page.keyboard.type("E2E Design Empty"); // type-ahead matches the start of a client's name (spaces included)
+    // type-ahead matches the start of a client's name (spaces included). This run's stamp is in what is typed, so a client an earlier run
+    // left behind ("E2E Design Empty <older stamp>") cannot be the match.
+    await page.keyboard.type(`E2E Design Empty ${stamp}`);
     await expect(empty).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(trigger).toHaveAttribute("aria-expanded", "false");
@@ -497,9 +549,13 @@ test.describe.serial("design pass", () => {
     await expect(page).toHaveURL(/\/login$/);
   });
 
-  test("a theme change that fails says so and leaves the menu open", async ({ page }) => {
+  test("a theme change that fails says so, logs only a code, says so again on a repeat, and leaves the menu open", async ({ page }) => {
     await page.goto(`/clients/${clientA}`);
     await hydrated(page);
+    const logged: unknown[][] = [];
+    page.on("console", async (message) => {
+      if (message.type() === "error" && message.text().startsWith("could not change the theme")) logged.push(await Promise.all(message.args().map((arg) => arg.jsonValue())));
+    });
     await page.route("**/*", (route) => (route.request().headers()["next-action"] ? route.abort() : route.continue())); // every server action fails
     await page.getByRole("button", { name: /e2e-design@example\.com/ }).click();
     await page.getByRole("button", { name: "Dark" }).click();
@@ -508,10 +564,49 @@ test.describe.serial("design pass", () => {
     await expect(alert.locator("svg")).toHaveAttribute("aria-hidden", "true");
     await expect(page.getByRole("button", { name: "Light" })).toBeVisible(); // still open
     await expect(page.locator("html")).not.toHaveClass(/\bdark\b/);
+    // the message is the buttons' description, so it is read with them
+    await expect(alert).toHaveAttribute("id", "theme-error");
+    for (const name of ["Light", "Dark"]) await expect(page.getByRole("button", { name })).toHaveAttribute("aria-describedby", "theme-error");
+    // the log holds a short code and nothing the failure said (a message can carry data)
+    await expect.poll(() => logged.length).toBe(1);
+    expect(logged[0]).toEqual(["could not change the theme", { code: expect.stringMatching(/^[A-Za-z]+$/) }]);
+    expect(JSON.stringify(logged)).not.toMatch(/fetch|http|\//i);
+
+    // The same failure again is a new alert, not the old one left in place, so a screen reader announces it a second time.
+    await alert.evaluate((element) => element.setAttribute("data-first", ""));
+    await page.getByRole("button", { name: "Dark" }).click();
+    await expect(page.locator('[role="alert"]:not([data-first])').filter({ hasText: "Could not change the theme" })).toHaveText("Could not change the theme. Try again.");
+    await expect.poll(() => logged.length).toBe(2);
+
     await page.unroute("**/*");
     await page.getByRole("button", { name: "Dark" }).click(); // and trying again works
     await expect(page.locator("html")).toHaveClass(/\bdark\b/);
     await expect(alert).toHaveCount(0);
+  });
+
+  test("the theme buttons are disabled while a change is pending, so it is sent once", async ({ page }) => {
+    await page.goto(`/clients/${clientA}`);
+    await hydrated(page);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const sent: string[] = [];
+    await page.route("**/*", async (route) => {
+      if (!route.request().headers()["next-action"]) return route.continue();
+      sent.push(route.request().url());
+      await held;
+      await route.continue();
+    });
+    await page.getByRole("button", { name: /e2e-design@example\.com/ }).click();
+    await page.getByRole("button", { name: "Dark" }).click();
+    await expect(page.getByRole("button", { name: "Dark" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Light" })).toBeDisabled();
+    await page.getByRole("button", { name: "Dark" }).click({ force: true }); // a click on a disabled button does nothing
+    await page.waitForTimeout(300);
+    expect(sent).toHaveLength(1);
+    release();
+    await expect(page.locator("html")).toHaveClass(/\bdark\b/);
+    await expect(page.getByRole("button", { name: "Dark" })).toHaveCount(0); // the menu closed on success
+    await page.unroute("**/*");
   });
 
   test("search entry opens the client's contact search, with no term in the address", async ({ page }) => {

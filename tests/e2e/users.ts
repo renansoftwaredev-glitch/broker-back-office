@@ -135,6 +135,16 @@ export async function seedDesignData(clientId: number, assigneeEmail: string): P
   return { contactId: dana, dealId: deals.find((d) => d.name === "Design open A")!.id };
 }
 
+// One contact created by an import this week, through the same import_contacts RPC the CSV screen and the GHL import call. The dashboard
+// must not count it as a new lead. It has a source, so a wrong count would also show in the source breakdown. Returns its id.
+export async function seedImportedContact(clientId: number): Promise<number> {
+  const { data, error } = await adminClient().rpc("import_contacts", { p_client_id: clientId, p_rows: [{ first_name: "Ivy", last_name: "Design", source: "Google Ads" }] });
+  if (error) throw error;
+  const row = data?.[0];
+  if (!row?.created || row.contact_id === null) throw new Error("The import did not create the contact");
+  return row.contact_id;
+}
+
 // Deletes one agency; its members' memberships and all its clients' data go with it (on delete cascade).
 export async function deleteAgency(id: number) {
   const { error } = await adminClient().from("agencies").delete().eq("id", id);
@@ -179,14 +189,18 @@ export async function createClientAsAdmin(name: string): Promise<number> {
 
 const EMPTY_AGENCY = "E2E Empty Agency";
 
+// Removes the agency a crashed run may have left behind (exactly this name, nothing else). Global setup calls it before createMember, which
+// refuses to run while a second agency exists.
+export async function deleteStaleEmptyAgency() {
+  const { error } = await adminClient().from("agencies").delete().eq("name", EMPTY_AGENCY);
+  if (error) throw error;
+}
+
 // A member of an agency of their own that has no clients, for the screens an empty agency shows. The suite expects a single agency
-// (createMember refuses otherwise), so remove it with deleteAgency(agencyId) as soon as the test is done. An agency a crashed run left
-// behind is removed first.
+// (createMember refuses otherwise), so remove it with deleteAgency(agencyId) as soon as the test is done.
 export async function createMemberInEmptyAgency(email: string): Promise<{ email: string; password: string; agencyId: number }> {
   const admin = adminClient();
   await deleteUserByEmail(email);
-  const { error: staleError } = await admin.from("agencies").delete().eq("name", EMPTY_AGENCY);
-  if (staleError) throw staleError;
   const password = randomPassword();
   const { data: created, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
   if (error) throw error;

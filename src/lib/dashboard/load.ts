@@ -43,8 +43,12 @@ export async function loadDashboard(
 
   // The viewer's open tasks of this client: the same set as /tasks?client=<id>.
   const myTasks = () => supabase.from("tasks").select("id", { count: "exact", head: true }).match({ client_id: clientId, assignee_user_id: userId }).is("done_at", null);
-  // TODO(parity Task 21): leave out trashed contacts (deleted_at is null) here, and the deals of trashed contacts from the open and won sums.
-  const newLeads = () => supabase.from("contacts").select("id", { count: "exact", head: true }).eq("client_id", clientId).gte("created_at", week.start).lt("created_at", week.end);
+  // A new lead is a contact made this week by hand: one an import created (imported_at is set) is not, so both contacts queries below, the
+  // count and the source breakdown, filter imported_at is null.
+  // TODO(parity Task 21): leave out trashed contacts (deleted_at is null) in BOTH contacts queries (the new-leads count here and the lead
+  // sources below), and the deals of trashed contacts from the open and won sums.
+  const newLeads = () =>
+    supabase.from("contacts").select("id", { count: "exact", head: true }).eq("client_id", clientId).is("imported_at", null).gte("created_at", week.start).lt("created_at", week.end);
 
   const [pipelines, stages, openDeals, wonDeals, leadCount, leadSources, overdue, today, due] = await Promise.all([
     supabase.from("pipelines").select("id, name").eq("client_id", clientId).order("position").order("id"),
@@ -63,7 +67,15 @@ export async function loadDashboard(
     // Only the newest LEAD_SOURCE_LIMIT leads of the week: the count above is exact, the source breakdown is of these.
     allRows(
       (from, to) =>
-        supabase.from("contacts").select("id, source").eq("client_id", clientId).gte("created_at", week.start).lt("created_at", week.end).order("id", { ascending: false }).range(from, to),
+        supabase
+          .from("contacts")
+          .select("id, source")
+          .eq("client_id", clientId)
+          .is("imported_at", null)
+          .gte("created_at", week.start)
+          .lt("created_at", week.end)
+          .order("id", { ascending: false })
+          .range(from, to),
       "load the lead sources",
       LEAD_SOURCE_LIMIT,
     ),

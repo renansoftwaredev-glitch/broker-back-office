@@ -8,9 +8,9 @@ import type { DueTask } from "@/lib/dashboard/load";
 import { type DashboardSummary, LEAD_SOURCE_LIMIT } from "@/lib/dashboard/summary";
 import { formatMoney } from "@/lib/format";
 
-const number = (n: number) => n.toLocaleString("en-US");
+const formatCount = (n: number) => n.toLocaleString("en-US");
 /** "1 deal", "2 deals". */
-const count = (n: number, word: string) => `${number(n)} ${word}${n === 1 ? "" : "s"}`;
+const count = (n: number, word: string) => `${formatCount(n)} ${word}${n === 1 ? "" : "s"}`;
 
 type Cell = { label: string; value: string; parts: string[]; alert?: string; note?: string; href: string; action: string };
 
@@ -29,18 +29,18 @@ export function KeyNumbers({ clientId, summary, tasks, since }: { clientId: numb
     },
     {
       label: "Your tasks due today",
-      value: number(tasks.today + tasks.overdue),
+      value: formatCount(tasks.today + tasks.overdue),
       // Overdue is only an alert when there is something overdue: a red "0 overdue" would be a false alarm.
-      parts: [`${number(tasks.today)} today`, ...(tasks.overdue > 0 ? [] : ["0 overdue"])],
-      alert: tasks.overdue > 0 ? `${number(tasks.overdue)} overdue` : undefined,
+      parts: [`${formatCount(tasks.today)} today`, ...(tasks.overdue > 0 ? [] : ["0 overdue"])],
+      alert: tasks.overdue > 0 ? `${formatCount(tasks.overdue)} overdue` : undefined,
       href: `/tasks?client=${clientId}`,
       action: "Open your task list",
     },
     {
       label: "New leads this week",
-      value: number(leads.count),
-      parts: [`Since ${since}`, ...leads.sources.map((source) => `${source.label} ${number(source.count)}`)],
-      note: leads.count > LEAD_SOURCE_LIMIT ? `Based on the newest ${number(LEAD_SOURCE_LIMIT)} leads` : undefined,
+      value: formatCount(leads.count),
+      parts: [`Since ${since}`, ...leads.sources.map((source) => `${source.label} ${formatCount(source.count)}`)],
+      note: leads.count > LEAD_SOURCE_LIMIT ? `Based on the newest ${formatCount(LEAD_SOURCE_LIMIT)} leads` : undefined,
       href: `${base}/contacts`,
       action: "Open contacts",
     },

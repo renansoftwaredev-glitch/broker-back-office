@@ -103,6 +103,60 @@ describe("localPeriod", () => {
   it("month in December ends on January 1 of the next year", () => {
     expect(localPeriod("month", new Date("2026-12-15T12:00:00Z"), CHICAGO)).toEqual({ start: "2026-12-01T06:00:00.000Z", end: "2027-01-01T06:00:00.000Z" });
   });
+
+  describe("around the fall-back change in Chicago (2026-11-01 02:00 CDT -> 01:00 CST)", () => {
+    // Monday Oct 26 00:00 CDT (UTC-5) to Monday Nov 2 00:00 CST (UTC-6): the week is 169 hours long.
+    const week = { start: "2026-10-26T05:00:00.000Z", end: "2026-11-02T06:00:00.000Z" };
+    it("a week holding the change is the same from a day before it, the day itself and the Monday after", () => {
+      for (const now of ["2026-10-26T05:00:00Z", "2026-10-28T12:00:00Z", "2026-11-01T12:00:00Z", "2026-11-02T05:59:59Z"])
+        expect(localPeriod("week", new Date(now), CHICAGO), now).toEqual(week);
+      expect(localPeriod("week", new Date("2026-11-02T06:00:00Z"), CHICAGO).start).toBe("2026-11-02T06:00:00.000Z"); // the next week starts on the dot
+      expect(Date.parse(week.end) - Date.parse(week.start)).toBe(169 * 3_600_000);
+    });
+    it("November starts in CDT and ends in CST", () => {
+      for (const now of ["2026-11-01T05:00:00Z", "2026-11-01T12:00:00Z", "2026-11-15T12:00:00Z"])
+        expect(localPeriod("month", new Date(now), CHICAGO), now).toEqual({ start: "2026-11-01T05:00:00.000Z", end: "2026-12-01T06:00:00.000Z" });
+    });
+    it("October ends at the first instant of November 1 in CDT, before the clocks go back", () => {
+      expect(localPeriod("month", new Date("2026-10-31T12:00:00Z"), CHICAGO)).toEqual({ start: "2026-10-01T05:00:00.000Z", end: "2026-11-01T05:00:00.000Z" });
+    });
+  });
+
+  describe("Asia/Kolkata (UTC+5:30, no daylight saving)", () => {
+    const KOLKATA = "Asia/Kolkata";
+    it("day, week and month start at local midnight, 18:30 UTC the evening before", () => {
+      expect(localPeriod("day", new Date("2026-10-08T15:00:00Z"), KOLKATA)).toEqual({ start: "2026-10-07T18:30:00.000Z", end: "2026-10-08T18:30:00.000Z" });
+      expect(localPeriod("week", new Date("2026-10-08T15:00:00Z"), KOLKATA)).toEqual({ start: "2026-10-04T18:30:00.000Z", end: "2026-10-11T18:30:00.000Z" });
+    });
+    it("the local date decides the period: 19:00 UTC on Oct 31 is already November 1 (a Sunday) in India", () => {
+      const now = new Date("2026-10-31T19:00:00Z");
+      expect(localPeriod("month", now, KOLKATA)).toEqual({ start: "2026-10-31T18:30:00.000Z", end: "2026-11-30T18:30:00.000Z" });
+      expect(localPeriod("week", now, KOLKATA)).toEqual({ start: "2026-10-25T18:30:00.000Z", end: "2026-11-01T18:30:00.000Z" });
+    });
+  });
+
+  // A zone whose clocks jump over midnight: the day that would start at 00:00 starts at 01:00, the first instant that day has. (The checks
+  // on `reads` make the test itself show that midnight is skipped on that date, so a change in the zone data cannot leave it passing for
+  // the wrong reason.)
+  describe("a day whose midnight is skipped", () => {
+    const reads = (iso: string, timeZone: string) => new Intl.DateTimeFormat("en-US", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(iso));
+    it("America/Santiago, Sunday 2026-09-06: 23 hours, from 01:00 to the next midnight", () => {
+      const SANTIAGO = "America/Santiago";
+      expect(reads("2026-09-06T03:59:59.999Z", SANTIAGO)).toBe("23:59"); // Saturday's last minute...
+      expect(reads("2026-09-06T04:00:00.000Z", SANTIAGO)).toBe("01:00"); // ...and the next instant already reads 01:00
+      expect(localPeriod("day", new Date("2026-09-06T12:00:00Z"), SANTIAGO)).toEqual({ start: "2026-09-06T04:00:00.000Z", end: "2026-09-07T03:00:00.000Z" });
+      expect(localPeriod("day", new Date("2026-09-05T12:00:00Z"), SANTIAGO)).toEqual({ start: "2026-09-05T04:00:00.000Z", end: "2026-09-06T04:00:00.000Z" }); // Saturday ends where Sunday starts
+      // the week and the month that hold the skipped midnight are bounded by real midnights (UTC-4 before, UTC-3 after)
+      expect(localPeriod("week", new Date("2026-09-06T12:00:00Z"), SANTIAGO)).toEqual({ start: "2026-08-31T04:00:00.000Z", end: "2026-09-07T03:00:00.000Z" });
+      expect(localPeriod("month", new Date("2026-09-06T12:00:00Z"), SANTIAGO)).toEqual({ start: "2026-09-01T04:00:00.000Z", end: "2026-10-01T03:00:00.000Z" });
+    });
+    it("America/Havana, Sunday 2026-03-08: 23 hours, from 01:00", () => {
+      const HAVANA = "America/Havana";
+      expect(reads("2026-03-08T04:59:59.999Z", HAVANA)).toBe("23:59");
+      expect(reads("2026-03-08T05:00:00.000Z", HAVANA)).toBe("01:00");
+      expect(localPeriod("day", new Date("2026-03-08T12:00:00Z"), HAVANA)).toEqual({ start: "2026-03-08T05:00:00.000Z", end: "2026-03-09T04:00:00.000Z" });
+    });
+  });
 });
 
 describe("cityOf", () => {

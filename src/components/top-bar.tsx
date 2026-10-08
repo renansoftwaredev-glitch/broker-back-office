@@ -94,15 +94,24 @@ function UserMenu({ email }: { email: string }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [dark, setDark] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  // The number of the failure that is on screen. A second failure with the same words is a new alert (the key changes), so a screen
+  // reader announces it again; an alert whose text stays the same is announced once.
+  const [problem, setProblem] = useState<number | null>(null);
+  const failures = useRef(0);
 
-  // The menu stays open on a failure, so the message is where the user is looking.
+  // The menu stays open on a failure, so the message is where the user is looking. The buttons are off while the change is sent, so one
+  // click is one request.
   async function choose(theme: "light" | "dark") {
+    setPending(true);
     try {
       await setTheme(theme);
-    } catch {
-      setProblem("Could not change the theme. Try again.");
+    } catch (error) {
+      console.error("could not change the theme", { code: error instanceof Error ? error.name : "UNKNOWN" }); // the code only: never the message
+      setProblem(++failures.current);
       return;
+    } finally {
+      setPending(false);
     }
     setOpen(false);
     router.refresh(); // the root layout reads the cookie, so the page re-renders with the other theme
@@ -134,7 +143,17 @@ function UserMenu({ email }: { email: string }) {
             {(["light", "dark"] as const).map((theme) => {
               const pressed = dark === (theme === "dark");
               return (
-                <Button key={theme} type="button" variant="outline" size="sm" aria-pressed={pressed} className="aria-pressed:bg-accent" onClick={() => choose(theme)}>
+                <Button
+                  key={theme}
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  aria-pressed={pressed}
+                  aria-describedby={problem === null ? undefined : "theme-error"}
+                  disabled={pending}
+                  className="aria-pressed:bg-accent"
+                  onClick={() => choose(theme)}
+                >
                   {pressed && <Check aria-hidden="true" />}
                   {theme === "dark" ? "Dark" : "Light"}
                 </Button>
@@ -142,7 +161,7 @@ function UserMenu({ email }: { email: string }) {
             })}
           </div>
         </div>
-        <FormError id="theme-error" message={problem} />
+        <FormError key={problem} id="theme-error" message={problem === null ? null : "Could not change the theme. Try again."} />
         <SignOutButton />
       </PopoverContent>
     </Popover>
