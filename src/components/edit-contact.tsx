@@ -13,9 +13,9 @@ function Form({ contactId, values, ...rest }: Props) {
 }
 
 // The contact's edit form behind a disclosure (keyboard operable), closed again once the changes are saved.
-export function EditContact(props: Props) {
+export function EditContact({ flat, ...props }: Props & { flat?: boolean }) {
   return (
-    <Collapsible title="Edit contact">
+    <Collapsible flat={flat} title="Edit contact">
       <Form {...props} />
     </Collapsible>
   );

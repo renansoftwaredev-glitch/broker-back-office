@@ -262,10 +262,15 @@ test.describe.serial("design pass", () => {
     expect(timeline!.x).toBeLessThan(right!.x);
     expect(Math.round(about!.width)).toBe(316);
     expect(Math.round(right!.width)).toBe(328);
-    // below 1400 px the columns stack in the same order (Edit contact and Details, then the timeline, then Tasks and the rest)
+    expect(Math.round((await page.getByRole("region", { name: "Consents", exact: true }).boundingBox())!.x)).toBe(Math.round(about!.x));
+    // the side tables fit their 316/328 px columns: nothing scrolls sideways inside a card
+    for (const name of ["Consent in force", "Opportunities"]) {
+      expect(await page.getByRole("table", { name }).evaluate((table) => table.parentElement!.scrollWidth <= table.parentElement!.clientWidth)).toBe(true);
+    }
+    // below 1400 px the columns stack in the same order (the contact's record, then the timeline, then Tasks and deals)
     await page.setViewportSize({ width: 1280, height: 900 });
     const [one, two, three] = await Promise.all(
-      ["Details", "Notes and timeline", "Consents"].map((name) => page.getByRole("region", { name, exact: true }).boundingBox()),
+      ["Consents", "Notes and timeline", "Tasks"].map((name) => page.getByRole("region", { name, exact: true }).boundingBox()),
     );
     expect(one!.y).toBeLessThan(two!.y);
     expect(two!.y).toBeLessThan(three!.y);

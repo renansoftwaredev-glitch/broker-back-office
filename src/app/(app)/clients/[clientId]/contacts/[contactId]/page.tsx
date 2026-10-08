@@ -64,7 +64,8 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     custom: Object.fromEntries(fieldDefs.map((def) => [def.key, customFormValue(def.type, custom[def.key])])),
   };
 
-  // Three columns from 1400 px wide (316 px, flexible, 328 px), one column below that. The DOM order is the visual order and the focus order.
+  // Three columns from 1400 px wide (316 px, flexible, 328 px), one column below that: the contact's record (details, fields, consent),
+  // then the timeline, then the work on it (tasks, deals). The DOM order is the visual order and the focus order.
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-col gap-2">
@@ -77,8 +78,6 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
 
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 min-[1400px]:grid-cols-[316px_minmax(0,1fr)_328px]">
         <div className="flex min-w-0 flex-col gap-6">
-          <EditContact clientId={clientId} contactId={contactId} fields={fieldDefs} tagOptions={client.tag_options} values={values} />
-
           <Section id="details" title="Details">
             <Details
               items={[
@@ -89,6 +88,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
                 ["Added", when(contact.created_at)],
               ]}
             />
+            <EditContact flat clientId={clientId} contactId={contactId} fields={fieldDefs} tagOptions={client.tag_options} values={values} />
           </Section>
 
           {fieldDefs.length > 0 && (
@@ -96,6 +96,54 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
               <CustomFields defs={fieldDefs} values={custom} />
             </Section>
           )}
+
+          <Section id="consents" title="Consents">
+            {inForce.length === 0 ? (
+              <p className="meta">No consent has been recorded for this contact.</p>
+            ) : (
+              <div className="-mx-5 overflow-x-auto [&_.data-table_:is(th,td)]:px-2">
+                <table className="data-table">
+                  <caption className="sr-only">Consent in force</caption>
+                  <thead>
+                    <tr>
+                      {["Consent", "Status", "Recorded"].map((heading) => <th key={heading} scope="col">{heading}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {inForce.map((c) => (
+                      <tr key={c.id}>
+                        <td>
+                          {CHANNEL[c.channel as keyof typeof CHANNEL] ?? c.channel}, {c.purpose}
+                          {c.source && <span className="meta block">Source: {c.source}</span>}
+                        </td>
+                        <td><StatusBadge status={c.status} /></td>
+                        <td className="tabular-nums">{when(c.captured_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {consentRows.length > inForce.length && (
+              <Collapsible flat title={`Consent history (${consentRows.length} entries)`}>
+                <ul className="flex flex-col gap-2 text-sm">
+                  {consentRows.map((c) => (
+                    <li key={c.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="tabular-nums">{when(c.captured_at)}:</span>
+                      <StatusBadge status={c.status} />
+                      <span className="min-w-0 break-words">
+                        {c.channel} {c.purpose}
+                        {c.source ? `, source ${c.source}` : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </Collapsible>
+            )}
+            <Collapsible flat title="Record consent">
+              <ConsentForm contactId={contactId} />
+            </Collapsible>
+          </Section>
         </div>
 
         <div className="flex min-w-0 flex-col gap-6">
@@ -126,7 +174,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
                   <caption className="sr-only">Opportunities</caption>
                   <thead>
                     <tr>
-                      {["Name", "Stage", "Status", "Value"].map((heading) => <th key={heading} scope="col" className={heading === "Value" ? "num" : undefined}>{heading}</th>)}
+                      {["Name", "Status", "Value"].map((heading) => <th key={heading} scope="col" className={heading === "Value" ? "num" : undefined}>{heading}</th>)}
                     </tr>
                   </thead>
                   <tbody>
@@ -134,8 +182,8 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
                       <tr key={o.id}>
                         <th scope="row">
                           <AppLink href={`/clients/${clientId}/opportunities/${o.id}`}>{o.name}</AppLink>
+                          <span className="meta block font-normal">{stageNames.get(o.stage_id)}</span>
                         </th>
-                        <td>{stageNames.get(o.stage_id)}</td>
                         <td><StatusBadge status={o.status} /></td>
                         <td className="num">{formatMoney(o.value_cents)}</td>
                       </tr>
@@ -153,52 +201,6 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
             )}
           </Section>
 
-          <Section id="consents" title="Consents">
-            {inForce.length === 0 ? (
-              <p className="meta">No consent has been recorded for this contact.</p>
-            ) : (
-              <div className="-mx-5 overflow-x-auto [&_.data-table_:is(th,td)]:px-2">
-                <table className="data-table">
-                  <caption className="sr-only">Consent in force</caption>
-                  <thead>
-                    <tr>
-                      {["Channel", "Purpose", "Status", "Source", "Recorded"].map((heading) => <th key={heading} scope="col">{heading}</th>)}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {inForce.map((c) => (
-                      <tr key={c.id}>
-                        <td>{CHANNEL[c.channel as keyof typeof CHANNEL] ?? c.channel}</td>
-                        <td>{c.purpose}</td>
-                        <td><StatusBadge status={c.status} /></td>
-                        <td>{c.source}</td>
-                        <td className="tabular-nums">{when(c.captured_at)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {consentRows.length > inForce.length && (
-              <Collapsible flat title={`Consent history (${consentRows.length} entries)`}>
-                <ul className="flex flex-col gap-2 text-sm">
-                  {consentRows.map((c) => (
-                    <li key={c.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <span className="tabular-nums">{when(c.captured_at)}:</span>
-                      <StatusBadge status={c.status} />
-                      <span className="min-w-0 break-words">
-                        {c.channel} {c.purpose}
-                        {c.source ? `, source ${c.source}` : ""}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </Collapsible>
-            )}
-            <Collapsible flat title="Record consent">
-              <ConsentForm contactId={contactId} />
-            </Collapsible>
-          </Section>
         </div>
       </div>
     </div>
