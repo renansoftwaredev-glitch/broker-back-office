@@ -10,13 +10,16 @@ Business model: a client stops paying for the separate tools they use today and 
 
 ## Sub-projects, in build order
 
+Order from 2026-10-08 (Renan): design pass (1c), then Agency HQ (1d), then the Proposal Generator (2), then the GHL parity pack (1a), then #3 onward. The agency side comes first because it is how Trifecta runs and sells; the client side already works.
+
 | # | Sub-project | Status |
 |---|---|---|
-| 1 | Core CRM + industry pack engine + GHL import/export | In progress (`feat/core-crm`, plan `docs/superpowers/plans/2026-10-07-core-crm.md`) |
-| 1a | GHL parity pack (roles, trash, smart lists, search, deal views, bulk actions, CSV export, merge, deal import) | Approved; plan `docs/superpowers/plans/2026-10-08-ghl-parity-pack.md` (Tasks 19–39), after core Task 18 |
+| 1 | Core CRM + industry pack engine + GHL import/export | Done, merged to main (plan `docs/superpowers/plans/2026-10-07-core-crm.md`) |
+| 1d | Agency HQ: one agency dashboard across all clients (new leads, open pipeline, won this month, overdue tasks, GHL sync health; flags clients that need attention) | Approved 2026-10-08 to come right after the design pass; spec not started |
+| 2 | Business Breakdown & Proposal Generator | Approved 2026-10-08 to follow Agency HQ, before the parity pack; requirements below |
+| 1a | GHL parity pack (roles, trash, smart lists, search, deal views, bulk actions, CSV export, merge, deal import) | Approved; plan `docs/superpowers/plans/2026-10-08-ghl-parity-pack.md` (Tasks 19–39); runs after the Proposal Generator (Renan, 2026-10-08) |
 | 1b | Guided client onboarding, Phase 1 (industry → pack, contacts, setup checklist) | Proposed, awaiting approval |
-| 1c | Design pass: premium Trifecta look (GHL-familiar layout, own branding, brass accent) | Direction approved (`docs/design/`); runs before/alongside parity Tasks 19–22 |
-| 2 | Business Breakdown & Proposal Generator | Requirements below; spec not started |
+| 1c | Design pass: premium Trifecta look (GHL-familiar layout, own branding, brass accent) | In progress on `feat/ghl-parity` (plan `docs/superpowers/plans/2026-10-08-design-pass.md`, Tasks 1–7 done) |
 | 3 | Conversations inbox + AI receptionist + instant text-back | Not started |
 | 3b | Hiring pack (gap G1): applicant pipeline, application form, AI screening texts, interview booking | Approved to follow #3 (Renan, 2026-10-08); employment-law review first |
 | 4 | Automation engine (workflows) + integrations hub + custom objects | Not started (added 2026-10-07, see below) |
