@@ -339,7 +339,7 @@ test("a job paused by the cap does not hold up the others", async () => {
 
 // ---------------------------------------------------------------- bounded batches and a lock that is not lost
 
-test("a GHL that never answers: the batch ends within the budget plus 25 s, with its progress saved and the lock released", async () => {
+test("a GHL that never answers: the batch ends within the budget plus 25 s, the cut-off record is not failed and not passed, and the lock is released", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const { client, id } = await jobFor(3);
   // A fetch that waits until the client's timeout aborts it. The client is the real one, given the batch deadline.
@@ -359,12 +359,18 @@ test("a GHL that never answers: the batch ends within the budget plus 25 s, with
   expect(elapsed).toBeLessThan(budgetMs + 25_000);
   const job = await fx.jobRow(id);
   expect(job).toMatchObject({ status: "running", locked_until: null, failures: 0, cursor: { phase: "contacts" } });
-  expect(job.counts).toMatchObject({ contacts: { failed: 1 } }); // the call that was cut off is a failed record, as any other failure
-  expect((job.cursor as { afterId: number }).afterId).toBeGreaterThan(0); // and the batch stopped after it, with its progress saved
-  expect(job.last_batch_at).not.toBeNull();
+  // P6 (review minor m1): the call the deadline cut off says nothing about the record. It is not counted failed or created, no error is
+  // logged for it, and the cursor stays before it, so the next batch does it again.
+  expect(job.counts).toMatchObject({ contacts: { created: 0, failed: 0 } });
+  expect((job.cursor as { afterId: number | null }).afterId).toBeNull();
+  expect(job.last_batch_at).not.toBeNull(); // the batch's progress was still saved, and the job goes on being scheduled fairly
   const { count } = await fx.admin.from("sync_errors").select("id", { count: "exact", head: true }).eq("job_id", id);
-  expect(count).toBe(1);
+  expect(count).toBe(0);
   expect((await fx.connectionRow(client)).requests_today).toBe(1); // and the request is counted
+
+  // The next batch, with a GHL that answers, exports all three contacts, the first one included.
+  expect(await runWorker(deps())).toEqual({ processed: 1 });
+  expect(await fx.jobRow(id)).toMatchObject({ status: "done", counts: { contacts: { created: 3, failed: 0 } } });
 }, 40_000);
 
 // The next worker's claim, as the database would make it: another lock value, and what that worker saved.
