@@ -18,10 +18,12 @@ function offsetMinutes(ms: number, timeZone: string): number {
   return Math.round((shownAsUtc - Math.floor(ms / 1000) * 1000) / 60_000);
 }
 
+const DAY = 86_400_000;
+
 // What a <input type="datetime-local"> holds ("2026-12-01T09:00", a wall-clock time with no zone), read as that time
 // in `timeZone`, returned as an ISO instant ("2026-12-01T14:00:00.000Z"). Null when the text is not a real date and time.
-// Around a daylight-saving change: a time that happens twice (clocks go back) is read as its first occurrence, and a
-// time that never happens (clocks go forward) is moved ahead by the length of the gap.
+// Around a daylight-saving change, in any zone: a time that happens twice (clocks go back) is read as its first
+// occurrence, and a time that never happens (clocks go forward) is moved ahead by the length of the gap.
 export function wallClockToIso(local: string, timeZone: string): string | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(local);
   if (!match) return null;
@@ -30,11 +32,14 @@ export function wallClockToIso(local: string, timeZone: string): string | null {
   const check = new Date(wall);
   if (check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day || hour > 23 || minute > 59) return null;
 
-  const first = offsetMinutes(wall, timeZone);
-  const guess = wall - first * 60_000;
-  const second = offsetMinutes(guess, timeZone);
-  if (second === first) return new Date(guess).toISOString();
-  // The offset changed between the wall-clock reading and the answer: use the offset in force at the answer if it holds.
-  const retry = wall - second * 60_000;
-  return new Date(offsetMinutes(retry, timeZone) === second ? retry : guess).toISOString();
+  // The wall reading is within 14 hours of the real instant, so a day either side of it is before and after any
+  // change that could affect this time. Try the offset from before the change first: that gives the first
+  // occurrence of a repeated time, and a skipped time lands ahead by the gap (it is the answer when neither fits).
+  const before = offsetMinutes(wall - DAY, timeZone);
+  const after = offsetMinutes(wall + DAY, timeZone);
+  const early = wall - before * 60_000;
+  if (offsetMinutes(early, timeZone) === before) return new Date(early).toISOString();
+  const late = wall - after * 60_000;
+  if (offsetMinutes(late, timeZone) === after) return new Date(late).toISOString();
+  return new Date(early).toISOString();
 }

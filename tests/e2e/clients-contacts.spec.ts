@@ -180,7 +180,17 @@ test.describe.serial("clients and contacts", () => {
     await page.getByRole("link", { name: contactName }).click();
     await expect(page.getByRole("heading", { name: contactName })).toBeVisible();
 
-    await page.getByRole("button", { name: "Delete contact" }).click();
+    // Keyboard focus on the destructive button is drawn at full strength (WCAG 1.4.11), not as a faint tinted ring.
+    const trigger = page.getByRole("button", { name: "Delete contact" });
+    await trigger.focus();
+    await page.keyboard.press("Shift+Tab"); // a key press makes the next focus a keyboard focus (:focus-visible)
+    await page.keyboard.press("Tab");
+    await expect(trigger).toBeFocused();
+    // The button animates its colours, so wait for the end value; a colour with a "/" has a transparency part.
+    await expect(trigger).toHaveCSS("border-top-color", /^[^/]+$/);
+    await expect(trigger).toHaveCSS("box-shadow", /^[^/]*3px[^/]*$/);
+
+    await trigger.click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await dialog.getByRole("button", { name: "Cancel" }).click();

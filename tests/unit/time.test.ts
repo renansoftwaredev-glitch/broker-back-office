@@ -33,6 +33,43 @@ describe("wallClockToIso", () => {
     expect(wallClockToIso("2026-11-01T01:30", NY)).toBe("2026-11-01T05:30:00.000Z"); // EDT, before the change
   });
 
+  // East of UTC the same promises hold: the clock changes happen at a different UTC time of day.
+  describe("Europe/Berlin", () => {
+    const BERLIN = "Europe/Berlin";
+    it("is right on both sides of the spring-forward change (2026-03-29 02:00 -> 03:00)", () => {
+      expect(wallClockToIso("2026-03-29T01:30", BERLIN)).toBe("2026-03-29T00:30:00.000Z"); // CET, UTC+1
+      expect(wallClockToIso("2026-03-29T03:30", BERLIN)).toBe("2026-03-29T01:30:00.000Z"); // CEST, UTC+2
+    });
+    it("moves a time that never happens ahead by the gap", () => {
+      expect(wallClockToIso("2026-03-29T02:30", BERLIN)).toBe("2026-03-29T01:30:00.000Z"); // 03:30 CEST
+    });
+    it("is right on both sides of the fall-back change (2026-10-25 03:00 -> 02:00)", () => {
+      expect(wallClockToIso("2026-10-25T01:30", BERLIN)).toBe("2026-10-24T23:30:00.000Z"); // CEST
+      expect(wallClockToIso("2026-10-25T03:30", BERLIN)).toBe("2026-10-25T02:30:00.000Z"); // CET
+    });
+    it("reads a time that happens twice as its first occurrence", () => {
+      expect(wallClockToIso("2026-10-25T02:30", BERLIN)).toBe("2026-10-25T00:30:00.000Z"); // CEST, before the change
+    });
+  });
+
+  describe("Australia/Sydney (southern hemisphere)", () => {
+    const SYDNEY = "Australia/Sydney";
+    it("is right on both sides of the spring-forward change (2026-10-04 02:00 -> 03:00)", () => {
+      expect(wallClockToIso("2026-10-04T01:30", SYDNEY)).toBe("2026-10-03T15:30:00.000Z"); // AEST, UTC+10
+      expect(wallClockToIso("2026-10-04T03:30", SYDNEY)).toBe("2026-10-03T16:30:00.000Z"); // AEDT, UTC+11
+    });
+    it("moves a time that never happens ahead by the gap", () => {
+      expect(wallClockToIso("2026-10-04T02:30", SYDNEY)).toBe("2026-10-03T16:30:00.000Z"); // 03:30 AEDT
+    });
+    it("is right on both sides of the fall-back change (2026-04-05 03:00 -> 02:00)", () => {
+      expect(wallClockToIso("2026-04-05T01:30", SYDNEY)).toBe("2026-04-04T14:30:00.000Z"); // AEDT
+      expect(wallClockToIso("2026-04-05T04:00", SYDNEY)).toBe("2026-04-04T18:00:00.000Z"); // AEST
+    });
+    it("reads a time that happens twice as its first occurrence", () => {
+      expect(wallClockToIso("2026-04-05T02:30", SYDNEY)).toBe("2026-04-04T15:30:00.000Z"); // AEDT, before the change
+    });
+  });
+
   it("round-trips with the display format", () => {
     const iso = wallClockToIso("2026-07-04T16:45", "America/Los_Angeles")!;
     expect(new Date(iso).toLocaleString("en-US", { timeZone: "America/Los_Angeles", hour12: false })).toBe("7/4/2026, 16:45:00");

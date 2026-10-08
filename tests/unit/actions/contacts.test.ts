@@ -347,7 +347,18 @@ test("search refuses bad input and a signed-out caller before any query", async 
 });
 
 test("search maps database errors without leaking text", async () => {
-  vi.spyOn(console, "error").mockImplementation(() => {});
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
   fake.fail("contacts.select", { code: "XX000", message: "secret" });
   expect(await searchContacts(7, "a", "", 0)).toEqual({ ok: false, error: "Could not search the contacts. Please try again." });
+  expect(log).toHaveBeenCalledTimes(1);
+});
+
+test("search logs only the error code, never the message that can echo the search text", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  fake.fail("contacts.select", { code: "PGRST100", message: 'failed to parse logic tree ((first_name.ilike."%needle-text%"))' });
+  await searchContacts(7, "needle-text", "", 0);
+  expect(log).toHaveBeenCalledTimes(1);
+  expect(log.mock.calls[0]![0]).toBe("could not search the contacts");
+  expect(log.mock.calls[0]![1]).toEqual({ code: "PGRST100", message: undefined });
+  expect(JSON.stringify(log.mock.calls)).not.toContain("needle-text");
 });

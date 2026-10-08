@@ -96,7 +96,8 @@ export async function searchContacts(
     const from = data.page * PAGE_SIZE;
     // One row more than the page: it tells whether another page follows.
     const { data: rows, error } = await list.order("id").range(from, from + PAGE_SIZE);
-    if (error) throw dbFailure(error, "search the contacts");
+    // Code only: a PostgREST parse error echoes the filter, which holds the search text, and that must not reach the log.
+    if (error) throw dbFailure({ code: error.code }, "search the contacts");
     const found = rows ?? [];
     return { ok: true, data: { contacts: found.slice(0, PAGE_SIZE).map(toListRow), hasMore: found.length > PAGE_SIZE } };
   });
