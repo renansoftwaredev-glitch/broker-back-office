@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { type ContactListRow, contactSearchFilter, TAG_FILTER, toListRow } from "@/lib/contacts/search";
+import { type ContactListRow, TAG_FILTER, toListRow } from "@/lib/contacts/search";
 import {
   attempt, begin, changes, checkReferences, customInput, dbFailure, email, idOnly, optionalText, phone, recordId, tagList, teamMember, writtenId,
 } from "./common";
@@ -79,8 +79,9 @@ const searchSchema = z.object({
 });
 
 // One page (50 contacts, `page` counts from 0) of a client's contacts in id order: those matching the search text
-// (name, "first last", email or phone; blank matches all) that carry the tag (blank = any tag). The search text goes
-// through contactSearchFilter, which quotes it so it cannot add conditions to the query.
+// (name, "first last", email or phone; blank matches all) that carry the tag (blank = any tag). The search runs in the
+// database function search_contacts, called with rpc, which is a POST: the search text travels in the request body and
+// never in a URL, so it stays out of the API logs (ruling 48).
 export async function searchContacts(
   clientId: number,
   q: string,
@@ -89,14 +90,9 @@ export async function searchContacts(
 ): Promise<ActionResult<{ contacts: ContactListRow[]; hasMore: boolean }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(searchSchema, { clientId, q, tag, page });
-    let list = supabase.from("contacts").select("id, first_name, last_name, email, phone, source, tags").eq("client_id", data.clientId);
-    const search = contactSearchFilter(data.q);
-    if (search) list = list.or(search);
-    if (data.tag) list = list.contains("tags", [data.tag]);
-    const from = data.page * PAGE_SIZE;
-    // One row more than the page: it tells whether another page follows.
-    const { data: rows, error } = await list.order("id").range(from, from + PAGE_SIZE);
-    // Code only: a PostgREST parse error echoes the filter, which holds the search text, and that must not reach the log.
+    // The function returns one row more than the page: it tells whether another page follows.
+    const { data: rows, error } = await supabase.rpc("search_contacts", { p_client_id: data.clientId, p_q: data.q, p_tag: data.tag, p_page: data.page });
+    // Code only: an error message can echo the arguments, which hold the search text, and that must not reach the log.
     if (error) throw dbFailure({ code: error.code }, "search the contacts");
     const found = rows ?? [];
     return { ok: true, data: { contacts: found.slice(0, PAGE_SIZE).map(toListRow), hasMore: found.length > PAGE_SIZE } };

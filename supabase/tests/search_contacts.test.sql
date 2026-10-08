@@ -1,0 +1,97 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+select plan(24);
+
+-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+delete from public.agencies;
+
+-- Ruling 48: the contacts search runs in search_contacts, called with rpc (POST), so the search text is never in a URL.
+-- Fixtures (superuser; rolled back at the end): M = staff of agency 1 (client A), M2 = owner of agency 2 (client C).
+insert into auth.users (id) values
+  ('11111111-1111-1111-1111-111111111111'),
+  ('22222222-2222-2222-2222-222222222222');
+insert into agencies (name) values ('agency-1'), ('agency-2');
+insert into agency_members (agency_id, user_id, role)
+  select a.id, v.u::uuid, v.r from agencies a
+  join (values ('agency-1', '11111111-1111-1111-1111-111111111111', 'staff'),
+               ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r) on v.n = a.name;
+insert into clients (agency_id, name)
+  select a.id, v.cn from agencies a join (values ('agency-1', 'A'), ('agency-2', 'C')) v (an, cn) on v.an = a.name;
+insert into contacts (client_id, first_name, last_name, email, phone, tags)
+  select c.id, v.f, v.l, v.e, v.p, v.t from clients c,
+  (values
+    ('Pat', 'Rivera', 'pat.rivera@example.com', '+12124567890', array['vip']),
+    ('Patty', 'Lane', 'patty@example.com', null, array[]::text[]),
+    ('Sam', 'O''Brien', 'sam_obrien@example.com', null, array['vip', 'lead']),
+    ('Fifty', '100% Pure', null, null, array[]::text[]),
+    ('Back', 'Sla\sh', null, null, array[]::text[])
+  ) v (f, l, e, p, t)
+  where c.name = 'A';
+insert into contacts (client_id, first_name, email) select id, 'Pat', 'pat@other.example' from clients where name = 'C';
+-- 60 more contacts in A, for paging
+insert into contacts (client_id, first_name) select c.id, 'Bulk' || g from clients c, generate_series(1, 60) g where c.name = 'A';
+
+create temp table fx as select (select id from clients where name = 'A') as a, (select id from clients where name = 'C') as c;
+grant select on fx to authenticated, anon;
+
+-- names(q, tag, page): first names found, in id order
+create function pg_temp.names(p_q text, p_tag text default '', p_page int default 0) returns text language sql as $$
+  select coalesce(string_agg(first_name, ',' order by id), '') from public.search_contacts((select a from fx), p_q, p_tag, p_page)
+  where first_name not like 'Bulk%'
+$$;
+
+-- ---------------------------------------------------------------- member M (agency 1, MFA done)
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local role authenticated;
+
+select is(pg_temp.names('rivera'), 'Pat', 'last name, ignoring case');
+select is(pg_temp.names('PAT'), 'Pat,Patty', 'first name, ignoring case');
+select is(pg_temp.names('PAT.RIVERA@EXAMPLE'), 'Pat', 'email');
+select is(pg_temp.names('pat riv'), 'Pat', '"first rest" is first name and last name');
+select is(pg_temp.names('  pat    riv  '), 'Pat', 'spaces are squeezed and trimmed');
+select is(pg_temp.names('212456'), 'Pat', 'phone digits');
+select is(pg_temp.names('(212) 456'), 'Pat', 'the digits of a formatted phone number');
+select is(pg_temp.names('o''brien'), 'Sam', 'a quote is matched as itself');
+
+-- LIKE wildcards in the text are matched as themselves
+select is(pg_temp.names('%'), 'Fifty', '% matches only a real percent sign');
+select is(pg_temp.names('_'), 'Sam', '_ matches only a real underscore');
+select is(pg_temp.names('la\s'), 'Back', 'a backslash matches only a real backslash');
+select is(pg_temp.names('p%t'), '', 'p%t is not a pattern');
+select is(pg_temp.names('zzz, (nobody)'), '', 'commas and parentheses are plain text');
+
+-- tag, blank text, paging
+select is(pg_temp.names('', 'vip'), 'Pat,Sam', 'blank text with a tag lists the tagged contacts');
+select is(pg_temp.names('sam', 'vip'), 'Sam', 'text and tag together');
+select is(pg_temp.names('pat', 'lead'), '', 'the tag must be among the contact''s tags');
+select is((select count(*) from search_contacts((select a from fx), '', '', 0)), 51::bigint,
+  'a full page is 50 rows plus one that says another page follows');
+select is((select count(*) from search_contacts((select a from fx), '', '', 1)), 15::bigint, 'the second page holds the rest');
+select is((select array_agg(id) from search_contacts((select a from fx), '', '', 0)),
+  (select (array_agg(id order by id))[1:51] from contacts where client_id = (select a from fx)), 'rows come in id order');
+
+-- tenant isolation: another agency's client finds nothing, and client A's search never returns client C's Pat
+select is((select count(*) from search_contacts((select c from fx), '', '', 0)), 0::bigint, 'another agency''s client finds nothing');
+select is((select count(*) from search_contacts((select a from fx), 'pat@other', '', 0)), 0::bigint, 'nor its contacts through client A');
+
+-- no MFA
+reset role;
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local role authenticated;
+select is((select count(*) from search_contacts((select a from fx), '', '', 0)), 0::bigint, 'a session without MFA finds nothing');
+
+-- ---------------------------------------------------------------- catalog
+reset role;
+select is(
+  (select array_agg(has_function_privilege(r.role, 'public.search_contacts(bigint, text, text, int)', 'execute') order by r.role)
+   from (values ('anon'), ('authenticated')) r (role)),
+  array[false, true], 'search_contacts is executable by authenticated, not anon');
+select is(
+  (select count(*) from pg_proc
+   where oid = 'public.search_contacts(bigint, text, text, int)'::regprocedure
+     and not prosecdef and proconfig @> array['search_path=""']),
+  1::bigint, 'search_contacts is security invoker with an empty search_path');
+
+select * from finish();
+rollback;

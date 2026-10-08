@@ -287,8 +287,10 @@ test("delete refuses a bad id and a signed-out caller before any query", async (
 
 const person = (id: number) => ({ id, first_name: "Pat", last_name: `P${id}`, email: null, phone: "+12124567890", source: null, tags: ["vip"] });
 
-test("searches one client's contacts and returns display-ready rows", async () => {
-  fake.ok("contacts.select", [person(1), person(2)]);
+// Ruling 48: the search runs in the database function search_contacts (pgTAP: supabase/tests/search_contacts.test.sql), called
+// with rpc, a POST, so the text is in the request body and never in a URL. The action only sends the arguments as they are.
+test("searches one client's contacts through the search_contacts function and returns display-ready rows", async () => {
+  fake.ok("rpc.search_contacts", [person(1), person(2)]);
   const result = await searchContacts(7, "pat riv", "", 0);
   expect(result).toEqual({
     ok: true,
@@ -300,37 +302,19 @@ test("searches one client's contacts and returns display-ready rows", async () =
       hasMore: false,
     },
   });
-  const { filters } = fake.one("contacts.select");
-  expect(filters).toContainEqual(["eq", "client_id", 7]);
-  expect(filters).toContainEqual(["or", expect.stringContaining('first_name.ilike."%pat riv%"')]);
-  expect(filters).toContainEqual(["or", expect.stringContaining('and(first_name.ilike."%pat%",last_name.ilike."%riv%")')]);
-  expect(filters).toContainEqual(["order", "id"]);
-  expect(filters).toContainEqual(["range", 0, 50]);
+  expect(fake.calls.map((c) => c.key)).toEqual(["rpc.search_contacts"]); // no table read, whose filter would sit in the URL
+  expect(fake.one("rpc.search_contacts").payload).toEqual({ p_client_id: 7, p_q: "pat riv", p_tag: "", p_page: 0 });
 });
 
-test("a hostile search text stays inside the quotes of the filter", async () => {
-  fake.ok("contacts.select", []);
-  await searchContacts(7, 'x),id.gt.0,(y"', "", 0);
-  const [, filter] = fake.one("contacts.select").filters.find(([name]) => name === "or") as [string, string];
-  expect(filter.replace(/"[^"]*"/g, '""')).toMatch(/^(\w+\.ilike\.""|and\(\w+\.ilike\.""\)|,)+$/);
-});
-
-test("blank text and tag list the client's contacts without a search or tag filter", async () => {
-  fake.ok("contacts.select", [person(1)]);
-  await searchContacts(7, "  ", "", 2);
-  const { filters } = fake.one("contacts.select");
-  expect(filters.map(([name]) => name)).toEqual(["eq", "order", "range"]);
-  expect(filters).toContainEqual(["range", 100, 150]);
-});
-
-test("a tag filter matches contacts carrying that tag", async () => {
-  fake.ok("contacts.select", []);
-  await searchContacts(7, "", "vip", 0);
-  expect(fake.one("contacts.select").filters).toContainEqual(["contains", "tags", ["vip"]]);
+test("the text, tag and page reach the function unchanged, quotes and wildcards included", async () => {
+  fake.ok("rpc.search_contacts", []);
+  await searchContacts(7, 'x),id.gt.0,(y"%_', "vip", 2);
+  expect(fake.one("rpc.search_contacts").payload).toEqual({ p_client_id: 7, p_q: 'x),id.gt.0,(y"%_', p_tag: "vip", p_page: 2 });
+  expect(fake.one("rpc.search_contacts").filters).toEqual([]);
 });
 
 test("the 51st row only says there is another page", async () => {
-  fake.ok("contacts.select", Array.from({ length: 51 }, (_, i) => person(i + 1)));
+  fake.ok("rpc.search_contacts", Array.from({ length: 51 }, (_, i) => person(i + 1)));
   const result = await searchContacts(7, "", "", 0);
   expect(result).toMatchObject({ ok: true, data: { hasMore: true } });
   if (result.ok) expect(result.data.contacts).toHaveLength(50);
@@ -348,17 +332,17 @@ test("search refuses bad input and a signed-out caller before any query", async 
 
 test("search maps database errors without leaking text", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
-  fake.fail("contacts.select", { code: "XX000", message: "secret" });
+  fake.fail("rpc.search_contacts", { code: "XX000", message: "secret" });
   expect(await searchContacts(7, "a", "", 0)).toEqual({ ok: false, error: "Could not search the contacts. Please try again." });
   expect(log).toHaveBeenCalledTimes(1);
 });
 
 test("search logs only the error code, never the message that can echo the search text", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
-  fake.fail("contacts.select", { code: "PGRST100", message: 'failed to parse logic tree ((first_name.ilike."%needle-text%"))' });
+  fake.fail("rpc.search_contacts", { code: "2201X", message: 'could not search for "needle-text"' });
   await searchContacts(7, "needle-text", "", 0);
   expect(log).toHaveBeenCalledTimes(1);
   expect(log.mock.calls[0]![0]).toBe("could not search the contacts");
-  expect(log.mock.calls[0]![1]).toEqual({ code: "PGRST100", message: undefined });
+  expect(log.mock.calls[0]![1]).toEqual({ code: "2201X", message: undefined });
   expect(JSON.stringify(log.mock.calls)).not.toContain("needle-text");
 });
