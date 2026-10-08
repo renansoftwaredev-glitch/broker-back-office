@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(20);
+select plan(21);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -143,6 +143,7 @@ set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","a
 set local role authenticated;
 
 select results_eq($$select name from agency_hq_summary()$$, array['C'], 'another agency sees only its own client');
+select is((select row(leads_7d, leads_week, last_lead_on)::text from agency_hq_summary() where name = 'C'), '(0,0,)', 'a client with no contacts gets zero leads and no last lead date, not nulls');
 
 -- ---------------------------------------------------------------- outsider O
 reset role;
