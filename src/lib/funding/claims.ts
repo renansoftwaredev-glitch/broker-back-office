@@ -48,11 +48,9 @@ const END = "(?![\\p{L}\\p{N}])";
 // The noun after the word "personal": "personal guarantee(s)", "personal guaranty", "personal guaranties"; not "impersonal guarantee"
 // and not "personal guaranteed approval".
 const PERSONAL_NOUN = `(?<=${START}personal[-\\s]+)guarant(?:ee|y|ees|ies)${END}`;
-// The noun phrase "guarantee fee(s)" or "guaranty fee(s)", never the verb: not after a subject or helper word ("we guarantee fees")
-// and not before a word that carries on a promise ("fees will be lower", "fee reduction").
-const FEE_NOUN =
-  `(?<!${START}(?:we|i|they|you|will|can|to|do|does)\\s+)guarant(?:ee|y)\\s+fees?${END}` +
-  `(?!\\s+(?:will|are|is|be|can|reduction|cut|savings)${END})`;
+// The noun phrase "guarantee fee(s)" or "guaranty fee(s)" ("the SBA guarantee fee is 3.5%"), never the verb: not right after a subject
+// pronoun ("we guarantee fees will be lower", "they guarantee fees drop") (FR15b).
+const FEE_NOUN = `(?<!${START}(?:i|we|you|they|he|she|it)\\s+)guarant(?:ee|y)\\s+fees?${END}`;
 // FR16: a lender's name is not a promise. "Guaranty" capitalized before a capitalized word ("Guaranty Bank", "Guaranty Business
 // Credit") is dropped before the any-case rules read the text; "a guaranty of approval" is still refused.
 const LENDER_NAME = /(?<![\p{L}\p{N}])Guaranty(?=\s+\p{Lu})/gu;

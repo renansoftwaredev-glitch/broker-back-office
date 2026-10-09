@@ -18,6 +18,10 @@ test("a score promise is refused in every context", () =>
 // FR12, FR15: a personal guarantee is a lender's requirement and a guarantee fee is a fee's name; any other guarantee is a promise.
 test.each(["personal guarantee", "personal guaranty", "personal guarantees", "personal-guarantee", "SBA guarantee fee", "guaranty fee", "SBA guarantee fees"])
   ("%j passes", (t) => expect(claimProblems(t)).toEqual([]));
+// FR15b: the fee's name passes in a plain sentence; after a subject pronoun it is the verb, a promise.
+test.each([["We guarantee fees will be lower", false], ["I guarantee fee reduction", false], ["the SBA guarantee fee is 3.5%", true], ["guaranty fees are listed", true],
+  ["SBA guarantee fees are lower this year", true], ["They guarantee fees drop", false]])("%j passes: %s", (t, passes) =>
+  expect(claimProblems(t).length === 0).toBe(passes));
 // FR16: a lender's name passes.
 test.each(["Guaranty Bank", "Apply with Guaranty Business Credit"])("lender name %j passes", (t) => expect(claimProblems(t)).toEqual([]));
 test.each(["guaranteed", "a guaranty of approval", "personally guaranteed", "guaranteed fee", "We guarantee fees will be lower", "I guarantee fee reduction",
