@@ -420,3 +420,7 @@ Bracketed numbers point to the research files' own lists (CD §12, DL §10).
 24. Which claims are safe about approvals, speed, rates and lender relationships [CD 13; DL 16].
 25. Whether business credit services touching a personal file make Trifecta a credit repair organization, and the D-U-N-S and auto-renewal wording [CD 17, 18].
 26. Whether a Military Lending Act check is needed for personal loans [CD 29].
+
+## Renan's answers (2026-10-09)
+
+Approved as written, with every recommended default in "Decisions for Renan" (two client accounts; phases F1–F4 before the automation engine; the vault in Trifecta; Dave as staff with money and vault grants; Ashley as a partner limited to assigned deals with grants ending at close or an end date; the 40% split on collected fees; 10% of the disbursed amount, editable, with no automatic fee on SBA, card products or lenders that bar it; Authorize.net for both businesses; GHL texts for status, documents, stips and appointments only; SmartCredit by file import and a partner-API request to ConsumerDirect; the brief's products first; credit repair charged after each service with no monthly plan for now; apply first to programs with no published volume minimum; the threshold defaults as labelled assumptions; the retention periods with counsel confirming).
