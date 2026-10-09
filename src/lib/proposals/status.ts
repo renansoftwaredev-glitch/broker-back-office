@@ -1,0 +1,25 @@
+// The one-line status of a deal's proposal on the deal page (spec §3).
+
+export type ProposalSummary = {
+  versions: { version: number; sent_at: string; valid_until: string }[];
+  visit_count: number;
+  link_expires_at: string | null;
+  link_revoked_at: string | null;
+};
+
+// "Oct 9": the send time on the client's calendar, and the valid-until day as stored.
+const monthDay = (timeZone: string) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone });
+export const versionDays = (v: { sent_at: string; valid_until: string }, timeZone: string): { sent: string; until: string } => ({
+  sent: monthDay(timeZone).format(new Date(v.sent_at)),
+  until: monthDay("UTC").format(new Date(`${v.valid_until}T00:00:00Z`)),
+});
+
+export function proposalStatus(p: ProposalSummary | null, timeZone: string, now: Date): string {
+  if (!p) return "No proposal yet.";
+  const latest = p.versions.reduce<ProposalSummary["versions"][number] | null>((top, v) => (top && top.version > v.version ? top : v), null);
+  if (!latest) return "Draft, not sent yet.";
+  const visits = p.visit_count === 0 ? "not opened yet" : `opened ${p.visit_count} ${p.visit_count === 1 ? "time" : "times"}`;
+  const link = p.link_revoked_at ? "; link turned off" : p.link_expires_at && Date.parse(p.link_expires_at) <= now.getTime() ? "; link expired" : "";
+  const { sent, until } = versionDays(latest, timeZone);
+  return `Sent v${latest.version} ${sent}, valid until ${until}; ${visits}${link}`;
+}

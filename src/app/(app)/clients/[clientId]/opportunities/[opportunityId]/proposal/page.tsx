@@ -1,0 +1,88 @@
+import { notFound } from "next/navigation";
+import { AppLink } from "@/components/app-link";
+import { Collapsible } from "@/components/collapsible";
+import { ProposalEditor } from "@/components/proposal-editor";
+import { ProposalView } from "@/components/proposal-view";
+import { canManageBilling, getClient, getMemberRoles, one, parseId, row } from "@/lib/data/load";
+import { readProposalView } from "@/lib/proposals/build";
+import { draftSchema, prefillDraft } from "@/lib/proposals/draft";
+import { loadOffer, loadRoiPacks } from "@/lib/proposals/load";
+import { versionDays } from "@/lib/proposals/status";
+import { createServerSupabase } from "@/lib/supabase/server";
+import { localDate } from "@/lib/time";
+
+export const metadata = { title: "Proposal" };
+
+// The proposal editor of an ai-agency deal (spec §3): the form, a live preview built by the same code as a send, the send screen, and
+// every version sent. Owners and admins only; the database enforces the same rule.
+export default async function ProposalEditorPage({ params }: PageProps<"/clients/[clientId]/opportunities/[opportunityId]/proposal">) {
+  const route = await params;
+  const clientId = parseId(route.clientId);
+  const id = parseId(route.opportunityId);
+  const [client, roles] = await Promise.all([getClient(clientId), getMemberRoles()]);
+  if (client.pack_key !== "ai-agency" || !canManageBilling(roles, client.agency_id)) notFound();
+
+  const supabase = await createServerSupabase();
+  const mine = { client_id: clientId };
+  const [dealResult, proposalResult, agencyResult, packs, offer] = await Promise.all([
+    supabase.from("opportunities").select("name, custom, companies(name), contacts(first_name, last_name)").match({ ...mine, id }).maybeSingle(),
+    supabase.from("proposals").select("id, draft, proposal_versions(version, sent_at, valid_until, content)").match({ ...mine, opportunity_id: id }).maybeSingle(),
+    supabase.from("agencies").select("name").eq("id", client.agency_id).maybeSingle(),
+    loadRoiPacks(supabase),
+    loadOffer(supabase, client.agency_id),
+  ]);
+  const deal = row(dealResult, "load the opportunity") ?? notFound();
+  const proposal = row(proposalResult, "load the proposal");
+  const agencyName = row(agencyResult, "load the agency")?.name ?? "";
+
+  // The client's own day, so the preview's "Live by" and valid-until match what a send would freeze.
+  const today = localDate(new Date(), client.timezone);
+  const stored = proposal ? draftSchema.safeParse(proposal.draft) : null;
+  const contact = one(deal.contacts);
+  const custom = deal.custom !== null && typeof deal.custom === "object" && !Array.isArray(deal.custom) ? deal.custom : {};
+  // Prefill reads the deal and never writes back to it.
+  const initial = stored?.success
+    ? stored.data
+    : prefillDraft({ business: one(deal.companies)?.name ?? "", person: [contact?.first_name, contact?.last_name].filter(Boolean).join(" "), custom }, packs);
+  const versions = [...(proposal?.proposal_versions ?? [])].sort((a, b) => b.version - a.version);
+
+  return (
+    <div className="flex min-w-0 flex-col gap-6">
+      <div className="flex flex-col gap-2">
+        <AppLink href={`/clients/${clientId}/opportunities/${id}`} className="w-fit text-sm">Back to the deal</AppLink>
+        <h1 className="page-title min-w-0 break-words">{`Proposal: ${deal.name}`}</h1>
+      </div>
+
+      <ProposalEditor
+        clientId={clientId}
+        opportunityId={id}
+        proposalId={proposal?.id ?? null}
+        initial={initial}
+        packs={packs}
+        offer={offer}
+        agencyName={agencyName}
+        today={today}
+      />
+
+      <section aria-labelledby="sent-versions-heading" className="flex flex-col gap-3">
+        <h2 id="sent-versions-heading" className="section-title">Sent versions</h2>
+        {versions.length === 0 && <p className="text-sm">None sent yet.</p>}
+        {versions.map((v) => {
+          const { sent, until } = versionDays(v, client.timezone);
+          const view = readProposalView(v);
+          return (
+            <Collapsible key={v.version} title={`Version ${v.version}, sent ${sent}, valid until ${until}`}>
+              {view ? (
+                <div className="light rounded-lg border bg-background text-foreground">
+                  <ProposalView content={view.content} validUntil={view.valid_until} />
+                </div>
+              ) : (
+                <p className="text-sm">This version could not be read.</p>
+              )}
+            </Collapsible>
+          );
+        })}
+      </section>
+    </div>
+  );
+}

@@ -5,9 +5,10 @@ import { TaskForm } from "@/components/contact-forms";
 import { Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { MoveStageForm } from "@/components/move-stage-form";
 import { EditOpportunity } from "@/components/opportunity-form";
+import { ProposalSection } from "@/components/proposal-section";
 import { StatusBadge } from "@/components/status-badge";
 import { checklistOf } from "@/lib/checklists";
-import { getClient, getUserId, one, parseId, row, rows } from "@/lib/data/load";
+import { canManageBilling, getClient, getMemberRoles, getUserId, one, parseId, row, rows } from "@/lib/data/load";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { contactName, formatDateTime, formatMoney } from "@/lib/format";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -24,9 +25,10 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const mine = { client_id: clientId };
 
   // Independent queries, one round trip's worth; row-level security limits all of them to this agency's clients.
-  const [client, userId, dealResult, stageRows, defs, taskRows, history] = await Promise.all([
+  const [client, userId, roles, dealResult, stageRows, defs, taskRows, history, proposalResult] = await Promise.all([
     getClient(clientId),
     getUserId(),
+    getMemberRoles(),
     supabase
       .from("opportunities")
       .select("id, name, value_cents, status, closed_at, created_at, custom, pipeline_id, stage_id, contact_id, pipelines(name), contacts(first_name, last_name, email, phone)")
@@ -36,6 +38,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     supabase.from("field_definitions").select("key, label, type, options, required").match({ ...mine, object: "opportunity" }).order("position"),
     supabase.from("tasks").select("id, title, due_at, done_at").match({ ...mine, opportunity_id: id }).order("due_at", { nullsFirst: false }),
     supabase.from("activities").select("id, type, body, created_at").match({ ...mine, opportunity_id: id }).order("created_at", { ascending: false }).limit(HISTORY_LIMIT),
+    // Owners and admins only: row-level security gives anyone else no row (spec §3).
+    supabase.from("proposals").select("id, link_expires_at, link_revoked_at, visit_count, proposal_versions(version, sent_at, valid_until)").match({ ...mine, opportunity_id: id }).maybeSingle(),
   ]);
   const deal = row(dealResult, "load the opportunity") ?? notFound();
   const stages = rows(stageRows, "load the stages").filter((s) => s.pipeline_id === deal.pipeline_id);
@@ -45,6 +49,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const fieldDefs = toFieldDefs(rows(defs, "load the custom fields"));
   const custom = typeof deal.custom === "object" && !Array.isArray(deal.custom) ? deal.custom : {};
   const when = (iso: string) => formatDateTime(iso, client.timezone);
+  const proposals = client.pack_key === "ai-agency" && canManageBilling(roles, client.agency_id);
+  const proposal = row(proposalResult, "load the proposal");
   const values = {
     name: deal.name,
     value: customFormValue("money", deal.value_cents) as string,
@@ -75,6 +81,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
             />
             <MoveStageForm id={id} stages={stages.map(({ id, name }) => ({ id, name }))} current={deal.stage_id} />
           </Section>
+
+          {proposals && <ProposalSection clientId={clientId} opportunityId={id} timeZone={client.timezone} proposal={proposal && { ...proposal, versions: proposal.proposal_versions }} />}
 
           <EditOpportunity clientId={clientId} id={id} fields={fieldDefs} values={values} />
 
