@@ -1,6 +1,6 @@
 # GoHighLevel: what was seen in a live sub-account (2026-10-09)
 
-Source: Renan's own sub-account on a white-labelled HighLevel agency (app.creditrepairjunkies.com), viewed read-only in Chrome on 2026-10-09. Basis for every line below: **seen in app** (first-hand, this date). Only settings and feature screens were opened; no customer records. The tour stopped after the App Marketplace page because the browsing was blocked by Claude Code's permission checks; the rest comes from GHL's public help center (see `ghl-payments-and-integrations.md`).
+Source: Renan's own sub-account on a white-labelled HighLevel agency (app.creditrepairjunkies.com), viewed read-only in Chrome on 2026-10-09. Basis for every line below: **seen in app** (first-hand, this date). Only settings and feature screens were opened; customer records were not read or recorded. Browsing paused once on a permission check; Renan then gave permission (2026-10-09) and the tour continued. Detail per feature comes from GHL's public help center (`docs/research/ghl/`).
 
 ## Payments (sub-account)
 
@@ -23,6 +23,53 @@ Payment settings sections: Receipts · Taxes · Notifications · Shipping & deli
 ## Sidebar of a white-labelled sub-account
 
 Dashboard · Conversations · Calendars · Contacts · Opportunities · Payments · AI Agents · Marketing · Automation · Sites · Memberships · Media Storage · Reputation · Reporting · App Marketplace · Mobile App, then agency-added custom menu links (in this account: community, extra services, credits tracker and purchase, help, the agency's own credit-repair tools, two dialers), then Settings. The agency can add its own links and tools to the client's sidebar.
+
+## AI Agents (sub-menu: Getting Started · Agent Studio · Voice AI · Conversation AI · Knowledge Base · Agent Templates · Content AI · Agent Logs)
+
+- **Getting Started** sells with figures shown without sources (for example "62% of after-hours calls missed", "+$12k–$28k/mo"): vendor marketing claims, never to be reused as facts by Trifecta.
+- **Agent Studio / Managed Agents**: prompt-based agents (prompt + knowledge + web search + integrations), run in chat or on triggers, organised in folders.
+- **Voice AI**: "describe your business, we'll build the right agents", create from scratch or from templates, suggested tasks (book an appointment, qualify a lead, route after-hours calls, answer service questions, support), a talk-to-test button, industry templates ("go live in minutes").
+- **Conversation AI**: several agents per business; a dashboard with unique contacts, actions triggered, appointments booked, time saved, messages, average messages per contact, each against last month; a list of AI conversations with a per-conversation summary.
+- **Knowledge Base**: several knowledge bases per business (quota shown, 15 in this account), "AI search across your knowledge base", and a **"KB gaps"** count per knowledge base (questions the agent could not answer).
+- **Agent Templates**: a marketplace of agents filterable by category, use case, business niche, pricing, actions; first-party and third-party templates (HVAC service booking, home-services lead qualifier, legal assistant, dental booking).
+- **Content AI**: words generated, cost and words/day, split by where content was used (social planner, blog, funnel, website, email, conversation), text and image.
+
+## Marketing (sub-menu)
+Social Planner · Emails · Snippets · Countdown Timers · Trigger Links · Affiliate Manager · Brand Boards · Ad Manager.
+
+## Automation
+Workflows (list) and **Global Workflow Settings**: auto-save of draft workflows; **pause selected workflows for date ranges** (up to 15 ranges, each at most 15 days, optionally every year, ranges must not overlap) — for holidays and closures; **Workflow AI builder** ("describe what you want to automate and AI generates the workflow").
+
+## Sites (sub-menu)
+Funnels · Websites · Stores · Webinars · Analytics · Blogs · WordPress · Client Portal · Forms · Surveys · Quizzes · Chat Widget · QR Codes, plus settings. Funnels are listed in folders with step counts and last-updated dates.
+
+## Memberships (sub-menu)
+Client Portal · Courses · Communities · Credentials · a template marketplace; a branded mobile app offer ("Your brand. Your app.").
+
+## Reputation (sub-menu)
+Overview (My Stats, **Competitor Analysis**) · Requests · Reviews · **Video Testimonials** · Widgets · Settings, with a "Send Review Request" button.
+
+## Reporting (sub-menu)
+Custom reports · Google Ads · Meta Ads report · Attribution report · Call report · Agent report · Appointment report · **Local Marketing Audit**.
+
+## Calendars (settings)
+Calendars · Preferences · Availability · Connections; within Calendars: Calendars · Service menu · **Rooms** · **Equipment**; filters by status, type and owner.
+
+## Settings menu
+- My business: Business Profile · My Profile · Billing · Users · Opportunities & Pipelines.
+- Business services: Calendars · Email Services · Phone System · WhatsApp.
+- Other settings: Objects · Custom Fields · Custom Values · Import Data · **Manage Scoring** · Domains & URL Redirects · External Tracking · Integrations · Private Integrations · Conversation Providers · Tags · Labs · Audit Logs · Brand Boards.
+- Business Profile holds: logo, friendly name, legal name (as on the EIN), business email and phone, branded domain, website, physical address, time zone, platform language — the fields Trifecta's brand kit (1b) needs.
+
+## More worth taking (ideas, built Trifecta's own way, easier to use)
+
+6. **Knowledge-base gaps**: count and list the questions the AI could not answer, so the owner fills the gap — for Trifecta's receptionist and Claude panel.
+7. **Holiday pause for workflows** by date range, yearly — fold into the engine as a per-client "closed days" calendar the quiet-hours gate also reads.
+8. **Describe-it AI builder** for workflows and agents — Trifecta's Claude panel can draft a workflow from a sentence, created switched off for review.
+9. **AI agent dashboard** with time saved and bookings vs last month — feeds the monthly time-and-money report.
+10. **Competitor analysis and video testimonials** in reputation; **local marketing audit** in reporting — matches the planned audit tool (2c).
+11. **Lead scoring** (Manage Scoring) and **rooms/equipment** on calendars.
+12. Never reuse GHL's unsourced marketing figures.
 
 ## Worth taking for Trifecta (ideas, not assets)
 
