@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(41);
+select plan(44);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -74,6 +74,8 @@ select ok((select link_token_hash = sha256(convert_to('Trifecta_proposal-link_fi
 select is((select count(*) from activities where opportunity_id = (select d1 from fx) and type = 'stage_change'), 1::bigint, 'a deal already at Proposal sent does not move again');
 select throws_ok($$select proposal_send((select p2 from fx), '{"mode": "proposal"}', (select today + 30 from fx), null)$$, 'PR003', null, 'the first send needs a link');
 select throws_ok($$select proposal_send((select p2 from fx), '{"mode": "proposal"}', (select today - 1 from fx), sha256(convert_to('Trifecta_proposal-link_fixture_token_000002', 'UTF8')))$$, 'PR002', null, 'a valid-until day in the past is refused');
+select throws_ok($$select proposal_send((select p1 from fx), '{"mode": "proposal"}', null, null)$$, 'PR002', null, 'a missing valid-until day is refused');
+select throws_ok($$select proposal_send((select p1 from fx), '{"mode": "proposal"}', 'infinity', null)$$, 'PR002', null, 'an endless valid-until day is refused');
 select lives_ok($$select proposal_send((select p2 from fx), '{"mode": "breakdown"}', (select today + 30 from fx), sha256(convert_to('Trifecta_proposal-link_fixture_token_000002', 'UTF8')))$$, 'a breakdown sends');
 select is((select s.key from opportunities o join pipeline_stages s on s.id = o.stage_id where o.id = (select d2 from fx)), 'breakdown_delivered', 'a breakdown moves the deal to Breakdown delivered');
 select is(proposal_send((select p2 from fx), '{"mode": "breakdown"}', (select today + 30 from fx), sha256(convert_to('Trifecta_proposal-link_fixture_token_000007', 'UTF8'))), '{"version": 2, "new_link": false}'::jsonb, 'an overlapping first send reports no new link (F14)');
@@ -100,6 +102,7 @@ reset role;
 set local request.jwt.claims = '{"role":"anon"}';
 set local role anon;
 select ok((select proposal_view('Trifecta_proposal-link_fixture_token_000001', false) -> 'content' ->> 'note') = 'second', 'a valid token returns the latest version');
+select is((select array_agg(k order by k) from jsonb_object_keys(proposal_view('Trifecta_proposal-link_fixture_token_000001', false)) k), array['content', 'valid_until'], 'anon gets only the content and the valid-until day');
 reset role;
 select is((select array[visit_count, (select count(*)::int from activities where body ->> 'text' like 'Proposal v2 opened%')] from proposals where id = (select p1 from fx)), array[0, 0], 'reading the page (p_record false) writes nothing');
 
