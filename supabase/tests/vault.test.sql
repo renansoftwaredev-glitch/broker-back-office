@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(109);
+select plan(116);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -150,6 +150,10 @@ select is((select last4 from vault_values), '6789', 'staff see the last four dig
 select is((select count(*) from vault_access_log), 0::bigint, 'staff do not read the access log');
 reset role;
 select is(pg_temp.last_log(), '44444444-4444-4444-4444-444444444444:document:failed_attempt::NO_ACCESS', '... and the refusal is in the log, without the reason (M2)');
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 60); end $$;
+select is((select vault_open('document', (select doc from fx), 'other', 'Lender X') ->> 'code'), 'NO_ACCESS', 'staff without the grant stating Other with a text are refused');
+reset role;
+select ok((select reason is null and reason_text is null from vault_access_log order by id desc limit 1), '... and the log keeps neither the reason nor its text (M2)');
 
 -- ---------------------------------------------------------------- staff G (vault grant on A), fresh MFA
 do $$ begin perform pg_temp.as('66666666-6666-6666-6666-666666666666', 60); end $$;
@@ -309,10 +313,19 @@ reset role;
 select throws_ok($$delete from vault_documents where id = (select id from up)$$, '55000', null, 'nor can anyone delete the held document itself');
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 60); end $$;
 select lives_ok($$select vault_legal_hold_set('document', (select id from up), false)$$, 'the owner lifts the hold');
+-- FR22: a held value blocks the client delete, and the agency delete that would cascade to it
+select lives_ok($$select vault_legal_hold_set('value', (select id from itin), true)$$, 'an owner holds a value');
 reset role;
+select throws_ok($$delete from clients where id = (select a from fx)$$, '55000', null, 'a client with a held value cannot be deleted (FR22)');
+select throws_ok($$delete from agencies where id = (select agency_id from clients where id = (select a from fx))$$, '55000', null, '... nor its agency (FR22)');
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 60); end $$;
+select lives_ok($$select vault_legal_hold_set('value', (select id from itin), false)$$, 'the owner lifts that hold too');
+-- a system delete (no member session): logged with no user
+reset role;
+set local request.jwt.claims = '';
 delete from vault_documents where id = (select id from letter);
-select is((select concat(item_kind, ':', (item_id = (select id from letter))::text, ':', action) from vault_access_log order by id desc limit 1),
-  'document:true:dispose', 'a document delete is logged as a disposal (I3)');
+select is((select concat(item_kind, ':', (item_id = (select id from letter))::text, ':', action, ':', (user_id is null)::text) from vault_access_log order by id desc limit 1),
+  'document:true:dispose:true', 'a document delete is logged as a disposal, with no user for the system (I3)');
 
 -- ---------------------------------------------------------------- catalog
 reset role;
@@ -354,8 +367,11 @@ select is((select public::text || ':' || file_size_limit || ':' || array_to_stri
   'false:26215424:application/octet-stream', 'the vault bucket is private, 25 MiB plus 1 KiB, sealed bytes only (M5)');
 select is((select count(*) from pg_policies where schemaname = 'storage' and (qual ilike '%vault%' or with_check ilike '%vault%')), 0::bigint, 'no storage policy opens the vault bucket');
 
--- a client delete takes its vault rows and secrets with it, but not its access log (M1)
-select lives_ok($$delete from clients where id = (select a from fx)$$, 'a client delete cascades through the vault');
+-- a client delete takes its vault rows and secrets with it, but not its access log (M1). The caller has no vault power and A still holds
+-- a live value: the delete guard lets a client cascade through (FR21 is for deleting a contact of a client that stays).
+set local request.jwt.claims = '';
+select ok(exists (select 1 from vault_values v join private.vault_secrets s on s.value_id = v.id where v.client_id = (select a from fx)), 'client A still holds a live value');
+select lives_ok($$delete from clients where id = (select a from fx)$$, 'a client delete cascades through the vault, without the vault power');
 select is(
   (select count(*) from private.vault_secrets where client_id = (select a from fx)) + (select count(*) from vault_documents where client_id = (select a from fx))
     + (select count(*) from vault_values where client_id = (select a from fx)),

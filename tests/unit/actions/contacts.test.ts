@@ -279,6 +279,19 @@ test("deleting a contact that is not there is not found", async () => {
   expect(await deleteContact(5)).toEqual({ ok: false, error: "Contact not found." });
 });
 
+test("deleting a contact with stored identity values needs vault access (CR007, ruling FR21)", async () => {
+  fake.fail("contacts.delete", { code: "CR007", message: "database text" });
+  expect(await deleteContact(5)).toEqual({
+    ok: false,
+    error: "Only owners, admins and staff with vault access can delete a contact with stored identity values.",
+  });
+});
+
+test("a contact with a value under legal hold is not deleted (55000)", async () => {
+  fake.fail("contacts.delete", { code: "55000", message: "database text" });
+  expect(await deleteContact(5)).toEqual({ ok: false, error: "This item is under legal hold." });
+});
+
 test("delete refuses a bad id and a signed-out caller before any query", async () => {
   expect(await deleteContact(0)).toMatchObject({ ok: false, fieldErrors: { id: expect.any(String) } });
   fake.user = null;

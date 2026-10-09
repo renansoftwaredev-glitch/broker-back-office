@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { type ContactListRow, TAG_FILTER, toListRow } from "@/lib/contacts/search";
 import {
-  attempt, begin, changes, checkReferences, customInput, dbFailure, email, idOnly, optionalText, phone, recordId, tagList, teamMember, writtenId,
+  attempt, begin, changes, checkReferences, customInput, dbFailure, email, fail, idOnly, optionalText, phone, recordId, tagList, teamMember, writtenId,
 } from "./common";
 import type { ActionResult } from "./result";
 
@@ -61,11 +61,13 @@ export async function updateContact(input: z.input<typeof updateSchema>): Promis
   });
 }
 
-// A hard delete (spec section 5): tasks, activities and consents go with it, and its opportunities are unlinked.
+// A hard delete (spec section 5): tasks, activities and consents go with it, and its opportunities are unlinked. Its stored vault values
+// go too, so the database asks for the vault power (CR007, ruling FR21); a value under legal hold stops it (55000, CODE_MESSAGES).
 export async function deleteContact(id: number): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(idOnly, { id });
     const { data: rows, error } = await supabase.from("contacts").delete().eq("id", data.id).select("id");
+    if (error?.code === "CR007") throw fail("Only owners, admins and staff with vault access can delete a contact with stored identity values.");
     return writtenId(rows, error, "delete the contact", "Contact not found.");
   });
 }
