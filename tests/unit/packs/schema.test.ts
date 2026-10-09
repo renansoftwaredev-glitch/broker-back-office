@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { estimateRestsOnAssumption, overlaySchema, packSchema, roiSchema } from "@/lib/packs/schema";
+import { estimateRestsOnAssumption, isInternalPack, overlaySchema, packSchema, roiSchema } from "@/lib/packs/schema";
 import { segmentFilterSchema } from "@/lib/segments/schema";
 
 const stage = (key: string, kind: "open" | "won" | "lost") => ({ key, name: key, kind });
@@ -173,6 +173,12 @@ describe("overlaySchema", () => {
     expect(overlaySchema.safeParse(overlay({ internal: "yes" })).success).toBe(false);
     expect(packSchema.parse(pack({ internal: true })).internal).toBe(true);
     expect(packSchema.safeParse(pack({ internal: 1 })).success).toBe(false);
+  });
+
+  test("isInternalPack trusts only internal: true in a stored definition", () => {
+    expect(isInternalPack({ internal: true })).toBe(true);
+    for (const internal of [false, "true", 1, null, undefined]) expect(isInternalPack({ internal }), String(internal)).toBe(false);
+    for (const definition of [{}, null, undefined, "internal"]) expect(isInternalPack(definition), String(definition)).toBe(false);
   });
 });
 

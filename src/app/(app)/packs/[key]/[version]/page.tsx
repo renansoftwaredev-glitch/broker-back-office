@@ -46,7 +46,11 @@ export default async function PackPage({ params }: PageProps<"/packs/[key]/[vers
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-2">
           <h1 className="page-title min-w-0 break-words">{`${pack.name} setup`}</h1>
-          {internal && <StatusBadge status={INTERNAL_PACK_LABEL} />}
+          {internal && (
+            <div className="flex">
+              <StatusBadge status={INTERNAL_PACK_LABEL} />
+            </div>
+          )}
           <p>{internal ? `${PACK_HELP.page} ${PACK_HELP.internal}` : PACK_HELP.page}</p>
           <p className="text-sm">{route.key === pack.archetype ? "This is a base setup." : `Based on: ${archetype}`}</p>
           <p className="meta">{`Version ${version} · Published ${published}`}</p>

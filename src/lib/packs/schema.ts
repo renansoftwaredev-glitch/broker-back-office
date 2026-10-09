@@ -284,5 +284,5 @@ export const overlaySchema = z.strictObject({
 export type PackDefinition = z.infer<typeof packSchema>;
 export type PackOverlay = z.infer<typeof overlaySchema>;
 
-// FR33. A stored definition (or a row read with its `internal` key) is not trusted: only internal: true counts.
+// FR33. A stored definition is not trusted: only internal: true counts.
 export const isInternalPack = (definition: unknown): boolean => (definition as { internal?: unknown } | null)?.internal === true;

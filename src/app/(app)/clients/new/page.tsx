@@ -1,7 +1,6 @@
 import { notFound } from "next/navigation";
 import { NewClientForm } from "@/components/new-client-form";
 import { canManageBilling, getMemberRoles, rows } from "@/lib/data/load";
-import { isInternalPack } from "@/lib/packs/schema";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "New client" };
@@ -20,7 +19,7 @@ export default async function NewClientPage({ searchParams }: PageProps<"/client
   // FR33: internal packs stay on offer here (Trifecta's own clients are set up from them), marked as such.
   const packs = [...latest.values()]
     .sort((a, b) => a.name.localeCompare(b.name))
-    .map((p) => ({ value: `${p.key}@${p.version}`, label: isInternalPack(p) ? `${p.name} (internal)` : p.name }));
+    .map((p) => ({ value: `${p.key}@${p.version}`, label: p.internal === true ? `${p.name} (internal)` : p.name }));
   // `?pack=<key>` (a pack page's "Use this setup") preselects that pack's newest version, only when the key is one this form offers; any
   // other value is ignored, so the URL never chooses anything the list does not hold.
   const asked = (await searchParams).pack;
