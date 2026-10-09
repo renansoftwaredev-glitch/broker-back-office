@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ProposalActions } from "@/components/proposal-actions";
-import { ProposalView } from "@/components/proposal-view";
+import { PROPOSAL_PRINT_CSS, ProposalView } from "@/components/proposal-view";
 import { WhatIf } from "@/components/what-if";
 import { readProposalView } from "@/lib/proposals/build";
 import { isLinkToken } from "@/lib/proposals/token";
@@ -25,6 +25,11 @@ export default async function ProposalPage({ params }: PageProps<"/p/[token]">) 
   const model = whatIfModel(view.content);
   return (
     <main>
+      {/* The paper (PG19), on this page only: no page margin, so a browser never prints its own header or footer, which would show the
+          URL and so the token. The view pads every printed page itself and prints its own footer, with no page numbers. */}
+      <style href="proposal-paper" precedence="default">
+        {PROPOSAL_PRINT_CSS}
+      </style>
       <ProposalView content={view.content} validUntil={view.valid_until} actions={<ProposalActions />} whatIf={model && <WhatIf model={model} />} />
     </main>
   );

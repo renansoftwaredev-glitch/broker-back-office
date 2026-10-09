@@ -164,7 +164,7 @@ test.describe.serial("proposals", () => {
       seeded = await seedSentProposal(clientId, await deal("Seeded HVAC", "Hartley HVAC"), owner.email, build, addDays(today, 30));
     });
 
-    test("a link without login shows the seven sections in order, with labels, sources and the privacy headers", async ({ browser }) => {
+    test("a link without login shows the cover, at a glance and the numbered sections, with labels, sources and the privacy headers", async ({ browser }) => {
       const page = await (await browser.newContext()).newPage();
       const response = (await page.goto(`/p/${seeded.token}`))!;
       expect(response.status()).toBe(200);
@@ -174,7 +174,18 @@ test.describe.serial("proposals", () => {
       expect(response.headers()["cache-control"]).toMatch(/no-store/); // dev cannot send "private" (F5); the unit test and go-live cover it
       await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex, nofollow");
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("Proposal for Hartley HVAC");
-      await expect(page.getByRole("heading", { level: 2 })).toHaveText([...Object.values(SECTION_TITLES)]);
+      // PG18: the dark cover holds the title, the lead line and the proposal number; the Accept page is print only.
+      const cover = page.locator("article > header");
+      await expect(cover.getByRole("heading", { level: 1 })).toBeVisible();
+      await expect(cover).toContainText("Up to $7,100 a month at stake (estimate)");
+      await expect(cover).toContainText(`Proposal#${seeded.proposalId}`);
+      await expect(page.getByRole("heading", { level: 2 })).toHaveText(["At a glance", ...Object.values(SECTION_TITLES).map((t, i) => `0${i + 1} ${t}`)]);
+      const glance = page.getByRole("region", { name: "At a glance" });
+      await expect(glance).toContainText("$1,400 to $7,100");
+      await expect(glance).toContainText("20 h to 40 h");
+      for (const ends of ["Conservative $1,400 Base $7,100", "Conservative 20 h Base 40 h"]) await expect(glance).toContainText(ends); // each range bar's ends, in words
+      await expect(page.getByText("Recommended", { exact: true })).toHaveCount(1);
+      await expect(page.getByRole("heading", { name: "Accept" })).toBeHidden();
       for (const label of ["Your figure", "Assumption", "Computed"]) await expect(page.getByText(label, { exact: true }).first()).toBeVisible();
       // PG16: a need whose evidence is not verified keeps its row, with no reason text.
       await expect(page.getByRole("cell", { name: "No published figure yet", exact: true })).toBeVisible();
@@ -219,15 +230,41 @@ test.describe.serial("proposals", () => {
       for (const { proposalId } of dead) expect((await proposalState(proposalId)).visit_count).toBe(0);
     });
 
-    test("at 375 px nothing scrolls sideways; print hides the buttons, prints source links and leaves no page margin", async ({ browser }) => {
+    test("at 320 and 375 px nothing scrolls sideways; print shows the Accept page, hides the buttons and prints source links; the PDF has pages and no link", async ({ browser }) => {
       const page = await (await browser.newContext({ viewport: { width: 375, height: 812 } })).newPage();
       await page.goto(`/p/${seeded.token}`);
       await expect(page.getByRole("button", { name: "Download PDF" })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await page.setViewportSize({ width: 320, height: 800 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await page.emulateMedia({ media: "print" });
       await expect(page.getByRole("button", { name: "Download PDF" })).toBeHidden();
+      await expect(page.getByRole("link", { name: "Book a call" })).toBeHidden();
+      await expect(page.getByRole("link", { name: "Back to the text" }).first()).toBeHidden();
       await expect(page.getByText("https://invoca.com/reports/the-invoca-home-services-lead-conversion-benchmarks-report-2026").first()).toBeVisible();
-      expect(await page.evaluate(() => [...document.styleSheets].some((s) => [...s.cssRules].some((r) => r instanceof CSSPageRule && r.style.margin === "0px")))).toBe(true);
+      const accept = page.getByRole("region", { name: "Accept" });
+      await expect(accept).toBeVisible();
+      await expect(accept).toContainText("Tick one plan, sign and date this page, and send it back to E2E Agency.");
+      await expect(accept.locator("strong").filter({ hasText: /^Option [AB]: / })).toHaveText(["Option A: Growth", "Option B: Starter"]); // one box each
+      for (const line of ["Signature", "Name and title", "Date"]) await expect(accept.getByText(line, { exact: true })).toBeVisible();
+      // PG19, the guard against a printed URL: no page has a margin, so the browser has no room for its own header or footer (the URL,
+      // and so the token). The running footer is the page's own, fixed to every page, and names the proposal with nothing else.
+      const margins = await page.evaluate(() => [...document.styleSheets].flatMap((s) => [...s.cssRules]).filter((r) => r instanceof CSSPageRule).map((r) => r.style.margin));
+      expect(margins.length).toBeGreaterThan(0);
+      for (const margin of margins) expect(margin).toBe("0px");
+      const footer = page.locator(".pv-runFoot");
+      await expect(footer).toBeVisible();
+      await expect(footer).toHaveCSS("position", "fixed");
+      await expect(footer).toHaveText(`Trifecta · Proposal #${seeded.proposalId}`);
+      expect(await footer.textContent()).not.toMatch(/https?:|\/p\/|localhost/);
+      expect(await footer.textContent()).not.toContain(seeded.token);
+      // A real PDF: the cover, the glance, the sections and the Accept page are at least 4 pages. Its text is compressed, so the byte
+      // check below sees only what stays readable (link annotations and document metadata): neither may hold the link or its token.
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const pdf = (await page.pdf({ preferCSSPageSize: true, printBackground: true })).toString("latin1");
+      expect(pdf.match(/\/Type\s*\/Page(?!s)/g)?.length ?? 0).toBeGreaterThanOrEqual(4);
+      expect(pdf).not.toContain(seeded.token);
+      expect(pdf).not.toContain("localhost:3000/p/");
     });
 
     test("the page passes an axe WCAG 2.2 AA scan, in the light theme even with the dark cookie", async ({ browser }) => {
@@ -260,7 +297,7 @@ test.describe.serial("proposals", () => {
       await expect(panel).toContainText("No what-if yet.");
       await panel.getByLabel("Inbound calls per month").fill("750");
       await expect(panel).toContainText("Your what-if $2,244 to $10,773 (Assumption), sent $1,496 to $7,182 (Assumption)");
-      await expect(page.getByText("$1,400 to $7,100 (estimate)")).toBeVisible(); // the frozen headline is untouched
+      await expect(page.getByRole("region", { name: "At a glance" })).toContainText("$1,400 to $7,100"); // the frozen headline is untouched
       expect(writes).toEqual([]);
       expect(await proposalState(seeded.proposalId)).toEqual(before);
       // The keyboard moves a slider too, its value in words; hours are costed at the shown wage.
@@ -497,7 +534,7 @@ test.describe.serial("proposals", () => {
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(["Proposal: Hartley HVAC replacement"]);
       await expect(page.getByRole("region", { name: "Preview" }).getByRole("heading", { level: 2, name: "Proposal for Hartley HVAC" })).toBeVisible();
       await expect(versions.getByRole("heading", { level: 3, name: "Proposal for Hartley HVAC" })).toBeVisible();
-      await expect(versions.getByRole("heading", { level: 4, name: "Sources", exact: true }).first()).toBeVisible();
+      await expect(versions.getByRole("heading", { level: 4, name: "08 Sources", exact: true }).first()).toBeVisible();
       await expect(versions.getByRole("heading", { level: 2 })).toHaveText(["Sent versions"]);
       const cite = versions.getByRole("link", { name: "Source 1", exact: true }).first();
       await expect(cite).toHaveAttribute("href", "#v2-source-1");

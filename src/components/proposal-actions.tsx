@@ -16,19 +16,17 @@ function ViewBeacon() {
   return null;
 }
 
-// "Download PDF" is the browser's print, and the PDF is its "Save as PDF". The page has no margin, so the browser has nowhere to print its
-// header and footer (which would show the URL, and so the token); the page wrapper pads the paper instead (print:p-[0.6in]).
+// "Download PDF" is the browser's print, and the PDF is its "Save as PDF". The paper is PROPOSAL_PRINT_CSS (the page, PG19): no page has a
+// margin, so the browser has nowhere to print its own header and footer (which would show the URL, and so the token). The button sits on
+// the dark cover.
 export function ProposalActions() {
   return (
     <>
       <ViewBeacon />
-      <style href="proposal-print" precedence="default">
-        {"@page { size: letter; margin: 0 }"}
-      </style>
       <button
         type="button"
         onClick={() => window.print()}
-        className="inline-flex min-h-9 items-center justify-center rounded-md border border-border bg-card px-4 text-sm font-medium shadow-xs hover:bg-accent print:hidden"
+        className="inline-flex min-h-10 items-center justify-center rounded-md border border-(--cover-muted)/50 bg-transparent px-4 text-sm font-medium text-(--cover-foreground) hover:bg-(--cover-foreground)/10 print:hidden"
       >
         Download PDF
       </button>

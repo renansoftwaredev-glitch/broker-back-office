@@ -91,7 +91,9 @@ export type ProposalContent = {
   software: { rows: SoftwareRow[]; today: Labelled; stop: Labelled; stays: Labelled; after: { option: "Option A" | "Option B"; after: Labelled; sentence: string }[] } | null;
   time: { key: string; label: string; estimate: Range; cap: Labelled | null; hours: Range; cost: Range | null; wage: Range | null; capped: boolean; planned: boolean } | null;
   proof: { demo_url: string | null; test: { date: string; placed: Labelled; answered: Labelled; unanswered: Labelled; recording_url: string | null } | null } | null;
-  options: { a: PlanOption; b: PlanOption; annual_discount_bp: number } | null;
+  // `recommended`: the plan the offer marks as recommended (PG18), which the view badges; with none, the view badges Option A. The offer
+  // has no such mark yet, so no snapshot holds one today.
+  options: { a: PlanOption; b: PlanOption; annual_discount_bp: number; recommended?: PlanKey } | null;
   guarantee: { metrics: string[]; refund: string | null; not_promised: string } | null;
   next_steps: { text: string[]; actions: Action[] };
   note: string | null;

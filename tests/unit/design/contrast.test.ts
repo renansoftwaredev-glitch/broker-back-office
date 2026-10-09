@@ -66,7 +66,18 @@ const PAIRS: [string, string, number][] = [
   ["muted-foreground", "accent", TEXT], ["muted-foreground", "popover", TEXT], ["brand", "brand-soft", TEXT],
   ["ring", "card", UI], ["ring", "background", UI], ["ring", "muted", UI],
   ["sidebar-ring", "sidebar", UI], ["sidebar-ring", "sidebar-accent", UI], ["input", "card", UI], ["chart-2", "card", UI],
+  // The proposal (PG18): brass section numbers on the page, white on the brass Recommended badge, and the cover's text and brass on ink.
+  ["brand", "background", TEXT], ["card", "brand", TEXT],
+  ["cover-foreground", "cover", TEXT], ["cover-muted", "cover", TEXT], ["cover-brass", "cover", TEXT],
 ];
+
+// PG18 names the two brass values; the tokens are those colours exactly.
+test("brass is #8f611e on the light page and #e1bf80 on the cover's ink", () => {
+  expect(LIGHT.get("brand")).toBe("oklch(0.53 0.1 72)"); // #8f611e
+  expect(LIGHT.get("cover-brass")).toBe("oklch(0.82 0.09 82)"); // #e1bf80
+  expect(LIGHT.get("cover")).toBe("oklch(0.205 0.035 263)"); // #0f1727
+  expect(contrast(LIGHT.get("brand")!, LIGHT.get("card")!)).toBeCloseTo(5.38, 1);
+});
 const CASES: [Theme, string, string, number][] = (["light", "dark"] as const).flatMap((t) =>
   PAIRS.map(([fg, bg, min]): [Theme, string, string, number] => [t, fg, bg, min]),
 );

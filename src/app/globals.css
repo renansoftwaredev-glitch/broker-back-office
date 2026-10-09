@@ -109,6 +109,11 @@
   --elev-sm: 0 1px 2px oklch(0.205 0.032 262 / 0.04), 0 2px 8px -2px oklch(0.205 0.032 262 / 0.07);
   --elev-md: 0 2px 4px -1px oklch(0.205 0.032 262 / 0.06), 0 10px 24px -6px oklch(0.205 0.032 262 / 0.12);
   --edge: inset 0 1px 0 oklch(1 0 0 / 0.12);
+  /* The proposal's dark cover (PG18), always these values: the proposal is light in either theme. Brass on it is --cover-brass. */
+  --cover: oklch(0.205 0.035 263);
+  --cover-foreground: oklch(0.985 0.003 260);
+  --cover-muted: oklch(0.74 0.02 263);
+  --cover-brass: oklch(0.82 0.09 82);
 }
 
 .dark {
