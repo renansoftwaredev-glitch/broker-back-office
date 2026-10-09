@@ -4,12 +4,21 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 const read = vi.hoisted(() => ({
   clients: { data: null, error: { code: "XX000", message: 'permission denied for table "clients"' } } as { data: unknown[] | null; error: { code: string; message: string } | null },
   packs: { data: [] as unknown[], error: null as { code: string; message: string } | null },
+  rolesFail: false,
 }));
 
 vi.mock("@/lib/supabase/server", () => ({
   createServerSupabase: async () => ({ auth: { getClaims: async () => ({ data: { claims: { aal: "aal2", email: "me@example.com" } } }) } }),
 }));
-vi.mock("@/lib/data/load", () => ({ getClients: async () => read.clients, getPackNames: async () => read.packs }));
+vi.mock("@/lib/data/load", () => ({
+  getClients: async () => read.clients,
+  getPackNames: async () => read.packs,
+  getMemberRoles: async () => {
+    if (read.rolesFail) throw new Error("boom");
+    return [{ agency_id: 1, role: "owner" }];
+  },
+  canManageBilling: (roles: { role: string }[]) => roles.some((m) => m.role === "owner" || m.role === "admin"),
+}));
 
 import AppLayout from "@/app/(app)/layout";
 import { AppSidebar } from "@/components/app-sidebar";
@@ -25,6 +34,7 @@ function find(node: ReactNode, type: unknown): ReactElement<Record<string, unkno
 beforeEach(() => {
   read.clients = { data: null, error: { code: "XX000", message: 'permission denied for table "clients"' } };
   read.packs = { data: [], error: null };
+  read.rolesFail = false;
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -63,4 +73,14 @@ test("each client carries whether its agency is the demo workspace, to the sideb
   const flags = (props: Record<string, unknown> | undefined) => (props?.clients as { id: number; demo: boolean }[]).map((c) => [c.id, c.demo]);
   expect(flags(find(tree, AppSidebar)?.props)).toEqual([[3, true], [4, false]]);
   expect(flags(find(tree, TopBar)?.props)).toEqual([[3, true], [4, false]]);
+});
+
+test("a failed roles read hides Plans and prices and still renders", async () => {
+  read.clients = { data: [], error: null };
+  read.rolesFail = true;
+  const tree = await AppLayout({ children: "page" });
+  expect(find(tree, AppSidebar)?.props.offer).toBe(false);
+  expect(find(tree, TopBar)?.props.offer).toBe(false);
+  read.rolesFail = false;
+  expect(find(await AppLayout({ children: "page" }), AppSidebar)?.props.offer).toBe(true);
 });

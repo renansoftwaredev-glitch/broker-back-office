@@ -1,0 +1,255 @@
+"use client";
+
+import { Lock } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { type ChangeEvent, type FormEvent, type ReactNode, useId, useState } from "react";
+import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
+import { Button } from "@/components/ui/button";
+import { useSubmit } from "@/components/use-submit";
+import { saveAgencyOffer } from "@/lib/actions/offer";
+import { typedCents } from "@/lib/proposals/figure";
+import { isLive, MODULE_KEYS, MODULES, type ModuleKey, moduleStatusText } from "@/lib/proposals/modules";
+import { type OfferFormValues, PLAN_KEYS, type PlanKey, usdExact } from "@/lib/proposals/offer";
+
+type Values = OfferFormValues;
+type Plan = Values["plans"][PlanKey];
+type Group = Plan["groups"][number];
+type Line = Group["lines"][number];
+type Faq = Values["faq"][number];
+
+const PLAN_NAMES: Record<PlanKey, string> = { starter: "Starter", growth: "Growth", complete: "Complete" };
+// offerSchema's limits.
+const MAX_GROUPS = 6;
+const MAX_LINES = 12;
+const MAX_FAQ = 20;
+const MONEY_HINT = "Dollars, for example 497 or 497.50";
+
+const blankLine = (): Line => ({ module: "crm", title: "", what: "", why: "", monthly: "" });
+const blankGroup = (): Group => ({ title: "", lines: [blankLine()] });
+const blankFaq = (): Faq => ({ question: "", answer: "" });
+// The saved rows plus one blank row to fill in, while there is room. Blank rows are left out when the form is saved.
+const plusBlank = <T,>(rows: T[], max: number, blank: () => T): T[] => (rows.length < max ? [...rows, blank()] : rows);
+function withBlankRows(values: Values): Values {
+  const plan = (p: Plan): Plan => ({ ...p, groups: plusBlank(p.groups.map((g) => ({ ...g, lines: plusBlank(g.lines, MAX_LINES, blankLine) })), MAX_GROUPS, blankGroup) });
+  return { ...values, plans: { starter: plan(values.plans.starter), growth: plan(values.plans.growth), complete: plan(values.plans.complete) }, faq: plusBlank(values.faq, MAX_FAQ, blankFaq) };
+}
+
+// The same reading as the server's (a leading $, thousands commas); a price that does not read counts as 0.
+const lineTotal = (plan: Plan): number => plan.groups.reduce((sum, group) => group.lines.reduce((s, line) => s + (typedCents(line.monthly) ?? 0), sum), 0);
+
+// PG1, Decision 3: a line on a module that is not live is hidden from proposals, so it is priced 0.
+const moduleHint = (key: string): string | undefined =>
+  isLive(MODULES, [key as ModuleKey]) ? undefined : `${moduleStatusText(MODULES[key as ModuleKey])}. Hidden from proposals until then; set its price to 0.`;
+
+// The agency's plans and prices (spec §7). Each field's id is its path in the action's input ("plans.growth.monthly"), so a field error
+// lands under the right field. `readOnly` (an admin) shows the saved values in a disabled fieldset, with no blank rows and no Save.
+export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; values: OfferFormValues; readOnly: boolean }) {
+  const router = useRouter();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const [form, setForm] = useState(() => (readOnly ? values : withBlankRows(values)));
+  const [saved, setSaved] = useState(false);
+
+  // Each edit works on a copy, so the state is never changed in place.
+  function edit(change: (draft: Values) => void) {
+    setSaved(false);
+    setForm((current) => {
+      const draft = structuredClone(current);
+      change(draft);
+      return draft;
+    });
+  }
+  const field = (id: string, value: string, set: (draft: Values, text: string) => void) => ({
+    id,
+    value,
+    error: fieldErrors[id],
+    onChange: (event: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
+      const text = event.target.value;
+      edit((draft) => set(draft, text));
+    },
+  });
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaved(false);
+    const result = await submit(() => saveAgencyOffer({ agency_id: agencyId, ...form }));
+    if (!result) return;
+    setSaved(true);
+    router.refresh();
+  }
+
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex max-w-3xl flex-col gap-6">
+      {readOnly ? (
+        <p className="flex items-center gap-2 text-sm">
+          <Lock aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+          Only an owner can change plans and prices.
+        </p>
+      ) : (
+        <p className="meta">Blank lines, groups and questions are left out when you save, so clear a row&apos;s fields to remove it.</p>
+      )}
+      <fieldset disabled={readOnly} className="flex min-w-0 flex-col gap-6">
+        {PLAN_KEYS.map((key) => {
+          const plan = form.plans[key];
+          const at = `plans.${key}`;
+          return (
+            <Section key={key} legend={PLAN_NAMES[key]}>
+              <TextField label="Name" autoComplete="off" {...field(`${at}.name`, plan.name, (d, v) => { d.plans[key].name = v; })} />
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <TextField
+                    label="Monthly fee per location ($)"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    hint={MONEY_HINT}
+                    {...field(`${at}.monthly`, plan.monthly, (d, v) => { d.plans[key].monthly = v; })}
+                  />
+                  <p aria-live="polite" className="text-sm font-medium tabular-nums">{`Lines add up to ${usdExact(lineTotal(plan))} a month.`}</p>
+                </div>
+                <TextField
+                  label="Setup fee per location ($)"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  hint={MONEY_HINT}
+                  {...field(`${at}.setup`, plan.setup, (d, v) => { d.plans[key].setup = v; })}
+                />
+              </div>
+              <TextField label="Usage" autoComplete="off" {...field(`${at}.usage`, plan.usage, (d, v) => { d.plans[key].usage = v; })} />
+              <TextField label="Term" autoComplete="off" {...field(`${at}.term`, plan.term, (d, v) => { d.plans[key].term = v; })} />
+              {plan.groups.map((group, g) => {
+                const groupAt = `${at}.groups.${g}`;
+                const lines = (d: Values) => d.plans[key].groups[g]!.lines;
+                return (
+                  <div key={g} className="rounded-md border p-4">
+                    <fieldset className="flex min-w-0 flex-col gap-4">
+                      <legend className="mb-3 text-sm font-semibold">{`Group ${g + 1}`}</legend>
+                      <TextField label="Group title" autoComplete="off" {...field(`${groupAt}.title`, group.title, (d, v) => { d.plans[key].groups[g]!.title = v; })} />
+                      {group.lines.map((line, l) => {
+                        const lineAt = `${groupAt}.lines.${l}`;
+                        return (
+                          <Row key={l} legend={`Line ${l + 1}`}>
+                            <div className="grid gap-4 sm:grid-cols-2">
+                              <SelectField label="Module" hint={moduleHint(line.module)} {...field(`${lineAt}.module`, line.module, (d, v) => { lines(d)[l]!.module = v; })}>
+                                {MODULE_KEYS.map((module) => (
+                                  <option key={module} value={module}>{MODULES[module].name}</option>
+                                ))}
+                              </SelectField>
+                              <TextField label="Title" autoComplete="off" {...field(`${lineAt}.title`, line.title, (d, v) => { lines(d)[l]!.title = v; })} />
+                              <div className="sm:col-span-2">
+                                <TextField label="What it does" autoComplete="off" {...field(`${lineAt}.what`, line.what, (d, v) => { lines(d)[l]!.what = v; })} />
+                              </div>
+                              <div className="sm:col-span-2">
+                                <TextField label="Why it is in here" autoComplete="off" {...field(`${lineAt}.why`, line.why, (d, v) => { lines(d)[l]!.why = v; })} />
+                              </div>
+                              <TextField
+                                label="Monthly price per location ($)"
+                                inputMode="decimal"
+                                autoComplete="off"
+                                {...field(`${lineAt}.monthly`, line.monthly, (d, v) => { lines(d)[l]!.monthly = v; })}
+                              />
+                            </div>
+                          </Row>
+                        );
+                      })}
+                      {!readOnly && group.lines.length < MAX_LINES && (
+                        <div>
+                          <Button type="button" variant="outline" size="sm" onClick={() => edit((d) => { lines(d).push(blankLine()); })}>Add a line</Button>
+                        </div>
+                      )}
+                    </fieldset>
+                  </div>
+                );
+              })}
+              {!readOnly && plan.groups.length < MAX_GROUPS && (
+                <div>
+                  <Button type="button" variant="outline" size="sm" onClick={() => edit((d) => { d.plans[key].groups.push(blankGroup()); })}>Add a group</Button>
+                </div>
+              )}
+            </Section>
+          );
+        })}
+        <Section legend="Annual prepay">
+          <TextField
+            label="Annual prepay discount (%)"
+            inputMode="decimal"
+            autoComplete="off"
+            hint="16.67 is two months free."
+            {...field("annual_discount", form.annual_discount, (d, v) => { d.annual_discount = v; })}
+          />
+        </Section>
+        <Section legend="Guarantee" hint={'Counsel reviews the guarantee and the "What we do not promise" text before the first send.'}>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <TextField label="Calls answered (%)" inputMode="numeric" autoComplete="off" {...field("answer_rate", form.answer_rate, (d, v) => { d.answer_rate = v; })} />
+            <TextField label="Texts sent in time (%)" inputMode="numeric" autoComplete="off" {...field("text_share", form.text_share, (d, v) => { d.text_share = v; })} />
+            <TextField label="Within (seconds)" inputMode="numeric" autoComplete="off" {...field("text_seconds", form.text_seconds, (d, v) => { d.text_seconds = v; })} />
+          </div>
+        </Section>
+        <Section legend="Terms">
+          <div className="grid gap-4 sm:grid-cols-3">
+            <TextField label="Pilot (days)" inputMode="numeric" autoComplete="off" {...field("pilot_days", form.pilot_days, (d, v) => { d.pilot_days = v; })} />
+            <TextField label="Onboarding (days)" inputMode="numeric" autoComplete="off" {...field("onboarding_days", form.onboarding_days, (d, v) => { d.onboarding_days = v; })} />
+            <TextField label="Prices valid for (days)" inputMode="numeric" autoComplete="off" {...field("validity_days", form.validity_days, (d, v) => { d.validity_days = v; })} />
+          </div>
+          <TextField label="Booking link" type="url" autoComplete="off" {...field("booking_url", form.booking_url, (d, v) => { d.booking_url = v; })} />
+          <TextField label="Reply email" type="email" autoComplete="off" {...field("reply_email", form.reply_email, (d, v) => { d.reply_email = v; })} />
+        </Section>
+        <Section legend="Proof">
+          <TextField
+            label="Demo workspace link"
+            type="url"
+            autoComplete="off"
+            hint={'Leave blank until the demo workspace is hosted. Proposals show it under "See it working".'}
+            {...field("demo_url", form.demo_url, (d, v) => { d.demo_url = v; })}
+          />
+        </Section>
+        <Section legend="Approved answers" hint="Not shown to prospects yet. A later release will answer their questions only from the proposal and these answers.">
+          {form.faq.map((entry, i) => (
+            <Row key={i} legend={`Question ${i + 1}`}>
+              <TextField label="Question" autoComplete="off" {...field(`faq.${i}.question`, entry.question, (d, v) => { d.faq[i]!.question = v; })} />
+              <TextAreaField label="Answer" {...field(`faq.${i}.answer`, entry.answer, (d, v) => { d.faq[i]!.answer = v; })} />
+            </Row>
+          ))}
+          {!readOnly && form.faq.length < MAX_FAQ && (
+            <div>
+              <Button type="button" variant="outline" size="sm" onClick={() => edit((d) => { d.faq.push(blankFaq()); })}>Add a question</Button>
+            </div>
+          )}
+        </Section>
+      </fieldset>
+      {!readOnly && (
+        <>
+          <FormError id="offer-error" message={error} />
+          <div className="flex items-center gap-3">
+            <Button type="submit" disabled={busy}>Save plans and prices</Button>
+            <p role="status" className="text-sm">{saved ? "Saved." : ""}</p>
+          </div>
+        </>
+      )}
+    </form>
+  );
+}
+
+// One card per part of the offer; the legend names it, and the hint (when there is one) is read with it.
+function Section({ legend, hint, children }: { legend: string; hint?: string; children: ReactNode }) {
+  const hintId = useId();
+  return (
+    <div className="card p-5">
+      <fieldset aria-describedby={hint ? hintId : undefined} className="flex min-w-0 flex-col gap-4">
+        <legend className="section-title mb-3">{legend}</legend>
+        {hint && <p id={hintId} className="meta">{hint}</p>}
+        {children}
+      </fieldset>
+    </div>
+  );
+}
+
+// A numbered row ("Line 2"), so a screen reader hears which row a repeated label belongs to.
+function Row({ legend, children }: { legend: string; children: ReactNode }) {
+  return (
+    <div className="border-t pt-4">
+      <fieldset className="flex min-w-0 flex-col gap-4">
+        <legend className="mb-3 text-sm font-medium text-muted-foreground">{legend}</legend>
+        {children}
+      </fieldset>
+    </div>
+  );
+}

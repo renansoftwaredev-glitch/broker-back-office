@@ -77,7 +77,7 @@ test("a form error names the problem with an icon", async ({ page }) => {
 
 // The address of every link on a client page carries ids only: each path segment is a number or one of the app's route words, and each
 // query key is one of the app's own. Returns what is wrong with `href`, or null. (A name, an email or a phone number cannot pass.)
-const ROUTE_WORDS = new Set(["hq", "clients", "contacts", "pipelines", "settings", "tasks", "opportunities", "packs", "import", "sync", "ghl", "fields", "locations", "tags"]);
+const ROUTE_WORDS = new Set(["hq", "clients", "contacts", "pipelines", "settings", "tasks", "opportunities", "packs", "import", "sync", "ghl", "fields", "locations", "tags", "agency", "offer"]);
 const QUERY_KEYS = new Set(["view", "search", "segment", "tag", "page", "pipeline", "client"]);
 function hrefProblem(href: string): string | null {
   const [path = "", query, ...more] = href.split("?");
@@ -421,7 +421,7 @@ test.describe.serial("design pass", () => {
     await expect(nav.getByRole("link", { name: "Contacts", exact: true })).toHaveAttribute("aria-current", "page");
     await expect(nav.getByRole("link", { name: "Dashboard", exact: true })).not.toHaveAttribute("aria-current", /.*/);
     await expect(nav.getByRole("list", { name: "Workspace" }).getByRole("link")).toHaveCount(4);
-    await expect(nav.getByRole("list", { name: "Agency" }).getByRole("link")).toHaveCount(4);
+    await expect(nav.getByRole("list", { name: "Agency" }).getByRole("link")).toHaveCount(5); // the member is an owner, so Plans and prices is there too
     await expect(page.getByRole("img", { name: "Trifecta home" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Trifecta home" })).toHaveAttribute("href", "/hq");
     // the link to a section is "true" below it; the dashboard link is "page" on the dashboard itself, where the breadcrumb ends

@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2, Check, ChevronsUpDown, Gauge, LayoutDashboard, ListChecks, type LucideIcon, Package, Settings, SquareKanban, Users } from "lucide-react";
+import { Building2, Check, ChevronsUpDown, Gauge, LayoutDashboard, ListChecks, type LucideIcon, Package, Settings, SquareKanban, Tags, Users } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -12,10 +12,11 @@ import { clientIdIn, currentClient, monogram, type SidebarClient } from "@/lib/s
 
 // The ink sidebar. `rail` is the always-present sidebar: it is an icon rail from 768 to 1279 px (labels stay for screen readers, a tooltip
 // names each icon) and full width from 1280 px. Without `rail` it is full width at any size (the sheet that opens below 768 px).
-export function AppSidebar({ clients }: { clients: SidebarClient[] }) {
+// `offer`: the user is an owner or admin somewhere, so Plans and prices is in the Agency group.
+export function AppSidebar({ clients, offer }: { clients: SidebarClient[]; offer: boolean }) {
   return (
     <aside className="sticky top-0 hidden h-dvh w-18 shrink-0 border-r border-sidebar-border bg-sidebar md:block xl:w-64">
-      <SidebarContent clients={clients} rail />
+      <SidebarContent clients={clients} rail offer={offer} />
     </aside>
   );
 }
@@ -27,7 +28,7 @@ type Item = { href: string; label: string; icon: LucideIcon; current: Current };
 // sidebars (the rail and the sheet) are on the page and however often they render.
 const refreshedFor = new Set<number>();
 
-export function SidebarContent({ clients, rail }: { clients: SidebarClient[]; rail: boolean }) {
+export function SidebarContent({ clients, rail, offer }: { clients: SidebarClient[]; rail: boolean; offer: boolean }) {
   const pathname = usePathname();
   const router = useRouter();
   const root = useRef<HTMLDivElement>(null);
@@ -63,6 +64,7 @@ export function SidebarContent({ clients, rail }: { clients: SidebarClient[]; ra
     { href: "/clients", label: "All clients", icon: Building2, current: mark("/clients") },
     { href: "/tasks", label: "My tasks", icon: ListChecks, current: mark("/tasks") },
     { href: "/packs", label: "Industry packs", icon: Package, current: mark("/packs", true) },
+    ...(offer ? [{ href: "/agency/offer", label: "Plans and prices", icon: Tags, current: mark("/agency/offer") }] : []),
   ];
   return (
     <div ref={root} className="flex h-full min-h-0 flex-col gap-4 bg-sidebar px-3 py-4 text-sidebar-foreground [--ring:var(--sidebar-ring)]">

@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { AppSidebar } from "@/components/app-sidebar";
 import { TopBar } from "@/components/top-bar";
-import { getClients, getPackNames } from "@/lib/data/load";
+import { canManageBilling, getClients, getMemberRoles, getPackNames } from "@/lib/data/load";
 import { toSidebarClients } from "@/lib/shell";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -14,7 +14,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   // The sidebar must not take the page down: (app)/error.tsx sits below this layout and cannot catch what it throws. A failed read
   // leaves the sidebar with no clients (the Agency links still work). Only the error code is logged: the message can carry row values.
-  const [clients, packs] = await Promise.all([getClients(), getPackNames()]);
+  // A failed roles read (getMemberRoles logs its code) leaves Plans and prices out.
+  const [clients, packs, offer] = await Promise.all([getClients(), getPackNames(), getMemberRoles().then((r) => canManageBilling(r), () => false)]);
   if (clients.error || packs.error) console.error("could not load the sidebar", { code: (clients.error ?? packs.error)?.code });
   const sidebarClients = toSidebarClients(clients.error ? [] : (clients.data ?? []), packs.error ? [] : (packs.data ?? []));
 
@@ -27,9 +28,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         Skip to content
       </a>
       <div className="flex flex-1">
-        <AppSidebar clients={sidebarClients} />
+        <AppSidebar clients={sidebarClients} offer={offer} />
         <div className="flex min-w-0 flex-1 flex-col">
-          <TopBar email={data.claims.email ?? "Account"} clients={sidebarClients} />
+          <TopBar email={data.claims.email ?? "Account"} clients={sidebarClients} offer={offer} />
           <main id="main" tabIndex={-1} className="flex-1 px-4 pt-7 pb-10 outline-none md:px-8">
             {children}
           </main>
