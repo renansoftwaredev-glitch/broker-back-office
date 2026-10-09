@@ -493,3 +493,7 @@ All figures below are labelled. The engine options use AE B3's assumption: 5 ste
     - the quiet window;
     - Oklahoma's holiday list;
     - night texts to web-form leads in FL, OK, MD, NJ and TX.)
+
+## Renan's answers (2026-10-09)
+
+Approved as written, with every recommended default in "Decisions for Renan": staff edit drafts and run tests, owners and admins publish, switch on or off, retry, connect accounts and edit webhooks; a basic AI step in v1 behind an approval step with a per-client monthly cap, built last; the quiet window as proposed pending counsel; `contacts.timezone` with the overlap window when empty; 13-month run logs and 5+ year consent and opt-out records; a list builder with branches; pack templates installed as version 1, switched off; Gmail send-only for v1 email; Business Profile reviews polled every 30 minutes; demo agencies run workflows with every message recorded as "Demo: not sent"; the caps, retry ladder and loop guards as proposed (assumptions). The five counsel questions go to Renan's lawyer; missed-call text-back stays blocked until answered. AI prices and the open Twilio/Google items are re-checked against official pages before the plan.
