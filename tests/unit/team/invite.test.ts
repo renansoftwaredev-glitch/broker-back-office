@@ -19,7 +19,7 @@ afterEach(() => {
 test("inviteToAgency creates the account without an email, adds the member, then sends the invite", async () => {
   const admin = fakeAdmin();
   expect(await inviteToAgency(admin.client, input)).toEqual({ memberId: 9, emailSent: true, emailError: null });
-  expect(admin.calls.map((c) => c.name)).toEqual(["listUsers", "createUser", "rpc", "inviteUserByEmail"]);
+  expect(admin.calls.map((c) => c.name)).toEqual(["listUsers", "createUser", "rpc", "from", "inviteUserByEmail"]);
   expect(admin.fns.createUser).toHaveBeenCalledWith({ email: EMAIL }); // no password, no confirmation: Auth sends nothing
   expect(admin.fns.rpc).toHaveBeenCalledWith("add_agency_member", {
     p_agency_id: 1,
@@ -28,8 +28,42 @@ test("inviteToAgency creates the account without an email, adds the member, then
     p_client_ids: [3, 4],
     p_actor: "admin-1",
   });
+  // just before the email, the membership is read again by user id
+  expect(admin.calls.find((c) => c.name === "from")?.args).toEqual(["agency_members", ["select", "agency_id"], ["eq", "user_id", "new"]]);
   // no options: the invite template builds the link from the Site URL (ruling 50)
   expect(admin.calls.find((c) => c.name === "inviteUserByEmail")?.args).toEqual([EMAIL]);
+});
+
+test("a membership removed before the email deletes the account this call created and sends nothing", async () => {
+  const admin = fakeAdmin();
+  admin.next("from", { data: [], error: null }); // remove_member ran between add_agency_member and the email
+  await expect(inviteToAgency(admin.client, input)).rejects.toMatchObject({ code: "membership_missing" });
+  expect(admin.fns.deleteUser).toHaveBeenCalledWith("new");
+  expect(admin.fns.inviteUserByEmail).not.toHaveBeenCalled();
+  expect(admin.users).toEqual([]);
+});
+
+test("a missing membership keeps an account that existed before, or that another agency now has", async () => {
+  const existing = fakeAdmin([{ ...unconfirmed }]);
+  existing.next("rpc", failure("23505"));
+  existing.next("from", { data: [], error: null });
+  await expect(inviteToAgency(existing.client, input)).rejects.toMatchObject({ code: "membership_missing" });
+  expect(existing.fns.deleteUser).not.toHaveBeenCalled();
+  expect(existing.fns.inviteUserByEmail).not.toHaveBeenCalled();
+
+  const elsewhere = fakeAdmin();
+  elsewhere.next("from", { data: [{ agency_id: 2 }], error: null });
+  await expect(inviteToAgency(elsewhere.client, input)).rejects.toMatchObject({ code: "membership_missing" });
+  expect(elsewhere.fns.deleteUser).not.toHaveBeenCalled();
+  expect(elsewhere.fns.inviteUserByEmail).not.toHaveBeenCalled();
+});
+
+test("a failed membership read sends nothing and keeps the account", async () => {
+  const admin = fakeAdmin();
+  admin.next("from", failure("XX000"));
+  await expect(inviteToAgency(admin.client, input)).rejects.toMatchObject({ code: "XX000" });
+  expect(admin.fns.deleteUser).not.toHaveBeenCalled();
+  expect(admin.fns.inviteUserByEmail).not.toHaveBeenCalled();
 });
 
 test("a failed add_agency_member deletes the account this call created", async () => {
@@ -86,6 +120,7 @@ test("a confirmed account is added without an email", async () => {
   const admin = fakeAdmin([{ ...confirmed }]);
   expect(await inviteToAgency(admin.client, input)).toEqual({ memberId: 9, emailSent: false, emailError: null });
   expect(admin.fns.inviteUserByEmail).not.toHaveBeenCalled();
+  expect(admin.fns.from).not.toHaveBeenCalled(); // no email, so nothing to re-check
 });
 
 test("a failed email keeps the member and returns its code", async () => {

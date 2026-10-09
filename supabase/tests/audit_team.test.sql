@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(55);
+select plan(65);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -14,6 +14,8 @@ do $$ begin
 end $$;
 
 -- Audit log and team functions (GHL parity Task 20, spec §5.5, §7.9, §8.1).
+-- pgrowlocks shows which row locks this transaction holds (rolled back with it).
+create extension if not exists pgrowlocks with schema extensions;
 -- Fixtures (superuser; rolled back at the end), as access.test.sql. Agency 1 has clients A and B, agency 2 has client C.
 -- M  = owner of agency 1   D = admin of agency 1   SA = staff of agency 1 (assigned to A)   S0 = staff of agency 1 (no assignment)
 -- M2 = owner of agency 2   O = outsider, member of no agency
@@ -57,6 +59,7 @@ select
   (select id from clients where name = 'C') as c,
   (select id from pipelines where name = 'Sales') as pa,
   '11111111-1111-1111-1111-111111111111'::uuid as m,
+  '22222222-2222-2222-2222-222222222222'::uuid as m2,
   '33333333-3333-3333-3333-333333333333'::uuid as o,
   '44444444-4444-4444-4444-444444444444'::uuid as sa,
   '55555555-5555-5555-5555-555555555555'::uuid as d,
@@ -169,6 +172,11 @@ end $$;
 
 select throws_ok($$select set_member_role((select member_s0 from fx), 'admin')$$, 'CR007', null, 'an owner without MFA cannot manage the team');
 
+do $$ begin perform pg_temp.as((select m2 from fx)); end $$;
+
+select throws_ok($$select set_member_role((select member_sa from fx), 'admin')$$, 'CR007', null, 'the owner of another agency cannot change a role here');
+select throws_ok($$select remove_member((select member_s0 from fx))$$, 'CR007', null, 'the owner of another agency cannot remove a member here');
+
 -- ---------------------------------------------------------------- assignments change only the difference (A13)
 do $$ begin perform pg_temp.as((select d from fx)); end $$;
 
@@ -180,6 +188,17 @@ select is(
   (select array_agg(after -> 'client_ids' order by id) from audit_log where action = 'member.assignments_changed'),
   array[(select jsonb_agg(x order by x) from fx, unnest(array[a, b]) x), jsonb_build_array((select b from fx))],
   'one member.assignments_changed row per call, holding the new set in id order');
+
+-- The team functions lock the agency row (one team change per agency at a time) for no key update, not for update: every audit_log
+-- insert (and every client or member insert) takes a key-share lock on that row through its foreign key, which for update would make
+-- wait. Another session cannot see this file's uncommitted fixtures, so the lock mode is read instead (pgrowlocks, superuser).
+reset role;
+select is(
+  (select l.modes @> array['For No Key Update'] and not l.modes @> array['For Update']
+   from fx, agencies a, extensions.pgrowlocks('public.agencies') l
+   where a.id = fx.agency1 and l.locked_row = a.ctid),
+  true, 'the agency row is locked for no key update, which an audit_log insert''s key-share lock does not wait for');
+do $$ begin perform pg_temp.as((select d from fx)); end $$;
 select throws_ok($$select set_client_assignments((select member_d from fx), array[(select a from fx)])$$, '22023', null, 'admins are not assigned');
 select throws_ok(
   $$select set_client_assignments((select member_sa from fx), array[(select c from fx)])$$,
@@ -197,6 +216,20 @@ select is(
   (select (before ->> 'role') || '>' || (after ->> 'role') || '|' || actor_user_id from audit_log where action = 'member.role_changed' order by id desc limit 1),
   'admin>staff|' || (select d from fx),
   'a role change writes member.role_changed with both roles and the actor');
+
+-- An unchanged role is refused (ruling TR7): assignment edits go through set_client_assignments, so the rows (and what cascades from
+-- them) survive.
+reset role;
+create temp table sa_rows as select id, client_id from client_assignments where user_id = (select sa from fx);
+do $$ begin perform pg_temp.as((select d from fx)); end $$;
+select throws_ok(
+  $$select set_member_role((select member_sa from fx), 'staff', array[(select b from fx)])$$,
+  '22023', 'The role is already staff.', 'an unchanged role is refused');
+reset role;
+select set_eq(
+  $$select id, client_id from client_assignments where user_id = (select sa from fx)$$, $$select id, client_id from sa_rows$$,
+  'the refused call keeps the assignments and their row ids');
+do $$ begin perform pg_temp.as((select d from fx)); end $$;
 
 select lives_ok($$select remove_member((select member_s0 from fx))$$, 'an admin removes staff');
 select is(
@@ -232,8 +265,24 @@ reset role;
 select ok((select after::text from audit_log where action = 'ghl.connection_saved') !~ 'tok-secret', 'ghl.connection_saved never holds the token');
 select is((select actor_user_id from audit_log where action = 'ghl.connection_saved'), (select d from fx), 'ghl.connection_saved records p_actor');
 select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
-           from unnest(array['private.audit(bigint,bigint,text,text,text,jsonb,jsonb,uuid)', 'private.audit_settings()']) f, unnest(array['anon', 'authenticated', 'service_role']) r),
-  array[false, false, false, false, false, false], 'the audit functions are executable by no API role');
+           from unnest(array['private.audit(bigint,bigint,text,text,text,jsonb,jsonb,uuid)', 'private.audit_settings()',
+                             'private.lock_team_member(bigint)', 'private.member_client_ids(bigint,uuid)',
+                             'private.replace_assignments(bigint,uuid,bigint[])']) f,
+                unnest(array['anon', 'authenticated', 'service_role']) r),
+  array_fill(false, array[15]), 'the audit functions and the team helpers are executable by no API role');
+
+-- ---------------------------------------------------------------- a second owner (M promotes D, then O)
+do $$ begin perform pg_temp.as((select m from fx)); end $$;
+
+select lives_ok($$select set_member_role((select member_d from fx), 'owner')$$, 'an owner makes an admin an owner');
+select lives_ok($$select set_member_role((select member_d from fx), 'admin')$$, 'an owner demotes an owner while a second owner exists');
+select lives_ok(
+  $$select set_member_role((select id from agency_members where user_id = (select o from fx)), 'owner')$$, 'an owner makes staff an owner');
+select lives_ok(
+  $$select remove_member((select id from agency_members where user_id = (select o from fx)))$$, 'an owner removes an owner while a second owner exists');
+select is(
+  (select string_agg(role, ',' order by role) from agency_members where agency_id = (select agency1 from fx) and role in ('owner', 'admin')),
+  'admin,owner', 'D is an admin again, O is gone and M is still the owner');
 
 -- ---------------------------------------------------------------- deletes (after every test that uses B)
 do $$ begin perform pg_temp.as((select d from fx)); end $$;

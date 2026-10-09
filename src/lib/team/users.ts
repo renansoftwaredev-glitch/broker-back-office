@@ -44,6 +44,12 @@ export class InviteError extends Error {
   }
 }
 
+// Deletes an account an invite created. A failure is logged with the id and the code only: the email address stays out of the logs.
+async function deleteAccount(admin: Admin, userId: string) {
+  const { error } = await admin.auth.admin.deleteUser(userId);
+  if (error) console.error("could not delete the account of a failed invite", { code: error.code, userId });
+}
+
 export type InviteInput = { agencyId: number; email: string; role: Role; clientIds: number[]; actor: string | null };
 export type InviteOutcome = { memberId: number | null; emailSent: boolean; emailError: string | null };
 
@@ -52,7 +58,8 @@ export type InviteOutcome = { memberId: number | null; emailSent: boolean; email
 //   2. the membership, its client assignments and member.invited, in one database call (add_agency_member, which also applies the
 //      team rules to `actor`). If that fails, an account this call created is deleted again, so no orphan account and no email remain.
 //      "Already a member" (23505) goes on: a member who never accepted is invited again;
-//   3. the invite email, only to an account that has not confirmed (new, or invited earlier and never accepted). A failed email keeps
+//   3. the invite email, only to an account that has not confirmed (new, or invited earlier and never accepted), and only while the
+//      membership is still there (read again just before; missing: InviteError "membership_missing"). A failed email keeps
 //      the membership and is returned as its Auth code; running the same invite again resends it. No redirectTo: the invite template
 //      builds the link from the Site URL (ruling 50).
 // memberId is null when the address was already a member of the agency.
@@ -74,17 +81,25 @@ export async function inviteToAgency(admin: Admin, input: InviteInput): Promise<
     p_actor: input.actor as string, // null is the add-member script; the generated type cannot say a uuid argument may be null
   });
   if (error && error.code !== "23505") {
-    if (created) {
-      const { error: deleteError } = await admin.auth.admin.deleteUser(user.id);
-      // The id and the code only: the email address stays out of the logs.
-      if (deleteError) console.error("could not delete the account of a failed invite", { code: deleteError.code, userId: user.id });
-    }
+    if (created) await deleteAccount(admin, user.id);
     throw new InviteError(error.code, error.message);
   }
 
   let emailSent = false;
   let emailError: string | null = null;
   if (!user.email_confirmed_at) {
+    // Just before the email, the membership must still be there: a remove_member since add_agency_member would otherwise send an
+    // invite into an agency the person is no longer in. Missing: an account this call created goes again, unless some agency has
+    // added it meanwhile.
+    // ponytail: two windows stay open. A removal between this read and the send still gets its email (the link then reaches no
+    // client), and a membership added between this read and the delete goes with the account (on delete cascade). Closing them
+    // needs the send inside the database transaction, which Auth cannot join.
+    const { data: memberships, error: readError } = await admin.from("agency_members").select("agency_id").eq("user_id", user.id);
+    if (readError) throw new InviteError(readError.code, readError.message);
+    if (!(memberships ?? []).some((m) => m.agency_id === input.agencyId)) {
+      if (created && (memberships ?? []).length === 0) await deleteAccount(admin, user.id);
+      throw new InviteError("membership_missing", "The membership was removed before the invite email was sent. Invite again.");
+    }
     const { error: inviteError } = await admin.auth.admin.inviteUserByEmail(input.email);
     if (inviteError) emailError = inviteError.code ?? "unknown";
     else emailSent = true;
