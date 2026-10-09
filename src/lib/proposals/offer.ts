@@ -1,0 +1,328 @@
+import { z } from "zod";
+import { toCents } from "@/lib/money";
+import { isLive, MODULE_KEYS, MODULES, TEXT_BACK, TEXT_BACK_CLEARED, type ModuleKey } from "./modules";
+
+// The agency's plans and prices (spec §7). Renan sets every price: nothing here is a default price. Money is integer cents.
+
+// The cap in src/lib/actions/billing.ts.
+export const MAX_PRICE_CENTS = 10_000_000_000;
+
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+// "$4,660.00": always two decimals, with thousands commas (PG1).
+export const usdExact = (cents: number): string => usd.format(cents / 100);
+
+// "497.00": cents as the text a form field shows.
+export const centsToText = (cents: number): string => (cents / 100).toFixed(2);
+
+export const PLAN_KEYS = ["starter", "growth", "complete"] as const;
+export type PlanKey = (typeof PLAN_KEYS)[number];
+
+// `monthly_cents` is this line's price per location, per month (PG1).
+export type OfferLine = { module: ModuleKey; title: string; what: string; why: string; monthly_cents: number };
+export type OfferGroup = { title: string; lines: OfferLine[] };
+export type OfferPlan = { name: string; monthly_cents: number | null; setup_cents: number | null; usage: string; term: string; groups: OfferGroup[] };
+// Approved answers for the later Ask Claude panel (PG2d). Nothing renders them yet.
+export type FaqEntry = { question: string; answer: string };
+export type AgencyOffer = {
+  plans: Record<PlanKey, OfferPlan>;
+  annual_discount_bp: number;
+  guarantee: { answer_rate_pct: number; text_share_pct: number; text_seconds: number };
+  terms: { pilot_days: number; onboarding_days: number; validity_days: number; booking_url: string; reply_email: string; demo_url: string };
+  faq: FaqEntry[];
+};
+
+const TEXT_BACK_MESSAGE = "Missed-call text-back is on hold until counsel confirms it.";
+const MONEY_MESSAGE = "Enter an amount like 497 or 497.50";
+const DISCOUNT_MESSAGE = "Use a percent from 0 to 50";
+const HTTPS_MESSAGE = "Use a link that starts with https://";
+
+const chars = (max: number) => z.string().max(max, `Use ${max} characters or fewer`);
+const required = (max: number, message: string) => z.string().min(1, message).max(max, `Use ${max} characters or fewer`);
+const whole = (min: number, max: number, message: string) => z.number().int(message).min(min, message).max(max, message);
+const cents = z.number().int().min(0).max(MAX_PRICE_CENTS, `Use an amount up to ${usdExact(MAX_PRICE_CENTS)}`);
+
+function isHttps(link: string): boolean {
+  if (!/^https:\/\/\S+$/.test(link)) return false;
+  try {
+    return new URL(link).hostname !== "";
+  } catch {
+    return false;
+  }
+}
+// A link that starts with https:// and has a host, or "" (nothing set).
+export const httpsLinkOrBlank = chars(500).refine((link) => link === "" || isHttps(link), HTTPS_MESSAGE);
+
+const lineSchema = z.strictObject({
+  module: z.enum(MODULE_KEYS),
+  title: required(120, "Fill this in"),
+  what: required(300, "Fill this in"),
+  why: required(300, "Fill this in"),
+  monthly_cents: cents,
+});
+const groupSchema = z.strictObject({
+  title: required(60, "Name this group"),
+  lines: z.array(lineSchema).max(12, "Use 12 lines or fewer in a group"),
+});
+const planSchema = z.strictObject({
+  name: required(60, "Enter a plan name"),
+  monthly_cents: cents.nullable(),
+  setup_cents: cents.nullable(),
+  usage: chars(300),
+  term: chars(300),
+  groups: z.array(groupSchema).max(6, "Use 6 groups or fewer"),
+});
+const percent = whole(50, 100, "Use a percent from 50 to 100");
+
+// The stored shape: it parses a row's plans, guarantee, terms, annual_discount_bp and faq together.
+export const offerSchema: z.ZodType<AgencyOffer> = z
+  .strictObject({
+    plans: z.strictObject({ starter: planSchema, growth: planSchema, complete: planSchema }),
+    annual_discount_bp: whole(0, 5000, DISCOUNT_MESSAGE),
+    guarantee: z.strictObject({
+      answer_rate_pct: percent,
+      text_share_pct: percent,
+      text_seconds: whole(1, 3600, "Use a number of seconds from 1 to 3600"),
+    }),
+    terms: z.strictObject({
+      pilot_days: whole(0, 90, "Use a number of days from 0 to 90"),
+      onboarding_days: whole(1, 90, "Use a number of days from 1 to 90"),
+      validity_days: whole(1, 90, "Use a number of days from 1 to 90"),
+      booking_url: httpsLinkOrBlank,
+      reply_email: chars(254).refine((email) => email === "" || z.email().safeParse(email).success, "Enter an email like name@example.com"),
+      demo_url: httpsLinkOrBlank,
+    }),
+    faq: z.array(z.strictObject({ question: required(200, "Fill this in"), answer: required(1000, "Fill this in") })).max(20, "Use 20 questions or fewer"),
+  })
+  .check((ctx) => {
+    const offer = ctx.value;
+    const issue = (message: string, path: (string | number)[]) => ctx.issues.push({ code: "custom", message, input: offer, path });
+    // Each raw text leaf on its own, never joined or stringified (F18).
+    const refuse = (text: string, path: (string | number)[]) => {
+      if (!TEXT_BACK_CLEARED && TEXT_BACK.test(text)) issue(TEXT_BACK_MESSAGE, path);
+    };
+    for (const key of PLAN_KEYS) {
+      const plan = offer.plans[key];
+      const at = ["plans", key];
+      refuse(plan.name, [...at, "name"]);
+      refuse(plan.usage, [...at, "usage"]);
+      refuse(plan.term, [...at, "term"]);
+      let sum = 0;
+      plan.groups.forEach((group, g) => {
+        refuse(group.title, [...at, "groups", g, "title"]);
+        group.lines.forEach((line, l) => {
+          sum += line.monthly_cents;
+          for (const field of ["title", "what", "why"] as const) refuse(line[field], [...at, "groups", g, "lines", l, field]);
+        });
+      });
+      // PG1: the lines add up to the fee, to the cent. A fee over the cap already has its own message.
+      if (plan.monthly_cents !== null && plan.monthly_cents <= MAX_PRICE_CENTS && sum !== plan.monthly_cents) {
+        issue(`The line prices add up to ${usdExact(sum)}; the monthly fee is ${usdExact(plan.monthly_cents)}. Make them equal.`, [...at, "monthly_cents"]);
+      }
+    }
+    offer.faq.forEach((entry, i) => {
+      refuse(entry.question, ["faq", i, "question"]);
+      refuse(entry.answer, ["faq", i, "answer"]);
+    });
+  });
+
+// Text as typed.
+export type OfferFormValues = {
+  plans: Record<PlanKey, { name: string; monthly: string; setup: string; usage: string; term: string; groups: { title: string; lines: { module: string; title: string; what: string; why: string; monthly: string }[] }[] }>;
+  annual_discount: string;
+  answer_rate: string;
+  text_share: string;
+  text_seconds: string;
+  pilot_days: string;
+  onboarding_days: string;
+  validity_days: string;
+  booking_url: string;
+  reply_email: string;
+  demo_url: string;
+  faq: { question: string; answer: string }[];
+};
+
+const formPlan = z.object({
+  name: z.string(),
+  monthly: z.string(),
+  setup: z.string(),
+  usage: z.string(),
+  term: z.string(),
+  groups: z.array(z.object({ title: z.string(), lines: z.array(z.object({ module: z.string(), title: z.string(), what: z.string(), why: z.string(), monthly: z.string() })) })),
+});
+const formShape = z.object({
+  plans: z.object({ starter: formPlan, growth: formPlan, complete: formPlan }),
+  annual_discount: z.string(),
+  answer_rate: z.string(),
+  text_share: z.string(),
+  text_seconds: z.string(),
+  pilot_days: z.string(),
+  onboarding_days: z.string(),
+  validity_days: z.string(),
+  booking_url: z.string(),
+  reply_email: z.string(),
+  demo_url: z.string(),
+  faq: z.array(z.object({ question: z.string(), answer: z.string() })),
+});
+
+const blank = (text: string) => text.trim() === "";
+type Path = (string | number)[];
+// For each plan: the typed index of every kept group, and of every kept line in it. Blank rows are dropped, so a stored index
+// is not always the typed one.
+type Kept = Record<PlanKey, { groups: number[]; lines: number[][] }>;
+
+// The stored path of an issue, as the path of the field the person typed in.
+function formPath(path: PropertyKey[], kept: Kept, faq: number[]): PropertyKey[] {
+  const [root, a, b, c, d, e, f] = path;
+  const out = [...path];
+  if (root === "plans" && typeof a === "string" && a in kept) {
+    if (b === "monthly_cents") out[2] = "monthly";
+    else if (b === "setup_cents") out[2] = "setup";
+    else if (b === "groups" && typeof c === "number") {
+      const plan = kept[a as PlanKey];
+      out[3] = plan.groups[c] ?? c;
+      if (d === "lines" && typeof e === "number") {
+        out[5] = plan.lines[c]?.[e] ?? e;
+        if (f === "monthly_cents") out[6] = "monthly";
+      }
+    }
+  } else if (root === "faq" && typeof a === "number") out[1] = faq[a] ?? a;
+  else if (root === "annual_discount_bp") return ["annual_discount"];
+  else if (root === "guarantee" && typeof a === "string") return [a.replace(/_pct$/, "")]; // answer_rate_pct, text_share_pct and text_seconds are typed in answer_rate, text_share and text_seconds
+  else if (root === "terms" && typeof a === "string") return [a];
+  return out;
+}
+
+// The form's text becomes an AgencyOffer, then offerSchema checks it. Rows the person left blank are dropped.
+export const offerFormSchema: z.ZodType<AgencyOffer, OfferFormValues> = formShape.transform((form, ctx) => {
+  let failed = false;
+  const fail = (message: string, path: Path) => {
+    failed = true;
+    ctx.issues.push({ code: "custom", message, input: form, path });
+  };
+  const money = (text: string, path: Path): number | null => {
+    if (blank(text)) return null;
+    const value = toCents(text);
+    if (value === null) fail(MONEY_MESSAGE, path);
+    return value;
+  };
+  const wholeNumber = (text: string, path: Path): number => {
+    if (/^\d{1,9}$/.test(text.trim())) return Number(text.trim());
+    fail("Enter a whole number", path);
+    return 0;
+  };
+
+  const kept: Kept = { starter: { groups: [], lines: [] }, growth: { groups: [], lines: [] }, complete: { groups: [], lines: [] } };
+  const plans = {} as Record<PlanKey, OfferPlan>;
+  for (const key of PLAN_KEYS) {
+    const typed = form.plans[key];
+    const at: Path = ["plans", key];
+    const plan: OfferPlan = {
+      name: typed.name.trim(),
+      monthly_cents: money(typed.monthly, [...at, "monthly"]),
+      setup_cents: money(typed.setup, [...at, "setup"]),
+      usage: typed.usage.trim(),
+      term: typed.term.trim(),
+      groups: [],
+    };
+    typed.groups.forEach((group, g) => {
+      // F3: a line is blank when its title, what, why and price are blank; its module is ignored.
+      const filled = group.lines.flatMap((line, l) => (blank(line.title) && blank(line.what) && blank(line.why) && blank(line.monthly) ? [] : [{ line, l }]));
+      if (blank(group.title) && filled.length === 0) return;
+      if (blank(group.title)) fail("Name this group or clear its lines", [...at, "groups", g, "title"]);
+      const lines: OfferLine[] = filled.map(({ line, l }) => {
+        const lineAt: Path = [...at, "groups", g, "lines", l];
+        for (const field of ["title", "what", "why", "monthly"] as const) if (blank(line[field])) fail("Fill this in or clear the line", [...lineAt, field]);
+        const lineModule = (MODULE_KEYS as readonly string[]).includes(line.module) ? (line.module as ModuleKey) : null;
+        if (lineModule === null) fail("Choose a module", [...lineAt, "module"]);
+        const price = blank(line.monthly) ? 0 : (money(line.monthly, [...lineAt, "monthly"]) ?? 0);
+        // PG1, Decision 3: only lines on live modules are priced.
+        if (lineModule !== null && price > 0 && !isLive(MODULES, [lineModule])) {
+          fail("Lines on modules that are not live are hidden from proposals; set this price to 0.", [...lineAt, "monthly"]);
+        }
+        return { module: lineModule ?? "crm", title: line.title.trim(), what: line.what.trim(), why: line.why.trim(), monthly_cents: price };
+      });
+      kept[key].groups.push(g);
+      kept[key].lines.push(filled.map(({ l }) => l));
+      plan.groups.push({ title: group.title.trim(), lines });
+    });
+    plans[key] = plan;
+  }
+
+  const faq: FaqEntry[] = [];
+  const faqKept: number[] = [];
+  form.faq.forEach((entry, i) => {
+    const question = entry.question.trim();
+    const answer = entry.answer.trim();
+    if (question === "" && answer === "") return;
+    if (question === "") fail("Fill this in or clear the question", ["faq", i, "question"]);
+    if (answer === "") fail("Fill this in or clear the question", ["faq", i, "answer"]);
+    faq.push({ question, answer });
+    faqKept.push(i);
+  });
+
+  const discount = toCents(form.annual_discount);
+  if (discount === null) fail(DISCOUNT_MESSAGE, ["annual_discount"]);
+  const offer: AgencyOffer = {
+    plans,
+    annual_discount_bp: discount ?? 0,
+    guarantee: { answer_rate_pct: wholeNumber(form.answer_rate, ["answer_rate"]), text_share_pct: wholeNumber(form.text_share, ["text_share"]), text_seconds: wholeNumber(form.text_seconds, ["text_seconds"]) },
+    terms: {
+      pilot_days: wholeNumber(form.pilot_days, ["pilot_days"]),
+      onboarding_days: wholeNumber(form.onboarding_days, ["onboarding_days"]),
+      validity_days: wholeNumber(form.validity_days, ["validity_days"]),
+      booking_url: form.booking_url.trim(),
+      reply_email: form.reply_email.trim(),
+      demo_url: form.demo_url.trim(),
+    },
+    faq,
+  };
+  if (failed) return z.NEVER;
+
+  const checked = offerSchema.safeParse(offer);
+  if (checked.success) return checked.data;
+  for (const issue of checked.error.issues) ctx.issues.push({ code: "custom", message: issue.message, input: form, path: formPath(issue.path, kept, faqKept) });
+  return z.NEVER;
+});
+
+export const DEFAULT_OFFER: AgencyOffer = {
+  plans: {
+    starter: { name: "Starter", monthly_cents: null, setup_cents: null, usage: "", term: "", groups: [] },
+    growth: { name: "Growth", monthly_cents: null, setup_cents: null, usage: "", term: "", groups: [] },
+    complete: { name: "Complete", monthly_cents: null, setup_cents: null, usage: "", term: "", groups: [] },
+  },
+  annual_discount_bp: 1667, // Decision 8: two months free
+  guarantee: { answer_rate_pct: 98, text_share_pct: 95, text_seconds: 60 }, // Decision 7
+  terms: { pilot_days: 14, onboarding_days: 7, validity_days: 30, booking_url: "", reply_email: "", demo_url: "" }, // Decision 5
+  faq: [],
+};
+
+// Decision 1: Starter and the Option A plan both have a monthly fee and a setup fee. (The line sum is already held by offerSchema.)
+export function offerReady(offer: AgencyOffer | null, optionA: "growth" | "complete"): boolean {
+  return offer !== null && [offer.plans.starter, offer.plans[optionA]].every((plan) => plan.monthly_cents !== null && plan.setup_cents !== null);
+}
+
+const dollarsOrBlank = (value: number | null): string => (value === null ? "" : centsToText(value));
+export function toOfferForm(offer: AgencyOffer): OfferFormValues {
+  const plan = (p: OfferPlan) => ({
+    name: p.name,
+    monthly: dollarsOrBlank(p.monthly_cents),
+    setup: dollarsOrBlank(p.setup_cents),
+    usage: p.usage,
+    term: p.term,
+    groups: p.groups.map((g) => ({ title: g.title, lines: g.lines.map((l) => ({ module: l.module, title: l.title, what: l.what, why: l.why, monthly: centsToText(l.monthly_cents) })) })),
+  });
+  return {
+    plans: { starter: plan(offer.plans.starter), growth: plan(offer.plans.growth), complete: plan(offer.plans.complete) },
+    annual_discount: centsToText(offer.annual_discount_bp), // basis points are hundredths of a percent, as cents are of a dollar
+    answer_rate: String(offer.guarantee.answer_rate_pct),
+    text_share: String(offer.guarantee.text_share_pct),
+    text_seconds: String(offer.guarantee.text_seconds),
+    pilot_days: String(offer.terms.pilot_days),
+    onboarding_days: String(offer.terms.onboarding_days),
+    validity_days: String(offer.terms.validity_days),
+    booking_url: offer.terms.booking_url,
+    reply_email: offer.terms.reply_email,
+    demo_url: offer.terms.demo_url,
+    faq: offer.faq.map((e) => ({ question: e.question, answer: e.answer })),
+  };
+}
