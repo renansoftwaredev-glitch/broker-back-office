@@ -81,3 +81,7 @@ test("a deal edit refused by the attestation lock shows CR021's message, never t
   fake.fail("opportunities.update", { code: "CR021", message: "raw database text" });
   expect(await updateOpportunity({ client_id: 7, id: 21, custom: { monthly_revenue_stated: 5000000 } })).toEqual({ ok: false, error: CODE_MESSAGES.CR021 });
 });
+
+test("a delete refused for authorizations kept 5 years (FR26) has its own message, not the legal-hold one", () => {
+  expect(CODE_MESSAGES.CR032).toBe("This client has authorizations that must be kept for 5 years.");
+});
