@@ -123,8 +123,9 @@ select is(
           from aclexplode(c.relacl) x join pg_roles g on g.oid = x.grantee
           where g.rolname in ('anon', 'authenticated', 'service_role'))
          <> case
-              when c.relname = 'audit_log' then 'authenticated:SELECT,service_role:SELECT'
-              when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'client_grants')
+              when c.relname in ('audit_log', 'vault_access_log') then 'authenticated:SELECT,service_role:SELECT'
+              when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'client_grants',
+                                 'vault_documents', 'vault_values')
                 then 'authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
               when c.relname in ('sync_jobs', 'proposal_versions')
                 then 'authenticated:INSERT,authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
@@ -132,7 +133,7 @@ select is(
                 then 'authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
               else 'authenticated:DELETE,authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
             end),
-  0::bigint, 'grant matrix: audit_log select-only for authenticated and service_role (append-only); otherwise service_role full; authenticated read-only on tenancy and system tables, client_assignments and client_grants, select and insert on sync_jobs and proposal_versions, select, insert and update on client_billing, agency_offer and proposals; anon nothing');
+  0::bigint, 'grant matrix: audit_log and vault_access_log select-only for authenticated and service_role (append-only); otherwise service_role full; authenticated read-only on tenancy and system tables, client_assignments, client_grants, vault_documents and vault_values, select and insert on sync_jobs and proposal_versions, select, insert and update on client_billing, agency_offer and proposals; anon nothing');
 select is(
   (select has_schema_privilege('anon', 'private', 'usage') or has_schema_privilege('authenticated', 'private', 'usage')),
   false, 'private schema is closed to API roles');

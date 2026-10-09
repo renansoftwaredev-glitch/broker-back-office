@@ -72,6 +72,11 @@ insert into client_assignments (agency_id, client_id, user_id)
 insert into client_grants (client_id, user_id, kind) select id, '66666666-6666-6666-6666-666666666666', 'money' from clients where name = 'A';
 -- written by definer functions and triggers only (the clients inserts above already wrote client.created rows; this one is explicit)
 insert into audit_log (agency_id, client_id, action) select agency_id, id, 'client.updated' from clients where name = 'A';
+-- the vault (written by definer functions only): a document and a value per client, and an access log row
+insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select id, 'bank_statement', 'bank-statement-1.pdf', 'application/pdf', 1, 'stored', 'staff', id || '/' || gen_random_uuid() from clients;
+insert into vault_values (client_id, contact_id, kind, last4) select client_id, id, 'ssn', '6789' from contacts;
+insert into vault_access_log (client_id, item_kind, item_id, action) select client_id, 'document', id, 'upload' from vault_documents;
 
 create temp table fx as
 select
@@ -324,7 +329,8 @@ select is(
      and (select coalesce(string_agg(distinct p.cmd, ',' order by p.cmd), '')
           from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname)
          <> case
-              when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'audit_log', 'client_grants') then 'SELECT'
+              when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'audit_log', 'client_grants',
+                                 'vault_documents', 'vault_values', 'vault_access_log') then 'SELECT'
               when c.relname in ('sync_jobs', 'proposal_versions') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals') then 'INSERT,SELECT,UPDATE'
               else 'DELETE,INSERT,SELECT,UPDATE'

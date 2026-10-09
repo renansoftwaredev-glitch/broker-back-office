@@ -2,13 +2,14 @@ import { expect, test } from "vitest";
 import { AUDIT_LABELS, auditLabel, SETTINGS_ACTION } from "@/lib/audit/labels";
 
 // Every action code the database writes today: the team functions, ghl_connection_save, the settings trigger on its six tables, the
-// agency_offer trigger (insert and update only) and the client_grants trigger.
+// agency_offer trigger (insert and update only), the client_grants trigger and vault_legal_hold_set.
 const CODES = [
   "member.invited", "member.role_changed", "member.assignments_changed", "member.removed", "ghl.connection_saved",
   "client.created", "client.updated", "client.deleted",
   ...["field_definitions", "pipelines", "pipeline_stages", "locations", "client_billing"].flatMap((table) => ["insert", "update", "delete"].map((op) => `settings.${table}.${op}`)),
   "settings.agency_offer.insert", "settings.agency_offer.update",
   "grant.added", "grant.removed",
+  "vault.legal_hold",
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {
@@ -20,6 +21,7 @@ test("every action code the database writes has a label in words, and no label i
   expect(auditLabel("settings.agency_offer.update")).toBe("Changed plans and prices");
   expect(auditLabel("grant.added")).toBe("Gave access");
   expect(auditLabel("grant.removed")).toBe("Removed access");
+  expect(auditLabel("vault.legal_hold")).toBe("Changed a legal hold");
 });
 
 test("a code without a label shows as itself, and the Settings area is settings, client and ghl", () => {

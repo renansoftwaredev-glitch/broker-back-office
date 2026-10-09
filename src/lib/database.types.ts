@@ -639,6 +639,84 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
+                },"vault_access_log": {
+                  Row: {
+                    "action": string,"client_id": number,"created_at": string,"id": number,"item_id": number,"item_kind": string,"reason": string | null,"reason_text": string | null,"refusal": string | null,"updated_at": string,"user_id": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "action": string,"client_id": number,"created_at"?: string,"id"?: never,"item_id": number,"item_kind": string,"reason"?: string | null,"reason_text"?: string | null,"refusal"?: string | null,"updated_at"?: string,"user_id"?: string | null
+                  }
+                  Update: {
+                    "action"?: string,"client_id"?: number,"created_at"?: string,"id"?: never,"item_id"?: number,"item_kind"?: string,"reason"?: string | null,"reason_text"?: string | null,"refusal"?: string | null,"updated_at"?: string,"user_id"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "vault_access_log_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"vault_documents": {
+                  Row: {
+                    "class": string,"client_id": number,"contact_id": number | null,"created_at": string,"disposed_at": string | null,"doc_date": string | null,"file_name": string,"id": number,"legal_hold": boolean,"mime": string,"opportunity_id": number | null,"received_on": string | null,"retain_until": string | null,"size_bytes": number,"source": string,"status": string,"storage_path": string,"updated_at": string,"uploaded_by": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "class": string,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"disposed_at"?: string | null,"doc_date"?: string | null,"file_name": string,"id"?: never,"legal_hold"?: boolean,"mime": string,"opportunity_id"?: number | null,"received_on"?: string | null,"retain_until"?: string | null,"size_bytes": number,"source": string,"status"?: string,"storage_path": string,"updated_at"?: string,"uploaded_by"?: string | null
+                  }
+                  Update: {
+                    "class"?: string,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"disposed_at"?: string | null,"doc_date"?: string | null,"file_name"?: string,"id"?: never,"legal_hold"?: boolean,"mime"?: string,"opportunity_id"?: number | null,"received_on"?: string | null,"retain_until"?: string | null,"size_bytes"?: number,"source"?: string,"status"?: string,"storage_path"?: string,"updated_at"?: string,"uploaded_by"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "vault_documents_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "vault_documents_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "vault_documents_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"vault_values": {
+                  Row: {
+                    "client_id": number,"contact_id": number | null,"created_at": string,"disposed_at": string | null,"id": number,"kind": string,"last4": string,"legal_hold": boolean,"received_on": string | null,"retain_until": string | null,"updated_at": string,"updated_by": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"contact_id"?: number | null,"created_at"?: string,"disposed_at"?: string | null,"id"?: never,"kind": string,"last4": string,"legal_hold"?: boolean,"received_on"?: string | null,"retain_until"?: string | null,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Update: {
+                    "client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"disposed_at"?: string | null,"id"?: never,"kind"?: string,"last4"?: string,"legal_hold"?: boolean,"received_on"?: string | null,"retain_until"?: string | null,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "vault_values_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "vault_values_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 }
           }
           Views: {
@@ -755,6 +833,28 @@ isOneToOne: false
                            },
 "set_member_role":
 { Args: { "p_client_ids"?: (number)[],"p_member_id": number,"p_role": string }; Returns: undefined
+                           },
+"vault_document_begin":
+{ Args: { "p_class": string,"p_client_id": number,"p_contact_id": number,"p_kek_version": string,"p_mime": string,"p_opportunity_id": number,"p_size": number,"p_wrapped_key": string }; Returns: {
+              "file_name": string,"id": number,"storage_path": string
+            }[]
+                           },
+"vault_document_complete":
+{ Args: { "p_document_id": number }; Returns: undefined
+                           },
+"vault_legal_hold_set":
+{ Args: { "p_id": number,"p_kind": string,"p_on": boolean }; Returns: undefined
+                           },
+"vault_open":
+{ Args: { "p_id": number,"p_kind": string,"p_reason": string,"p_reason_text": string }; Returns: Json
+                           },
+"vault_open_bursts":
+{ Args: { "p_client_id": number }; Returns: {
+              "hour": string,"opens": number,"user_id": string
+            }[]
+                           },
+"vault_value_set":
+{ Args: { "p_ciphertext": string,"p_client_id": number,"p_contact_id": number,"p_kek_version": string,"p_kind": string,"p_last4": string,"p_wrapped_key": string }; Returns: number
                            }
           }
           Enums: {

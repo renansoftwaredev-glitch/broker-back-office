@@ -67,6 +67,10 @@ insert into proposals (client_id, opportunity_id) select client_id, id from oppo
 insert into proposal_versions (proposal_id, client_id, version, content, valid_until)
   select id, client_id, 1, '{"v":1}', current_date from proposals;
 insert into audit_log (agency_id, client_id, action) select agency_id, id, 'client.updated' from clients;
+insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select id, 'bank_statement', 'bank-statement-1.pdf', 'application/pdf', 1, 'stored', 'staff', id || '/' || gen_random_uuid() from clients;
+insert into vault_values (client_id, contact_id, kind, last4) select client_id, id, 'ssn', '6789' from contacts;
+insert into vault_access_log (client_id, item_kind, item_id, action) select client_id, 'document', id, 'upload' from vault_documents;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',
@@ -128,7 +132,7 @@ $$;
 -- the client tables only owners and admins read (assigned staff do not), as far as they exist yet
 create function pg_temp.admin_only() returns text[] language sql as $$
   select coalesce(array_agg(t order by t collate "C"), '{}')
-  from unnest(array['audit_log', 'client_billing', 'client_grants', 'contact_merges', 'proposal_versions', 'proposals']) t
+  from unnest(array['audit_log', 'client_billing', 'client_grants', 'contact_merges', 'proposal_versions', 'proposals', 'vault_access_log']) t
   where to_regclass('public.' || t) is not null
 $$;
 
