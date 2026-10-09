@@ -89,6 +89,26 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"agency_offer": {
+                  Row: {
+                    "agency_id": number,"annual_discount_bp": number,"created_at": string,"faq": NonNullable<Json>,"guarantee": NonNullable<Json>,"plans": NonNullable<Json>,"terms": NonNullable<Json>,"updated_at": string,"updated_by": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "agency_id": number,"annual_discount_bp"?: number,"created_at"?: string,"faq"?: NonNullable<Json>,"guarantee"?: NonNullable<Json>,"plans"?: NonNullable<Json>,"terms"?: NonNullable<Json>,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Update: {
+                    "agency_id"?: number,"annual_discount_bp"?: number,"created_at"?: string,"faq"?: NonNullable<Json>,"guarantee"?: NonNullable<Json>,"plans"?: NonNullable<Json>,"terms"?: NonNullable<Json>,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "agency_offer_agency_id_fkey"
+      columns: ["agency_id"]
+isOneToOne: true
+      referencedRelation: "agencies"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"client_billing": {
                   Row: {
                     "billing_status": string,"client_id": number,"created_at": string,"monthly_fee_cents": number,"notes": string | null,"setup_fee_cents": number,"started_on": string | null,"term_ends_on": string | null,"term_months": number | null,"updated_at": string,"went_live_on": string | null
@@ -375,6 +395,58 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "clients"
       referencedColumns: ["id"]
+    }
+                  ]
+                },"proposal_versions": {
+                  Row: {
+                    "client_id": number,"content": NonNullable<Json>,"created_at": string,"id": number,"proposal_id": number,"sent_at": string,"sent_by": string | null,"updated_at": string,"valid_until": string,"version": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"content": NonNullable<Json>,"created_at"?: string,"id"?: never,"proposal_id": number,"sent_at"?: string,"sent_by"?: string | null,"updated_at"?: string,"valid_until": string,"version": number
+                  }
+                  Update: {
+                    "client_id"?: number,"content"?: NonNullable<Json>,"created_at"?: string,"id"?: never,"proposal_id"?: number,"sent_at"?: string,"sent_by"?: string | null,"updated_at"?: string,"valid_until"?: string,"version"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "proposal_versions_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "proposal_versions_client_id_proposal_id_fkey"
+      columns: ["client_id","proposal_id"]
+isOneToOne: false
+      referencedRelation: "proposals"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"proposals": {
+                  Row: {
+                    "client_id": number,"created_at": string,"created_by": string | null,"draft": NonNullable<Json>,"first_viewed_at": string | null,"followup_task_id": number | null,"id": number,"last_viewed_at": string | null,"link_expires_at": string | null,"link_revoked_at": string | null,"link_token_hash": string | null,"opportunity_id": number,"updated_at": string,"visit_count": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"created_by"?: string | null,"draft"?: NonNullable<Json>,"first_viewed_at"?: string | null,"followup_task_id"?: number | null,"id"?: never,"last_viewed_at"?: string | null,"link_expires_at"?: string | null,"link_revoked_at"?: string | null,"link_token_hash"?: string | null,"opportunity_id": number,"updated_at"?: string,"visit_count"?: number
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"created_by"?: string | null,"draft"?: NonNullable<Json>,"first_viewed_at"?: string | null,"followup_task_id"?: number | null,"id"?: never,"last_viewed_at"?: string | null,"link_expires_at"?: string | null,"link_revoked_at"?: string | null,"link_token_hash"?: string | null,"opportunity_id"?: number,"updated_at"?: string,"visit_count"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "proposals_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "proposals_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: true
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
     }
                   ]
                 },"segments": {

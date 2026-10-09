@@ -58,6 +58,9 @@ insert into sync_jobs (client_id, direction, mode, status) select id, 'export', 
 insert into sync_errors (client_id, job_id, record_type, message) select client_id, id, 'contact', 'boom' from sync_jobs;
 insert into sync_map (client_id, record_type, local_id, ghl_id) select id, 'contact', 1, 'g' || name from clients;
 insert into client_billing (client_id) select id from clients;
+insert into agency_offer (agency_id) select id from agencies;
+insert into proposals (client_id, opportunity_id) select client_id, id from opportunities;
+insert into proposal_versions (proposal_id, client_id, version, content, valid_until) select id, client_id, 1, '{"v":1}', current_date from proposals;
 
 create temp table fx as
 select
@@ -142,7 +145,7 @@ select is(
 select is(
   pg_temp.rows_of_client((select a from fx)),
   (select string_agg(tablename, ',' order by tablename) from pg_tables
-   where schemaname = 'public' and tablename not in ('agencies', 'agency_members', 'packs')),
+   where schemaname = 'public' and tablename not in ('agencies', 'agency_members', 'packs', 'agency_offer')),
   'the same check finds the member''s own client in every client table');
 
 -- cross-tenant writes
@@ -276,18 +279,18 @@ select is(
 
 select is(
   (select array_agg(has_function_privilege(r.role, f.sig, 'execute') order by f.sig, r.role)
-   from (values ('private.accessible_client_ids()'), ('private.admin_client_ids()'), ('private.has_client_access(bigint)'),
+   from (values ('private.accessible_client_ids()'), ('private.admin_client_ids()'), ('private.agency_ids_with_role(text[])'), ('private.has_client_access(bigint)'),
                 ('private.is_agency_member(bigint)'), ('private.is_any_agency_member()'),
                 ('private.is_client_admin(bigint)')) f (sig)
    cross join (values ('anon'), ('authenticated')) r (role)),
-  array[false, true, false, true, false, true, false, true, false, true, false, true],
+  array[false, true, false, true, false, true, false, true, false, true, false, true, false, true],
   'access helpers are executable by authenticated only');
 select is(
   (select count(*) from pg_proc p
    where p.pronamespace = 'private'::regnamespace
-     and p.proname in ('accessible_client_ids', 'admin_client_ids', 'has_client_access', 'is_agency_member', 'is_any_agency_member', 'is_client_admin')
+     and p.proname in ('accessible_client_ids', 'admin_client_ids', 'agency_ids_with_role', 'has_client_access', 'is_agency_member', 'is_any_agency_member', 'is_client_admin')
      and p.prosecdef and p.provolatile = 's' and p.proconfig @> array['search_path=""']),
-  6::bigint, 'access helpers are stable security definer with an empty search_path');
+  7::bigint, 'access helpers are stable security definer with an empty search_path');
 select is(
   (select count(*) from pg_policies where schemaname = 'public' and roles <> '{authenticated}'),
   0::bigint, 'every policy is scoped to authenticated');
@@ -304,8 +307,8 @@ select is(
           from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname)
          <> case
               when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map') then 'SELECT'
-              when c.relname = 'sync_jobs' then 'INSERT,SELECT'
-              when c.relname = 'client_billing' then 'INSERT,SELECT,UPDATE'
+              when c.relname in ('sync_jobs', 'proposal_versions') then 'INSERT,SELECT'
+              when c.relname in ('client_billing', 'agency_offer', 'proposals') then 'INSERT,SELECT,UPDATE'
               else 'DELETE,INSERT,SELECT,UPDATE'
             end),
   0::bigint, 'every table has exactly the policy verbs it is meant to allow');

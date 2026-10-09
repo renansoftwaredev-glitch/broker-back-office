@@ -125,8 +125,8 @@ select is(
          <> case
               when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map')
                 then 'authenticated:SELECT,'
-              when c.relname = 'sync_jobs' then 'authenticated:INSERT,authenticated:SELECT,'
-              when c.relname = 'client_billing' then 'authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,'
+              when c.relname in ('sync_jobs', 'proposal_versions') then 'authenticated:INSERT,authenticated:SELECT,'
+              when c.relname in ('client_billing', 'agency_offer', 'proposals') then 'authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,'
               else 'authenticated:DELETE,authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,'
             end || 'service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'),
   0::bigint, 'grant matrix: service_role full, authenticated read-only on tenancy and system tables (sync_jobs may also insert), anon nothing');
