@@ -8,8 +8,9 @@ import { checkPath } from "./server";
 // route runs disposeDue with the service-role client it is given.
 //
 // The run holds the lease (vault_dispose_claim, 180 s) so two runs never work at once, then takes batches of due items
-// (vault_dispose_due, every client's: the one unscoped call ruling 54 names) until a batch is short, makes no progress, or the time is
-// used. Per item, in this order:
+// (vault_dispose_due, every client's: the one unscoped call ruling 54 names). Each batch starts after the last (kind, id) the run saw, so
+// a run walks the due set once and items that keep failing cannot block the ones after them. It stops at a short batch (the end of the
+// set) or when the time is used. Per item, in this order:
 //   1. vault_mark_disposed, through scopedDb: the secret is deleted and the row marked disposed (or a begun upload whose file never
 //      arrived is removed), logged as 'dispose' by the system. The database checks the legal hold and the date again under the row
 //      lock; an item it refuses is skipped, and its file stays.
@@ -32,17 +33,17 @@ export async function disposeDue(admin: Admin, limit = DISPOSE_BATCH): Promise<{
 
   const deadline = Date.now() + DISPOSE_BUDGET_MS;
   let disposed = 0;
+  let after: DueItem | undefined; // the cursor: the last item this run saw
   try {
     for (;;) {
-      const { data: due, error } = await admin.rpc("vault_dispose_due", { p_limit: limit });
+      const { data: due, error } = await admin.rpc("vault_dispose_due", { p_limit: limit, p_after_kind: after?.kind, p_after_id: after?.id });
       if (error) throw new Error(`vault disposal: could not list the due items (database error ${error.code})`);
-      let done = 0;
       for (const item of due) {
         if (Date.now() > deadline) break;
-        if (await disposeOne(admin, item)) done += 1;
+        if (await disposeOne(admin, item)) disposed += 1;
+        after = item;
       }
-      disposed += done;
-      if (due.length < limit || done === 0 || Date.now() > deadline) break;
+      if (due.length < limit || Date.now() > deadline) break;
     }
   } finally {
     await admin.rpc("vault_dispose_release", { p_lock: lock });

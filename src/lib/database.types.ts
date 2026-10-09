@@ -832,7 +832,7 @@ isOneToOne: false
 { Args: Record<PropertyKey, never>; Returns: string
                            },
 "vault_dispose_due":
-{ Args: { "p_limit": number }; Returns: {
+{ Args: { "p_after_id"?: number,"p_after_kind"?: string,"p_limit": number }; Returns: {
               "client_id": number,"id": number,"kind": string,"storage_path": string
             }[]
                            },

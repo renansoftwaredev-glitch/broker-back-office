@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(52);
+select plan(59);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -19,13 +19,18 @@ end $$;
 --  1 stored, its date passed          2 stored, its date is today      3 stored, its date passed, legal hold
 --  4 pending, begun 2 h 1 s ago       5 pending, begun exactly 2 h ago 6 pending, begun 2 h 1 s ago, its file arrived (never finished)
 --  7 disposed, its file still there   8 disposed, its file gone        9 stored, no date (a deal still open)
--- and three values of a contact: ssn (its date passed), ein (passed, legal hold), itin (received today). Files 1, 6 and 7 have an
--- object in storage.objects, as an upload through the Storage API leaves one.
+-- and three values of contact cA: ssn (its date passed), ein (passed, legal hold), itin (received today); and an account number of
+-- contact cOpen, who has an open deal, so it has no date (FR2). Files 1, 6 and 7 have an object in storage.objects, as an upload through
+-- the Storage API leaves one.
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111');
 insert into agencies (name) values ('agency-1');
 insert into agency_members (agency_id, user_id, role) select id, '11111111-1111-1111-1111-111111111111', 'owner' from agencies;
 insert into clients (agency_id, name, created_at) select a.id, v.n, now() - interval '1 day' from agencies a, (values ('A'), ('B')) v (n);
-insert into contacts (client_id, first_name) select id, 'cA' from clients where name = 'A';
+insert into contacts (client_id, first_name) select id, v.n from clients, (values ('cA'), ('cOpen')) v (n) where name = 'A';
+insert into pipelines (client_id, key, name) select id, 'sales', 'Sales' from clients where name = 'A';
+insert into pipeline_stages (client_id, pipeline_id, key, name, kind) select client_id, id, 'open', 'Open', 'open' from pipelines;
+insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
+  select s.client_id, s.pipeline_id, s.id, c.id, 'deal' from pipeline_stages s join contacts c on c.client_id = s.client_id and c.first_name = 'cOpen';
 insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, received_on, disposed_at, legal_hold, storage_path, created_at)
   select c.id, 'bank_statement', 'bank-statement-' || v.n || '.pdf', 'application/pdf', 100, v.status, 'staff',
          case when v.status <> 'pending' then date '2020-01-01' end, case when v.status = 'disposed' then now() - interval '1 day' end,
@@ -41,7 +46,10 @@ insert into vault_documents (client_id, class, file_name, mime, size_bytes, stat
 update vault_documents set retain_until = current_date where file_name = 'bank-statement-2.pdf';
 update vault_documents set retain_until = null where file_name = 'bank-statement-9.pdf';
 insert into vault_values (client_id, contact_id, kind, last4, received_on, legal_hold)
-  select client_id, id, v.k, '6789', v.r, v.k = 'ein' from contacts, (values ('ssn', date '2020-01-01'), ('ein', date '2020-01-01'), ('itin', current_date)) v (k, r);
+  select client_id, id, v.k, '6789', v.r, v.k = 'ein' from contacts, (values ('ssn', date '2020-01-01'), ('ein', date '2020-01-01'), ('itin', current_date)) v (k, r)
+  where first_name = 'cA';
+insert into vault_values (client_id, contact_id, kind, last4, received_on)
+  select client_id, id, 'account_number', '4321', '2020-01-01' from contacts where first_name = 'cOpen';
 insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version)
   select client_id, id, '\x01aa', 'v1' from vault_documents where status <> 'disposed';
 insert into private.vault_secrets (client_id, value_id, wrapped_key, ciphertext, kek_version) select client_id, id, '\x01bb', '\x01cc', 'v1' from vault_values;
@@ -63,7 +71,8 @@ select
   (select id from vault_documents where file_name = 'bank-statement-9.pdf') as nodate,
   (select id from vault_values where kind = 'ssn') as vdue,
   (select id from vault_values where kind = 'ein') as vheld,
-  (select id from vault_values where kind = 'itin') as vtoday;
+  (select id from vault_values where kind = 'itin') as vtoday,
+  (select id from vault_values where kind = 'account_number') as vnodate;
 grant select on fx to authenticated, service_role;
 
 -- an item's dispose log rows, as kind:user (empty user: the system)
@@ -86,6 +95,14 @@ select is(
   (select 'document:' || due_path || ':' || a || ',value:-:' || a from fx),
   'each item comes with its client, and a document with its file path');
 select is((select count(*) from vault_dispose_due(2)), 2::bigint, 'a batch is at most p_limit items');
+-- a run's next batch starts after the last (kind, id) it saw, so one run walks the due set once
+select is(
+  (select string_agg(r.kind || ':' || r.id, ',' order by r.kind, r.id) from vault_dispose_due(50, 'document', (select partial from fx)) r),
+  (select 'document:' || retry || ',value:' || vdue from fx),
+  'after the cursor (document, id): the later documents, then the values');
+select is((select count(*) from vault_dispose_due(50, 'value', (select vdue from fx))), 0::bigint, 'after the last item: nothing');
+select is((select count(*) from vault_dispose_due(50) where id = (select vnodate from fx) and kind = 'value'), 0::bigint,
+  'a value whose contact has an open deal has no date and is not listed (FR2)');
 
 -- ---------------------------------------------------------------- a stored document past its date
 select lives_ok($$select vault_mark_disposed((select a from fx), 'document', (select due from fx))$$, 'marking disposed works');
@@ -146,14 +163,19 @@ reset role;
 select is(
   (select (disposed_at is not null) || ':' || (select count(*) from private.vault_secrets where value_id = v.id) from vault_values v where v.id = (select vdue from fx)),
   'true:0', '... its ciphertext and key are gone and the row stays, disposed');
+select is((select last4 from vault_values where id = (select vdue from fx)), '', '... and its last four digits are cleared (FR24)');
 select is(pg_temp.dispose_log('value', (select vdue from fx)), 'value:', '... logged once, with no user');
 set local role service_role;
 select lives_ok($$select vault_mark_disposed((select a from fx), 'value', (select vdue from fx))$$, 'disposing it again changes nothing');
 select is((select count(*) from vault_dispose_due(50) where kind = 'value'), 0::bigint, '... and it is no longer listed');
 select throws_ok($$select vault_mark_disposed((select a from fx), 'value', (select vheld from fx))$$, '55000', null, 'a held value is refused');
 select throws_ok($$select vault_mark_disposed((select a from fx), 'value', (select vtoday from fx))$$, '55000', null, 'a value received today is not due');
+select throws_ok($$select vault_mark_disposed((select a from fx), 'value', (select vnodate from fx))$$, '55000', null, 'a value with no date (open deal) is not due (FR2)');
 reset role;
-select is((select count(*) from private.vault_secrets where value_id in ((select vheld from fx), (select vtoday from fx))), 2::bigint, 'the refused values keep their secrets');
+select is((select count(*) from private.vault_secrets where value_id in ((select vheld from fx), (select vtoday from fx), (select vnodate from fx))), 3::bigint,
+  'the refused values keep their secrets');
+select is((select string_agg(last4, ',' order by id) from vault_values where id in ((select vheld from fx), (select vtoday from fx), (select vnodate from fx))),
+  '6789,6789,4321', '... and their last four digits');
 
 -- ---------------------------------------------------------------- vault_open: only a stored document opens
 do $$ begin
@@ -183,11 +205,15 @@ select is(vault_dispose_claim(), null, '... does not free the lease');
 select lives_ok($$select vault_dispose_release((select lock from lease))$$, 'the run that holds it releases it');
 select isnt(vault_dispose_claim(), null, 'and the next run takes it');
 reset role;
+update private.vault_dispose_lease set locked_until = now() - interval '1 second';
+set local role service_role;
+select isnt(vault_dispose_claim(), null, 'an expired lease is taken');
+reset role;
 
 -- ---------------------------------------------------------------- grants, the cron schedule and its call
 select is(
   (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
-   from unnest(array['public.vault_dispose_claim()', 'public.vault_dispose_due(integer)', 'public.vault_dispose_release(timestamp with time zone)',
+   from unnest(array['public.vault_dispose_claim()', 'public.vault_dispose_due(integer,text,bigint)', 'public.vault_dispose_release(timestamp with time zone)',
                      'public.vault_mark_disposed(bigint,text,bigint)']) f,
         unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, false, true, false, false, true, false, false, true, false, false, true], 'only the service role disposes');
