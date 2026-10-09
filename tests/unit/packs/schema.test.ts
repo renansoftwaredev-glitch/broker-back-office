@@ -278,6 +278,9 @@ describe("roiSchema", () => {
     ["V evidence from 'Assumption'", { estimates: [{ ...calls, why_source: "Assumption" }, hours] }],
     ["assumption evidence that names a source but records no research basis", { estimates: [calls, { ...kemtai, why_research_basis: undefined }] }],
     ["assumption evidence with a research basis of V", { estimates: [calls, { ...kemtai, why_research_basis: "V" }] }],
+    ["assumption evidence that carries a link", { estimates: [calls, { ...kemtai, why_url: "https://example.com/vendor" }] }],
+    ["a link on a benchmark whose note is only spaces", { inputs: swap("c", { url: "https://example.com/benchmark", research_basis: "3P", note: "   " }) }],
+    ["a link, research basis and note on the prospect's own figure", { inputs: swap("v", { url: "https://example.com/benchmark", research_basis: "3P", note: "A reading" }) }],
   ])("an ROI block with %s fails", (_n, over) => expect(packSchema.safeParse(pack({ roi: roi(over) })).success).toBe(false));
 
   test("a link on a benchmark recorded with a research basis and a note is valid", () => {

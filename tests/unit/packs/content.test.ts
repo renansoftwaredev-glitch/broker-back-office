@@ -324,7 +324,7 @@ test("consult and visit name their periods (F9)", () => {
   expect(consult.estimates.find((e) => e.key === "recurring_recapture")!.formula).toBe("book_size * extra_annual_retention_rate / 12 * value_per_deal");
   expect(pack("visit").roi!.inputs.find((i) => i.key === "win_back_rate")!.label).toBe("Share of lapsed guests won back a month");
   for (const key of ["b2b", "ai-agency"]) {
-    expect(pack(key).roi!.estimates.find((e) => e.key === "retention")!.formula, key).toBe("active_clients * extra_annual_retention_rate / 12 * monthly_retainer");
+    expect(pack(key).roi!.estimates.find((e) => e.key === "retention")!.formula, key).toBe("active_clients * extra_annual_retention_rate * monthly_retainer"); // a kept client pays the monthly retainer: no / 12 (marketing-agency.md §3)
     expect(pack(key).roi!.inputs.some((i) => i.key === "extra_retention"), key).toBe(false);
   }
 });
@@ -441,7 +441,7 @@ test("hvac does not cite the secondary 34% answer rate", () => {
 });
 
 test("law-firm names the survey's population and does not call its summary a bar-association site", () => {
-  expect(pack("law-firm").roi!.estimates.find((e) => e.key === "intake_hours_saved")!.why).toBe("59.86% of 146 Colorado solo lawyers name admin their top challenge");
+  expect(pack("law-firm").roi!.estimates.find((e) => e.key === "intake_hours_saved")!.why).toBe("59.86% of the Colorado solo lawyers surveyed name admin among their biggest challenges");
   expect(JSON.stringify(pack("law-firm").roi)).not.toMatch(/bar-association/i);
 });
 
@@ -492,4 +492,19 @@ describe("links and sources the review corrected", () => {
     expect(inputOf("membership", "uncollected_share")).toMatchObject({ basis: "assumption", conservative: 0.04, base: 0.08, research_basis: "unverified" });
     expect(inputOf("membership", "uncollected_share").note).toMatch(/Gymdesk/);
   });
+});
+
+test("the links the review removed stay removed, and no non-source text carries a raw link", () => {
+  const removed: [string, string][] = [
+    ["plumbing", "value_of_a_recovered_job"],
+    ["plumbing", "annual_plan_value"],
+    ["hvac", "annual_plan_value"],
+    ["roofing", "average_roof_job_value"],
+    ["appointment", "average_ticket"],
+  ];
+  for (const [key, name] of removed) {
+    const input = pack(key).roi!.inputs.find((i) => i.key === name)!;
+    expect(input.url, `${key} ${name}`).toBeUndefined();
+    expect(input.source, `${key} ${name}`).not.toMatch(/https?:\/\//);
+  }
 });

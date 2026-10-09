@@ -130,6 +130,8 @@ export const roiSchema = z
         if (e.why_source === "Assumption") issue(`estimate "${e.key}": "Assumption" evidence cannot be V`, at);
         if (!e.why_url) issue(`estimate "${e.key}": V evidence needs a link`, at);
         if (e.why_research_basis !== "V") issue(`estimate "${e.key}": V evidence must have research basis V`, at);
+      } else if (e.why_url) {
+        issue(`estimate "${e.key}": only V evidence carries a link`, at);
       } else if (e.why_research_basis === "V") {
         issue(`estimate "${e.key}": evidence with research basis V is marked V`, at);
       } else if (e.why_source !== "Assumption" && !e.why_research_basis) {
@@ -161,7 +163,7 @@ export const roiSchema = z
       } else {
         if (x.research_basis && x.research_basis !== "V" && !x.note?.trim()) {
           issue(`input "${x.key}" has research basis ${x.research_basis}, so it needs a note saying why it is not a source`, at);
-        } else if (x.url && !(x.research_basis && x.note)) {
+        } else if (x.url && (x.basis === "business" || !(x.research_basis && x.note?.trim()))) {
           issue(`input "${x.key}" has a link but is neither a source nor a benchmark recorded with a research basis and a note`, at);
         }
       }

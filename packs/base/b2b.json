@@ -116,7 +116,7 @@
     "estimates": [
       { "key": "show_rate_lift", "section": "money", "period": "month", "module": "campaigns", "need": "Booked calls that never show", "why": "A 4-touch reminder sequence lifts show-up 12 to 22 points", "why_source": "GrowthSpree 2026 (vendor)", "why_basis": "assumption", "why_research_basis": "unverified", "formula": "calls_booked_per_month * extra_show_rate * close_rate * deal_value" },
       { "key": "new_engagements", "section": "money", "period": "month", "module": "campaigns", "need": "Follow-up after calls and proposals that slips", "why": "Set from your own win history", "why_source": "Assumption", "why_basis": "assumption", "formula": "extra_wins_per_year * deal_value / 12" },
-      { "key": "retention", "section": "money", "period": "month", "module": "campaigns", "need": "Clients who leave without warning", "why": "Set from your own client list", "why_source": "Assumption", "why_basis": "assumption", "formula": "active_clients * extra_annual_retention_rate / 12 * monthly_retainer" },
+      { "key": "retention", "section": "money", "period": "month", "module": "campaigns", "need": "Clients who leave without warning", "why": "Set from your own client list", "why_source": "Assumption", "why_basis": "assumption", "formula": "active_clients * extra_annual_retention_rate * monthly_retainer" },
       { "key": "hours_saved", "section": "time", "period": "month", "module": "ai_agents", "need": "Hours on scheduling and follow-up", "why": "Hours saved are an assumption until your team logs them", "why_source": "Assumption", "why_basis": "assumption", "formula": "office_hours_saved_per_month" }
     ]
   }
