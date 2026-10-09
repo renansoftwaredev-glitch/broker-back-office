@@ -41,35 +41,53 @@ export function sniffType(head: Uint8Array): keyof typeof UPLOAD_TYPES | null {
   return null;
 }
 
-// "bank-statement-2.pdf". The uploaded file's own name is never used. The extension keeps only a-z and 0-9 (at most 8),
-// which drops path separators, dots, control and bidi characters; the class must be on the list and n a whole number >= 1.
-export function vaultFileName(cls: VaultClass, n: number, ext: string): string {
-  const safeExt = ext.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8);
-  if (!(VAULT_CLASSES as readonly string[]).includes(cls) || !Number.isSafeInteger(n) || n < 1 || !safeExt) {
-    throw new RangeError("Not a vault file name");
+// A dispute letter (text/plain, FC49) has no magic bytes: it must be valid UTF-8 with no control character but tab, LF and CR.
+export function isPlainText(bytes: Uint8Array): boolean {
+  try {
+    return !/(?![\t\n\r])\p{Cc}/u.test(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    return false; // not valid UTF-8
   }
-  return `${cls.replaceAll("_", "-")}-${n}.${safeExt}`;
 }
 
-function digits(raw: string, min: number, max: number) {
+const FILE_EXTENSIONS: readonly string[] = [...Object.values(UPLOAD_TYPES), "txt"];
+
+// "bank-statement-2.pdf". The uploaded file's own name is never used: the class must be on the list, n a whole number >= 1
+// and the extension exactly one of FILE_EXTENSIONS, so no path, dot, control or bidi character can reach the name.
+export function vaultFileName(cls: VaultClass, n: number, ext: string): string {
+  if (!(VAULT_CLASSES as readonly string[]).includes(cls) || !Number.isSafeInteger(n) || n < 1 || !FILE_EXTENSIONS.includes(ext)) {
+    throw new RangeError("Not a vault file name");
+  }
+  return `${cls.replaceAll("_", "-")}-${n}.${ext}`;
+}
+
+// ITIN shape of ruling FR9 (the same rule as src/lib/funding/sensitive.ts): area 9xx, group 50-65, 70-88, 90-92 or 94-99.
+const ITIN = /^9\d\d(?:5\d|6[0-5]|7\d|8[0-8]|9[0-2]|9[4-9])\d{4}$/;
+
+// Under 8 digits the last four would show half the number or all of it, so no digit is shown ("").
+function digits(raw: string, min: number, max: number, shape = /^[0-9]+$/) {
   const value = raw.replace(/[\s-]/g, "");
-  return /^[0-9]+$/.test(value) && value.length >= min && value.length <= max ? { value, last4: value.slice(-4) } : null;
+  if (!shape.test(value) || value.length < min || value.length > max) return null;
+  return { value, last4: value.length >= 8 ? value.slice(-4) : "" };
 }
 
 function pastDate(raw: string) {
   const value = raw.trim();
   try {
-    return daysBetween(value, new Date().toISOString().slice(0, 10)) > 0 ? { value, last4: value.slice(0, 4) } : null;
+    const ok = value >= "1900-01-01" && daysBetween(value, new Date().toISOString().slice(0, 10)) > 0;
+    return ok ? { value, last4: value.slice(0, 4) } : null;
   } catch {
     return null; // not a real YYYY-MM-DD day
   }
 }
 
-// The value to seal and the four characters shown masked ("•••• 6789"; the year for a date of birth). null = not valid.
+// The value to seal and what shows masked: the last four digits ("•••• 6789"), "" for a number under 8 digits, the year for
+// a date of birth. null = not valid.
 export function normalizeVaultValue(kind: ValueKind, raw: string): { value: string; last4: string } | null {
   switch (kind) {
-    case "ssn":
     case "itin":
+      return digits(raw, 9, 9, ITIN);
+    case "ssn":
     case "ein":
       return digits(raw, 9, 9);
     case "account_number":

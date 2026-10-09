@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
   fromBase64,
   generateDataKey,
@@ -66,6 +66,33 @@ describe("seal and unseal", () => {
     expect((error as Error).message).toBe("cannot decrypt");
   });
 
+  test("the version byte is GCM additional data: a blob sealed without it cannot decrypt", async () => {
+    // Raw AES-GCM with no additional data, then the 0x01 + IV header in front: right key, right IV, right tag for no AAD.
+    const key = generateDataKey();
+    const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+    const raw = await globalThis.crypto.subtle.importKey("raw", new Uint8Array(key), "AES-GCM", false, ["encrypt"]);
+    const body = new Uint8Array(await globalThis.crypto.subtle.encrypt({ name: "AES-GCM", iv }, raw, text));
+    const blob = new Uint8Array([SEAL_VERSION, ...iv, ...body]);
+    await expect(unseal(key, blob)).rejects.toThrow("cannot decrypt");
+  });
+
+  test("a context binds the blob to its row: sealed with context A, it opens only with A", async () => {
+    const key = generateDataKey();
+    const a = new TextEncoder().encode("document:41:bank_statement");
+    const b = new TextEncoder().encode("document:42:bank_statement");
+    const sealed = await seal(key, text, a);
+    expect(await unseal(key, sealed, a)).toEqual(text);
+    await expect(unseal(key, sealed, b)).rejects.toThrow("cannot decrypt");
+    await expect(unseal(key, sealed)).rejects.toThrow("cannot decrypt");
+    await expect(unseal(key, await seal(key, text), a)).rejects.toThrow("cannot decrypt");
+  });
+
+  test("no context on both sides opens", async () => {
+    const key = generateDataKey();
+    expect(await unseal(key, await seal(key, text))).toEqual(text);
+    expect(await unseal(key, await seal(key, text, new Uint8Array(0)))).toEqual(text);
+  });
+
   test("a key that is not 32 bytes is refused, so a 16-byte key never means AES-128", async () => {
     const short = generateDataKey().subarray(0, 16);
     await expect(seal(short, text)).rejects.toThrow(VaultCryptoError);
@@ -93,6 +120,37 @@ describe("data keys and the KEK", () => {
     await expect(unwrapKey(generateDataKey(), wrapped)).rejects.toThrow("cannot decrypt");
     await expect(unwrapKey(kek, flip(wrapped, 20))).rejects.toThrow("cannot decrypt");
     expect(await unseal(unwrapped, await seal(dataKey, text))).toEqual(text);
+  });
+
+  test("a wrapped key sealed with a context unwraps only with that context", async () => {
+    const kek = generateDataKey();
+    const dataKey = generateDataKey();
+    const row = new TextEncoder().encode("value:7:ssn");
+    const wrapped = await wrapKey(kek, dataKey, row);
+    expect(await unwrapKey(kek, wrapped, row)).toEqual(dataKey);
+    await expect(unwrapKey(kek, wrapped, new TextEncoder().encode("value:8:ssn"))).rejects.toThrow("cannot decrypt");
+  });
+});
+
+describe("without WebCrypto (a plain http page)", () => {
+  const message = "Secure upload needs a secure (https) connection.";
+
+  test.each([
+    ["no crypto at all", undefined],
+    ["crypto without subtle", { getRandomValues: (a: Uint8Array) => a }],
+  ])("%s gives a plain-words error, not a TypeError", async (_, stub) => {
+    const key = generateDataKey();
+    const sealed = await seal(key, text);
+    vi.stubGlobal("crypto", stub);
+    try {
+      expect(() => generateDataKey()).toThrow(message);
+      await expect(seal(key, text)).rejects.toThrow(message);
+      await expect(unseal(key, sealed)).rejects.toThrow(message);
+      await expect(seal(key, text)).rejects.toBeInstanceOf(VaultCryptoError);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(await unseal(key, sealed)).toEqual(text);
   });
 });
 

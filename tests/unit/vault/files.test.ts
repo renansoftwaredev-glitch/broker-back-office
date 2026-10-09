@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { addDays } from "@/lib/time";
-import { normalizeVaultValue, sniffType, UPLOAD_TYPES, VALUE_KINDS, VAULT_CLASSES, vaultFileName } from "@/lib/vault/files";
+import { isPlainText, normalizeVaultValue, sniffType, UPLOAD_TYPES, VALUE_KINDS, VAULT_CLASSES, vaultFileName } from "@/lib/vault/files";
 
 // One byte per character (latin1), so "\xFF" is the byte 0xFF, not UTF-8.
 const bytes = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
@@ -56,41 +56,75 @@ describe("sniffType reads the bytes", () => {
   });
 });
 
-describe("vaultFileName", () => {
-  test("file names are the class and a number", () => expect(vaultFileName("bank_statement", 2, "pdf")).toBe("bank-statement-2.pdf"));
+describe("isPlainText", () => {
+  const utf8 = (s: string) => new TextEncoder().encode(s);
 
-  test("every class becomes a plain slug", () => {
-    expect(vaultFileName("funding_confirmation", 1, "jpg")).toBe("funding-confirmation-1.jpg");
-    expect(vaultFileName("identity", 12, "HEIC")).toBe("identity-12.heic");
-    for (const cls of VAULT_CLASSES) expect(vaultFileName(cls, 1, "pdf")).toMatch(/^[a-z]+(-[a-z]+)*-1\.pdf$/);
+  test.each([
+    ["a letter with tabs and Windows line ends", utf8("Equifax\r\nP.O. Box 740256\r\n\tAtlanta, GA 30374\n")],
+    ["accents, symbols and emoji", utf8("José Muñoz, café, € 100 — “quoted” ✓ 😀")],
+    ["a UTF-8 byte order mark", utf8("﻿Dear Experian,")],
+    ["empty", new Uint8Array(0)],
+  ])("accepts %s", (_, data) => {
+    expect(isPlainText(data)).toBe(true);
   });
 
   test.each([
-    ["a leading dot", ".pdf", "bank-statement-2.pdf"],
-    ["leading dots", "..pdf", "bank-statement-2.pdf"],
-    ["a path", "../../etc/passwd", "bank-statement-2.etcpassw"],
-    ["Windows separators", "pdf\\..\\x", "bank-statement-2.pdfx"],
-    ["control characters", "p\0d\nf\x7f", "bank-statement-2.pdf"],
-    ["a bidi override (gpj.exe shown as exe.jpg)", "‮gpj.exe", "bank-statement-2.gpjexe"],
-    ["bidi isolates and marks", "⁦p⁩d‏f؜", "bank-statement-2.pdf"],
-    ["an over-long extension", "x".repeat(10_000), "bank-statement-2.xxxxxxxx"],
-  ])("the extension keeps only a-z and 0-9: %s", (_, ext, name) => {
-    expect(vaultFileName("bank_statement", 2, ext)).toBe(name);
+    ["a NUL", utf8("Dear\0Experian")],
+    ["an escape sequence", utf8("\x1b[31mred")],
+    ["a form feed", utf8("page\fbreak")],
+    ["a vertical tab", utf8("a\vb")],
+    ["DEL", utf8("a\x7fb")],
+    ["a C1 control (NEL)", utf8("a\u0085b")],
+    ["invalid UTF-8", Uint8Array.of(0x44, 0xff, 0xfe, 0x45)],
+    ["an overlong encoding", Uint8Array.of(0xc0, 0xaf)],
+    ["an encoded surrogate", Uint8Array.of(0xed, 0xa0, 0x80)],
+    ["a cut-off character", utf8("café").subarray(0, 4)],
+    ["a PDF", bytes("%PDF-1.7\n%\xE2\xE3\xCF\xD3\n")],
+    ["a PNG", bytes(PNG_MAGIC)],
+  ])("refuses %s", (_, data) => {
+    expect(isPlainText(data)).toBe(false);
   });
+});
 
-  test("no name can hold anything but a slug, a number and a short extension", () => {
-    const nasty = ["/", "\\", ":", "\0", "‮", "⁧", ".", " ", "\t", "%2e%2e%2f", "CON", "ｐｄｆ", "pdf"];
-    for (const ext of nasty.filter((e) => /[a-z0-9]/i.test(e))) {
-      const name = vaultFileName("dispute_letter", 3, ext);
-      expect(name).toMatch(/^dispute-letter-3\.[a-z0-9]{1,8}$/);
-      expect(name.length).toBeLessThanOrEqual(64);
+describe("vaultFileName", () => {
+  test("file names are the class and a number", () => expect(vaultFileName("bank_statement", 2, "pdf")).toBe("bank-statement-2.pdf"));
+
+  test("every class and every allowed extension makes a plain name", () => {
+    expect(vaultFileName("funding_confirmation", 1, "jpg")).toBe("funding-confirmation-1.jpg");
+    expect(vaultFileName("dispute_letter", 3, "txt")).toBe("dispute-letter-3.txt");
+    for (const cls of VAULT_CLASSES) {
+      for (const ext of ["pdf", "jpg", "png", "heic", "txt"]) {
+        expect(vaultFileName(cls, 12, ext)).toMatch(/^[a-z]+(-[a-z]+)*-12\.(pdf|jpg|png|heic|txt)$/);
+      }
     }
   });
 
   test.each([
-    ["an extension with no letter or digit", "bank_statement", 1, "./‮"],
-    ["an empty extension", "bank_statement", 1, ""],
-    ["a full-width extension (stripped to nothing)", "bank_statement", 1, "ｐｄｆ"],
+    "../../etc/passwd",
+    "exe",
+    "html",
+    "svg",
+    "js",
+    "hta",
+    "bat",
+    "scr",
+    ".pdf",
+    "..pdf",
+    "PDF",
+    "jpeg",
+    "pdf ",
+    "pdf\\..\\x",
+    "p\0d\nf\x7f",
+    "‮gpj.exe",
+    "⁦p⁩d‏f؜",
+    "ｐｄｆ",
+    "x".repeat(300),
+    "",
+  ])("an extension not on the allow-list is refused: %j", (ext) => {
+    expect(() => vaultFileName("bank_statement", 2, ext)).toThrow(RangeError);
+  });
+
+  test.each([
     ["a class not on the list", "../../secrets", 1, "pdf"],
     ["number 0", "bank_statement", 0, "pdf"],
     ["a negative number", "bank_statement", -1, "pdf"],
@@ -113,10 +147,20 @@ describe("normalizeVaultValue", () => {
     ["ssn", "123 45 6789", "123456789", "6789"],
     ["ssn", " 123456789 ", "123456789", "6789"],
     ["itin", "912-70-1234", "912701234", "1234"],
+    ["itin", "950-50-0000", "950500000", "0000"],
+    ["itin", "999-65-1234", "999651234", "1234"],
+    ["itin", "900-88-1234", "900881234", "1234"],
+    ["itin", "912-90-1234", "912901234", "1234"],
+    ["itin", "912-92-1234", "912921234", "1234"],
+    ["itin", "912-94-1234", "912941234", "1234"],
+    ["itin", "912-99-1234", "912991234", "1234"],
     ["ein", "12-3456789", "123456789", "6789"],
-    ["account_number", "1234", "1234", "1234"],
+    ["account_number", "12345678", "12345678", "5678"],
     ["account_number", "0012 3456-7890", "001234567890", "7890"],
     ["account_number", "12345678901234567", "12345678901234567", "4567"],
+    // Under 8 digits the last four would show half or all of the number, so no digit is shown.
+    ["account_number", "1234", "1234", ""],
+    ["account_number", "1234567", "1234567", ""],
   ] as const)("%s %j is accepted", (kind, raw, value, last4) => {
     expect(normalizeVaultValue(kind, raw)).toEqual({ value, last4 });
   });
@@ -129,6 +173,14 @@ describe("normalizeVaultValue", () => {
     ["ssn", "123.45.6789"],
     ["ssn", ""],
     ["itin", "91270123"],
+    ["itin", "123-45-6789"], // not 9xx
+    ["itin", "812-70-1234"],
+    ["itin", "912-00-1234"],
+    ["itin", "912-49-1234"],
+    ["itin", "912-66-1234"],
+    ["itin", "912-69-1234"],
+    ["itin", "912-89-1234"],
+    ["itin", "912-93-1234"],
     ["ein", "12-34567"],
     ["account_number", "123"],
     ["account_number", "123456789012345678"],
@@ -150,6 +202,13 @@ describe("normalizeVaultValue", () => {
     expect(normalizeVaultValue("dob", addDays(today, -1))).toEqual({ value: addDays(today, -1), last4: addDays(today, -1).slice(0, 4) });
     expect(normalizeVaultValue("dob", today)).toBeNull();
     expect(normalizeVaultValue("dob", addDays(today, 1))).toBeNull();
+    expect(normalizeVaultValue("dob", "2999-01-01")).toBeNull();
+  });
+
+  test("a date of birth before 1900 is refused", () => {
+    expect(normalizeVaultValue("dob", "1900-01-01")).toEqual({ value: "1900-01-01", last4: "1900" });
+    expect(normalizeVaultValue("dob", "1899-12-31")).toBeNull();
+    expect(normalizeVaultValue("dob", "0001-01-01")).toBeNull();
   });
 
   test("a kind not on the list is refused", () => {
