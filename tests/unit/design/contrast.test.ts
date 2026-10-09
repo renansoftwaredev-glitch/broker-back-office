@@ -77,11 +77,14 @@ test.each(CASES)("%s: %s on %s is at least %d:1", (theme, fg, bg, min) => {
 
 // A proposal page keeps the document light under a dark `theme` cookie with its own rule (a selector list would become :is(), lifting
 // every :root in it above .dark). Its values are the light theme's.
-test("a proposal page keeps the light background, text and color scheme around it", () => {
+test("a proposal page keeps the light background, text, cards, popovers and color scheme around it", () => {
   const PROPOSAL = tokens(/:root:has\(\[data-proposal\]\)\s*\{([^}]*)\}/);
-  expect([...PROPOSAL.keys()]).toEqual(["background", "foreground"]);
+  expect([...PROPOSAL.keys()]).toEqual(["background", "foreground", "card", "card-foreground", "popover", "popover-foreground"]);
   for (const [name, value] of PROPOSAL) expect(value, name).toBe(LIGHT.get(name));
   expect(css).toMatch(/:root:has\(\[data-proposal\]\)\s*\{\s*color-scheme:\s*light;/);
+  // Each pair the override sets, read from the override itself, passes AA text contrast.
+  for (const [fg, bg] of [["foreground", "background"], ["card-foreground", "card"], ["popover-foreground", "popover"], ["foreground", "card"]] as const)
+    expect(contrast(PROPOSAL.get(fg)!, PROPOSAL.get(bg)!), `${fg} on ${bg}`).toBeGreaterThanOrEqual(TEXT);
 });
 
 // Tailwind's own shadow-lg/xl/2xl are untinted black. Anything that uses them (the shadcn dialogs, menus, selects and sheets added later)

@@ -463,9 +463,12 @@ test.describe.serial("proposals", () => {
       await page.getByText(/^Version 2, sent /).click(); // the sent version opens, read-only
       const versions = page.getByRole("region", { name: "Sent versions" });
       await expect(versions.getByText("Version two note")).toBeVisible();
-      // One h1 on the page: the preview and each version sit one heading level lower, and their ids and anchors are their own.
+      // One h1 on the page: the preview's title is an h2, each version's an h3 under "Sent versions", and their ids and anchors are their own.
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(["Proposal: Hartley HVAC replacement"]);
-      await expect(versions.getByRole("heading", { level: 2, name: "Proposal for Hartley HVAC" })).toBeVisible();
+      await expect(page.getByRole("region", { name: "Preview" }).getByRole("heading", { level: 2, name: "Proposal for Hartley HVAC" })).toBeVisible();
+      await expect(versions.getByRole("heading", { level: 3, name: "Proposal for Hartley HVAC" })).toBeVisible();
+      await expect(versions.getByRole("heading", { level: 4, name: "Sources", exact: true }).first()).toBeVisible();
+      await expect(versions.getByRole("heading", { level: 2 })).toHaveText(["Sent versions"]);
       const cite = versions.getByRole("link", { name: "Source 1", exact: true }).first();
       await expect(cite).toHaveAttribute("href", "#v2-source-1");
       await expect(versions.locator('[id="v2-source-1"]')).toHaveCount(1);

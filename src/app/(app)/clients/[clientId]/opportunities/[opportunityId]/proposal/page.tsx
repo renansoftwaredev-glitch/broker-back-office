@@ -35,7 +35,7 @@ export default async function ProposalEditorPage({ params }: PageProps<"/clients
   const proposal = row(proposalResult, "load the proposal");
   const agencyName = row(agencyResult, "load the agency")?.name ?? "";
 
-  // The client's own day, so the preview's "Live by" and valid-until match what a send would freeze.
+  // The client's own day, so the preview's live-by date and valid-until match what a send would freeze.
   const today = localDate(new Date(), client.timezone);
   const stored = proposal ? draftSchema.safeParse(proposal.draft) : null;
   const contact = one(deal.contacts);
@@ -75,7 +75,8 @@ export default async function ProposalEditorPage({ params }: PageProps<"/clients
             <Collapsible key={v.version} title={`Version ${v.version}, sent ${sent}, valid until ${until}`}>
               {view ? (
                 <div className="light rounded-lg border bg-background text-foreground">
-                  <ProposalView content={view.content} validUntil={view.valid_until} embedded={`v${v.version}-`} />
+                  {/* Under the "Sent versions" h2, so each version's title is an h3. */}
+                  <ProposalView content={view.content} validUntil={view.valid_until} embedded={`v${v.version}-`} titleLevel={3} />
                 </div>
               ) : (
                 <p className="text-sm">This version could not be read.</p>
