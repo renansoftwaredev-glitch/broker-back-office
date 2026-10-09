@@ -99,10 +99,20 @@ $env:SUPABASE_SERVICE_ROLE_KEY = "<service role key from the dashboard>"
 ```
 
 1. **Agency and first owner.** The app has one agency. Create it in the SQL editor: `insert into public.agencies (name) values ('Trifecta');`. Then `npm run add-member -- <your email> owner`. The invite email leads to `/set-password`, then to the authenticator set-up.
-2. **Industry packs.** `npm run seed:packs`. Without it the new-client form has no pack to choose. Published pack versions are immutable: re-running is safe and changes nothing.
+2. **Industry packs.** Seed only from a checkout of `main` that includes the Proposal Generator, so every industry pack carries its `roi` block (the proposal editor lists only packs that have one). Check the checkout first: `git branch --show-current` prints `main`, `git pull` says it is up to date, and `node -e "process.exit(require('./packs/overlays/hvac.json').roi ? 0 : 1)"` exits with 0 (`echo $LASTEXITCODE` in PowerShell). Then `npm run seed:packs`. Without it the new-client form has no pack to choose. Published pack versions are immutable: re-running is safe and changes nothing.
+
+   **A database that already holds version 1 packs without `roi`** (seeded from an older `main`): the seed stops with `Pack <key> v1 changed; bump its version` and inserts nothing. Never edit the stored rows. Ship these packs as version 2 instead (ruling 17 keeps them at version 1 only while no hosted database holds them): in a pull request, set `"version": 2` in each file under `packs/` that the error names, merge it, then seed again. To see what a database holds (SQL editor): `select key, version, definition ? 'roi' as has_roi from public.packs order by key, version;`
 3. Close that terminal so the production key does not stay in its environment.
 
-Check: sign in on the deployed app with the password and an authenticator code, and create a test client with a pack.
+Check: sign in on the deployed app with the password and an authenticator code, and create a test client with a pack. Then open a deal of a client on the AI agency pack and press **Create proposal**: the editor's **Industry** list must not be empty (HVAC, Plumbing and the other industries). An empty list means the packs in the database have no `roi` block: see the note under step 2.
+
+### Before the first proposal is sent
+
+After section 6, once the app is deployed:
+
+1. **Enter your prices.** On **Plans and prices** (`/agency/offer`, owners only), give Starter and the Option A plan (Growth by default) a monthly fee and a setup fee per location, with lines that add up to the monthly fee, and set the booking link and the reply email. Until then a send with options stays off ("Set your plan prices first"); a breakdown needs only the booking link.
+2. **Counsel reviews the guarantee wording** (`docs/offers/starter/FACT-CHECK.md`, "Needs a lawyer", item 7): the guarantee metrics, the refund sentence and the fixed "What we do not promise" text, exactly as a proposal prints them (`src/lib/proposals/build.ts`). The app does not block a send for this review; it is your step, and any change counsel asks for is a code change.
+3. **Manual print checks.** Send a proposal on a test deal (opening a link counts as a visit, so not a real prospect's), then open its link and print it on **iOS Safari** and on **Android Chrome**: every section prints, source links print as addresses, the buttons and the what-if panel do not print. Chrome's print preview on a computer shows no address line.
 
 ## 6. Vercel
 
