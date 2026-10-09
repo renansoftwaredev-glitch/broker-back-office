@@ -126,7 +126,7 @@ describe("mergePack", () => {
     const block = (need: string): RoiBlock => ({
       unit: { input: "v", label: "job" },
       inputs: [{ key: "v", label: "Job value", unit: "money", conservative: null, base: null, basis: "business", source: "set per client" }],
-      estimates: [{ key: "e", section: "money", period: "month", module: "ai_agents", need, why: "Ours", why_source: "Assumption", formula: "v" }],
+      estimates: [{ key: "e", section: "money", period: "month", module: "ai_agents", need, why: "Ours", why_source: "Assumption", why_basis: "assumption", formula: "v" }],
     });
     expect("roi" in mergePack(base, ov())).toBe(false);
     expect(mergePack({ ...base, roi: block("base") }, ov()).roi).toEqual(block("base"));

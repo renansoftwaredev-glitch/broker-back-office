@@ -300,7 +300,7 @@ test("the four industries an AI-agency deal can name all have an ROI block", () 
 test("HVAC keeps the kit's figures, labels and deal fields", () => {
   const i = (k: string) => pack("hvac").roi!.inputs.find((x) => x.key === k)!;
   expect(i("value_of_a_recovered_job")).toMatchObject({ conservative: 250, base: 350, basis: "sourced", unit: "money", deal_field: "average_job_value", url: "https://www.homeadvisor.com/cost/heating-and-cooling/repair-an-hvac-system/" });
-  expect(i("share_of_calls_not_reaching_a_person")).toMatchObject({ conservative: 0.14, base: 0.48, basis: "sourced", unit: "share" });
+  expect(i("share_of_calls_not_reaching_a_person")).toMatchObject({ conservative: 0.14, base: 0.48, basis: "assumption", unit: "share" }); // two sources, no single link (review I2)
   expect(i("inbound_calls_per_month")).toMatchObject({ conservative: 400, base: 400, basis: "assumption", deal_field: "monthly_inbound_calls" });
   expect(i("cost_per_hour")).toMatchObject({ label: "Hourly wage", conservative: 20, base: 25 });
   expect(pack("hvac").roi!.estimates.find((e) => e.key === "staff_hours_saved")).toMatchObject({ section: "time", formula: "office_hours_saved_per_month" });
@@ -315,7 +315,7 @@ test("membership counts first-year dues through a labelled input, not a bare 12 
   expect(roi.estimates.find((e) => e.key === "faster_lead_response")).toMatchObject({ formula: "new_leads_per_month * extra_lead_conversion * monthly_price * months_of_dues_counted", need: "Inquiries never answered (first-year dues of each month's extra members)" });
   expect(roi.inputs.find((i) => i.key === "months_of_dues_counted")).toMatchObject({ label: "Months of dues counted per new member", unit: "count", conservative: 12, base: 12, basis: "assumption" });
   expect(roi.unit).toEqual({ input: "monthly_price", label: "membership month" });
-  for (const p of packs) for (const e of p.roi!.estimates) expect(e.formula, `${p.key}.${e.key}`).not.toMatch(/\*\s*12\b/);
+  for (const p of packs) for (const e of p.roi!.estimates) expect(e.formula, `${p.key}.${e.key}`).not.toMatch(/\*\s*12\b|(?<!\/\s*)\b12\s*\*/);
 });
 
 test("consult and visit name their periods (F9)", () => {
@@ -323,6 +323,10 @@ test("consult and visit name their periods (F9)", () => {
   expect(consult.estimates.find((e) => e.key === "extra_closings")!.formula).toBe("extra_deals_per_year * value_per_deal / 12");
   expect(consult.estimates.find((e) => e.key === "recurring_recapture")!.formula).toBe("book_size * extra_annual_retention_rate / 12 * value_per_deal");
   expect(pack("visit").roi!.inputs.find((i) => i.key === "win_back_rate")!.label).toBe("Share of lapsed guests won back a month");
+  for (const key of ["b2b", "ai-agency"]) {
+    expect(pack(key).roi!.estimates.find((e) => e.key === "retention")!.formula, key).toBe("active_clients * extra_annual_retention_rate / 12 * monthly_retainer");
+    expect(pack(key).roi!.inputs.some((i) => i.key === "extra_retention"), key).toBe(false);
+  }
 });
 
 test("links stop before ; , or ) (F20)", () => {
@@ -347,13 +351,12 @@ test("each pack marks the prospect's own figures as what-if inputs", () => {
 // Ledger PG5(b): a benchmark is a source only at research basis V. These two lists are pinned so that moving a figure between "source"
 // and "assumption", or an estimate between shown and hidden by default, is a deliberate edit.
 test("the inputs recorded as sources are the benchmarks read on the source's own page", () => {
-  const b2b = ["extra_show_rate"];
-  const jobs = ["share_of_calls_not_reaching_a_person", "leads_that_convert_when_answered"];
+  const jobs = ["leads_that_convert_when_answered"];
   const sourced = Object.fromEntries(packs.map((p) => [p.key, p.roi!.inputs.filter((i) => i.basis === "sourced").map((i) => i.key)]));
   expect(sourced).toEqual({
-    appointment: [], b2b, "ai-agency": b2b, consult: [], "job-estimate": jobs, membership: [], visit: [],
+    appointment: [], b2b: [], "ai-agency": [], consult: [], "job-estimate": jobs, membership: [], visit: [],
     hvac: [...jobs, "value_of_a_recovered_job", "replacement_system_value"],
-    plumbing: ["leads_that_convert_when_answered"],
+    plumbing: jobs,
     roofing: [], "law-firm": [],
   });
   // Every benchmark that is not a source says why in its note.
@@ -364,9 +367,9 @@ test("the estimates that rest on an assumption (hidden by default) are pinned pe
   const rests = Object.fromEntries(packs.map((p) => [p.key, p.roi!.estimates.filter((e) => estimateRestsOnAssumption(e, p.roi!.inputs)).map((e) => e.key)]));
   expect(rests).toEqual({
     appointment: ["missed_calls_recovered"],
-    b2b: [], "ai-agency": [], consult: [],
+    b2b: ["show_rate_lift"], "ai-agency": ["show_rate_lift"], consult: [],
     "job-estimate": ["missed_calls_recovered", "membership_retention", "staff_hours_saved"],
-    membership: ["faster_lead_response", "churn_saves"],
+    membership: ["faster_lead_response", "failed_payment_recovery", "churn_saves"],
     visit: ["catering_follow_up"],
     hvac: ["missed_calls_recovered", "unsold_estimate_follow_up", "membership_renewals", "staff_hours_saved"],
     plumbing: ["missed_calls_recovered", "large_ticket_follow_up", "membership_renewals", "staff_hours_saved"],
@@ -400,5 +403,93 @@ test("the unit of each pack is a money input with the plan's label", () => {
     "job-estimate": "value_of_a_recovered_job / job", membership: "monthly_price / membership month", visit: "average_check / visit",
     hvac: "value_of_a_recovered_job / job", plumbing: "value_of_a_recovered_job / job", roofing: "average_roof_job_value / roof job",
     "law-firm": "fee_per_retained_client / retained client",
+  });
+});
+
+// Ledger PG5(a), review I4: an estimate's evidence ("why_source", "why_url") is shown as a citation only when why_basis is V, which needs the
+// page recorded as fetched and read (FACT-CHECK or the research file). Everything else is an assumption, with the research code of the source.
+test("the evidence behind each estimate is pinned: V (shown as a citation) or an assumption with its research code", () => {
+  const why = (key: string) => pack(key).roi!.estimates.map((e) => `${e.key}:${e.why_basis}${e.why_research_basis ? `:${e.why_research_basis}` : ""}`);
+  const b2b = ["show_rate_lift:assumption:unverified", "new_engagements:assumption", "retention:assumption", "hours_saved:assumption"];
+  expect(why("appointment")).toEqual(["missed_calls_recovered:assumption:unverified", "no_show_savings:assumption:unverified", "reactivation_revenue:assumption", "staff_hours_saved:assumption"]);
+  expect(why("b2b")).toEqual(b2b);
+  expect(why("ai-agency")).toEqual(b2b);
+  expect(why("consult")).toEqual(["missed_calls_recovered:assumption", "extra_closings:assumption", "recurring_recapture:assumption", "hours_saved:assumption"]);
+  expect(why("job-estimate")).toEqual(["missed_calls_recovered:V:V", "estimate_follow_up:assumption", "membership_retention:V:V", "staff_hours_saved:assumption"]);
+  expect(why("membership")).toEqual(["faster_lead_response:V:V", "failed_payment_recovery:assumption:unverified", "churn_saves:assumption:3P", "win_back:assumption", "staff_hours_saved:assumption"]);
+  expect(why("visit")).toEqual(["recovered_calls_or_carts:assumption", "catering_follow_up:assumption:3P", "second_purchase:assumption:S", "win_back:assumption"]);
+  expect(why("hvac")).toEqual(["missed_calls_recovered:V:V", "unsold_estimate_follow_up:V:V", "membership_renewals:V:V", "staff_hours_saved:assumption"]);
+  expect(why("plumbing")).toEqual(["missed_calls_recovered:assumption:3P", "large_ticket_follow_up:assumption", "membership_renewals:assumption", "staff_hours_saved:assumption"]);
+  expect(why("roofing")).toEqual(["speed_to_lead:assumption:unverified", "unsold_proposal_follow_up:assumption:3P", "staff_hours_saved:assumption"]);
+  expect(why("law-firm")).toEqual(["missed_calls_recovered:assumption:3P", "faster_form_and_chat_response:V:V", "intake_hours_saved:V:V"]);
+  // The four the review named (Kemtai, GrowthSpree, ABC Fitness, Toast) are not V.
+  for (const [key, estimate] of [["appointment", "no_show_savings"], ["b2b", "show_rate_lift"], ["membership", "failed_payment_recovery"], ["visit", "second_purchase"]] as const) {
+    expect(pack(key).roi!.estimates.find((e) => e.key === estimate)!.why_basis, `${key}.${estimate}`).toBe("assumption");
+  }
+});
+
+test("only V evidence carries a link", () => {
+  for (const p of packs) for (const e of p.roi!.estimates) expect(e.why_url !== undefined, `${p.key}.${e.key}`).toBe(e.why_basis === "V");
+});
+
+test("hvac does not cite the secondary 34% answer rate", () => {
+  expect(pack("hvac").roi!.estimates.find((e) => e.key === "missed_calls_recovered")).toMatchObject({
+    why: "52% of home-services callers reach a person",
+    why_source: "Invoca 2026 (vendor)",
+    why_basis: "V",
+  });
+});
+
+test("law-firm names the survey's population and does not call its summary a bar-association site", () => {
+  expect(pack("law-firm").roi!.estimates.find((e) => e.key === "intake_hours_saved")!.why).toBe("59.86% of 146 Colorado solo lawyers name admin their top challenge");
+  expect(JSON.stringify(pack("law-firm").roi)).not.toMatch(/bar-association/i);
+});
+
+// Review I1 and I2: a link must never show a figure its page does not contain, and a benchmark with no fetch record is not a source.
+describe("links and sources the review corrected", () => {
+  const inputOf = (key: string, name: string) => pack(key).roi!.inputs.find((i) => i.key === name)!;
+
+  test("b2b extra_show_rate is the research model's 8% and 12%, an assumption without a link, with the reason in its note", () => {
+    for (const key of ["b2b", "ai-agency"]) {
+      const i = inputOf(key, "extra_show_rate");
+      expect(i, key).toMatchObject({ basis: "assumption", conservative: 0.08, base: 0.12, research_basis: "unverified" });
+      expect(i.url, key).toBeUndefined();
+      expect(i.note, key).toMatch(/B2B software demo/);
+      expect(i.note, key).toMatch(/coach-course-creator\.md/);
+    }
+  });
+
+  test("the call share with two sources (CallRail 14%, Invoca 48%) is an assumption with no link, since no single page shows both", () => {
+    for (const key of ["job-estimate", "hvac", "plumbing"]) {
+      const i = inputOf(key, "share_of_calls_not_reaching_a_person");
+      expect([i.basis, i.url], key).toEqual(["assumption", undefined]);
+      expect(i.note, key).toBeTruthy();
+    }
+    for (const key of ["job-estimate", "hvac"]) expect(inputOf(key, "share_of_calls_not_reaching_a_person").note, key).toMatch(/CallRail[\s\S]*Invoca/);
+  });
+
+  test("no link on the prospect's own figure, or on a renewal-rate assumption that is not derived from a benchmark", () => {
+    expect(inputOf("appointment", "average_ticket")).toMatchObject({ basis: "business" });
+    expect(inputOf("appointment", "average_ticket").url).toBeUndefined();
+    for (const key of ["job-estimate", "hvac"]) {
+      const i = inputOf(key, "extra_annual_renewal_rate");
+      expect(i.url, key).toBeUndefined();
+      expect(i.note, key).toMatch(/not derived from a benchmark/i);
+      expect(i.source, key).not.toMatch(/https?:/);
+    }
+  });
+
+  test("every link is on a source or on a benchmark recorded with a research basis and a note", () => {
+    for (const p of packs) for (const i of p.roi!.inputs) if (i.url) expect(i.basis === "sourced" || Boolean(i.research_basis && i.note), `${p.key}.${i.key}`).toBe(true);
+  });
+
+  test("appointment's headline value input carries the average_job_value deal field", () => {
+    const fields = pack("appointment").roi!.inputs.filter((i) => i.deal_field).map((i) => [i.key, i.deal_field]);
+    expect(fields).toEqual([["inbound_calls_per_month", "monthly_inbound_calls"], ["value_per_new_client", "average_job_value"]]);
+  });
+
+  test("membership uncollected_share is the research model's Gymdesk 4% and 8%, an unverified assumption", () => {
+    expect(inputOf("membership", "uncollected_share")).toMatchObject({ basis: "assumption", conservative: 0.04, base: 0.08, research_basis: "unverified" });
+    expect(inputOf("membership", "uncollected_share").note).toMatch(/Gymdesk/);
   });
 });

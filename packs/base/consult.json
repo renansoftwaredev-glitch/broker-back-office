@@ -110,10 +110,10 @@
       { "key": "cost_per_hour", "label": "Hourly wage", "unit": "money", "conservative": null, "base": null, "basis": "business", "source": "set per client" }
     ],
     "estimates": [
-      { "key": "missed_calls_recovered", "section": "money", "period": "month", "module": "ai_agents", "need": "Inquiries nobody answers", "why": "Set from your own call log", "why_source": "Assumption", "formula": "inquiries_per_month * share_of_inquiries_missed * share_lost_to_competitors * qualify_rate * close_rate * value_per_client" },
-      { "key": "extra_closings", "section": "money", "period": "month", "module": "campaigns", "need": "Not-ready leads never nurtured", "why": "Set from your own pipeline", "why_source": "Assumption", "formula": "extra_deals_per_year * value_per_deal / 12" },
-      { "key": "recurring_recapture", "section": "money", "period": "month", "module": "campaigns", "need": "Clients not brought back at renewal", "why": "Set from your own book", "why_source": "Assumption", "formula": "book_size * extra_annual_retention_rate / 12 * value_per_deal" },
-      { "key": "hours_saved", "section": "time", "period": "month", "module": "ai_agents", "need": "Hours on intake, reminders and follow-up", "why": "Hours saved are an assumption until your team logs them", "why_source": "Assumption", "formula": "office_hours_saved_per_month" }
+      { "key": "missed_calls_recovered", "section": "money", "period": "month", "module": "ai_agents", "need": "Inquiries nobody answers", "why": "Set from your own call log", "why_source": "Assumption", "why_basis": "assumption", "formula": "inquiries_per_month * share_of_inquiries_missed * share_lost_to_competitors * qualify_rate * close_rate * value_per_client" },
+      { "key": "extra_closings", "section": "money", "period": "month", "module": "campaigns", "need": "Not-ready leads never nurtured", "why": "Set from your own pipeline", "why_source": "Assumption", "why_basis": "assumption", "formula": "extra_deals_per_year * value_per_deal / 12" },
+      { "key": "recurring_recapture", "section": "money", "period": "month", "module": "campaigns", "need": "Clients not brought back at renewal", "why": "Set from your own book", "why_source": "Assumption", "why_basis": "assumption", "formula": "book_size * extra_annual_retention_rate / 12 * value_per_deal" },
+      { "key": "hours_saved", "section": "time", "period": "month", "module": "ai_agents", "need": "Hours on intake, reminders and follow-up", "why": "Hours saved are an assumption until your team logs them", "why_source": "Assumption", "why_basis": "assumption", "formula": "office_hours_saved_per_month" }
     ]
   }
 }

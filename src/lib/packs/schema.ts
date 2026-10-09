@@ -58,12 +58,16 @@ export const checklistListSchema = z.array(checklistItemSchema).min(1).max(30);
 export const ROI_UNITS = ["count", "share", "money", "hours"] as const;
 // The AI-agency deal fields an input can prefill from.
 export const DEAL_FIELDS = ["monthly_inbound_calls", "average_job_value"] as const;
-// The research file's basis code for a benchmark: V = read on the source's own page; S = search excerpt only; 3P = a third party's
-// reading of it; unverified = no record that anyone read it. Only V may be a source on a proposal (ledger PG5).
+// The research file's basis code for a benchmark or an estimate's evidence: V = the source's own page was fetched and read; S = a search
+// excerpt only; 3P = a third party's reading of it; unverified = no record that anyone read it. Only V may be shown as a source (ledger PG5).
 export const RESEARCH_BASES = ["V", "S", "3P", "unverified"] as const;
 
-// "sourced" = a benchmark with a link and research basis V. "business" = the prospect's own figure, no default. "assumption" = ours,
-// labelled as such; a benchmark whose research basis is not V is recorded here, with its source text kept in the note.
+const httpsLink = z.string().regex(/^https:\/\/[^\s;,)]+$/); // stops before ; , ) so a link cut out of a sentence stays clean (F20)
+
+// basis "sourced": a benchmark with a link and research basis V. "business": the prospect's own figure, no default. "assumption": ours,
+// labelled as such. A benchmark whose research basis is not V is recorded as an assumption: `source` keeps the research text as written and
+// `note` says in plain words why it is not a source. A link sits only on a source, or on a benchmark with a research basis and a note, and
+// only when its page shows every figure of the input.
 const roiInputSchema = z.strictObject({
   key,
   label: text,
@@ -72,8 +76,7 @@ const roiInputSchema = z.strictObject({
   base: z.number().nullable(),
   basis: z.enum(["sourced", "assumption", "business"]),
   source: z.string(),
-  // Stops before ; , ) so a link cut out of a sentence stays clean (F20).
-  url: z.string().regex(/^https:\/\/[^\s;,)]+$/).optional(),
+  url: httpsLink.optional(),
   deal_field: z.enum(DEAL_FIELDS).optional(),
   // Only the literal true: the prospect may move this input on the public page (PG2a).
   what_if: z.literal(true).optional(),
@@ -81,6 +84,8 @@ const roiInputSchema = z.strictObject({
   note: text.optional(),
 });
 
+// why_basis "V": the evidence behind `why` is a page that was fetched and read, so `why_source` and `why_url` are shown as a citation.
+// "assumption": they are not shown as a citation; `why_research_basis` records why (the code of the source), unless the evidence is ours.
 const roiEstimateSchema = z.strictObject({
   key,
   section: z.enum(["money", "time"]),
@@ -90,10 +95,14 @@ const roiEstimateSchema = z.strictObject({
   why: text,
   // "Assumption" when the evidence is ours.
   why_source: text,
-  why_url: z.string().regex(/^https:\/\/[^\s;,)]+$/).optional(),
+  why_url: httpsLink.optional(),
+  why_basis: z.enum(["V", "assumption"]),
+  why_research_basis: z.enum(RESEARCH_BASES).optional(),
   // A time estimate's formula gives hours; the builder applies the wage.
   formula: text,
 });
+
+const NOT_NEGATIVE = { money: "a money figure", count: "a count", hours: "a number of hours" } as const;
 
 export const roiSchema = z
   .strictObject({
@@ -107,15 +116,25 @@ export const roiSchema = z
     const byKey = new Map(inputs.map((i) => [i.key, i]));
 
     estimates.forEach((e, i) => {
+      const at = ["estimates", i];
       try {
         for (const name of parseFormula(e.formula).names) {
-          if (!byKey.has(name)) issue(`estimate "${e.key}" names "${name}", which is not an input of this pack`, ["estimates", i, "formula"]);
+          if (!byKey.has(name)) issue(`estimate "${e.key}" names "${name}", which is not an input of this pack`, [...at, "formula"]);
         }
       } catch (err) {
         if (!(err instanceof FormulaError)) throw err;
-        issue(`estimate "${e.key}" has a formula that does not parse: ${err.message}`, ["estimates", i, "formula"]);
+        issue(`estimate "${e.key}" has a formula that does not parse: ${err.message}`, [...at, "formula"]);
       }
-      if (e.section === "time" && e.period !== "month") issue(`estimate "${e.key}": a time estimate is monthly`, ["estimates", i, "period"]);
+      if (e.section === "time" && e.period !== "month") issue(`estimate "${e.key}": a time estimate is monthly`, [...at, "period"]);
+      if (e.why_basis === "V") {
+        if (e.why_source === "Assumption") issue(`estimate "${e.key}": "Assumption" evidence cannot be V`, at);
+        if (!e.why_url) issue(`estimate "${e.key}": V evidence needs a link`, at);
+        if (e.why_research_basis !== "V") issue(`estimate "${e.key}": V evidence must have research basis V`, at);
+      } else if (e.why_research_basis === "V") {
+        issue(`estimate "${e.key}": evidence with research basis V is marked V`, at);
+      } else if (e.why_source !== "Assumption" && !e.why_research_basis) {
+        issue(`estimate "${e.key}": evidence that is not V needs a research basis`, at);
+      }
     });
 
     if (byKey.get(unit.input)?.unit !== "money") issue(`unit "${unit.input}" must be a money input of this pack`, ["unit", "input"]);
@@ -125,20 +144,26 @@ export const roiSchema = z
 
     inputs.forEach((x, i) => {
       const at = ["inputs", i];
+      const values = [x.conservative, x.base];
       if (x.basis === "business") {
         if (x.conservative !== null || x.base !== null) issue(`input "${x.key}": a business figure has no benchmark values`, at);
       } else if (x.conservative === null || x.base === null) {
         issue(`input "${x.key}" needs conservative and base values`, at);
+      } else if (x.conservative > x.base) {
+        issue(`input "${x.key}": the conservative value is above the base`, at);
       }
-      if (x.unit === "share" && [x.conservative, x.base].some((v) => v !== null && (v < 0 || v > 1))) {
-        issue(`input "${x.key}": a share is between 0 and 1`, at);
-      }
+      if (x.unit === "share" && values.some((v) => v !== null && (v < 0 || v > 1))) issue(`input "${x.key}": a share is between 0 and 1`, at);
+      if (x.unit !== "share" && values.some((v) => v !== null && v < 0)) issue(`input "${x.key}": ${NOT_NEGATIVE[x.unit]} is not negative`, at);
       if (x.basis === "sourced") {
         if (!x.source.trim()) issue(`input "${x.key}" is sourced but has no source`, at);
         if (!x.url) issue(`input "${x.key}" is sourced but has no link`, at);
         if (x.research_basis !== "V") issue(`input "${x.key}" is sourced, so its research basis must be V`, at);
-      } else if (x.research_basis && x.research_basis !== "V" && !x.note?.trim()) {
-        issue(`input "${x.key}" has research basis ${x.research_basis}, so it needs a note saying why it is not a source`, at);
+      } else {
+        if (x.research_basis && x.research_basis !== "V" && !x.note?.trim()) {
+          issue(`input "${x.key}" has research basis ${x.research_basis}, so it needs a note saying why it is not a source`, at);
+        } else if (x.url && !(x.research_basis && x.note)) {
+          issue(`input "${x.key}" has a link but is neither a source nor a benchmark recorded with a research basis and a note`, at);
+        }
       }
     });
   });
@@ -148,7 +173,8 @@ export type RoiEstimate = z.infer<typeof roiEstimateSchema>;
 export type RoiBlock = z.infer<typeof roiSchema>;
 
 // PG5(b): true when any input the formula uses is an assumption. Later steps hide such an estimate unless the owner shows it. A formula
-// that does not parse, or an input the pack does not have, also counts: when in doubt the estimate stays hidden.
+// that does not parse, or an input the pack does not have, also counts: when in doubt the estimate stays hidden. PG8: callers pass the
+// effective inputs, so an assumption the prospect has replaced with their own figure (basis "business") no longer counts.
 export function estimateRestsOnAssumption(estimate: Pick<RoiEstimate, "formula">, inputs: readonly Pick<RoiInput, "key" | "basis">[]): boolean {
   let names: string[];
   try {

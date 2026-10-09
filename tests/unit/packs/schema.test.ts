@@ -224,8 +224,10 @@ const inputs = [
   { key: "h", label: "Hours", unit: "hours", conservative: 20, base: 40, basis: "assumption", source: "assumption" },
   { key: "cost_per_hour", label: "Hourly wage", unit: "money", conservative: 20, base: 25, basis: "assumption", source: "assumption" },
 ];
-const calls = { key: "calls", section: "money", period: "month", module: "ai_agents", need: "Calls", why: "52% reach a person", why_source: "Invoca 2026 (vendor)", formula: "c * m * v" };
-const hours = { key: "hours", section: "time", period: "month", module: "ai_agents", need: "Hours", why: "Ours", why_source: "Assumption", formula: "h" };
+const calls = { key: "calls", section: "money", period: "month", module: "ai_agents", need: "Calls", why: "52% reach a person", why_source: "Invoca 2026 (vendor)", why_url: "https://invoca.com/reports/the-invoca-home-services-lead-conversion-benchmarks-report-2026", why_basis: "V", why_research_basis: "V", formula: "c * m * v" };
+const hours = { key: "hours", section: "time", period: "month", module: "ai_agents", need: "Hours", why: "Ours", why_source: "Assumption", why_basis: "assumption", formula: "h" };
+const kemtai = { ...hours, key: "kemtai", section: "money", why_source: "Kemtai (vendor)", why_research_basis: "unverified" };
+const without = <T extends object>(o: T, key: string) => Object.fromEntries(Object.entries(o).filter(([k]) => k !== key));
 const roi = (over: object = {}) => ({ unit: { input: "v", label: "job" }, inputs, estimates: [calls, hours], ...over });
 const swap = (key: string, over: object) => inputs.map((i) => (i.key === key ? { ...i, ...over } : i));
 
@@ -254,7 +256,42 @@ describe("roiSchema", () => {
     ["a sourced input without a research basis", { inputs: swap("m", { research_basis: undefined }) }],
     ["a sourced input whose research basis is not V", { inputs: swap("m", { research_basis: "3P", note: "a secondary reading" }) }],
     ["a weaker research basis without a note", { inputs: swap("m", { basis: "assumption", research_basis: "3P" }) }],
+    // A link is shown as a source, so it sits only on a source or on a benchmark recorded with a research basis and a note.
+    ["a link on an assumption with no research basis", { inputs: swap("c", { url: "https://example.com/benchmark" }) }],
+    ["a link on the prospect's own figure", { inputs: swap("v", { url: "https://example.com/benchmark" }) }],
+    ["a link on a benchmark with a research basis but no note", { inputs: swap("c", { url: "https://example.com/benchmark", research_basis: "3P" }) }],
+    ["a conservative value above the base", { inputs: swap("c", { conservative: 500, base: 400 }) }],
+    ["a negative money figure", { inputs: swap("cost_per_hour", { conservative: -1 }) }],
+    ["a negative count", { inputs: swap("c", { conservative: -1 }) }],
+    ["negative hours", { inputs: swap("h", { conservative: -1 }) }],
+    ["a negative share", { inputs: swap("m", { conservative: -0.1 }) }],
+    ["an extra key on an input", { inputs: swap("c", { colour: "red" }) }],
+    ["an extra key on an estimate", { estimates: [{ ...calls, colour: "red" }, hours] }],
+    ["an extra key on the unit", { unit: { input: "v", label: "job", colour: "red" } }],
+    ["an extra key on the block", { colour: "red" }],
+    ["a duplicate estimate key", { estimates: [calls, calls, hours] }],
+    // The evidence behind an estimate's "why": only a V source is shown as a citation.
+    ["an estimate without why_basis", { estimates: [without(calls, "why_basis"), hours] }],
+    ["an unknown why_basis", { estimates: [{ ...calls, why_basis: "maybe" }, hours] }],
+    ["V evidence without a link", { estimates: [without(calls, "why_url"), hours] }],
+    ["V evidence whose research basis is not V", { estimates: [{ ...calls, why_research_basis: "3P" }, hours] }],
+    ["V evidence from 'Assumption'", { estimates: [{ ...calls, why_source: "Assumption" }, hours] }],
+    ["assumption evidence that names a source but records no research basis", { estimates: [calls, { ...kemtai, why_research_basis: undefined }] }],
+    ["assumption evidence with a research basis of V", { estimates: [calls, { ...kemtai, why_research_basis: "V" }] }],
   ])("an ROI block with %s fails", (_n, over) => expect(packSchema.safeParse(pack({ roi: roi(over) })).success).toBe(false));
+
+  test("a link on a benchmark recorded with a research basis and a note is valid", () => {
+    const linked = swap("c", { url: "https://example.com/benchmark", research_basis: "3P", note: "A secondary reading" });
+    expect(roiSchema.safeParse(roi({ inputs: linked })).success).toBe(true);
+  });
+
+  test("assumption evidence that names a source is valid with its research basis", () => {
+    expect(roiSchema.safeParse(roi({ estimates: [calls, kemtai] })).success).toBe(true);
+  });
+
+  test("a conservative value equal to the base, and a share of exactly 0 or 1, are valid", () => {
+    expect(roiSchema.safeParse(roi({ inputs: swap("m", { conservative: 0, base: 1 }) })).success).toBe(true);
+  });
 
   test("a benchmark that is not V is valid as an assumption with a note", () => {
     const weak = swap("m", { basis: "assumption", research_basis: "3P", note: "A secondary reading of the vendor's data; not verified" });
@@ -273,6 +310,15 @@ describe("roiSchema", () => {
     expect(messages({ estimates: [calls, { ...hours, period: "one_time" }] })).toEqual(['estimate "hours": a time estimate is monthly']);
     expect(messages({ inputs: inputs.filter((i) => i.key !== "cost_per_hour") })).toEqual(["a time estimate needs the money input cost_per_hour"]);
     expect(messages({ inputs: swap("m", { research_basis: "3P", note: "n" }) })).toEqual(['input "m" is sourced, so its research basis must be V']);
+    expect(messages({ inputs: swap("m", { url: undefined }) })).toEqual(['input "m" is sourced but has no link']);
+    expect(messages({ inputs: swap("m", { basis: "assumption", research_basis: "3P" }) })).toEqual(['input "m" has research basis 3P, so it needs a note saying why it is not a source']);
+    expect(messages({ inputs: swap("c", { url: "https://example.com/x" }) })).toEqual(['input "c" has a link but is neither a source nor a benchmark recorded with a research basis and a note']);
+    expect(messages({ inputs: swap("c", { conservative: 500, base: 400 }) })).toEqual(['input "c": the conservative value is above the base']);
+    expect(messages({ inputs: swap("c", { conservative: -1 }) })).toEqual(['input "c": a count is not negative']);
+    expect(messages({ estimates: [without(calls, "why_url"), hours] })).toEqual(['estimate "calls": V evidence needs a link']);
+    expect(messages({ estimates: [{ ...calls, why_research_basis: "3P" }, hours] })).toEqual(['estimate "calls": V evidence must have research basis V']);
+    expect(messages({ estimates: [calls, { ...kemtai, why_research_basis: undefined }] })).toEqual(['estimate "kemtai": evidence that is not V needs a research basis']);
+    expect(messages({ estimates: [calls, { ...kemtai, why_research_basis: "V" }] })).toEqual(['estimate "kemtai": evidence with research basis V is marked V']);
   });
 });
 
@@ -289,6 +335,15 @@ describe("estimateRestsOnAssumption (PG5(b))", () => {
   test("looks only at the inputs the formula names", () => {
     expect(rests("m * v", swap("c", { basis: "business", conservative: null, base: null }))).toBe(false);
     expect(rests("m * v", swap("m", { basis: "assumption" }))).toBe(true);
+  });
+  // PG8: the editor replaces an assumption input with the prospect's own figure. The effective input then has basis "business".
+  test("PG8: an assumption input overridden with the prospect's own figure no longer makes the estimate rest on an assumption", () => {
+    const overridden = (keys: string[]) => inputs.map((i) => (keys.includes(i.key) ? { ...i, basis: "business", conservative: 300, base: 300 } : i));
+    expect(rests(calls.formula)).toBe(true);
+    expect(rests(calls.formula, overridden(["c"]))).toBe(false);
+    expect(rests(calls.formula, overridden(["m"]))).toBe(true); // m was a source; overriding it changes nothing about c
+    expect(rests("h", overridden(["h"]))).toBe(false);
+    expect(rests("c * h", overridden(["c"]))).toBe(true); // h is still an assumption
   });
   test("an unreadable formula or an unknown input counts as resting on an assumption, so it stays hidden", () => {
     expect(rests("m ** v")).toBe(true);
