@@ -24,6 +24,9 @@ test.each([
   "/pipelines",
   "/px",
   "/p-x",
+  "/dx",
+  "/docs",
+  "/d-x",
 ])("%s goes through the proxy", (path) => {
   expect(gated(path)).toBe(true);
 });
@@ -43,6 +46,10 @@ test.each([
   "/images/hero.webp",
   "/p/abc", // a proposal link and its view action run as anon, with no session
   "/p",
+  "/d/tok", // a document link and its routes run with no session (the service role, through the token)
+  "/d/tok/files",
+  "/d/tok/files/12",
+  "/d",
 ])("%s skips the proxy", (path) => {
   expect(gated(path)).toBe(false);
 });

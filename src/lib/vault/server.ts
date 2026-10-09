@@ -56,12 +56,13 @@ function storageFailure(what: string, error: object) {
   return fail("Could not reach the file store. Please try again.");
 }
 
-// A signed upload URL's token for the path (valid for 2 hours, Storage's fixed lifetime). The browser uploads the sealed file with it.
-export async function signedUpload(clientId: number, path: string): Promise<{ path: string; uploadToken: string }> {
+// A signed upload URL for the path, and its token (valid for 2 hours, Storage's fixed lifetime). The browser uploads the sealed file with
+// the token (the vault panel) or straight to the URL (the document link page, which loads no Storage client).
+export async function signedUpload(clientId: number, path: string): Promise<{ path: string; uploadToken: string; url: string }> {
   checkPath(clientId, path);
   const { data, error } = await bucket().createSignedUploadUrl(path);
   if (error) throw storageFailure("sign an upload", error);
-  return { path: data.path, uploadToken: data.token };
+  return { path: data.path, uploadToken: data.token, url: data.signedUrl };
 }
 
 // A download URL for the path that works for VAULT_URL_SECONDS (60). The object behind it is sealed; the browser unseals it.

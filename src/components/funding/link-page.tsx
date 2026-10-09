@@ -1,0 +1,269 @@
+"use client";
+
+import { type FormEvent, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { LINK_COPY } from "@/lib/funding/templates";
+import { LINK_MAX_FILE_BYTES } from "@/lib/funding/thresholds";
+import { fromBase64, seal } from "@/lib/vault/crypto";
+import { documentContext, isPlainText, sniffType, type VaultClass } from "@/lib/vault/files";
+import type { LinkAuthorization, LinkDocument, LinkView, ScopeLine } from "@/lib/vault/link";
+
+// The client's half of the document link (/d/<token>, Funding Task 12): what is needed, with an upload for each open item, and each
+// authorization as its own box. Every word comes from LINK_COPY or the records (FC32): a failure, Storage's and the network's included,
+// shows one of the page's own strings, never the error's text. The routes are posted to under the page's own path, so the token is not
+// a prop. Uploaded files are never shown back.
+
+const COPY = new Set<unknown>(Object.values(LINK_COPY));
+
+// POSTs JSON to a route of this link. A 404 is a dead link; a 400 carries one of the page's own strings; anything else is `failed`.
+async function post(route: string, body: unknown, failed: string): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; message: string }> {
+  let response: Response;
+  try {
+    response = await fetch(`${window.location.pathname.replace(/\/+$/, "")}${route}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      cache: "no-store",
+    });
+  } catch {
+    return { ok: false, message: LINK_COPY.network };
+  }
+  if (response.ok) return { ok: true, data: (await response.json()) as Record<string, unknown> };
+  if (response.status === 404) return { ok: false, message: LINK_COPY.unavailable };
+  const error = response.status === 400 ? ((await response.json().catch(() => null)) as { error?: unknown } | null)?.error : null;
+  return { ok: false, message: COPY.has(error) ? (error as string) : failed };
+}
+
+const STATUS: Record<LinkDocument["status"], string> = {
+  needed: LINK_COPY.statusNeeded,
+  received: LINK_COPY.statusReceived,
+  accepted: LINK_COPY.statusAccepted,
+  replace: LINK_COPY.statusNeeded,
+};
+
+function DocumentItem({ item }: { item: LinkDocument }) {
+  const [received, setReceived] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const id = `document-${item.requestId}`;
+  const state = received ? "received" : item.status;
+
+  function stop(message: string) {
+    setError(message);
+    setStatus("");
+    setBusy(false);
+    fileRef.current?.focus();
+  }
+
+  // The file's type from its bytes, never its name or the browser's guess; a letter with no first bytes may be clean plain text (FC49).
+  // The size is checked before the file is read. The server issues a data key for a new row; the file is sealed here under that row's
+  // context (FR19) and goes straight to Storage, then the server checks it arrived.
+  async function upload(file: File | undefined) {
+    if (!file) return stop(LINK_COPY.uploadMissing);
+    if (file.size === 0) return stop(LINK_COPY.uploadEmpty);
+    if (file.size > LINK_MAX_FILE_BYTES) return stop(LINK_COPY.uploadSize);
+    const sniffed = sniffType(new Uint8Array(await file.slice(0, 16).arrayBuffer()));
+    const mime = sniffed ?? (item.plainText && isPlainText(new Uint8Array(await file.arrayBuffer())) ? "text/plain" : null);
+    if (!mime) return stop(item.plainText ? LINK_COPY.uploadTypeLetter : LINK_COPY.uploadType);
+
+    setStatus(LINK_COPY.uploading);
+    const begun = await post("/files", { requestId: item.requestId, mime, size: file.size }, LINK_COPY.uploadFailed);
+    if (!begun.ok) return stop(begun.message);
+    const { documentId, class: cls, url, key } = begun.data as { documentId: number; class: VaultClass; url: string; key: string };
+    const sealed = await seal(fromBase64(key), new Uint8Array(await file.arrayBuffer()), documentContext(documentId, cls));
+    // Straight to Storage's signed upload URL, whose token is the upload's only key (no session, no cookie): sealed bytes only, which the
+    // bucket requires, and no cache may keep them (the headers uploadToSignedUrl sends for contentType octet-stream and cacheControl "0").
+    const sent = await fetch(url, {
+      method: "PUT",
+      headers: { "Content-Type": "application/octet-stream", "Cache-Control": "max-age=0", "x-upsert": "false" },
+      body: sealed as Uint8Array<ArrayBuffer>, // seal's bytes are a plain ArrayBuffer's
+    }).catch(() => null);
+    if (!sent?.ok) return stop(LINK_COPY.uploadFailed); // never Storage's own text (FC32)
+    const done = await post(`/files/${documentId}`, {}, LINK_COPY.uploadFailed);
+    if (!done.ok) return stop(done.message);
+
+    setReceived(true);
+    setBusy(false);
+    setStatus(LINK_COPY.uploaded);
+    titleRef.current?.focus(); // the form goes away with the button that had focus
+  }
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    setStatus("");
+    try {
+      await upload(fileRef.current?.files?.[0]);
+    } catch {
+      stop(LINK_COPY.uploadFailed);
+    }
+  }
+
+  return (
+    <li className="card flex min-w-0 flex-col gap-3 p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h3 ref={titleRef} tabIndex={-1} className="font-medium">
+          {item.title}
+        </h3>
+        {state !== "replace" && <span className="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium text-secondary-foreground">{STATUS[state]}</span>}
+      </div>
+      {state === "replace" && <p className="text-sm">{`${LINK_COPY.replace} ${item.reason ?? ""}`}</p>}
+      {(state === "needed" || state === "replace") && (
+        <form method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-2">
+          <label htmlFor={`${id}-file`} className="text-sm font-medium">
+            {LINK_COPY.uploadLabel}
+            <span className="sr-only">{`: ${item.title}`}</span>
+          </label>
+          <input
+            ref={fileRef}
+            id={`${id}-file`}
+            name="file"
+            type="file"
+            accept={item.plainText ? ".pdf,.jpg,.jpeg,.png,.heic,.txt" : ".pdf,.jpg,.jpeg,.png,.heic"}
+            aria-describedby={`${id}-status ${id}-help`}
+            aria-invalid={error ? true : undefined}
+            className="block w-full min-w-0 text-sm file:mr-3 file:min-h-9 file:rounded-md file:border file:border-border file:bg-card file:px-3 file:text-sm file:font-medium aria-invalid:text-destructive"
+          />
+          <p id={`${id}-help`} className="meta">
+            {item.plainText ? `${LINK_COPY.uploadHelp} ${LINK_COPY.uploadHelpLetter}` : LINK_COPY.uploadHelp}
+          </p>
+          <div>
+            <Button type="submit" disabled={busy}>
+              {LINK_COPY.uploadButton}
+              <span className="sr-only">{` ${item.title}`}</span>
+            </Button>
+          </div>
+        </form>
+      )}
+      {/* progress, the result and a refusal, announced politely */}
+      <p id={`${id}-status`} role="status" className={error ? "text-sm text-destructive" : "meta"}>
+        {error ?? status}
+      </p>
+    </li>
+  );
+}
+
+function Lines({ lines }: { lines: ScopeLine[] }) {
+  return (
+    <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
+      {lines.map((line) => (
+        <div key={line.label} className="contents">
+          <dt className="text-muted-foreground">{line.label}</dt>
+          <dd className="font-medium">{line.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+// One authorization: its published text, then every scope key in words (FR27), then an unticked box. A box whose scope the page cannot
+// say in full has no tick. Confirm records the tick; it never records on its own (WCAG 3.2.2).
+function AuthorizationBox({ box }: { box: LinkAuthorization }) {
+  const [done, setDone] = useState(box.done);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const tickRef = useRef<HTMLInputElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const id = `authorization-${box.requestId}`;
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!tickRef.current?.checked) {
+      setError(LINK_COPY.tickFirst);
+      tickRef.current?.focus();
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const answer = await post("/authorizations", { requestId: box.requestId, accepted: true }, LINK_COPY.agreeFailed).catch(() => ({ ok: false as const, message: LINK_COPY.agreeFailed }));
+    setBusy(false);
+    if (!answer.ok) {
+      setError(answer.message);
+      tickRef.current?.focus();
+      return;
+    }
+    setDone(true);
+    titleRef.current?.focus(); // the form goes away with the button that had focus
+  }
+
+  return (
+    <article aria-labelledby={`${id}-title`} className="card flex min-w-0 flex-col gap-3 p-4">
+      <h3 ref={titleRef} id={`${id}-title`} tabIndex={-1} className="font-medium">
+        {box.title}
+      </h3>
+      <p id={`${id}-text`} className="whitespace-pre-line text-sm">
+        {box.body}
+      </p>
+      {box.scope && box.scope.details.length > 0 && <Lines lines={box.scope.details} />}
+      {box.scope && box.scope.figures.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <p className="text-sm">{LINK_COPY.applicationLead}</p>
+          <Lines lines={box.scope.figures} />
+        </div>
+      )}
+      {box.kind === "texts" && <p className="text-sm">{LINK_COPY.notConditional}</p>}
+      {!done && !box.scope && <p className="text-sm">{LINK_COPY.cannotAgree}</p>}
+      {!done && box.scope && (
+        <form method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+          <label className="flex items-center gap-3 text-sm font-medium">
+            <input
+              ref={tickRef}
+              type="checkbox"
+              name="accepted"
+              aria-describedby={`${id}-status ${id}-text`}
+              aria-invalid={error ? true : undefined}
+              className="size-6 shrink-0"
+            />
+            <span>
+              {LINK_COPY.agree}
+              <span className="sr-only">{`: ${box.title}`}</span>
+            </span>
+          </label>
+          <div>
+            <Button type="submit" disabled={busy}>
+              {LINK_COPY.confirm}
+              <span className="sr-only">{`: ${box.title}`}</span>
+            </Button>
+          </div>
+        </form>
+      )}
+      <p id={`${id}-status`} role="status" className={error ? "text-sm text-destructive" : "text-sm font-medium"}>
+        {done ? LINK_COPY.agreed : error}
+      </p>
+    </article>
+  );
+}
+
+export function LinkPage({ documents, authorizations }: Pick<LinkView, "documents" | "authorizations">) {
+  return (
+    <div className="mt-8 flex flex-col gap-10">
+      {documents.length > 0 && (
+        <section aria-labelledby="link-needed" className="flex flex-col gap-4">
+          <h2 id="link-needed" className="section-title">
+            {LINK_COPY.needed}
+          </h2>
+          <ul className="flex flex-col gap-3">
+            {documents.map((item) => (
+              <DocumentItem key={item.requestId} item={item} />
+            ))}
+          </ul>
+        </section>
+      )}
+      {authorizations.length > 0 && (
+        <section aria-labelledby="link-authorizations" className="flex flex-col gap-4">
+          <h2 id="link-authorizations" className="section-title">
+            {LINK_COPY.authorizations}
+          </h2>
+          <p className="text-sm">{LINK_COPY.authorizationLead}</p>
+          {authorizations.map((box) => (
+            <AuthorizationBox key={box.requestId} box={box} />
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}

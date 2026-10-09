@@ -1,10 +1,10 @@
 // Test-only helpers: service-role access to the local Supabase and its mail catcher. Never import from app code.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { Secret, TOTP } from "otpauth";
 import type { Database, Json } from "../../src/lib/database.types";
 import type { ProposalContent } from "../../src/lib/proposals/build";
-import { newLinkToken } from "../../src/lib/proposals/token";
+import { newLinkToken, tokenHash } from "../../src/lib/proposals/token";
 import { findUserByEmail, isLocalUrl } from "../../scripts/shared";
 import type { Role } from "../../src/lib/team/users";
 import { addDays, localDate, localPeriod, wallClockToIso } from "../../src/lib/time";
@@ -564,6 +564,69 @@ export async function setProposalLink(proposalId: number, change: { revoked?: tr
     ...(change.replaced ? { link_token_hash: newLinkToken().hash } : {}),
   };
   must(await adminClient().from("proposals").update(set).eq("id", proposalId).select("id").single(), "change the link");
+}
+
+// ---- the document link (Funding Task 12)
+
+export const LINK_TEXTS = {
+  data_sharing: { title: "Sharing your application", body: "I agree that my application and bank statements may be shared with the kinds of lender listed here." },
+  texts: { title: "Text messages", body: "I agree to receive text messages about my file at the number on record." },
+} as const;
+
+// A contact with a deal in the client's business funding pipeline, the published data-sharing and texts authorization texts, and a live
+// link (14 days) asking for "Bank statements" and those two authorizations, the data sharing scoped to two kinds of lender and two kinds
+// of document. Service role, as document_link_create would write them (the staff screen is Task 13). Returns the token (shown once).
+export async function seedDocumentLink(clientId: number): Promise<{ token: string; dealId: number; contactId: number }> {
+  const admin = adminClient();
+  const sha256 = (body: string) => `\\x${createHash("sha256").update(body, "utf8").digest("hex")}`;
+  const texts = must(
+    await admin
+      .from("authorization_texts")
+      .insert(Object.entries(LINK_TEXTS).map(([kind, t]) => ({ client_id: clientId, kind, title: t.title, body: t.body, body_sha256: sha256(t.body) })))
+      .select("id, kind"),
+    "publish the texts",
+  );
+  const textId = (kind: string) => texts.find((t) => t.kind === kind)!.id;
+  const contact = must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Robin", last_name: "Linkmore", email: "robin.linkmore@example.com" }).select("id").single(), "make the contact");
+  const pipeline = must(await admin.from("pipelines").select("id").match({ client_id: clientId, key: "business_funding" }).single(), "find the funding pipeline");
+  const stage = must(await admin.from("pipeline_stages").select("id").match({ pipeline_id: pipeline.id, key: "docs_needed" }).single(), "find the stage");
+  const deal = must(
+    await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline.id, stage_id: stage.id, name: "Link deal", contact_id: contact.id }).select("id").single(),
+    "make the deal",
+  );
+  const { token, hash } = newLinkToken();
+  const expires = new Date(Date.now() + 14 * 86_400_000).toISOString();
+  const link = must(
+    await admin.from("document_links").insert({ client_id: clientId, contact_id: contact.id, opportunity_id: deal.id, token_hash: hash, expires_at: expires }).select("id").single(),
+    "make the link",
+  );
+  const request = { client_id: clientId, link_id: link.id };
+  must(
+    await admin
+      .from("document_requests")
+      .insert([
+        { ...request, kind: "document", position: 1, title: "Bank statements", class: "bank_statement", scope: {} }, // a bulk insert sends every column: no default
+        {
+          ...request,
+          kind: "authorization",
+          position: 2,
+          title: LINK_TEXTS.data_sharing.title,
+          authorization_kind: "data_sharing",
+          text_id: textId("data_sharing"),
+          scope: { lender_classes: ["Banks", "Online lenders"], data_classes: ["Bank statements", "Application"] },
+        },
+        { ...request, kind: "authorization", position: 3, title: LINK_TEXTS.texts.title, authorization_kind: "texts", text_id: textId("texts"), scope: {} },
+      ])
+      .select("id"),
+    "ask for the documents and authorizations",
+  );
+  return { token, dealId: deal.id, contactId: contact.id };
+}
+
+// Moves the link's expiry into the past, so the token is dead.
+export async function expireDocumentLink(token: string): Promise<void> {
+  const past = new Date(Date.now() - 60_000).toISOString();
+  must(await adminClient().from("document_links").update({ expires_at: past }).eq("token_hash", tokenHash(token)).select("id").single(), "expire the link");
 }
 
 // ---- local mail catcher (Mailpit, same API on the Inbucket port)

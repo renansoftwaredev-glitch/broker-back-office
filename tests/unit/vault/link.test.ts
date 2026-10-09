@@ -1,0 +1,258 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, expect, test, vi } from "vitest";
+import { FakeSupabase } from "../actions/fake-supabase";
+
+// The document link (Funding Task 12): the token lookup, the view the page gets, the scope in words (FR27) and the page's markup.
+// server-only throws outside a Next.js server build; the service-role client is a fake that records every query.
+vi.mock("server-only", () => ({}));
+const admin = vi.hoisted(() => ({ client: null as unknown }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => admin.client }));
+
+import { POST as authorize } from "@/app/(public)/d/[token]/authorizations/route";
+import { LinkPage } from "@/components/funding/link-page";
+import type { Database } from "@/lib/database.types";
+import { claimProblems } from "@/lib/funding/claims";
+import { LINK_COPY } from "@/lib/funding/templates";
+import { tokenHash } from "@/lib/proposals/token";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { describeScope, documentLinkPath, type LinkView, linkView, resolveDocumentLink } from "@/lib/vault/link";
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+const TOKEN = "Doc_link_fixture_token".padEnd(43, "0");
+const fake = new FakeSupabase();
+const client = () => fake.client() as unknown as SupabaseClient<Database>;
+const LIVE = { id: 3, client_id: 7, contact_id: 11, opportunity_id: 13, clients: { name: "Hartley Bakery" } };
+
+beforeEach(() => {
+  fake.reset();
+  admin.client = fake.client();
+  vi.restoreAllMocks();
+});
+
+test("documentLinkPath is /d/<token>", () => {
+  expect(documentLinkPath(TOKEN)).toBe(`/d/${TOKEN}`);
+});
+
+test("resolveDocumentLink returns null for a malformed, wrong, expired or turned-off token without a second query", async () => {
+  for (const bad of ["", "abc", `${TOKEN}0`, TOKEN.slice(1), `${TOKEN.slice(0, 42)}/`, `${TOKEN.slice(0, 42)}.`, `../${TOKEN.slice(3)}`, ` ${TOKEN.slice(1)}`]) {
+    expect(await resolveDocumentLink(client(), bad), JSON.stringify(bad)).toBeNull();
+  }
+  expect(fake.calls).toEqual([]); // a malformed token is never hashed or looked up
+
+  // Wrong, expired and turned off are the same single query, which finds no row: the database filters all three alike.
+  fake.ok("document_links.select", null);
+  const before = Date.now();
+  expect(await resolveDocumentLink(client(), TOKEN)).toBeNull();
+  expect(fake.calls).toHaveLength(1);
+  const { filters } = fake.one("document_links.select");
+  expect(filters).toContainEqual(["eq", "token_hash", tokenHash(TOKEN)]);
+  expect(filters).toContainEqual(["is", "revoked_at", null]);
+  const expiry = filters.find(([name, column]) => name === "gt" && column === "expires_at");
+  expect(Date.parse(String(expiry?.[2]))).toBeGreaterThanOrEqual(before - 1000);
+  expect(JSON.stringify(filters)).not.toContain(TOKEN); // only the hash is sent
+});
+
+test("a live token gives the link, its contact and deal, and the business's name, from that one query", async () => {
+  fake.ok("document_links.select", LIVE);
+  expect(await resolveDocumentLink(client(), TOKEN)).toEqual({ linkId: 3, clientId: 7, contactId: 11, opportunityId: 13, business: "Hartley Bakery" });
+  expect(fake.calls).toHaveLength(1);
+});
+
+test("a database failure is thrown, not read as a dead link, and names no token", async () => {
+  fake.fail("document_links.select", { code: "57014", message: "canceling statement due to statement timeout" });
+  const error = await resolveDocumentLink(client(), TOKEN).catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(Error);
+  expect(String(error)).not.toContain(TOKEN);
+  expect(String(error)).not.toContain("statement timeout");
+});
+
+// ---------------------------------------------------------------- FR27: every scope key in words, or no tick
+
+test("describeScope says every key of each kind in words; the attested figures are dollars from cents", () => {
+  expect(describeScope({})).toEqual({ details: [], figures: [] });
+  expect(describeScope({ lender_classes: ["Banks", "Online lenders"], data_classes: ["Bank statements", "Tax returns"] })).toEqual({
+    details: [
+      { label: LINK_COPY.scopeDataClasses, value: "Bank statements, Tax returns" },
+      { label: LINK_COPY.scopeLenderClasses, value: "Banks, Online lenders" },
+    ],
+    figures: [],
+  });
+  expect(describeScope({ pull_type: "soft" })).toEqual({ details: [{ label: LINK_COPY.scopePull, value: LINK_COPY.pullSoft }], figures: [] });
+  expect(describeScope({ pull_type: "hard" })).toEqual({ details: [{ label: LINK_COPY.scopePull, value: LINK_COPY.pullHard }], figures: [] });
+  expect(describeScope({ attested: { monthly_debt_stated: 125050, monthly_revenue_stated: 4000000, annual_income_stated: 0 }, product: "Term loan", issuer: "First Street Bank" })).toEqual({
+    details: [
+      { label: LINK_COPY.scopeProduct, value: "Term loan" },
+      { label: LINK_COPY.scopeIssuer, value: "First Street Bank" },
+    ],
+    figures: [
+      { label: LINK_COPY.figureMonthlyRevenue, value: "$40,000.00" },
+      { label: LINK_COPY.figureAnnualIncome, value: "$0.00" },
+      { label: LINK_COPY.figureMonthlyDebt, value: "$1,250.50" },
+    ],
+  });
+  expect(describeScope({ reports: true })).toEqual({ details: [{ label: LINK_COPY.scopeReports, value: LINK_COPY.yes }], figures: [] });
+  expect(describeScope({ reports: false })).toEqual({ details: [{ label: LINK_COPY.scopeReports, value: LINK_COPY.no }], figures: [] });
+});
+
+test("describeScope fails closed: a key it cannot say in words, or a value of the wrong shape, gives null (the box cannot be ticked)", () => {
+  const closed: unknown[] = [
+    { lender_ids: [4] }, // lenders by name need the lenders table (Task 18)
+    { lender_ids: [4], product: "Term loan" },
+    { target_client_id: 9 }, // the receiving business's name is another client's: ruling 54 allows no such read
+    { signer: { name: "Pat" } },
+    { something_new: "x" },
+    { pull_type: "medium" },
+    { data_classes: "Bank statements" },
+    { data_classes: [] }, // would show nothing
+    { data_classes: [""] },
+    { lender_classes: ["Banks", 5] },
+    { reports: "yes" },
+    { attested: {} },
+    { attested: { monthly_revenue_stated: 1.5 } },
+    { attested: { monthly_revenue_stated: -1 } },
+    { attested: { monthly_revenue_stated: "400" } },
+    { attested: { weekly_revenue_stated: 100 } },
+    { attested: [100] },
+    { product: "" },
+    { issuer: 5 },
+    null,
+    [],
+    "lenders",
+  ];
+  for (const scope of closed) expect(describeScope(scope), JSON.stringify(scope)).toBeNull();
+});
+
+// ---------------------------------------------------------------- the view
+
+test("linkView gives titles and statuses, the published text of each authorization, and nothing of a file", async () => {
+  const text = (title: string) => ({ title, body: `${title}: the published words.` });
+  fake.ok("document_requests.select", [
+    { id: 21, kind: "document", status: "needed", reason: null, title: "Bank statements", class: "bank_statement", authorization_kind: null, scope: {}, vault_document_id: null, authorization_texts: null },
+    { id: 22, kind: "stip", status: "replace", reason: "The page is cut off", title: "Voided check", class: "business_document", authorization_kind: null, scope: {}, authorization_texts: null },
+    { id: 23, kind: "document", status: "received", reason: null, title: "Your letter", class: "dispute_letter", authorization_kind: null, scope: {}, authorization_texts: null },
+    { id: 24, kind: "authorization", status: "needed", reason: null, title: "An older title", class: null, authorization_kind: "data_sharing", scope: { lender_classes: ["Banks"] }, authorization_texts: text("Sharing your application") },
+    { id: 25, kind: "authorization", status: "done", reason: null, title: "Texts", class: null, authorization_kind: "texts", scope: {}, authorization_texts: text("Text messages") },
+    { id: 26, kind: "authorization", status: "needed", reason: null, title: "Lenders", class: null, authorization_kind: "data_sharing", scope: { lender_ids: [4] }, authorization_texts: text("Sharing with named lenders") },
+    { id: 27, kind: "offer", status: "needed", reason: null, title: null, class: null, authorization_kind: null, scope: {}, authorization_texts: null },
+  ]);
+  const view = await linkView(scopedDb(client(), 7), { linkId: 3, business: "Hartley Bakery" });
+  expect(view).toEqual({
+    business: "Hartley Bakery",
+    documents: [
+      { requestId: 21, title: "Bank statements", status: "needed", reason: null, plainText: false },
+      { requestId: 22, title: "Voided check", status: "replace", reason: "The page is cut off", plainText: false },
+      { requestId: 23, title: "Your letter", status: "received", reason: null, plainText: true },
+    ],
+    authorizations: [
+      { requestId: 24, kind: "data_sharing", ...text("Sharing your application"), scope: { details: [{ label: LINK_COPY.scopeLenderClasses, value: "Banks" }], figures: [] }, done: false },
+      { requestId: 25, kind: "texts", ...text("Text messages"), scope: { details: [], figures: [] }, done: true },
+      { requestId: 26, kind: "data_sharing", ...text("Sharing with named lenders"), scope: null, done: false },
+    ],
+    offers: [],
+  });
+  const { filters } = fake.one("document_requests.select");
+  expect(filters).toContainEqual(["eq", "client_id", 7]);
+  expect(filters).toContainEqual(["eq", "link_id", 3]);
+  expect(filters).toContainEqual(["order", "position"]);
+});
+
+// ---------------------------------------------------------------- the page
+
+const sample: Pick<LinkView, "documents" | "authorizations"> = {
+  documents: [
+    { requestId: 21, title: "Bank statements", status: "needed", reason: null, plainText: false },
+    { requestId: 22, title: "Voided check", status: "replace", reason: "The page is cut off", plainText: false },
+    { requestId: 23, title: "Signed letter", status: "needed", reason: null, plainText: true },
+    { requestId: 24, title: "Photo ID", status: "received", reason: null, plainText: false },
+    { requestId: 25, title: "Tax return", status: "accepted", reason: null, plainText: false },
+  ],
+  authorizations: [
+    { requestId: 31, kind: "data_sharing", title: "Sharing your application", body: "I agree that my application may be shared.", scope: { details: [{ label: LINK_COPY.scopeLenderClasses, value: "Banks" }], figures: [] }, done: false },
+    { requestId: 32, kind: "application", title: "Your application", body: "I confirm these figures.", scope: { details: [], figures: [{ label: LINK_COPY.figureMonthlyRevenue, value: "$40,000.00" }] }, done: false },
+    { requestId: 33, kind: "texts", title: "Text messages", body: "I agree to receive texts about my file.", scope: { details: [], figures: [] }, done: false },
+    { requestId: 34, kind: "data_sharing", title: "Sharing with named lenders", body: "I agree to share with the lenders named.", scope: null, done: false },
+    { requestId: 35, kind: "e_records", title: "Electronic records", body: "I agree to receive records electronically.", scope: { details: [], figures: [] }, done: true },
+  ],
+};
+const markup = renderToStaticMarkup(createElement(LinkPage, sample));
+const count = (pattern: RegExp) => markup.match(pattern)?.length ?? 0;
+
+test("the page lists what is needed with an upload for each open item, and never offers a received file back", () => {
+  expect(count(/<h1/g)).toBe(0); // the page's one h1 is in page.tsx
+  expect(markup).toContain(`>${LINK_COPY.needed}</h2>`);
+  expect(markup).toContain(`>${LINK_COPY.authorizations}</h2>`);
+  expect(count(/type="file"/g)).toBe(3); // needed, replace and the letter
+  expect(count(/accept="\.pdf,\.jpg,\.jpeg,\.png,\.heic"/g)).toBe(2);
+  expect(count(/accept="\.pdf,\.jpg,\.jpeg,\.png,\.heic,\.txt"/g)).toBe(1); // a letter may be plain text
+  expect(markup).toContain(LINK_COPY.replace);
+  expect(markup).toContain("The page is cut off");
+  for (const status of [LINK_COPY.statusNeeded, LINK_COPY.statusReceived, LINK_COPY.statusAccepted]) expect(markup).toContain(status);
+  expect(markup).not.toMatch(/<a |<img|download/); // nothing to open or download
+  expect(count(/role="status"/g)).toBeGreaterThanOrEqual(3); // each upload says how it goes, politely
+});
+
+test("each authorization is its own unticked box with its text; the texts box says it is not a condition; a box the page cannot say in full has no tick", () => {
+  expect(count(/type="checkbox"/g)).toBe(3); // data sharing, application, texts: not the blocked one, not the one already given
+  expect(markup).not.toMatch(/checked=""/);
+  for (const { body } of sample.authorizations) expect(markup).toContain(body);
+  expect(count(new RegExp(LINK_COPY.notConditional, "g"))).toBe(1);
+  expect(markup).toContain(LINK_COPY.applicationLead);
+  expect(markup).toContain("$40,000.00");
+  expect(count(new RegExp(LINK_COPY.cannotAgree, "g"))).toBe(1);
+  expect(count(new RegExp(LINK_COPY.agreed, "g"))).toBe(1);
+  expect(markup).toContain(LINK_COPY.authorizationLead);
+});
+
+test("the page copy passes the claims check: no tool name, no promise", () => {
+  const words = markup.replace(/<[^>]+>/g, " ").replace(/&[a-z#0-9]+;/g, " ");
+  expect(claimProblems(words)).toEqual([]);
+  expect(claimProblems(LINK_COPY.description)).toEqual([]);
+  expect(LINK_COPY.description).toBe("Your document checklist.");
+});
+
+// ---------------------------------------------------------------- the authorization route
+
+const tick = (body: unknown, headers: Record<string, string> = {}) =>
+  authorize(new Request(`http://localhost:3000/d/${TOKEN}/authorizations`, { method: "POST", body: JSON.stringify(body), headers }), {
+    params: Promise.resolve({ token: TOKEN }),
+  });
+
+test("a tick records the authorization with the token's hash, the first forwarded IP and the user agent; the answer is never stored", async () => {
+  fake.ok("document_links.select", LIVE);
+  fake.ok("document_requests.select", { authorization_kind: "data_sharing", scope: { lender_classes: ["Banks"] } });
+  fake.ok("rpc.link_authorize", 99);
+  const response = await tick({ requestId: 24, accepted: true }, { "x-forwarded-for": "203.0.113.7, 10.0.0.1", "user-agent": "Test browser 1.0" });
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(await response.json()).toEqual({ ok: true });
+  expect(fake.one("rpc.link_authorize").payload).toEqual({ p_client_id: 7, p_token_hash: tokenHash(TOKEN), p_request_id: 24, p_ip: "203.0.113.7", p_user_agent: "Test browser 1.0" });
+  const { filters } = fake.one("document_requests.select");
+  expect(filters).toContainEqual(["eq", "link_id", 3]);
+  expect(filters).toContainEqual(["eq", "kind", "authorization"]);
+});
+
+test("the route refuses, as Not found and without recording anything, a box the page cannot say in full, a body that is not a tick, and a dead link", async () => {
+  fake.ok("document_links.select", LIVE);
+  fake.ok("document_requests.select", { authorization_kind: "data_sharing", scope: { lender_ids: [4] } });
+  for (const body of [{ requestId: 24, accepted: true }, { requestId: 24, accepted: false }, { requestId: "24", accepted: true }, { requestId: 0, accepted: true }, {}, "tick"]) {
+    const response = await tick(body);
+    expect(response.status, JSON.stringify(body)).toBe(404);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({ error: "Not found" });
+  }
+  fake.ok("document_links.select", null);
+  expect((await tick({ requestId: 24, accepted: true })).status).toBe(404);
+  expect(fake.all("rpc.link_authorize")).toEqual([]);
+});
+
+test("a refusal from the database is Not found too, and its text is never sent or logged", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  fake.ok("document_links.select", LIVE);
+  fake.ok("document_requests.select", { authorization_kind: "texts", scope: {} });
+  fake.fail("rpc.link_authorize", { code: "22023", message: "request not found" });
+  const response = await tick({ requestId: 25, accepted: true });
+  expect(response.status).toBe(404);
+  expect(JSON.stringify(await response.json())).not.toContain("request not found");
+  expect(JSON.stringify(log.mock.calls)).not.toContain(TOKEN);
+});

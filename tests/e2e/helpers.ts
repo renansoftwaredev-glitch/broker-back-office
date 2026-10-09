@@ -2,6 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, type Locator, type Page } from "@playwright/test";
+import { deleteAuthorizationsSql } from "../integration/db";
 import { totp } from "./users";
 
 export type Credentials = { email: string; password: string; totpSecret: string };
@@ -70,6 +71,13 @@ export function localQuery<T>(sql: string): T[] {
     stdio: "pipe",
   });
   return JSON.parse(out) as T[];
+}
+
+// FR26: an authorization is kept 5 years, so a client or agency holding one cannot be deleted (CR032), and no API role may delete one.
+// A spec that gives one through the document link removes those of every "E2E …" client as the superuser, in its afterAll and, for a
+// crashed run, in global setup, before any client is deleted.
+export function deleteE2eAuthorizations() {
+  localQuery(deleteAuthorizationsSql("c.name like 'E2E %'"));
 }
 
 // Makes the signed-in member's last TOTP verify 10 minutes old, as if they had signed in long ago, so the vault asks for a step-up.

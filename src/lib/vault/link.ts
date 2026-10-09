@@ -1,0 +1,166 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/lib/database.types";
+import type { AuthKind } from "@/lib/funding/authorizations";
+import { LINK_COPY } from "@/lib/funding/templates";
+import { formatMoney } from "@/lib/format";
+import { isLinkToken, tokenHash } from "@/lib/proposals/token";
+import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
+
+// The client's document link, /d/<token> (Funding Task 12, spec §7). The link has no user: the page and its routes check the token, then
+// reach the database with the service role through scopedDb (ruling 54); the service-role client is passed in, never made here. Nothing
+// here returns a file, a file name, a storage path or a vault id, and nothing logs the token.
+
+export const documentLinkPath = (token: string): string => `/d/${token}`;
+
+export type DocumentLink = { linkId: number; clientId: number; contactId: number; opportunityId: number | null; business: string };
+
+// An error that carries the database's code, and nothing of its text, for the log.
+const failure = (what: string, code: string | undefined) => Object.assign(new Error(`Could not ${what}`), { code });
+
+// The live link with this token, and its business's name (FC33). The one unscoped read of ruling 54, in one query by the token's unique
+// hash, which finds nothing for a token that was never issued, was turned off or has expired: the three read the same. A malformed token
+// is never hashed or looked up. A database failure throws (the page shows its error page; a route answers with a retry message).
+export async function resolveDocumentLink(admin: SupabaseClient<Database>, token: string): Promise<DocumentLink | null> {
+  if (!isLinkToken(token)) return null;
+  const { data, error } = await admin
+    .from("document_links")
+    .select("id, client_id, contact_id, opportunity_id, clients!inner(name)")
+    .eq("token_hash", tokenHash(token))
+    .is("revoked_at", null)
+    .gt("expires_at", new Date().toISOString())
+    .maybeSingle();
+  if (error) throw failure("read a document link", error.code);
+  if (!data) return null;
+  return { linkId: data.id, clientId: data.client_id, contactId: data.contact_id, opportunityId: data.opportunity_id, business: data.clients.name };
+}
+
+// ---------------------------------------------------------------- an authorization's scope in words (ruling FR27)
+
+export type ScopeLine = { label: string; value: string };
+export type ScopeView = { details: ScopeLine[]; figures: ScopeLine[] };
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const words = (value: unknown) =>
+  Array.isArray(value) && value.length > 0 && value.every((v) => typeof v === "string" && v.trim() !== "") ? value.join(", ") : null;
+const text = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value : null);
+
+// Each scope key the page can say, in the order it says them. A key that is not here cannot be said, so its box cannot be ticked:
+// lender_ids, until the lenders table gives their names (Task 18), and target_client_id, whose name is another client's and which
+// ruling 54 gives the link no read of.
+const DETAILS: [key: string, label: string, say: (value: unknown) => string | null][] = [
+  ["data_classes", LINK_COPY.scopeDataClasses, words],
+  ["lender_classes", LINK_COPY.scopeLenderClasses, words],
+  ["pull_type", LINK_COPY.scopePull, (v) => (v === "soft" ? LINK_COPY.pullSoft : v === "hard" ? LINK_COPY.pullHard : null)],
+  ["product", LINK_COPY.scopeProduct, text],
+  ["issuer", LINK_COPY.scopeIssuer, text],
+  ["reports", LINK_COPY.scopeReports, (v) => (v === true ? LINK_COPY.yes : v === false ? LINK_COPY.no : null)],
+];
+// The attested figures (document_requests_attested_check), in whole cents.
+const FIGURES: [key: string, label: string][] = [
+  ["monthly_revenue_stated", LINK_COPY.figureMonthlyRevenue],
+  ["annual_income_stated", LINK_COPY.figureAnnualIncome],
+  ["monthly_debt_stated", LINK_COPY.figureMonthlyDebt],
+];
+const dollars = (cents: unknown) => (Number.isSafeInteger(cents) && (cents as number) >= 0 ? formatMoney(cents as number) : null);
+
+// Every key of a request's scope in plain words, the attested figures as dollars; null (fail closed) when any key or value cannot be
+// said in full, never a blank line.
+export function describeScope(scope: unknown): ScopeView | null {
+  if (!isObject(scope)) return null;
+  if (Object.keys(scope).some((key) => key !== "attested" && !DETAILS.some(([known]) => known === key))) return null;
+  const details: ScopeLine[] = [];
+  for (const [key, label, say] of DETAILS) {
+    if (!Object.hasOwn(scope, key)) continue;
+    const value = say(scope[key]);
+    if (value === null) return null;
+    details.push({ label, value });
+  }
+  const figures: ScopeLine[] = [];
+  if (Object.hasOwn(scope, "attested")) {
+    const attested = scope.attested;
+    if (!isObject(attested) || Object.keys(attested).length === 0) return null;
+    if (Object.keys(attested).some((key) => !FIGURES.some(([known]) => known === key))) return null;
+    for (const [key, label] of FIGURES) {
+      if (!Object.hasOwn(attested, key)) continue;
+      const value = dollars(attested[key]);
+      if (value === null) return null;
+      figures.push({ label, value });
+    }
+  }
+  return { details, figures };
+}
+
+// ---------------------------------------------------------------- the view
+
+export type LinkDocument = { requestId: number; title: string; status: "needed" | "received" | "accepted" | "replace"; reason: string | null; plainText: boolean };
+// `scope` null: the page cannot say every key of it, so the box shows its text and no tick (FR27). The title and body are the published
+// text's (authorization_texts), never the request's.
+export type LinkAuthorization = { requestId: number; kind: AuthKind; title: string; body: string; scope: ScopeView | null; done: boolean };
+export type OfferView = never; // Task 25
+export type LinkView = { business: string; documents: LinkDocument[]; authorizations: LinkAuthorization[]; offers: OfferView[] };
+
+type RequestRow = {
+  id: number;
+  kind: string;
+  status: string;
+  reason: string | null;
+  title: string | null;
+  class: string | null;
+  authorization_kind: string | null;
+  scope: unknown;
+  authorization_texts: { title: string; body: string } | null;
+};
+
+// What the link's page shows, in the order staff asked: titles and statuses (a reason only for "Please replace"), and each authorization's
+// published text with its scope in words. Takes the resolved link, whose business name it shows.
+export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" | "business">): Promise<LinkView> {
+  const { data, error } = await db
+    .select("document_requests", "id, kind, status, reason, title, class, authorization_kind, scope, authorization_texts(title, body)")
+    .eq("link_id", link.linkId)
+    .order("position");
+  if (error) throw failure("read a document link's requests", error.code);
+  const rows = (data ?? []) as RequestRow[];
+  return {
+    business: link.business,
+    documents: rows
+      .filter((r) => r.kind === "document" || r.kind === "stip")
+      .map((r) => ({
+        requestId: r.id,
+        title: r.title ?? "",
+        status: r.status as LinkDocument["status"],
+        reason: r.status === "replace" ? r.reason : null,
+        plainText: r.class === "dispute_letter", // a letter may be plain text (FC49)
+      })),
+    authorizations: rows
+      .filter((r) => r.kind === "authorization" && r.authorization_texts)
+      .map((r) => ({
+        requestId: r.id,
+        kind: r.authorization_kind as AuthKind,
+        title: r.authorization_texts!.title,
+        body: r.authorization_texts!.body,
+        scope: describeScope(r.scope),
+        done: r.status === "done",
+      })),
+    offers: [],
+  };
+}
+
+// ---------------------------------------------------------------- the routes
+
+// Every answer of the link's routes: JSON that no cache keeps.
+export const linkReply = (body: object, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+export const linkNotFound = () => linkReply({ error: "Not found" }, 404);
+
+// Runs one of the link's routes: the token first (a dead or malformed one is Not found, the same for every case), then `run` with the
+// link and the client's scopedDb. A failure `run` does not answer itself (the database or Storage unreachable) gets a retry message the
+// page turns into its own words; the log gets the error's code, never the token or the error's text.
+export async function linkRoute(admin: SupabaseClient<Database>, token: string, what: string, run: (link: DocumentLink, db: ScopedDb) => Promise<Response>) {
+  try {
+    const link = await resolveDocumentLink(admin, token);
+    return link ? await run(link, scopedDb(admin, link.clientId)) : linkNotFound();
+  } catch (error) {
+    console.error(`document link: could not ${what}`, { code: (error as { code?: unknown })?.code ?? "UNEXPECTED" });
+    return linkReply({ error: "Try again" }, 500);
+  }
+}

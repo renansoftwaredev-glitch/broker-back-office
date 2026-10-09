@@ -1,5 +1,6 @@
 // Helpers for the integration tests: the service-role client of the LOCAL Supabase, and a fixture that makes an agency with clients,
 // GHL connections (a token in Vault), contacts and sync jobs, and removes them again. Never import from app code.
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Tables, TablesUpdate } from "@/lib/database.types";
@@ -20,6 +21,22 @@ export function localAdmin(): SupabaseClient<Database> {
   }
   return createClient<Database>(url, need("SUPABASE_SERVICE_ROLE_KEY"), { auth: { autoRefreshToken: false, persistSession: false } });
 }
+
+// SQL run on the LOCAL database as the superuser, through the Supabase CLI (never a linked one), for what no API role may do.
+function superuserQuery(sql: string): unknown[] {
+  const out = execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json", sql], {
+    encoding: "utf8",
+    stdio: "pipe",
+  });
+  return JSON.parse(out) as unknown[];
+}
+
+// Deletes the authorizations of the clients `c` that `where` picks, with the link requests that point at them (in the same statement,
+// so the foreign key is checked once both are gone). Also used by the e2e cleanup (tests/e2e/helpers.ts).
+export const deleteAuthorizationsSql = (where: string) => `with c as (select c.id from public.clients c where ${where}),
+  r as (delete from public.document_requests r using c where r.client_id = c.id and r.authorization_id is not null returning r.id),
+  a as (delete from public.authorizations a using c where a.client_id = c.id returning a.id)
+  select (select count(*) from r) as requests, (select count(*) from a) as authorizations`;
 
 /** The finished_at that `cancel` writes: a time the worker would never write, so a test sees whether the worker overwrote it. */
 export const CANCELLED_AT = "2000-01-01T00:00:00.000Z";
@@ -46,8 +63,13 @@ export class Fixture {
     return new Fixture(admin, agency.id);
   }
 
-  /** Removes the agency; its clients, connections (and their Vault tokens), contacts and jobs go with it. */
+  /**
+   * Removes the agency; its clients, connections (and their Vault tokens), contacts and jobs go with it. An authorization under 5 years
+   * old would refuse that (FR26, CR032) and no API role may delete one, so any the test wrote are removed first, as the superuser.
+   */
   async cleanup() {
+    const { count } = await this.admin.from("authorizations").select("id, clients!inner(agency_id)", { count: "exact", head: true }).eq("clients.agency_id", this.agencyId);
+    if (count) superuserQuery(deleteAuthorizationsSql(`c.agency_id = ${Number(this.agencyId)}`));
     const { error } = await this.admin.from("agencies").delete().eq("id", this.agencyId);
     if (error) throw new Error(`fixture: could not remove the agency: ${error.code}`);
   }

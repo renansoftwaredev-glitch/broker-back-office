@@ -152,7 +152,9 @@ Environment variables (Production), from `.env.example`:
 
 Proposal links (`/p/*`): if the Vercel plan offers Firewall rate limiting, add a rule on `/p/*` (for example 60 requests a minute per IP). Then check that `curl -I https://<app>/p/<any 43 letters>` answers 404 with `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer` and a `Cache-Control` containing `private` and `no-store`. (`next dev` always sends its own `Cache-Control: no-store`, so only a production deployment can show `private`.)
 
-The host's request log records proposal tokens; only the team can read it, and turning a link off takes one click. Next also carries the token inside the page's own data (the route parameter), as it does for any dynamic route; the proposal markup itself never shows it.
+Document links (`/d/*`, Funding Task 12): the same Firewall rule on `/d/*`, and the same `curl -I https://<app>/d/<any 43 letters>` check (404, the three headers, no `X-Powered-By`). Then, on a test client of the hosted project, upload one PDF through a real link and check the page says "We received your file.": the page sends the sealed file straight to Storage's signed upload URL with no key, which the local stack accepts and the hosted gateway must too.
+
+The host's request log records proposal and document link tokens; only the team can read it, and turning a link off takes one click. Next also carries the token inside the page's own data (the route parameter), as it does for any dynamic route; the proposal markup itself never shows it.
 
 ## 7. GoHighLevel
 
