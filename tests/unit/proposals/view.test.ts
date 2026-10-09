@@ -207,7 +207,7 @@ test("a need whose evidence is not verified shows its row and status, and No pub
 test("the view shows Your figure for a business-evidence need and No published figure yet for an old version without the key", () => {
   const funding = contentOf({
     pack: roiPack("funding"),
-    draft: { ...draft, pack_key: "funding", figures: own({ funded_deals_per_month: "10", average_fee_per_deal: "2000", partner_share_of_fee: "25" }), show_estimates: {} },
+    draft: { ...draft, pack_key: "funding", figures: own({ funded_deals_per_month: "10", average_fee_per_deal: "2000", partner_share_of_fee: "25", share_of_partner_fee_kept: "50" }), show_estimates: {} },
   });
   const why = (markup: string) => {
     const at = markup.indexOf(">Fees paid to a lender-side partner</th>");
@@ -220,6 +220,10 @@ test("the view shows Your figure for a business-evidence need and No published f
   delete older.needs[0]!.why_business;
   expect(why(render(older))).toMatch(/^data-label="Why"[^>]*>No published figure yet<\/td>$/);
   expect(render(older)).not.toContain("Set from your own split");
+  // Without the prospect's figures there is no figure of theirs to show.
+  const blank = render(contentOf({ pack: roiPack("funding"), draft: { ...draft, pack_key: "funding", figures: {}, show_estimates: {} } }));
+  expect(why(blank)).toMatch(/^data-label="Why"[^>]*>No published figure yet<\/td>$/);
+  expect(blank).not.toContain("Set from your own split");
 });
 
 test("an assumption is never cited, even when it carries a source number (PG5)", () => {

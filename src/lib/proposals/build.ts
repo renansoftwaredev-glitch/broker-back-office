@@ -119,6 +119,12 @@ function renumber<T>(node: T, at: (provisional: number) => number): T {
   return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, k === "source" && typeof v === "number" ? at(v) : renumber(v, at)])) as T;
 }
 
+// The estimates a proposal can show: every money estimate and the first time estimate only. The editor offers switches for these alone.
+export const renderedEstimates = <T extends { section: "money" | "time" }>(estimates: readonly T[]): T[] => {
+  const firstTime = estimates.find((e) => e.section === "time");
+  return estimates.filter((e) => e.section !== "time" || e === firstTime);
+};
+
 function* leaves(node: unknown): Generator<string> {
   if (typeof node === "string") yield node;
   else if (node !== null && typeof node === "object") for (const v of Object.values(node)) yield* leaves(v);
@@ -155,10 +161,10 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
   const margin = typed("gross_margin", "share");
 
   // 1. Every estimate's need, in pack order. PG5a and PG16: only V evidence is cited, and only V evidence or the prospect's own figure
-  // (FC22: read as "Your figure", never cited) gives the need its why text.
+  // (FC22: read as "Your figure", never cited) gives the need its why text; the figure exists only once the prospect gave every input.
   const needs = roi.estimates.map((est) => {
     const source = whySource(est, cite);
-    const business = est.why_basis === "business";
+    const business = est.why_basis === "business" && computeEstimate(est, roi, inputs).ok;
     const row = { key: est.key, need: est.need, module: modules[est.module].name, status: moduleStatusText(modules[est.module]), why: source === null && !business ? null : est.why, source };
     return business ? { ...row, why_business: true as const } : row;
   });
@@ -170,12 +176,7 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
   const oneTime: Estimate[] = [];
   let time: ProposalContent["time"] = null;
   let wageMissing = false;
-  let timeSeen = false;
-  for (const est of roi.estimates) {
-    if (est.section === "time") {
-      if (timeSeen) continue; // the first time estimate only
-      timeSeen = true;
-    }
+  for (const est of renderedEstimates(roi.estimates)) {
     const r = computeEstimate(est, roi, inputs);
     if (!r.ok) {
       warnings.push(r.why);

@@ -118,7 +118,7 @@ export const roiSchema = z
 
     estimates.forEach((e, i) => {
       const at = ["estimates", i];
-      let names: string[] = [];
+      let names: string[] | null = null; // stays null when the formula does not parse (one message for that)
       try {
         names = parseFormula(e.formula).names;
         for (const name of names) {
@@ -128,6 +128,10 @@ export const roiSchema = z
         if (names.includes("cost_per_hour")) issue(`estimate "${e.key}": no formula names cost_per_hour; the builder applies the wage to the hours`, [...at, "formula"]);
         // A constant alone gives hours nobody stated. A formula that is one input name is labelled by that input; anything else stays computed.
         if (e.section === "time" && names.length === 0) issue(`estimate "${e.key}": a time estimate's formula names at least one input`, [...at, "formula"]);
+        // The public what-if moves a time figure only when its formula is that one input.
+        if (e.section === "time" && e.formula.trim() !== names[0] && names.some((n) => byKey.get(n)?.what_if)) {
+          issue(`estimate "${e.key}": a time formula built from more than one name has no what-if input`, [...at, "formula"]);
+        }
       } catch (err) {
         if (!(err instanceof FormulaError)) throw err;
         issue(`estimate "${e.key}" has a formula that does not parse: ${err.message}`, [...at, "formula"]);
@@ -142,7 +146,10 @@ export const roiSchema = z
         if (e.why_source !== "Your figure") issue(`estimate "${e.key}": business evidence reads "Your figure"`, at);
         if (e.why_url) issue(`estimate "${e.key}": only V evidence carries a link`, at);
         if (e.why_research_basis) issue(`estimate "${e.key}": business evidence has no research basis`, at);
-        if (names.some((name) => byKey.get(name)?.basis !== "business")) issue(`estimate "${e.key}": business evidence rests only on the prospect's figures`, at);
+        // A constant alone is nobody's figure.
+        if (names !== null && (names.length === 0 || names.some((name) => byKey.get(name)?.basis !== "business"))) {
+          issue(`estimate "${e.key}": business evidence rests only on the prospect's figures`, at);
+        }
       } else if (e.why_url) {
         issue(`estimate "${e.key}": only V evidence carries a link`, at);
       } else if (e.why_research_basis === "V") {

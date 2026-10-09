@@ -461,6 +461,30 @@ test.describe.serial("proposals", () => {
       await expect(page.getByRole("button", { name: "Send proposal" })).toBeEnabled();
     });
 
+    test("funding: the prospect's own split is never listed as unverified, and reads Your figure once every figure is in (FC22, FC25, FR18)", async ({ page }) => {
+      const deal = await seedDeal(clientId, { name: "Lakeside Funding", stageKey: "discovery_held", custom: {}, company: "Lakeside Funding", contactFirst: "Ana", contactLast: "Ruiz", ownerEmail: owner.email });
+      await loginWithMfa(page, owner);
+      await page.goto(`/clients/${clientId}/opportunities/${deal}/proposal`);
+      await hydrated(page);
+      await page.getByLabel("Industry").selectOption("funding");
+      const preview = page.getByRole("region", { name: "Preview" });
+      const row = preview.getByRole("row", { name: /^Fees paid to a lender-side partner/ });
+      await expect(row).toContainText("No published figure yet"); // no figures yet, so nothing of theirs to show
+      // Funding's whys are V or the prospect's own, so nothing is listed as not shown to the prospect.
+      await expect(page.getByRole("group", { name: "Needs without a published figure" })).toHaveCount(0);
+      await expect(page.getByText("Not shown to the prospect")).toHaveCount(0);
+      // Only the first time estimate renders, so it alone gets a switch.
+      const assumed = page.getByRole("group", { name: "Estimates on our assumptions" });
+      await expect(assumed.getByLabel('Show "Checking lenders by hand for every deal"')).toBeVisible();
+      await expect(assumed.getByText("Logging lender replies by hand")).toHaveCount(0);
+      for (const [label, value] of [["Funded deals per month", "10"], ["Average client fee per funded deal ($)", "2000"], ["Share of the fee paid to a lender-side partner (%)", "25"]] as const) await page.getByLabel(label, { exact: true }).fill(value);
+      await expect(row).toContainText("No published figure yet"); // FR18: the share kept is theirs to give too
+      await page.getByLabel("Share of that fee you expect to keep by submitting to lenders yourself (%)", { exact: true }).fill("50");
+      await expect(row).toContainText("Set from your own split Your figure");
+      await expect(row).not.toContainText("No published figure yet");
+      await expect(page.getByText("Not shown to the prospect")).toHaveCount(0);
+    });
+
     test("admin can open the editor; staff sees no Proposal section and gets a 404 at the editor", async ({ page }) => {
       await loginWithMfa(page, admin);
       await page.goto(`/clients/${clientId}/opportunities/${dealId}/proposal`);

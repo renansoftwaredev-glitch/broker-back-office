@@ -300,6 +300,8 @@ describe("roiSchema", () => {
     expect(messages(yours)).toBeUndefined();
     expect(messages({ ...yours, formula: "c * v" })).toEqual(['estimate "yours": business evidence rests only on the prospect\'s figures']); // c is our assumption
     expect(messages({ ...yours, formula: "m * v" })).toEqual(['estimate "yours": business evidence rests only on the prospect\'s figures']); // m is a source, not theirs
+    expect(messages({ ...yours, formula: "1000" })).toEqual(['estimate "yours": business evidence rests only on the prospect\'s figures']); // a constant is nobody's figure
+    expect(messages({ ...yours, formula: "v *" })?.[0]).toMatch(/^estimate "yours" has a formula that does not parse: /); // one message, not two
     expect(messages({ ...yours, why_source: "Assumption" })).toEqual(['estimate "yours": business evidence reads "Your figure"']);
     expect(messages({ ...yours, why_url: "https://example.com/x" })).toEqual(['estimate "yours": only V evidence carries a link']);
     expect(messages({ ...yours, why_research_basis: "V" })).toEqual(['estimate "yours": business evidence has no research basis']);
@@ -313,6 +315,15 @@ describe("roiSchema", () => {
     expect(messages("c * h / 60")).toBeUndefined();
     expect(messages("10")).toEqual(['estimate "hours": a time estimate\'s formula names at least one input']);
     expect(messages("h * cost_per_hour")).toEqual(['estimate "hours": no formula names cost_per_hour; the builder applies the wage to the hours']);
+  });
+
+  // The public what-if moves a time figure only when the formula is that one input, so a combined time formula has no what-if input.
+  test("a time formula built from more than one name has no what-if input", () => {
+    const messages = (formula: string, whatIf: string) => roiSchema.safeParse(roi({ inputs: swap(whatIf, { what_if: true }), estimates: [calls, { ...hours, formula }] })).error?.issues.map((i) => i.message);
+    expect(messages("h", "h")).toBeUndefined(); // one input name: the slider moves it
+    expect(messages("c * h", "v")).toBeUndefined(); // the what-if input is not in the formula
+    expect(messages("h * 2", "h")).toEqual(['estimate "hours": a time formula built from more than one name has no what-if input']);
+    expect(messages("c * h", "c")).toEqual(['estimate "hours": a time formula built from more than one name has no what-if input']);
   });
 
   test("assumption evidence that names a source is valid with its research basis", () => {

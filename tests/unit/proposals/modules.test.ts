@@ -15,9 +15,9 @@ test("the ten module keys are exactly the ones the packs use", () => {
   expect(MODULE_KEYS.at(-1)).toBe("lender_hub");
 });
 
-test("the lender hub is planned until the funding pack's lender work ships", () => {
-  expect(MODULES.lender_hub).toEqual({ name: "Lender matching, submissions and commissions", roadmap: "the funding pack", status: "planned", delivered_on: null, evidence: null });
-  expect(moduleStatusText(MODULES.lender_hub)).toBe("Coming with the funding pack");
+test("the lender hub is planned until lender matching ships", () => {
+  expect(MODULES.lender_hub).toEqual({ name: "Lender matching, submissions and commissions", roadmap: "lender matching", status: "planned", delivered_on: null, evidence: null });
+  expect(moduleStatusText(MODULES.lender_hub)).toBe("Coming with lender matching");
 });
 
 test("only crm is live at the start, delivered by Trifecta", () => {

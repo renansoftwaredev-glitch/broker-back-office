@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { saveProposalDraft, sendProposal } from "@/lib/actions/proposals";
 import { estimateRestsOnAssumption, type RoiInput } from "@/lib/packs/schema";
-import { buildProposal } from "@/lib/proposals/build";
+import { buildProposal, renderedEstimates } from "@/lib/proposals/build";
 import { CATALOG, prefillCents, priceLabel } from "@/lib/proposals/catalog";
 import type { DraftTool, ProposalDraft, RoiPack } from "@/lib/proposals/draft";
 import { typedCents } from "@/lib/proposals/figure";
@@ -76,7 +76,7 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
   // FC25: V evidence is cited and business evidence is the prospect's own figure; both are shown to the prospect.
   const unverified = (pack?.roi.estimates ?? []).filter((est) => est.why_basis === "assumption");
   // PG5b: an estimate on one of our assumptions stays out unless switched on. PG3: so does a time value in dollars on our assumed wage.
-  const assumed = (pack?.roi.estimates ?? []).flatMap((est) => {
+  const assumed = renderedEstimates(pack?.roi.estimates ?? []).flatMap((est) => {
     const rests = estimateRestsOnAssumption(est, [...inputs.values()]);
     const time = est.section === "time";
     const dollars = time && wageAssumed && draft.show_wage;

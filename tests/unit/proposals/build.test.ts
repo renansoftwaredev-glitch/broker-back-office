@@ -1,10 +1,11 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { CATALOG, CATALOG_CHECKED } from "@/lib/proposals/catalog";
 import type { DraftTool, ProposalDraft, RoiPack } from "@/lib/proposals/draft";
 import { loadAllPacks } from "@/lib/packs/load";
 import { MODULE_KEYS, MODULES, TEXT_BACK, TEXT_BACK_MESSAGE, type ModuleKey } from "@/lib/proposals/modules";
 import { DEFAULT_OFFER, offerSchema } from "@/lib/proposals/offer";
-import { buildProposal, factsCheck, NOT_PROMISED, readProposalView, TEXTING_WAIT, type BuildInput, type ProposalContent } from "@/lib/proposals/build";
+import { buildProposal, factsCheck, NOT_PROMISED, readProposalView, renderedEstimates, TEXTING_WAIT, type BuildInput, type ProposalContent } from "@/lib/proposals/build";
 import { draft, live, offer, own, roiPack } from "../../fixtures/proposal";
 
 const pack = roiPack("hvac");
@@ -62,27 +63,25 @@ test("sources are cited in reading order, once per link, and only for figures th
 
 test("a need's why text reaches the snapshot only from verified (V) evidence or the prospect's own figure; any other need keeps its row with no why (PG16)", () => {
   let hidden = 0;
-  let yours = 0;
+  let blank = 0;
   for (const { key, c, pack } of everySnapshot()) {
     const text = leaves(c);
     for (const est of pack.roi.estimates) {
       const row = c.needs.find((n) => n.key === est.key)!;
       expect([row.need, row.status !== ""], `${key} ${est.key}`).toEqual([est.need, true]);
-      expect(row.why_business, `${key} ${est.key}`).toBe(est.why_basis === "business" ? true : undefined);
-      if (est.why_basis === "V") expect(row.why, `${key} ${est.key}`).toBe(est.why);
-      else if (est.why_basis === "business") {
-        expect([row.why, row.source], `${key} ${est.key}`).toEqual([est.why, null]);
-        yours++;
-      } else {
-        expect([row.why, row.source], `${key} ${est.key}`).toEqual([null, null]);
+      if (est.why_basis === "V") expect([row.why, "why_business" in row], `${key} ${est.key}`).toEqual([est.why, false]);
+      else {
+        // Assumption evidence, and business evidence whose figures were not given (these drafts type none of funding's).
+        expect([row.why, row.source, "why_business" in row], `${key} ${est.key}`).toEqual([null, null, false]);
         expect(text.filter((s) => s.includes(est.why)), `${key} ${est.key}`).toEqual([]);
         hidden++;
+        if (est.why_basis === "business") blank++;
       }
     }
     expect(factsCheck(c), key).toEqual([]);
   }
   expect(hidden).toBeGreaterThan(0);
-  expect(yours).toBeGreaterThan(0);
+  expect(blank).toBeGreaterThan(0);
   expect(content().needs.find((n) => n.key === "staff_hours_saved")).toEqual({
     key: "staff_hours_saved", need: "Office hours on phones, reminders and follow-up", module: "AI receptionist", status: "Live", why: null, source: null });
 });
@@ -96,7 +95,7 @@ const funding = roiPack("funding");
 const fundingDraft: ProposalDraft = {
   ...draft,
   pack_key: "funding",
-  figures: own({ funded_deals_per_month: "10", average_fee_per_deal: "2000", partner_share_of_fee: "25", deals_matched_per_month: "40", lender_replies_per_month: "200", cost_per_hour: "30" }),
+  figures: own({ funded_deals_per_month: "10", average_fee_per_deal: "2000", partner_share_of_fee: "25", share_of_partner_fee_kept: "50", deals_matched_per_month: "40", lender_replies_per_month: "200", cost_per_hour: "30" }),
   show_estimates: { partner_share_kept: true, lender_matching_hours: true, reply_logging_hours: true },
 };
 const allButLenderHub = live(...MODULE_KEYS.filter((k) => k !== "lender_hub"));
@@ -104,9 +103,9 @@ const allButLenderHub = live(...MODULE_KEYS.filter((k) => k !== "lender_hub"));
 test("a business-evidence need reads Your figure and has no source", () => {
   const c = content({ pack: funding, draft: fundingDraft });
   expect(c.needs).toEqual([
-    { key: "partner_share_kept", need: "Fees paid to a lender-side partner", module: "Lender matching, submissions and commissions", status: "Coming with the funding pack", why: "Set from your own split", source: null, why_business: true },
-    { key: "lender_matching_hours", need: "Checking lenders by hand for every deal", module: "Lender matching, submissions and commissions", status: "Coming with the funding pack", why: "Vendor claim: 30+ minutes per deal", source: 1 },
-    { key: "reply_logging_hours", need: "Logging lender replies by hand", module: "Lender matching, submissions and commissions", status: "Coming with the funding pack", why: "Vendor claim: 2-5 minutes per reply", source: 2 },
+    { key: "partner_share_kept", need: "Fees paid to a lender-side partner", module: "Lender matching, submissions and commissions", status: "Coming with lender matching", why: "Set from your own split", source: null, why_business: true },
+    { key: "lender_matching_hours", need: "Checking lenders by hand for every deal", module: "Lender matching, submissions and commissions", status: "Coming with lender matching", why: "Vendor claim: 30+ minutes per deal", source: 1 },
+    { key: "reply_logging_hours", need: "Logging lender replies by hand", module: "Lender matching, submissions and commissions", status: "Coming with lender matching", why: "Vendor claim: 2-5 minutes per reply", source: 2 },
   ]);
   expect(c.sources.slice(0, 2)).toEqual([
     { name: "Heron Data (vendor)", url: "https://www.herondata.io/brokers/lender-matching", date: null, kind: null },
@@ -116,20 +115,39 @@ test("a business-evidence need reads Your figure and has no source", () => {
   expect(factsCheck(c)).toEqual([]);
 });
 
+test("a business-evidence need whose figures were not given has no why and no why_business key, so it reads No published figure yet", () => {
+  const blankRow = { key: "partner_share_kept", need: "Fees paid to a lender-side partner", module: "Lender matching, submissions and commissions", status: "Coming with lender matching", why: null, source: null };
+  for (const figures of [{}, own({ funded_deals_per_month: "10", average_fee_per_deal: "2000", partner_share_of_fee: "25" })]) { // nothing, and all but the share kept
+    const row = content({ pack: funding, draft: { ...fundingDraft, figures } }).needs[0]!;
+    expect(row).toEqual(blankRow);
+    expect("why_business" in row).toBe(false);
+  }
+});
+
+test("the editor's switches cover what the builder renders: every money estimate and the first time estimate only", () => {
+  expect(renderedEstimates(funding.roi.estimates).map((e) => e.key)).toEqual(["partner_share_kept", "lender_matching_hours"]);
+  expect(renderedEstimates(pack.roi.estimates)).toEqual(pack.roi.estimates); // one time estimate: all of them
+  // A switch on a later time estimate would change nothing, so the editor offers none.
+  const withoutLater = { ...fundingDraft.show_estimates };
+  delete withoutLater.reply_logging_hours;
+  expect(content({ pack: funding, draft: { ...fundingDraft, show_estimates: withoutLater } })).toEqual(content({ pack: funding, draft: fundingDraft }));
+  expect(readFileSync("src/components/proposal-editor.tsx", "utf8")).toMatch(/const assumed = renderedEstimates\(pack\?\.roi\.estimates \?\? \[\]\)/);
+});
+
 test("lender_hub estimates are planned until F2 ships: listed, never counted", () => {
   for (const modules of [MODULES, allButLenderHub]) {
     const c = content({ pack: funding, draft: fundingDraft, modules });
     expect(c.money.counted, "counted").toEqual([]);
-    expect(c.money.planned.map((e) => [e.key, e.conservative.value, e.base.value, e.base.kind])).toEqual([["partner_share_kept", 500_000, 500_000, "computed"]]); // 10 × $2,000 × 25%
+    expect(c.money.planned.map((e) => [e.key, e.conservative.value, e.base.value, e.base.kind])).toEqual([["partner_share_kept", 250_000, 250_000, "computed"]]); // 10 × $2,000 × 25% × 50%
     expect([c.money.total, c.money.gross_profit, c.headline.money, c.headline.hours]).toEqual([null, null, null, null]);
     expect(c.time).toMatchObject({ key: "lender_matching_hours", planned: true });
     expect(c.proposal_targets).toEqual({ money: [], money_total_base_cents: null, hours_base: null });
-    expect(c.modules.find((m) => m.key === "lender_hub")).toEqual({ key: "lender_hub", name: "Lender matching, submissions and commissions", status: "planned", delivered_on: null, roadmap: "the funding pack" });
+    expect(c.modules.find((m) => m.key === "lender_hub")).toEqual({ key: "lender_hub", name: "Lender matching, submissions and commissions", status: "planned", delivered_on: null, roadmap: "lender matching" });
     expect(factsCheck(c)).toEqual([]);
   }
   // Once the lender hub is live (F2), the same estimate is counted.
   const shipped = content({ pack: funding, draft: fundingDraft, modules: live(...MODULE_KEYS) });
-  expect([shipped.money.counted.map((e) => e.key), shipped.money.total!.base.value, shipped.time!.planned]).toEqual([["partner_share_kept"], 500_000, false]);
+  expect([shipped.money.counted.map((e) => e.key), shipped.money.total!.base.value, shipped.time!.planned]).toEqual([["partner_share_kept"], 250_000, false]);
 });
 
 test("funding's time section is its first time estimate, a product of three inputs that reads Assumption (FC24)", () => {

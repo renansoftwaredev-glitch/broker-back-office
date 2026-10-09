@@ -648,6 +648,8 @@ describe("funding and credit-repair packs", () => {
       "funded_deals_per_month|Funded deals per month|count|null/null|business|set per client|what_if",
       "average_fee_per_deal|Average client fee per funded deal|money|null/null|business|set per client",
       "partner_share_of_fee|Share of the fee paid to a lender-side partner|share|null/null|business|set per client",
+      // FR18: how much of that share the broker keeps is theirs to say, never assumed to be all of it.
+      "share_of_partner_fee_kept|Share of that fee you expect to keep by submitting to lenders yourself|share|null/null|business|set per client",
       "deals_matched_per_month|Deals matched to lenders per month|count|null/null|business|set per client",
       "hours_matching_one_deal|Hours to check ten lenders for one deal by hand|hours|0.5/0.5|sourced|Heron Data, lender matching (vendor claim: 30+ minutes per deal)",
       "lender_replies_per_month|Lender replies per month|count|null/null|business|set per client",
@@ -658,7 +660,7 @@ describe("funding and credit-repair packs", () => {
     ]);
     expect(roi.estimates).toEqual([
       { key: "partner_share_kept", section: "money", period: "month", module: "lender_hub", need: "Fees paid to a lender-side partner", why: "Set from your own split", why_source: "Your figure", why_basis: "business",
-        formula: "funded_deals_per_month * average_fee_per_deal * partner_share_of_fee" },
+        formula: "funded_deals_per_month * average_fee_per_deal * partner_share_of_fee * share_of_partner_fee_kept" },
       { key: "lender_matching_hours", section: "time", period: "month", module: "lender_hub", need: "Checking lenders by hand for every deal", why: "Vendor claim: 30+ minutes per deal", why_source: "Heron Data (vendor)",
         why_url: "https://www.herondata.io/brokers/lender-matching", why_basis: "V", why_research_basis: "V", formula: "deals_matched_per_month * hours_matching_one_deal * share_of_matching_time_saved" },
       { key: "reply_logging_hours", section: "time", period: "month", module: "lender_hub", need: "Logging lender replies by hand", why: "Vendor claim: 2-5 minutes per reply", why_source: "Heron Data (vendor)",
