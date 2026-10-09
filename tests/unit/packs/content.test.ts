@@ -344,7 +344,7 @@ test("each pack marks the prospect's own figures as what-if inputs", () => {
   const consult = ["inquiries_per_month", "value_per_client", "office_hours_saved_per_month"];
   expect(marked).toEqual({
     appointment: ["inbound_calls_per_month", "value_per_new_client", "appointments_per_month", "no_show_rate", "office_hours_saved_per_month"],
-    b2b, "ai-agency": b2b, funding: b2b, consult, "credit-repair": consult,
+    b2b, "ai-agency": b2b, funding: ["funded_deals_per_month"], consult, "credit-repair": consult,
     "job-estimate": jobs, hvac: jobs, plumbing: jobs,
     membership: ["new_leads_per_month", "monthly_price", "office_hours_saved_per_month"],
     visit: ["calls_or_carts_per_month", "average_check"],
@@ -359,7 +359,7 @@ test("the inputs recorded as sources are the benchmarks read on the source's own
   const jobs = ["leads_that_convert_when_answered"];
   const sourced = Object.fromEntries(packs.map((p) => [p.key, p.roi!.inputs.filter((i) => i.basis === "sourced").map((i) => i.key)]));
   expect(sourced).toEqual({
-    appointment: [], b2b: [], "ai-agency": [], funding: [], consult: [], "credit-repair": [], "job-estimate": jobs, membership: [], visit: [],
+    appointment: [], b2b: [], "ai-agency": [], funding: ["hours_matching_one_deal", "minutes_logging_one_reply"], consult: [], "credit-repair": [], "job-estimate": jobs, membership: [], visit: [],
     hvac: [...jobs, "value_of_a_recovered_job", "replacement_system_value"],
     plumbing: jobs,
     roofing: [], "law-firm": [],
@@ -372,7 +372,7 @@ test("the estimates that rest on an assumption (hidden by default) are pinned pe
   const rests = Object.fromEntries(packs.map((p) => [p.key, p.roi!.estimates.filter((e) => estimateRestsOnAssumption(e, p.roi!.inputs)).map((e) => e.key)]));
   expect(rests).toEqual({
     appointment: ["missed_calls_recovered"],
-    b2b: ["show_rate_lift"], "ai-agency": ["show_rate_lift"], funding: ["show_rate_lift"], consult: [], "credit-repair": [],
+    b2b: ["show_rate_lift"], "ai-agency": ["show_rate_lift"], funding: ["lender_matching_hours", "reply_logging_hours"], consult: [], "credit-repair": [],
     "job-estimate": ["missed_calls_recovered", "membership_retention", "staff_hours_saved"],
     membership: ["faster_lead_response", "failed_payment_recovery", "churn_saves"],
     visit: ["catering_follow_up"],
@@ -389,6 +389,7 @@ test("each pack's estimates are the ones in the plan, in order, with their secti
   expect(list("appointment")).toEqual(["missed_calls_recovered:money:ai_agents", "no_show_savings:money:campaigns", "reactivation_revenue:money:campaigns", "staff_hours_saved:time:ai_agents"]);
   expect(list("b2b")).toEqual(b2b);
   expect(list("ai-agency")).toEqual(b2b);
+  expect(list("funding")).toEqual(["partner_share_kept:money:lender_hub", "lender_matching_hours:time:lender_hub", "reply_logging_hours:time:lender_hub"]);
   expect(list("consult")).toEqual(["missed_calls_recovered:money:ai_agents", "extra_closings:money:campaigns", "recurring_recapture:money:campaigns", "hours_saved:time:ai_agents"]);
   expect(list("job-estimate")).toEqual(["missed_calls_recovered:money:ai_agents", "estimate_follow_up:money:campaigns", "membership_retention:money:campaigns", "staff_hours_saved:time:ai_agents"]);
   expect(list("membership")).toEqual(["faster_lead_response:money:ai_agents", "failed_payment_recovery:money:billing", "churn_saves:money:campaigns", "win_back:money:campaigns", "staff_hours_saved:time:ai_agents"]);
@@ -404,7 +405,7 @@ test("each pack's estimates are the ones in the plan, in order, with their secti
 
 test("the unit of each pack is a money input with the plan's label", () => {
   expect(Object.fromEntries(packs.map((p) => [p.key, `${p.roi!.unit.input} / ${p.roi!.unit.label}`]))).toEqual({
-    appointment: "value_per_new_client / new client", b2b: "deal_value / deal", "ai-agency": "deal_value / deal", funding: "deal_value / deal",
+    appointment: "value_per_new_client / new client", b2b: "deal_value / deal", "ai-agency": "deal_value / deal", funding: "average_fee_per_deal / funded deal",
     consult: "value_per_client / client", "credit-repair": "value_per_client / client",
     "job-estimate": "value_of_a_recovered_job / job", membership: "monthly_price / membership month", visit: "average_check / visit",
     hvac: "value_of_a_recovered_job / job", plumbing: "value_of_a_recovered_job / job", roofing: "average_roof_job_value / roof job",
@@ -420,6 +421,7 @@ test("the evidence behind each estimate is pinned: V (shown as a citation) or an
   expect(why("appointment")).toEqual(["missed_calls_recovered:assumption:unverified", "no_show_savings:assumption:unverified", "reactivation_revenue:assumption", "staff_hours_saved:assumption"]);
   expect(why("b2b")).toEqual(b2b);
   expect(why("ai-agency")).toEqual(b2b);
+  expect(why("funding")).toEqual(["partner_share_kept:business", "lender_matching_hours:V:V", "reply_logging_hours:V:V"]);
   expect(why("consult")).toEqual(["missed_calls_recovered:assumption", "extra_closings:assumption", "recurring_recapture:assumption", "hours_saved:assumption"]);
   expect(why("job-estimate")).toEqual(["missed_calls_recovered:V:V", "estimate_follow_up:assumption", "membership_retention:V:V", "staff_hours_saved:assumption"]);
   expect(why("membership")).toEqual(["faster_lead_response:V:V", "failed_payment_recovery:assumption:unverified", "churn_saves:assumption:3P", "win_back:assumption", "staff_hours_saved:assumption"]);
@@ -515,7 +517,7 @@ test("the links the review removed stay removed, and no non-source text carries 
   }
 });
 
-// Task 4: the funding and credit-repair packs. Neither ships an roi block (funding inherits b2b's, credit-repair keeps consult's).
+// Task 4: the funding and credit-repair packs. Credit-repair keeps consult's roi block; funding has its own (Task 5).
 describe("funding and credit-repair packs", () => {
   const STATES = "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split(" ");
   // A stage's key, with ":won" or ":lost" for a closing stage; open stages carry no suffix.
@@ -597,7 +599,7 @@ describe("funding and credit-repair packs", () => {
       ...b2b.compliance_flags, "glba_safeguards", "fcra_permissible_purpose", "commercial_financing_disclosures", "broker_registration", "no_card_stacking_bulk_apply", "sba_form_159",
     ]);
     expect(p.extensions.kpis).toEqual(["funded_volume", "fees_collected", "commissions_received", "complete_docs_7d", "days_to_fund", "approval_rate"]);
-    expect(p.extensions.modules).toEqual(b2b.extensions.modules);
+    expect(p.extensions.modules).toEqual({ core: ["crm", "inbox", "campaigns", "calendar", "billing", "lender_hub"], optional: ["ai_agents", "attribution", "website_forms", "integrations"] });
     expect(p.extensions.ai_scripts).toEqual(b2b.extensions.ai_scripts);
   });
 
@@ -631,10 +633,52 @@ describe("funding and credit-repair packs", () => {
     expect(p.extensions.ai_scripts).toEqual(consult.extensions.ai_scripts);
   });
 
-  test("neither pack has its own roi block: funding keeps b2b's and credit-repair keeps consult's", () => {
-    expect(pack("funding").roi).toEqual(pack("b2b").roi);
+  test("credit-repair keeps consult's roi block; funding has its own", () => {
     expect(pack("credit-repair").roi).toEqual(pack("consult").roi);
-    for (const key of ["funding", "credit-repair"]) expect(JSON.parse(readFileSync(join("packs", "overlays", `${key}.json`), "utf8"))).not.toHaveProperty("roi");
+    expect(JSON.parse(readFileSync(join("packs", "overlays", "credit-repair.json"), "utf8"))).not.toHaveProperty("roi");
+    expect(JSON.parse(readFileSync(join("packs", "overlays", "funding.json"), "utf8"))).toHaveProperty("roi");
+    expect(pack("funding").roi).not.toEqual(pack("b2b").roi);
+  });
+
+  // Task 5: the funding ROI block, every input and estimate as the plan gives it.
+  test("funding roi: the unit, the inputs and the estimates are the plan's", () => {
+    const roi = pack("funding").roi!;
+    expect(roi.unit).toEqual({ input: "average_fee_per_deal", label: "funded deal" });
+    expect(roi.inputs.map((i) => `${i.key}|${i.label}|${i.unit}|${i.conservative}/${i.base}|${i.basis}|${i.source}${i.what_if ? "|what_if" : ""}`)).toEqual([
+      "funded_deals_per_month|Funded deals per month|count|null/null|business|set per client|what_if",
+      "average_fee_per_deal|Average client fee per funded deal|money|null/null|business|set per client",
+      "partner_share_of_fee|Share of the fee paid to a lender-side partner|share|null/null|business|set per client",
+      "deals_matched_per_month|Deals matched to lenders per month|count|null/null|business|set per client",
+      "hours_matching_one_deal|Hours to check ten lenders for one deal by hand|hours|0.5/0.5|sourced|Heron Data, lender matching (vendor claim: 30+ minutes per deal)",
+      "lender_replies_per_month|Lender replies per month|count|null/null|business|set per client",
+      "minutes_logging_one_reply|Minutes to log one lender reply by hand|count|2/5|sourced|Heron Data, decision intake (vendor claim: 2-5 minutes per reply)",
+      "share_of_matching_time_saved|Share of matching time saved|share|0.5/0.8|assumption|assumption",
+      "share_of_reply_time_saved|Share of reply-logging time saved|share|0.5/0.8|assumption|assumption",
+      "cost_per_hour|Hourly wage|money|null/null|business|set per client",
+    ]);
+    expect(roi.estimates).toEqual([
+      { key: "partner_share_kept", section: "money", period: "month", module: "lender_hub", need: "Fees paid to a lender-side partner", why: "Set from your own split", why_source: "Your figure", why_basis: "business",
+        formula: "funded_deals_per_month * average_fee_per_deal * partner_share_of_fee" },
+      { key: "lender_matching_hours", section: "time", period: "month", module: "lender_hub", need: "Checking lenders by hand for every deal", why: "Vendor claim: 30+ minutes per deal", why_source: "Heron Data (vendor)",
+        why_url: "https://www.herondata.io/brokers/lender-matching", why_basis: "V", why_research_basis: "V", formula: "deals_matched_per_month * hours_matching_one_deal * share_of_matching_time_saved" },
+      { key: "reply_logging_hours", section: "time", period: "month", module: "lender_hub", need: "Logging lender replies by hand", why: "Vendor claim: 2-5 minutes per reply", why_source: "Heron Data (vendor)",
+        why_url: "https://www.herondata.io/brokers/decision-intake", why_basis: "V", why_research_basis: "V", formula: "lender_replies_per_month * minutes_logging_one_reply / 60 * share_of_reply_time_saved" },
+    ]);
+  });
+
+  test("funding roi: partner_share_kept rests only on business figures, so it is shown; the time estimates rest on assumptions, so they are hidden", () => {
+    const roi = pack("funding").roi!;
+    const e = (k: string) => roi.estimates.find((x) => x.key === k)!;
+    expect(estimateRestsOnAssumption(e("partner_share_kept"), roi.inputs)).toBe(false);
+    expect(estimateRestsOnAssumption(e("lender_matching_hours"), roi.inputs)).toBe(true);
+    expect(estimateRestsOnAssumption(e("reply_logging_hours"), roi.inputs)).toBe(true);
+  });
+
+  test("the two sourced inputs keep their vendor figures and links", () => {
+    const i = (k: string) => pack("funding").roi!.inputs.find((x) => x.key === k)!;
+    expect(i("hours_matching_one_deal")).toMatchObject({ conservative: 0.5, base: 0.5, basis: "sourced", url: "https://www.herondata.io/brokers/lender-matching", research_basis: "V" });
+    expect(i("minutes_logging_one_reply")).toMatchObject({ conservative: 2, base: 5, basis: "sourced", url: "https://www.herondata.io/brokers/decision-intake", research_basis: "V" });
+    for (const k of ["hours_matching_one_deal", "minutes_logging_one_reply"]) expect(i(k).note, k).toBeUndefined();
   });
 
   test("checklists sit on the planned stages with the planned due days", () => {
@@ -666,7 +710,10 @@ describe("funding and credit-repair packs", () => {
       for (const text of copy) expect(claimProblems(text), text).toEqual([]);
       // Pipeline and stage names are also checked as a card product. Product options are not: "Line of credit" and "Term loan" are real products.
       for (const text of p.pipelines.flatMap((x) => [x.name, ...x.stages.map((s) => s.name)])) expect(claimProblems(text, { cardProduct: true }), text).toEqual([]);
-      expect(claimProblems(readFileSync(join("packs", "overlays", `${key}.json`), "utf8")), `${key}.json`).toEqual([]);
+      // The module keys ("crm", "ai_agents") are identifiers no client reads; every other string in the file is checked.
+      const file = JSON.parse(readFileSync(join("packs", "overlays", `${key}.json`), "utf8")) as { extensions?: { modules?: unknown } };
+      delete file.extensions?.modules;
+      expect(claimProblems(JSON.stringify(file, null, 1)), `${key}.json`).toEqual([]);
     }
   });
 

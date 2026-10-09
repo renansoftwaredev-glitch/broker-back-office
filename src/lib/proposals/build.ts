@@ -84,8 +84,9 @@ export type ProposalContent = {
   catalog_checked: string;
   modules: ModuleStatus[];
   headline: { money: Range | null; hours: Range | null; software: Labelled | null };
-  // PG16: `why` is null unless its evidence is verified (V), so unverified research never reaches the prospect.
-  needs: { key: string; need: string; module: string; status: string; why: string | null; source: number | null }[];
+  // PG16: `why` is null unless its evidence is verified (V) or is the prospect's own figure (`why_business`, shown as "Your figure"), so
+  // unverified research never reaches the prospect. A version stored before `why_business` existed has no such key.
+  needs: { key: string; need: string; module: string; status: string; why: string | null; source: number | null; why_business?: true }[];
   money: { counted: Estimate[]; planned: Estimate[]; one_time: Estimate[]; total: Range | null; gross_profit: Range | null; break_even: { text: string; jobs: Labelled } | null };
   software: { rows: SoftwareRow[]; today: Labelled; stop: Labelled; stays: Labelled; after: { option: "Option A" | "Option B"; after: Labelled; sentence: string }[] } | null;
   time: { key: string; label: string; estimate: Range; cap: Labelled | null; hours: Range; cost: Range | null; wage: Range | null; capped: boolean; planned: boolean } | null;
@@ -153,10 +154,13 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
   const staffHours = typed("staff_hours", "hours");
   const margin = typed("gross_margin", "share");
 
-  // 1. Every estimate's need, in pack order. PG5a and PG16: only V evidence is cited, and only V evidence gives the need its why text.
+  // 1. Every estimate's need, in pack order. PG5a and PG16: only V evidence is cited, and only V evidence or the prospect's own figure
+  // (FC22: read as "Your figure", never cited) gives the need its why text.
   const needs = roi.estimates.map((est) => {
     const source = whySource(est, cite);
-    return { key: est.key, need: est.need, module: modules[est.module].name, status: moduleStatusText(modules[est.module]), why: source === null ? null : est.why, source };
+    const business = est.why_basis === "business";
+    const row = { key: est.key, need: est.need, module: modules[est.module].name, status: moduleStatusText(modules[est.module]), why: source === null && !business ? null : est.why, source };
+    return business ? { ...row, why_business: true as const } : row;
   });
 
   // 2 and 4. A failed estimate is a warning. PG5b: one on an assumption appears only when switched on, and then reads "Assumption".
@@ -186,8 +190,8 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
       (!live ? planned : est.period === "one_time" ? oneTime : counted).push(shown);
       continue;
     }
-    // A formula that is one input name (the pack schema requires it) is labelled by that input (Your figure or Assumption), so an
-    // uncapped figure never reads "Computed". Anything else stays computed, so a constant cannot borrow a label it does not have.
+    // A formula that is one input name is labelled by that input (Your figure or Assumption), so an uncapped figure never reads
+    // "Computed"; anything else stays computed, so a constant cannot borrow a label it does not have.
     const first = e.factors[0];
     const factor = first !== undefined && e.expression.trim() === first.key ? first : null;
     const estimate = factor ? mapRange(e, (l, c) => ({ ...factor[c], value: l.value })) : mapRange(e, mark);

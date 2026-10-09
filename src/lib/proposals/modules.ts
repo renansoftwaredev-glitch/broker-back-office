@@ -2,10 +2,11 @@
 // as planned or hidden (spec §6). This file is imported by client components, so it must not touch the file system: the check
 // that a live entry's evidence is real lives in module-evidence.ts.
 
-export const MODULE_KEYS = Object.freeze(["crm", "inbox", "ai_agents", "campaigns", "attribution", "website_forms", "calendar", "billing", "integrations"] as const);
+export const MODULE_KEYS = Object.freeze(["crm", "inbox", "ai_agents", "campaigns", "attribution", "website_forms", "calendar", "billing", "integrations", "lender_hub"] as const);
 export type ModuleKey = (typeof MODULE_KEYS)[number];
 
-// `roadmap` names what ships the module, in words a prospect reads ("Coming with the AI receptionist"): never an internal roadmap number.
+// `roadmap` names what ships the module, in words a prospect reads ("Coming with the AI receptionist"): never an internal roadmap number
+// or phase label such as "(F)".
 export type ModuleEntry = Readonly<{
   name: string;
   roadmap: string;
@@ -25,6 +26,8 @@ const registry: Record<ModuleKey, ModuleEntry> = {
   calendar: { name: "Calendar and booking", roadmap: "calendar and booking", status: "planned", delivered_on: null, evidence: null },
   billing: { name: "Memberships and billing", roadmap: "memberships and billing", status: "planned", delivered_on: null, evidence: null },
   integrations: { name: "Connections to your other tools", roadmap: "vendor integrations", status: "planned", delivered_on: null, evidence: null },
+  // Ships with the funding pack's lender work (phase F2). The phase label stays out of `roadmap`, which prospects read.
+  lender_hub: { name: "Lender matching, submissions and commissions", roadmap: "the funding pack", status: "planned", delivered_on: null, evidence: null },
 };
 for (const entry of Object.values(registry)) Object.freeze(entry);
 

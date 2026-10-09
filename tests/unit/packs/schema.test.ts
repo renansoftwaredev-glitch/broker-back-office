@@ -270,8 +270,7 @@ describe("roiSchema", () => {
     ["an extra key on the unit", { unit: { input: "v", label: "job", colour: "red" } }],
     ["an extra key on the block", { colour: "red" }],
     ["a duplicate estimate key", { estimates: [calls, calls, hours] }],
-    // The builder labels time by its one input, and applies the wage itself (PG3).
-    ["a time formula that is not a single input name", { estimates: [calls, { ...hours, formula: "h * 2" }] }],
+    // A time formula names an input; the builder applies the wage itself (PG3).
     ["a time formula that is a constant", { estimates: [calls, { ...hours, formula: "10" }] }],
     ["a money formula that names the wage", { estimates: [{ ...calls, formula: "c * cost_per_hour" }, hours] }],
     ["a time formula that is the wage", { estimates: [calls, { ...hours, formula: "cost_per_hour" }] }],
@@ -292,6 +291,28 @@ describe("roiSchema", () => {
   test("a link on a benchmark recorded with a research basis and a note is valid", () => {
     const linked = swap("c", { url: "https://example.com/benchmark", research_basis: "3P", note: "A secondary reading" });
     expect(roiSchema.safeParse(roi({ inputs: linked })).success).toBe(true);
+  });
+
+  // FC23: business evidence is the prospect's own figure, so the proposal shows it as "Your figure" and never cites it.
+  test("why_basis business needs 'Your figure', no link and business inputs only", () => {
+    const yours = { key: "yours", section: "money", period: "month", module: "campaigns", need: "Yours", why: "Set from your own split", why_source: "Your figure", why_basis: "business", formula: "v * 2" };
+    const messages = (e: object) => roiSchema.safeParse(roi({ estimates: [calls, e] })).error?.issues.map((i) => i.message);
+    expect(messages(yours)).toBeUndefined();
+    expect(messages({ ...yours, formula: "c * v" })).toEqual(['estimate "yours": business evidence rests only on the prospect\'s figures']); // c is our assumption
+    expect(messages({ ...yours, formula: "m * v" })).toEqual(['estimate "yours": business evidence rests only on the prospect\'s figures']); // m is a source, not theirs
+    expect(messages({ ...yours, why_source: "Assumption" })).toEqual(['estimate "yours": business evidence reads "Your figure"']);
+    expect(messages({ ...yours, why_url: "https://example.com/x" })).toEqual(['estimate "yours": only V evidence carries a link']);
+    expect(messages({ ...yours, why_research_basis: "V" })).toEqual(['estimate "yours": business evidence has no research basis']);
+    expect(messages({ ...yours, why_research_basis: "3P" })).toEqual(['estimate "yours": business evidence has no research basis']);
+  });
+
+  // FC24: the builder labels a one-name time formula by that input and leaves anything else computed, so h * 2 is valid.
+  test("a time estimate may multiply inputs and a constant, but never names cost_per_hour", () => {
+    const messages = (formula: string) => roiSchema.safeParse(roi({ estimates: [calls, { ...hours, formula }] })).error?.issues.map((i) => i.message);
+    expect(messages("h * 2")).toBeUndefined();
+    expect(messages("c * h / 60")).toBeUndefined();
+    expect(messages("10")).toEqual(['estimate "hours": a time estimate\'s formula names at least one input']);
+    expect(messages("h * cost_per_hour")).toEqual(['estimate "hours": no formula names cost_per_hour; the builder applies the wage to the hours']);
   });
 
   test("assumption evidence that names a source is valid with its research basis", () => {
@@ -328,7 +349,6 @@ describe("roiSchema", () => {
     expect(messages({ estimates: [{ ...calls, why_research_basis: "3P" }, hours] })).toEqual(['estimate "calls": V evidence must have research basis V']);
     expect(messages({ estimates: [calls, { ...kemtai, why_research_basis: undefined }] })).toEqual(['estimate "kemtai": evidence that is not V needs a research basis']);
     expect(messages({ estimates: [calls, { ...kemtai, why_research_basis: "V" }] })).toEqual(['estimate "kemtai": evidence with research basis V is marked V']);
-    expect(messages({ estimates: [calls, { ...hours, formula: "h * 2" }] })).toEqual(['estimate "hours": a time estimate\'s formula is a single input name']);
     expect(messages({ estimates: [calls, { ...hours, formula: " h " }] })).toBeUndefined(); // spaces around the name are fine
     expect(messages({ estimates: [{ ...calls, formula: "c * cost_per_hour" }, hours] })).toEqual(['estimate "calls": no formula names cost_per_hour; the builder applies the wage to the hours']);
     expect(messages({ inputs: swap("cost_per_hour", { what_if: true }) })).toEqual(['input "cost_per_hour" is never a what-if input']);

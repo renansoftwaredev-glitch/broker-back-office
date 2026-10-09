@@ -86,6 +86,7 @@ const roiInputSchema = z.strictObject({
 
 // why_basis "V": the evidence behind `why` is a page that was fetched and read, so `why_source` and `why_url` are shown as a citation.
 // "assumption": they are not shown as a citation; `why_research_basis` records why (the code of the source), unless the evidence is ours.
+// "business": the evidence is the prospect's own figure, so `why` is shown labelled "Your figure" (the `why_source`) and never cited.
 const roiEstimateSchema = z.strictObject({
   key,
   section: z.enum(["money", "time"]),
@@ -93,10 +94,10 @@ const roiEstimateSchema = z.strictObject({
   module: z.enum(MODULE_KEYS),
   need: text,
   why: text,
-  // "Assumption" when the evidence is ours.
+  // "Assumption" when the evidence is ours; "Your figure" when it is the prospect's.
   why_source: text,
   why_url: httpsLink.optional(),
-  why_basis: z.enum(["V", "assumption"]),
+  why_basis: z.enum(["V", "assumption", "business"]),
   why_research_basis: z.enum(RESEARCH_BASES).optional(),
   // A time estimate's formula gives hours; the builder applies the wage.
   formula: text,
@@ -117,15 +118,16 @@ export const roiSchema = z
 
     estimates.forEach((e, i) => {
       const at = ["estimates", i];
+      let names: string[] = [];
       try {
-        const { names } = parseFormula(e.formula);
+        names = parseFormula(e.formula).names;
         for (const name of names) {
           if (!byKey.has(name)) issue(`estimate "${e.key}" names "${name}", which is not an input of this pack`, [...at, "formula"]);
         }
         // PG3: the wage is applied only by the builder, to the hours given back, and only when the owner shows it.
         if (names.includes("cost_per_hour")) issue(`estimate "${e.key}": no formula names cost_per_hour; the builder applies the wage to the hours`, [...at, "formula"]);
-        // The builder labels the hours by that one input (Your figure or Assumption).
-        if (e.section === "time" && e.formula.trim() !== names[0]) issue(`estimate "${e.key}": a time estimate's formula is a single input name`, [...at, "formula"]);
+        // A constant alone gives hours nobody stated. A formula that is one input name is labelled by that input; anything else stays computed.
+        if (e.section === "time" && names.length === 0) issue(`estimate "${e.key}": a time estimate's formula names at least one input`, [...at, "formula"]);
       } catch (err) {
         if (!(err instanceof FormulaError)) throw err;
         issue(`estimate "${e.key}" has a formula that does not parse: ${err.message}`, [...at, "formula"]);
@@ -135,6 +137,12 @@ export const roiSchema = z
         if (e.why_source === "Assumption") issue(`estimate "${e.key}": "Assumption" evidence cannot be V`, at);
         if (!e.why_url) issue(`estimate "${e.key}": V evidence needs a link`, at);
         if (e.why_research_basis !== "V") issue(`estimate "${e.key}": V evidence must have research basis V`, at);
+      } else if (e.why_basis === "business") {
+        // FC23: its own branch, before the rule that evidence which is not V needs a research basis.
+        if (e.why_source !== "Your figure") issue(`estimate "${e.key}": business evidence reads "Your figure"`, at);
+        if (e.why_url) issue(`estimate "${e.key}": only V evidence carries a link`, at);
+        if (e.why_research_basis) issue(`estimate "${e.key}": business evidence has no research basis`, at);
+        if (names.some((name) => byKey.get(name)?.basis !== "business")) issue(`estimate "${e.key}": business evidence rests only on the prospect's figures`, at);
       } else if (e.why_url) {
         issue(`estimate "${e.key}": only V evidence carries a link`, at);
       } else if (e.why_research_basis === "V") {

@@ -204,6 +204,24 @@ test("a need whose evidence is not verified shows its row and status, and No pub
   expect(count(markup, "No published figure yet")).toBe(1);
 });
 
+test("the view shows Your figure for a business-evidence need and No published figure yet for an old version without the key", () => {
+  const funding = contentOf({
+    pack: roiPack("funding"),
+    draft: { ...draft, pack_key: "funding", figures: own({ funded_deals_per_month: "10", average_fee_per_deal: "2000", partner_share_of_fee: "25" }), show_estimates: {} },
+  });
+  const why = (markup: string) => {
+    const at = markup.indexOf(">Fees paid to a lender-side partner</th>");
+    return markup.slice(markup.indexOf('data-label="Why"', at), markup.indexOf("</tr>", at));
+  };
+  expect(why(render(funding))).toMatch(/^data-label="Why"[^>]*>Set from your own split <span[^>]*>Your figure<\/span><\/td>$/);
+  expect(why(render(funding))).not.toMatch(/Source|No published figure yet/);
+  // A version stored before the key existed renders as before (PG16): its why text never shows without a source.
+  const older = structuredClone(funding);
+  delete older.needs[0]!.why_business;
+  expect(why(render(older))).toMatch(/^data-label="Why"[^>]*>No published figure yet<\/td>$/);
+  expect(render(older)).not.toContain("Set from your own split");
+});
+
 test("an assumption is never cited, even when it carries a source number (PG5)", () => {
   const c = structuredClone(content);
   c.headline.money = { conservative: { ...c.headline.money!.conservative, source: 99 }, base: { ...c.headline.money!.base, source: 99 } };

@@ -321,9 +321,14 @@ export function ProposalView({
                 <th scope="row" data-label="Need" className={`${CELL} font-medium`}>{n.need}</th>
                 <td data-label="Covered by" className={CELL}>{n.module}</td>
                 <td data-label="Status" className={CELL}>{n.status}</td>
-                {/* PG16: a why from evidence that is not verified is never shown, even from a snapshot stored before the rule. */}
+                {/* PG16: a why from evidence that is not verified is never shown, even from a snapshot stored before the rule. FC22: the
+                    prospect's own figure is shown, labelled as theirs. */}
                 <td data-label="Why" className={CELL}>
-                  {n.why === null || n.source === null ? (
+                  {n.why !== null && n.why_business === true ? (
+                    <>
+                      {n.why} <span className={SMALL}>Your figure</span>
+                    </>
+                  ) : n.why === null || n.source === null ? (
                     "No published figure yet"
                   ) : (
                     <>

@@ -139,6 +139,10 @@
   "tags": ["lender_contact", "credit_repair_graduate", "renewal"],
   "compliance_flags": ["glba_safeguards", "fcra_permissible_purpose", "commercial_financing_disclosures", "broker_registration", "no_card_stacking_bulk_apply", "sba_form_159"],
   "extensions": {
+    "modules": {
+      "core": ["crm", "inbox", "campaigns", "calendar", "billing", "lender_hub"],
+      "optional": ["ai_agents", "attribution", "website_forms", "integrations"]
+    },
     "kpis": ["funded_volume", "fees_collected", "commissions_received", "complete_docs_7d", "days_to_fund", "approval_rate"]
   },
   "checklists": {
@@ -229,5 +233,25 @@
         { "title": "Submit the test file if the program has one", "due_in_days": 2 }
       ]
     }
+  },
+  "roi": {
+    "unit": { "input": "average_fee_per_deal", "label": "funded deal" },
+    "inputs": [
+      { "key": "funded_deals_per_month", "label": "Funded deals per month", "unit": "count", "conservative": null, "base": null, "basis": "business", "source": "set per client", "what_if": true },
+      { "key": "average_fee_per_deal", "label": "Average client fee per funded deal", "unit": "money", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "partner_share_of_fee", "label": "Share of the fee paid to a lender-side partner", "unit": "share", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "deals_matched_per_month", "label": "Deals matched to lenders per month", "unit": "count", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "hours_matching_one_deal", "label": "Hours to check ten lenders for one deal by hand", "unit": "hours", "conservative": 0.5, "base": 0.5, "basis": "sourced", "source": "Heron Data, lender matching (vendor claim: 30+ minutes per deal)", "url": "https://www.herondata.io/brokers/lender-matching", "research_basis": "V" },
+      { "key": "lender_replies_per_month", "label": "Lender replies per month", "unit": "count", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "minutes_logging_one_reply", "label": "Minutes to log one lender reply by hand", "unit": "count", "conservative": 2, "base": 5, "basis": "sourced", "source": "Heron Data, decision intake (vendor claim: 2-5 minutes per reply)", "url": "https://www.herondata.io/brokers/decision-intake", "research_basis": "V" },
+      { "key": "share_of_matching_time_saved", "label": "Share of matching time saved", "unit": "share", "conservative": 0.5, "base": 0.8, "basis": "assumption", "source": "assumption" },
+      { "key": "share_of_reply_time_saved", "label": "Share of reply-logging time saved", "unit": "share", "conservative": 0.5, "base": 0.8, "basis": "assumption", "source": "assumption" },
+      { "key": "cost_per_hour", "label": "Hourly wage", "unit": "money", "conservative": null, "base": null, "basis": "business", "source": "set per client" }
+    ],
+    "estimates": [
+      { "key": "partner_share_kept", "section": "money", "period": "month", "module": "lender_hub", "need": "Fees paid to a lender-side partner", "why": "Set from your own split", "why_source": "Your figure", "why_basis": "business", "formula": "funded_deals_per_month * average_fee_per_deal * partner_share_of_fee" },
+      { "key": "lender_matching_hours", "section": "time", "period": "month", "module": "lender_hub", "need": "Checking lenders by hand for every deal", "why": "Vendor claim: 30+ minutes per deal", "why_source": "Heron Data (vendor)", "why_url": "https://www.herondata.io/brokers/lender-matching", "why_basis": "V", "why_research_basis": "V", "formula": "deals_matched_per_month * hours_matching_one_deal * share_of_matching_time_saved" },
+      { "key": "reply_logging_hours", "section": "time", "period": "month", "module": "lender_hub", "need": "Logging lender replies by hand", "why": "Vendor claim: 2-5 minutes per reply", "why_source": "Heron Data (vendor)", "why_url": "https://www.herondata.io/brokers/decision-intake", "why_basis": "V", "why_research_basis": "V", "formula": "lender_replies_per_month * minutes_logging_one_reply / 60 * share_of_reply_time_saved" }
+    ]
   }
 }

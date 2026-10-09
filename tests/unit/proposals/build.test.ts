@@ -60,15 +60,20 @@ test("sources are cited in reading order, once per link, and only for figures th
   expect(off.sources.map((s) => s.name)).toEqual(["Invoca 2026 (vendor)", "HomeAdvisor cost guide (vendor, lead marketplace)", "Vendor quoted in Contracting Business, Sept 2026 (vendor-biased)"]);
 });
 
-test("a need's why text reaches the snapshot only from verified (V) evidence; any other need keeps its row with no why (PG16)", () => {
+test("a need's why text reaches the snapshot only from verified (V) evidence or the prospect's own figure; any other need keeps its row with no why (PG16)", () => {
   let hidden = 0;
+  let yours = 0;
   for (const { key, c, pack } of everySnapshot()) {
     const text = leaves(c);
     for (const est of pack.roi.estimates) {
       const row = c.needs.find((n) => n.key === est.key)!;
       expect([row.need, row.status !== ""], `${key} ${est.key}`).toEqual([est.need, true]);
+      expect(row.why_business, `${key} ${est.key}`).toBe(est.why_basis === "business" ? true : undefined);
       if (est.why_basis === "V") expect(row.why, `${key} ${est.key}`).toBe(est.why);
-      else {
+      else if (est.why_basis === "business") {
+        expect([row.why, row.source], `${key} ${est.key}`).toEqual([est.why, null]);
+        yours++;
+      } else {
         expect([row.why, row.source], `${key} ${est.key}`).toEqual([null, null]);
         expect(text.filter((s) => s.includes(est.why)), `${key} ${est.key}`).toEqual([]);
         hidden++;
@@ -77,12 +82,61 @@ test("a need's why text reaches the snapshot only from verified (V) evidence; an
     expect(factsCheck(c), key).toEqual([]);
   }
   expect(hidden).toBeGreaterThan(0);
+  expect(yours).toBeGreaterThan(0);
   expect(content().needs.find((n) => n.key === "staff_hours_saved")).toEqual({
     key: "staff_hours_saved", need: "Office hours on phones, reminders and follow-up", module: "AI receptionist", status: "Live", why: null, source: null });
 });
 
-test("no internal roadmap number such as (#3) reaches a snapshot", () => {
-  for (const { key, c } of everySnapshot()) expect(leaves(c).filter((s) => /\(#\d+\)/.test(s)), key).toEqual([]);
+test("no internal roadmap number such as (#3) or phase label such as (F) reaches a snapshot", () => {
+  for (const { key, c } of everySnapshot()) expect(leaves(c).filter((s) => /\(#\d+\)|\(F\d?\)/.test(s)), key).toEqual([]);
+});
+
+// The funding pack: every business figure typed, every estimate switched on.
+const funding = roiPack("funding");
+const fundingDraft: ProposalDraft = {
+  ...draft,
+  pack_key: "funding",
+  figures: own({ funded_deals_per_month: "10", average_fee_per_deal: "2000", partner_share_of_fee: "25", deals_matched_per_month: "40", lender_replies_per_month: "200", cost_per_hour: "30" }),
+  show_estimates: { partner_share_kept: true, lender_matching_hours: true, reply_logging_hours: true },
+};
+const allButLenderHub = live(...MODULE_KEYS.filter((k) => k !== "lender_hub"));
+
+test("a business-evidence need reads Your figure and has no source", () => {
+  const c = content({ pack: funding, draft: fundingDraft });
+  expect(c.needs).toEqual([
+    { key: "partner_share_kept", need: "Fees paid to a lender-side partner", module: "Lender matching, submissions and commissions", status: "Coming with the funding pack", why: "Set from your own split", source: null, why_business: true },
+    { key: "lender_matching_hours", need: "Checking lenders by hand for every deal", module: "Lender matching, submissions and commissions", status: "Coming with the funding pack", why: "Vendor claim: 30+ minutes per deal", source: 1 },
+    { key: "reply_logging_hours", need: "Logging lender replies by hand", module: "Lender matching, submissions and commissions", status: "Coming with the funding pack", why: "Vendor claim: 2-5 minutes per reply", source: 2 },
+  ]);
+  expect(c.sources.slice(0, 2)).toEqual([
+    { name: "Heron Data (vendor)", url: "https://www.herondata.io/brokers/lender-matching", date: null, kind: null },
+    { name: "Heron Data (vendor)", url: "https://www.herondata.io/brokers/decision-intake", date: null, kind: null },
+  ]);
+  expect(c.sources.some((s) => s.name === "Your figure")).toBe(false); // the prospect's own figure is never a citation
+  expect(factsCheck(c)).toEqual([]);
+});
+
+test("lender_hub estimates are planned until F2 ships: listed, never counted", () => {
+  for (const modules of [MODULES, allButLenderHub]) {
+    const c = content({ pack: funding, draft: fundingDraft, modules });
+    expect(c.money.counted, "counted").toEqual([]);
+    expect(c.money.planned.map((e) => [e.key, e.conservative.value, e.base.value, e.base.kind])).toEqual([["partner_share_kept", 500_000, 500_000, "computed"]]); // 10 × $2,000 × 25%
+    expect([c.money.total, c.money.gross_profit, c.headline.money, c.headline.hours]).toEqual([null, null, null, null]);
+    expect(c.time).toMatchObject({ key: "lender_matching_hours", planned: true });
+    expect(c.proposal_targets).toEqual({ money: [], money_total_base_cents: null, hours_base: null });
+    expect(c.modules.find((m) => m.key === "lender_hub")).toEqual({ key: "lender_hub", name: "Lender matching, submissions and commissions", status: "planned", delivered_on: null, roadmap: "the funding pack" });
+    expect(factsCheck(c)).toEqual([]);
+  }
+  // Once the lender hub is live (F2), the same estimate is counted.
+  const shipped = content({ pack: funding, draft: fundingDraft, modules: live(...MODULE_KEYS) });
+  expect([shipped.money.counted.map((e) => e.key), shipped.money.total!.base.value, shipped.time!.planned]).toEqual([["partner_share_kept"], 500_000, false]);
+});
+
+test("funding's time section is its first time estimate, a product of three inputs that reads Assumption (FC24)", () => {
+  const t = content({ pack: funding, draft: fundingDraft, modules: live(...MODULE_KEYS) }).time!;
+  // 40 deals × 0.5 h × 50% / 80% saved
+  expect([t.estimate.conservative.value, t.estimate.base.value, t.estimate.base.kind]).toEqual([10, 16, "assumption"]);
+  expect(t.label).toBe("Checking lenders by hand for every deal");
 });
 
 test("an assumption never carries a source (PG5)", () => {

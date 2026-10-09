@@ -9,9 +9,15 @@ import { isLive, MODULE_KEYS, MODULES, moduleStatusText, TEXT_BACK, TEXT_BACK_CL
 // module-evidence.ts imports "server-only", which throws outside a Next.js server build.
 vi.mock("server-only", () => ({}));
 
-test("the nine module keys are exactly the ones the packs use", () => {
+test("the ten module keys are exactly the ones the packs use", () => {
   const used = new Set(loadAllPacks().flatMap((p) => Object.values(p.extensions.modules as Record<string, string[]>).flat()));
   expect([...used].sort()).toEqual([...MODULE_KEYS].sort());
+  expect(MODULE_KEYS.at(-1)).toBe("lender_hub");
+});
+
+test("the lender hub is planned until the funding pack's lender work ships", () => {
+  expect(MODULES.lender_hub).toEqual({ name: "Lender matching, submissions and commissions", roadmap: "the funding pack", status: "planned", delivered_on: null, evidence: null });
+  expect(moduleStatusText(MODULES.lender_hub)).toBe("Coming with the funding pack");
 });
 
 test("only crm is live at the start, delivered by Trifecta", () => {
@@ -164,9 +170,9 @@ test("status words", () => {
   expect(moduleStatusText(MODULES.ai_agents)).toBe("Coming with the AI receptionist");
 });
 
-// Roadmap numbers are internal; the names reach prospects (status text) and clients (the offer form's hints).
-test("no registry name or roadmap string carries an internal roadmap number", () => {
-  for (const key of MODULE_KEYS) expect(`${MODULES[key].name} ${MODULES[key].roadmap}`, key).not.toMatch(/#\d/);
+// Roadmap numbers and phase labels such as "(F)" are internal; the names reach prospects (status text) and clients (the offer form's hints).
+test("no registry name or roadmap string carries an internal roadmap number or phase label", () => {
+  for (const key of MODULE_KEYS) expect(`${MODULES[key].name} ${MODULES[key].roadmap}`, key).not.toMatch(/#\d|\(F\d?\)/);
 });
 
 test("isLive needs at least one key and every key live", () => {

@@ -73,7 +73,8 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
   const inputs: Map<string, ResolvedInput> = pack ? resolveInputs(pack.roi, draft.figures, noCite).inputs : new Map();
   const benchmarks: Map<string, ResolvedInput> = pack ? resolveInputs(pack.roi, {}, noCite).inputs : new Map();
   const wageAssumed = inputs.get("cost_per_hour")?.basis === "assumption";
-  const unverified = (pack?.roi.estimates ?? []).filter((est) => est.why_basis !== "V");
+  // FC25: V evidence is cited and business evidence is the prospect's own figure; both are shown to the prospect.
+  const unverified = (pack?.roi.estimates ?? []).filter((est) => est.why_basis === "assumption");
   // PG5b: an estimate on one of our assumptions stays out unless switched on. PG3: so does a time value in dollars on our assumed wage.
   const assumed = (pack?.roi.estimates ?? []).flatMap((est) => {
     const rests = estimateRestsOnAssumption(est, [...inputs.values()]);
