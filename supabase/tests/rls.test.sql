@@ -82,6 +82,12 @@ insert into authorization_texts (client_id, kind, title, body, body_sha256, publ
   select id, 'data_sharing', 'Sharing', 'Text', sha256('Text'::bytea), '11111111-1111-1111-1111-111111111111' from clients;
 insert into authorizations (client_id, contact_id, kind, text_id, text_sha256, status)
   select t.client_id, c.id, t.kind, t.id, t.body_sha256, 'granted' from authorization_texts t join contacts c on c.client_id = t.client_id;
+-- document links (made by members; the service-role link functions record uploads and authorizations): a link per contact, and a
+-- requested document
+insert into document_links (client_id, contact_id, token_hash, expires_at)
+  select client_id, id, sha256(convert_to('rls-' || id, 'UTF8')), now() + interval '14 days' from contacts;
+insert into document_requests (client_id, link_id, kind, position, title, class)
+  select client_id, id, 'document', 1, 'Bank statements', 'bank_statement' from document_links;
 
 create temp table fx as
 select
@@ -337,7 +343,7 @@ select is(
               when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'audit_log', 'client_grants',
                                  'vault_documents', 'vault_values', 'vault_access_log', 'authorizations') then 'SELECT'
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts') then 'INSERT,SELECT'
-              when c.relname in ('client_billing', 'agency_offer', 'proposals') then 'INSERT,SELECT,UPDATE'
+              when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests') then 'INSERT,SELECT,UPDATE'
               else 'DELETE,INSERT,SELECT,UPDATE'
             end),
   0::bigint, 'every table has exactly the policy verbs it is meant to allow');

@@ -25,6 +25,8 @@ export const UPKEEP_DUE_DAYS = 30;
 // 25 MB a file and 50 files a link [A] (spec §7 "Uploads"); vault_documents.size_bytes and document_links.uploads check the same numbers.
 export const LINK_MAX_FILE_BYTES = 25 * 1024 * 1024;
 export const LINK_MAX_FILES = 50;
+// A link asks for at most 50 items (documents, stips, authorizations) [A]; document_requests.position checks the same number.
+export const LINK_MAX_ITEMS = 50;
 // A vault download's signed URL lives 60 seconds [A] (spec §6 "Encryption").
 export const VAULT_URL_SECONDS = 60;
 // A new tradeline is expected on the business credit file 90 days after approval, shown as a "vendor-reported estimate"

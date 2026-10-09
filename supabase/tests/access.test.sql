@@ -76,6 +76,11 @@ insert into authorization_texts (client_id, kind, title, body, body_sha256, publ
   select id, 'data_sharing', 'Sharing', 'Text', sha256('Text'::bytea), '11111111-1111-1111-1111-111111111111' from clients;
 insert into authorizations (client_id, contact_id, kind, text_id, text_sha256, status)
   select t.client_id, c.id, t.kind, t.id, t.body_sha256, 'granted' from authorization_texts t join contacts c on c.client_id = t.client_id;
+-- document links: a link per contact, and a requested document
+insert into document_links (client_id, contact_id, token_hash, expires_at)
+  select client_id, id, sha256(convert_to('access-' || id, 'UTF8')), now() + interval '14 days' from contacts;
+insert into document_requests (client_id, link_id, kind, position, title, class)
+  select client_id, id, 'document', 1, 'Bank statements', 'bank_statement' from document_links;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',

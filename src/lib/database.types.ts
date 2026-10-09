@@ -363,6 +363,82 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
+                },"document_links": {
+                  Row: {
+                    "client_id": number,"contact_id": number,"created_at": string,"created_by": string | null,"expires_at": string,"id": number,"opportunity_id": number | null,"revoked_at": string | null,"token_hash": string,"updated_at": string,"uploads": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"contact_id": number,"created_at"?: string,"created_by"?: string | null,"expires_at": string,"id"?: never,"opportunity_id"?: number | null,"revoked_at"?: string | null,"token_hash": string,"updated_at"?: string,"uploads"?: number
+                  }
+                  Update: {
+                    "client_id"?: number,"contact_id"?: number,"created_at"?: string,"created_by"?: string | null,"expires_at"?: string,"id"?: never,"opportunity_id"?: number | null,"revoked_at"?: string | null,"token_hash"?: string,"updated_at"?: string,"uploads"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "document_links_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "document_links_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "document_links_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"document_requests": {
+                  Row: {
+                    "authorization_id": number | null,"authorization_kind": string | null,"class": string | null,"client_id": number,"created_at": string,"id": number,"kind": string,"link_id": number,"offer_id": number | null,"position": number,"reason": string | null,"received_at": string | null,"scope": NonNullable<Json>,"status": string,"stip_id": number | null,"text_id": number | null,"title": string | null,"updated_at": string,"vault_document_id": number | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "authorization_id"?: number | null,"authorization_kind"?: string | null,"class"?: string | null,"client_id": number,"created_at"?: string,"id"?: never,"kind": string,"link_id": number,"offer_id"?: number | null,"position": number,"reason"?: string | null,"received_at"?: string | null,"scope"?: NonNullable<Json>,"status"?: string,"stip_id"?: number | null,"text_id"?: number | null,"title"?: string | null,"updated_at"?: string,"vault_document_id"?: number | null
+                  }
+                  Update: {
+                    "authorization_id"?: number | null,"authorization_kind"?: string | null,"class"?: string | null,"client_id"?: number,"created_at"?: string,"id"?: never,"kind"?: string,"link_id"?: number,"offer_id"?: number | null,"position"?: number,"reason"?: string | null,"received_at"?: string | null,"scope"?: NonNullable<Json>,"status"?: string,"stip_id"?: number | null,"text_id"?: number | null,"title"?: string | null,"updated_at"?: string,"vault_document_id"?: number | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "document_requests_client_id_authorization_id_fkey"
+      columns: ["client_id","authorization_id"]
+isOneToOne: false
+      referencedRelation: "authorizations"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "document_requests_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "document_requests_client_id_link_id_fkey"
+      columns: ["client_id","link_id"]
+isOneToOne: false
+      referencedRelation: "document_links"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "document_requests_client_id_text_id_fkey"
+      columns: ["client_id","text_id"]
+isOneToOne: false
+      referencedRelation: "authorization_texts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "document_requests_client_id_vault_document_id_fkey"
+      columns: ["client_id","vault_document_id"]
+isOneToOne: false
+      referencedRelation: "vault_documents"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"field_definitions": {
                   Row: {
                     "client_id": number,"created_at": string,"id": number,"key": string,"label": string,"object": string,"options": Json | null,"position": number,"required": boolean,"type": string,"updated_at": string
@@ -852,6 +928,12 @@ isOneToOne: false
 "create_client_with_pack":
 { Args: { "p_agency_id": number,"p_location": Json,"p_name": string,"p_pack_key": string,"p_pack_version": number,"p_timezone": string }; Returns: number
                            },
+"document_link_create":
+{ Args: { "p_client_id": number,"p_contact_id": number,"p_due_at": string,"p_expires_at": string,"p_items": Json,"p_opportunity_id": number,"p_token_hash": string }; Returns: number
+                           },
+"document_request_review":
+{ Args: { "p_reason": string,"p_request_id": number,"p_status": string }; Returns: undefined
+                           },
 "find_shared_contact":
 { Args: { "p_client_id": number,"p_email"?: string,"p_exclude": number,"p_phone"?: string }; Returns: number
                            },
@@ -871,6 +953,17 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_fill_only"?: boolean,"p_rows": Json }; Returns: {
               "contact_id": number,"created": boolean,"idx": number,"tags_dropped": number
             }[]
+                           },
+"link_authorize":
+{ Args: { "p_client_id": number,"p_ip": string,"p_link_id": number,"p_request_id": number,"p_user_agent": string }; Returns: number
+                           },
+"link_document_begin":
+{ Args: { "p_client_id": number,"p_kek_version": string,"p_link_id": number,"p_mime": string,"p_request_id": number,"p_size": number,"p_wrapped_key": string }; Returns: {
+              "class": string,"id": number,"storage_path": string
+            }[]
+                           },
+"link_document_complete":
+{ Args: { "p_client_id": number,"p_document_id": number,"p_link_id": number }; Returns: undefined
                            },
 "move_opportunity":
 { Args: { "p_opportunity_id": number,"p_stage_id": number }; Returns: undefined

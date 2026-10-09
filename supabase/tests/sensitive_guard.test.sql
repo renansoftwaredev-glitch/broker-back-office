@@ -132,7 +132,8 @@ select is(array[private.luhn('79927398713'), private.luhn('79927398710'), privat
   'luhn: digits only, the standard check');
 select is(
   (select array_agg(tgrelid::regclass::text order by tgrelid::regclass::text) from pg_trigger where tgname = 'reject_sensitive' and not tgisinternal),
-  '{activities,authorizations,companies,contacts,opportunities,tasks}', 'the guard runs on activities, authorizations (revocation notes, Funding Task 10), companies, contacts, opportunities and tasks');
+  '{activities,authorizations,companies,contacts,document_requests,opportunities,tasks}',
+  'the guard runs on activities, authorizations (revocation notes, Funding Task 10), companies, contacts, document_requests (titles; reasons have their own trigger, Funding Task 11), opportunities and tasks');
 select is(
   (select array_agg(p.proname::text order by p.proname) from pg_proc p
    where p.pronamespace = 'private'::regnamespace and p.proname in ('luhn', 'sensitive_kind', 'json_strings', 'reject_sensitive')
