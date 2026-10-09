@@ -76,31 +76,28 @@
         "Text outside quiet hours"
       ]
     },
-    "kpis": ["new_guests", "repeat_rate", "regulars_and_vips", "at_risk_guests", "average_check", "campaign_revenue", "loyalty_enrollment", "review_rating"],
-    "roi_inputs": {
-      "inputs": [
-        { "name": "calls_or_carts_per_month", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "missed_or_abandoned_share", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "recovery_rate", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "average_order_value", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "new_loyalty_enrollees_per_month", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "extra_return_rate", "conservative": null, "base": null, "source": "set per client; Toast (vendor): loyalty enrollment lifts return rate from about 7% to about 30%" },
-        { "name": "average_check", "conservative": null, "base": null, "source": "set per client; no reliable independent restaurant or boutique averages exist" },
-        { "name": "lapsed_guests", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "win_back_rate", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "visits_per_year", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "expected_active_years", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "gross_margin", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "extra_catering_orders_per_month", "conservative": null, "base": null, "source": "set per client (the restaurant research assumes 1 to 2)" },
-        { "name": "average_catering_order", "conservative": 420, "base": 420, "source": "ezCater report (vendor, 2,300+ respondents incl. 669 operators): average business catering order $420 for 25 people, via FSR Magazine: https://www.fsrmagazine.com/industry-news/ezcater-report-workplace-food-becomes-significant-revenue-source; replace with the client's own figure" }
-      ],
-      "formulas": [
-        "recovered_calls_or_carts = calls_or_carts_per_month * missed_or_abandoned_share * recovery_rate * average_order_value",
-        "catering_follow_up = extra_catering_orders_per_month * average_catering_order",
-        "second_purchase = new_loyalty_enrollees_per_month * extra_return_rate * average_check",
-        "win_back = lapsed_guests * win_back_rate * average_check",
-        "customer_lifetime_value = average_check * visits_per_year * expected_active_years * gross_margin"
-      ]
-    }
+    "kpis": ["new_guests", "repeat_rate", "regulars_and_vips", "at_risk_guests", "average_check", "campaign_revenue", "loyalty_enrollment", "review_rating"]
+  },
+  "roi": {
+    "unit": { "input": "average_check", "label": "visit" },
+    "inputs": [
+      { "key": "calls_or_carts_per_month", "label": "Calls or carts per month", "unit": "count", "conservative": null, "base": null, "basis": "business", "source": "set per client", "deal_field": "monthly_inbound_calls", "what_if": true },
+      { "key": "missed_or_abandoned_share", "label": "Missed or abandoned share", "unit": "share", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "recovery_rate", "label": "Recovery rate", "unit": "share", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "average_order_value", "label": "Average order value", "unit": "money", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "new_loyalty_enrollees_per_month", "label": "New loyalty enrollees per month", "unit": "count", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "extra_return_rate", "label": "Extra return rate", "unit": "share", "conservative": null, "base": null, "basis": "business", "source": "set per client; Toast (vendor): loyalty enrollment lifts return rate from about 7% to about 30%" },
+      { "key": "average_check", "label": "Average check", "unit": "money", "conservative": null, "base": null, "basis": "business", "source": "set per client; no reliable independent restaurant or boutique averages exist", "deal_field": "average_job_value", "what_if": true },
+      { "key": "lapsed_guests", "label": "Lapsed guests", "unit": "count", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "win_back_rate", "label": "Share of lapsed guests won back a month", "unit": "share", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "extra_catering_orders_per_month", "label": "Extra catering orders per month", "unit": "count", "conservative": null, "base": null, "basis": "business", "source": "set per client (the restaurant research assumes 1 to 2)" },
+      { "key": "average_catering_order", "label": "Average catering order", "unit": "money", "conservative": 420, "base": 420, "basis": "assumption", "source": "ezCater report (vendor, 2,300+ respondents incl. 669 operators): average business catering order $420 for 25 people, via FSR Magazine: https://www.fsrmagazine.com/industry-news/ezcater-report-workplace-food-becomes-significant-revenue-source; replace with the client's own figure", "url": "https://www.fsrmagazine.com/industry-news/ezcater-report-workplace-food-becomes-significant-revenue-source", "research_basis": "3P", "note": "ezCater's survey found an average business catering order of $420 for 25 people, as reported by FSR Magazine; ezCater's own release could not be read. Replace it with the client's own figure." }
+    ],
+    "estimates": [
+      { "key": "recovered_calls_or_carts", "section": "money", "period": "month", "module": "ai_agents", "need": "Calls and carts nobody answers", "why": "Set from your own call log and store data", "why_source": "Assumption", "formula": "calls_or_carts_per_month * missed_or_abandoned_share * recovery_rate * average_order_value" },
+      { "key": "catering_follow_up", "section": "money", "period": "month", "module": "campaigns", "need": "Catering inquiries not followed up", "why": "An average business catering order is $420 for 25 people", "why_source": "ezCater report via FSR Magazine (vendor)", "formula": "extra_catering_orders_per_month * average_catering_order" },
+      { "key": "second_purchase", "section": "money", "period": "month", "module": "campaigns", "need": "First-time guests who never return", "why": "Loyalty enrollment lifts the return rate from about 7% to about 30%", "why_source": "Toast (vendor)", "formula": "new_loyalty_enrollees_per_month * extra_return_rate * average_check" },
+      { "key": "win_back", "section": "money", "period": "month", "module": "campaigns", "need": "Lapsed guests", "why": "Set from your own guest list", "why_source": "Assumption", "formula": "lapsed_guests * win_back_rate * average_check" }
+    ]
   }
 }

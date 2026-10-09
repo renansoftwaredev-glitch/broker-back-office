@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { loadAllPacks } from "@/lib/packs/load";
 import { mergePack } from "@/lib/packs/merge";
-import type { PackDefinition, PackOverlay } from "@/lib/packs/schema";
+import type { PackDefinition, PackOverlay, RoiBlock } from "@/lib/packs/schema";
 
 const stage = (key: string, kind: "open" | "won" | "lost") => ({ key, name: key, kind });
 const pipe = (key: string, name = key): PackDefinition["pipelines"][number] => ({
@@ -120,6 +120,18 @@ describe("mergePack", () => {
 
   test("an overlay checklist that names no stage of the merged pack is rejected", () => {
     expect(() => mergePack(base, ov({ checklists: { jobs: { nope: [{ title: "B", due_in_days: 2 }] } } }))).toThrow(/names no stage of this pack/);
+  });
+
+  test("roi: an overlay's block replaces the base's, a base block is inherited, and absent in both stays absent", () => {
+    const block = (need: string): RoiBlock => ({
+      unit: { input: "v", label: "job" },
+      inputs: [{ key: "v", label: "Job value", unit: "money", conservative: null, base: null, basis: "business", source: "set per client" }],
+      estimates: [{ key: "e", section: "money", period: "month", module: "ai_agents", need, why: "Ours", why_source: "Assumption", formula: "v" }],
+    });
+    expect("roi" in mergePack(base, ov())).toBe(false);
+    expect(mergePack({ ...base, roi: block("base") }, ov()).roi).toEqual(block("base"));
+    expect(mergePack(base, ov({ roi: block("overlay") })).roi).toEqual(block("overlay"));
+    expect(mergePack({ ...base, roi: block("base") }, ov({ roi: block("overlay") })).roi).toEqual(block("overlay"));
   });
 
   test("rejects an overlay that targets a different base", () => {

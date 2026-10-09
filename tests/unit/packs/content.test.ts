@@ -2,6 +2,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { loadAllPacks } from "@/lib/packs/load";
+import { estimateRestsOnAssumption, roiSchema } from "@/lib/packs/schema";
+import { parseFormula } from "@/lib/proposals/formula";
+import { TEXT_BACK } from "@/lib/proposals/modules";
 import { segmentFilterSchema } from "@/lib/segments/schema";
 
 const packs = loadAllPacks();
@@ -104,41 +107,58 @@ describe.each(packs.map((p) => [p.key, p] as const))("pack %s", (_key, p) => {
     }
   });
 
-  test("has pipelines, tags, flags and the four extension blocks", () => {
+  test("has pipelines, tags, flags, the three extension blocks and an ROI block", () => {
     expect(p.pipelines.length).toBeGreaterThan(0);
     expect(p.tags.length).toBeGreaterThan(0);
     expect(p.compliance_flags.length).toBeGreaterThan(0);
     for (const name of [...p.tags, ...p.compliance_flags]) expect(name).toMatch(/^[a-z0-9_]+$/);
-    expect(Object.keys(p.extensions)).toEqual(expect.arrayContaining(["ai_scripts", "kpis", "roi_inputs", "modules"]));
+    expect(Object.keys(p.extensions)).toEqual(expect.arrayContaining(["ai_scripts", "kpis", "modules"]));
+    expect(p.extensions).not.toHaveProperty("roi_inputs");
+    expect(p.roi).toBeDefined();
   });
 });
 
-describe.each(packs.map((p) => [p.key, p] as const))("pack %s roi_inputs", (_key, p) => {
-  const roi = p.extensions.roi_inputs as { inputs: Record<string, unknown>[]; formulas: string[] };
+describe.each(packs.map((p) => [p.key, p] as const))("pack %s roi", (_key, p) => {
+  test("the block is valid on its own", () => expect(roiSchema.safeParse(p.roi).success).toBe(true));
 
-  test("every input has the same shape and a source", () => {
-    expect(roi.inputs.length).toBeGreaterThan(0);
-    for (const input of roi.inputs) {
-      expect(Object.keys(input).sort(), String(input.name)).toEqual(["base", "conservative", "name", "source"]);
-      expect(input.name).toMatch(/^[a-z][a-z0-9_]*$/);
-      expect(typeof input.source === "string" && input.source.length > 0, `${input.name} source`).toBe(true);
-      for (const v of [input.conservative, input.base]) expect(v === null || typeof v === "number", `${input.name} value`).toBe(true);
-    }
-    const names = roi.inputs.map((i) => i.name);
-    expect(new Set(names).size).toBe(names.length);
+  test("no ROI text mentions missed-call text-back", () => {
+    const texts = [...p.roi!.inputs.flatMap((i) => [i.label, i.source, i.note ?? ""]), ...p.roi!.estimates.flatMap((e) => [e.need, e.why, e.why_source])];
+    for (const t of texts) expect(TEXT_BACK.test(t), t).toBe(false);
   });
 
-  test("every variable used in a formula has an input row", () => {
-    const names = new Set(roi.inputs.map((i) => i.name));
-    expect(roi.formulas.length).toBeGreaterThan(0);
-    for (const formula of roi.formulas) {
-      const [driver, expression, ...rest] = formula.split(" = ");
-      expect(rest, formula).toEqual([]);
-      expect(driver, formula).toMatch(/^[a-z][a-z0-9_]*$/);
-      const variables = expression?.match(/[a-z][a-z0-9_]*/g) ?? [];
-      expect(variables.length, formula).toBeGreaterThan(0);
-      for (const v of variables) expect(names.has(v), `${formula}: no input "${v}"`).toBe(true);
+  // Ledger PG4: every pack formula fits the evaluator's bounds (500 characters, 100 tokens, depth 10), which parseFormula enforces.
+  test("every formula parses with the Task 1 evaluator and names only inputs of the pack", () => {
+    const keys = new Set(p.roi!.inputs.map((i) => i.key));
+    expect(p.roi!.estimates.length).toBeGreaterThan(0);
+    for (const e of p.roi!.estimates) {
+      expect(e.formula.length, e.key).toBeLessThanOrEqual(500);
+      const parsed = parseFormula(e.formula);
+      expect(parsed.names.length, e.key).toBeGreaterThan(0);
+      for (const name of parsed.names) expect(keys.has(name), `${e.key} names ${name}`).toBe(true);
     }
+  });
+
+  // Ledger PG5(b): an input is the prospect's own figure, a source (research basis V, with a link) or an assumption.
+  test("every input is own, a V source with a link, or an assumption whose weaker source stays in a note", () => {
+    for (const i of p.roi!.inputs) {
+      if (i.basis === "sourced") expect([i.research_basis, typeof i.url], i.key).toEqual(["V", "string"]);
+      if (i.basis === "business") expect([i.research_basis, i.note, i.conservative, i.base], i.key).toEqual([undefined, undefined, null, null]);
+      if (i.research_basis && i.research_basis !== "V") expect([i.basis, Boolean(i.note)], i.key).toEqual(["assumption", true]);
+      expect(i.source.length, `${i.key} source`).toBeGreaterThan(0);
+    }
+  });
+
+  // cost_per_hour is applied by the builder to a time estimate's hours, so no formula names it.
+  test("input keys are unique and every input is used by a formula", () => {
+    const used = new Set(p.roi!.estimates.flatMap((e) => parseFormula(e.formula).names));
+    const keys = p.roi!.inputs.map((i) => i.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    for (const k of keys) if (k !== "cost_per_hour") expect(used.has(k), `${p.key}.${k} is never used`).toBe(true);
+  });
+
+  test("a deal field maps to at most one input", () => {
+    const fields = p.roi!.inputs.flatMap((i) => (i.deal_field ? [i.deal_field] : []));
+    expect(new Set(fields).size).toBe(fields.length);
   });
 });
 
@@ -148,18 +168,23 @@ describe("fact-check corrections", () => {
     readdirSync(join("packs", dir)).filter((f) => f.endsWith(".json")).map((f) => [`${dir}/${f}`, readFileSync(join("packs", dir, f), "utf8")] as const),
   );
 
+  // A banned figure is only a match when it is not the tail of a longer number (the law-firm survey's 59.86% is not the 86%).
+  const standalone = (text: string, banned: string) => {
+    for (let at = text.indexOf(banned); at !== -1; at = text.indexOf(banned, at + 1)) if (!/[\d.,]/.test(text[at - 1] ?? "")) return true;
+    return false;
+  };
   test.each(["51%", "86%", "52,000", "$25–$300", "$25-$300"])("no pack JSON contains %s", (banned) => {
-    for (const [name, text] of files) expect(text, name).not.toContain(banned);
+    for (const [name, text] of files) expect(standalone(text, banned), name).toBe(false);
   });
 
-  const input = (key: string, name: string) =>
-    (pack(key).extensions.roi_inputs as { inputs: { name: string; conservative: number | null; base: number | null; source: string }[] }).inputs.find((i) => i.name === name)!;
+  const input = (key: string, name: string) => pack(key).roi!.inputs.find((i) => i.key === name)!;
 
   test("missed-caller loss is the 0.50 assumption and the plumbing ticket is the sourced $341", () => {
     for (const key of ["job-estimate", "hvac", "plumbing"]) {
       const loss = input(key, "unanswered_callers_who_go_elsewhere");
       expect([loss.conservative, loss.base], key).toEqual([0.5, 0.5]);
       expect(loss.source, key).toMatch(/^assumption/);
+      expect(loss.basis, key).toBe("assumption");
     }
     expect(input("plumbing", "value_of_a_recovered_job").base).toBe(341);
   });
@@ -169,6 +194,7 @@ describe("fact-check corrections", () => {
     const loss = input("appointment", "share_of_missed_callers_who_do_not_call_back");
     expect([loss.conservative, loss.base]).toEqual([0.5, 0.5]);
     expect(loss.source).toMatch(/^assumption/);
+    expect(loss.basis).toBe("assumption");
     expect(loss.source).not.toMatch(/85/);
   });
 
@@ -265,4 +291,114 @@ test("ai-agency: checklist order keeps the A2P gate and the contract check befor
   expect(index(at("sales", "contract_out"), "Check the contract covers")).toBe(-1);
   expect(at("delivery", "soft_launch")).toContainEqual({ title: "Confirm A2P is approved, or keep text follow-ups off until it is", due_in_days: 0 });
   expect(JSON.stringify(p.checklists)).not.toContain("A2P rejects mismatches");
+});
+
+test("the four industries an AI-agency deal can name all have an ROI block", () => {
+  for (const name of ["HVAC", "Plumbing", "Roofing", "Law firm"]) expect(loadAllPacks().find((p) => p.name === name)?.roi, name).toBeDefined();
+});
+
+test("HVAC keeps the kit's figures, labels and deal fields", () => {
+  const i = (k: string) => pack("hvac").roi!.inputs.find((x) => x.key === k)!;
+  expect(i("value_of_a_recovered_job")).toMatchObject({ conservative: 250, base: 350, basis: "sourced", unit: "money", deal_field: "average_job_value", url: "https://www.homeadvisor.com/cost/heating-and-cooling/repair-an-hvac-system/" });
+  expect(i("share_of_calls_not_reaching_a_person")).toMatchObject({ conservative: 0.14, base: 0.48, basis: "sourced", unit: "share" });
+  expect(i("inbound_calls_per_month")).toMatchObject({ conservative: 400, base: 400, basis: "assumption", deal_field: "monthly_inbound_calls" });
+  expect(i("cost_per_hour")).toMatchObject({ label: "Hourly wage", conservative: 20, base: 25 });
+  expect(pack("hvac").roi!.estimates.find((e) => e.key === "staff_hours_saved")).toMatchObject({ section: "time", formula: "office_hours_saved_per_month" });
+});
+
+test("the wage input is cost_per_hour in every pack", () => {
+  for (const p of packs) expect(p.roi!.inputs.some((i) => /hourly_value|staff_cost_per_hour/.test(i.key)), p.key).toBe(false);
+});
+
+test("membership counts first-year dues through a labelled input, not a bare 12 (F8)", () => {
+  const roi = pack("membership").roi!;
+  expect(roi.estimates.find((e) => e.key === "faster_lead_response")).toMatchObject({ formula: "new_leads_per_month * extra_lead_conversion * monthly_price * months_of_dues_counted", need: "Inquiries never answered (first-year dues of each month's extra members)" });
+  expect(roi.inputs.find((i) => i.key === "months_of_dues_counted")).toMatchObject({ label: "Months of dues counted per new member", unit: "count", conservative: 12, base: 12, basis: "assumption" });
+  expect(roi.unit).toEqual({ input: "monthly_price", label: "membership month" });
+  for (const p of packs) for (const e of p.roi!.estimates) expect(e.formula, `${p.key}.${e.key}`).not.toMatch(/\*\s*12\b/);
+});
+
+test("consult and visit name their periods (F9)", () => {
+  const consult = pack("consult").roi!;
+  expect(consult.estimates.find((e) => e.key === "extra_closings")!.formula).toBe("extra_deals_per_year * value_per_deal / 12");
+  expect(consult.estimates.find((e) => e.key === "recurring_recapture")!.formula).toBe("book_size * extra_annual_retention_rate / 12 * value_per_deal");
+  expect(pack("visit").roi!.inputs.find((i) => i.key === "win_back_rate")!.label).toBe("Share of lapsed guests won back a month");
+});
+
+test("links stop before ; , or ) (F20)", () => {
+  for (const p of packs) for (const i of p.roi!.inputs) if (i.url) expect(i.url, `${p.key}.${i.key}`).toMatch(/^https:\/\/[^\s;,)]+$/);
+});
+
+test("each pack marks the prospect's own figures as what-if inputs", () => {
+  const marked = Object.fromEntries(packs.map((p) => [p.key, p.roi!.inputs.filter((i) => i.what_if).map((i) => i.key)]));
+  const jobs = ["inbound_calls_per_month", "value_of_a_recovered_job", "office_hours_saved_per_month"];
+  const b2b = ["calls_booked_per_month", "deal_value", "office_hours_saved_per_month"];
+  expect(marked).toEqual({
+    appointment: ["inbound_calls_per_month", "value_per_new_client", "appointments_per_month", "no_show_rate", "office_hours_saved_per_month"],
+    b2b, "ai-agency": b2b, consult: ["inquiries_per_month", "value_per_client", "office_hours_saved_per_month"],
+    "job-estimate": jobs, hvac: jobs, plumbing: jobs,
+    membership: ["new_leads_per_month", "monthly_price", "office_hours_saved_per_month"],
+    visit: ["calls_or_carts_per_month", "average_check"],
+    roofing: ["average_roof_job_value", "office_hours_saved_per_month"],
+    "law-firm": ["new_matter_calls_per_month", "fee_per_retained_client", "intake_hours_saved_per_month"],
+  });
+});
+
+// Ledger PG5(b): a benchmark is a source only at research basis V. These two lists are pinned so that moving a figure between "source"
+// and "assumption", or an estimate between shown and hidden by default, is a deliberate edit.
+test("the inputs recorded as sources are the benchmarks read on the source's own page", () => {
+  const b2b = ["extra_show_rate"];
+  const jobs = ["share_of_calls_not_reaching_a_person", "leads_that_convert_when_answered"];
+  const sourced = Object.fromEntries(packs.map((p) => [p.key, p.roi!.inputs.filter((i) => i.basis === "sourced").map((i) => i.key)]));
+  expect(sourced).toEqual({
+    appointment: [], b2b, "ai-agency": b2b, consult: [], "job-estimate": jobs, membership: [], visit: [],
+    hvac: [...jobs, "value_of_a_recovered_job", "replacement_system_value"],
+    plumbing: ["leads_that_convert_when_answered"],
+    roofing: [], "law-firm": [],
+  });
+  // Every benchmark that is not a source says why in its note.
+  for (const p of packs) for (const i of p.roi!.inputs) if (i.research_basis && i.basis !== "sourced") expect(i.note, `${p.key}.${i.key}`).toBeTruthy();
+});
+
+test("the estimates that rest on an assumption (hidden by default) are pinned per pack", () => {
+  const rests = Object.fromEntries(packs.map((p) => [p.key, p.roi!.estimates.filter((e) => estimateRestsOnAssumption(e, p.roi!.inputs)).map((e) => e.key)]));
+  expect(rests).toEqual({
+    appointment: ["missed_calls_recovered"],
+    b2b: [], "ai-agency": [], consult: [],
+    "job-estimate": ["missed_calls_recovered", "membership_retention", "staff_hours_saved"],
+    membership: ["faster_lead_response", "churn_saves"],
+    visit: ["catering_follow_up"],
+    hvac: ["missed_calls_recovered", "unsold_estimate_follow_up", "membership_renewals", "staff_hours_saved"],
+    plumbing: ["missed_calls_recovered", "large_ticket_follow_up", "membership_renewals", "staff_hours_saved"],
+    roofing: ["speed_to_lead", "unsold_proposal_follow_up", "staff_hours_saved"],
+    "law-firm": ["missed_calls_recovered", "faster_form_and_chat_response", "intake_hours_saved"],
+  });
+});
+
+test("each pack's estimates are the ones in the plan, in order, with their section and module", () => {
+  const list = (key: string) => pack(key).roi!.estimates.map((e) => `${e.key}:${e.section}:${e.module}`);
+  const b2b = ["show_rate_lift:money:campaigns", "new_engagements:money:campaigns", "retention:money:campaigns", "hours_saved:time:ai_agents"];
+  expect(list("appointment")).toEqual(["missed_calls_recovered:money:ai_agents", "no_show_savings:money:campaigns", "reactivation_revenue:money:campaigns", "staff_hours_saved:time:ai_agents"]);
+  expect(list("b2b")).toEqual(b2b);
+  expect(list("ai-agency")).toEqual(b2b);
+  expect(list("consult")).toEqual(["missed_calls_recovered:money:ai_agents", "extra_closings:money:campaigns", "recurring_recapture:money:campaigns", "hours_saved:time:ai_agents"]);
+  expect(list("job-estimate")).toEqual(["missed_calls_recovered:money:ai_agents", "estimate_follow_up:money:campaigns", "membership_retention:money:campaigns", "staff_hours_saved:time:ai_agents"]);
+  expect(list("membership")).toEqual(["faster_lead_response:money:ai_agents", "failed_payment_recovery:money:billing", "churn_saves:money:campaigns", "win_back:money:campaigns", "staff_hours_saved:time:ai_agents"]);
+  expect(list("visit")).toEqual(["recovered_calls_or_carts:money:ai_agents", "catering_follow_up:money:campaigns", "second_purchase:money:campaigns", "win_back:money:campaigns"]);
+  expect(list("hvac")).toEqual(["missed_calls_recovered:money:ai_agents", "unsold_estimate_follow_up:money:campaigns", "membership_renewals:money:campaigns", "staff_hours_saved:time:ai_agents"]);
+  expect(list("plumbing")).toEqual(["missed_calls_recovered:money:ai_agents", "large_ticket_follow_up:money:campaigns", "membership_renewals:money:campaigns", "staff_hours_saved:time:ai_agents"]);
+  expect(list("roofing")).toEqual(["speed_to_lead:money:ai_agents", "unsold_proposal_follow_up:money:campaigns", "staff_hours_saved:time:ai_agents"]);
+  expect(list("law-firm")).toEqual(["missed_calls_recovered:money:ai_agents", "faster_form_and_chat_response:money:inbox", "intake_hours_saved:time:ai_agents"]);
+  // The dropped value metric (visit's customer lifetime value) is not an estimate or an input.
+  expect(pack("visit").roi!.estimates.some((e) => e.key === "customer_lifetime_value")).toBe(false);
+  expect(pack("visit").roi!.inputs.some((i) => ["visits_per_year", "expected_active_years", "gross_margin"].includes(i.key))).toBe(false);
+});
+
+test("the unit of each pack is a money input with the plan's label", () => {
+  expect(Object.fromEntries(packs.map((p) => [p.key, `${p.roi!.unit.input} / ${p.roi!.unit.label}`]))).toEqual({
+    appointment: "value_per_new_client / new client", b2b: "deal_value / deal", "ai-agency": "deal_value / deal", consult: "value_per_client / client",
+    "job-estimate": "value_of_a_recovered_job / job", membership: "monthly_price / membership month", visit: "average_check / visit",
+    hvac: "value_of_a_recovered_job / job", plumbing: "value_of_a_recovered_job / job", roofing: "average_roof_job_value / roof job",
+    "law-firm": "fee_per_retained_client / retained client",
+  });
 });

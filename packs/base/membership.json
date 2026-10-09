@@ -132,29 +132,31 @@
         "Call with an AI voice without consent"
       ]
     },
-    "kpis": ["cost_per_acquired_member", "lead_to_booked_rate", "show_rate", "close_rate", "monthly_churn", "visits_per_member_per_week", "failed_payment_rate", "recovered_revenue"],
-    "roi_inputs": {
-      "inputs": [
-        { "name": "new_leads_per_month", "conservative": null, "base": null, "source": "set per client; research: 3-6 of every 100 paid leads become members" },
-        { "name": "extra_lead_conversion", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "monthly_price", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "active_members", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "uncollected_share", "conservative": null, "base": null, "source": "set per client; research: failed payments drive up to 1 in 3 gym cancellations (ABC Fitness 2025)" },
-        { "name": "recovered_share", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "monthly_churn", "conservative": 0.034, "base": 0.034, "source": "HFA 2025: 66.4% annual retention, about 3.4% a month by simple compounding (inference)" },
-        { "name": "relative_churn_reduction", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "extra_months_kept", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "rejoins_per_month", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "office_hours_saved_per_month", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "cost_per_hour", "conservative": null, "base": null, "source": "set per client" }
-      ],
-      "formulas": [
-        "faster_lead_response = new_leads_per_month * extra_lead_conversion * monthly_price * 12",
-        "failed_payment_recovery = active_members * monthly_price * uncollected_share * recovered_share",
-        "churn_saves = active_members * monthly_churn * relative_churn_reduction * extra_months_kept * monthly_price",
-        "win_back = rejoins_per_month * extra_months_kept * monthly_price",
-        "staff_hours_saved = office_hours_saved_per_month * cost_per_hour"
-      ]
-    }
+    "kpis": ["cost_per_acquired_member", "lead_to_booked_rate", "show_rate", "close_rate", "monthly_churn", "visits_per_member_per_week", "failed_payment_rate", "recovered_revenue"]
+  },
+  "roi": {
+    "unit": { "input": "monthly_price", "label": "membership month" },
+    "inputs": [
+      { "key": "new_leads_per_month", "label": "New leads per month", "unit": "count", "conservative": null, "base": null, "basis": "business", "source": "set per client; research: 3-6 of every 100 paid leads become members", "what_if": true },
+      { "key": "extra_lead_conversion", "label": "Extra lead conversion", "unit": "share", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "monthly_price", "label": "Monthly price", "unit": "money", "conservative": null, "base": null, "basis": "business", "source": "set per client", "what_if": true },
+      { "key": "months_of_dues_counted", "label": "Months of dues counted per new member", "unit": "count", "conservative": 12, "base": 12, "basis": "assumption", "source": "assumption: each extra member is counted at first-year value, 12 months of dues, as gym-health-club.md §3 does; first-year churn is not subtracted (at the pack's 3.4% monthly churn it would be about 10 months)" },
+      { "key": "active_members", "label": "Active members", "unit": "count", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "uncollected_share", "label": "Uncollected share", "unit": "share", "conservative": null, "base": null, "basis": "business", "source": "set per client; research: failed payments drive up to 1 in 3 gym cancellations (ABC Fitness 2025)" },
+      { "key": "recovered_share", "label": "Recovered share", "unit": "share", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "monthly_churn", "label": "Monthly churn", "unit": "share", "conservative": 0.034, "base": 0.034, "basis": "assumption", "source": "HFA 2025: 66.4% annual retention, about 3.4% a month by simple compounding (inference)", "research_basis": "3P", "note": "The Health & Fitness Association reports 66.4% annual member retention (global sample), as reported by ABC Fitness. 3.4% a month is our own arithmetic from it. We treat it as an assumption." },
+      { "key": "relative_churn_reduction", "label": "Relative churn reduction", "unit": "share", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "extra_months_kept", "label": "Extra months kept", "unit": "count", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "rejoins_per_month", "label": "Rejoins per month", "unit": "count", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "office_hours_saved_per_month", "label": "Office hours saved per month", "unit": "hours", "conservative": null, "base": null, "basis": "business", "source": "set per client", "what_if": true },
+      { "key": "cost_per_hour", "label": "Hourly wage", "unit": "money", "conservative": null, "base": null, "basis": "business", "source": "set per client" }
+    ],
+    "estimates": [
+      { "key": "faster_lead_response", "section": "money", "period": "month", "module": "ai_agents", "need": "Inquiries never answered (first-year dues of each month's extra members)", "why": "57% of fitness inquiries got no reply; 52% of searches happen after hours", "why_source": "KeepMe (vendor)", "formula": "new_leads_per_month * extra_lead_conversion * monthly_price * months_of_dues_counted" },
+      { "key": "failed_payment_recovery", "section": "money", "period": "month", "module": "billing", "need": "Failed payments", "why": "Failed payments drive up to 1 in 3 gym cancellations", "why_source": "ABC Fitness 2025 (vendor)", "formula": "active_members * monthly_price * uncollected_share * recovered_share" },
+      { "key": "churn_saves", "section": "money", "period": "month", "module": "campaigns", "need": "Members who quit in the first months", "why": "Annual retention is 66.4%", "why_source": "HFA 2025 via ABC Fitness (secondary)", "formula": "active_members * monthly_churn * relative_churn_reduction * extra_months_kept * monthly_price" },
+      { "key": "win_back", "section": "money", "period": "month", "module": "campaigns", "need": "Former members never invited back", "why": "Set from your own member list", "why_source": "Assumption", "formula": "rejoins_per_month * extra_months_kept * monthly_price" },
+      { "key": "staff_hours_saved", "section": "time", "period": "month", "module": "ai_agents", "need": "Front-desk hours on inquiries and billing", "why": "Hours saved are an assumption until your team logs them", "why_source": "Assumption", "formula": "office_hours_saved_per_month" }
+    ]
   }
 }

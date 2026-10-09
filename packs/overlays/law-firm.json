@@ -72,24 +72,25 @@
         "Use intake data for model training"
       ]
     },
-    "kpis": ["speed_to_first_response", "answered_call_rate", "qualified_rate", "consults_booked_and_show_rate", "consult_to_retained_rate", "cost_per_signed_case", "average_fee", "sol_risk_alerts"],
-    "roi_inputs": {
-      "inputs": [
-        { "name": "new_matter_calls_per_month", "conservative": 60, "base": 60, "source": "assumption" },
-        { "name": "share_of_calls_not_answered", "conservative": 0.3, "base": 0.6, "source": "Clio 2024 mystery shop: only 40% of firms answered the phone (base is 60%); conservative 30% is an assumption" },
-        { "name": "unanswered_callers_who_contact_another_firm", "conservative": 0.57, "base": 0.57, "source": "Clio 2019 (pre-2024): 57% contact multiple firms" },
-        { "name": "callers_who_qualify", "conservative": 0.3, "base": 0.3, "source": "assumption" },
-        { "name": "qualified_callers_who_retain", "conservative": 0.25, "base": 0.35, "source": "assumption" },
-        { "name": "fee_per_retained_client", "conservative": 3000, "base": 5000, "source": "assumption (no fee or case value in the research; PI contingency cases can be far higher). Replace with the firm's own average fee" },
-        { "name": "extra_retained_clients_per_month", "conservative": 0.5, "base": 1, "source": "assumption (Hennessey 2025: median reply 13 minutes; 26% never replied in 7 days)" },
-        { "name": "intake_hours_saved_per_month", "conservative": 20, "base": 40, "source": "assumption" },
-        { "name": "intake_staff_cost_per_hour", "conservative": 25, "base": 30, "source": "assumption" }
-      ],
-      "formulas": [
-        "missed_calls_recovered = new_matter_calls_per_month * share_of_calls_not_answered * unanswered_callers_who_contact_another_firm * callers_who_qualify * qualified_callers_who_retain * fee_per_retained_client",
-        "faster_form_and_chat_response = extra_retained_clients_per_month * fee_per_retained_client",
-        "intake_hours_saved = intake_hours_saved_per_month * intake_staff_cost_per_hour"
-      ]
-    }
+    "kpis": ["speed_to_first_response", "answered_call_rate", "qualified_rate", "consults_booked_and_show_rate", "consult_to_retained_rate", "cost_per_signed_case", "average_fee", "sol_risk_alerts"]
+  },
+  "roi": {
+    "unit": { "input": "fee_per_retained_client", "label": "retained client" },
+    "inputs": [
+      { "key": "new_matter_calls_per_month", "label": "New matter calls per month", "unit": "count", "conservative": 60, "base": 60, "basis": "assumption", "source": "assumption", "deal_field": "monthly_inbound_calls", "what_if": true },
+      { "key": "share_of_calls_not_answered", "label": "Share of calls not answered", "unit": "share", "conservative": 0.3, "base": 0.6, "basis": "assumption", "source": "Clio 2024 mystery shop: only 40% of firms answered the phone (base is 60%); conservative 30% is an assumption", "research_basis": "3P", "note": "Clio's 2024 mystery shop found 40% of firms answered the phone, as summarised by a bar-association site, so 60% went unanswered. The 30% low case is our assumption." },
+      { "key": "unanswered_callers_who_contact_another_firm", "label": "Unanswered callers who contact another firm", "unit": "share", "conservative": 0.57, "base": 0.57, "basis": "assumption", "source": "Clio 2019 (pre-2024): 57% contact multiple firms", "research_basis": "unverified", "note": "Clio's 2019 figure, from before its 2024 report. The research has no record of reading the source. We treat it as an assumption." },
+      { "key": "callers_who_qualify", "label": "Callers who qualify", "unit": "share", "conservative": 0.3, "base": 0.3, "basis": "assumption", "source": "assumption" },
+      { "key": "qualified_callers_who_retain", "label": "Qualified callers who retain", "unit": "share", "conservative": 0.25, "base": 0.35, "basis": "assumption", "source": "assumption" },
+      { "key": "fee_per_retained_client", "label": "Fee per retained client", "unit": "money", "conservative": 3000, "base": 5000, "basis": "assumption", "source": "assumption (no fee or case value in the research; PI contingency cases can be far higher). Replace with the firm's own average fee", "deal_field": "average_job_value", "what_if": true },
+      { "key": "extra_retained_clients_per_month", "label": "Extra retained clients per month", "unit": "count", "conservative": 0.5, "base": 1, "basis": "assumption", "source": "assumption (Hennessey 2025: median reply 13 minutes; 26% never replied in 7 days)" },
+      { "key": "intake_hours_saved_per_month", "label": "Intake hours saved per month", "unit": "hours", "conservative": 20, "base": 40, "basis": "assumption", "source": "assumption", "what_if": true },
+      { "key": "cost_per_hour", "label": "Hourly wage", "unit": "money", "conservative": 25, "base": 30, "basis": "assumption", "source": "assumption" }
+    ],
+    "estimates": [
+      { "key": "missed_calls_recovered", "section": "money", "period": "month", "module": "ai_agents", "need": "Intake calls nobody answers", "why": "Only 40% of firms answered the phone", "why_source": "Clio 2024 mystery shop (vendor)", "formula": "new_matter_calls_per_month * share_of_calls_not_answered * unanswered_callers_who_contact_another_firm * callers_who_qualify * qualified_callers_who_retain * fee_per_retained_client" },
+      { "key": "faster_form_and_chat_response", "section": "money", "period": "month", "module": "inbox", "need": "Web forms and chats answered slowly or never", "why": "Median first reply 13 minutes; 26% never replied in 7 days", "why_source": "Hennessey 2025 (agency)", "formula": "extra_retained_clients_per_month * fee_per_retained_client" },
+      { "key": "intake_hours_saved", "section": "time", "period": "month", "module": "ai_agents", "need": "Admin and intake time", "why": "59.86% of solo lawyers name admin their top challenge", "why_source": "2024 State of the Solo Survey, Law Week Colorado (independent)", "why_url": "https://www.lawweekcolorado.com/article/2024-state-of-the-solo-survey-findings/", "formula": "intake_hours_saved_per_month" }
+    ]
   }
 }

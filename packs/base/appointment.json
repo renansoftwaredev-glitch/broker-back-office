@@ -93,31 +93,32 @@
         "Write, filter or incentivize reviews"
       ]
     },
-    "kpis": ["new_clients_per_month", "call_answer_rate", "lead_to_booked_rate", "show_rate", "rebook_rate", "average_ticket", "reactivated_clients", "reviews_per_month"],
-    "roi_inputs": {
-      "inputs": [
-        { "name": "inbound_calls_per_month", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "share_of_calls_missed", "conservative": null, "base": null, "source": "set per client; research ranges (vendor figures): dental 20-38%, vet 25-30%" },
-        { "name": "share_of_missed_calls_from_new_clients", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "share_of_missed_callers_who_do_not_call_back", "conservative": 0.5, "base": 0.5, "source": "assumption (half of missed callers do not call back; the much higher figure repeated in dental and vet vendor notes has no traceable origin and is not used: docs/research/pain-points/dental.md)" },
-        { "name": "share_of_missed_calls_the_ai_books", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "value_per_new_client", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "appointments_per_month", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "no_show_rate", "conservative": null, "base": null, "source": "set per client; research ranges (vendor figures): PT 15-31%, vet 10-15%, salons about 20% without reminders" },
-        { "name": "share_of_no_shows_prevented", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "average_ticket", "conservative": null, "base": null, "source": "set per client; med spa figures measure different things: AmSpa 2024 State of the Industry (association) $527 average spend per visit, https://www.americanmedspa.org/blog/2024-medical-spa-state-of-the-industry-executive-report-recap; Zenoti (vendor, booking software) $216 median ticket (docs/research/pain-points/med-spa.md)" },
-        { "name": "lapsed_clients", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "monthly_reactivation_rate", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "visit_value", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "office_hours_saved_per_month", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "cost_per_hour", "conservative": null, "base": null, "source": "set per client" }
-      ],
-      "formulas": [
-        "missed_calls_recovered = inbound_calls_per_month * share_of_calls_missed * share_of_missed_calls_from_new_clients * share_of_missed_callers_who_do_not_call_back * share_of_missed_calls_the_ai_books * value_per_new_client",
-        "no_show_savings = appointments_per_month * no_show_rate * share_of_no_shows_prevented * average_ticket",
-        "reactivation_revenue = lapsed_clients * monthly_reactivation_rate * visit_value",
-        "staff_hours_saved = office_hours_saved_per_month * cost_per_hour"
-      ]
-    }
+    "kpis": ["new_clients_per_month", "call_answer_rate", "lead_to_booked_rate", "show_rate", "rebook_rate", "average_ticket", "reactivated_clients", "reviews_per_month"]
+  },
+  "roi": {
+    "unit": { "input": "value_per_new_client", "label": "new client" },
+    "inputs": [
+      { "key": "inbound_calls_per_month", "label": "Inbound calls per month", "unit": "count", "conservative": null, "base": null, "basis": "business", "source": "set per client", "deal_field": "monthly_inbound_calls", "what_if": true },
+      { "key": "share_of_calls_missed", "label": "Share of calls missed", "unit": "share", "conservative": null, "base": null, "basis": "business", "source": "set per client; research ranges (vendor figures): dental 20-38%, vet 25-30%" },
+      { "key": "share_of_missed_calls_from_new_clients", "label": "Share of missed calls from new clients", "unit": "share", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "share_of_missed_callers_who_do_not_call_back", "label": "Share of missed callers who do not call back", "unit": "share", "conservative": 0.5, "base": 0.5, "basis": "assumption", "source": "assumption (half of missed callers do not call back; the much higher figure repeated in dental and vet vendor notes has no traceable origin and is not used: docs/research/pain-points/dental.md)" },
+      { "key": "share_of_missed_calls_the_ai_books", "label": "Share of missed calls the ai books", "unit": "share", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "value_per_new_client", "label": "Value per new client", "unit": "money", "conservative": null, "base": null, "basis": "business", "source": "set per client", "what_if": true },
+      { "key": "appointments_per_month", "label": "Appointments per month", "unit": "count", "conservative": null, "base": null, "basis": "business", "source": "set per client", "what_if": true },
+      { "key": "no_show_rate", "label": "No show rate", "unit": "share", "conservative": null, "base": null, "basis": "business", "source": "set per client; research ranges (vendor figures): PT 15-31%, vet 10-15%, salons about 20% without reminders", "what_if": true },
+      { "key": "share_of_no_shows_prevented", "label": "Share of no shows prevented", "unit": "share", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "average_ticket", "label": "Average ticket", "unit": "money", "conservative": null, "base": null, "basis": "business", "source": "set per client; med spa figures measure different things: AmSpa 2024 State of the Industry (association) $527 average spend per visit, https://www.americanmedspa.org/blog/2024-medical-spa-state-of-the-industry-executive-report-recap; Zenoti (vendor, booking software) $216 median ticket (docs/research/pain-points/med-spa.md)", "url": "https://www.americanmedspa.org/blog/2024-medical-spa-state-of-the-industry-executive-report-recap", "deal_field": "average_job_value" },
+      { "key": "lapsed_clients", "label": "Lapsed clients", "unit": "count", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "monthly_reactivation_rate", "label": "Monthly reactivation rate", "unit": "share", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "visit_value", "label": "Visit value", "unit": "money", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "office_hours_saved_per_month", "label": "Office hours saved per month", "unit": "hours", "conservative": null, "base": null, "basis": "business", "source": "set per client", "what_if": true },
+      { "key": "cost_per_hour", "label": "Hourly wage", "unit": "money", "conservative": null, "base": null, "basis": "business", "source": "set per client" }
+    ],
+    "estimates": [
+      { "key": "missed_calls_recovered", "section": "money", "period": "month", "module": "ai_agents", "need": "Calls nobody answers, worst at lunch", "why": "Practices miss 20% to 38% of calls (dental) and 25% to 30% (veterinary)", "why_source": "ainora and PupPilot (vendor figures)", "formula": "inbound_calls_per_month * share_of_calls_missed * share_of_missed_calls_from_new_clients * share_of_missed_callers_who_do_not_call_back * share_of_missed_calls_the_ai_books * value_per_new_client" },
+      { "key": "no_show_savings", "section": "money", "period": "month", "module": "campaigns", "need": "No-shows", "why": "Physical-therapy no-shows run 15% to 31%", "why_source": "Kemtai (vendor)", "formula": "appointments_per_month * no_show_rate * share_of_no_shows_prevented * average_ticket" },
+      { "key": "reactivation_revenue", "section": "money", "period": "month", "module": "campaigns", "need": "Lapsed clients never invited back", "why": "No national figure; set from your own client list", "why_source": "Assumption", "formula": "lapsed_clients * monthly_reactivation_rate * visit_value" },
+      { "key": "staff_hours_saved", "section": "time", "period": "month", "module": "ai_agents", "need": "Front-desk hours on phones and confirmations", "why": "Hours saved are an assumption until your team logs them", "why_source": "Assumption", "formula": "office_hours_saved_per_month" }
+    ]
   }
 }

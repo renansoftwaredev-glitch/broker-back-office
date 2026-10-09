@@ -91,28 +91,29 @@
         "Place AI outbound calls without prior express consent"
       ]
     },
-    "kpis": ["speed_to_first_response", "answered_call_rate", "qualified_rate", "consults_held", "consult_to_signed_rate", "cost_per_signed_client", "referral_source_roi", "review_count"],
-    "roi_inputs": {
-      "inputs": [
-        { "name": "inquiries_per_month", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "share_of_inquiries_missed", "conservative": null, "base": null, "source": "set per client; the law-firm overlay uses the Clio 2024 mystery shop" },
-        { "name": "share_lost_to_competitors", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "qualify_rate", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "close_rate", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "value_per_client", "conservative": null, "base": null, "source": "set per client; not sourced for law, insurance or mortgage, so replace with the client's own number" },
-        { "name": "extra_deals_per_period", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "value_per_deal", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "book_size", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "extra_retention_rate", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "office_hours_saved_per_month", "conservative": null, "base": null, "source": "set per client" },
-        { "name": "cost_per_hour", "conservative": null, "base": null, "source": "set per client" }
-      ],
-      "formulas": [
-        "missed_calls_recovered = inquiries_per_month * share_of_inquiries_missed * share_lost_to_competitors * qualify_rate * close_rate * value_per_client",
-        "extra_closings = extra_deals_per_period * value_per_deal",
-        "recurring_recapture = book_size * extra_retention_rate * value_per_deal",
-        "hours_saved = office_hours_saved_per_month * cost_per_hour"
-      ]
-    }
+    "kpis": ["speed_to_first_response", "answered_call_rate", "qualified_rate", "consults_held", "consult_to_signed_rate", "cost_per_signed_client", "referral_source_roi", "review_count"]
+  },
+  "roi": {
+    "unit": { "input": "value_per_client", "label": "client" },
+    "inputs": [
+      { "key": "inquiries_per_month", "label": "Inquiries per month", "unit": "count", "conservative": null, "base": null, "basis": "business", "source": "set per client", "deal_field": "monthly_inbound_calls", "what_if": true },
+      { "key": "share_of_inquiries_missed", "label": "Share of inquiries missed", "unit": "share", "conservative": null, "base": null, "basis": "business", "source": "set per client; the law-firm overlay uses the Clio 2024 mystery shop" },
+      { "key": "share_lost_to_competitors", "label": "Share lost to competitors", "unit": "share", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "qualify_rate", "label": "Qualify rate", "unit": "share", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "close_rate", "label": "Close rate", "unit": "share", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "value_per_client", "label": "Value per client", "unit": "money", "conservative": null, "base": null, "basis": "business", "source": "set per client; not sourced for law, insurance or mortgage, so replace with the client's own number", "deal_field": "average_job_value", "what_if": true },
+      { "key": "extra_deals_per_year", "label": "Extra deals per year", "unit": "count", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "value_per_deal", "label": "Value per deal", "unit": "money", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "book_size", "label": "Book size", "unit": "count", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "extra_annual_retention_rate", "label": "Extra annual retention rate", "unit": "share", "conservative": null, "base": null, "basis": "business", "source": "set per client" },
+      { "key": "office_hours_saved_per_month", "label": "Office hours saved per month", "unit": "hours", "conservative": null, "base": null, "basis": "business", "source": "set per client", "what_if": true },
+      { "key": "cost_per_hour", "label": "Hourly wage", "unit": "money", "conservative": null, "base": null, "basis": "business", "source": "set per client" }
+    ],
+    "estimates": [
+      { "key": "missed_calls_recovered", "section": "money", "period": "month", "module": "ai_agents", "need": "Inquiries nobody answers", "why": "Set from your own call log", "why_source": "Assumption", "formula": "inquiries_per_month * share_of_inquiries_missed * share_lost_to_competitors * qualify_rate * close_rate * value_per_client" },
+      { "key": "extra_closings", "section": "money", "period": "month", "module": "campaigns", "need": "Not-ready leads never nurtured", "why": "Set from your own pipeline", "why_source": "Assumption", "formula": "extra_deals_per_year * value_per_deal / 12" },
+      { "key": "recurring_recapture", "section": "money", "period": "month", "module": "campaigns", "need": "Clients not brought back at renewal", "why": "Set from your own book", "why_source": "Assumption", "formula": "book_size * extra_annual_retention_rate / 12 * value_per_deal" },
+      { "key": "hours_saved", "section": "time", "period": "month", "module": "ai_agents", "need": "Hours on intake, reminders and follow-up", "why": "Hours saved are an assumption until your team logs them", "why_source": "Assumption", "formula": "office_hours_saved_per_month" }
+    ]
   }
 }

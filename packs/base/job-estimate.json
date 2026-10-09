@@ -78,29 +78,30 @@
         "Write or gate reviews"
       ]
     },
-    "kpis": ["call_answer_rate", "booking_rate", "speed_to_lead", "cost_per_booked_job", "average_ticket", "close_rate", "unsold_estimate_value", "review_count"],
-    "roi_inputs": {
-      "inputs": [
-        { "name": "inbound_calls_per_month", "conservative": 400, "base": 400, "source": "assumption (same figure as the HVAC and plumbing models)" },
-        { "name": "share_of_calls_not_reaching_a_person", "conservative": 0.14, "base": 0.48, "source": "CallRail Jan 2025: 14% missed (home services); Invoca 2026: only 52% of callers reach a person. The methods differ, so both are shown" },
-        { "name": "share_of_calls_that_are_leads", "conservative": 0.38, "base": 0.38, "source": "Invoca 2026: 38% of digital-marketing calls are leads; applying it to all calls is an assumption" },
-        { "name": "unanswered_callers_who_go_elsewhere", "conservative": 0.5, "base": 0.5, "source": "assumption (half of unanswered callers go elsewhere; the Invoca buyer survey of 134 people measures one bad experience, not missed calls, so it is not used)" },
-        { "name": "leads_that_convert_when_answered", "conservative": 0.45, "base": 0.45, "source": "Invoca 2026: 45% convert on the call" },
-        { "name": "value_of_a_recovered_job", "conservative": null, "base": null, "source": "set per client (trade-specific; see the overlay)" },
-        { "name": "extra_jobs_closed_per_month", "conservative": null, "base": null, "source": "set per client (assumption in each trade model)" },
-        { "name": "average_job_value", "conservative": null, "base": null, "source": "set per client (trade-specific; see the overlay)" },
-        { "name": "maintenance_members", "conservative": null, "base": null, "source": "set per client (HVAC and plumbing overlays give figures)" },
-        { "name": "extra_annual_renewal_rate", "conservative": 0.05, "base": 0.1, "source": "assumption (not derived from a benchmark; a vendor quoted by Contracting Business, Sept 2026, puts plan retention at roughly 65% to 75%, vendor-biased: https://www.contractingbusiness.com/contracting-business-success/article/55397404/beyond-the-tune-up-rethinking-the-hvac-maintenance-agreement)" },
-        { "name": "annual_plan_value", "conservative": null, "base": null, "source": "set per client (HVAC and plumbing overlays give figures)" },
-        { "name": "office_hours_saved_per_month", "conservative": 20, "base": 40, "source": "assumption" },
-        { "name": "cost_per_hour", "conservative": 20, "base": 25, "source": "assumption" }
-      ],
-      "formulas": [
-        "missed_calls_recovered = inbound_calls_per_month * share_of_calls_not_reaching_a_person * share_of_calls_that_are_leads * unanswered_callers_who_go_elsewhere * leads_that_convert_when_answered * value_of_a_recovered_job",
-        "estimate_follow_up = extra_jobs_closed_per_month * average_job_value",
-        "membership_retention = maintenance_members * extra_annual_renewal_rate / 12 * annual_plan_value",
-        "staff_hours_saved = office_hours_saved_per_month * cost_per_hour"
-      ]
-    }
+    "kpis": ["call_answer_rate", "booking_rate", "speed_to_lead", "cost_per_booked_job", "average_ticket", "close_rate", "unsold_estimate_value", "review_count"]
+  },
+  "roi": {
+    "unit": { "input": "value_of_a_recovered_job", "label": "job" },
+    "inputs": [
+      { "key": "inbound_calls_per_month", "label": "Inbound calls per month", "unit": "count", "conservative": 400, "base": 400, "basis": "assumption", "source": "assumption (same figure as the HVAC and plumbing models)", "deal_field": "monthly_inbound_calls", "what_if": true },
+      { "key": "share_of_calls_not_reaching_a_person", "label": "Share of calls not reaching a person", "unit": "share", "conservative": 0.14, "base": 0.48, "basis": "sourced", "source": "CallRail Jan 2025: 14% missed (home services); Invoca 2026: only 52% of callers reach a person. The methods differ, so both are shown", "url": "https://www.callrail.com/blog/callrail-releases-benchmark-report", "research_basis": "V" },
+      { "key": "share_of_calls_that_are_leads", "label": "Share of calls that are leads", "unit": "share", "conservative": 0.38, "base": 0.38, "basis": "assumption", "source": "Invoca 2026: 38% of digital-marketing calls are leads; applying it to all calls is an assumption", "url": "https://invoca.com/reports/the-invoca-home-services-lead-conversion-benchmarks-report-2026", "research_basis": "V", "note": "Invoca's 2026 report measures digital-marketing calls only. Using it for all calls is our assumption." },
+      { "key": "unanswered_callers_who_go_elsewhere", "label": "Unanswered callers who go elsewhere", "unit": "share", "conservative": 0.5, "base": 0.5, "basis": "assumption", "source": "assumption (half of unanswered callers go elsewhere; the Invoca buyer survey of 134 people measures one bad experience, not missed calls, so it is not used)" },
+      { "key": "leads_that_convert_when_answered", "label": "Leads that convert when answered", "unit": "share", "conservative": 0.45, "base": 0.45, "basis": "sourced", "source": "Invoca 2026: 45% convert on the call", "url": "https://invoca.com/reports/the-invoca-home-services-lead-conversion-benchmarks-report-2026", "research_basis": "V" },
+      { "key": "value_of_a_recovered_job", "label": "Value of a recovered job", "unit": "money", "conservative": null, "base": null, "basis": "business", "source": "set per client (trade-specific; see the overlay)", "deal_field": "average_job_value", "what_if": true },
+      { "key": "extra_jobs_closed_per_month", "label": "Extra jobs closed per month", "unit": "count", "conservative": null, "base": null, "basis": "business", "source": "set per client (assumption in each trade model)" },
+      { "key": "average_job_value", "label": "Average job value", "unit": "money", "conservative": null, "base": null, "basis": "business", "source": "set per client (trade-specific; see the overlay)" },
+      { "key": "maintenance_members", "label": "Maintenance members", "unit": "count", "conservative": null, "base": null, "basis": "business", "source": "set per client (HVAC and plumbing overlays give figures)" },
+      { "key": "extra_annual_renewal_rate", "label": "Extra annual renewal rate", "unit": "share", "conservative": 0.05, "base": 0.1, "basis": "assumption", "source": "assumption (not derived from a benchmark; a vendor quoted by Contracting Business, Sept 2026, puts plan retention at roughly 65% to 75%, vendor-biased: https://www.contractingbusiness.com/contracting-business-success/article/55397404/beyond-the-tune-up-rethinking-the-hvac-maintenance-agreement)", "url": "https://www.contractingbusiness.com/contracting-business-success/article/55397404/beyond-the-tune-up-rethinking-the-hvac-maintenance-agreement" },
+      { "key": "annual_plan_value", "label": "Annual plan value", "unit": "money", "conservative": null, "base": null, "basis": "business", "source": "set per client (HVAC and plumbing overlays give figures)" },
+      { "key": "office_hours_saved_per_month", "label": "Office hours saved per month", "unit": "hours", "conservative": 20, "base": 40, "basis": "assumption", "source": "assumption", "what_if": true },
+      { "key": "cost_per_hour", "label": "Hourly wage", "unit": "money", "conservative": 20, "base": 25, "basis": "assumption", "source": "assumption" }
+    ],
+    "estimates": [
+      { "key": "missed_calls_recovered", "section": "money", "period": "month", "module": "ai_agents", "need": "Calls nobody answers (on a job, at lunch, after hours)", "why": "Only 52% of home-services callers reach a person", "why_source": "Invoca 2026 home-services benchmark (vendor)", "why_url": "https://invoca.com/reports/the-invoca-home-services-lead-conversion-benchmarks-report-2026", "formula": "inbound_calls_per_month * share_of_calls_not_reaching_a_person * share_of_calls_that_are_leads * unanswered_callers_who_go_elsewhere * leads_that_convert_when_answered * value_of_a_recovered_job" },
+      { "key": "estimate_follow_up", "section": "money", "period": "month", "module": "campaigns", "need": "Estimates nobody follows up", "why": "Extra closes are set from your own open estimates", "why_source": "Assumption", "formula": "extra_jobs_closed_per_month * average_job_value" },
+      { "key": "membership_retention", "section": "money", "period": "month", "module": "campaigns", "need": "Maintenance plans that lapse at renewal", "why": "A vendor puts plan retention at roughly 65% to 75%", "why_source": "Vendor quoted in Contracting Business, Sept 2026 (vendor-biased)", "formula": "maintenance_members * extra_annual_renewal_rate / 12 * annual_plan_value" },
+      { "key": "staff_hours_saved", "section": "time", "period": "month", "module": "ai_agents", "need": "Office hours on phones, reminders and follow-up", "why": "Hours saved are an assumption until your team logs them", "why_source": "Assumption", "formula": "office_hours_saved_per_month" }
+    ]
   }
 }

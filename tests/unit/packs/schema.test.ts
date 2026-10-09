@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { overlaySchema, packSchema } from "@/lib/packs/schema";
+import { estimateRestsOnAssumption, overlaySchema, packSchema, roiSchema } from "@/lib/packs/schema";
 import { segmentFilterSchema } from "@/lib/segments/schema";
 
 const stage = (key: string, kind: "open" | "won" | "lost") => ({ key, name: key, kind });
@@ -213,5 +213,85 @@ describe("segmentFilterSchema", () => {
     for (const value of ["x", 30, true]) {
       expect(segmentFilterSchema.safeParse({ all: [{ field: "created_at", op: "eq", value }] }).success).toBe(true);
     }
+  });
+});
+
+// The ROI block. The sourced input carries its link and a research basis of V (PG5(b)); anything weaker is an assumption with a note.
+const inputs = [
+  { key: "c", label: "Calls", unit: "count", conservative: 400, base: 400, basis: "assumption", source: "assumption" },
+  { key: "m", label: "Missed", unit: "share", conservative: 0.14, base: 0.48, basis: "sourced", source: "CallRail / Invoca", url: "https://www.callrail.com/blog/callrail-releases-benchmark-report", research_basis: "V" },
+  { key: "v", label: "Job value", unit: "money", conservative: null, base: null, basis: "business", source: "set per client" },
+  { key: "h", label: "Hours", unit: "hours", conservative: 20, base: 40, basis: "assumption", source: "assumption" },
+  { key: "cost_per_hour", label: "Hourly wage", unit: "money", conservative: 20, base: 25, basis: "assumption", source: "assumption" },
+];
+const calls = { key: "calls", section: "money", period: "month", module: "ai_agents", need: "Calls", why: "52% reach a person", why_source: "Invoca 2026 (vendor)", formula: "c * m * v" };
+const hours = { key: "hours", section: "time", period: "month", module: "ai_agents", need: "Hours", why: "Ours", why_source: "Assumption", formula: "h" };
+const roi = (over: object = {}) => ({ unit: { input: "v", label: "job" }, inputs, estimates: [calls, hours], ...over });
+const swap = (key: string, over: object) => inputs.map((i) => (i.key === key ? { ...i, ...over } : i));
+
+describe("roiSchema", () => {
+  test("a pack with a valid ROI block is valid", () => expect(packSchema.safeParse(pack({ roi: roi() })).success).toBe(true));
+  test("an overlay may carry an ROI block", () =>
+    expect(overlaySchema.safeParse({ key: "hvac", version: 1, name: "HVAC", base: "job-estimate", roi: roi() }).success).toBe(true));
+
+  test.each([
+    ["a formula naming an undeclared input", { estimates: [{ ...calls, formula: "c * x" }, hours] }],
+    ["a formula that does not parse", { estimates: [{ ...calls, formula: "c ** m" }, hours] }],
+    ["an unknown module", { estimates: [{ ...calls, module: "telepathy" }, hours] }],
+    ["a sourced input without a source", { inputs: swap("m", { source: "" }) }],
+    ["a unit that is not a money input", { unit: { input: "c", label: "call" } }],
+    ["a business figure with benchmark values", { inputs: swap("v", { conservative: 250, base: 350 }) }],
+    ["a benchmark without values", { inputs: swap("m", { base: null }) }],
+    ["a share above 1", { inputs: swap("m", { base: 48 }) }],
+    ["a one-time time estimate", { estimates: [calls, { ...hours, period: "one_time" }] }],
+    ["a time estimate without cost_per_hour", { inputs: inputs.filter((i) => i.key !== "cost_per_hour") }],
+    ["a what-if flag that is not true", { inputs: swap("c", { what_if: false }) }],
+    ["a duplicate input key", { inputs: [...inputs, inputs[0]] }],
+    ["a link that is not https", { inputs: swap("m", { url: "http://www.callrail.com/blog" }) }],
+    ["a link ending in a semicolon", { inputs: swap("m", { url: "https://www.callrail.com/blog;" }) }],
+    // PG5(b): a source is research basis V with a link; anything weaker is an assumption with a note.
+    ["a sourced input without a link", { inputs: swap("m", { url: undefined }) }],
+    ["a sourced input without a research basis", { inputs: swap("m", { research_basis: undefined }) }],
+    ["a sourced input whose research basis is not V", { inputs: swap("m", { research_basis: "3P", note: "a secondary reading" }) }],
+    ["a weaker research basis without a note", { inputs: swap("m", { basis: "assumption", research_basis: "3P" }) }],
+  ])("an ROI block with %s fails", (_n, over) => expect(packSchema.safeParse(pack({ roi: roi(over) })).success).toBe(false));
+
+  test("a benchmark that is not V is valid as an assumption with a note", () => {
+    const weak = swap("m", { basis: "assumption", research_basis: "3P", note: "A secondary reading of the vendor's data; not verified" });
+    expect(roiSchema.safeParse(roi({ inputs: weak })).success).toBe(true);
+  });
+
+  test("each problem has its own message", () => {
+    const messages = (over: object) => roiSchema.safeParse(roi(over)).error?.issues.map((i) => i.message);
+    expect(messages({ estimates: [{ ...calls, formula: "c * x" }, hours] })).toEqual(['estimate "calls" names "x", which is not an input of this pack']);
+    expect(messages({ estimates: [{ ...calls, formula: "c ** m" }, hours] })?.[0]).toMatch(/^estimate "calls" has a formula that does not parse: /);
+    expect(messages({ inputs: swap("m", { source: "" }) })).toEqual(['input "m" is sourced but has no source']);
+    expect(messages({ unit: { input: "c", label: "call" } })).toEqual(['unit "c" must be a money input of this pack']);
+    expect(messages({ inputs: swap("v", { conservative: 250, base: 350 }) })).toEqual(['input "v": a business figure has no benchmark values']);
+    expect(messages({ inputs: swap("m", { base: null }) })).toEqual(['input "m" needs conservative and base values']);
+    expect(messages({ inputs: swap("m", { base: 48 }) })).toEqual(['input "m": a share is between 0 and 1']);
+    expect(messages({ estimates: [calls, { ...hours, period: "one_time" }] })).toEqual(['estimate "hours": a time estimate is monthly']);
+    expect(messages({ inputs: inputs.filter((i) => i.key !== "cost_per_hour") })).toEqual(["a time estimate needs the money input cost_per_hour"]);
+    expect(messages({ inputs: swap("m", { research_basis: "3P", note: "n" }) })).toEqual(['input "m" is sourced, so its research basis must be V']);
+  });
+});
+
+describe("estimateRestsOnAssumption (PG5(b))", () => {
+  const rests = (formula: string, list: object[] = inputs) => estimateRestsOnAssumption({ formula }, list as Parameters<typeof estimateRestsOnAssumption>[1]);
+  test("is true when any input the formula uses is an assumption", () => {
+    expect(rests(calls.formula)).toBe(true);
+    expect(rests("h")).toBe(true);
+  });
+  test("is false when every input is the prospect's own or sourced", () => {
+    expect(rests("m * v")).toBe(false);
+    expect(rests("v")).toBe(false);
+  });
+  test("looks only at the inputs the formula names", () => {
+    expect(rests("m * v", swap("c", { basis: "business", conservative: null, base: null }))).toBe(false);
+    expect(rests("m * v", swap("m", { basis: "assumption" }))).toBe(true);
+  });
+  test("an unreadable formula or an unknown input counts as resting on an assumption, so it stays hidden", () => {
+    expect(rests("m ** v")).toBe(true);
+    expect(rests("m * x")).toBe(true);
   });
 });
