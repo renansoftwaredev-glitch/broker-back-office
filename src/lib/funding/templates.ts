@@ -1,0 +1,116 @@
+// What a funding or credit-repair client reads: the message templates and every fixed string of the /d/ document link page. Each one
+// passes claimProblems (templates.test.ts) and names only the business. Kept free of server-only imports: the link page's client
+// component imports LINK_COPY, so this file takes the Supabase type only and does not use the action plumbing in common.ts.
+import type { Supabase } from "@/lib/actions/common";
+import { LINK_MAX_FILE_BYTES, LINK_MAX_FILES } from "./thresholds";
+
+// What a message is about. The engine's send gate lets a status-only client's texts through only for these four (spec §11 rule 14).
+export type ContentClass = "status" | "document" | "stip" | "appointment";
+export type TemplateKey = "documents_missing" | "stip_requested" | "offer_ready" | "status_update" | "appointment_reminder";
+
+// Placeholders: {business}, {first_name}, {link}, {missing}, {total}, {stip}.
+export const CLIENT_TEMPLATES: Readonly<Record<TemplateKey, Readonly<{ content_class: ContentClass; subject: string; body: string }>>> = {
+  documents_missing: {
+    content_class: "document",
+    subject: "Documents still missing: {missing} of {total}",
+    body: "Hi {first_name}, {business} still needs {missing} of {total} documents for your file.\n\nYou can upload them here: {link}",
+  },
+  stip_requested: {
+    content_class: "stip",
+    subject: "{business} needs one more item: {stip}",
+    body: "Hi {first_name}, {business} needs one more item for your file: {stip}\n\nYou can upload it here: {link}",
+  },
+  offer_ready: {
+    content_class: "status",
+    subject: "Your offer is ready to review",
+    body: "Hi {first_name}, {business} has an offer for you to review.\n\nYou can see it here: {link}",
+  },
+  status_update: {
+    content_class: "status",
+    subject: "An update on your file",
+    body: "Hi {first_name}, {business} has an update on your file. Reply to this message or call us to go over it.",
+  },
+  appointment_reminder: {
+    content_class: "appointment",
+    subject: "Your appointment with {business}",
+    body: "Hi {first_name}, this is a reminder of your appointment with {business}. Reply to this message if you need a different time.",
+  },
+};
+
+// Fills every {name} in one pass, so a value that itself holds "{link}" stays plain text. An absent or empty value throws: a client
+// never receives a raw "{link}".
+const fill = (text: string, values: Record<string, string>): string =>
+  text.replace(/\{([a-z_]+)\}/g, (_, name: string) => {
+    const value = values[name];
+    if (!value) throw new Error(`missing placeholder ${name}`);
+    return value;
+  });
+
+export const renderTemplate = (key: TemplateKey, values: Record<string, string>): { subject: string; body: string } => ({
+  subject: fill(CLIENT_TEMPLATES[key].subject, values),
+  body: fill(CLIENT_TEMPLATES[key].body, values),
+});
+
+const MB = LINK_MAX_FILE_BYTES / (1024 * 1024);
+
+// Every fixed string the /d/ page shows; it shows no other (FC32). Any failure, including a Storage or network error, shows one of these,
+// never the error's own text. The h1 is `heading`, a space, then the business name.
+export const LINK_COPY = {
+  heading: "Documents for",
+  needed: "What we need",
+  authorizations: "Your authorizations",
+  offers: "Your offers",
+  statusNeeded: "Needed",
+  statusReceived: "Received",
+  statusAccepted: "Accepted",
+  replace: "Please replace this file:",
+  uploadLabel: "Choose a file",
+  uploadHelp: `PDF, JPG, PNG or HEIC, up to ${MB} MB each. A file you upload is not shown here again.`,
+  uploadButton: "Upload",
+  uploading: "Uploading…",
+  uploadType: "This file type is not accepted. Choose a PDF, JPG, PNG or HEIC file.",
+  uploadSize: `This file is larger than ${MB} MB. Choose a smaller file.`,
+  uploadLimit: `This link has reached its limit of ${LINK_MAX_FILES} files. Please contact us for a new link.`,
+  uploadFailed: "The upload did not finish. Please try again.",
+  network: "The page could not reach us. Check your connection and try again.",
+  authorizationLead: "Read each box. Tick it only if you agree.",
+  applicationLead: "Check these figures before you agree:",
+  notConditional: "Agreeing is not a condition of purchase.",
+  offerDisclosureLead: "Read this offer's disclosure before its figures:",
+  chooseOffer: "I choose this offer",
+  declineOffer: "Not for me",
+  lenderAcceptance: "Acceptance itself happens with the lender",
+  unavailable: "This link has expired or was turned off. Ask the person who sent it for a new one.",
+} as const;
+
+// The seam (spec §2): until the automation engine ships, a client message is a dated task, and a person sends it from their own email or
+// phone; the deal's link panel shows the body with a Copy button. Only the subject is filled, so the caller need not hold the link (its
+// token is shown once and never stored) and the task title never carries it. After the engine ships, this is where a send is queued
+// (its plan's Task 72 changes this body only).
+export async function queueClientMessage(
+  supabase: Supabase,
+  input: {
+    client_id: number;
+    contact_id: number | null;
+    opportunity_id: number | null;
+    template: TemplateKey;
+    values: Record<string, string>;
+    due_at: string;
+    assignee_user_id: string;
+  },
+): Promise<void> {
+  const subject = fill(CLIENT_TEMPLATES[input.template].subject, input.values);
+  const { error } = await supabase.from("tasks").insert({
+    client_id: input.client_id,
+    contact_id: input.contact_id,
+    opportunity_id: input.opportunity_id,
+    title: `Send the client: ${subject}`,
+    due_at: input.due_at,
+    assignee_user_id: input.assignee_user_id,
+  });
+  if (error) {
+    // Code and message only, as dbFailure logs them (that helper is server-only, see the top of this file).
+    console.error("could not add the reminder task", { code: error.code, message: error.message });
+    throw new Error("Could not add the reminder task.");
+  }
+}
