@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(210);
+select plan(213);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -108,6 +108,17 @@ create function pg_temp.member_insert(p_column text, p_value text) returns text 
                    select l.client_id, l.id, 'document', 2, 'Lease', 'business_document', %s
                    from document_links l where l.token_hash = sha256('tok3'::bytea)$q$, p_column, p_value)
 $f$;
+
+-- ---------------------------------------------------------------- fix round 3: a cold session (no document_link_create yet)
+-- The marker document_link_create sets is undefined here, so current_setting(..., true) is null; the guard must still refuse a member
+-- giving a link a reminder (it once let null through). A link and a task made as the superuser, with no reminder.
+insert into document_links (client_id, contact_id, token_hash, expires_at) select a, ca, sha256('cold'::bytea), now() + interval '1 day' from fx;
+insert into tasks (client_id, contact_id, title) select a, ca, 'Cold task' from fx;
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+select is(current_setting('trifecta.link_reminder', true), null, 'a cold session has no reminder marker');
+select throws_ok($$update document_links set reminder_task_id = (select id from tasks where title = 'Cold task')
+                   where token_hash = sha256('cold'::bytea)$$, '42501', null, 'and a member still cannot give a link a reminder');
+reset role;
 
 -- ---------------------------------------------------------------- staff S (MFA done) make links
 do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
@@ -444,6 +455,8 @@ select is((select d.file_name from vault_documents d where d.id = (select vault_
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
 select throws_ok($$select document_request_review(bank, 'accepted', null) from lx$$, '22023', null,
   'a file still uploading is not accepted (fix round 1, M2)');
+select throws_ok($$update document_requests set status = 'accepted', reason = null where id = (select bank from lx)$$, '22023', null,
+  'nor accepted by a direct update (fix round 3)');
 reset role;
 set local request.jwt.claims = '';
 set local role service_role;
