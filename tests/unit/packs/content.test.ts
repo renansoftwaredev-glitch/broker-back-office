@@ -582,6 +582,8 @@ describe("funding and credit-repair packs", () => {
     expect(field("entity_type").options).toEqual(["LLC", "Corporation", "S corporation", "Partnership", "Sole proprietorship", "Nonprofit"]);
     expect(field("credit_range_stated").options).toEqual(["Under 550", "550-599", "600-649", "650-699", "700-749", "750 and up"]);
     expect([...field("state").options!].sort()).toEqual([...STATES].sort()); // the 50 states and DC
+    expect(field("existing_advances").label).toBe("Existing advances (client-stated, number)"); // FR17
+    expect(field("positions").label).toBe("Positions (from statements)");
     expect(field("state").label).toBe("State (business: principal place of business; personal: where the person lives)");
     // Rule 8: no merchant cash advance or revenue-based product in any list of choices.
     for (const f of p.fields) expect((f.options ?? []).join(" "), f.key).not.toMatch(/\bMCA\b|merchant cash|revenue|advance/i);
@@ -650,9 +652,10 @@ describe("funding and credit-repair packs", () => {
     expect(dueDays(cr, "credit_repair")).toEqual({ agreement_sent: [0], cancellation_window: [0], onboarding: [0, 0], funding_ready_review: [0, 0] });
   });
 
+  // FR17 and review: also checked as a card product ("loan" and "line of credit" refused), since a stage or task may be about a card. The message is the string.
   test("funding and credit-repair checklists name only their own stages and promise nothing", () => {
     for (const key of ["funding", "credit-repair"]) for (const stages of Object.values(pack(key).checklists!)) for (const items of Object.values(stages))
-      for (const i of items) expect(claimProblems(i.title)).toEqual([]);
+      for (const i of items) for (const ctx of [{}, { cardProduct: true }]) expect(claimProblems(i.title, ctx), i.title).toEqual([]);
   });
 
   // Rule 12 and the claims check: every name, label and choice a client or prospect could see, and the overlay files as written.
@@ -660,8 +663,18 @@ describe("funding and credit-repair packs", () => {
     for (const key of ["funding", "credit-repair"]) {
       const p = pack(key);
       const copy = [p.name, ...p.pipelines.flatMap((x) => [x.name, ...x.stages.map((s) => s.name)]), ...p.fields.flatMap((f) => [f.label, ...(f.options ?? [])])];
-      for (const text of copy) expect(claimProblems(text), `${key}: ${text}`).toEqual([]);
+      for (const text of copy) expect(claimProblems(text), text).toEqual([]);
+      // Pipeline and stage names are also checked as a card product. Product options are not: "Line of credit" and "Term loan" are real products.
+      for (const text of p.pipelines.flatMap((x) => [x.name, ...x.stages.map((s) => s.name)])) expect(claimProblems(text, { cardProduct: true }), text).toEqual([]);
       expect(claimProblems(readFileSync(join("packs", "overlays", `${key}.json`), "utf8")), `${key}.json`).toEqual([]);
+    }
+  });
+
+  // Rule 8: no merchant cash advance or revenue-based product in a stage name or a field label ("Monthly revenue" and "Existing advances" are fine).
+  test("no stage name or field label names an MCA or revenue-based product", () => {
+    for (const key of ["funding", "credit-repair"]) {
+      const p = pack(key);
+      for (const text of [...p.pipelines.flatMap((x) => x.stages.map((s) => s.name)), ...p.fields.map((f) => f.label)]) expect(text).not.toMatch(/MCA|merchant cash|revenue[- ]based/i);
     }
   });
 
