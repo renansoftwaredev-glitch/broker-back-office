@@ -1,3 +1,4 @@
+import { SENSITIVE_REMOVED, stripSensitive } from "@/lib/funding/sensitive";
 import type { GhlOpportunity } from "@/lib/ghl/types";
 import { PAGE_SIZE, type Outcome } from "./export-common";
 import { isoOrNull, localContactOf, type ImportCtx, type Phase } from "./import-common";
@@ -5,7 +6,8 @@ import type { StageRow } from "./store";
 
 // The import's record phases: deals, and the tasks and notes of the contacts. A record that was imported before (it is in sync_map)
 // is left as it is, so changes made here since are never overwritten. A GHL record that cannot be placed yet is logged and skipped,
-// and is picked up by a later run once what it needs has been imported.
+// and is picked up by a later run once what it needs has been imported. A Social Security or card number in a task title or note, which
+// the database refuses (CR020), becomes "[removed]" and the record is imported, with a logged warning that holds no number.
 
 // What a GHL deal status becomes here (our deals are open, won or lost).
 const STATUS = new Map<string, "won" | "lost">([["won", "won"], ["lost", "lost"], ["abandoned", "lost"]]);
@@ -92,13 +94,15 @@ export function tasksNotesPhase({ ghl, store }: ImportCtx): Phase<Item> {
           outcomes.push("skipped");
           continue;
         }
+        const title = stripSensitive(typeof t.title === "string" && t.title.trim() !== "" ? t.title.trim() : "Task");
         const id = await store.insertTask({
           contact_id: localId,
-          title: typeof t.title === "string" && t.title.trim() !== "" ? t.title.trim() : "Task",
+          title: title.text,
           due_at: isoOrNull(t.dueDate),
           done_at: t.completed === true ? new Date().toISOString() : null, // GHL does not say when
         });
         await store.setMap("task", id, t.id);
+        if (title.removed > 0) await store.logError("task", t.id, SENSITIVE_REMOVED);
         outcomes.push("created");
       }
       for (const n of await ghl.listNotes(ghlId)) {
@@ -110,8 +114,10 @@ export function tasksNotesPhase({ ghl, store }: ImportCtx): Phase<Item> {
           outcomes.push("skipped");
           continue;
         }
-        const id = await store.insertNote({ contact_id: localId, text: n.body, created_at: isoOrNull(n.dateAdded) });
+        const body = stripSensitive(n.body);
+        const id = await store.insertNote({ contact_id: localId, text: body.text, created_at: isoOrNull(n.dateAdded) });
         await store.setMap("note", id, n.id);
+        if (body.removed > 0) await store.logError("note", n.id, SENSITIVE_REMOVED);
         outcomes.push("created");
       }
       return outcomes;

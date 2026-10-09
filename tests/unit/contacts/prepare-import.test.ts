@@ -222,3 +222,30 @@ test("other field types are not rewritten", () => {
   const { rows } = prepareImportRows([{ email: "a@x.com", custom: { note: "$1,000 yes" } }], [note]);
   expect(rows[0]!.custom).toEqual({ note: "$1,000 yes" });
 });
+
+// Funding Task 2: the database refuses a Social Security or card number in custom values (CR020), which would stop the whole batch.
+// The import leaves such a value out instead, and says which field, never the number.
+const sensitiveWarning = (key: string) => `custom.${key}: a sensitive number was left out; store it in the vault`;
+const notes = { key: "notes", type: "text", options: null, required: false };
+
+test("a custom text value holding an SSN is left out with a warning that names the field only", () => {
+  const { rows, warnings } = prepareImportRows(
+    [{ email: "a@x.com", custom: { notes: "SSN 123-45-6789", system_type: "ac" } }, { email: "b@x.com", custom: { notes: "call at 5" } }],
+    [notes, systemType],
+  );
+  expect(rows.map((r) => [r.email, r.custom])).toEqual([["a@x.com", { system_type: "ac" }], ["b@x.com", { notes: "call at 5" }]]);
+  expect(warnings).toEqual([{ row: 1, message: sensitiveWarning("notes") }]);
+  expect(warnings[0]!.message).not.toMatch(/\d/); // no digit, so no part of the number
+});
+
+test("any custom value the database would refuse is left out: a card number in a URL field too", () => {
+  const site = { key: "site", type: "url", options: null, required: false };
+  const { rows, warnings } = prepareImportRows([{ email: "a@x.com", custom: { site: "https://pay.example.com/c/4111111111111111" } }], [site]);
+  expect(rows[0]!.custom).toEqual({});
+  expect(warnings).toEqual([{ row: 1, message: sensitiveWarning("site") }]);
+});
+
+test("a required field left out for a sensitive number counts as missing", () => {
+  const { rows } = prepareImportRows([{ email: "a@x.com", custom: { notes: "4111 1111 1111 1111" } }], [{ ...notes, required: true }]);
+  expect(rows[0]!.missing_required).toEqual(["notes"]);
+});

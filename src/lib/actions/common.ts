@@ -49,6 +49,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   CR013: "Select 100,000 records or fewer.",
   CR014: "Exports are limited to 100,000 rows. Narrow the filter or export in parts.",
   CR015: "This bulk action has already finished or was cancelled.",
+  // Funding & Credit pack codes (its plan's "Error codes" table)
+  CR020: "Sensitive number: store it in the vault",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

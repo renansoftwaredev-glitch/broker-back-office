@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { SENSITIVE_REMOVED } from "@/lib/funding/sensitive";
 import type { GhlClient } from "@/lib/ghl/client";
 import { createGhlClient } from "@/lib/ghl/client";
 import { GhlRequestError } from "@/lib/ghl/types";
@@ -94,6 +95,24 @@ test("runs an import job through the import", async () => {
   expect(await fx.jobRow(id)).toMatchObject({ status: "done", counts: { contacts: { created: 1 } } });
   const { data } = await fx.admin.from("contacts").select("first_name").eq("client_id", client.id);
   expect(data).toEqual([{ first_name: "Gail" }]);
+});
+
+// Funding Task 2: the database refuses a card number in a note (CR020); the import strips it first, so the note and the job go through.
+test("a GHL note with a card number is imported without it and the job logs it", async () => {
+  const { client, id } = await jobFor(0, { direction: "import", mode: "full" });
+  importFake.contacts = [{ id: "g1", firstName: "Gail", email: "gail@example.com" }];
+  importFake.notes = [{ id: "n1", contactId: "g1", body: "Paid with 4111 1111 1111 1111 today" }];
+  try {
+    expect(await runWorker(deps({}, () => importFake))).toEqual({ processed: 1 });
+
+    expect(await fx.jobRow(id)).toMatchObject({ status: "done", failures: 0, error: null, counts: { tasks_notes: { created: 1, failed: 0 } } });
+    const { data: notes } = await fx.admin.from("activities").select("body").eq("client_id", client.id).eq("type", "note");
+    expect(notes).toEqual([{ body: { text: "Paid with [removed] today" } }]);
+    const { data: errors } = await fx.admin.from("sync_errors").select("record_type, record_id, message").eq("job_id", id);
+    expect(errors).toEqual([{ record_type: "note", record_id: "n1", message: SENSITIVE_REMOVED }]);
+  } finally {
+    importFake.notes = [];
+  }
 });
 
 test("a rate-limited job keeps running, saves how far it got, and is locked until now plus the wait", async () => {

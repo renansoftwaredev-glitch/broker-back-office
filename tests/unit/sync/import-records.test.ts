@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { SENSITIVE_REMOVED } from "@/lib/funding/sensitive";
 import { contact } from "./fake-store";
 import { ghl, localContact, n, runToEnd, setupImportFixture, store } from "./import-fixture";
 
@@ -107,6 +108,26 @@ test("only tasks and notes that are not mapped yet are inserted", async () => {
   expect(counts.tasks_notes).toEqual(n({ created: 2, skipped: 5 })); // gn3 has no text: not imported, counted skipped
   expect([store.tasks.length, store.notes.length]).toEqual([4, 2]);
   expect(store.notes[1]).toMatchObject({ contact_id: store.contacts.find((c) => c.phone === "+13125550142")!.id, body: { text: "Second" } });
+});
+
+// Funding Task 2: the database refuses a Social Security or card number in a note or task title (CR020). The import takes the number
+// out, keeps the rest, and logs that it did, without the number; the record is imported, not failed.
+test("the GHL import removes an SSN from a note and logs it without the value", async () => {
+  ghl.notes[0]!.body = "call 123-45-6789";
+  const { counts } = await runToEnd();
+
+  expect(store.notes[0]!.body).toEqual({ text: "call [removed]" });
+  expect(store.errors).toContainEqual({ type: "note", recordId: "gn1", message: SENSITIVE_REMOVED });
+  expect(JSON.stringify(store.errors)).not.toContain("6789");
+  expect(counts.tasks_notes).toEqual(n({ created: 4 }));
+});
+
+test("a card number in a task title is removed the same way; a clean task logs nothing", async () => {
+  ghl.tasks[0]!.title = "Charge 4111 1111 1111 1111 today";
+  await runToEnd();
+
+  expect(store.tasks.map((t) => t.title)).toEqual(["Charge [removed] today", "Send quote", "Follow up"]);
+  expect(store.errors.filter((e) => e.message === SENSITIVE_REMOVED)).toEqual([{ type: "task", recordId: "gt1", message: SENSITIVE_REMOVED }]);
 });
 
 test("contacts that were not mapped from GHL are left out of the tasks and notes", async () => {
