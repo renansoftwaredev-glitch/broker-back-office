@@ -1,6 +1,10 @@
 import { describe, expect, test } from "vitest";
 import { addDays } from "@/lib/time";
-import { isPlainText, normalizeVaultValue, sniffType, UPLOAD_TYPES, VALUE_KINDS, VAULT_CLASSES, vaultFileName } from "@/lib/vault/files";
+import { findSensitive } from "@/lib/funding/sensitive";
+import { generateDataKey, seal, unseal } from "@/lib/vault/crypto";
+import {
+  documentContext, isPlainText, normalizeVaultValue, sniffType, UPLOAD_TYPES, VALUE_KINDS, valueContext, VAULT_CLASSES, vaultFileName,
+} from "@/lib/vault/files";
 
 // One byte per character (latin1), so "\xFF" is the byte 0xFF, not UTF-8.
 const bytes = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
@@ -64,6 +68,8 @@ describe("isPlainText", () => {
     ["accents, symbols and emoji", utf8("José Muñoz, café, € 100 — “quoted” ✓ 😀")],
     ["a UTF-8 byte order mark", utf8("﻿Dear Experian,")],
     ["empty", new Uint8Array(0)],
+    ["a zero-width joiner in an emoji", utf8("family 👨\u200d👩\u200d👧")],
+    ["a zero-width non-joiner", utf8("می\u200cخواهم")],
   ])("accepts %s", (_, data) => {
     expect(isPlainText(data)).toBe(true);
   });
@@ -81,6 +87,15 @@ describe("isPlainText", () => {
     ["a cut-off character", utf8("café").subarray(0, 4)],
     ["a PDF", bytes("%PDF-1.7\n%\xE2\xE3\xCF\xD3\n")],
     ["a PNG", bytes(PNG_MAGIC)],
+    ["a left-to-right embedding (U+202A)", utf8("a\u202ab")],
+    ["a right-to-left embedding (U+202B)", utf8("a\u202bb")],
+    ["a pop directional formatting (U+202C)", utf8("a\u202cb")],
+    ["a left-to-right override (U+202D)", utf8("a\u202db")],
+    ["a right-to-left override (U+202E)", utf8("Balance: \u202e00.001$")],
+    ["a left-to-right isolate (U+2066)", utf8("a\u2066b")],
+    ["a right-to-left isolate (U+2067)", utf8("a\u2067b")],
+    ["a first-strong isolate (U+2068)", utf8("a\u2068b")],
+    ["a pop directional isolate (U+2069)", utf8("a\u2069b")],
   ])("refuses %s", (_, data) => {
     expect(isPlainText(data)).toBe(false);
   });
@@ -214,5 +229,48 @@ describe("normalizeVaultValue", () => {
   test("a kind not on the list is refused", () => {
     expect(normalizeVaultValue("card" as never, "4111111111111111")).toBeNull();
     expect(normalizeVaultValue("constructor" as never, "123456789")).toBeNull();
+  });
+});
+
+test("the vault and the sensitive-number guard share one ITIN rule (FR9): every group of area 912 agrees", () => {
+  for (let group = 0; group < 100; group++) {
+    const n = `912${String(group).padStart(2, "0")}3456`;
+    expect(normalizeVaultValue("itin", n) !== null, n).toBe(findSensitive(`${n.slice(0, 3)}-${n.slice(3, 5)}-${n.slice(5)}`) === "ssn");
+  }
+});
+
+describe("seal contexts (ruling FR19)", () => {
+  const plain = new TextEncoder().encode("statement");
+  const text = (context: Uint8Array) => new TextDecoder().decode(context);
+
+  test("a document's context is its id and class; a value's is its client, contact and kind", () => {
+    expect(text(documentContext(12, "bank_statement"))).toBe("document:12:bank_statement");
+    expect(text(valueContext(3, 45, "ssn"))).toBe("value:3:45:ssn");
+    expect(text(valueContext(3, null, "ein"))).toBe("value:3::ein");
+  });
+
+  test("a document sealed for one row does not open under another row's context, nor with none", async () => {
+    const key = generateDataKey();
+    const sealed = await seal(key, plain, documentContext(12, "bank_statement"));
+    expect(await unseal(key, sealed, documentContext(12, "bank_statement"))).toEqual(plain);
+    for (const other of [documentContext(13, "bank_statement"), documentContext(12, "tax_return"), new Uint8Array(0)]) {
+      await expect(unseal(key, sealed, other)).rejects.toThrow("cannot decrypt");
+    }
+  });
+
+  test("a value sealed for one row does not open under another row's context", async () => {
+    const key = generateDataKey();
+    const sealed = await seal(key, plain, valueContext(3, 45, "ssn"));
+    expect(await unseal(key, sealed, valueContext(3, 45, "ssn"))).toEqual(plain);
+    for (const other of [valueContext(3, 46, "ssn"), valueContext(4, 45, "ssn"), valueContext(3, null, "ssn"), valueContext(3, 45, "itin")]) {
+      await expect(unseal(key, sealed, other)).rejects.toThrow("cannot decrypt");
+    }
+  });
+
+  test("an empty context binds nothing: sealed without one, it opens only without one", async () => {
+    const key = generateDataKey();
+    const sealed = await seal(key, plain);
+    expect(await unseal(key, sealed, new Uint8Array(0))).toEqual(plain);
+    await expect(unseal(key, sealed, documentContext(12, "bank_statement"))).rejects.toThrow("cannot decrypt");
   });
 });

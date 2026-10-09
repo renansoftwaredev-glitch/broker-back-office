@@ -1,3 +1,4 @@
+import { ITIN } from "@/lib/funding/sensitive";
 import { daysBetween } from "@/lib/time";
 
 // Vault lists and checks, pure, so the browser and the server use the same ones.
@@ -41,10 +42,12 @@ export function sniffType(head: Uint8Array): keyof typeof UPLOAD_TYPES | null {
   return null;
 }
 
-// A dispute letter (text/plain, FC49) has no magic bytes: it must be valid UTF-8 with no control character but tab, LF and CR.
+// A dispute letter (text/plain, FC49) has no magic bytes: it must be valid UTF-8 with no control character but tab, LF and CR, and
+// no bidi embedding, override or isolate (U+202A-202E, U+2066-2069), which can make printed text read differently from what it says.
+// Zero-width joiners and non-joiners (emoji, Persian) stay.
 export function isPlainText(bytes: Uint8Array): boolean {
   try {
-    return !/(?![\t\n\r])\p{Cc}/u.test(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    return !/(?![\t\n\r])\p{Cc}|[\u202a-\u202e\u2066-\u2069]/u.test(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch {
     return false; // not valid UTF-8
   }
@@ -61,8 +64,13 @@ export function vaultFileName(cls: VaultClass, n: number, ext: string): string {
   return `${cls.replaceAll("_", "-")}-${n}.${ext}`;
 }
 
-// ITIN shape of ruling FR9 (the same rule as src/lib/funding/sensitive.ts): area 9xx, group 50-65, 70-88, 90-92 or 94-99.
-const ITIN = /^9\d\d(?:5\d|6[0-5]|7\d|8[0-8]|9[0-2]|9[4-9])\d{4}$/;
+// The context a vault item is sealed under (ruling FR19), passed on both sides of every seal, so a blob opens only on its own row: a
+// document by its id and class; a value by its client, contact ("" for the broker's own value) and kind, its unique key, because the
+// server seals a value before its row, and so its id, exists. vault_open returns these fields.
+const utf8 = (text: string) => new TextEncoder().encode(text);
+export const documentContext = (id: number, cls: VaultClass): Uint8Array => utf8(`document:${id}:${cls}`);
+export const valueContext = (clientId: number, contactId: number | null, kind: ValueKind): Uint8Array =>
+  utf8(`value:${clientId}:${contactId ?? ""}:${kind}`);
 
 // Under 8 digits the last four would show half the number or all of it, so no digit is shown ("").
 function digits(raw: string, min: number, max: number, shape = /^[0-9]+$/) {

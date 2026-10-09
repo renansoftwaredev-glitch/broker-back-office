@@ -24,7 +24,10 @@ export const SENSITIVE_REMOVED = "A sensitive number was removed; store it in th
 //   UnionPay and JCB 16-19) and passes Luhn. One number in ten passes Luhn by chance; the network lengths spare most order numbers,
 //   ids, dates and phone pairs that do.
 // The SQL side has the same rules.
-const ISSUED_SSN = /^(?:(?!000|666|9)\d{3}(?!00)\d{2}(?!0000)\d{4}|9\d\d(?:5\d|6[0-5]|7\d|8[0-8]|9[0-2]|9[4-9])\d{4})$/;
+/** An ITIN's nine digits (ruling FR9). The vault's ITIN check (src/lib/vault/files.ts) uses this same rule. */
+export const ITIN = /^9\d\d(?:5\d|6[0-5]|7\d|8[0-8]|9[0-2]|9[4-9])\d{4}$/;
+const SSA_SSN = /^(?!000|666|9)\d{3}(?!00)\d{2}(?!0000)\d{4}$/;
+const issued = (digits: string) => SSA_SSN.test(digits) || ITIN.test(digits);
 const CARD_NUMBER =
   /^(?:4(?:\d{15}|\d{18})|(?:5[1-5]\d\d|222[1-9]|22[3-9]\d|2[3-6]\d\d|27[01]\d|2720)\d{12}|3[47]\d{13}|3(?:0[0-5]|[689]\d)\d{11,16}|(?:6011|6[245]\d\d|35(?:2[89]|[3-8]\d))\d{12,15})$/;
 
@@ -63,8 +66,8 @@ function hits(text: string): Hit[] {
       if (counts(digitsOf(m[0]))) found.push({ kind, start: m.index, end: m.index + m[0].length });
     }
   };
-  scan(spaced, "ssn", SSN_PATTERN, (d) => ISSUED_SSN.test(d));
-  scan(spaced, "ssn", LABELLED_SSN_PATTERN, (d) => ISSUED_SSN.test(d));
+  scan(spaced, "ssn", SSN_PATTERN, issued);
+  scan(spaced, "ssn", LABELLED_SSN_PATTERN, issued);
   const rest = replaceHits(spaced, found, (hit) => "#".repeat(hit.end - hit.start)).replace(SLASH_DATE, (date) => "#".repeat(date.length));
   scan(rest, "card", CARD_PATTERN, (d) => CARD_NUMBER.test(d) && luhn(d));
   return found;
