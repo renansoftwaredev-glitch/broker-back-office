@@ -1,0 +1,159 @@
+import { describe, expect, test } from "vitest";
+import { addDays } from "@/lib/time";
+import { normalizeVaultValue, sniffType, UPLOAD_TYPES, VALUE_KINDS, VAULT_CLASSES, vaultFileName } from "@/lib/vault/files";
+
+// One byte per character (latin1), so "\xFF" is the byte 0xFF, not UTF-8.
+const bytes = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
+const PNG_MAGIC = "\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+const HEIC_HEAD = "\0\0\0\x18ftypheic\0\0\0\0mif1heic";
+
+test("the lists are the brief's, verbatim", () => {
+  expect(VAULT_CLASSES).toEqual([
+    "identity", "bank_statement", "tax_return", "credit_report", "business_document", "funding_confirmation", "lender_disclosure",
+    "broker_file", "croa_document", "dispute_letter", "consent_record", "lender_agreement", "broker_kit",
+  ]);
+  expect(VALUE_KINDS).toEqual(["ssn", "itin", "ein", "dob", "account_number"]);
+  expect(UPLOAD_TYPES).toEqual({ "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/heic": "heic" });
+});
+
+describe("sniffType reads the bytes", () => {
+  test.each([
+    ["%PDF-1.7", "application/pdf"],
+    ["\xFF\xD8\xFF\xE0", "image/jpeg"],
+    [PNG_MAGIC, "image/png"],
+    [HEIC_HEAD, "image/heic"],
+    ["GIF89a", null],
+    ["<html>", null],
+  ])("sniffType %#", (head, type) => {
+    expect(sniffType(bytes(head))).toBe(type);
+  });
+
+  test.each(["heix", "hevc", "hevx", "mif1", "msf1"])("HEIC brand %s", (brand) => {
+    expect(sniffType(bytes(`\0\0\0\x18ftyp${brand}\0\0\0\0`))).toBe("image/heic");
+  });
+
+  test.each([
+    ["empty", ""],
+    ["too short for the PDF magic", "%PDF"],
+    ["too short for the PNG magic", "\x89PNG\r\n\x1a"],
+    ["PDF magic not at the start", " %PDF-1.7"],
+    ["ftyp with an AVIF brand", "\0\0\0\x18ftypavif\0\0\0\0"],
+    ["ftyp with an MP4 brand", "\0\0\0\x18ftypisom\0\0\0\0"],
+    ["ftyp not at byte 4", "\0\0\0ftypheic\0\0\0\0"],
+    ["ftyp cut before the brand", "\0\0\0\x18ftyphe"],
+    ["a script", "#!/bin/sh\n"],
+    ["a Windows program", "MZ\x90\0"],
+    ["a zip", "PK\x03\x04"],
+  ])("refuses %s", (_, head) => {
+    expect(sniffType(bytes(head))).toBeNull();
+  });
+
+  test("a spoofed extension changes nothing: a page named statement.pdf is refused, a PNG named scan.pdf is a PNG", () => {
+    // sniffType takes only the first bytes; the name and the browser's MIME guess never reach it.
+    expect(sniffType(new TextEncoder().encode("<!doctype html><script>alert(1)</script>"))).toBeNull();
+    expect(sniffType(bytes(PNG_MAGIC))).toBe("image/png");
+    expect(sniffType(bytes(PNG_MAGIC))).not.toBe("application/pdf");
+  });
+});
+
+describe("vaultFileName", () => {
+  test("file names are the class and a number", () => expect(vaultFileName("bank_statement", 2, "pdf")).toBe("bank-statement-2.pdf"));
+
+  test("every class becomes a plain slug", () => {
+    expect(vaultFileName("funding_confirmation", 1, "jpg")).toBe("funding-confirmation-1.jpg");
+    expect(vaultFileName("identity", 12, "HEIC")).toBe("identity-12.heic");
+    for (const cls of VAULT_CLASSES) expect(vaultFileName(cls, 1, "pdf")).toMatch(/^[a-z]+(-[a-z]+)*-1\.pdf$/);
+  });
+
+  test.each([
+    ["a leading dot", ".pdf", "bank-statement-2.pdf"],
+    ["leading dots", "..pdf", "bank-statement-2.pdf"],
+    ["a path", "../../etc/passwd", "bank-statement-2.etcpassw"],
+    ["Windows separators", "pdf\\..\\x", "bank-statement-2.pdfx"],
+    ["control characters", "p\0d\nf\x7f", "bank-statement-2.pdf"],
+    ["a bidi override (gpj.exe shown as exe.jpg)", "‮gpj.exe", "bank-statement-2.gpjexe"],
+    ["bidi isolates and marks", "⁦p⁩d‏f؜", "bank-statement-2.pdf"],
+    ["an over-long extension", "x".repeat(10_000), "bank-statement-2.xxxxxxxx"],
+  ])("the extension keeps only a-z and 0-9: %s", (_, ext, name) => {
+    expect(vaultFileName("bank_statement", 2, ext)).toBe(name);
+  });
+
+  test("no name can hold anything but a slug, a number and a short extension", () => {
+    const nasty = ["/", "\\", ":", "\0", "‮", "⁧", ".", " ", "\t", "%2e%2e%2f", "CON", "ｐｄｆ", "pdf"];
+    for (const ext of nasty.filter((e) => /[a-z0-9]/i.test(e))) {
+      const name = vaultFileName("dispute_letter", 3, ext);
+      expect(name).toMatch(/^dispute-letter-3\.[a-z0-9]{1,8}$/);
+      expect(name.length).toBeLessThanOrEqual(64);
+    }
+  });
+
+  test.each([
+    ["an extension with no letter or digit", "bank_statement", 1, "./‮"],
+    ["an empty extension", "bank_statement", 1, ""],
+    ["a full-width extension (stripped to nothing)", "bank_statement", 1, "ｐｄｆ"],
+    ["a class not on the list", "../../secrets", 1, "pdf"],
+    ["number 0", "bank_statement", 0, "pdf"],
+    ["a negative number", "bank_statement", -1, "pdf"],
+    ["a fraction", "bank_statement", 1.5, "pdf"],
+    ["NaN", "bank_statement", Number.NaN, "pdf"],
+    ["an unsafe integer", "bank_statement", 2 ** 60, "pdf"],
+  ])("refuses %s", (_, cls, n, ext) => {
+    expect(() => vaultFileName(cls as never, n, ext)).toThrow(RangeError);
+  });
+});
+
+describe("normalizeVaultValue", () => {
+  test("vault values normalise and keep only the last four for display", () => {
+    expect(normalizeVaultValue("ssn", "123-45-6789")).toEqual({ value: "123456789", last4: "6789" });
+    expect(normalizeVaultValue("ssn", "12-345")).toBeNull();
+    expect(normalizeVaultValue("dob", "2999-01-01")).toBeNull();
+  });
+
+  test.each([
+    ["ssn", "123 45 6789", "123456789", "6789"],
+    ["ssn", " 123456789 ", "123456789", "6789"],
+    ["itin", "912-70-1234", "912701234", "1234"],
+    ["ein", "12-3456789", "123456789", "6789"],
+    ["account_number", "1234", "1234", "1234"],
+    ["account_number", "0012 3456-7890", "001234567890", "7890"],
+    ["account_number", "12345678901234567", "12345678901234567", "4567"],
+  ] as const)("%s %j is accepted", (kind, raw, value, last4) => {
+    expect(normalizeVaultValue(kind, raw)).toEqual({ value, last4 });
+  });
+
+  test.each([
+    ["ssn", "12345678"],
+    ["ssn", "1234567890"],
+    ["ssn", "123-45-678x"],
+    ["ssn", "１２３４５６７８９"], // full-width digits
+    ["ssn", "123.45.6789"],
+    ["ssn", ""],
+    ["itin", "91270123"],
+    ["ein", "12-34567"],
+    ["account_number", "123"],
+    ["account_number", "123456789012345678"],
+    ["account_number", "1234-ABCD"],
+    ["dob", "1990-02-30"],
+    ["dob", "1990-2-3"],
+    ["dob", "02/03/1990"],
+    ["dob", "1990-02-03T00:00:00Z"],
+    ["dob", ""],
+  ] as const)("%s %j is refused", (kind, raw) => {
+    expect(normalizeVaultValue(kind, raw)).toBeNull();
+  });
+
+  test("a date of birth must be a real day before today; last4 is the year", () => {
+    const today = new Date().toISOString().slice(0, 10);
+    expect(normalizeVaultValue("dob", "1990-02-28")).toEqual({ value: "1990-02-28", last4: "1990" });
+    expect(normalizeVaultValue("dob", " 2000-02-29 ")).toEqual({ value: "2000-02-29", last4: "2000" });
+    expect(normalizeVaultValue("dob", "1900-02-29")).toBeNull(); // 1900 was not a leap year
+    expect(normalizeVaultValue("dob", addDays(today, -1))).toEqual({ value: addDays(today, -1), last4: addDays(today, -1).slice(0, 4) });
+    expect(normalizeVaultValue("dob", today)).toBeNull();
+    expect(normalizeVaultValue("dob", addDays(today, 1))).toBeNull();
+  });
+
+  test("a kind not on the list is refused", () => {
+    expect(normalizeVaultValue("card" as never, "4111111111111111")).toBeNull();
+    expect(normalizeVaultValue("constructor" as never, "123456789")).toBeNull();
+  });
+});
