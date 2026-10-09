@@ -48,12 +48,31 @@ const LEGEND = [
   ["Computed", "arithmetic on the numbers shown, with its formula."],
 ] as const;
 
+const LEVELS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
+type Level = (typeof LEVELS)[number];
+
 // `embedded`: the view sits inside another page (the editor's preview, a sent version), so every id, in-page link and label reference starts
-// with it, and every heading is one level lower (the title is an h2). The public page leaves it out.
-export function ProposalView({ content: c, validUntil, actions, whatIf, embedded }: { content: ProposalContent; validUntil: string; actions?: ReactNode; whatIf?: ReactNode; embedded?: string }) {
+// with it, and the title is a heading of `titleLevel` (2 by default; 3 under the page's own h2), with every heading below it following. The
+// public page leaves both out, so its title is the page's one h1.
+export function ProposalView({
+  content: c,
+  validUntil,
+  actions,
+  whatIf,
+  embedded,
+  titleLevel = 2,
+}: {
+  content: ProposalContent;
+  validUntil: string;
+  actions?: ReactNode;
+  whatIf?: ReactNode;
+  embedded?: string;
+  titleLevel?: 2 | 3;
+}) {
   const proposal = c.mode === "proposal";
   const at = embedded ?? "";
-  const [Title, Heading, Sub, SubSub] = embedded === undefined ? (["h1", "h2", "h3", "h4"] as const) : (["h2", "h3", "h4", "h5"] as const);
+  const top = embedded === undefined ? 0 : titleLevel - 1;
+  const [Title, Heading, Sub, SubSub] = [LEVELS[top]!, LEVELS[top + 1]!, LEVELS[top + 2]!, LEVELS[top + 3]!];
 
   // Everything below is built by plain calls in document order, so the first citation of each source is the one that carries
   // id="cite-n" (the target of its "Back to the text" link). Child components would render later and break that order.
@@ -119,7 +138,7 @@ export function ProposalView({ content: c, validUntil, actions, whatIf, embedded
   );
 
   // One money estimate: its range, what it equals in the pack's unit, and the figures it is built from.
-  const estimate = (e: Estimate, Level: "h3" | "h4" | "h5") => (
+  const estimate = (e: Estimate, Level: Level) => (
     <div key={e.key}>
       <Level className={H3}>{e.need}</Level>
       <dl className={DL}>
@@ -156,7 +175,7 @@ export function ProposalView({ content: c, validUntil, actions, whatIf, embedded
     return (
       <div key={o.key}>
         <Sub className={H3}>{`${o.label}: ${o.name}`}</Sub>
-        <p className="mt-1">{`Live by ${day(o.live_by)}`}</p>
+        <p className="mt-1">{`Live within ${o.live_within_days} ${o.live_within_days === 1 ? "day" : "days"} of signing (by ${day(o.live_by)} if you sign today)`}</p>
         {o.live_by_note && <p className={SMALL}>{o.live_by_note}</p>}
         <p>{`Price valid if signing by ${day(validUntil)}`}</p>
         <table className={TABLE}>
@@ -215,12 +234,14 @@ export function ProposalView({ content: c, validUntil, actions, whatIf, embedded
     );
   };
 
+  const { money, software, time, proof, options, guarantee } = c;
+  // With tools listed, $0 to stop paying is a fact, unless a replacement is planned: then it is not counted yet.
+  const nothingToStop = software !== null && !software.rows.some((r) => r.status === "planned") ? "Nothing to stop paying for" : null;
   const headline: [string, string, ReactNode][] = [
     ["money", "Money at stake a month", c.headline.money && range(c.headline.money, " (estimate)")],
     ["time", "Hours given back a month", c.headline.hours && range(c.headline.hours, " (estimate)")],
-    ["software", "Software you stop paying for", c.headline.software && figure(c.headline.software)],
+    ["software", "Software you stop paying for", c.headline.software ? figure(c.headline.software) : nothingToStop],
   ];
-  const { money, software, time, proof, options, guarantee } = c;
   // A function, not a value: it cites, so it runs where it renders (PG3: no cost row when the content has none).
   const timeBody = () =>
     time && (
@@ -295,8 +316,15 @@ export function ProposalView({ content: c, validUntil, actions, whatIf, embedded
                 <th scope="row" data-label="Need" className={`${CELL} font-medium`}>{n.need}</th>
                 <td data-label="Covered by" className={CELL}>{n.module}</td>
                 <td data-label="Status" className={CELL}>{n.status}</td>
+                {/* PG16: a why from evidence that is not verified is never shown, even from a snapshot stored before the rule. */}
                 <td data-label="Why" className={CELL}>
-                  {n.why} {n.source === null ? <span className={SMALL}>Assumption</span> : cite(n.source)}
+                  {n.why === null || n.source === null ? (
+                    "No published figure yet"
+                  ) : (
+                    <>
+                      {n.why} {cite(n.source)}
+                    </>
+                  )}
                 </td>
               </tr>
             ))}

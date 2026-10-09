@@ -10,14 +10,14 @@ import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { saveProposalDraft, sendProposal } from "@/lib/actions/proposals";
 import { estimateRestsOnAssumption, type RoiInput } from "@/lib/packs/schema";
-import { buildProposal, NOTE_REMINDER } from "@/lib/proposals/build";
+import { buildProposal } from "@/lib/proposals/build";
 import { CATALOG, prefillCents, priceLabel } from "@/lib/proposals/catalog";
 import type { DraftTool, ProposalDraft, RoiPack } from "@/lib/proposals/draft";
 import { typedCents } from "@/lib/proposals/figure";
 import { resolveInputs, usd, type ResolvedInput } from "@/lib/proposals/figures";
 import { parseFormula } from "@/lib/proposals/formula";
 import { MODULE_KEYS, MODULES, type ModuleKey } from "@/lib/proposals/modules";
-import { centsToText, DEFAULT_OFFER, type AgencyOffer } from "@/lib/proposals/offer";
+import { centsToText, DEFAULT_OFFER, NO_PROMISES, type AgencyOffer } from "@/lib/proposals/offer";
 import { addDays } from "@/lib/time";
 
 const OTHER = "other";
@@ -72,6 +72,7 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
   const inputs: Map<string, ResolvedInput> = pack ? resolveInputs(pack.roi, draft.figures, noCite).inputs : new Map();
   const benchmarks: Map<string, ResolvedInput> = pack ? resolveInputs(pack.roi, {}, noCite).inputs : new Map();
   const wageAssumed = inputs.get("cost_per_hour")?.basis === "assumption";
+  const unverified = (pack?.roi.estimates ?? []).filter((est) => est.why_basis !== "V");
   // PG5b: an estimate on one of our assumptions stays out unless switched on. PG3: so does a time value in dollars on our assumed wage.
   const assumed = (pack?.roi.estimates ?? []).flatMap((est) => {
     const rests = estimateRestsOnAssumption(est, [...inputs.values()]);
@@ -195,6 +196,21 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
                     <TextField key={input.key} label={`${input.label}${SUFFIX[input.unit]}`} inputMode="decimal" autoComplete="off" hint={benchmarkHint(input.key)} {...figure(input.key)} />
                   ))}
               </div>
+            </Group>
+          )}
+
+          {/* PG16: a need's reason from evidence that is not verified is for the team only; the proposal shows "No published figure yet". */}
+          {unverified.length > 0 && (
+            <Group legend="Needs without a published figure" hint='The proposal shows "No published figure yet" as the reason for each of these.'>
+              <ul className="flex flex-col gap-3 text-sm">
+                {unverified.map((est) => (
+                  <li key={est.key}>
+                    <span className="font-medium">{`${est.need}: `}</span>
+                    {est.why}
+                    <span className="meta block">Not shown to the prospect: source not verified</span>
+                  </li>
+                ))}
+              </ul>
             </Group>
           )}
 
@@ -387,7 +403,7 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
           </Group>
 
           <div className="card p-5">
-            <TextAreaField label="Note" maxLength={600} hint={NOTE_REMINDER} {...field("note", draft.note, (d, v) => { d.note = v; })} />
+            <TextAreaField label="Note" maxLength={600} hint={NO_PROMISES} {...field("note", draft.note, (d, v) => { d.note = v; })} />
           </div>
 
           <FormError id="proposal-save-error" message={saveError} />

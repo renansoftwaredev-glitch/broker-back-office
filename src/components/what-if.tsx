@@ -35,7 +35,10 @@ export function WhatIf({ model }: { model: WhatIfModel }) {
         Try your own numbers
       </h3>
       <p className="mt-1">Move a slider to see what changes with your own numbers. Nothing you try here is saved, and the figures on this page stay as sent.</p>
-      <p className={`mt-1 ${SMALL}`}>Each what-if is labelled Computed: an estimate from your figures, with the same formulas as the sent figures.</p>
+      <p className={`mt-1 ${SMALL}`}>
+        Each line shows your what-if beside the figure we sent, worked out with the same formulas. Either one reads Assumption while it still uses a
+        number we chose.
+      </p>
       <div className="mt-4 grid gap-4">
         {model.inputs.map((i) => {
           const moved = Object.hasOwn(changed, i.key);

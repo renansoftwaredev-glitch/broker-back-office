@@ -161,7 +161,12 @@ test("no registry name or roadmap string mentions text-back", () => {
 test("status words", () => {
   expect(moduleStatusText(MODULES.crm)).toBe("Live");
   expect(moduleStatusText({ ...MODULES.inbox, status: "live", delivered_on: "managed_stack" })).toBe("Live (managed stack)");
-  expect(moduleStatusText(MODULES.ai_agents)).toBe("Coming with the AI receptionist (#3)");
+  expect(moduleStatusText(MODULES.ai_agents)).toBe("Coming with the AI receptionist");
+});
+
+// Roadmap numbers are internal; the names reach prospects (status text) and clients (the offer form's hints).
+test("no registry name or roadmap string carries an internal roadmap number", () => {
+  for (const key of MODULE_KEYS) expect(`${MODULES[key].name} ${MODULES[key].roadmap}`, key).not.toMatch(/#\d/);
 });
 
 test("isLive needs at least one key and every key live", () => {

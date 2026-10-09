@@ -142,6 +142,9 @@ test.describe.serial("proposals", () => {
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("Proposal for Hartley HVAC");
       await expect(page.getByRole("heading", { level: 2 })).toHaveText([...Object.values(SECTION_TITLES)]);
       for (const label of ["Your figure", "Assumption", "Computed"]) await expect(page.getByText(label, { exact: true }).first()).toBeVisible();
+      // PG16: a need whose evidence is not verified keeps its row, with no reason text.
+      await expect(page.getByRole("cell", { name: "No published figure yet", exact: true })).toBeVisible();
+      await expect(page.getByText("Hours saved are an assumption until your team logs them")).toHaveCount(0);
       await expect(page.getByRole("link", { name: "Source 1", exact: true }).first()).toHaveAttribute("href", "#source-1");
       expect(await page.evaluate(() => [...document.scripts].filter((s) => s.src && new URL(s.src).origin !== location.origin).length)).toBe(0);
     });
@@ -222,7 +225,7 @@ test.describe.serial("proposals", () => {
       const panel = page.getByRole("region", { name: "Try your own numbers" });
       await expect(panel).toContainText("No what-if yet.");
       await panel.getByLabel("Inbound calls per month").fill("750");
-      await expect(panel).toContainText("Your what-if $2,244 to $10,773, sent $1,496 to $7,182");
+      await expect(panel).toContainText("Your what-if $2,244 to $10,773 (Assumption), sent $1,496 to $7,182 (Assumption)");
       await expect(page.getByText("$1,400 to $7,100 (estimate)")).toBeVisible(); // the frozen headline is untouched
       expect(writes).toEqual([]);
       expect(await proposalState(seeded.proposalId)).toEqual(before);
@@ -231,8 +234,8 @@ test.describe.serial("proposals", () => {
       await hours.focus();
       await page.keyboard.press("ArrowLeft");
       await expect(hours).toHaveAttribute("aria-valuetext", "39 hours");
-      await expect(panel).toContainText("Hours given back: Your what-if 39 h, sent 20 h to 40 h");
-      await expect(panel).toContainText("Time value: Your what-if $780 to $975, sent $400 to $1,000");
+      await expect(panel).toContainText("Hours given back: Your what-if 39 h, sent 20 h to 40 h (Assumption)"); // the prospect's hours; ours as sent
+      await expect(panel).toContainText("Time value: Your what-if $780 to $975 (Assumption), sent $400 to $1,000 (Assumption)"); // our assumed wage
       await expect(panel.getByText("Your figure", { exact: true })).toHaveCount(2);
       // At 320 px the panel fits without scrolling sideways.
       await page.setViewportSize({ width: 320, height: 800 });
@@ -288,6 +291,10 @@ test.describe.serial("proposals", () => {
       await expect(page.getByLabel("Value of a recovered job ($)")).toHaveValue("350.00");
       const preview = page.getByRole("region", { name: "Preview" });
       await expect(preview.getByRole("heading", { name: "Money you could recover (estimate)" })).toBeVisible();
+      // PG16: the team sees a need's unverified reason, marked; the preview shows the prospect's words instead.
+      await expect(page.getByRole("group", { name: "Needs without a published figure" })).toContainText("Hours saved are an assumption until your team logs them");
+      await expect(page.getByRole("group", { name: "Needs without a published figure" })).toContainText("Not shown to the prospect: source not verified");
+      await expect(preview.getByRole("cell", { name: "No published figure yet", exact: true })).toBeVisible();
       // PG5b and PG8: every HVAC estimate rests on an assumption, so it stays out until it is switched on; the editor asks for the figures.
       const assumed = page.getByRole("group", { name: "Estimates on our assumptions" });
       await expect(assumed).toContainText("What is their figure for share of calls not reaching a person?");

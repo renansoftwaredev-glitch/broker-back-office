@@ -5,7 +5,6 @@ import {
   CATALOG,
   CATALOG_BASES,
   CATALOG_CHECKED,
-  catalogRow,
   catalogRowSchema,
   catalogStale,
   isProposalSource,
@@ -16,7 +15,7 @@ import {
 import { MODULE_KEYS } from "@/lib/proposals/modules";
 
 const row = (id: string): CatalogRow => {
-  const r = catalogRow(id);
+  const r = CATALOG.find((x) => x.id === id);
   if (!r) throw new Error(`no catalog row ${id}`);
   return r;
 };

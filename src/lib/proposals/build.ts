@@ -27,7 +27,7 @@ import {
   type SoftwareRow,
   type SourceRef,
 } from "./figures";
-import { isLive, MODULE_KEYS, moduleStatusText, TEXT_BACK, TEXT_BACK_CLEARED, type ModuleKey, type ModuleRegistry } from "./modules";
+import { isLive, MODULE_KEYS, moduleStatusText, TEXT_BACK, TEXT_BACK_CLEARED, TEXT_BACK_MESSAGE, type ModuleKey, type ModuleRegistry } from "./modules";
 import { DEFAULT_OFFER, offerReady, type AgencyOffer, type PlanKey } from "./offer";
 
 // The proposal snapshot (spec §4, §5, §6, §10). Pure, so the editor preview and the server send build the same thing. The snapshot holds
@@ -52,14 +52,25 @@ export const NO_GUARANTEE_YET = "No operating guarantee is offered yet, because 
 export const NO_SOFTWARE = "No current software was listed.";
 export const NO_TIME = "Time given back needs your team's hours.";
 export const TEXTING_WAIT = "Texting starts once the carriers approve your registration, which can take several weeks.";
-export const NOTE_REMINDER = "No promises of revenue, jobs or return.";
 export const DEAD_LINK_MESSAGE = "This proposal link is no longer active. Ask the person who sent it for a new one.";
 
-const TEXT_BACK_MESSAGE = "Missed-call text-back is on hold until counsel confirms it.";
 const TEST_KIND = "test calls we placed";
 
 export type ModuleStatus = { key: ModuleKey; name: string; status: "live" | "planned"; delivered_on: "trifecta" | "managed_stack" | null; roadmap: string };
-export type PlanOption = { key: PlanKey; label: "Option A" | "Option B"; name: string; usage: string; term: string; groups: OptionGroup[]; prices: OptionPrices; live_by: string; live_by_note: string | null };
+// PG17: live within `live_within_days` of signing, which holds for any signing day; `live_by` is the send day plus those days, the date for
+// a prospect who signs on the day it was sent.
+export type PlanOption = {
+  key: PlanKey;
+  label: "Option A" | "Option B";
+  name: string;
+  usage: string;
+  term: string;
+  groups: OptionGroup[];
+  prices: OptionPrices;
+  live_within_days: number;
+  live_by: string;
+  live_by_note: string | null;
+};
 type Action = { kind: "book_call"; label: string; url: string } | { kind: "reply"; label: string; mailto: string };
 export type ProposalContent = {
   v: 1;
@@ -73,7 +84,8 @@ export type ProposalContent = {
   catalog_checked: string;
   modules: ModuleStatus[];
   headline: { money: Range | null; hours: Range | null; software: Labelled | null };
-  needs: { key: string; need: string; module: string; status: string; why: string; source: number | null }[];
+  // PG16: `why` is null unless its evidence is verified (V), so unverified research never reaches the prospect.
+  needs: { key: string; need: string; module: string; status: string; why: string | null; source: number | null }[];
   money: { counted: Estimate[]; planned: Estimate[]; one_time: Estimate[]; total: Range | null; gross_profit: Range | null; break_even: { text: string; jobs: Labelled } | null };
   software: { rows: SoftwareRow[]; today: Labelled; stop: Labelled; stays: Labelled; after: { option: "Option A" | "Option B"; after: Labelled; sentence: string }[] } | null;
   time: { key: string; label: string; estimate: Range; cap: Labelled | null; hours: Range; cost: Range | null; wage: Range | null; capped: boolean; planned: boolean } | null;
@@ -141,8 +153,11 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
   const staffHours = typed("staff_hours", "hours");
   const margin = typed("gross_margin", "share");
 
-  // 1. Every estimate's need, in pack order. PG5a: only V evidence is cited; other evidence reads "Assumption" (source null).
-  const needs = roi.estimates.map((est) => ({ key: est.key, need: est.need, module: modules[est.module].name, status: moduleStatusText(modules[est.module]), why: est.why, source: whySource(est, cite) }));
+  // 1. Every estimate's need, in pack order. PG5a and PG16: only V evidence is cited, and only V evidence gives the need its why text.
+  const needs = roi.estimates.map((est) => {
+    const source = whySource(est, cite);
+    return { key: est.key, need: est.need, module: modules[est.module].name, status: moduleStatusText(modules[est.module]), why: source === null ? null : est.why, source };
+  });
 
   // 2 and 4. A failed estimate is a warning. PG5b: one on an assumption appears only when switched on, and then reads "Assumption".
   // An estimate on a planned module is shown under PLANNED_HEADING and counted nowhere.
@@ -215,7 +230,8 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
         key, label, name: plan.name, usage: plan.usage, term: plan.term, groups: g.groups,
         // An unpriced fee counts as 0 here (the preview only: "Set your plan prices first" stops the send).
         prices: optionPrices(plan, draft.locations, annual_discount_bp),
-        // `today` is the client's local day (the send day), so this is "Live by" in the client's time zone.
+        // `today` is the client's local day (the send day), so the date is in the client's time zone.
+        live_within_days: terms.onboarding_days,
         live_by: addDays(today, terms.onboarding_days),
         live_by_note: isLive(modules, ["inbox"]) ? TEXTING_WAIT : null,
       },

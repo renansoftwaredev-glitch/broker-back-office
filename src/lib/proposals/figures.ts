@@ -18,18 +18,6 @@ export type Range = { conservative: Labelled; base: Labelled };
 export type SourceRef = { name: string; url: string | null; date: string | null; kind: string | null };
 export type Cite = (ref: SourceRef) => number;
 
-// One Sources list per proposal: a source cited twice (same name and link) keeps its first number.
-export function citations(): { cite: Cite; list: SourceRef[] } {
-  const list: SourceRef[] = [];
-  const cite: Cite = (ref) => {
-    const at = list.findIndex((s) => s.name === ref.name && s.url === ref.url);
-    if (at >= 0) return at + 1;
-    list.push(ref);
-    return list.length;
-  };
-  return { cite, list };
-}
-
 export const labelWord = (l: Labelled): string =>
   l.kind === "business" ? "Your figure" : l.kind === "sourced" ? `Source ${l.source}` : l.kind === "assumption" ? "Assumption" : "Computed";
 
@@ -151,13 +139,6 @@ export const estimateShown = (e: Pick<Estimate, "key" | "assumption">, show: Rec
 // PG5a: the evidence behind an estimate's "why" is cited only when it was read on the source's own page (why_basis "V").
 export const whySource = (est: RoiEstimate, cite: Cite): number | null =>
   est.why_basis === "V" ? cite({ name: est.why_source, url: est.why_url ?? null, date: null, kind: null }) : null;
-
-export function sumRange(items: Range[], formula: string): Range | null {
-  if (items.length === 0) return null;
-  const unit = items[0]!.conservative.unit;
-  const sum = (c: "conservative" | "base") => items.reduce((total, r) => total + r[c].value, 0);
-  return { conservative: computed(sum("conservative"), unit, formula), base: computed(sum("base"), unit, formula) };
-}
 
 // PG3: dollars appear only when the wage is shown (cost ÷ hours would reveal it), and only when there is a wage (F12). PG5b: when the
 // hours or the wage are still our assumption, dollars appear only once the estimate is switched on (`shown`), labelled as an assumption.

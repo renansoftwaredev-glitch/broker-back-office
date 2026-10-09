@@ -5,6 +5,7 @@ import { expect, test } from "vitest";
 import { ProposalView } from "@/components/proposal-view";
 import { buildProposal, NO_SOFTWARE, NO_TIME, PLANNED_HEADING, PROOF_TITLE, SECTION_TITLES, type BuildInput, type ProposalContent } from "@/lib/proposals/build";
 import { CATALOG } from "@/lib/proposals/catalog";
+import type { DraftTool } from "@/lib/proposals/draft";
 import { MODULES } from "@/lib/proposals/modules";
 import { draft, live, offer, own, roiPack } from "../../fixtures/proposal";
 
@@ -43,6 +44,18 @@ test("embedded: every id, in-page link and label reference carries the prefix, t
   expect(html).toContain('href="#source-1"'); // the public page keeps its own anchors
 });
 
+test("embedded under a page's own h2 (a sent version under Sent versions), the title is an h3 and every heading below follows", () => {
+  const planned = contentOf({ modules: live("crm") }); // a planned heading under a section, and an estimate under it
+  const markup = renderToStaticMarkup(createElement(ProposalView, { content: planned, validUntil: "2026-11-08", embedded: "v1-", titleLevel: 3 }));
+  expect(markup).not.toMatch(/<h[12][\s>]/);
+  expect(markup.match(/<h3/g)).toHaveLength(1);
+  expect(markup).toContain(">Proposal for Hartley HVAC</h3>");
+  expect([...markup.matchAll(/<h4 id="([^"]*)"/g)].map((m) => m[1])).toEqual(["needs", "money", "software", "time", "options", "guarantee", "next-steps", "sources"].map((id) => `v1-${id}`));
+  expect(markup).toMatch(/<h5[^>]*>Option A: Growth<\/h5>/);
+  expect(markup).toContain(`>${PLANNED_HEADING}</h5>`);
+  expect(markup).toMatch(/<h6[^>]*>Calls nobody answers \(mid-job, nights, summer\)<\/h6>/);
+});
+
 test("the top band: who it is for and from, the dates, the legend and the three headline links", () => {
   for (const text of ["Prepared for Pat Hartley, Hartley HVAC", "Prepared by Trifecta", "Oct 9, 2026", "Prices valid until Nov 8, 2026", "Locations: 1", "How to read the numbers",
     "a number you gave us.", "a published figure, listed under Sources.", "a number we chose; replace it with yours.", "arithmetic on the numbers shown, with its formula.",
@@ -53,6 +66,17 @@ test("the top band: who it is for and from, the dates, the legend and the three 
   expect(html).toContain("Not counted yet"); // no software listed
   const noPerson = render(contentOf({ draft: { ...draft, prepared_for: { person: "", business: "Hartley HVAC" } } }));
   expect(noPerson).toContain("Prepared for Hartley HVAC<");
+});
+
+test("the software headline: $0 because every listed tool stays reads Nothing to stop paying for; $0 while a replacement is planned reads Not counted yet", () => {
+  const typed = (name: string, modules: DraftTool["modules"]): DraftTool => ({ catalog_id: null, name, plan: "", quantity: 1, monthly: "40", modules });
+  const headline = (markup: string) => markup.slice(markup.indexOf("Software you stop paying for</a>"), markup.indexOf("</li>", markup.indexOf("Software you stop paying for</a>")));
+  const stays = render(contentOf({ draft: { ...draft, tools: [typed("Paper", []), { ...typed("CallRail", []), catalog_id: "callrail-lead-tracking" }] } }));
+  expect(headline(stays)).toContain("Nothing to stop paying for");
+  expect(headline(stays)).not.toContain("Not counted yet");
+  const planned = render(contentOf({ draft: { ...draft, tools: [typed("Paper", []), typed("Booking", ["calendar"])] } }));
+  expect(headline(planned)).toContain("Not counted yet");
+  expect(headline(render(contentOf({ draft: { ...draft, tools: [typed("Old CRM", ["crm"])] } })))).toMatch(/\$40<\/span>/);
 });
 
 test("a breakdown has no options, guarantee or price", () => {
@@ -73,9 +97,12 @@ test("a section with no data keeps its h2 and shows one line (F15)", () => {
   expect(markup).toMatch(new RegExp(`>${SECTION_TITLES.time}</h2><p[^>]*>${escaped(NO_TIME)}</p>`));
 });
 
-test("options show grouped priced lines, bold subtotals, the totals per month and for 12 months, Live by and Price valid if signing by (PG1)", () => {
-  for (const text of ["Option A: Growth", "Your new platform", "<strong>$1,497.00</strong>", "Total per location, per month", "Per location for 12 months", "$17,964.00", "$5,964.00", "Live by Oct 16, 2026", "Price valid if signing by Nov 8, 2026"])
+test("options show grouped priced lines, bold subtotals, the totals per month and for 12 months, live within (PG17) and Price valid if signing by (PG1)", () => {
+  for (const text of ["Option A: Growth", "Your new platform", "<strong>$1,497.00</strong>", "Total per location, per month", "Per location for 12 months", "$17,964.00", "$5,964.00", "Live within 7 days of signing (by Oct 16, 2026 if you sign today)", "Price valid if signing by Nov 8, 2026"])
     expect(html, text).toContain(text);
+  expect(html).not.toContain("Live by");
+  const oneDay = render(contentOf({ offer: { ...offer, terms: { ...offer.terms, onboarding_days: 1 } } }));
+  expect(oneDay).toContain("Live within 1 day of signing (by Oct 10, 2026 if you sign today)");
   expect(html).not.toContain("Estimate follow-up"); // its module is planned: hidden
   for (const text of ["Option B: Starter", "Option A: Growth, per location, per month", 'scope="rowgroup"', "Every lead in one place: what", "Every lead in one place: why", "Setup per location", "$2,500.00", "Annual prepay"])
     expect(html, text).toContain(text);
@@ -148,6 +175,24 @@ test("labels are words: Your figure, Source n, Assumption, Computed, each beside
   expect(html).toContain("$497 ÷ $350, rounded up to the next tenth");
   expect(html).toContain("500 × 14% × 38% × 50% × 45% × $250"); // an assumption's formula shows too
   expect(html).not.toMatch(/(?:class|style)="[^"]*(?:text|bg)-(?:green|red|amber|yellow|emerald)/); // words, not colours
+});
+
+test("a need whose evidence is not verified shows its row and status, and No published figure yet as its why (PG16)", () => {
+  const needs = html.slice(html.indexOf('id="needs"'), html.indexOf('id="money"'));
+  const row = (need: string) => needs.slice(needs.indexOf(`>${need}</th>`), needs.indexOf("</tr>", needs.indexOf(`>${need}</th>`)));
+  const hours = row("Office hours on phones, reminders and follow-up");
+  expect(hours).toContain('data-label="Status"');
+  expect(hours).toContain(">Live</td>");
+  expect(hours).toMatch(/data-label="Why"[^>]*>No published figure yet<\/td>/);
+  expect(needs).not.toContain("Hours saved are an assumption until your team logs them");
+  expect(needs).not.toContain("Assumption");
+  expect(row("Calls nobody answers (mid-job, nights, summer)")).toMatch(/52% of home-services callers reach a person <a href="#source-1"/); // verified: cited
+  // A stored snapshot that still holds a why with no source (built before PG16) shows the same words, never its text.
+  const older = structuredClone(content);
+  older.needs[3]!.why = "Plumbers answer about 74% of calls";
+  const markup = render(older);
+  expect(markup).not.toContain("Plumbers answer about 74% of calls");
+  expect(count(markup, "No published figure yet")).toBe(1);
 });
 
 test("an assumption is never cited, even when it carries a source number (PG5)", () => {

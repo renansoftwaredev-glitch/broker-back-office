@@ -49,8 +49,6 @@ for (const r of rows) {
 export const CATALOG: readonly CatalogRow[] = Object.freeze(rows);
 export const CATALOG_CHECKED = "2026-10-08";
 
-export const catalogRow = (id: string): CatalogRow | undefined => CATALOG.find((row) => row.id === id);
-
 // Ruling PG5(a): only a figure read on the vendor's own page may back a number a prospect sees. A D row qualifies only when it
 // names the basis of every input it derives from and all are V (the research row's own code for each figure it uses). VS, T, NP
 // and unverified never qualify. Today's D rows are HighLevel's three plans, whose monthly figure is the annual total divided by 12.

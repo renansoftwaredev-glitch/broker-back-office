@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { toCents } from "@/lib/money";
 import { typedCents } from "./figure";
-import { isLive, MODULE_KEYS, MODULES, TEXT_BACK, TEXT_BACK_CLEARED, type ModuleKey } from "./modules";
+import { isLive, MODULE_KEYS, MODULES, TEXT_BACK, TEXT_BACK_CLEARED, TEXT_BACK_MESSAGE, type ModuleKey } from "./modules";
 
 // The agency's plans and prices (spec §7). Renan sets every price: nothing here is a default price. Money is integer cents.
 
@@ -15,6 +15,9 @@ export const MAX_FAQ = 20;
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 // "$4,660.00": always two decimals, with thousands commas (PG1).
 export const usdExact = (cents: number): string => usd.format(cents / 100);
+
+// The reminder under every free text a prospect may read: the proposal's note, and each plan's usage, term and line texts.
+export const NO_PROMISES = "No promises of revenue, jobs or return.";
 
 // "497.00": cents as the text a form field shows.
 // Built from whole numbers, so a large value stays exact.
@@ -37,7 +40,6 @@ export type AgencyOffer = {
   faq: FaqEntry[];
 };
 
-const TEXT_BACK_MESSAGE = "Missed-call text-back is on hold until counsel confirms it.";
 const MONEY_MESSAGE = "Enter an amount like 497 or 497.50";
 const DISCOUNT_MESSAGE = "Use a percent from 0 to 50";
 const HTTPS_MESSAGE = "Use a link that starts with https://";

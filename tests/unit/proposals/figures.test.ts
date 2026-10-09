@@ -8,7 +8,6 @@ import { MODULE_KEYS, MODULES, type ModuleKey, type ModuleRegistry } from "@/lib
 import { usdExact, type OfferPlan } from "@/lib/proposals/offer";
 import {
   afterTrifecta,
-  citations,
   computeEstimate,
   dollarsToCents,
   estimateShown,
@@ -22,13 +21,25 @@ import {
   roundHours,
   showValue,
   softwareSection,
-  sumRange,
   timeGivenBack,
   usd,
   whySource,
+  type Cite,
   type Labelled,
+  type SourceRef,
 } from "@/lib/proposals/figures";
 
+// A Sources list for these tests: a source cited twice (same name and link) keeps its first number. (The builder renumbers its own.)
+function citations(): { cite: Cite; list: SourceRef[] } {
+  const list: SourceRef[] = [];
+  const cite: Cite = (ref) => {
+    const at = list.findIndex((s) => s.name === ref.name && s.url === ref.url);
+    if (at >= 0) return at + 1;
+    list.push(ref);
+    return list.length;
+  };
+  return { cite, list };
+}
 const roiOf = (key: string) => loadAllPacks().find((p) => p.key === key)!.roi!;
 const est = (roi: RoiBlock, key: string) => roi.estimates.find((e) => e.key === key)!;
 const live = (...keys: ModuleKey[]): ModuleRegistry =>
@@ -141,12 +152,6 @@ test("why_source is a citation only when its basis is V (PG5)", () => {
   expect(list).toEqual([{ name: "Invoca 2026 (vendor)", url: "https://invoca.com/reports/the-invoca-home-services-lead-conversion-benchmarks-report-2026", date: null, kind: null }]);
 });
 
-test("citations dedupe by name and link and number in first-cite order", () => {
-  const { cite, list } = citations();
-  expect([cite({ name: "A", url: null, date: null, kind: null }), cite({ name: "B", url: "https://b", date: null, kind: null }), cite({ name: "A", url: null, date: "2026-01-01", kind: "x" }), cite({ name: "A", url: "https://a", date: null, kind: null })]).toEqual([1, 2, 1, 3]);
-  expect(list.map((s) => s.name)).toEqual(["A", "B", "A"]);
-});
-
 test("labels are words", () => {
   expect([
     labelWord({ value: 1, unit: "count", kind: "business" }),
@@ -219,7 +224,7 @@ test("a tool is Replaced only when every module it needs is live", () => {
   const s = softwareSection(tools, CATALOG, live("crm", "inbox", "campaigns"), citations().cite);
   expect(s.errors).toEqual([]);
   expect(s.rows.map((r) => r.status)).toEqual(["planned", "replaced", "replaced", "stays", "connect"]);
-  expect(s.rows.map((r) => r.status_text)).toEqual(["Planned: coming with calendar and booking (#8)", "Replaced", "Replaced", "Stays", "Stays (connection planned with vendor integrations (#10))"]); // F19
+  expect(s.rows.map((r) => r.status_text)).toEqual(["Planned: coming with calendar and booking", "Replaced", "Replaced", "Stays", "Stays (connection planned with vendor integrations)"]); // F19
   expect(softwareSection(tools, CATALOG, live("crm", "integrations"), citations().cite).rows[4]!.status_text).toBe("Stays, we connect to it");
   expect(s.rows.map((r) => r.saving_month?.value ?? null)).toEqual([null, 9_000, 4_000, null, null]);
   expect(s.rows[1]!.saving_year).toEqual({ value: 108_000, unit: "money", kind: "computed", formula: "$90 × 12" });
@@ -267,14 +272,6 @@ test("a catalog price × quantity is computed from its source; an edited cost is
 test("a free plan costs $0 from its source, not a missing price", () => {
   const s = softwareSection([tool("smith-ai-free")], CATALOG, MODULES, citations().cite);
   expect([s.errors, s.rows[0]!.cost]).toEqual([[], { value: 0, unit: "money", kind: "sourced", source: 1 }]);
-});
-
-test("sumRange adds each case and is null for nothing", () => {
-  expect(sumRange([{ conservative: money(100), base: money(300) }, { conservative: money(50), base: money(70) }], "Section 2 total")).toEqual({
-    conservative: { value: 150, unit: "money", kind: "computed", formula: "Section 2 total" },
-    base: { value: 370, unit: "money", kind: "computed", formula: "Section 2 total" },
-  });
-  expect(sumRange([], "x")).toBeNull();
 });
 
 test("totals: today, stop, stays and after for each option; the sentence says saves or costs more", () => {

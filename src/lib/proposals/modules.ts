@@ -5,6 +5,7 @@
 export const MODULE_KEYS = Object.freeze(["crm", "inbox", "ai_agents", "campaigns", "attribution", "website_forms", "calendar", "billing", "integrations"] as const);
 export type ModuleKey = (typeof MODULE_KEYS)[number];
 
+// `roadmap` names what ships the module, in words a prospect reads ("Coming with the AI receptionist"): never an internal roadmap number.
 export type ModuleEntry = Readonly<{
   name: string;
   roadmap: string;
@@ -15,15 +16,15 @@ export type ModuleEntry = Readonly<{
 export type ModuleRegistry = Readonly<Record<ModuleKey, ModuleEntry>>;
 
 const registry: Record<ModuleKey, ModuleEntry> = {
-  crm: { name: "CRM and pipelines", roadmap: "the core CRM (#1)", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/pipelines/page.tsx" },
-  inbox: { name: "Conversations inbox and texting", roadmap: "the conversations inbox (#3)", status: "planned", delivered_on: null, evidence: null },
-  ai_agents: { name: "AI receptionist", roadmap: "the AI receptionist (#3)", status: "planned", delivered_on: null, evidence: null },
-  campaigns: { name: "Reminders, follow-up and review campaigns", roadmap: "campaigns (#5)", status: "planned", delivered_on: null, evidence: null },
-  attribution: { name: "Lead-source tracking and reports", roadmap: "reporting and attribution (#6)", status: "planned", delivered_on: null, evidence: null },
-  website_forms: { name: "Website and intake forms", roadmap: "website and intake forms (#7)", status: "planned", delivered_on: null, evidence: null },
-  calendar: { name: "Calendar and booking", roadmap: "calendar and booking (#8)", status: "planned", delivered_on: null, evidence: null },
-  billing: { name: "Memberships and billing", roadmap: "memberships and billing (#9)", status: "planned", delivered_on: null, evidence: null },
-  integrations: { name: "Connections to your other tools", roadmap: "vendor integrations (#10)", status: "planned", delivered_on: null, evidence: null },
+  crm: { name: "CRM and pipelines", roadmap: "the core CRM", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/pipelines/page.tsx" },
+  inbox: { name: "Conversations inbox and texting", roadmap: "the conversations inbox", status: "planned", delivered_on: null, evidence: null },
+  ai_agents: { name: "AI receptionist", roadmap: "the AI receptionist", status: "planned", delivered_on: null, evidence: null },
+  campaigns: { name: "Reminders, follow-up and review campaigns", roadmap: "campaigns", status: "planned", delivered_on: null, evidence: null },
+  attribution: { name: "Lead-source tracking and reports", roadmap: "reporting and attribution", status: "planned", delivered_on: null, evidence: null },
+  website_forms: { name: "Website and intake forms", roadmap: "website and intake forms", status: "planned", delivered_on: null, evidence: null },
+  calendar: { name: "Calendar and booking", roadmap: "calendar and booking", status: "planned", delivered_on: null, evidence: null },
+  billing: { name: "Memberships and billing", roadmap: "memberships and billing", status: "planned", delivered_on: null, evidence: null },
+  integrations: { name: "Connections to your other tools", roadmap: "vendor integrations", status: "planned", delivered_on: null, evidence: null },
 };
 for (const entry of Object.values(registry)) Object.freeze(entry);
 
@@ -35,6 +36,7 @@ export const MODULES: ModuleRegistry = Object.freeze(registry);
 
 // Missed-call text-back appears nowhere until counsel confirms it (spec §6). Flip only with counsel's written answer.
 export const TEXT_BACK_CLEARED = false;
+export const TEXT_BACK_MESSAGE = "Missed-call text-back is on hold until counsel confirms it.";
 
 // Text is normalised before it is matched, so a lookalike cannot slip through: NFKC (non-breaking and fullwidth hyphens become
 // plain ones), then every invisible character is deleted (soft hyphen, combining grapheme joiner, Mongolian vowel separator,

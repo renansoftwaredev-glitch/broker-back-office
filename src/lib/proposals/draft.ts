@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { RoiBlock, RoiInput } from "@/lib/packs/schema";
 import { cleanFigure, typedCents } from "./figure";
 import { centsToText, httpsLinkOrBlank } from "./offer";
-import { MODULE_KEYS, TEXT_BACK, TEXT_BACK_CLEARED, type ModuleKey } from "./modules";
+import { MODULE_KEYS, TEXT_BACK, TEXT_BACK_CLEARED, TEXT_BACK_MESSAGE, type ModuleKey } from "./modules";
 
 // What the person builds for one deal, as typed (spec §3). The browser never sends numbers the snapshot trusts: the builder
 // rebuilds every figure on the server from this draft, the pack's ROI block, the offer and the price catalog.
@@ -39,7 +39,6 @@ export type ProposalDraft = {
   missed_call_test: MissedCallTest;
 };
 
-const TEXT_BACK_MESSAGE = "Missed-call text-back is on hold until counsel confirms it.";
 const chars = (max: number) => z.string().max(max, `Use ${max} characters or fewer`);
 const key = z.string().regex(/^[a-z0-9_]+$/).max(60);
 

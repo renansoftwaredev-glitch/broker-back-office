@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
 import { CATALOG, CATALOG_CHECKED } from "@/lib/proposals/catalog";
 import type { DraftTool, ProposalDraft, RoiPack } from "@/lib/proposals/draft";
-import { MODULE_KEYS, MODULES, TEXT_BACK, type ModuleKey } from "@/lib/proposals/modules";
+import { loadAllPacks } from "@/lib/packs/load";
+import { MODULE_KEYS, MODULES, TEXT_BACK, TEXT_BACK_MESSAGE, type ModuleKey } from "@/lib/proposals/modules";
 import { DEFAULT_OFFER, offerSchema } from "@/lib/proposals/offer";
 import { buildProposal, factsCheck, NOT_PROMISED, readProposalView, TEXTING_WAIT, type BuildInput, type ProposalContent } from "@/lib/proposals/build";
 import { draft, live, offer, own, roiPack } from "../../fixtures/proposal";
@@ -21,7 +22,18 @@ const withDraft = (over: Partial<ProposalDraft>) => content({ draft: { ...draft,
 // Every raw text leaf, one by one (TEXT_BACK.test is never run on JSON.stringify output).
 const leaves = (node: unknown): string[] =>
   typeof node === "string" ? [node] : node !== null && typeof node === "object" ? Object.values(node).flatMap(leaves) : [];
-const TEXT_BACK_MESSAGE = "Missed-call text-back is on hold until counsel confirms it.";
+// Every pack with an ROI block, every estimate switched on, built under every module registry and with tools of each status.
+const everySnapshot = (): { key: string; c: ProposalContent; pack: RoiPack }[] =>
+  loadAllPacks().filter((p) => p.roi).flatMap((p) => {
+    const pack = roiPack(p.key);
+    const show_estimates = Object.fromEntries(pack.roi.estimates.map((e) => [e.key, true]));
+    const tools: DraftTool[] = [hubspot, { ...hubspot, catalog_id: "callrail-lead-tracking", monthly: "50" }, { catalog_id: null, name: "Booking", plan: "", quantity: 1, monthly: "30", modules: ["calendar"] }];
+    return [live(...MODULE_KEYS), live("crm", "ai_agents"), MODULES].map((modules) => ({
+      key: p.key,
+      pack,
+      c: buildProposal({ number: 12, draft: { ...draft, pack_key: pack.key, show_estimates, tools }, pack, offer, agencyName: "Trifecta", catalog: CATALOG, modules, today: "2026-10-09" }).content!,
+    }));
+  });
 
 test("a full proposal: numbered sources, both options, the reply action with only a number in the subject", () => {
   const { content: c, blockers } = build();
@@ -48,6 +60,31 @@ test("sources are cited in reading order, once per link, and only for figures th
   expect(off.sources.map((s) => s.name)).toEqual(["Invoca 2026 (vendor)", "HomeAdvisor cost guide (vendor, lead marketplace)", "Vendor quoted in Contracting Business, Sept 2026 (vendor-biased)"]);
 });
 
+test("a need's why text reaches the snapshot only from verified (V) evidence; any other need keeps its row with no why (PG16)", () => {
+  let hidden = 0;
+  for (const { key, c, pack } of everySnapshot()) {
+    const text = leaves(c);
+    for (const est of pack.roi.estimates) {
+      const row = c.needs.find((n) => n.key === est.key)!;
+      expect([row.need, row.status !== ""], `${key} ${est.key}`).toEqual([est.need, true]);
+      if (est.why_basis === "V") expect(row.why, `${key} ${est.key}`).toBe(est.why);
+      else {
+        expect([row.why, row.source], `${key} ${est.key}`).toEqual([null, null]);
+        expect(text.filter((s) => s.includes(est.why)), `${key} ${est.key}`).toEqual([]);
+        hidden++;
+      }
+    }
+    expect(factsCheck(c), key).toEqual([]);
+  }
+  expect(hidden).toBeGreaterThan(0);
+  expect(content().needs.find((n) => n.key === "staff_hours_saved")).toEqual({
+    key: "staff_hours_saved", need: "Office hours on phones, reminders and follow-up", module: "AI receptionist", status: "Live", why: null, source: null });
+});
+
+test("no internal roadmap number such as (#3) reaches a snapshot", () => {
+  for (const { key, c } of everySnapshot()) expect(leaves(c).filter((s) => /\(#\d+\)/.test(s)), key).toEqual([]);
+});
+
 test("an assumption never carries a source (PG5)", () => {
   const cited = (node: unknown): unknown[] =>
     node === null || typeof node !== "object" ? [] : [...((node as { kind?: unknown; source?: unknown }).kind === "assumption" && "source" in node ? [node] : []), ...Object.values(node).flatMap(cited)];
@@ -63,7 +100,7 @@ test('planned estimates count nothing: they sit under "When these ship" and the 
   expect(c.money.planned.map((e) => e.key)).toEqual(["missed_calls_recovered", "unsold_estimate_follow_up", "membership_renewals"]);
   expect([c.money.total, c.headline.money, c.headline.hours]).toEqual([null, null, null]);
   expect(c.time!.planned).toBe(true);
-  expect(c.needs[0]).toMatchObject({ module: "AI receptionist", status: "Coming with the AI receptionist (#3)" });
+  expect(c.needs[0]).toMatchObject({ module: "AI receptionist", status: "Coming with the AI receptionist" });
 });
 
 test("with ai_agents live the counted total is the sum and the headline rounds down to $100", () => {
@@ -102,11 +139,14 @@ test("guarantee metrics and plan lines on planned modules are left out", () => {
   expect(content({ modules: MODULES }).guarantee).toMatchObject({ metrics: [], refund: null, not_promised: NOT_PROMISED });
 });
 
-test("options: grouped priced lines with subtotals, the 12-month price, and Live by the send day plus onboarding days", () => {
+test("options: grouped priced lines with subtotals, the 12-month price, and live within the onboarding days of signing (PG17)", () => {
   const { a, b, annual_discount_bp } = content().options!;
   expect(a.groups).toEqual([{ title: "Your new platform", subtotal_cents: 149_700, lines: [expect.objectContaining({ title: "Every lead in one place", monthly_cents: 149_700 })] }]); // "Follow-up" emptied, so dropped
   expect([a.prices.monthly_per_location, a.prices.twelve_months_per_location, b.prices.twelve_months_per_location]).toEqual([149_700, 1_796_400, 596_400]);
-  expect([a.live_by, b.live_by, a.live_by_note]).toEqual(["2026-10-16", "2026-10-16", null]); // 2026-10-09 + 7 onboarding days
+  // The days hold for any signing day; the date is the send day plus those days, for a prospect who signs that day.
+  expect([a.live_within_days, b.live_within_days, a.live_by, b.live_by, a.live_by_note]).toEqual([7, 7, "2026-10-16", "2026-10-16", null]);
+  const slow = content({ offer: { ...offer, terms: { ...offer.terms, onboarding_days: 21 } } }).options!.a;
+  expect([slow.live_within_days, slow.live_by]).toEqual([21, "2026-10-30"]);
   expect([a.key, a.label, b.key, b.label, annual_discount_bp]).toEqual(["growth", "Option A", "starter", "Option B", 1667]);
 });
 
@@ -314,8 +354,8 @@ test("text-back appears nowhere in the content", () => {
 test("the snapshot holds the module statuses, pack version and catalog date, and never the pack's AI scripts", () => {
   const c = content({ pack: { ...pack, extensions: { ai_scripts: ["Text back missed calls"] } } as RoiPack });
   expect(c.modules.map((m) => m.key)).toEqual([...MODULE_KEYS]);
-  expect(c.modules[0]).toEqual({ key: "crm", name: "CRM and pipelines", status: "live", delivered_on: "trifecta", roadmap: "the core CRM (#1)" });
-  expect(c.modules.find((m) => m.key === "inbox")).toEqual({ key: "inbox", name: "Conversations inbox and texting", status: "planned", delivered_on: null, roadmap: "the conversations inbox (#3)" });
+  expect(c.modules[0]).toEqual({ key: "crm", name: "CRM and pipelines", status: "live", delivered_on: "trifecta", roadmap: "the core CRM" });
+  expect(c.modules.find((m) => m.key === "inbox")).toEqual({ key: "inbox", name: "Conversations inbox and texting", status: "planned", delivered_on: null, roadmap: "the conversations inbox" });
   expect([c.pack, c.catalog_checked]).toEqual([{ key: "hvac", name: "HVAC", version: 1 }, CATALOG_CHECKED]);
   expect(JSON.stringify(c)).not.toMatch(/ai_scripts|evidence/);
   expect(build({ pack: { ...pack, extensions: { ai_scripts: ["Text back missed calls"] } } as RoiPack }).blockers).toEqual([]);
