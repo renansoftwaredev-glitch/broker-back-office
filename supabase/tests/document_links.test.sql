@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(207);
+select plan(210);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -665,6 +665,15 @@ do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); 
 select throws_ok($$update document_links set reminder_task_id = (select min(t.id) from tasks t, fx where t.client_id = fx.a
                                                                    and t.id <> (select reminder_task_id from document_links where id = (select link9 from rx)))
                    where id = (select link9 from rx)$$, '42501', null, 'a link''s reminder cannot be pointed at another task');
+-- fix round 2: members never write reminder_task_id; only document_link_create and the foreign key's set-null do
+select throws_ok($$update document_links set reminder_task_id = null where id = (select link9 from rx)$$, '42501', null,
+  'nor cleared by a member');
+select throws_ok($$update document_links set reminder_task_id = (select reminder_task_id from document_links where id = (select link9 from rx))
+                   where token_hash = sha256('x25'::bytea)$$, '42501', null, 'nor set by a member on a link that has no reminder');
+select throws_ok($$insert into document_links (client_id, contact_id, token_hash, expires_at, created_by, reminder_task_id)
+  select a, ca, sha256('x26'::bytea), now() + interval '1 day', '44444444-4444-4444-4444-444444444444',
+         (select reminder_task_id from document_links where id = (select link9 from rx)) from fx$$,
+  '42501', null, 'nor given by a member to a new link');
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
 select lives_ok($$delete from tasks where id = (select reminder_task_id from document_links where id = (select link9 from rx))$$,
   'a member deletes the reminder');
