@@ -33,18 +33,20 @@ Work through the sections in order. Each step says how to check it.
    select id, timezone from public.clients where timezone not in (select name from pg_timezone_names);
    select id, client_id, value_cents from public.opportunities where value_cents > 100000000000;
    ```
+
+   **After `db push` on a database that already has staff members**, open **Team** (`/agency/team`) as an owner. The same migration gave each existing staff member every client of their agency except the agency's own client (pack `ai-agency`, which holds your fees), so staff no longer reach that client. Check which clients each staff member now has, and change them with **Assign clients** where needed; give a staff member the agency's own client only if they should see it.
 3. **pg_cron and pg_net.** The `worker_cron` migration creates both extensions and schedules the job. Check: `select jobname, schedule from cron.job;` returns `sync-worker` with `* * * * *`. If `db push` stopped at that migration, enable both under Database, Extensions, then push again.
 
 ## 2. Auth settings (Authentication in the dashboard)
 
 | Setting | Value | Why |
 | --- | --- | --- |
-| Allow new users to sign up | **Off** | There is no sign-up; members are added with `npm run add-member`. With it on, anyone holding the publishable key can create an account. |
+| Allow new users to sign up | **Off** | There is no sign-up; members are added on the Team page (**Team**, **Invite member**) or with `npm run add-member`. With it on, anyone holding the publishable key can create an account. |
 | Minimum password length | **12** | The hosted default is 6. |
 | Multi-factor, TOTP (authenticator app) | **Enroll and verify enabled** | Every screen needs an MFA (aal2) session. |
 | Site URL | `https://<public address of the app>` (no trailing slash) | Invite and reset links are built from it. |
 | Redirect URLs | `https://<public address of the app>/**` | Keeps Auth redirects on the app. |
-| Custom SMTP | Your mail provider | The built-in mail sender is rate-limited and meant for testing; invites and resets would stop arriving. |
+| Custom SMTP | Your mail provider | The built-in mail sender is rate-limited and meant for testing; invites and resets would stop arriving. Set it up before inviting anyone from the Team page. |
 
 **Email templates.** Paste the two templates from the repository:
 
@@ -56,6 +58,8 @@ Work through the sections in order. Each step says how to check it.
 Both link to `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=invite` (or `type=recovery`). The page at `/auth/confirm` verifies the token and leads to `/set-password`. The links do not use `{{ .RedirectTo }}`, so they work whatever the redirect list holds. There is no `SITE_URL` variable in the app: the Site URL above is the only place the app's address is set for emails.
 
 Check: after section 5, invite a second address with `npm run add-member`; the email's link must start with the Site URL and end on `/set-password`.
+
+**Never invite from the Supabase dashboard** (Authentication, Users, Invite user). It creates an account without a membership, so the person can sign in to nothing. If that happened, invite the same address on the Team page (**Team**, **Invite member**): it adds the membership, and sends the invite again if the person has not accepted the first one.
 
 ## 3. Vault secrets for the sync worker
 

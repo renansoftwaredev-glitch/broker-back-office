@@ -6,6 +6,7 @@ import { expect, test, vi } from "vitest";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
 vi.mock("@/lib/actions/team", () => ({ changeMemberRole: vi.fn(), inviteMember: vi.fn(), removeMember: vi.fn(), setAssignments: vi.fn() }));
 
+import { ClientChecklist } from "@/components/client-checklist";
 import { RoleForm, type MemberRow, TeamTable } from "@/components/team-table";
 
 const member = (memberId: number, email: string, role: MemberRow["role"], confirmed = true): MemberRow => ({ memberId, email, role, clientIds: [], confirmed });
@@ -50,4 +51,18 @@ test("an owner sees the last owner's row locked, and their own row as theirs", (
     `aria-label="Remove ${second.email}"`,
   );
   expect(row(table({ members: [second, ME], canGiveOwner: true, selfMemberId: ME.memberId }), second.email)).toContain("The agency needs at least one owner.");
+});
+
+test("the checklist marks the agency's own ai-agency client with a hint, and names each box by its client only", () => {
+  const own = (id: number, name: string) => ({ id, name, pack_key: "ai-agency" });
+  const html = renderToStaticMarkup(
+    createElement(ClientChecklist, { id: "c", clients: [{ id: 7, name: "Acme", pack_key: "hvac" }, own(8, "Trifecta"), own(9, "Trifecta 2")] }),
+  );
+  const box = (id: number) => new RegExp(`<li><label[^>]*><input ([^>]*value="${id}"[^>]*)/>.*?</li>`).exec(html);
+  expect(box(8)?.[0]).toContain("Your agency&#x27;s own client (holds your fees).");
+  expect(box(8)?.[1]).toContain('aria-describedby="c-own-8"'); // one id per client: an agency may hold more than one ai-agency client
+  expect(box(9)?.[0]).toContain('<p id="c-own-9"');
+  expect(box(8)?.[0]).toContain('<span class="min-w-0 break-words">Trifecta</span></label>'); // the hint is outside the label
+  expect(box(7)?.[0]).not.toContain("own client");
+  expect(box(7)?.[1]).not.toContain("aria-describedby");
 });

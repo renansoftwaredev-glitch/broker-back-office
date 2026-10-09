@@ -67,9 +67,10 @@ test("checkTeam accepts staff assigned to the client and refuses someone outside
 
 // ---------------------------------------------------------------- error codes (spec §9, shifted by one: PF1, TR1)
 
-test("CODE_MESSAGES holds CR005 to CR015 and not CR004", () => {
-  expect(Object.keys(CODE_MESSAGES).sort()).toEqual(["CR005", "CR006", "CR007", "CR008", "CR009", "CR010", "CR011", "CR012", "CR013", "CR014", "CR015"]);
-  expect(CODE_MESSAGES).toEqual({
+// Presence, not an exact list: the funding plan (CR020) and the engine (WF***) add codes later.
+test("CODE_MESSAGES holds CR005 to CR015 with their exact text, and not CR004", () => {
+  expect(CODE_MESSAGES).not.toHaveProperty("CR004");
+  expect(CODE_MESSAGES).toMatchObject({
     CR005: "Choose a lost reason. This pipeline requires one.",
     CR006: "That lost reason is not in this client's list.",
     CR007: "Only owners and admins can do this.",

@@ -1,7 +1,13 @@
 // Every action the database writes to audit_log today, in plain words for the Audit log page: the team functions (member.*), the settings
-// trigger (settings.<table>.<insert|update|delete> and client.*) and ghl_connection_save (ghl.*). A code without a label (a later feature's)
-// shows as the code itself.
-const SETTINGS = { field_definitions: "a custom field", pipelines: "a pipeline", pipeline_stages: "a stage", locations: "a location" } as const;
+// trigger (settings.<table>.<insert|update|delete> and client.*), the agency_offer trigger (settings.agency_offer.<insert|update>) and
+// ghl_connection_save (ghl.*). A code without a label (a later feature's) shows as the code itself.
+const SETTINGS = {
+  field_definitions: "a custom field",
+  pipelines: "a pipeline",
+  pipeline_stages: "a stage",
+  locations: "a location",
+  client_billing: "billing",
+} as const;
 const VERBS = { insert: "Added", update: "Changed", delete: "Deleted" } as const;
 
 export const AUDIT_LABELS: Record<string, string> = {
@@ -13,6 +19,8 @@ export const AUDIT_LABELS: Record<string, string> = {
   "client.updated": "Changed a client",
   "client.deleted": "Deleted a client",
   "ghl.connection_saved": "Saved the GHL connection",
+  "settings.agency_offer.insert": "Added plans and prices",
+  "settings.agency_offer.update": "Changed plans and prices",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

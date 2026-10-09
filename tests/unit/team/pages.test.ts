@@ -91,10 +91,16 @@ test("the Audit log names each action in words with its code, and lists the chan
     row(2, "client.updated", { id: 7, name: "Acme", tag_options: ["a"], updated_at: "x" }, { id: 7, name: "Acme", tag_options: ["a", "b"], updated_at: "y" }),
     row(3, "settings.pipelines.update", { name: "Sales" }, { name: "Sales 2" }),
     row(4, "member.invited", null, { user_id: OTHER, role: "staff", client_ids: [7] }),
+    row(5, "settings.client_billing.update", { client_id: 7, monthly_fee_cents: 50000 }, { client_id: 7, monthly_fee_cents: 60000 }),
+    { ...row(6, "settings.agency_offer.update", { annual_discount_bp: 1000 }, { annual_discount_bp: 1500 }), client_id: null },
   ]);
   const page = text(await audit());
-  for (const words of ["Saved the GHL connection", "Changed a client", "Changed a pipeline", "Invited a member"]) expect(page).toContain(words);
-  for (const code of ["ghl.connection_saved", "client.updated", "settings.pipelines.update", "member.invited"]) expect(page).toContain(code);
+  for (const words of ["Saved the GHL connection", "Changed a client", "Changed a pipeline", "Invited a member", "Changed billing", "Changed plans and prices"])
+    expect(page).toContain(words);
+  for (const code of ["ghl.connection_saved", "client.updated", "settings.pipelines.update", "member.invited", "settings.client_billing.update", "settings.agency_offer.update"])
+    expect(page).toContain(code);
+  expect(page).toContain("monthly_fee_cents: 50000 → 60000");
+  expect(page).toContain("annual_discount_bp: 1000 → 1500");
   expect(page).toContain("ghl_location_id: loc-old → loc-new");
   expect(page).toContain('tag_options: ["a"] → ["a","b"]');
   expect(page).toContain("name: Sales → Sales 2");

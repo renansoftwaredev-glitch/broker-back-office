@@ -27,7 +27,7 @@ export default async function TeamPage() {
   const [{ agencyId, members }, userId] = await Promise.all([getAgencyTeam(), getUserId()]);
   const supabase = await createServerSupabase();
   // That agency's clients only: a member of two agencies sees both agencies' clients in the client list.
-  const clients = rows(await supabase.from("clients").select("id, name").eq("agency_id", agencyId).order("name"), "load the clients");
+  const clients = rows(await supabase.from("clients").select("id, name, pack_key").eq("agency_id", agencyId).order("name"), "load the clients");
   const count = members.length;
   return (
     <div className="flex flex-col gap-6">
