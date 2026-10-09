@@ -5,7 +5,7 @@ import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "New client" };
 
-export default async function NewClientPage() {
+export default async function NewClientPage({ searchParams }: PageProps<"/clients/new">) {
   // Only owners and admins create clients (the database refuses anyone else); staff get a 404, as the link is not shown to them.
   if (!canManageBilling(await getMemberRoles())) notFound();
   const supabase = await createServerSupabase();
@@ -14,6 +14,10 @@ export default async function NewClientPage() {
   const latest = new Map<string, { key: string; version: number; name: string }>();
   for (const pack of all) if (!latest.has(pack.key)) latest.set(pack.key, pack);
   const packs = [...latest.values()].sort((a, b) => a.name.localeCompare(b.name)).map((p) => ({ value: `${p.key}@${p.version}`, label: p.name }));
+  // `?pack=<key>` (a pack page's "Use this setup") preselects that pack's newest version, only when the key is one this form offers; any
+  // other value is ignored, so the URL never chooses anything the list does not hold.
+  const asked = (await searchParams).pack;
+  const preset = typeof asked === "string" ? latest.get(asked) : undefined;
 
   // The same list the create action accepts (see timeZone in lib/actions/common.ts).
   const timeZones = [...Intl.supportedValuesOf("timeZone"), "UTC"];
@@ -21,7 +25,7 @@ export default async function NewClientPage() {
     <div className="flex max-w-xl flex-col gap-6">
       <h1 className="page-title">New client</h1>
       <div className="card p-6">
-        <NewClientForm packs={packs} timeZones={timeZones} />
+        <NewClientForm packs={packs} timeZones={timeZones} pack={preset ? `${preset.key}@${preset.version}` : ""} />
       </div>
     </div>
   );
