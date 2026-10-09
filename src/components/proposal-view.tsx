@@ -2,7 +2,7 @@ import Image from "next/image";
 import type { CSSProperties, ReactNode } from "react";
 import { NO_GUARANTEE_YET, NO_SOFTWARE, NO_TIME, PLANNED_HEADING, PROOF_TITLE, SECTION_TITLES, type PlanOption, type ProposalContent } from "@/lib/proposals/build";
 import { labelWord, pct, showValue, usd, type Estimate, type Labelled, type Range } from "@/lib/proposals/figures";
-import { usdExact } from "@/lib/proposals/offer";
+import { type PlanKey, usdExact } from "@/lib/proposals/offer";
 import "./proposal-view.css";
 
 // The proposal a prospect reads (spec §4–§7; PG14 and PG18: mock B): the public page at /p/<token>, and the editor's preview and sent
@@ -46,9 +46,108 @@ const liveText = (o: PlanOption, sent: string): string =>
     ? `Live within ${o.live_within_days} ${o.live_within_days === 1 ? "day" : "days"} of signing (by ${day(o.live_by)} if signed on ${day(sent)})`
     : `Live by ${day(o.live_by)}`;
 
-// The Recommended badge (PG18): the plan the offer marks, else Option A. Never a guess from the prices.
-export const recommendedOption = (options: NonNullable<ProposalContent["options"]>): "a" | "b" =>
-  options.recommended !== undefined && options.recommended === options.b.key && options.b.key !== options.a.key ? "b" : "a";
+// The Recommended badge (PG18, PG20): with no plan marked, Option A; a marked plan, on its option; a marked plan this proposal does not
+// show, no badge. Never a guess from the prices.
+export const recommendedOption = (recommended: PlanKey | undefined, a: PlanKey, b: PlanKey): "a" | "b" | null =>
+  recommended === undefined || recommended === a ? "a" : recommended === b ? "b" : null;
+
+// One plan as an option card (PG1, PG17, PG18): the proposal's "Your options" section, and the preview beside each plan on Plans and prices.
+// `sent` is the send day, `heading` the level of the card's title.
+export function OptionCard({
+  option: o,
+  discountBp,
+  recommended,
+  locations,
+  sent,
+  validUntil,
+  heading: Sub,
+}: {
+  option: PlanOption;
+  discountBp: number;
+  recommended: boolean;
+  locations: number;
+  sent: string;
+  validUntil: string;
+  heading: Level;
+}) {
+  const p = o.prices;
+  const many = locations > 1;
+  return (
+    <div className={recommended ? "pv-plan pv-rec" : "pv-plan"}>
+      <Sub className="pv-planH">{`${o.label}: ${o.name}`}</Sub>
+      {recommended && <p className="pv-badge">Recommended</p>}
+      {/* The agency's own price: it carries no label (F22a). */}
+      <p className="pv-price">
+        <span className="pv-amt">{usd(p.monthly_per_location)}</span> <span className="pv-per">per location, per month</span>
+      </p>
+      <ul className="pv-when">
+        <li>
+          {CLOCK_ICON}
+          <span>
+            {liveText(o, sent)}
+            {o.live_by_note && <span className="pv-small">{o.live_by_note}</span>}
+          </span>
+        </li>
+        <li>
+          {CALENDAR_ICON}
+          <span>{`Price valid if signing by ${day(validUntil)}`}</span>
+        </li>
+      </ul>
+      <table className="pv-lines">
+        <caption className="pv-srOnly">{`${o.label}: ${o.name}, per location, per month`}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Item</th>
+            <th scope="col" className="pv-right">Per location, per month</th>
+          </tr>
+        </thead>
+        {o.groups.map((g, i) => (
+          <tbody key={i}>
+            <tr className="pv-grp">
+              <th scope="rowgroup">{g.title}</th>
+              <td className="pv-right">
+                <strong>{usdExact(g.subtotal_cents)}</strong>
+              </td>
+            </tr>
+            {g.lines.map((l, j) => (
+              <tr key={j} className="pv-line">
+                <th scope="row">
+                  {l.title}
+                  <span className="pv-small">{l.what}</span>
+                  <span className="pv-small">{l.why}</span>
+                </th>
+                <td className="pv-right">{l.monthly_cents === 0 ? "Included" : usdExact(l.monthly_cents)}</td>
+              </tr>
+            ))}
+          </tbody>
+        ))}
+        <tfoot>
+          <tr>
+            <th scope="row">Total per location, per month</th>
+            <td className="pv-right">
+              <strong>{usdExact(p.monthly_per_location)}</strong>
+            </td>
+          </tr>
+          <tr>
+            <th scope="row">Per location for 12 months</th>
+            <td className="pv-right">
+              <strong>{usdExact(p.twelve_months_per_location)}</strong>
+            </td>
+          </tr>
+        </tfoot>
+      </table>
+      <ul className="pv-extra">
+        <li>{`Setup per location: ${usdExact(p.setup_per_location)}`}</li>
+        {many && <li>{`Monthly for all ${locations} locations: ${usdExact(p.monthly_all)}`}</li>}
+        {many && <li>{`Setup for all ${locations} locations: ${usdExact(p.setup_all)}`}</li>}
+        <li>{`Annual prepay per location: ${usdExact(p.annual_per_location)}${discountBp > 0 ? ` (${pct(discountBp / 10_000)} off 12 months)` : ""}`}</li>
+        {many && <li>{`Annual prepay for all ${locations} locations: ${usdExact(p.annual_all)}`}</li>}
+        {o.usage && <li>{`Usage: ${o.usage}`}</li>}
+        {o.term && <li>{`Term: ${o.term}`}</li>}
+      </ul>
+    </div>
+  );
+}
 
 // The paper, for the public page only (PG19: privacy over page numbers): Letter with no page margin anywhere, so no browser has room to
 // print its own header or footer (they would show the URL, and so the token). The page's own margins are the print padding of
@@ -235,86 +334,6 @@ export function ProposalView({
     </div>
   );
 
-  const option = (o: PlanOption, discountBp: number, recommended: boolean) => {
-    const p = o.prices;
-    const many = c.locations > 1;
-    return (
-      <div key={o.label} className={recommended ? "pv-plan pv-rec" : "pv-plan"}>
-        <Sub className="pv-planH">{`${o.label}: ${o.name}`}</Sub>
-        {recommended && <p className="pv-badge">Recommended</p>}
-        {/* The agency's own price: it carries no label (F22a). */}
-        <p className="pv-price">
-          <span className="pv-amt">{usd(p.monthly_per_location)}</span> <span className="pv-per">per location, per month</span>
-        </p>
-        <ul className="pv-when">
-          <li>
-            {CLOCK_ICON}
-            <span>
-              {liveText(o, c.date)}
-              {o.live_by_note && <span className="pv-small">{o.live_by_note}</span>}
-            </span>
-          </li>
-          <li>
-            {CALENDAR_ICON}
-            <span>{`Price valid if signing by ${day(validUntil)}`}</span>
-          </li>
-        </ul>
-        <table className="pv-lines">
-          <caption className="pv-srOnly">{`${o.label}: ${o.name}, per location, per month`}</caption>
-          <thead>
-            <tr>
-              <th scope="col">Item</th>
-              <th scope="col" className="pv-right">Per location, per month</th>
-            </tr>
-          </thead>
-          {o.groups.map((g, i) => (
-            <tbody key={i}>
-              <tr className="pv-grp">
-                <th scope="rowgroup">{g.title}</th>
-                <td className="pv-right">
-                  <strong>{usdExact(g.subtotal_cents)}</strong>
-                </td>
-              </tr>
-              {g.lines.map((l, j) => (
-                <tr key={j} className="pv-line">
-                  <th scope="row">
-                    {l.title}
-                    <span className="pv-small">{l.what}</span>
-                    <span className="pv-small">{l.why}</span>
-                  </th>
-                  <td className="pv-right">{l.monthly_cents === 0 ? "Included" : usdExact(l.monthly_cents)}</td>
-                </tr>
-              ))}
-            </tbody>
-          ))}
-          <tfoot>
-            <tr>
-              <th scope="row">Total per location, per month</th>
-              <td className="pv-right">
-                <strong>{usdExact(p.monthly_per_location)}</strong>
-              </td>
-            </tr>
-            <tr>
-              <th scope="row">Per location for 12 months</th>
-              <td className="pv-right">
-                <strong>{usdExact(p.twelve_months_per_location)}</strong>
-              </td>
-            </tr>
-          </tfoot>
-        </table>
-        <ul className="pv-extra">
-          <li>{`Setup per location: ${usdExact(p.setup_per_location)}`}</li>
-          {many && <li>{`Monthly for all ${c.locations} locations: ${usdExact(p.monthly_all)}`}</li>}
-          {many && <li>{`Setup for all ${c.locations} locations: ${usdExact(p.setup_all)}`}</li>}
-          <li>{`Annual prepay per location: ${usdExact(p.annual_per_location)}${discountBp > 0 ? ` (${pct(discountBp / 10_000)} off 12 months)` : ""}`}</li>
-          {many && <li>{`Annual prepay for all ${c.locations} locations: ${usdExact(p.annual_all)}`}</li>}
-          {o.usage && <li>{`Usage: ${o.usage}`}</li>}
-          {o.term && <li>{`Term: ${o.term}`}</li>}
-        </ul>
-      </div>
-    );
-  };
-
   const { money, software, time, proof, options, guarantee } = c;
   // Sections are numbered in reading order; money is always 02, which "What we do not promise" cites as section 2.
   const order = ["needs", "money", "software", "time", ...(proof ? ["proof"] : []), ...(proposal && options ? ["options"] : []), ...(proposal && guarantee ? ["guarantee"] : []), "next-steps", "sources"];
@@ -372,7 +391,7 @@ export function ProposalView({
       </li>
     );
   });
-  const rec = options && recommendedOption(options);
+  const rec = options && recommendedOption(options.recommended, options.a.key, options.b.key);
 
   return (
     <article className="pv-view">
@@ -652,8 +671,9 @@ export function ProposalView({
             "options",
             SECTION_TITLES.options,
             <div className="pv-plans">
-              {option(options.a, options.annual_discount_bp, rec === "a")}
-              {option(options.b, options.annual_discount_bp, rec === "b")}
+              {(["a", "b"] as const).map((k) => (
+                <OptionCard key={k} option={options[k]} discountBp={options.annual_discount_bp} recommended={rec === k} locations={c.locations} sent={c.date} validUntil={validUntil} heading={Sub} />
+              ))}
             </div>,
             "pv-options",
           )}

@@ -19,6 +19,31 @@ export const usdExact = (cents: number): string => usd.format(cents / 100);
 // The reminder under every free text a prospect may read: the proposal's note, and each plan's usage, term and line texts.
 export const NO_PROMISES = "No promises of revenue, jobs or return.";
 
+// "How to use" on Plans and prices. Each sentence is what the CRM does today: build.ts makes the proposal from the offer, proposal-view.tsx
+// shows it, and a sent version is a frozen copy (proposal_versions takes no update; PG15). Kept here so the page and the form share them.
+export const OFFER_HELP = {
+  intro: [
+    "This is your price list. Every proposal's \"Your options\" section is built from it: Option A is Growth or Complete, whichever you pick in the proposal editor, and Option B is always Starter.",
+    "Saving here changes the proposals you send from now on. A proposal already sent keeps a frozen copy of the prices it was sent with; sending it again sends a new version with the prices saved here.",
+    "Sending a proposal with options stays off until Starter and the Option A plan have a monthly and a setup fee and the booking link and reply email are set; a breakdown needs only the booking link.",
+  ],
+  starter: "Always Option B on a proposal. The prospect sees its name, fees, lines, usage and term on the option card, as in the preview.",
+  optionA: "Option A on a proposal when you pick it in the proposal editor. The prospect sees its name, fees, lines, usage and term on the option card, as in the preview.",
+  lines:
+    "Each group is a bold row with its subtotal and each line a priced row under it; the lines must add up to the monthly fee, to the cent. A line priced 0 shows as \"Included\", and a line on a module that is not live is hidden from proposals, so it must be priced 0.",
+  groupExample: 'For example "Your new platform".',
+  lineExample: 'For example "Every lead in one place".',
+  recommended:
+    "Recommend one plan below, and a proposal that shows it puts the Recommended badge on it; a proposal that does not show it has no badge. With no plan recommended, the badge goes on Option A.",
+  annual: "Each option card shows the annual prepay price per location: 12 months of the monthly fee, less this percent. 16.67 is about two months free.",
+  guarantee: "The proposal's Guarantee section promises each of these only once the service it measures is live: calls answered needs the AI receptionist, texts in time needs texting.",
+  counsel: 'Counsel reviews the guarantee and the "What we do not promise" text before the first send.',
+  terms:
+    "Pilot and onboarding days show under the proposal's Next steps, and onboarding also gives each option its \"Live within N days of signing\". Prices valid for sets the first \"Price valid if signing by\" date in the proposal editor; Book a call opens the booking link and Reply to accept writes to the reply email.",
+  proof: `An optional link: the proposal's "See it working" section shows it as "Open the demo workspace".`,
+  faq: "Saved with your plans and prices. No proposal shows them to prospects yet.",
+} as const;
+
 // "497.00": cents as the text a form field shows.
 // Built from whole numbers, so a large value stays exact.
 export const centsToText = (cents: number): string => `${cents < 0 ? "-" : ""}${Math.floor(Math.abs(cents) / 100)}.${String(Math.abs(cents) % 100).padStart(2, "0")}`;
@@ -29,7 +54,8 @@ export type PlanKey = (typeof PLAN_KEYS)[number];
 // `monthly_cents` is this line's price per location, per month (PG1).
 export type OfferLine = { module: ModuleKey; title: string; what: string; why: string; monthly_cents: number };
 export type OfferGroup = { title: string; lines: OfferLine[] };
-export type OfferPlan = { name: string; monthly_cents: number | null; setup_cents: number | null; usage: string; term: string; groups: OfferGroup[] };
+// `recommended`: the owner marks this plan for the proposal's Recommended badge (PG18); at most one plan, none by default.
+export type OfferPlan = { name: string; monthly_cents: number | null; setup_cents: number | null; usage: string; term: string; groups: OfferGroup[]; recommended?: true };
 // Approved answers for the later Ask Claude panel (PG2d). Nothing renders them yet.
 export type FaqEntry = { question: string; answer: string };
 export type AgencyOffer = {
@@ -86,6 +112,7 @@ const planSchema = z.strictObject({
   usage: chars(300),
   term: chars(300),
   groups: z.array(groupSchema).max(MAX_GROUPS, `Use ${MAX_GROUPS} groups or fewer`),
+  recommended: z.literal(true).optional(),
 });
 const percent = whole(50, 100, "Use a percent from 50 to 100");
 
@@ -116,6 +143,8 @@ export const offerSchema: z.ZodType<AgencyOffer> = z
     const refuse = (text: string, path: (string | number)[]) => {
       if (!TEXT_BACK_CLEARED && TEXT_BACK.test(text)) issue(TEXT_BACK_MESSAGE, path);
     };
+    const marked = PLAN_KEYS.filter((key) => offer.plans[key].recommended);
+    for (const key of marked.slice(1)) issue("Recommend one plan at most", ["plans", key, "recommended"]);
     for (const key of PLAN_KEYS) {
       const plan = offer.plans[key];
       const at = ["plans", key];
@@ -145,7 +174,7 @@ export const offerSchema: z.ZodType<AgencyOffer> = z
     });
   });
 
-// Text as typed.
+// Text as typed. `recommended` is the plan key the owner marked, or "" (or absent) for none.
 export type OfferFormValues = {
   plans: Record<PlanKey, { name: string; monthly: string; setup: string; usage: string; term: string; groups: { title: string; lines: { module: string; title: string; what: string; why: string; monthly: string }[] }[] }>;
   annual_discount: string;
@@ -159,6 +188,7 @@ export type OfferFormValues = {
   reply_email: string;
   demo_url: string;
   faq: { question: string; answer: string }[];
+  recommended?: string;
 };
 
 const formPlan = z.object({
@@ -182,6 +212,7 @@ const formShape = z.object({
   reply_email: z.string(),
   demo_url: z.string(),
   faq: z.array(z.object({ question: z.string(), answer: z.string() })),
+  recommended: z.string().optional(),
 });
 
 const blank = (text: string) => text.trim() === "";
@@ -195,6 +226,7 @@ function formPath(path: PropertyKey[], kept: Kept, faq: number[]): PropertyKey[]
   const [root, a, b, c, d, e, f] = path;
   const out = [...path];
   if (root === "plans" && typeof a === "string" && a in kept) {
+    if (b === "recommended") return ["recommended"];
     if (b === "monthly_cents") out[2] = "monthly";
     else if (b === "setup_cents") out[2] = "setup";
     else if (b === "groups" && typeof c === "number") {
@@ -231,6 +263,8 @@ export const offerFormSchema: z.ZodType<AgencyOffer, OfferFormValues> = formShap
     return 0;
   };
 
+  const recommended = form.recommended ?? "";
+  if (recommended !== "" && !(PLAN_KEYS as readonly string[]).includes(recommended)) fail("Choose a plan to recommend, or none", ["recommended"]);
   const kept: Kept = { starter: { groups: [], lines: [] }, growth: { groups: [], lines: [] }, complete: { groups: [], lines: [] } };
   const plans = {} as Record<PlanKey, OfferPlan>;
   for (const key of PLAN_KEYS) {
@@ -243,6 +277,7 @@ export const offerFormSchema: z.ZodType<AgencyOffer, OfferFormValues> = formShap
       usage: typed.usage.trim(),
       term: typed.term.trim(),
       groups: [],
+      ...(recommended === key && { recommended: true as const }),
     };
     typed.groups.forEach((group, g) => {
       // F3: a line is blank when its title, what, why and price are blank; its module is ignored.
@@ -344,5 +379,6 @@ export function toOfferForm(offer: AgencyOffer): OfferFormValues {
     reply_email: offer.terms.reply_email,
     demo_url: offer.terms.demo_url,
     faq: offer.faq.map((e) => ({ question: e.question, answer: e.answer })),
+    recommended: PLAN_KEYS.find((key) => offer.plans[key].recommended) ?? "",
   };
 }

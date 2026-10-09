@@ -7,7 +7,8 @@ import { useSubmit } from "@/components/use-submit";
 import { Button } from "@/components/ui/button";
 import { createClientWithPack } from "@/lib/actions/clients";
 
-export function NewClientForm({ packs, timeZones }: { packs: { value: string; label: string }[]; timeZones: string[] }) {
+// `pack`: the option chosen at first ("" for none); the page passes only a value from `packs`.
+export function NewClientForm({ packs, timeZones, pack = "" }: { packs: { value: string; label: string }[]; timeZones: string[]; pack?: string }) {
   const router = useRouter();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
 
@@ -55,7 +56,7 @@ export function NewClientForm({ packs, timeZones }: { packs: { value: string; la
           error={fieldErrors["location.phone"]}
         />
       </fieldset>
-      <SelectField label="Industry pack (required)" id="packKey" required defaultValue="" error={fieldErrors.packKey ?? fieldErrors.packVersion}>
+      <SelectField label="Industry pack (required)" id="packKey" required defaultValue={pack} error={fieldErrors.packKey ?? fieldErrors.packVersion}>
         <option value="" disabled>
           Choose a pack
         </option>

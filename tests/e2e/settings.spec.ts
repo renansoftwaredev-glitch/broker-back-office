@@ -1,12 +1,22 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, test, type Page } from "@playwright/test";
+import { loadAllPacks } from "../../src/lib/packs/load";
+import { PACK_HELP, packSummary } from "../../src/lib/packs/describe";
 import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
 import { createMember, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
 
 const memberEmail = "e2e-settings@example.com"; // this spec's own member, with its own TOTP factor
+const staffEmail = "e2e-settings-staff@example.com"; // a staff member of the same agency, for what staff see on the packs pages
 const clientName = `E2E Settings ${Date.now()}`;
 const deal = "Furnace replacement";
 let member: Credentials;
+let staff: Credentials;
 let clientUrl = ""; // /clients/<id>, set by the first test
+
+async function axe(page: Page) {
+  const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  expect(violations.map((v) => v.id)).toEqual([]);
+}
 
 async function open(page: Page, path: string) {
   await page.goto(path);
@@ -32,10 +42,13 @@ test.describe.serial("client settings and packs", () => {
     script("seed-packs");
     const { password } = await createMember(memberEmail);
     member = { email: memberEmail, password, totpSecret: await enrollTotp(memberEmail, password) };
+    const staffMember = await createMember(staffEmail, { role: "staff" });
+    staff = { email: staffEmail, password: staffMember.password, totpSecret: await enrollTotp(staffEmail, staffMember.password) };
   });
   test.afterAll(async () => {
     await deleteClientsNamed(clientName);
     await deleteUserByEmail(memberEmail);
+    await deleteUserByEmail(staffEmail);
   });
   test.beforeEach(async ({ page }) => {
     await loginWithMfa(page, member);
@@ -262,31 +275,122 @@ test.describe.serial("client settings and packs", () => {
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Packs" }).click();
     await expect(page).toHaveURL(/\/packs$/);
     await expect(page.getByRole("heading", { level: 1, name: "Packs" })).toBeVisible();
-    const hvac = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "HVAC" }) });
-    await expect(hvac).toContainText("hvac");
-    await expect(hvac).toContainText("Job / estimate business"); // the archetype by its pack's name, not job-estimate
-    await expect(page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Job / estimate business" }) })).toBeVisible();
+    await expect(page.getByText(PACK_HELP.list)).toBeVisible();
+    const card = (name: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { level: 2, name, exact: true }) });
+    const hvac = card("HVAC");
+    await expect(hvac).toContainText("Based on: Job / estimate business"); // the archetype by its pack's name, not job-estimate
+    await expect(card("Job / estimate business")).toContainText("This is a base setup.");
+    const hvacPack = loadAllPacks().find((p) => p.key === "hvac")!;
+    for (const { text } of packSummary(hvacPack)) await expect(hvac.getByRole("listitem").filter({ hasText: text })).toBeVisible();
+    await expect(hvac.getByRole("link", { name: "Use this setup of HVAC" })).toBeVisible(); // an owner creates clients
+    // The funding and credit-repair packs (estimates with why_basis "business") parse too: real contents, not "could not be read".
+    for (const [key, name] of [["funding", "Funding brokerage"], ["credit-repair", "Credit repair"]] as const) {
+      const shown = card(name);
+      await expect(shown).not.toContainText("could not be read");
+      for (const { text } of packSummary(loadAllPacks().find((p) => p.key === key)!)) await expect(shown.getByRole("listitem").filter({ hasText: text })).toBeVisible();
+    }
+    await axe(page);
 
-    await hvac.getByRole("link", { name: "Version 1" }).click();
+    await hvac.getByRole("link", { name: "View setup of HVAC" }).click();
     await expect(page).toHaveURL(/\/packs\/hvac\/1$/);
-    await expect(page.getByRole("heading", { level: 1, name: "HVAC" })).toBeVisible();
-    await expect(page.getByText("Job / estimate business").first()).toBeVisible();
-    for (const section of ["Pipelines", "Fields", "Tags", "Segments", "Compliance flags"]) {
+    await expect(page.getByRole("heading", { level: 1, name: "HVAC setup" })).toBeVisible();
+    await expect(page.getByText("Based on: Job / estimate business")).toBeVisible();
+    for (const section of ["Pipelines", "Fields", "Tags", "Saved lists", "Things to keep in mind"]) {
       await expect(page.getByRole("heading", { level: 2, name: section })).toBeVisible();
     }
     const pipelines = page.getByRole("region", { name: "Pipelines", exact: true });
     await expect(pipelines.getByRole("heading", { level: 3, name: "Service and install" })).toBeVisible();
     await expect(pipelines.getByText("Dispatched / Diagnostic Booked").first()).toBeVisible();
     const fields = page.getByRole("region", { name: "Fields", exact: true });
-    await expect(fields.getByRole("row").filter({ hasText: "Equipment brand" })).toContainText("Carrier, Trane");
+    await expect(fields.getByRole("listitem").filter({ hasText: "Equipment brand" })).toContainText("Carrier, Trane");
     await expect(page.getByRole("region", { name: "Tags", exact: true })).toContainText("maintenance_member");
-    await expect(page.getByRole("region", { name: "Segments", exact: true })).toContainText("Plan past its renewal date");
-    await expect(page.getByRole("region", { name: "Segments", exact: true })).toContainText("Plan renewal date is older than 1 day"); // field label, not custom.membership_renewal_date
-    await expect(page.getByRole("region", { name: "Compliance flags", exact: true })).toContainText("membership_auto_renewal");
+    const lists = page.getByRole("region", { name: "Saved lists", exact: true });
+    await expect(lists).toContainText("Plan past its renewal date");
+    // The pack's field labels, not custom.<key>, and not_empty reads "is filled in".
+    await expect(lists).toContainText("Contacts whose Maintenance plan is filled in and Plan renewal date is more than 1 day ago");
+    await expect(page.getByRole("region", { name: "Things to keep in mind", exact: true })).toContainText("Membership auto renewal");
     await expect(page.getByRole("form")).toHaveCount(0); // read-only
     await expect(page.getByRole("textbox")).toHaveCount(0);
 
     await page.goto("/packs/hvac/999");
     await expect(page.getByText(/404|could not be found/i).first()).toBeVisible();
+  });
+
+  test("the AI agency setup in plain words: header, summary, pipeline flows, field groups and how to use each part", async ({ page }) => {
+    const pack = loadAllPacks().find((p) => p.key === "ai-agency")!;
+    await open(page, "/packs/ai-agency/1");
+    await expect(page.getByRole("heading", { level: 1, name: "AI agency setup" })).toBeVisible();
+    await expect(page.getByText(PACK_HELP.page)).toBeVisible();
+    await expect(page.getByText("Based on: B2B services and coaching")).toBeVisible();
+    await expect(page.getByText(/^Version 1 · Published [A-Z][a-z]{2} \d{1,2}, \d{4}$/)).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Versions" })).toHaveCount(0); // one version: no switcher
+    await expect(page.getByText("ai-agency", { exact: true })).toHaveCount(0); // no key row
+
+    // The summary: each count links to its section.
+    const summary = page.getByRole("navigation", { name: "In this setup" });
+    await expect(summary.getByRole("link")).toHaveText(packSummary(pack).map((i) => i.text));
+    await summary.getByRole("link", { name: /saved lists$/ }).click();
+    await expect(page).toHaveURL(/#saved-lists-heading$/);
+
+    // Every part says how to use it.
+    const region = (name: string) => page.getByRole("region", { name, exact: true });
+    await expect(region("Pipelines")).toContainText(`${PACK_HELP.pipelines} ${PACK_HELP.tasks}`);
+    await expect(region("Fields")).toContainText(PACK_HELP.fields);
+    await expect(region("Tags")).toContainText(PACK_HELP.tags);
+    await expect(region("Saved lists")).toContainText(PACK_HELP.savedLists);
+    await expect(region("Things to keep in mind")).toContainText(PACK_HELP.keepInMind);
+
+    // A pipeline is a flow of stages; Won and Lost say so in words; a stage with tasks opens to their titles and due days.
+    const sales = region("Pipelines").getByRole("list", { name: "Sales", exact: true });
+    const stages = sales.locator(":scope > li");
+    await expect(stages).toHaveCount(pack.pipelines[0]!.stages.length);
+    await expect(stages.filter({ hasText: "Won" }).locator('[data-slot="status-badge"]')).toHaveText("Won");
+    await expect(stages.filter({ hasText: "Lost / Nurture" }).locator('[data-slot="status-badge"]')).toHaveText("Lost");
+    const discovery = stages.filter({ hasText: "Discovery held" });
+    await discovery.getByText("5 tasks", { exact: true }).focus();
+    await page.keyboard.press("Enter"); // a native <details>: the keyboard opens it
+    await expect(discovery.getByRole("listitem").first()).toContainText("(due the day it is added)");
+    await expect(discovery).toContainText("Write the business breakdown and review it (due in 2 days)");
+    await axe(page);
+
+    // Fields by where they live, each type in words.
+    const fields = region("Fields");
+    for (const group of ["On each contact", "On each company", "On each deal"]) await expect(fields.getByRole("heading", { level: 3, name: group })).toBeVisible();
+    await expect(fields).toContainText(PACK_HELP.company); // company fields come with the setup, but no screen shows their values
+    await expect(fields.getByRole("listitem").filter({ hasText: /^Industry/ })).toContainText("Dropdown: HVAC, Plumbing, Roofing, Law firm, Other");
+    await expect(fields.getByRole("listitem").filter({ hasText: /^Average job value/ })).toContainText("Money");
+
+    // Under 640 px the flow is a list down the page and nothing scrolls sideways.
+    await page.setViewportSize({ width: 320, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    const [first, second] = await stages.evaluateAll((items) => items.slice(0, 2).map((li) => li.getBoundingClientRect().top));
+    expect(second!).toBeGreaterThan(first!);
+    await page.setViewportSize({ width: 1280, height: 720 });
+
+    // Use this setup opens the new-client form with the pack chosen; a key the form does not offer is ignored.
+    await page.getByRole("link", { name: "Use this setup", exact: true }).click();
+    await expect(page).toHaveURL(/\/clients\/new\?pack=ai-agency$/);
+    await expect(page.getByLabel("Industry pack (required)")).toHaveValue(`ai-agency@${pack.version}`);
+    for (const key of ["nope", "__proto__", "ai-agency@1"]) {
+      await page.goto(`/clients/new?pack=${encodeURIComponent(key)}`);
+      await expect(page.getByLabel("Industry pack (required)")).toHaveValue("");
+    }
+  });
+
+  test("staff see the packs but never Use this setup", async ({ browser }) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    try {
+      await loginWithMfa(page, staff);
+      await page.goto("/packs");
+      await expect(page.getByRole("heading", { level: 2, name: "AI agency", exact: true })).toBeVisible();
+      await expect(page.getByRole("link", { name: /^View setup/ }).first()).toBeVisible();
+      await expect(page.getByRole("link", { name: /Use this setup/ })).toHaveCount(0);
+      await page.goto("/packs/ai-agency/1");
+      await expect(page.getByRole("heading", { level: 1, name: "AI agency setup" })).toBeVisible();
+      await expect(page.getByRole("link", { name: /Use this setup/ })).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
   });
 });

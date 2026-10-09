@@ -2,15 +2,19 @@
 
 import { Lock } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type ChangeEvent, type FormEvent, type ReactNode, useId, useState } from "react";
+import { type ChangeEvent, type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 import { flushSync } from "react-dom";
+import { OptionCard, recommendedOption } from "@/components/proposal-view";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { saveAgencyOffer } from "@/lib/actions/offer";
+import { toCents } from "@/lib/money";
+import { planOption } from "@/lib/proposals/build";
 import { typedCents } from "@/lib/proposals/figure";
 import { isLive, MODULE_KEYS, MODULES, type ModuleKey, moduleStatusText } from "@/lib/proposals/modules";
-import { MAX_FAQ, MAX_GROUPS, MAX_LINES, NO_PROMISES, type OfferFormValues, PLAN_KEYS, type PlanKey, usdExact } from "@/lib/proposals/offer";
+import { MAX_FAQ, MAX_GROUPS, MAX_LINES, NO_PROMISES, OFFER_HELP, type OfferFormValues, type OfferPlan, PLAN_KEYS, type PlanKey, usdExact } from "@/lib/proposals/offer";
+import { addDays } from "@/lib/time";
 
 type Values = OfferFormValues;
 type Plan = Values["plans"][PlanKey];
@@ -35,13 +39,49 @@ function withBlankRows(values: Values): Values {
 // The same reading as the server's (a leading $, thousands commas); a price that does not read counts as 0.
 const lineTotal = (plan: Plan): number => plan.groups.reduce((sum, group) => group.lines.reduce((s, line) => s + (typedCents(line.monthly) ?? 0), sum), 0);
 
+// "Lines add up to $1,000.00 of $1,497.00 a month. $497.00 still to place.": the check the save makes (offerSchema), in words, as typed.
+export function lineCheck(plan: Plan): string {
+  const sum = lineTotal(plan);
+  if (plan.monthly.trim() === "") return sum === 0 ? "Lines add up to $0.00. No monthly fee yet." : `Lines add up to ${usdExact(sum)}, but the monthly fee is blank.`;
+  const fee = typedCents(plan.monthly);
+  if (fee === null) return `Lines add up to ${usdExact(sum)} a month.`;
+  const rest = sum === fee ? "They match." : sum < fee ? `${usdExact(fee - sum)} still to place.` : `${usdExact(sum - fee)} over the fee.`;
+  return `Lines add up to ${usdExact(sum)} of ${usdExact(fee)} a month. ${rest}`;
+}
+
+// The plan as typed, for the preview: read as the save reads it, but a price that does not read counts as 0 and blank rows are left out,
+// so the card follows every keystroke. The save still checks everything.
+function previewPlan(p: Plan): OfferPlan {
+  const typed = (line: Line) => [line.title, line.what, line.why, line.monthly].some((text) => text.trim() !== "");
+  return {
+    name: p.name.trim(),
+    monthly_cents: typedCents(p.monthly),
+    setup_cents: typedCents(p.setup),
+    usage: p.usage.trim(),
+    term: p.term.trim(),
+    groups: p.groups.flatMap((group) => {
+      const lines = group.lines.filter(typed).map((line) => ({
+        module: (MODULE_KEYS as readonly string[]).includes(line.module) ? (line.module as ModuleKey) : "crm",
+        title: line.title.trim(),
+        what: line.what.trim(),
+        why: line.why.trim(),
+        monthly_cents: typedCents(line.monthly) ?? 0,
+      }));
+      return group.title.trim() === "" && lines.length === 0 ? [] : [{ title: group.title.trim(), lines }];
+    }),
+  };
+}
+// A whole number as typed, else the saved one.
+const wholeOr = (text: string, saved: string): number => Number(/^\d{1,9}$/.test(text.trim()) ? text.trim() : saved) || 0;
+
 // PG1, Decision 3: a line on a module that is not live is hidden from proposals, so it is priced 0.
 const moduleHint = (key: string): string | undefined =>
   isLive(MODULES, [key as ModuleKey]) ? undefined : `${moduleStatusText(MODULES[key as ModuleKey])}. Hidden from proposals until then; set its price to 0.`;
 
 // The agency's plans and prices (spec §7). Each field's id is its path in the action's input ("plans.growth.monthly"), so a field error
 // lands under the right field. `readOnly` (an admin) shows the saved values in a disabled fieldset, with no blank rows and no Save.
-export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; values: OfferFormValues; readOnly: boolean }) {
+// `today` (YYYY-MM-DD) is the send day the previews assume.
+export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: number; values: OfferFormValues; readOnly: boolean; today: string }) {
   const router = useRouter();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [form, setForm] = useState(() => (readOnly ? values : withBlankRows(values)));
@@ -87,6 +127,23 @@ export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; va
     },
   });
 
+  // Each plan's line check is shown at once; screen readers hear it from a polite copy that follows about 800 ms after typing stops, so
+  // they are not read every keystroke.
+  const checks = PLAN_KEYS.map((key) => lineCheck(form.plans[key]));
+  const checksText = checks.join("\n");
+  const [spoken, setSpoken] = useState(checksText);
+  useEffect(() => {
+    const timer = setTimeout(() => setSpoken(checksText), 800);
+    return () => clearTimeout(timer);
+  }, [checksText]);
+  const spokenChecks = spoken.split("\n");
+  // What every preview shares: the discount (0 when it does not read as 0 to 50%), the onboarding days and the price-valid date.
+  const typedDiscount = toCents(form.annual_discount);
+  const discountBp = typedDiscount !== null && typedDiscount >= 0 && typedDiscount <= 5000 ? typedDiscount : 0;
+  const onboardingDays = wholeOr(form.onboarding_days, values.onboarding_days);
+  const validUntil = addDays(today, wholeOr(form.validity_days, values.validity_days));
+  const guaranteeLive = isLive(MODULES, ["ai_agents"]) || isLive(MODULES, ["inbox"]);
+
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSaved(false);
@@ -98,171 +155,211 @@ export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; va
   }
 
   return (
-    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex max-w-3xl flex-col gap-6">
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-6">
       {readOnly ? (
         <p className="flex items-center gap-2 text-sm">
           <Lock aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
           Only an owner can change plans and prices.
         </p>
       ) : (
-        <p className="meta">Blank lines, groups and questions are left out when you save. To remove a question, clear its fields.</p>
+        <p className="meta max-w-3xl">Blank lines, groups and questions are left out when you save. To remove a question, clear its fields.</p>
       )}
+      <p id="recommended-hint" className="meta max-w-3xl">{`Recommended badge: ${OFFER_HELP.recommended}`}</p>
+      {fieldErrors.recommended && <p className="max-w-3xl text-sm text-destructive">{fieldErrors.recommended}</p>}
       <fieldset disabled={readOnly} className="flex min-w-0 flex-col gap-6">
-        {PLAN_KEYS.map((key) => {
+        {PLAN_KEYS.map((key, i) => {
           const plan = form.plans[key];
           const at = `plans.${key}`;
+          const label = key === "starter" ? "Option B" : "Option A";
+          // The badge as a proposal shows it (PG20): Starter is always Option B, and Growth or Complete is Option A when it is shown.
+          const marked = (form.recommended || undefined) as PlanKey | undefined;
+          const badge = recommendedOption(marked, key === "starter" ? "growth" : key, "starter") === (key === "starter" ? "b" : "a");
           return (
-            <Section key={key} legend={PLAN_NAMES[key]}>
-              <TextField label="Name" autoComplete="off" {...field(`${at}.name`, plan.name, (d, v) => { d.plans[key].name = v; })} />
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="flex min-w-0 flex-col gap-1.5">
+            // The plan, with its option card beside it from 1280 px (under it below).
+            <div key={key} className="grid min-w-0 items-start gap-6 xl:grid-cols-[minmax(0,48rem)_minmax(20rem,26rem)]">
+              <Section legend={PLAN_NAMES[key]} hint={key === "starter" ? OFFER_HELP.starter : OFFER_HELP.optionA} wide>
+                <TextField label="Name" autoComplete="off" {...field(`${at}.name`, plan.name, (d, v) => { d.plans[key].name = v; })} />
+                <label className="flex min-h-6 w-fit items-center gap-2 text-sm font-medium">
+                  <input
+                    id={`${at}.recommended`}
+                    type="checkbox"
+                    checked={form.recommended === key}
+                    aria-describedby="recommended-hint"
+                    onChange={(e) => edit((d) => { d.recommended = e.target.checked ? key : ""; })}
+                    className="size-4 accent-primary"
+                  />
+                  Recommend this plan on proposals
+                </label>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="flex min-w-0 flex-col gap-1.5">
+                    <TextField
+                      label="Monthly fee per location ($)"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      hint={MONEY_HINT}
+                      {...field(`${at}.monthly`, plan.monthly, (d, v) => { d.plans[key].monthly = v; })}
+                    />
+                    <p aria-hidden="true" className="text-sm font-medium tabular-nums">{checks[i]}</p>
+                    <p aria-live="polite" className="sr-only">{spokenChecks[i]}</p>
+                  </div>
                   <TextField
-                    label="Monthly fee per location ($)"
+                    label="Setup fee per location ($)"
                     inputMode="decimal"
                     autoComplete="off"
                     hint={MONEY_HINT}
-                    {...field(`${at}.monthly`, plan.monthly, (d, v) => { d.plans[key].monthly = v; })}
+                    {...field(`${at}.setup`, plan.setup, (d, v) => { d.plans[key].setup = v; })}
                   />
-                  <p aria-live="polite" className="text-sm font-medium tabular-nums">{`Lines add up to ${usdExact(lineTotal(plan))} a month.`}</p>
                 </div>
-                <TextField
-                  label="Setup fee per location ($)"
-                  inputMode="decimal"
-                  autoComplete="off"
-                  hint={MONEY_HINT}
-                  {...field(`${at}.setup`, plan.setup, (d, v) => { d.plans[key].setup = v; })}
-                />
-              </div>
-              <TextField label="Usage" autoComplete="off" hint={NO_PROMISES} {...field(`${at}.usage`, plan.usage, (d, v) => { d.plans[key].usage = v; })} />
-              <TextField label="Term" autoComplete="off" hint={NO_PROMISES} {...field(`${at}.term`, plan.term, (d, v) => { d.plans[key].term = v; })} />
-              {plan.groups.map((group, g) => {
-                const groupAt = `${at}.groups.${g}`;
-                const lines = (d: Values) => d.plans[key].groups[g]!.lines;
-                // The next group takes this one's place; with none after it, focus goes to "Add a group".
-                const remove = () => moveRows((d) => { d.plans[key].groups.splice(g, 1); }, g < plan.groups.length - 1 ? `${groupAt}.title` : `${at}.add-group`, true);
-                return (
-                  <div key={g} className="rounded-md border p-4">
-                    <fieldset className="flex min-w-0 flex-col gap-4">
-                      <legend className="mb-3 text-sm font-semibold">{`Group ${g + 1}`}</legend>
-                      <TextField label="Group title" autoComplete="off" {...field(`${groupAt}.title`, group.title, (d, v) => { d.plans[key].groups[g]!.title = v; })} />
-                      {group.lines.map((line, l) => {
-                        const lineAt = `${groupAt}.lines.${l}`;
-                        return (
-                          <Row key={l} legend={`Line ${l + 1}`}>
-                            <div className="grid gap-4 sm:grid-cols-2">
-                              <SelectField label="Module" hint={moduleHint(line.module)} {...field(`${lineAt}.module`, line.module, (d, v) => { lines(d)[l]!.module = v; })}>
-                                {MODULE_KEYS.map((module) => (
-                                  <option key={module} value={module}>{MODULES[module].name}</option>
-                                ))}
-                              </SelectField>
-                              <TextField label="Title" autoComplete="off" {...field(`${lineAt}.title`, line.title, (d, v) => { lines(d)[l]!.title = v; })} />
-                              <div className="sm:col-span-2">
-                                <TextField label="What it does" autoComplete="off" hint={NO_PROMISES} {...field(`${lineAt}.what`, line.what, (d, v) => { lines(d)[l]!.what = v; })} />
+                <TextField label="Usage" autoComplete="off" hint={NO_PROMISES} {...field(`${at}.usage`, plan.usage, (d, v) => { d.plans[key].usage = v; })} />
+                <TextField label="Term" autoComplete="off" hint={NO_PROMISES} {...field(`${at}.term`, plan.term, (d, v) => { d.plans[key].term = v; })} />
+                <p className="meta">{`Line groups: ${OFFER_HELP.lines}`}</p>
+                {plan.groups.map((group, g) => {
+                  const groupAt = `${at}.groups.${g}`;
+                  const lines = (d: Values) => d.plans[key].groups[g]!.lines;
+                  // The next group takes this one's place; with none after it, focus goes to "Add a group".
+                  const remove = () => moveRows((d) => { d.plans[key].groups.splice(g, 1); }, g < plan.groups.length - 1 ? `${groupAt}.title` : `${at}.add-group`, true);
+                  return (
+                    <div key={g} className="rounded-md border p-4">
+                      <fieldset className="flex min-w-0 flex-col gap-4">
+                        <legend className="mb-3 text-sm font-semibold">{`Group ${g + 1}`}</legend>
+                        <TextField label="Group title" autoComplete="off" hint={OFFER_HELP.groupExample} {...field(`${groupAt}.title`, group.title, (d, v) => { d.plans[key].groups[g]!.title = v; })} />
+                        {group.lines.map((line, l) => {
+                          const lineAt = `${groupAt}.lines.${l}`;
+                          return (
+                            <Row key={l} legend={`Line ${l + 1}`}>
+                              <div className="grid gap-4 sm:grid-cols-2">
+                                <SelectField label="Module" hint={moduleHint(line.module)} {...field(`${lineAt}.module`, line.module, (d, v) => { lines(d)[l]!.module = v; })}>
+                                  {MODULE_KEYS.map((module) => (
+                                    <option key={module} value={module}>{MODULES[module].name}</option>
+                                  ))}
+                                </SelectField>
+                                <TextField label="Title" autoComplete="off" hint={OFFER_HELP.lineExample} {...field(`${lineAt}.title`, line.title, (d, v) => { lines(d)[l]!.title = v; })} />
+                                <div className="sm:col-span-2">
+                                  <TextField label="What it does" autoComplete="off" hint={NO_PROMISES} {...field(`${lineAt}.what`, line.what, (d, v) => { lines(d)[l]!.what = v; })} />
+                                </div>
+                                <div className="sm:col-span-2">
+                                  <TextField label="Why it is in here" autoComplete="off" hint={NO_PROMISES} {...field(`${lineAt}.why`, line.why, (d, v) => { lines(d)[l]!.why = v; })} />
+                                </div>
+                                <TextField
+                                  label="Monthly price per location ($)"
+                                  inputMode="decimal"
+                                  autoComplete="off"
+                                  {...field(`${lineAt}.monthly`, line.monthly, (d, v) => { lines(d)[l]!.monthly = v; })}
+                                />
                               </div>
-                              <div className="sm:col-span-2">
-                                <TextField label="Why it is in here" autoComplete="off" hint={NO_PROMISES} {...field(`${lineAt}.why`, line.why, (d, v) => { lines(d)[l]!.why = v; })} />
-                              </div>
-                              <TextField
-                                label="Monthly price per location ($)"
-                                inputMode="decimal"
-                                autoComplete="off"
-                                {...field(`${lineAt}.monthly`, line.monthly, (d, v) => { lines(d)[l]!.monthly = v; })}
-                              />
-                            </div>
-                            {!readOnly && (
-                              <div>
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="sm"
-                                  disabled={busy}
-                                  // The next row takes this one's place; with none after it, focus goes to "Add a line".
-                                  onClick={() => moveRows((d) => { lines(d).splice(l, 1); }, l < group.lines.length - 1 ? `${lineAt}.module` : `${groupAt}.add-line`, true)}
-                                >
-                                  {`Remove line ${l + 1}`}
+                              {!readOnly && (
+                                <div>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={busy}
+                                    // The next row takes this one's place; with none after it, focus goes to "Add a line".
+                                    onClick={() => moveRows((d) => { lines(d).splice(l, 1); }, l < group.lines.length - 1 ? `${lineAt}.module` : `${groupAt}.add-line`, true)}
+                                  >
+                                    {`Remove line ${l + 1}`}
+                                  </Button>
+                                </div>
+                              )}
+                            </Row>
+                          );
+                        })}
+                        {!readOnly && (
+                          <div className="flex flex-wrap gap-3">
+                            {group.lines.length < MAX_LINES && (
+                              <Button
+                                id={`${groupAt}.add-line`}
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={busy}
+                                onClick={() => moveRows((d) => { lines(d).push(blankLine()); }, `${groupAt}.lines.${group.lines.length}.module`)}
+                              >
+                                Add a line
+                              </Button>
+                            )}
+                            {confirming === groupAt ? (
+                              // A group with typed lines asks first. "No" is the safe default, so focus lands on it.
+                              <div role="group" aria-labelledby={`${groupAt}.remove-question`} className="flex flex-wrap items-center gap-3">
+                                <p id={`${groupAt}.remove-question`} className="text-sm font-medium">{`Remove group ${g + 1} and its lines?`}</p>
+                                <Button type="button" variant="outline" size="sm" disabled={busy} onClick={remove}>
+                                  Yes, remove
+                                </Button>
+                                <Button id={`${groupAt}.remove-no`} type="button" variant="outline" size="sm" onClick={() => ask(null, `${groupAt}.remove`)}>
+                                  No
                                 </Button>
                               </div>
+                            ) : (
+                              <Button
+                                id={`${groupAt}.remove`}
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={busy}
+                                onClick={() => (typedLines(group) ? ask(groupAt, `${groupAt}.remove-no`) : remove())}
+                              >
+                                {`Remove group ${g + 1}`}
+                              </Button>
                             )}
-                          </Row>
-                        );
-                      })}
-                      {!readOnly && (
-                        <div className="flex flex-wrap gap-3">
-                          {group.lines.length < MAX_LINES && (
-                            <Button
-                              id={`${groupAt}.add-line`}
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              disabled={busy}
-                              onClick={() => moveRows((d) => { lines(d).push(blankLine()); }, `${groupAt}.lines.${group.lines.length}.module`)}
-                            >
-                              Add a line
-                            </Button>
-                          )}
-                          {confirming === groupAt ? (
-                            // A group with typed lines asks first. "No" is the safe default, so focus lands on it.
-                            <div role="group" aria-labelledby={`${groupAt}.remove-question`} className="flex flex-wrap items-center gap-3">
-                              <p id={`${groupAt}.remove-question`} className="text-sm font-medium">{`Remove group ${g + 1} and its lines?`}</p>
-                              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={remove}>
-                                Yes, remove
-                              </Button>
-                              <Button id={`${groupAt}.remove-no`} type="button" variant="outline" size="sm" onClick={() => ask(null, `${groupAt}.remove`)}>
-                                No
-                              </Button>
-                            </div>
-                          ) : (
-                            <Button
-                              id={`${groupAt}.remove`}
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              disabled={busy}
-                              onClick={() => (typedLines(group) ? ask(groupAt, `${groupAt}.remove-no`) : remove())}
-                            >
-                              {`Remove group ${g + 1}`}
-                            </Button>
-                          )}
-                        </div>
-                      )}
-                    </fieldset>
+                          </div>
+                        )}
+                      </fieldset>
+                    </div>
+                  );
+                })}
+                {!readOnly && plan.groups.length < MAX_GROUPS && (
+                  <div>
+                    <Button
+                      id={`${at}.add-group`}
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => moveRows((d) => { d.plans[key].groups.push(blankGroup()); }, `${at}.groups.${plan.groups.length}.title`)}
+                    >
+                      Add a group
+                    </Button>
                   </div>
-                );
-              })}
-              {!readOnly && plan.groups.length < MAX_GROUPS && (
-                <div>
-                  <Button
-                    id={`${at}.add-group`}
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => moveRows((d) => { d.plans[key].groups.push(blankGroup()); }, `${at}.groups.${plan.groups.length}.title`)}
-                  >
-                    Add a group
-                  </Button>
+                )}
+              </Section>
+              <section aria-labelledby={`${at}.preview`} className="flex min-w-0 flex-col gap-2 xl:sticky xl:top-4">
+                <h2 id={`${at}.preview`} className="text-sm font-medium">{`Preview: ${plan.name.trim() || PLAN_NAMES[key]} on a proposal`}</h2>
+                <p className="meta">{`As ${label}, for one location, as if sent today (the date in UTC).`}</p>
+                <div className="light pv-view pv-solo">
+                  <OptionCard
+                    option={planOption(previewPlan(plan), key, label, { locations: 1, discountBp, onboardingDays, today }, MODULES)}
+                    discountBp={discountBp}
+                    recommended={badge}
+                    locations={1}
+                    sent={today}
+                    validUntil={validUntil}
+                    heading="h3"
+                  />
                 </div>
-              )}
-            </Section>
+              </section>
+            </div>
           );
         })}
-        <Section legend="Annual prepay">
+        <Section legend="Annual prepay" hint={OFFER_HELP.annual}>
           <TextField
             label="Annual prepay discount (%)"
             inputMode="decimal"
             autoComplete="off"
-            hint="16.67 is two months free."
+            hint="For example 16.67."
             {...field("annual_discount", form.annual_discount, (d, v) => { d.annual_discount = v; })}
           />
         </Section>
-        <Section legend="Guarantee" hint={'Counsel reviews the guarantee and the "What we do not promise" text before the first send.'}>
+        <Section
+          legend="Guarantee"
+          hint={`${OFFER_HELP.guarantee}${guaranteeLive ? "" : " Neither is live yet, so proposals say no guarantee is offered yet."} ${OFFER_HELP.counsel}`}
+        >
           <div className="grid gap-4 sm:grid-cols-3">
             <TextField label="Calls answered (%)" inputMode="numeric" autoComplete="off" {...field("answer_rate", form.answer_rate, (d, v) => { d.answer_rate = v; })} />
             <TextField label="Texts sent in time (%)" inputMode="numeric" autoComplete="off" {...field("text_share", form.text_share, (d, v) => { d.text_share = v; })} />
             <TextField label="Within (seconds)" inputMode="numeric" autoComplete="off" {...field("text_seconds", form.text_seconds, (d, v) => { d.text_seconds = v; })} />
           </div>
         </Section>
-        <Section legend="Terms">
+        <Section legend="Terms" hint={OFFER_HELP.terms}>
           <div className="grid gap-4 sm:grid-cols-3">
             <TextField label="Pilot (days)" inputMode="numeric" autoComplete="off" {...field("pilot_days", form.pilot_days, (d, v) => { d.pilot_days = v; })} />
             <TextField label="Onboarding (days)" inputMode="numeric" autoComplete="off" {...field("onboarding_days", form.onboarding_days, (d, v) => { d.onboarding_days = v; })} />
@@ -271,7 +368,7 @@ export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; va
           <TextField label="Booking link" type="url" autoComplete="off" {...field("booking_url", form.booking_url, (d, v) => { d.booking_url = v; })} />
           <TextField label="Reply email" type="email" autoComplete="off" {...field("reply_email", form.reply_email, (d, v) => { d.reply_email = v; })} />
         </Section>
-        <Section legend="Proof">
+        <Section legend="Proof" hint={OFFER_HELP.proof}>
           <TextField
             label="Demo workspace link"
             type="url"
@@ -280,7 +377,7 @@ export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; va
             {...field("demo_url", form.demo_url, (d, v) => { d.demo_url = v; })}
           />
         </Section>
-        <Section legend="Approved answers" hint="Not shown to prospects yet. A later release will answer their questions only from the proposal and these answers.">
+        <Section legend="Approved answers" hint={OFFER_HELP.faq}>
           {form.faq.map((entry, i) => (
             <Row key={i} legend={`Question ${i + 1}`}>
               <TextField label="Question" autoComplete="off" {...field(`faq.${i}.question`, entry.question, (d, v) => { d.faq[i]!.question = v; })} />
@@ -310,11 +407,12 @@ export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; va
   );
 }
 
-// One card per part of the offer; the legend names it, and the hint (when there is one) is read with it.
-function Section({ legend, hint, children }: { legend: string; hint?: string; children: ReactNode }) {
+// One card per part of the offer; the legend names it, and the hint (when there is one) is read with it. A card is 48rem wide at most;
+// `wide` leaves its width to the grid a plan sits in.
+function Section({ legend, hint, wide, children }: { legend: string; hint?: string; wide?: boolean; children: ReactNode }) {
   const hintId = useId();
   return (
-    <div className="card p-5">
+    <div className={wide ? "card min-w-0 p-5" : "card max-w-3xl p-5"}>
       <fieldset aria-describedby={hint ? hintId : undefined} className="flex min-w-0 flex-col gap-4">
         <legend className="section-title mb-3">{legend}</legend>
         {hint && <p id={hintId} className="meta">{hint}</p>}
