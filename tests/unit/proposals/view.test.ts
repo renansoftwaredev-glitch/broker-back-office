@@ -27,6 +27,22 @@ test("one h1 and the section h2s in order", () => {
   for (const id of ["needs", "money", "software", "time", "options", "guarantee", "next-steps", "sources"]) expect(html).toMatch(new RegExp(`<h2 id="${id}"`));
 });
 
+test("embedded: every id, in-page link and label reference carries the prefix, the title is an h2 and the sections are h3s", () => {
+  const markup = renderToStaticMarkup(createElement(ProposalView, { content, validUntil: "2026-11-08", embedded: "v2-" }));
+  expect(markup).not.toMatch(/<h1/);
+  expect(markup.match(/<h2/g)).toHaveLength(1);
+  expect(markup).toContain(">Proposal for Hartley HVAC</h2>");
+  expect([...markup.matchAll(/<h3 id="([^"]*)"[^>]*>([^<]*)<\/h3>/g)].map((m) => [m[1], m[2]])).toEqual(
+    ["needs", "money", "software", "time", "options", "guarantee", "next-steps", "sources"].map((id, i) => [`v2-${id}`, titles[i]]),
+  );
+  expect(markup).toMatch(/<h4[^>]*>Option A: Growth<\/h4>/); // and every heading below a section one level lower too
+  const refs = [...markup.matchAll(/ (?:id|aria-labelledby)="([^"]*)"|href="#([^"]*)"/g)].map((m) => m[1] ?? m[2]);
+  expect(refs.length).toBeGreaterThan(20);
+  for (const ref of refs) expect(ref).toMatch(/^v2-/);
+  for (const ref of ["v2-source-1", "v2-cite-1", "v2-money", "v2-ask"]) expect(refs).toContain(ref);
+  expect(html).toContain('href="#source-1"'); // the public page keeps its own anchors
+});
+
 test("the top band: who it is for and from, the dates, the legend and the three headline links", () => {
   for (const text of ["Prepared for Pat Hartley, Hartley HVAC", "Prepared by Trifecta", "Oct 9, 2026", "Prices valid until Nov 8, 2026", "Locations: 1", "How to read the numbers",
     "a number you gave us.", "a published figure, listed under Sources.", "a number we chose; replace it with yours.", "arithmetic on the numbers shown, with its formula.",

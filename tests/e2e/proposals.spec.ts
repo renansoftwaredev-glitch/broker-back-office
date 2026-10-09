@@ -254,6 +254,10 @@ test.describe.serial("proposals", () => {
       await assumed.getByLabel('Show "Calls nobody answers (mid-job, nights, summer)"').check();
       await expect(assumed).not.toContainText("What is their figure for share of calls not reaching a person?");
       await expect(preview.getByRole("heading", { name: "When these ship (not counted)" }).first()).toBeVisible();
+      // With the wage shown, the time estimate's one switch also shows its dollars on our assumed wage, and says so (PG3).
+      await page.getByLabel("Show the hourly wage in the proposal").check();
+      await expect(assumed.getByLabel('Show "Office hours on phones, reminders and follow-up" and its dollar value on our assumed hourly wage')).toBeVisible();
+      await page.getByLabel("Show the hourly wage in the proposal").uncheck();
       await expect(preview.getByText("Total per location, per month").first()).toBeVisible(); // the saved Growth and Starter lines (Task 10)
       await expect(page.getByRole("button", { name: "Send proposal" })).toBeDisabled(); // nothing saved yet
       // Current tools: a per-user price times the quantity; a tool priced per account stays at 1; a price we cannot cite needs theirs.
@@ -333,6 +337,8 @@ test.describe.serial("proposals", () => {
       await hydrated(page);
       const section = page.getByRole("region", { name: "Proposal" });
       await section.getByRole("button", { name: "Turn off link" }).click();
+      await expect(section.getByText("Link turned off.", { exact: true })).toBeVisible();
+      await expect(section.getByRole("button", { name: "New link" })).toBeFocused(); // the button pressed is gone
       await expect(section).toContainText("; link turned off");
       await expect(section.getByRole("button", { name: "Turn off link" })).toHaveCount(0);
       const prospect = await (await browser.newContext()).newPage();
@@ -340,6 +346,7 @@ test.describe.serial("proposals", () => {
       await expect(prospect.getByText(DEAD_LINK_MESSAGE)).toBeVisible();
       await hydrated(page);
       await section.getByRole("button", { name: "New link" }).click();
+      await expect(section.getByText("New link made. Copy it below.", { exact: true })).toBeVisible();
       const field = section.getByLabel("Proposal link");
       await expect(field).toHaveValue(LINK);
       const fresh = await field.inputValue();
@@ -351,13 +358,41 @@ test.describe.serial("proposals", () => {
       await expect(prospect.getByText(DEAD_LINK_MESSAGE)).toBeVisible();
     });
 
+    test("a saved draft that cannot be read is filled in from the deal again and must be saved before sending", async ({ page }) => {
+      const today = localDate(new Date(), "America/Chicago");
+      const other = await seedDeal(clientId, { name: "Unreadable draft", stageKey: "discovery_held", custom: { industry: "HVAC" }, company: "Draft Co", contactFirst: "Sam", contactLast: "Lee", ownerEmail: owner.email });
+      // Its draft is the column default {}, which draftSchema refuses.
+      const build = (id: number) => buildProposal({ number: id, draft, pack: roiPack("hvac"), offer, agencyName: "E2E Agency", catalog: CATALOG, modules: live("crm"), today }).content!;
+      await seedSentProposal(clientId, other, owner.email, build, addDays(today, 30));
+      await loginWithMfa(page, owner);
+      await page.goto(`/clients/${clientId}/opportunities/${other}/proposal`);
+      await hydrated(page);
+      const notice = page.getByText("The saved draft could not be read, so the form was filled in from the deal again. Save to keep it.");
+      await expect(notice).toBeVisible();
+      await expect(page.getByLabel("Business name")).toHaveValue("Draft Co");
+      await expect(page.getByRole("button", { name: "Send proposal" })).toBeDisabled();
+      await expect(page.getByText("Save your changes before sending")).toBeVisible();
+      await page.getByRole("button", { name: "Save proposal" }).click();
+      await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+      await expect(notice).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Send proposal" })).toBeEnabled();
+    });
+
     test("admin can open the editor; staff sees no Proposal section and gets a 404 at the editor", async ({ page }) => {
       await loginWithMfa(page, admin);
       await page.goto(`/clients/${clientId}/opportunities/${dealId}/proposal`);
       await expect(page.getByRole("button", { name: "Save proposal" })).toBeVisible();
       await hydrated(page);
       await page.getByText(/^Version 2, sent /).click(); // the sent version opens, read-only
-      await expect(page.getByRole("region", { name: "Sent versions" }).getByText("Version two note")).toBeVisible();
+      const versions = page.getByRole("region", { name: "Sent versions" });
+      await expect(versions.getByText("Version two note")).toBeVisible();
+      // One h1 on the page: the preview and each version sit one heading level lower, and their ids and anchors are their own.
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(["Proposal: Hartley HVAC replacement"]);
+      await expect(versions.getByRole("heading", { level: 2, name: "Proposal for Hartley HVAC" })).toBeVisible();
+      const cite = versions.getByRole("link", { name: "Source 1", exact: true }).first();
+      await expect(cite).toHaveAttribute("href", "#v2-source-1");
+      await expect(versions.locator('[id="v2-source-1"]')).toHaveCount(1);
+      await expect(page.locator('[id="source-1"]')).toHaveCount(0);
       const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
       expect(violations.map((v) => v.id)).toEqual([]);
       await page.context().clearCookies();

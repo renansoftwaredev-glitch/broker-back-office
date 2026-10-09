@@ -35,6 +35,8 @@ type Props = {
   opportunityId: number;
   proposalId: number | null;
   initial: ProposalDraft;
+  // The stored draft did not pass draftSchema, so `initial` is a fresh prefill that is not saved anywhere.
+  storedInvalid: boolean;
   packs: RoiPack[];
   offer: AgencyOffer | null;
   agencyName: string;
@@ -44,13 +46,13 @@ type Props = {
 // The proposal editor (spec §3). The draft is sent as typed; the preview is built from it with the same builder and view as a send and the
 // public page, so what is shown is what would be sent. Each field's id is its path in the save action's input ("draft.note"), so a field
 // error lands under the right field; the builder's own figure errors show as the person types.
-export function ProposalEditor({ clientId, opportunityId, proposalId, initial, packs, offer, agencyName, today }: Props) {
+export function ProposalEditor({ clientId, opportunityId, proposalId, initial, storedInvalid, packs, offer, agencyName, today }: Props) {
   const router = useRouter();
   // Destructured: the lint rule reads any property of an object that holds a ref as a ref read.
   const { formRef: saveForm, busy: saving, error: saveError, fieldErrors: saveErrors, submit: submitSave } = useSubmit();
   const { formRef: sendForm, busy: sending, error: sendError, fieldErrors: sendErrors, submit: submitSend } = useSubmit();
   const [draft, setDraft] = useState(initial);
-  const [savedDraft, setSavedDraft] = useState(initial);
+  const [savedDraft, setSavedDraft] = useState<ProposalDraft | null>(storedInvalid ? null : initial);
   const [savedId, setSavedId] = useState<number | null>(null);
   const [saved, setSaved] = useState(false);
   // Field errors name tool rows by position, so after a removal the last save's tool errors are hidden until the next save.
@@ -63,7 +65,7 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, p
   const pack = packs.find((p) => p.key === draft.pack_key) ?? null;
   const built = buildProposal({ number: id ?? 0, draft, pack, offer, agencyName, catalog: CATALOG, modules: MODULES, today });
   // The send uses the saved draft, so a change must be saved first (and a proposal exists only once saved).
-  const unsaved = id === null || JSON.stringify(draft) !== JSON.stringify(savedDraft);
+  const unsaved = id === null || savedDraft === null || JSON.stringify(draft) !== JSON.stringify(savedDraft);
   const sendBlock = unsaved ? "Save your changes before sending" : (built.blockers[0] ?? null);
 
   // PG8: each input as it stands (the prospect's figure or the pack's), and the pack's benchmarks for the hints.
@@ -74,10 +76,11 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, p
   const assumed = (pack?.roi.estimates ?? []).flatMap((est) => {
     const rests = estimateRestsOnAssumption(est, [...inputs.values()]);
     const time = est.section === "time";
-    if (!rests && !(time && wageAssumed && draft.show_wage)) return [];
+    const dollars = time && wageAssumed && draft.show_wage;
+    if (!rests && !dollars) return [];
     const asks = parseFormula(est.formula).names.filter((key) => inputs.get(key)?.basis === "assumption");
     if (time && wageAssumed) asks.push("cost_per_hour");
-    return [{ est, rests, asks }];
+    return [{ est, rests, dollars, asks }];
   });
 
   function edit(change: (d: ProposalDraft) => void) {
@@ -147,6 +150,9 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, p
     <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-2">
       <div className="flex min-w-0 flex-col gap-6">
         <form ref={saveForm} method="post" onSubmit={onSave} noValidate className="flex flex-col gap-6">
+          {savedDraft === null && storedInvalid && (
+            <p className="card p-4 text-sm font-medium">The saved draft could not be read, so the form was filled in from the deal again. Save to keep it.</p>
+          )}
           <Group legend="Prepared for">
             <div className="grid gap-4 sm:grid-cols-2">
               <TextField label="Business name" autoComplete="off" maxLength={200} {...field("prepared_for.business", draft.prepared_for.business, (d, v) => { d.prepared_for.business = v; })} />
@@ -222,13 +228,17 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, p
               legend="Estimates on our assumptions"
               hint='Each of these uses a figure we assumed, so the proposal leaves it out. Ask the questions and enter the answers above, or show the estimate labelled "Assumption".'
             >
-              {assumed.map(({ est, rests, asks }) => {
+              {assumed.map(({ est, rests, dollars, asks }) => {
                 const shown = draft.show_estimates[est.key] === true;
                 return (
                   <div key={est.key} className="flex flex-col gap-2 border-t pt-4">
                     <Check
                       id={`draft.show_estimates.${est.key}`}
-                      label={rests ? `Show "${est.need}"` : `Show the dollar value of "${est.need}" on our assumed hourly wage`}
+                      label={
+                        !rests
+                          ? `Show the dollar value of "${est.need}" on our assumed hourly wage`
+                          : `Show "${est.need}"${dollars ? " and its dollar value on our assumed hourly wage" : ""}`
+                      }
                       checked={shown}
                       onChange={(on) => edit((d) => {
                         if (on) d.show_estimates[est.key] = true;
@@ -425,7 +435,7 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, p
       </div>
 
       <section aria-label="Preview" className="light min-w-0 rounded-lg border bg-background text-foreground xl:sticky xl:top-4 xl:max-h-[calc(100dvh-2rem)] xl:overflow-y-auto">
-        {built.content ? <ProposalView content={built.content} validUntil={validUntil} /> : <p className="p-5 text-sm">Choose an industry to see the preview.</p>}
+        {built.content ? <ProposalView content={built.content} validUntil={validUntil} embedded="preview-" /> : <p className="p-5 text-sm">Choose an industry to see the preview.</p>}
       </section>
     </div>
   );

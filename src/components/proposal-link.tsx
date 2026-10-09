@@ -1,7 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { control, FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
@@ -40,20 +41,28 @@ export function ProposalLinkButtons({ proposalId, active }: { proposalId: number
   const router = useRouter();
   const { busy, error, submit } = useSubmit();
   const [path, setPath] = useState<string | null>(null);
+  const [done, setDone] = useState("");
+  const newLink = useRef<HTMLButtonElement>(null);
 
   async function onNewLink(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setPath(null);
+    setDone("");
     const made = await submit(() => newProposalLink({ id: proposalId }));
     if (!made) return;
     setPath(made.link);
+    setDone("New link made. Copy it below.");
     router.refresh();
   }
 
   async function onTurnOff(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setPath(null); // a link shown a moment ago is now off too
+    setDone("");
     if (!(await submit(() => turnOffProposalLink({ id: proposalId })))) return;
+    // "Turn off link" goes away, so focus moves to "New link", enabled again once this update is on screen.
+    flushSync(() => setDone("Link turned off."));
+    newLink.current?.focus();
     router.refresh();
   }
 
@@ -61,7 +70,7 @@ export function ProposalLinkButtons({ proposalId, active }: { proposalId: number
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap gap-3">
         <form method="post" onSubmit={onNewLink}>
-          <Button type="submit" variant="outline" disabled={busy}>New link</Button>
+          <Button ref={newLink} type="submit" variant="outline" disabled={busy}>New link</Button>
         </form>
         {active && (
           <form method="post" onSubmit={onTurnOff}>
@@ -70,6 +79,7 @@ export function ProposalLinkButtons({ proposalId, active }: { proposalId: number
         )}
       </div>
       <p className="meta">A new link stops the old one from working.</p>
+      <p role="status" className="text-sm">{done}</p>
       <FormError id="proposal-link-error" message={error} />
       {path && <LinkOnce path={path} />}
     </div>

@@ -48,8 +48,12 @@ const LEGEND = [
   ["Computed", "arithmetic on the numbers shown, with its formula."],
 ] as const;
 
-export function ProposalView({ content: c, validUntil, actions, whatIf }: { content: ProposalContent; validUntil: string; actions?: ReactNode; whatIf?: ReactNode }) {
+// `embedded`: the view sits inside another page (the editor's preview, a sent version), so every id, in-page link and label reference starts
+// with it, and every heading is one level lower (the title is an h2). The public page leaves it out.
+export function ProposalView({ content: c, validUntil, actions, whatIf, embedded }: { content: ProposalContent; validUntil: string; actions?: ReactNode; whatIf?: ReactNode; embedded?: string }) {
   const proposal = c.mode === "proposal";
+  const at = embedded ?? "";
+  const [Title, Heading, Sub, SubSub] = embedded === undefined ? (["h1", "h2", "h3", "h4"] as const) : (["h2", "h3", "h4", "h5"] as const);
 
   // Everything below is built by plain calls in document order, so the first citation of each source is the one that carries
   // id="cite-n" (the target of its "Back to the text" link). Child components would render later and break that order.
@@ -58,7 +62,7 @@ export function ProposalView({ content: c, validUntil, actions, whatIf }: { cont
     const first = !cited.has(n);
     cited.add(n);
     return (
-      <a href={`#source-${n}`} id={first ? `cite-${n}` : undefined} className={`${LINK} ${SMALL}`}>
+      <a href={`#${at}source-${n}`} id={first ? `${at}cite-${n}` : undefined} className={`${LINK} ${SMALL}`}>
         {`Source ${n}`}
       </a>
     );
@@ -115,9 +119,9 @@ export function ProposalView({ content: c, validUntil, actions, whatIf }: { cont
   );
 
   // One money estimate: its range, what it equals in the pack's unit, and the figures it is built from.
-  const estimate = (e: Estimate, Heading: "h3" | "h4") => (
+  const estimate = (e: Estimate, Level: "h3" | "h4" | "h5") => (
     <div key={e.key}>
-      <Heading className={H3}>{e.need}</Heading>
+      <Level className={H3}>{e.need}</Level>
       <dl className={DL}>
         {row(e.period === "one_time" ? "Estimate, one time" : "Estimate a month", range(e))}
         {e.units && row(`In ${e.units.label}s`, range(e.units))}
@@ -151,7 +155,7 @@ export function ProposalView({ content: c, validUntil, actions, whatIf }: { cont
     const many = c.locations > 1;
     return (
       <div key={o.key}>
-        <h3 className={H3}>{`${o.label}: ${o.name}`}</h3>
+        <Sub className={H3}>{`${o.label}: ${o.name}`}</Sub>
         <p className="mt-1">{`Live by ${day(o.live_by)}`}</p>
         {o.live_by_note && <p className={SMALL}>{o.live_by_note}</p>}
         <p>{`Price valid if signing by ${day(validUntil)}`}</p>
@@ -239,7 +243,7 @@ export function ProposalView({ content: c, validUntil, actions, whatIf }: { cont
           <Image src="/brand/logo-horizontal-dark.png" alt="Trifecta" width={1153} height={288} loading="eager" className="h-8 w-auto" />
           {actions}
         </div>
-        <h1 className="page-title mt-8">{proposal ? `Proposal for ${c.prepared_for.business}` : `Business breakdown for ${c.prepared_for.business}`}</h1>
+        <Title className="page-title mt-8">{proposal ? `Proposal for ${c.prepared_for.business}` : `Business breakdown for ${c.prepared_for.business}`}</Title>
         <div className="meta mt-2">
           <p>{`Prepared for ${c.prepared_for.person ? `${c.prepared_for.person}, ` : ""}${c.prepared_for.business}`}</p>
           <p>{`Prepared by ${c.prepared_by}`}</p>
@@ -260,7 +264,7 @@ export function ProposalView({ content: c, validUntil, actions, whatIf }: { cont
         <ul className="mt-6 grid gap-3">
           {headline.map(([id, title, value]) => (
             <li key={id} className="rounded-lg border border-border bg-card p-4">
-              <a href={`#${id}`} className={`${LINK_BLOCK} font-medium`}>{title}</a>
+              <a href={`#${at}${id}`} className={`${LINK_BLOCK} font-medium`}>{title}</a>
               <p className="mt-1">{value ?? "Not counted yet"}</p>
             </li>
           ))}
@@ -273,8 +277,8 @@ export function ProposalView({ content: c, validUntil, actions, whatIf }: { cont
         </aside>
       )}
 
-      <section aria-labelledby="needs" className="mt-10">
-        <h2 id="needs" className={H2}>{SECTION_TITLES.needs}</h2>
+      <section aria-labelledby={`${at}needs`} className="mt-10">
+        <Heading id={`${at}needs`} className={H2}>{SECTION_TITLES.needs}</Heading>
         <table className={TABLE}>
           <caption className={CAPTION}>What each need is and why it matters</caption>
           <thead className={HEAD}>
@@ -301,10 +305,10 @@ export function ProposalView({ content: c, validUntil, actions, whatIf }: { cont
       </section>
 
       {/* Reading order (and so source order): counted rows, one-time, total, gross profit, break-even, planned rows last. */}
-      <section aria-labelledby="money" className="mt-10">
-        <h2 id="money" className={H2}>{SECTION_TITLES.money}</h2>
-        {money.counted.map((e) => estimate(e, "h3"))}
-        {money.one_time.map((e) => estimate(e, "h3"))}
+      <section aria-labelledby={`${at}money`} className="mt-10">
+        <Heading id={`${at}money`} className={H2}>{SECTION_TITLES.money}</Heading>
+        {money.counted.map((e) => estimate(e, Sub))}
+        {money.one_time.map((e) => estimate(e, Sub))}
         {(money.total || money.gross_profit) && (
           <dl className={`${DL} mt-6`}>
             {money.total && row("Monthly total (estimate)", range(money.total))}
@@ -321,16 +325,16 @@ export function ProposalView({ content: c, validUntil, actions, whatIf }: { cont
         )}
         {money.planned.length > 0 && (
           <>
-            <h3 className={H3}>{PLANNED_HEADING}</h3>
-            {money.planned.map((e) => estimate(e, "h4"))}
+            <Sub className={H3}>{PLANNED_HEADING}</Sub>
+            {money.planned.map((e) => estimate(e, SubSub))}
           </>
         )}
         {money.counted.length + money.one_time.length + money.planned.length === 0 && <p className="mt-3">No money estimate is shown yet.</p>}
         {whatIf}
       </section>
 
-      <section aria-labelledby="software" className="mt-10">
-        <h2 id="software" className={H2}>{SECTION_TITLES.software}</h2>
+      <section aria-labelledby={`${at}software`} className="mt-10">
+        <Heading id={`${at}software`} className={H2}>{SECTION_TITLES.software}</Heading>
         {software === null ? (
           <p className="mt-3">{NO_SOFTWARE}</p>
         ) : (
@@ -380,13 +384,13 @@ export function ProposalView({ content: c, validUntil, actions, whatIf }: { cont
         )}
       </section>
 
-      <section aria-labelledby="time" className="mt-10">
-        <h2 id="time" className={H2}>{SECTION_TITLES.time}</h2>
+      <section aria-labelledby={`${at}time`} className="mt-10">
+        <Heading id={`${at}time`} className={H2}>{SECTION_TITLES.time}</Heading>
         {time === null ? (
           <p className="mt-3">{NO_TIME}</p>
         ) : time.planned ? (
           <>
-            <h3 className={H3}>{PLANNED_HEADING}</h3>
+            <Sub className={H3}>{PLANNED_HEADING}</Sub>
             {timeBody()}
           </>
         ) : (
@@ -395,8 +399,8 @@ export function ProposalView({ content: c, validUntil, actions, whatIf }: { cont
       </section>
 
       {proof && (
-        <section aria-labelledby="proof" className="mt-10">
-          <h2 id="proof" className={H2}>{PROOF_TITLE}</h2>
+        <section aria-labelledby={`${at}proof`} className="mt-10">
+          <Heading id={`${at}proof`} className={H2}>{PROOF_TITLE}</Heading>
           {https(proof.demo_url) && (
             <p className="mt-3">
               <a href={https(proof.demo_url)!} className={LINK_BLOCK}>Open the demo workspace</a>
@@ -404,7 +408,7 @@ export function ProposalView({ content: c, validUntil, actions, whatIf }: { cont
           )}
           {proof.test && (
             <>
-              <h3 className={H3}>{`Missed-call test on ${day(proof.test.date)}`}</h3>
+              <Sub className={H3}>{`Missed-call test on ${day(proof.test.date)}`}</Sub>
               <dl className={DL}>
                 {row("Calls placed", figure(proof.test.placed))}
                 {row("Answered", figure(proof.test.answered))}
@@ -421,16 +425,16 @@ export function ProposalView({ content: c, validUntil, actions, whatIf }: { cont
       )}
 
       {proposal && options && (
-        <section aria-labelledby="options" className="mt-10">
-          <h2 id="options" className={H2}>{SECTION_TITLES.options}</h2>
+        <section aria-labelledby={`${at}options`} className="mt-10">
+          <Heading id={`${at}options`} className={H2}>{SECTION_TITLES.options}</Heading>
           {option(options.a, options.annual_discount_bp)}
           {option(options.b, options.annual_discount_bp)}
         </section>
       )}
 
       {proposal && guarantee && (
-        <section aria-labelledby="guarantee" className="mt-10">
-          <h2 id="guarantee" className={H2}>{SECTION_TITLES.guarantee}</h2>
+        <section aria-labelledby={`${at}guarantee`} className="mt-10">
+          <Heading id={`${at}guarantee`} className={H2}>{SECTION_TITLES.guarantee}</Heading>
           {guarantee.metrics.length > 0 ? (
             <>
               <ul className="mt-3 list-disc pl-5">
@@ -443,13 +447,13 @@ export function ProposalView({ content: c, validUntil, actions, whatIf }: { cont
           ) : (
             <p className="mt-3">{NO_GUARANTEE_YET}</p>
           )}
-          <h3 className={H3}>What we do not promise</h3>
+          <Sub className={H3}>What we do not promise</Sub>
           <p className="mt-1">{guarantee.not_promised}</p>
         </section>
       )}
 
-      <section aria-labelledby="next-steps" className="mt-10">
-        <h2 id="next-steps" className={H2}>{SECTION_TITLES.next}</h2>
+      <section aria-labelledby={`${at}next-steps`} className="mt-10">
+        <Heading id={`${at}next-steps`} className={H2}>{SECTION_TITLES.next}</Heading>
         <ul className="mt-3 grid gap-1">
           {c.next_steps.text.map((t) => (
             <li key={t}>{t}</li>
@@ -465,17 +469,17 @@ export function ProposalView({ content: c, validUntil, actions, whatIf }: { cont
       </section>
 
       {/* Reserved for the Ask Claude panel (PG2d): it renders nothing and holds no content until the panel fills it. */}
-      <section id="ask" data-reserved="ask-claude" hidden />
+      <section id={`${at}ask`} data-reserved="ask-claude" hidden />
 
-      <section aria-labelledby="sources" className="mt-10">
-        <h2 id="sources" className={H2}>{SECTION_TITLES.sources}</h2>
+      <section aria-labelledby={`${at}sources`} className="mt-10">
+        <Heading id={`${at}sources`} className={H2}>{SECTION_TITLES.sources}</Heading>
         {c.sources.length === 0 && <p className="mt-3">No published figure is cited.</p>}
         <ol className="mt-3 grid list-decimal gap-2 pl-5 text-sm [overflow-wrap:anywhere]">
           {c.sources.map((s, i) => {
             const n = i + 1;
             const url = https(s.url);
             return (
-              <li key={n} id={`source-${n}`}>
+              <li key={n} id={`${at}source-${n}`}>
                 {url ? <a href={url} className={LINK}>{s.name}</a> : s.name}
                 {url && (
                   <>
@@ -487,7 +491,7 @@ export function ProposalView({ content: c, validUntil, actions, whatIf }: { cont
                 {cited.has(n) && (
                   <>
                     {" "}
-                    <a href={`#cite-${n}`} aria-label={`Back to the text where Source ${n} is cited`} className={`${LINK_BLOCK} print:hidden`}>
+                    <a href={`#${at}cite-${n}`} aria-label={`Back to the text where Source ${n} is cited`} className={`${LINK_BLOCK} print:hidden`}>
                       Back to the text
                     </a>
                   </>

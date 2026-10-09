@@ -58,6 +58,7 @@ export default async function ProposalEditorPage({ params }: PageProps<"/clients
         opportunityId={id}
         proposalId={proposal?.id ?? null}
         initial={initial}
+        storedInvalid={stored !== null && !stored.success}
         packs={packs}
         offer={offer}
         agencyName={agencyName}
@@ -74,7 +75,7 @@ export default async function ProposalEditorPage({ params }: PageProps<"/clients
             <Collapsible key={v.version} title={`Version ${v.version}, sent ${sent}, valid until ${until}`}>
               {view ? (
                 <div className="light rounded-lg border bg-background text-foreground">
-                  <ProposalView content={view.content} validUntil={view.valid_until} />
+                  <ProposalView content={view.content} validUntil={view.valid_until} embedded={`v${v.version}-`} />
                 </div>
               ) : (
                 <p className="text-sm">This version could not be read.</p>
