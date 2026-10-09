@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(90);
+select plan(109);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -36,11 +36,13 @@ insert into agency_members (agency_id, user_id, role)
     ('agency-1', '66666666-6666-6666-6666-666666666666', 'staff'),
     ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r) on v.n = a.name;
 insert into clients (agency_id, name, created_at)
-  select id, case name when 'agency-1' then 'A' else 'C' end, now() - interval '1 day' from agencies;
+  select a.id, v.n, now() - interval '1 day' from agencies a join (values ('agency-1', 'A'), ('agency-1', 'B'), ('agency-2', 'C')) v (an, n) on v.an = a.name;
+-- S and G on A; G also on B, where G holds no grant
 insert into client_assignments (agency_id, client_id, user_id)
   select c.agency_id, c.id, u.u::uuid
-  from clients c, (values ('44444444-4444-4444-4444-444444444444'), ('66666666-6666-6666-6666-666666666666')) u (u)
-  where c.name = 'A';
+  from clients c, (values ('A', '44444444-4444-4444-4444-444444444444'), ('A', '66666666-6666-6666-6666-666666666666'),
+                          ('B', '66666666-6666-6666-6666-666666666666')) u (n, u)
+  where c.name = u.n;
 insert into client_grants (client_id, user_id, kind) select id, '66666666-6666-6666-6666-666666666666', 'vault' from clients where name = 'A';
 insert into contacts (client_id, first_name) select id, 'c' || name from clients;
 insert into contacts (client_id, first_name) select id, 'solo' from clients where name = 'A';
@@ -56,6 +58,8 @@ insert into vault_documents (client_id, contact_id, opportunity_id, class, file_
   select o.client_id, o.contact_id, o.id, 'bank_statement', 'bank-statement-1.pdf', 'application/pdf', 1000, 'stored', 'staff', '2026-10-01',
          o.client_id || '/' || gen_random_uuid()
   from opportunities o join clients c on c.id = o.client_id where c.name = 'A';
+insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select id, 'tax_return', 'tax-return-1.pdf', 'application/pdf', 10, 'stored', 'staff', id || '/' || gen_random_uuid() from clients where name = 'B';
 insert into vault_values (client_id, contact_id, kind, last4, received_on)
   select client_id, id, 'ssn', '6789', '2026-10-01' from contacts where first_name = 'cA';
 insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version) select client_id, id, '\x01aa', 'v1' from vault_documents;
@@ -70,8 +74,9 @@ select
   (select id from contacts where first_name = 'solo') as solo,
   (select o.id from opportunities o join clients c on c.id = o.client_id where c.name = 'A') as deal,
   (select s.id from pipeline_stages s join clients c on c.id = s.client_id where c.name = 'A' and s.kind = 'won') as won,
-  (select id from vault_documents) as doc,
-  (select storage_path from vault_documents) as doc_path,
+  (select d.id from vault_documents d join clients c on c.id = d.client_id where c.name = 'A') as doc,
+  (select d.storage_path from vault_documents d join clients c on c.id = d.client_id where c.name = 'A') as doc_path,
+  (select d.id from vault_documents d join clients c on c.id = d.client_id where c.name = 'B') as docb,
   (select id from vault_values) as val;
 grant select on fx to authenticated;
 
@@ -144,7 +149,7 @@ select is((select count(*) from vault_documents), 1::bigint, 'staff see the meta
 select is((select last4 from vault_values), '6789', 'staff see the last four digits only');
 select is((select count(*) from vault_access_log), 0::bigint, 'staff do not read the access log');
 reset role;
-select is(pg_temp.last_log(), '44444444-4444-4444-4444-444444444444:document:failed_attempt:review:NO_ACCESS', '... and the refusal is in the log');
+select is(pg_temp.last_log(), '44444444-4444-4444-4444-444444444444:document:failed_attempt::NO_ACCESS', '... and the refusal is in the log, without the reason (M2)');
 
 -- ---------------------------------------------------------------- staff G (vault grant on A), fresh MFA
 do $$ begin perform pg_temp.as('66666666-6666-6666-6666-666666666666', 60); end $$;
@@ -156,12 +161,15 @@ select is(
   'a value opens to its ciphertext and wrapped key in base64, the KEK version, and its client, contact and kind (the seal context, FR19)');
 reset role;
 select is(pg_temp.last_log(), '66666666-6666-6666-6666-666666666666:value:reveal:review:', 'a reveal is logged with its reason');
+do $$ begin perform pg_temp.as('66666666-6666-6666-6666-666666666666', 60); end $$;
+select is((select vault_open('document', (select docb from fx), 'review', null) ->> 'code'), 'NO_ACCESS', 'a vault grant on A does not reach B, where G is assigned without one');
+reset role;
 
 -- ---------------------------------------------------------------- M2 (owner of agency 2) on A's document
 do $$ begin perform pg_temp.as('22222222-2222-2222-2222-222222222222', 60); end $$;
 select is((select vault_open('document', (select doc from fx), 'review', null) ->> 'code'), 'NO_ACCESS', 'another agency cannot open');
 reset role;
-select is(pg_temp.last_log(), '22222222-2222-2222-2222-222222222222:document:failed_attempt:review:NO_ACCESS', '... and the attempt is logged on the item''s client');
+select is(pg_temp.last_log(), '22222222-2222-2222-2222-222222222222:document:failed_attempt::NO_ACCESS', '... and the attempt is logged on the item''s client');
 
 -- ---------------------------------------------------------------- uploads by staff S (any member uploads)
 do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 60); end $$;
@@ -179,6 +187,7 @@ select throws_ok($$select vault_document_begin((select a from fx), null, null, '
 select throws_ok($$select vault_document_begin((select a from fx), null, null, 'bank_statement', 'text/html', 10, '\x01', 'v1')$$, '22023', null, 'a type not on the list is refused');
 select throws_ok($$select vault_document_begin((select a from fx), null, null, 'bank_statement', 'application/pdf', 26214401, '\x01', 'v1')$$, '23514', null, 'a file over 25 MiB is refused');
 select throws_ok($$select vault_document_begin((select c from fx), null, null, 'bank_statement', 'application/pdf', 10, '\x01', 'v1')$$, '42501', null, 'staff cannot upload to a client they do not reach');
+select throws_ok($$select vault_document_begin((select a from fx), null, null, 'bank_statement', 'application/pdf', 10, '\x01', '../v1')$$, '23514', null, 'a KEK version is v and a number (M4)');
 select is((select status from vault_documents where id = (select id from up)), 'pending', 'a begun upload is pending');
 do $$ begin perform pg_temp.as('22222222-2222-2222-2222-222222222222', 60); end $$;
 select throws_ok($$select vault_document_complete((select id from up))$$, '42501', null, 'another agency cannot complete an upload');
@@ -193,17 +202,34 @@ select is(
   1::bigint, 'the upload''s wrapped key is in the private table');
 select is(pg_temp.last_log(), '44444444-4444-4444-4444-444444444444:document:upload::', 'every upload is logged');
 
--- values
+-- values: any member saves a new one; replacing a stored one needs the vault power (FR20)
 do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 60); end $$;
 create temp table itin as select vault_value_set((select a from fx), (select solo from fx), 'itin', '1234', '\x0101', '\x0102', 'v1') as id;
-select is((select vault_value_set((select a from fx), (select solo from fx), 'itin', '5678', '\x0201', '\x0202', 'v1')), (select id from itin), 'setting a value again replaces it in place');
-select is((select last4 from vault_values where id = (select id from itin)), '5678', '... with the new last four');
+select throws_ok($$select vault_value_set((select a from fx), (select solo from fx), 'itin', '5678', '\x0201', '\x0202', 'v1')$$, 'CR007', null,
+  'staff without the vault grant cannot replace a stored value (FR20)');
 select throws_ok($$select vault_value_set((select a from fx), (select solo from fx), 'ssn', '12', '\x01', '\x01', 'v1')$$, '23514', null, 'last4 is four digits');
+reset role;
+select is((select encode(ciphertext, 'hex') || ':' || encode(wrapped_key, 'hex') from private.vault_secrets where value_id = (select id from itin)), '0101:0102', '... and the stored value is unchanged');
+do $$ begin perform pg_temp.as('66666666-6666-6666-6666-666666666666', 60); end $$;
+select is((select vault_value_set((select a from fx), (select solo from fx), 'itin', '5678', '\x0201', '\x0202', 'v1')), (select id from itin), 'staff with the vault grant replace it in place');
+select is((select last4 from vault_values where id = (select id from itin)), '5678', '... with the new last four');
 reset role;
 select is(
   (select string_agg(action, ',' order by id) from vault_access_log where item_kind = 'value' and item_id = (select id from itin)),
-  'upload,replace', 'a value''s first save is an upload, the next a replace');
-select is((select encode(ciphertext, 'hex') || ':' || encode(wrapped_key, 'hex') from private.vault_secrets where value_id = (select id from itin)), '0201:0202', 'the secret row holds the new ciphertext and key');
+  'upload,replace', 'the first save is an upload, the replace a replace');
+do $$ begin perform pg_temp.as('55555555-5555-5555-5555-555555555555', 60); end $$;
+select lives_ok($$select vault_value_set((select a from fx), (select solo from fx), 'itin', '4321', '\x0301', '\x0302', 'v1')$$, 'an admin replaces it too');
+reset role;
+select is((select encode(ciphertext, 'hex') || ':' || encode(wrapped_key, 'hex') from private.vault_secrets where value_id = (select id from itin)), '0301:0302', 'the secret row holds the newest ciphertext and key');
+-- disposed (as the daily job will: the secret deleted, disposed_at set): any member stores it again
+update vault_values set disposed_at = now() where id = (select id from itin);
+delete from private.vault_secrets where value_id = (select id from itin);
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 60); end $$;
+select lives_ok($$select vault_value_set((select a from fx), (select solo from fx), 'itin', '1111', '\x0401', '\x0402', 'v1')$$, 'after disposal, staff store the value again');
+reset role;
+select is(
+  (select (v.disposed_at is null)::text || ':' || encode(s.ciphertext, 'hex') from vault_values v join private.vault_secrets s on s.value_id = v.id where v.id = (select id from itin)),
+  'true:0401', '... as a live value');
 
 -- ---------------------------------------------------------------- retention (superuser: private.* is not reachable as authenticated, FC2)
 select is(private.vault_retain_until('bank_statement', '2026-10-09'), '2028-10-09'::date, 'statements: 2 years after last use');
@@ -227,6 +253,11 @@ select is((select retain_until from vault_documents where file_name = 'credit-re
 update opportunities set stage_id = (select s.id from pipeline_stages s where s.client_id = (select a from fx) and s.kind = 'open'), status = 'open', closed_at = null
   where id = (select deal from fx);
 select ok((select bool_and(retain_until is null) from vault_documents where contact_id = (select ca from fx)), 'reopening the deal clears the dates again');
+reset role;
+update vault_documents set retain_until = '2000-01-01' where id = (select doc from fx);
+update opportunities set status = status, name = 'renamed' where id = (select deal from fx);
+select is((select retain_until from vault_documents where id = (select doc from fx)), '2000-01-01'::date,
+  'a deal update that leaves status, close date and contact alone recomputes nothing (M3)');
 
 -- ---------------------------------------------------------------- bursts (21 downloads by one user in one hour; 20 by another)
 reset role;
@@ -251,8 +282,14 @@ select is((select action from vault_access_log order by id desc limit 1), 'legal
 select throws_ok($$select vault_value_set((select a from fx), (select ca from fx), 'ssn', '0000', '\x01', '\x01', 'v1')$$, '55000', null, 'a held value cannot be replaced');
 select throws_ok($$delete from contacts where id = (select ca from fx)$$, '55000', null, 'a contact with a held value cannot be deleted');
 select lives_ok($$select vault_legal_hold_set('value', (select val from fx), false)$$, 'an owner lifts the hold');
-select lives_ok($$delete from contacts where id = (select ca from fx)$$, 'then the contact can be deleted');
+-- FR21: deleting a contact with a stored value destroys it, so it needs the vault power, and it is logged
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 60); end $$;
+select throws_ok($$delete from contacts where id = (select ca from fx)$$, 'CR007', null, 'staff without the vault grant cannot delete a contact with a stored value (FR21)');
+do $$ begin perform pg_temp.as('66666666-6666-6666-6666-666666666666', 60); end $$;
+select lives_ok($$delete from contacts where id = (select ca from fx)$$, 'staff with the vault grant can');
 reset role;
+select is((select concat(user_id, ':', item_kind, ':', (item_id = (select val from fx))::text, ':', action) from vault_access_log order by id desc limit 1),
+  '66666666-6666-6666-6666-666666666666:value:true:dispose', '... and the value''s destruction is logged with who did it (I3)');
 select is((select count(*) from vault_values where id = (select val from fx)) + (select count(*) from private.vault_secrets where value_id = (select val from fx)),
   0::bigint, '... and its value and secret go with it');
 select is((select count(*) from vault_documents where contact_id is null and class in ('bank_statement', 'credit_report')), 3::bigint, '... while its documents stay, unlinked');
@@ -263,6 +300,19 @@ delete from private.vault_secrets where document_id = (select doc from fx);
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 60); end $$;
 select is((select vault_open('document', (select doc from fx), 'review', null) ->> 'code'), 'DISPOSED', 'a disposed document is refused');
 select is((select refusal from vault_access_log order by id desc limit 1), 'DISPOSED', '... and the attempt is logged');
+
+-- ---------------------------------------------------------------- a legal hold survives a client or document delete (I2)
+select lives_ok($$select vault_legal_hold_set('document', (select id from up), true)$$, 'an owner holds a document');
+do $$ begin perform pg_temp.as('55555555-5555-5555-5555-555555555555', 60); end $$;
+select throws_ok($$delete from clients where id = (select a from fx)$$, '55000', null, 'an admin cannot delete a client with a held document');
+reset role;
+select throws_ok($$delete from vault_documents where id = (select id from up)$$, '55000', null, 'nor can anyone delete the held document itself');
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 60); end $$;
+select lives_ok($$select vault_legal_hold_set('document', (select id from up), false)$$, 'the owner lifts the hold');
+reset role;
+delete from vault_documents where id = (select id from letter);
+select is((select concat(item_kind, ':', (item_id = (select id from letter))::text, ':', action) from vault_access_log order by id desc limit 1),
+  'document:true:dispose', 'a document delete is logged as a disposal (I3)');
 
 -- ---------------------------------------------------------------- catalog
 reset role;
@@ -281,22 +331,39 @@ select is(
 select is(
   (select count(*) from pg_proc p
    where p.pronamespace = 'private'::regnamespace and p.proname in ('mfa_fresh', 'vault_retain_until', 'vault_basis', 'vault_documents_retain', 'vault_values_retain',
-                                                                     'vault_deal_retain', 'vault_values_guard_hold')
+                                                                     'vault_deal_retain', 'vault_values_guard_hold', 'vault_client_guard_hold')
      and p.proconfig @> array['search_path=""']
      and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')
      and not has_function_privilege('service_role', p.oid, 'execute')),
-  7::bigint, 'the private vault helpers and trigger functions set an empty search_path and no API role may call them');
+  8::bigint, 'the private vault helpers and trigger functions set an empty search_path and no API role may call them');
 select is(
   (select string_agg(p.proname, ',' order by p.proname) from pg_proc p
    where p.pronamespace = 'private'::regnamespace and p.prosecdef
-     and p.proname in ('mfa_fresh', 'vault_retain_until', 'vault_basis', 'vault_documents_retain', 'vault_values_retain', 'vault_deal_retain', 'vault_values_guard_hold')),
-  'mfa_fresh,vault_deal_retain,vault_documents_retain,vault_values_guard_hold,vault_values_retain', 'mfa_fresh and the trigger functions are security definer (FC1)');
-select is((select public::text || ':' || file_size_limit from storage.buckets where id = 'vault'), 'false:26215424', 'the vault bucket is private, 25 MiB plus 1 KiB');
+     and p.proname in ('mfa_fresh', 'vault_retain_until', 'vault_basis', 'vault_documents_retain', 'vault_values_retain', 'vault_deal_retain', 'vault_values_guard_hold',
+                       'vault_client_guard_hold')),
+  'mfa_fresh,vault_client_guard_hold,vault_deal_retain,vault_documents_retain,vault_values_guard_hold,vault_values_retain',
+  'mfa_fresh and the trigger functions are security definer (FC1)');
+select is(has_schema_privilege('service_role', 'private', 'usage'), false, 'the service role has no usage on private (M7)');
+select is(
+  (select bool_or(has_function_privilege('service_role', f, 'execute'))
+   from unnest(array['public.vault_document_begin(bigint,bigint,bigint,text,text,integer,bytea,text)', 'public.vault_document_complete(bigint)',
+                     'public.vault_legal_hold_set(text,bigint,boolean)', 'public.vault_open(text,bigint,text,text)', 'public.vault_open_bursts(bigint)',
+                     'public.vault_value_set(bigint,bigint,text,text,bytea,bytea,text)']) f),
+  false, 'the service role executes no vault function (M7)');
+select is((select public::text || ':' || file_size_limit || ':' || array_to_string(allowed_mime_types, ',') from storage.buckets where id = 'vault'),
+  'false:26215424:application/octet-stream', 'the vault bucket is private, 25 MiB plus 1 KiB, sealed bytes only (M5)');
 select is((select count(*) from pg_policies where schemaname = 'storage' and (qual ilike '%vault%' or with_check ilike '%vault%')), 0::bigint, 'no storage policy opens the vault bucket');
 
--- a client delete takes its vault rows and secrets with it
+-- a client delete takes its vault rows and secrets with it, but not its access log (M1)
 select lives_ok($$delete from clients where id = (select a from fx)$$, 'a client delete cascades through the vault');
-select is((select count(*) from private.vault_secrets) + (select count(*) from vault_documents) + (select count(*) from vault_values), 0::bigint, '... and leaves no vault row behind');
+select is(
+  (select count(*) from private.vault_secrets where client_id = (select a from fx)) + (select count(*) from vault_documents where client_id = (select a from fx))
+    + (select count(*) from vault_values where client_id = (select a from fx)),
+  0::bigint, '... and leaves no vault row behind');
+select ok((select count(*) from vault_access_log where client_id = (select a from fx)) > 0, 'the access log of a deleted client stays (M1)');
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 60); end $$;
+select is((select count(*) from vault_access_log where client_id = (select a from fx)), 0::bigint, '... and no member reads it');
+reset role;
 
 select * from finish();
 rollback;

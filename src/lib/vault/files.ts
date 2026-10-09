@@ -68,9 +68,13 @@ export function vaultFileName(cls: VaultClass, n: number, ext: string): string {
 // document by its id and class; a value by its client, contact ("" for the broker's own value) and kind, its unique key, because the
 // server seals a value before its row, and so its id, exists. vault_open returns these fields.
 const utf8 = (text: string) => new TextEncoder().encode(text);
-export const documentContext = (id: number, cls: VaultClass): Uint8Array => utf8(`document:${id}:${cls}`);
+function rowId(id: number): number {
+  if (!Number.isSafeInteger(id) || id < 1) throw new RangeError("Not a vault row id");
+  return id;
+}
+export const documentContext = (id: number, cls: VaultClass): Uint8Array => utf8(`document:${rowId(id)}:${cls}`);
 export const valueContext = (clientId: number, contactId: number | null, kind: ValueKind): Uint8Array =>
-  utf8(`value:${clientId}:${contactId ?? ""}:${kind}`);
+  utf8(`value:${rowId(clientId)}:${contactId === null ? "" : rowId(contactId)}:${kind}`);
 
 // Under 8 digits the last four would show half the number or all of it, so no digit is shown ("").
 function digits(raw: string, min: number, max: number, shape = /^[0-9]+$/) {

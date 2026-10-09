@@ -249,6 +249,12 @@ describe("seal contexts (ruling FR19)", () => {
     expect(text(valueContext(3, null, "ein"))).toBe("value:3::ein");
   });
 
+  test.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 60])("an id that is not a whole number >= 1 is refused: %d", (bad) => {
+    expect(() => documentContext(bad, "bank_statement")).toThrow(RangeError);
+    expect(() => valueContext(bad, 45, "ssn")).toThrow(RangeError);
+    expect(() => valueContext(3, bad, "ssn")).toThrow(RangeError);
+  });
+
   test("a document sealed for one row does not open under another row's context, nor with none", async () => {
     const key = generateDataKey();
     const sealed = await seal(key, plain, documentContext(12, "bank_statement"));

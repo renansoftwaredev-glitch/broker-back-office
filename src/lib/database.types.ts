@@ -651,13 +651,7 @@ isOneToOne: false
                     "action"?: string,"client_id"?: number,"created_at"?: string,"id"?: never,"item_id"?: number,"item_kind"?: string,"reason"?: string | null,"reason_text"?: string | null,"refusal"?: string | null,"updated_at"?: string,"user_id"?: string | null
                   }
                   Relationships: [
-                    {
-      foreignKeyName: "vault_access_log_client_id_fkey"
-      columns: ["client_id"]
-isOneToOne: false
-      referencedRelation: "clients"
-      referencedColumns: ["id"]
-    }
+                    
                   ]
                 },"vault_documents": {
                   Row: {
