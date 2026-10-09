@@ -497,3 +497,13 @@ All figures below are labelled. The engine options use AE B3's assumption: 5 ste
 ## Renan's answers (2026-10-09)
 
 Approved as written, with every recommended default in "Decisions for Renan": staff edit drafts and run tests, owners and admins publish, switch on or off, retry, connect accounts and edit webhooks; a basic AI step in v1 behind an approval step with a per-client monthly cap, built last; the quiet window as proposed pending counsel; `contacts.timezone` with the overlap window when empty; 13-month run logs and 5+ year consent and opt-out records; a list builder with branches; pack templates installed as version 1, switched off; Gmail send-only for v1 email; Business Profile reviews polled every 30 minutes; demo agencies run workflows with every message recorded as "Demo: not sent"; the caps, retry ladder and loop guards as proposed (assumptions). The five counsel questions go to Renan's lawyer; missed-call text-back stays blocked until answered. AI prices and the open Twilio/Google items are re-checked against official pages before the plan.
+
+## Scope addition (Renan, 2026-10-09): more connectors
+
+Renan chose every connector group and "any others that businesses will need". After E1–E5, the engine adds, ordered by `docs/research/agency-ops/connectors.md` score (S effort before M before L), each gated by its outside approval:
+- E6 cheap pack on webhooks: Zapier / Make / n8n recipes, Slack alerts, Google Ads lead forms, Calendly, Clio Grow lead push.
+- E7 leads and calls: Meta Lead Ads (App Review + Business Verification), CallRail.
+- E8 docs and office: BoldSign e-sign (fills the Proposal Generator's e-sign seam), Outlook / Microsoft 365 via Graph (publisher verification).
+- E9 business systems: QuickBooks Online (connect, paid-invoice sync; Intuit questionnaire), Jobber, Housecall Pro (MAX plan; partner OAuth).
+- E10 others: Retell or Vapi AI voice, Resend or Postmark, Google Ads API reporting, Clio Manage, ServiceTitan, Xero, DocuSign / Dropbox Sign / PandaDoc, Telnyx, Google Drive (`drive.file`), Cal.com.
+Every connector task verifies its API facts against the provider's official docs first; nothing marked † or unverified in the research is built on until checked.

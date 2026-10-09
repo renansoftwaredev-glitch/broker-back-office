@@ -27,7 +27,7 @@ Order from 2026-10-08 (Renan): design pass (1c), then Agency HQ (1d), then the P
 | 1c | Design pass: premium Trifecta look (GHL-familiar layout, own branding, brass accent) | Done, merged to main 2026-10-08 (plan `docs/superpowers/plans/2026-10-08-design-pass.md`) |
 | 3 | Conversations inbox + AI receptionist + instant text-back | Not started |
 | 3b | Hiring pack (gap G1): applicant pipeline, application form, AI screening texts, interview booking | Approved to follow #3 (Renan, 2026-10-08); employment-law review first |
-| 4 | Automation engine (workflows) + integrations hub (connectors) + custom objects | Spec approved 2026-10-09 (`docs/superpowers/specs/2026-10-09-automation-engine-design.md`); builds right after the Proposal Generator |
+| 4 | Automation engine (workflows) + integrations hub (connectors) + custom objects | Spec approved 2026-10-09 (`docs/superpowers/specs/2026-10-09-automation-engine-design.md`), connectors widened the same day to every group (E1–E10, see the spec's scope addition); builds right after the Proposal Generator |
 | 5 | Campaigns: reminders, reactivation, reviews, AI campaign builder (built on #4) | Not started |
 | 6 | Reporting and attribution dashboard | Not started |
 | 7 | Website and intake forms | Not started |
