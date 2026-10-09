@@ -39,11 +39,12 @@ export const TEXT_BACK_CLEARED = false;
 export const TEXT_BACK_MESSAGE = "Missed-call text-back is on hold until counsel confirms it.";
 
 // Text is normalised before it is matched, so a lookalike cannot slip through: NFKC (non-breaking and fullwidth hyphens become
-// plain ones), then every invisible character is deleted (soft hyphen, combining grapheme joiner, Mongolian vowel separator,
-// zero-width and directional marks, bidi embeddings and overrides, invisible operators, variation selectors, byte order mark),
-// then every dash is read as "-", then lower case. All written as escapes, so none is hidden in this source.
+// plain ones), then every default-ignorable code point is deleted (soft hyphen, combining grapheme joiner, Mongolian vowel
+// separator, zero-width and directional marks, bidi embeddings, overrides and isolates, the Arabic letter mark, invisible operators,
+// variation selectors, byte order mark, Hangul fillers, tag characters), then every dash is read as "-", then lower case. All written
+// as escapes, so none is hidden in this source.
 // `fold` is every step but the last, for a match that must keep case (the funding claims check reads "AI" in capitals).
-const INVISIBLE = /[\u00AD\u034F\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFE00-\uFE0F\uFEFF]/g;
+const INVISIBLE = /\p{Default_Ignorable_Code_Point}/gu;
 const DASHES = /[\u058A\u05BE\u2010-\u2015\u2212\u2E3A\u2E3B\u301C\u30A0\uFE58\uFE63\uFF0D]/g;
 export const fold = (text: string): string => text.normalize("NFKC").replace(INVISIBLE, "").replace(DASHES, "-");
 export const normalise = (text: string): string => fold(text).toLowerCase();

@@ -5,22 +5,15 @@ import { normalizePhone } from "@/lib/contacts/phone";
 import type { Json } from "@/lib/database.types";
 import { mergeCustom, validateCustom } from "@/lib/fields/validate";
 import { createServerSupabase } from "@/lib/supabase/server";
-import type { ActionResult } from "./result";
+import { ActionError, type ActionResult, fail } from "./result";
 
 export type Supabase = Awaited<ReturnType<typeof createServerSupabase>>;
 type DbError = { code?: string; message?: string };
-type Failure = Extract<ActionResult<never>, { ok: false }>;
 
 // ---------------------------------------------------------------- ending an action early
 
-// Thrown to end an action with a failure result; `attempt` turns it back into the return value.
-export class ActionError extends Error {
-  constructor(readonly result: Failure) {
-    super(result.error);
-  }
-}
-
-export const fail = (error: string) => new ActionError({ ok: false, error });
+// ActionError and fail live in result.ts (no imports, so client-safe modules can throw them); re-exported for the actions.
+export { ActionError, fail };
 export const invalid = (fieldErrors: Record<string, string>) =>
   new ActionError({ ok: false, error: "Check the highlighted fields.", fieldErrors });
 

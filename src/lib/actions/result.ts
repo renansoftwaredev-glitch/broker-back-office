@@ -3,3 +3,15 @@
 export type ActionResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: string; fieldErrors?: Record<string, string> };
+
+type Failure = Extract<ActionResult<never>, { ok: false }>;
+
+// Thrown to end an action with a failure result; `attempt` (common.ts) turns it back into the return value. Kept here, with no imports,
+// so a client-safe module (src/lib/funding/templates.ts) can throw one too.
+export class ActionError extends Error {
+  constructor(readonly result: Failure) {
+    super(result.error);
+  }
+}
+
+export const fail = (error: string) => new ActionError({ ok: false, error });

@@ -15,13 +15,34 @@ test("context allows what the facts support", () => {
 test("a score promise is refused in every context", () =>
   expect(claimProblems("This will boost your credit score", { cardProduct: true, lenderDocument: true, noUpfrontPolicy: true })).not.toEqual([]));
 
-// "A​I": a zero-width space between the letters; "ＡＩ": fullwidth "AI".
-test.each(["Our AI reviews your file", "Powered by Supabase", "your CRM portal", "our chatbot", "GPT", "HighLevel", "A​I checks it", "ＡＩ"])
+// FR12, FR15: a personal guarantee is a lender's requirement and a guarantee fee is a fee's name; any other guarantee is a promise.
+test.each(["personal guarantee", "personal guaranty", "personal guarantees", "personal-guarantee", "SBA guarantee fee", "guaranty fee", "SBA guarantee fees"])
+  ("%j passes", (t) => expect(claimProblems(t)).toEqual([]));
+test.each(["guaranteed", "a guaranty of approval", "personally guaranteed", "guaranteed fee"])("%j is refused", (t) => expect(claimProblems(t)).not.toEqual([]));
+
+test.each(["Your pre-approval is in", "preapproval letter"])("%j is refused unless a lender's document says so", (t) => {
+  expect(claimProblems(t)).not.toEqual([]);
+  expect(claimProblems(t, { lenderDocument: true })).toEqual([]);
+});
+
+test.each(["We will raise your business's credit score", "We will raise your business\u2019s credit score"])("%j promises a score change", (t) =>
+  expect(claimProblems(t)).not.toEqual([]));
+
+// "A\u200BI": a zero-width space between the letters; "\uFF21\uFF29": fullwidth "AI".
+test.each(["Our AI reviews your file", "Powered by Supabase", "your CRM portal", "our chatbot", "GPT", "HighLevel", "A\u200BI checks it", "\uFF21\uFF29"])
   ("tool word in %j is refused", (t) => expect(claimProblems(t)).not.toEqual([]));
+
+// FR13: spellings and plurals.
+test.each(["ChatGPT", "GPT4o", "OpenAI", "chatbots", "a chat bot", "artificial-intelligence", "A.I.", "A-I", "AIs"])("tool word in %j is refused", (t) =>
+  expect(claimProblems(t)).not.toEqual([]));
+
+// Default-ignorable characters between the letters: isolate, Arabic letter mark, tag space, Hangul filler.
+test.each(["A\u2066I", "A\u061CI", "A\u{E0020}I", "A\u3164I"])("hidden %j is still AI", (t) => expect(claimProblems(t)).not.toEqual([]));
 
 test.each(TOOL_WORDS)("%s is refused", (word) => expect(claimProblems(`We use ${word} here`)).not.toEqual([]));
 
-test.each(["said", "maintain", "paid", "Aidan", "SBA 7(a) loan", "Use SmartCredit to download your report", "Collect a government ID for every owner", "a copy of my government-issued ID"])
+test.each(["said", "maintain", "paid", "Aidan", "avid", "amid", "SBA 7(a) loan", "Use SmartCredit to download your report", "Collect a government ID for every owner",
+  "a copy of my government-issued ID", "a co-pilot", "a high level of service"])
   ("no false hit on %j", (t) => expect(claimProblems(t)).toEqual([]));
 
 test("each problem is one plain message naming the phrase", () => {
