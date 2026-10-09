@@ -19,7 +19,7 @@ const NOT_FOUND = "Proposal not found.";
 const NOT_SENT = "Send the proposal before making a link.";
 
 const draftInput = z.object({ client_id: recordId(), opportunity_id: recordId(), draft: draftSchema });
-const sendInput = z.object({ proposal_id: recordId(), valid_until: z.iso.date() });
+const sendInput = z.object({ proposal_id: recordId(), valid_until: z.iso.date({ error: "Choose a day" }) });
 
 // Saves the deal's draft, making the proposal on the first save. The author is the session's user, never the input.
 export async function saveProposalDraft(input: { client_id: number; opportunity_id: number; draft: ProposalDraft }): Promise<ActionResult<{ id: number }>> {
@@ -30,6 +30,8 @@ export async function saveProposalDraft(input: { client_id: number; opportunity_
     if (error) throw dbFailure(error, "save the proposal");
     if (rows[0]) return { ok: true, data: { id: rows[0].id } };
     const { data: made, error: insertError } = await supabase.from("proposals").insert({ client_id, opportunity_id, draft, created_by: userId }).select("id");
+    // The composite foreign key refuses a deal that is not this client's.
+    if (insertError?.code === "23503") throw fail("Opportunity not found.");
     return writtenId(made, insertError, "save the proposal", "Opportunity not found.");
   });
 }
@@ -115,6 +117,7 @@ export async function turnOffProposalLink(input: { id: number }): Promise<Action
       .from("proposals")
       .update({ link_revoked_at: new Date().toISOString() })
       .eq("id", data.id)
+      .not("link_token_hash", "is", null) // no link before the first send, so nothing to turn off
       .is("link_revoked_at", null)
       .select("id");
     return writtenId(rows, error, "turn off the link", "The link is already off.");

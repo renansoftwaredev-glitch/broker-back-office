@@ -131,7 +131,7 @@ test("valid-until must be from today to 90 days ahead in the client's time zone"
 
 test("valid-until must be a real day, checked before any database call", async () => {
   for (const day of ["2026-02-30", "tomorrow", "2026-11-8", ""]) {
-    expect(await send(day)).toMatchObject({ ok: false, fieldErrors: { valid_until: expect.any(String) } });
+    expect(await send(day)).toMatchObject({ ok: false, fieldErrors: { valid_until: "Choose a day" } });
   }
   expect(await sendProposal({ proposal_id: 0, valid_until: "2026-11-08" })).toMatchObject({ ok: false, fieldErrors: { proposal_id: expect.any(String) } });
   expect(fake.calls).toHaveLength(0);
@@ -183,9 +183,9 @@ test("saveProposalDraft takes created_by from the session and validates the draf
   expect(await saveProposalDraft({ client_id: 7, opportunity_id: 21, draft })).toEqual({ ok: true, data: { id: 12 } });
   expect(fake.all("proposals.insert")).toHaveLength(0);
 
-  // No proposal and no deal to attach one to.
+  // No proposal, and the deal is not this client's: the composite foreign key refuses the insert.
   fake.ok("proposals.update", []);
-  fake.ok("proposals.insert", []);
+  fake.fail("proposals.insert", { code: "23503", message: "fk" });
   expect(await saveProposalDraft({ client_id: 7, opportunity_id: 99, draft })).toEqual({ ok: false, error: "Opportunity not found." });
 
   fake.calls = [];
@@ -239,7 +239,7 @@ test("turnOffProposalLink sets revoked once", async () => {
   expect(await turnOffProposalLink({ id: 12 })).toEqual({ ok: true, data: { id: 12 } });
   const update = fake.one("proposals.update");
   expect(update.payload).toEqual({ link_revoked_at: "2026-10-09T15:00:00.000Z" });
-  expect(update.filters).toEqual([["eq", "id", 12], ["is", "link_revoked_at", null]]);
+  expect(update.filters).toEqual([["eq", "id", 12], ["not", "link_token_hash", "is", null], ["is", "link_revoked_at", null]]);
 
   fake.ok("proposals.update", []);
   expect(await turnOffProposalLink({ id: 12 })).toEqual({ ok: false, error: "The link is already off." });
