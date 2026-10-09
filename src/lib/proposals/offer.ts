@@ -7,6 +7,10 @@ import { isLive, MODULE_KEYS, MODULES, TEXT_BACK, TEXT_BACK_CLEARED, type Module
 
 // The cap in src/lib/actions/billing.ts.
 export const MAX_PRICE_CENTS = 10_000_000_000;
+// How many groups a plan holds, lines a group holds and approved answers the offer holds.
+export const MAX_GROUPS = 6;
+export const MAX_LINES = 12;
+export const MAX_FAQ = 20;
 
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 // "$4,660.00": always two decimals, with thousands commas (PG1).
@@ -71,7 +75,7 @@ const lineSchema = z.strictObject({
 });
 const groupSchema = z.strictObject({
   title: required(60, "Name this group"),
-  lines: z.array(lineSchema).max(12, "Use 12 lines or fewer in a group"),
+  lines: z.array(lineSchema).max(MAX_LINES, `Use ${MAX_LINES} lines or fewer in a group`),
 });
 const planSchema = z.strictObject({
   name: required(60, "Enter a plan name"),
@@ -79,7 +83,7 @@ const planSchema = z.strictObject({
   setup_cents: cents.nullable(),
   usage: chars(300),
   term: chars(300),
-  groups: z.array(groupSchema).max(6, "Use 6 groups or fewer"),
+  groups: z.array(groupSchema).max(MAX_GROUPS, `Use ${MAX_GROUPS} groups or fewer`),
 });
 const percent = whole(50, 100, "Use a percent from 50 to 100");
 
@@ -101,7 +105,7 @@ export const offerSchema: z.ZodType<AgencyOffer> = z
       reply_email: chars(254).refine((email) => email === "" || z.email().safeParse(email).success, "Enter an email like name@example.com"),
       demo_url: httpsLinkOrBlank,
     }),
-    faq: z.array(z.strictObject({ question: required(200, "Fill this in"), answer: required(1000, "Fill this in") })).max(20, "Use 20 questions or fewer"),
+    faq: z.array(z.strictObject({ question: required(200, "Fill this in"), answer: required(1000, "Fill this in") })).max(MAX_FAQ, `Use ${MAX_FAQ} questions or fewer`),
   })
   .check((ctx) => {
     const offer = ctx.value;

@@ -60,11 +60,30 @@ test.describe.serial("proposals", () => {
     await expect(growth.getByLabel("Module").first()).toHaveValue("crm");
     await expect(page.getByLabel("Annual prepay discount (%)")).toHaveValue("16.67");
     await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Plans and prices", exact: true })).toHaveAttribute("aria-current", "page");
+
+    // Adding a row moves focus into it; removing one updates the total and moves focus to the next row, or to "Add a line" (PG12).
+    await hydrated(page);
+    const total = growth.getByText(/^Lines add up to /);
+    await growth.getByRole("button", { name: "Add a line" }).first().click();
+    await expect(growth.getByLabel("Module").nth(2)).toBeFocused(); // the saved line, the blank line, then the new one
+    await growth.getByLabel("Monthly price per location ($)").nth(1).fill("3");
+    await expect(total).toHaveText("Lines add up to $1,500.00 a month.");
+    await growth.getByRole("button", { name: "Remove line 2", exact: true }).click();
+    await expect(total).toHaveText("Lines add up to $1,497.00 a month.");
+    await expect(growth.getByLabel("Module").nth(1)).toBeFocused(); // the line that was third is now second
+    await growth.getByRole("button", { name: "Remove line 2", exact: true }).click();
+    await expect(growth.getByRole("button", { name: "Add a line" }).first()).toBeFocused();
+    await growth.getByRole("button", { name: "Add a group" }).click();
+    await expect(growth.getByLabel("Group title").nth(2)).toBeFocused();
+    await growth.getByRole("button", { name: "Remove group 3", exact: true }).click();
+    await expect(growth.getByRole("button", { name: "Add a group" })).toBeFocused();
+    await expect(total).toHaveText("Lines add up to $1,497.00 a month."); // nothing above was saved
   });
 
   test("admin reads plans and prices but cannot change them", async ({ page }) => {
     await loginWithMfa(page, admin);
     await page.goto("/agency/offer");
+    await expect(page.getByRole("group", { name: "Starter" }).getByLabel("Monthly fee per location ($)")).toHaveValue("497.00"); // the owner's saved offer
     await expect(page.getByRole("group", { name: "Starter" }).getByLabel("Monthly fee per location ($)")).toBeDisabled();
     await expect(page.getByText("Only an owner can change plans and prices.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Save plans and prices" })).toHaveCount(0);
@@ -72,6 +91,7 @@ test.describe.serial("proposals", () => {
 
   test("staff: no Plans and prices item and a 404 at /agency/offer", async ({ page }) => {
     await loginWithMfa(page, staff);
+    await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "HQ", exact: true })).toBeVisible(); // the sidebar has rendered
     await expect(page.getByRole("link", { name: "Plans and prices" })).toHaveCount(0);
     await page.goto("/agency/offer");
     await expect(page.getByText("This page could not be found.")).toBeVisible();

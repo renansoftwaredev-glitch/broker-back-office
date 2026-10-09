@@ -3,13 +3,14 @@
 import { Lock } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type ChangeEvent, type FormEvent, type ReactNode, useId, useState } from "react";
+import { flushSync } from "react-dom";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { saveAgencyOffer } from "@/lib/actions/offer";
 import { typedCents } from "@/lib/proposals/figure";
 import { isLive, MODULE_KEYS, MODULES, type ModuleKey, moduleStatusText } from "@/lib/proposals/modules";
-import { type OfferFormValues, PLAN_KEYS, type PlanKey, usdExact } from "@/lib/proposals/offer";
+import { MAX_FAQ, MAX_GROUPS, MAX_LINES, type OfferFormValues, PLAN_KEYS, type PlanKey, usdExact } from "@/lib/proposals/offer";
 
 type Values = OfferFormValues;
 type Plan = Values["plans"][PlanKey];
@@ -18,10 +19,6 @@ type Line = Group["lines"][number];
 type Faq = Values["faq"][number];
 
 const PLAN_NAMES: Record<PlanKey, string> = { starter: "Starter", growth: "Growth", complete: "Complete" };
-// offerSchema's limits.
-const MAX_GROUPS = 6;
-const MAX_LINES = 12;
-const MAX_FAQ = 20;
 const MONEY_HINT = "Dollars, for example 497 or 497.50";
 
 const blankLine = (): Line => ({ module: "crm", title: "", what: "", why: "", monthly: "" });
@@ -48,6 +45,8 @@ export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; va
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [form, setForm] = useState(() => (readOnly ? values : withBlankRows(values)));
   const [saved, setSaved] = useState(false);
+  // Field errors name rows by position. A removal moves the rows after it up, so the last save's field errors are hidden until the next save.
+  const [rowsMoved, setRowsMoved] = useState(false);
 
   // Each edit works on a copy, so the state is never changed in place.
   function edit(change: (draft: Values) => void) {
@@ -58,10 +57,18 @@ export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; va
       return draft;
     });
   }
+  // Adds or removes a row, puts the change on screen at once, then moves focus to the field or button with the id `focus`.
+  function moveRows(change: (draft: Values) => void, focus: string, removed = false) {
+    flushSync(() => {
+      if (removed) setRowsMoved(true);
+      edit(change);
+    });
+    document.getElementById(focus)?.focus();
+  }
   const field = (id: string, value: string, set: (draft: Values, text: string) => void) => ({
     id,
     value,
-    error: fieldErrors[id],
+    error: rowsMoved ? undefined : fieldErrors[id],
     onChange: (event: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
       const text = event.target.value;
       edit((draft) => set(draft, text));
@@ -71,6 +78,7 @@ export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; va
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSaved(false);
+    setRowsMoved(false);
     const result = await submit(() => saveAgencyOffer({ agency_id: agencyId, ...form }));
     if (!result) return;
     setSaved(true);
@@ -85,7 +93,7 @@ export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; va
           Only an owner can change plans and prices.
         </p>
       ) : (
-        <p className="meta">Blank lines, groups and questions are left out when you save, so clear a row&apos;s fields to remove it.</p>
+        <p className="meta">Blank lines, groups and questions are left out when you save. To remove a question, clear its fields.</p>
       )}
       <fieldset disabled={readOnly} className="flex min-w-0 flex-col gap-6">
         {PLAN_KEYS.map((key) => {
@@ -147,12 +155,44 @@ export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; va
                                 {...field(`${lineAt}.monthly`, line.monthly, (d, v) => { lines(d)[l]!.monthly = v; })}
                               />
                             </div>
+                            {!readOnly && (
+                              <div>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  // The next row takes this one's place; with none after it, focus goes to "Add a line".
+                                  onClick={() => moveRows((d) => { lines(d).splice(l, 1); }, l < group.lines.length - 1 ? `${lineAt}.module` : `${groupAt}.add-line`, true)}
+                                >
+                                  {`Remove line ${l + 1}`}
+                                </Button>
+                              </div>
+                            )}
                           </Row>
                         );
                       })}
-                      {!readOnly && group.lines.length < MAX_LINES && (
-                        <div>
-                          <Button type="button" variant="outline" size="sm" onClick={() => edit((d) => { lines(d).push(blankLine()); })}>Add a line</Button>
+                      {!readOnly && (
+                        <div className="flex flex-wrap gap-3">
+                          {group.lines.length < MAX_LINES && (
+                            <Button
+                              id={`${groupAt}.add-line`}
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => moveRows((d) => { lines(d).push(blankLine()); }, `${groupAt}.lines.${group.lines.length}.module`)}
+                            >
+                              Add a line
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            // The next group takes this one's place; with none after it, focus goes to "Add a group".
+                            onClick={() => moveRows((d) => { d.plans[key].groups.splice(g, 1); }, g < plan.groups.length - 1 ? `${groupAt}.title` : `${at}.add-group`, true)}
+                          >
+                            {`Remove group ${g + 1}`}
+                          </Button>
                         </div>
                       )}
                     </fieldset>
@@ -161,7 +201,15 @@ export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; va
               })}
               {!readOnly && plan.groups.length < MAX_GROUPS && (
                 <div>
-                  <Button type="button" variant="outline" size="sm" onClick={() => edit((d) => { d.plans[key].groups.push(blankGroup()); })}>Add a group</Button>
+                  <Button
+                    id={`${at}.add-group`}
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => moveRows((d) => { d.plans[key].groups.push(blankGroup()); }, `${at}.groups.${plan.groups.length}.title`)}
+                  >
+                    Add a group
+                  </Button>
                 </div>
               )}
             </Section>
@@ -210,14 +258,16 @@ export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; va
           ))}
           {!readOnly && form.faq.length < MAX_FAQ && (
             <div>
-              <Button type="button" variant="outline" size="sm" onClick={() => edit((d) => { d.faq.push(blankFaq()); })}>Add a question</Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => moveRows((d) => { d.faq.push(blankFaq()); }, `faq.${form.faq.length}.question`)}>
+                Add a question
+              </Button>
             </div>
           )}
         </Section>
       </fieldset>
       {!readOnly && (
         <>
-          <FormError id="offer-error" message={error} />
+          <FormError id="offer-error" message={rowsMoved ? null : error} />
           <div className="flex items-center gap-3">
             <Button type="submit" disabled={busy}>Save plans and prices</Button>
             <p role="status" className="text-sm">{saved ? "Saved." : ""}</p>
