@@ -1,6 +1,6 @@
 import { ROI_UNITS } from "@/lib/packs/schema";
 import { addDays } from "@/lib/time";
-import { CATALOG_CHECKED, catalogStale, type CatalogRow } from "./catalog";
+import { BASIS_WORDS, CATALOG_CHECKED, catalogStale, type CatalogRow } from "./catalog";
 import { parseFigure, type ProposalDraft, type RoiPack } from "./draft";
 import {
   afterTrifecta,
@@ -56,6 +56,7 @@ export const NOTE_REMINDER = "No promises of revenue, jobs or return.";
 export const DEAD_LINK_MESSAGE = "This proposal link is no longer active. Ask the person who sent it for a new one.";
 
 const TEXT_BACK_MESSAGE = "Missed-call text-back is on hold until counsel confirms it.";
+const TEST_KIND = "test calls we placed";
 
 export type ModuleStatus = { key: ModuleKey; name: string; status: "live" | "planned"; delivered_on: "trifecta" | "managed_stack" | null; roadmap: string };
 export type PlanOption = { key: PlanKey; label: "Option A" | "Option B"; name: string; usage: string; term: string; groups: OptionGroup[]; prices: OptionPrices; live_by: string; live_by_note: string | null };
@@ -72,7 +73,7 @@ export type ProposalContent = {
   catalog_checked: string;
   modules: ModuleStatus[];
   headline: { money: Range | null; hours: Range | null; software: Labelled | null };
-  needs: { need: string; module: string; status: string; why: string; source: number | null }[];
+  needs: { key: string; need: string; module: string; status: string; why: string; source: number | null }[];
   money: { counted: Estimate[]; planned: Estimate[]; one_time: Estimate[]; total: Range | null; gross_profit: Range | null; break_even: { text: string; jobs: Labelled } | null };
   software: { rows: SoftwareRow[]; today: Labelled; stop: Labelled; stays: Labelled; after: { option: "Option A" | "Option B"; after: Labelled; sentence: string }[] } | null;
   time: { key: string; label: string; estimate: Range; cap: Labelled | null; hours: Range; cost: Range | null; wage: Range | null; capped: boolean; planned: boolean } | null;
@@ -139,7 +140,7 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
   const margin = typed("gross_margin", "share");
 
   // 1. Every estimate's need, in pack order. PG5a: only V evidence is cited; other evidence reads "Assumption" (source null).
-  const needs = roi.estimates.map((est) => ({ need: est.need, module: modules[est.module].name, status: moduleStatusText(modules[est.module]), why: est.why, source: whySource(est, cite) }));
+  const needs = roi.estimates.map((est) => ({ key: est.key, need: est.need, module: modules[est.module].name, status: moduleStatusText(modules[est.module]), why: est.why, source: whySource(est, cite) }));
 
   // 2 and 4. A failed estimate is a warning. PG5b: one on an assumption appears only when switched on, and then reads "Assumption".
   // An estimate on a planned module is shown under PLANNED_HEADING and counted nowhere.
@@ -168,16 +169,18 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
       (!live ? planned : est.period === "one_time" ? oneTime : counted).push(shown);
       continue;
     }
-    // Time is labelled by its one input (Your figure or Assumption), so an uncapped figure never reads "Computed".
-    const factor = e.factors[0]!;
-    const estimate = mapRange(e, (l, c) => ({ ...factor[c], value: l.value }));
+    // A formula that is one input name (the pack schema requires it) is labelled by that input (Your figure or Assumption), so an
+    // uncapped figure never reads "Computed". Anything else stays computed, so a constant cannot borrow a label it does not have.
+    const first = e.factors[0];
+    const factor = first !== undefined && e.expression.trim() === first.key ? first : null;
+    const estimate = factor ? mapRange(e, (l, c) => ({ ...factor[c], value: l.value })) : mapRange(e, mark);
     const wage = inputs.get("cost_per_hour")!;
     // PG3: no dollars unless the wage is shown. PG5b: dollars on an assumed wage need this estimate's switch.
     const t = timeGivenBack({ ...e, ...estimate }, wage, staffHours, draft.show_wage, draft.show_estimates[est.key] === true);
     wageMissing = draft.show_wage && (wage.conservative === null || wage.base === null);
     time = {
-      key: factor.key,
-      label: factor.label,
+      key: factor?.key ?? e.key,
+      label: factor?.label ?? e.need,
       estimate,
       cap: staffHours === null ? null : { value: staffHours, unit: "hours", kind: "business" },
       hours: mapRange(t.hours, mark),
@@ -234,12 +237,14 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
     if (per === null || per.value <= 0 || unit.basis === "assumption") warnings.push(`Break-even needs ${unit.label}.`);
     else {
       const fee = b.option.prices.monthly_all;
-      const jobs = Math.round((fee / per.value) * 10) / 10;
+      // PG9: a coverage claim must always hold, so the count rounds up to the next tenth, and is never below 0.1. In whole cents, so an
+      // exact multiple gains no tenth.
+      const jobs = Math.max(1, Math.ceil((fee * 10) / per.value)) / 10;
       const one = jobs === 1;
       const noun = roi.unit.label;
       break_even = {
         text: `At ${unit.basis === "business" ? "your" : "the benchmark"} ${usd(per.value)} per ${noun}, ${showValue({ value: jobs, unit: "count" })} ${noun}${one ? "" : "s"} a month ${one ? "covers" : "cover"} Option B (${usd(fee)} a month).`,
-        jobs: { ...computed(jobs, "count", `${usd(fee)} ÷ ${usd(per.value)}`), ...(per.source === undefined ? {} : { source: per.source }) },
+        jobs: { ...computed(jobs, "count", `${usd(fee)} ÷ ${usd(per.value)}, rounded up to the next tenth`), ...(per.source === undefined ? {} : { source: per.source }) },
       };
     }
   }
@@ -255,7 +260,7 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
     if (mct.date > today) figureErrors["missed_call_test.date"] = "The test date cannot be after today.";
     else if (Number.isInteger(placed) && Number.isInteger(answered) && placed >= 1 && answered >= 0 && answered <= placed) {
       const recording_url = mct.recording_url || null;
-      const source = cite({ name: "Our missed-call test", url: recording_url, date: mct.date, kind: "test calls we placed" });
+      const source = cite({ name: "Our missed-call test", url: recording_url, date: mct.date, kind: TEST_KIND });
       proofTest = {
         date: mct.date,
         placed: { value: placed, unit: "count", kind: "sourced", source },
@@ -351,6 +356,7 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
 const KINDS: ReadonlySet<unknown> = new Set<Kind>(["business", "sourced", "assumption", "computed"]);
 const UNITS: ReadonlySet<unknown> = new Set(ROI_UNITS);
 const LABEL_KEYS = new Set(["value", "unit", "kind", "source", "formula"]);
+const CITABLE_KINDS: ReadonlySet<unknown> = new Set([null, TEST_KIND, BASIS_WORDS.V, BASIS_WORDS.D]);
 
 // The send's last check (spec §5): every number in the sections the prospect reads carries a label. `options` (the agency's own
 // prices, F22a), `proposal_targets` and `what_if_keys` are not walked.
@@ -375,7 +381,8 @@ export function factsCheck(content: ProposalContent): string[] {
       }
       if (o.kind === "sourced" && o.source == null) problems.push(`${path}: a sourced number has no source`);
       if (o.source != null && !listed(o.source)) problems.push(`${path}: Source ${String(o.source)} is not in the Sources list`);
-      if (o.kind === "computed" && !o.formula) problems.push(`${path}: a computed number has no formula`);
+      if (o.formula !== undefined && typeof o.formula !== "string") problems.push(`${path}: a formula is not text`);
+      else if (o.kind === "computed" && !o.formula) problems.push(`${path}: a computed number has no formula`);
       for (const [k, v] of Object.entries(o)) if (!LABEL_KEYS.has(k)) walk(v, `${path}.${k}`);
       return;
     }
@@ -391,6 +398,10 @@ export function factsCheck(content: ProposalContent): string[] {
     }
   };
   for (const key of ["headline", "needs", "money", "software", "time", "proof"] as const) walk(content[key], key);
+  // PG5a: a pack source (no kind), our own test, or a catalog price read on the vendor's page (V) or derived from such figures (D).
+  content.sources.forEach((s, i) => {
+    if (!CITABLE_KINDS.has(s.kind)) problems.push(`sources.${i}: Source ${i + 1} is "${String(s.kind)}", which a proposal may not cite`);
+  });
   return problems;
 }
 

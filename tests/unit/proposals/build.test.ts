@@ -105,7 +105,7 @@ test("with ai_agents live the counted total is the sum and the headline rounds d
 test("estimates on an assumption stay hidden until switched on; when shown they and their totals read Assumption (PG5b)", () => {
   const off = withDraft({ show_estimates: {} });
   expect([off.money.counted, off.money.planned, off.money.total, off.headline.money, off.headline.hours, off.time]).toEqual([[], [], null, null, null, null]);
-  expect(off.needs).toHaveLength(4); // the needs stay
+  expect(off.needs.map((n) => n.key)).toEqual(["missed_calls_recovered", "unsold_estimate_follow_up", "membership_renewals", "staff_hours_saved"]); // the needs stay, keyed
   expect(off.proposal_targets).toEqual({ money: [], money_total_base_cents: null, hours_base: null });
   const on = content();
   expect(on.money.counted[0]!.conservative).toEqual({ value: 149_600, unit: "money", kind: "assumption", formula: "500 × 14% × 38% × 50% × 45% × $250" });
@@ -136,13 +136,32 @@ test("options: grouped priced lines with subtotals, the 12-month price, and Live
   expect([a.key, a.label, b.key, b.label, annual_discount_bp]).toEqual(["growth", "Option A", "starter", "Option B", 1667]);
 });
 
-test("a priced line on a module that is not live blocks the send", () => {
-  // The stored offer (offerSchema does not check the registry): Growth 1497 = crm line 997 + campaigns line 500.
-  const stored = offerSchema.parse({ ...offer, plans: { ...offer.plans, growth: { ...offer.plans.growth, groups: [{ title: "Your new platform", lines: [
-    { module: "crm", title: "Every lead in one place", what: "w", why: "y", monthly_cents: 99_700 }, { module: "campaigns", title: "Estimate follow-up", what: "w", why: "y", monthly_cents: 50_000 }] }] } } });
-  const { blockers, content: c } = build({ offer: stored });
-  expect(blockers).toEqual(["Option A: the lines shown add up to $997, not the $1,497 monthly fee. Fix the line prices on Plans and prices."]);
-  expect(c!.options!.a.groups[0]!.subtotal_cents).toBe(99_700);
+test("a priced line on a module that is not live blocks the send, Option A first, then Option B", () => {
+  // The stored offer (offerSchema does not check the registry): Growth 1497 = crm 997 + campaigns 500; Starter 497 = crm 397 + campaigns 100.
+  const ln = (module: ModuleKey, title: string, monthly_cents: number) => ({ module, title, what: "w", why: "y", monthly_cents });
+  const growth = { ...offer.plans.growth, groups: [{ title: "Your new platform", lines: [ln("crm", "Every lead in one place", 99_700), ln("campaigns", "Estimate follow-up", 50_000)] }] };
+  const starter = { ...offer.plans.starter, groups: [{ title: "Your new platform", lines: [ln("crm", "Every lead in one place", 39_700), ln("campaigns", "Review requests", 10_000)] }] };
+  const onlyA = offerSchema.parse({ ...offer, plans: { ...offer.plans, growth } });
+  expect(build({ offer: onlyA }).blockers).toEqual(["Option A: the lines shown add up to $997, not the $1,497 monthly fee. Fix the line prices on Plans and prices."]);
+  expect(content({ offer: onlyA }).options!.a.groups[0]!.subtotal_cents).toBe(99_700);
+  const onlyB = offerSchema.parse({ ...offer, plans: { ...offer.plans, starter } });
+  expect(build({ offer: onlyB }).blockers).toEqual(["Option B: the lines shown add up to $397, not the $497 monthly fee. Fix the line prices on Plans and prices."]);
+  const both = offerSchema.parse({ ...offer, plans: { ...offer.plans, growth, starter } });
+  const r = build({ offer: both });
+  expect(r.blockers).toEqual([
+    "Option A: the lines shown add up to $997, not the $1,497 monthly fee. Fix the line prices on Plans and prices.",
+    "Option B: the lines shown add up to $397, not the $497 monthly fee. Fix the line prices on Plans and prices.",
+  ]);
+  expect(r.warnings).toContain('Option B line "Review requests" is hidden until Reminders, follow-up and review campaigns is live.');
+});
+
+test("a one-time estimate on a live module is shown apart and never added to the monthly total or the targets", () => {
+  const oneTime: RoiPack = { ...pack, roi: { ...pack.roi, estimates: pack.roi.estimates.map((e) => (e.key === "unsold_estimate_follow_up" ? { ...e, period: "one_time" as const, module: "crm" as const } : e)) } };
+  const c = content({ pack: oneTime });
+  expect(c.money.one_time.map((e) => [e.key, e.period, e.conservative.value, e.base.value])).toEqual([["unsold_estimate_follow_up", "one_time", 187_500, 375_000]]);
+  expect([c.money.counted.map((e) => e.key), c.money.planned.map((e) => e.key)]).toEqual([["missed_calls_recovered"], ["membership_renewals"]]);
+  expect([c.money.total!.base.value, c.headline.money!.base.value, c.proposal_targets.money_total_base_cents, c.proposal_targets.money.map((m) => m.key)]).toEqual([718_200, 710_000, 718_200, ["missed_calls_recovered"]]);
+  expect(factsCheck(c)).toEqual([]);
 });
 
 test("breakdown only: sections 1–4 and 7, no prices, and the next step reads 'Book a call to go through your options'", () => {
@@ -168,14 +187,20 @@ test("a breakdown sends with no prices set (PG0, F7)", () => {
   expect(build({ offer: null, draft: { ...draft, include_options: false } }).blockers).toEqual(["Set the booking link on Plans and prices first."]);
 });
 
-test("break-even: 'At your $350 per job, 1.4 jobs a month cover Option B ($497 a month).'", () => {
-  expect(withDraft({ figures: own({ inbound_calls_per_month: "500", value_of_a_recovered_job: "350" }) }).money.break_even!.text)
-    .toBe("At your $350 per job, 1.4 jobs a month cover Option B ($497 a month).");
+test("break-even rounds up to the next tenth, so the claim always holds (PG9): 'At your $350 per job, 1.5 jobs a month cover Option B ($497 a month).'", () => {
+  const typed = (value: string, over: Partial<ProposalDraft> = {}) => withDraft({ figures: own({ inbound_calls_per_month: "500", value_of_a_recovered_job: value }), ...over }).money.break_even!;
+  expect(typed("350").text).toBe("At your $350 per job, 1.5 jobs a month cover Option B ($497 a month)."); // 1.42, rounded up
   const benchmark = content().money.break_even!;
-  expect(benchmark.text).toBe("At the benchmark $350 per job, 1.4 jobs a month cover Option B ($497 a month).");
-  expect(benchmark.jobs).toEqual({ value: 1.4, unit: "count", kind: "computed", formula: "$497 ÷ $350", source: 4 }); // the benchmark's source
-  expect(withDraft({ figures: own({ inbound_calls_per_month: "500", value_of_a_recovered_job: "497" }) }).money.break_even!.text)
-    .toBe("At your $497 per job, 1 job a month covers Option B ($497 a month).");
+  expect(benchmark.text).toBe("At the benchmark $350 per job, 1.5 jobs a month cover Option B ($497 a month).");
+  expect(benchmark.jobs).toEqual({ value: 1.5, unit: "count", kind: "computed", formula: "$497 ÷ $350, rounded up to the next tenth", source: 4 }); // the benchmark's source
+  expect(typed("12000")).toMatchObject({ text: "At your $12,000 per job, 0.1 jobs a month cover Option B ($497 a month).", jobs: { value: 0.1 } }); // 0.04, never 0
+  expect(typed("350", { locations: 3 }).text).toBe("At your $350 per job, 4.3 jobs a month cover Option B ($1,491 a month)."); // all locations: 4.26, rounded up
+  // Exact multiples gain no tenth.
+  expect(typed("248.50").text).toBe("At your $248.50 per job, 2 jobs a month cover Option B ($497 a month).");
+  expect(typed("355").jobs.value).toBe(1.4);
+  expect(typed("497").text).toBe("At your $497 per job, 1 job a month covers Option B ($497 a month).");
+  // The jobs an estimate recovers is an estimate, not a coverage claim: it stays on nearest (20.52 → 20.5).
+  expect(content().money.counted[0]!.units!.base.value).toBe(20.5);
 });
 
 test("blank business figures: hours without a wage, and no break-even without a job value (F12)", () => {
@@ -279,6 +304,17 @@ test("time is labelled from its input, never Computed when uncapped, and dollars
   expect(wage.cost!.base).toEqual({ value: 93_800, unit: "money", kind: "computed", formula: "30 h × $31.25" });
 });
 
+test("a time formula that is not one input name stays computed and borrows no label; a constant does not crash", () => {
+  const timeFormula = (formula: string): RoiPack => ({ ...pack, roi: { ...pack.roi, estimates: pack.roi.estimates.map((e) => (e.key === "staff_hours_saved" ? { ...e, formula } : e)) } });
+  const constant = content({ pack: timeFormula("10") }).time!;
+  expect([constant.key, constant.label, constant.estimate.base]).toEqual(["staff_hours_saved", "Office hours on phones, reminders and follow-up", { value: 10, unit: "hours", kind: "computed", formula: "10" }]);
+  const doubled = content({ pack: timeFormula("office_hours_saved_per_month * 2"), draft: { ...draft, figures: own({ inbound_calls_per_month: "500", office_hours_saved_per_month: "30" }) } });
+  expect(doubled.time!.estimate.base).toEqual({ value: 60, unit: "hours", kind: "computed", formula: "30 h × 2" });
+  expect([factsCheck(content({ pack: timeFormula("10") })), factsCheck(doubled)]).toEqual([[], []]);
+  // Spaces around a single name still read as that input.
+  expect(content({ pack: timeFormula(" office_hours_saved_per_month ") }).time).toMatchObject({ key: "office_hours_saved_per_month", estimate: { base: { value: 40, kind: "assumption" } } });
+});
+
 test("a hidden wage never enters the snapshot", () => {
   const { content: c, warnings } = build({ draft: { ...draft, figures: own({ inbound_calls_per_month: "500", cost_per_hour: "31.25" }), show_wage: false } });
   const json = JSON.stringify(c);
@@ -324,6 +360,11 @@ test("a catalog checked more than 90 days ago warns", () => {
 test("factsCheck passes a built proposal", () => {
   expect(factsCheck(content())).toEqual([]);
   expect(factsCheck(withDraft({ include_options: false, tools: [hubspot], gross_margin: "50" }))).toEqual([]);
+  // Catalog prices read on the vendor's page (V) and derived from such figures (D) may be cited.
+  const highlevel: DraftTool = { ...hubspot, catalog_id: "highlevel-unlimited" };
+  const tools = withDraft({ tools: [hubspot, highlevel] });
+  expect(tools.sources.filter((s) => s.kind !== null).map((s) => s.kind)).toEqual(["vendor pricing page", "derived from vendor pricing page figures"]);
+  expect(factsCheck(tools)).toEqual([]);
   expect(factsCheck(content({ modules: MODULES }))).toEqual([]);
 });
 
@@ -349,6 +390,25 @@ test("factsCheck fails on a sourced number without a listed source, a computed n
     "money.counted.0.factors.4.base: Source 99 is not in the Sources list",
     "money.break_even.jobs: a computed number has no formula",
     "money.planned.0: an estimate needs a conservative and a base value",
+  ]);
+});
+
+test("factsCheck finds faults under software, time and proof, a formula that is not text, and a source a proposal may not cite", () => {
+  const mct = { date: "2026-10-07", placed: "10", answered: "4", recording_url: "" };
+  const c: ProposalContent = structuredClone(content({ draft: { ...draft, tools: [hubspot], missed_call_test: mct } }));
+  (c.money.total!.base as unknown as Record<string, unknown>).formula = 5;
+  c.software!.rows[0]!.cost.source = 99;
+  (c.time!.cost!.base as unknown as Record<string, unknown>).formula = ["30 h", "$25"];
+  (c.time as unknown as Record<string, unknown>).capped = 3;
+  delete c.proof!.test!.placed.source;
+  c.sources[0]!.kind = "third-party figure";
+  expect(factsCheck(c)).toEqual([
+    "money.total.base: a formula is not text",
+    "software.rows.0.cost: Source 99 is not in the Sources list",
+    "time.cost.base: a formula is not text",
+    "time.capped: a number has no label",
+    "proof.test.placed: a sourced number has no source",
+    'sources.0: Source 1 is "third-party figure", which a proposal may not cite',
   ]);
 });
 

@@ -270,6 +270,12 @@ describe("roiSchema", () => {
     ["an extra key on the unit", { unit: { input: "v", label: "job", colour: "red" } }],
     ["an extra key on the block", { colour: "red" }],
     ["a duplicate estimate key", { estimates: [calls, calls, hours] }],
+    // The builder labels time by its one input, and applies the wage itself (PG3).
+    ["a time formula that is not a single input name", { estimates: [calls, { ...hours, formula: "h * 2" }] }],
+    ["a time formula that is a constant", { estimates: [calls, { ...hours, formula: "10" }] }],
+    ["a money formula that names the wage", { estimates: [{ ...calls, formula: "c * cost_per_hour" }, hours] }],
+    ["a time formula that is the wage", { estimates: [calls, { ...hours, formula: "cost_per_hour" }] }],
+    ["the wage as a what-if input", { inputs: swap("cost_per_hour", { what_if: true }) }],
     // The evidence behind an estimate's "why": only a V source is shown as a citation.
     ["an estimate without why_basis", { estimates: [without(calls, "why_basis"), hours] }],
     ["an unknown why_basis", { estimates: [{ ...calls, why_basis: "maybe" }, hours] }],
@@ -322,6 +328,10 @@ describe("roiSchema", () => {
     expect(messages({ estimates: [{ ...calls, why_research_basis: "3P" }, hours] })).toEqual(['estimate "calls": V evidence must have research basis V']);
     expect(messages({ estimates: [calls, { ...kemtai, why_research_basis: undefined }] })).toEqual(['estimate "kemtai": evidence that is not V needs a research basis']);
     expect(messages({ estimates: [calls, { ...kemtai, why_research_basis: "V" }] })).toEqual(['estimate "kemtai": evidence with research basis V is marked V']);
+    expect(messages({ estimates: [calls, { ...hours, formula: "h * 2" }] })).toEqual(['estimate "hours": a time estimate\'s formula is a single input name']);
+    expect(messages({ estimates: [calls, { ...hours, formula: " h " }] })).toBeUndefined(); // spaces around the name are fine
+    expect(messages({ estimates: [{ ...calls, formula: "c * cost_per_hour" }, hours] })).toEqual(['estimate "calls": no formula names cost_per_hour; the builder applies the wage to the hours']);
+    expect(messages({ inputs: swap("cost_per_hour", { what_if: true }) })).toEqual(['input "cost_per_hour" is never a what-if input']);
   });
 });
 

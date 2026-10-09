@@ -118,9 +118,14 @@ export const roiSchema = z
     estimates.forEach((e, i) => {
       const at = ["estimates", i];
       try {
-        for (const name of parseFormula(e.formula).names) {
+        const { names } = parseFormula(e.formula);
+        for (const name of names) {
           if (!byKey.has(name)) issue(`estimate "${e.key}" names "${name}", which is not an input of this pack`, [...at, "formula"]);
         }
+        // PG3: the wage is applied only by the builder, to the hours given back, and only when the owner shows it.
+        if (names.includes("cost_per_hour")) issue(`estimate "${e.key}": no formula names cost_per_hour; the builder applies the wage to the hours`, [...at, "formula"]);
+        // The builder labels the hours by that one input (Your figure or Assumption).
+        if (e.section === "time" && e.formula.trim() !== names[0]) issue(`estimate "${e.key}": a time estimate's formula is a single input name`, [...at, "formula"]);
       } catch (err) {
         if (!(err instanceof FormulaError)) throw err;
         issue(`estimate "${e.key}" has a formula that does not parse: ${err.message}`, [...at, "formula"]);
@@ -154,6 +159,8 @@ export const roiSchema = z
       } else if (x.conservative > x.base) {
         issue(`input "${x.key}": the conservative value is above the base`, at);
       }
+      // PG3: a slider on the wage would put a dollar time cost on the public page.
+      if (x.key === "cost_per_hour" && x.what_if) issue('input "cost_per_hour" is never a what-if input', at);
       if (x.unit === "share" && values.some((v) => v !== null && (v < 0 || v > 1))) issue(`input "${x.key}": a share is between 0 and 1`, at);
       if (x.unit !== "share" && values.some((v) => v !== null && v < 0)) issue(`input "${x.key}": ${NOT_NEGATIVE[x.unit]} is not negative`, at);
       if (x.basis === "sourced") {
