@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { toCents } from "@/lib/money";
+import { typedCents } from "./figure";
 import { isLive, MODULE_KEYS, MODULES, TEXT_BACK, TEXT_BACK_CLEARED, type ModuleKey } from "./modules";
 
 // The agency's plans and prices (spec §7). Renan sets every price: nothing here is a default price. Money is integer cents.
@@ -12,7 +13,8 @@ const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" 
 export const usdExact = (cents: number): string => usd.format(cents / 100);
 
 // "497.00": cents as the text a form field shows.
-export const centsToText = (cents: number): string => (cents / 100).toFixed(2);
+// Built from whole numbers, so a large value stays exact.
+export const centsToText = (cents: number): string => `${cents < 0 ? "-" : ""}${Math.floor(Math.abs(cents) / 100)}.${String(Math.abs(cents) % 100).padStart(2, "0")}`;
 
 export const PLAN_KEYS = ["starter", "growth", "complete"] as const;
 export type PlanKey = (typeof PLAN_KEYS)[number];
@@ -41,16 +43,24 @@ const required = (max: number, message: string) => z.string().min(1, message).ma
 const whole = (min: number, max: number, message: string) => z.number().int(message).min(min, message).max(max, message);
 const cents = z.number().int().min(0).max(MAX_PRICE_CENTS, `Use an amount up to ${usdExact(MAX_PRICE_CENTS)}`);
 
-function isHttps(link: string): boolean {
-  if (!/^https:\/\/\S+$/.test(link)) return false;
+const NO_CREDENTIALS_MESSAGE = "Leave the username and password out of the link";
+// null when `link` is "" or an https:// link with a host and no username or password; otherwise what is wrong.
+function linkProblem(link: string): string | null {
+  if (link === "") return null;
+  if (!/^https:\/\/\S+$/.test(link)) return HTTPS_MESSAGE;
   try {
-    return new URL(link).hostname !== "";
+    const url = new URL(link);
+    if (url.hostname === "") return HTTPS_MESSAGE;
+    return url.username !== "" || url.password !== "" ? NO_CREDENTIALS_MESSAGE : null;
   } catch {
-    return false;
+    return HTTPS_MESSAGE;
   }
 }
 // A link that starts with https:// and has a host, or "" (nothing set).
-export const httpsLinkOrBlank = chars(500).refine((link) => link === "" || isHttps(link), HTTPS_MESSAGE);
+export const httpsLinkOrBlank = chars(500).check((ctx) => {
+  const message = linkProblem(ctx.value);
+  if (message !== null) ctx.issues.push({ code: "custom", message, input: ctx.value });
+});
 
 const lineSchema = z.strictObject({
   module: z.enum(MODULE_KEYS),
@@ -114,6 +124,10 @@ export const offerSchema: z.ZodType<AgencyOffer> = z
           for (const field of ["title", "what", "why"] as const) refuse(line[field], [...at, "groups", g, "lines", l, field]);
         });
       });
+      // A fee left blank cannot have priced lines.
+      if (plan.monthly_cents === null && sum > 0) {
+        issue(`The line prices add up to ${usdExact(sum)}, but the monthly fee is blank. Enter the fee, or set the line prices to 0.`, [...at, "monthly_cents"]);
+      }
       // PG1: the lines add up to the fee, to the cent. A fee over the cap already has its own message.
       if (plan.monthly_cents !== null && plan.monthly_cents <= MAX_PRICE_CENTS && sum !== plan.monthly_cents) {
         issue(`The line prices add up to ${usdExact(sum)}; the monthly fee is ${usdExact(plan.monthly_cents)}. Make them equal.`, [...at, "monthly_cents"]);
@@ -201,7 +215,7 @@ export const offerFormSchema: z.ZodType<AgencyOffer, OfferFormValues> = formShap
   };
   const money = (text: string, path: Path): number | null => {
     if (blank(text)) return null;
-    const value = toCents(text);
+    const value = typedCents(text);
     if (value === null) fail(MONEY_MESSAGE, path);
     return value;
   };

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { MODULE_KEYS, MODULES } from "@/lib/proposals/modules";
-import { DEFAULT_OFFER, MAX_PRICE_CENTS, offerFormSchema, offerReady, offerSchema, toOfferForm, usdExact, type OfferFormValues } from "@/lib/proposals/offer";
+import { centsToText, DEFAULT_OFFER, MAX_PRICE_CENTS, offerFormSchema, offerReady, offerSchema, toOfferForm, usdExact, type OfferFormValues } from "@/lib/proposals/offer";
 
 type FormPlan = OfferFormValues["plans"]["starter"];
 const line = (title: string, monthly: string, module = "crm") => ({ module, title, what: `${title}: what`, why: `${title}: why`, monthly });
@@ -21,8 +21,37 @@ test("the form becomes cents, basis points and whole numbers", () => {
   expect(r.success && r.data).toMatchObject({ plans: { starter: { monthly_cents: 49_700, setup_cents: 49_700 }, growth: { monthly_cents: 149_700, setup_cents: 250_000, groups: [{ title: "Your new platform", lines: [{ module: "crm", monthly_cents: 99_700 }, { monthly_cents: 50_000 }] }] }, complete: { monthly_cents: null, setup_cents: null, groups: [] } },
     annual_discount_bp: 1667, guarantee: { answer_rate_pct: 98, text_share_pct: 95, text_seconds: 60 }, terms: { pilot_days: 14, onboarding_days: 7, validity_days: 30, demo_url: "" }, faq: [] });
 });
-test.each([["a negative price", "-1"], ["more than $100 million", "100000000.01"], ["three decimals", "497.001"]])("refuses %s", (_n, monthly) =>
-  expect(offerFormSchema.safeParse({ ...form, plans: { ...form.plans, starter: plan("Starter", monthly, "497", form.plans.starter.groups) } }).success).toBe(false));
+test.each([
+  ["a negative price", "-1", "Enter an amount like 497 or 497.50"],
+  ["more than $100 million", "100000000.01", "Use an amount up to $100,000,000.00"],
+  ["three decimals", "497.001", "Enter an amount like 497 or 497.50"],
+])("refuses %s", (_n, monthly, message) =>
+  expect(issues({ ...form, plans: { ...form.plans, starter: plan("Starter", monthly, "497", form.plans.starter.groups) } })).toEqual([`plans.starter.monthly: ${message}`]));
+test("prices accept a leading $, spaces and well-formed thousands commas, still to the exact cent", () => {
+  const starter = (monthly: string, setup = "497") => offerFormSchema.safeParse({ ...form, plans: { ...form.plans, starter: plan("Starter", monthly, setup, [{ title: "Your new platform", lines: [line("Every lead in one place", monthly)] }]) } });
+  const ok = starter(" $1,497.50 ", "$2,500");
+  expect(ok.success && [ok.data.plans.starter.monthly_cents, ok.data.plans.starter.setup_cents, ok.data.plans.starter.groups[0]!.lines[0]!.monthly_cents]).toEqual([149_750, 250_000, 149_750]);
+  for (const bad of ["1,49", "1,4970", "$", "$$5", "1.2.3", "$-5", "1 497", ",497"]) {
+    const r = starter(bad);
+    expect(!r.success && r.error.issues.map((i) => i.message), bad).toContain("Enter an amount like 497 or 497.50");
+  }
+});
+test("a plan with no monthly fee cannot have priced lines", () => {
+  expect(issues({ ...form, plans: { ...form.plans, complete: plan("Complete", "", "", [{ title: "A", lines: [line("x", "100")] }]) } }))
+    .toEqual(["plans.complete.monthly: The line prices add up to $100.00, but the monthly fee is blank. Enter the fee, or set the line prices to 0."]);
+  expect(issues({ ...form, plans: { ...form.plans, complete: plan("Complete", "", "", [{ title: "A", lines: [line("x", "0", planned)] }]) } })).toEqual([]);
+});
+test("a link with a username or password is refused", () => {
+  const message = "Leave the username and password out of the link";
+  expect(issues({ ...form, booking_url: "https://user:pw@cal.example.com/" })).toEqual([`booking_url: ${message}`]);
+  expect(issues({ ...form, demo_url: "https://user@demo.example.com/" })).toEqual([`demo_url: ${message}`]);
+  expect(issues({ ...form, demo_url: "https://demo.example.com/path?a=b@c" })).toEqual([]);
+});
+test("centsToText is built from whole numbers", () => {
+  expect([0, 5, 99, 100, 149_700].map(centsToText)).toEqual(["0.00", "0.05", "0.99", "1.00", "1497.00"]);
+  expect(centsToText(Number.MAX_SAFE_INTEGER)).toBe("90071992547409.91");
+  expect(centsToText(MAX_PRICE_CENTS)).toBe("100000000.00");
+});
 test("a money field that is not an amount says how to write one", () => {
   expect(issues({ ...form, plans: { ...form.plans, starter: plan("Starter", "497.001", "abc", form.plans.starter.groups) } }))
     .toEqual(["plans.starter.monthly: Enter an amount like 497 or 497.50", "plans.starter.setup: Enter an amount like 497 or 497.50"]);

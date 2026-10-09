@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { toCents } from "@/lib/money";
 import type { RoiBlock, RoiInput } from "@/lib/packs/schema";
+import { cleanFigure, typedCents } from "./figure";
 import { centsToText, httpsLinkOrBlank } from "./offer";
 import { MODULE_KEYS, TEXT_BACK, TEXT_BACK_CLEARED, type ModuleKey } from "./modules";
 
@@ -76,13 +76,17 @@ const missedCallTestSchema = z.strictObject({ date: z.string(), placed: z.string
   } else if (partial) issue("Fill in the date, calls placed and calls answered, or clear all three.", "answered");
 });
 
+// A catalog tool takes its name and plan from the catalog, so they may be blank; a tool the person typed in needs a name.
 const toolSchema = z.strictObject({
   catalog_id: chars(120).nullable(),
-  name: z.string().min(1, "Name this tool").max(120, "Use 120 characters or fewer"),
+  name: chars(120),
   plan: chars(120),
   quantity: z.number().int("Use a whole number from 1 to 500").min(1, "Use a whole number from 1 to 500").max(500, "Use a whole number from 1 to 500"),
-  monthly: chars(20).nullable(),
+  // null is the catalog price; text is the business's own figure, so "" is neither.
+  monthly: chars(20).refine((text) => text.trim() !== "", "Enter an amount, or use the catalog price").nullable(),
   modules: z.array(z.enum(MODULE_KEYS)).max(3),
+}).check((ctx) => {
+  if (ctx.value.catalog_id === null && ctx.value.name.trim() === "") ctx.issues.push({ code: "custom", message: "Name this tool", input: ctx.value, path: ["name"] });
 });
 
 export const draftSchema: z.ZodType<ProposalDraft> = z
@@ -118,12 +122,12 @@ export const draftSchema: z.ZodType<ProposalDraft> = z
 
 // A typed figure as a number: a count or hours as written, a share as a fraction, money as cents. Blank means "keep the benchmark".
 export function parseFigure(unit: RoiInput["unit"], text: string): { ok: true; value: number | null } | { ok: false; error: string } {
-  const t = text.trim();
-  if (t === "") return { ok: true, value: null };
+  if (text.trim() === "") return { ok: true, value: null };
   if (unit === "money") {
-    const value = toCents(t);
+    const value = typedCents(text);
     return value === null ? { ok: false, error: "Enter an amount like 350 or 349.99" } : { ok: true, value };
   }
+  const t = cleanFigure(text, unit === "share" ? "share" : "plain");
   const number = /^\d+(?:\.\d+)?$/.test(t) ? Number(t) : Number.NaN;
   if (unit === "share") {
     // "e-2" moves the decimal point in the digits, so 33.3 becomes exactly 0.333 and not 33.3 / 100.
