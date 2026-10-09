@@ -18,6 +18,7 @@ import { resolveInputs, usd, type ResolvedInput } from "@/lib/proposals/figures"
 import { parseFormula } from "@/lib/proposals/formula";
 import { MODULE_KEYS, MODULES, type ModuleKey } from "@/lib/proposals/modules";
 import { centsToText, DEFAULT_OFFER, NO_PROMISES, type AgencyOffer } from "@/lib/proposals/offer";
+import { sentMessage } from "@/lib/proposals/status";
 import { addDays } from "@/lib/time";
 
 const OTHER = "other";
@@ -58,7 +59,7 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
   // Field errors name tool rows by position, so after a removal the last save's tool errors are hidden until the next save.
   const [rowsMoved, setRowsMoved] = useState(false);
   const [validUntil, setValidUntil] = useState(() => addDays(today, offer?.terms.validity_days ?? 30));
-  const [sent, setSent] = useState<{ version: number; link: string | null } | null>(null);
+  const [sent, setSent] = useState<{ version: number; link: string | null; earlier_link: "on" | "off" | null } | null>(null);
 
   const id = savedId ?? proposalId;
   const busy = saving || sending;
@@ -444,7 +445,7 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
               {sendBlock && <p id="send-block" className="text-sm">{sendBlock}</p>}
             </div>
             <FormError id="proposal-send-error" message={sendError} />
-            <p role="status" className="text-sm">{sent ? `Sent version ${sent.version}.` : ""}</p>
+            <p role="status" className="text-sm">{sent ? sentMessage(sent.version, sent.earlier_link) : ""}</p>
             {sent?.link && <LinkOnce path={sent.link} />}
           </form>
         </section>

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { proposalStatus } from "@/lib/proposals/status";
+import { proposalStatus, sentMessage } from "@/lib/proposals/status";
 
 const NOW = new Date("2026-10-10T12:00:00Z");
 const sent = (over = {}) => ({
@@ -30,4 +30,10 @@ test("the latest version is the highest number, and the send day is the client's
   const late = { version: 3, sent_at: "2026-10-10T03:00:00Z", valid_until: "2026-11-09" }; // Oct 9, 10 pm in Chicago
   expect(proposalStatus(sent({ versions: [late, ...sent().versions] }), "America/Chicago", NOW)).toBe("Sent v3 Oct 9, valid until Nov 9; opened 3 times");
   expect(proposalStatus(sent({ versions: [late] }), "UTC", NOW)).toMatch(/^Sent v3 Oct 10,/);
+});
+
+test("after a send: the first send says which version (its new link shows below); a later one says what the shared link shows now, or that it is off", () => {
+  expect(sentMessage(1, null)).toBe("Sent version 1.");
+  expect(sentMessage(2, "on")).toBe("The link you already shared now shows version 2.");
+  expect(sentMessage(3, "off")).toBe("Sent version 3. The prospect cannot open it until you make a new link.");
 });

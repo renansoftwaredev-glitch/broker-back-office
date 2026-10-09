@@ -14,6 +14,15 @@ export const versionDays = (v: { sent_at: string; valid_until: string }, timeZon
   until: monthDay("UTC").format(new Date(`${v.valid_until}T00:00:00Z`)),
 });
 
+// What the editor says after a send. `earlier` is the link as it stood before this send: null on the first send (its new link is shown once,
+// below this line), "on" when the prospect's link now shows this version, "off" when it was turned off and stays off.
+export const sentMessage = (version: number, earlier: "on" | "off" | null): string =>
+  earlier === "on"
+    ? `The link you already shared now shows version ${version}.`
+    : earlier === "off"
+      ? `Sent version ${version}. The prospect cannot open it until you make a new link.`
+      : `Sent version ${version}.`;
+
 export function proposalStatus(p: ProposalSummary | null, timeZone: string, now: Date): string {
   if (!p) return "No proposal yet.";
   const latest = p.versions.reduce<ProposalSummary["versions"][number] | null>((top, v) => (top && top.version > v.version ? top : v), null);

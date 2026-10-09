@@ -36,13 +36,18 @@ export async function saveProposalDraft(input: { client_id: number; opportunity_
   });
 }
 
-// Sends a new version: checks it, then proposal_send stores it, keeps the first link and moves the deal forward (Task 8).
-export async function sendProposal(input: { proposal_id: number; valid_until: string }): Promise<ActionResult<{ version: number; link: string | null }>> {
+// Sends a new version: checks it, then proposal_send stores it, keeps the first link and moves the deal forward (Task 8). `earlier_link` is
+// the link as it stood before this send (null: none yet; "off": turned off, and a send leaves it off), so the editor can say what the
+// prospect sees now.
+export async function sendProposal(input: {
+  proposal_id: number;
+  valid_until: string;
+}): Promise<ActionResult<{ version: number; link: string | null; earlier_link: "on" | "off" | null }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(sendInput, input);
     const { data: row, error } = await supabase
       .from("proposals")
-      .select("id, client_id, opportunity_id, draft, link_token_hash, clients(agency_id, timezone, agencies(name))")
+      .select("id, client_id, opportunity_id, draft, link_token_hash, link_revoked_at, clients(agency_id, timezone, agencies(name))")
       .eq("id", data.proposal_id)
       .maybeSingle();
     if (error) throw dbFailure(error, "load the proposal");
@@ -82,7 +87,8 @@ export async function sendProposal(input: { proposal_id: number; valid_until: st
     if (sendError) throw dbFailure(sendError, "send the proposal");
     const { version, new_link } = sent as { version: number; new_link: boolean };
     // A link only when the database stored this call's hash (F14): an overlapping first send gets none and can use "New link".
-    return { ok: true, data: { version, link: new_link && link ? linkPath(link.token) : null } };
+    const earlier_link = row.link_token_hash === null ? null : row.link_revoked_at === null ? "on" : "off";
+    return { ok: true, data: { version, link: new_link && link ? linkPath(link.token) : null, earlier_link } };
   });
 }
 

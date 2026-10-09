@@ -10,7 +10,7 @@ import { useSubmit } from "@/components/use-submit";
 import { saveAgencyOffer } from "@/lib/actions/offer";
 import { typedCents } from "@/lib/proposals/figure";
 import { isLive, MODULE_KEYS, MODULES, type ModuleKey, moduleStatusText } from "@/lib/proposals/modules";
-import { MAX_FAQ, MAX_GROUPS, MAX_LINES, type OfferFormValues, PLAN_KEYS, type PlanKey, usdExact } from "@/lib/proposals/offer";
+import { MAX_FAQ, MAX_GROUPS, MAX_LINES, NO_PROMISES, type OfferFormValues, PLAN_KEYS, type PlanKey, usdExact } from "@/lib/proposals/offer";
 
 type Values = OfferFormValues;
 type Plan = Values["plans"][PlanKey];
@@ -24,6 +24,7 @@ const MONEY_HINT = "Dollars, for example 497 or 497.50";
 const blankLine = (): Line => ({ module: "crm", title: "", what: "", why: "", monthly: "" });
 const blankGroup = (): Group => ({ title: "", lines: [blankLine()] });
 const blankFaq = (): Faq => ({ question: "", answer: "" });
+const typedLines = (group: Group): boolean => group.lines.some((line) => [line.title, line.what, line.why, line.monthly].some((text) => text.trim() !== ""));
 // The saved rows plus one blank row to fill in, while there is room. Blank rows are left out when the form is saved.
 const plusBlank = <T,>(rows: T[], max: number, blank: () => T): T[] => (rows.length < max ? [...rows, blank()] : rows);
 function withBlankRows(values: Values): Values {
@@ -45,8 +46,13 @@ export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; va
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [form, setForm] = useState(() => (readOnly ? values : withBlankRows(values)));
   const [saved, setSaved] = useState(false);
-  // Field errors name rows by position. A removal moves the rows after it up, so the last save's field errors are hidden until the next save.
+  // Field errors name groups and lines by position. A removal moves the rows after it up, so the last save's errors on groups and lines
+  // (ids holding ".groups.") are hidden until the next save; every other error stays.
   const [rowsMoved, setRowsMoved] = useState(false);
+  const rowKeyed = (id: string) => rowsMoved && id.includes(".groups.");
+  const fieldIds = Object.keys(fieldErrors);
+  // The group whose "Remove group" waits for Yes or No, as "plans.<plan>.groups.<n>".
+  const [confirming, setConfirming] = useState<string | null>(null);
 
   // Each edit works on a copy, so the state is never changed in place.
   function edit(change: (draft: Values) => void) {
@@ -61,14 +67,20 @@ export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; va
   function moveRows(change: (draft: Values) => void, focus: string, removed = false) {
     flushSync(() => {
       if (removed) setRowsMoved(true);
+      setConfirming(null);
       edit(change);
     });
+    document.getElementById(focus)?.focus();
+  }
+  // Shows or closes a group's "Remove group n?" question, then moves focus to the element with the id `focus`.
+  function ask(group: string | null, focus: string) {
+    flushSync(() => setConfirming(group));
     document.getElementById(focus)?.focus();
   }
   const field = (id: string, value: string, set: (draft: Values, text: string) => void) => ({
     id,
     value,
-    error: rowsMoved ? undefined : fieldErrors[id],
+    error: rowKeyed(id) ? undefined : fieldErrors[id],
     onChange: (event: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
       const text = event.target.value;
       edit((draft) => set(draft, text));
@@ -121,11 +133,13 @@ export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; va
                   {...field(`${at}.setup`, plan.setup, (d, v) => { d.plans[key].setup = v; })}
                 />
               </div>
-              <TextField label="Usage" autoComplete="off" {...field(`${at}.usage`, plan.usage, (d, v) => { d.plans[key].usage = v; })} />
-              <TextField label="Term" autoComplete="off" {...field(`${at}.term`, plan.term, (d, v) => { d.plans[key].term = v; })} />
+              <TextField label="Usage" autoComplete="off" hint={NO_PROMISES} {...field(`${at}.usage`, plan.usage, (d, v) => { d.plans[key].usage = v; })} />
+              <TextField label="Term" autoComplete="off" hint={NO_PROMISES} {...field(`${at}.term`, plan.term, (d, v) => { d.plans[key].term = v; })} />
               {plan.groups.map((group, g) => {
                 const groupAt = `${at}.groups.${g}`;
                 const lines = (d: Values) => d.plans[key].groups[g]!.lines;
+                // The next group takes this one's place; with none after it, focus goes to "Add a group".
+                const remove = () => moveRows((d) => { d.plans[key].groups.splice(g, 1); }, g < plan.groups.length - 1 ? `${groupAt}.title` : `${at}.add-group`, true);
                 return (
                   <div key={g} className="rounded-md border p-4">
                     <fieldset className="flex min-w-0 flex-col gap-4">
@@ -143,10 +157,10 @@ export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; va
                               </SelectField>
                               <TextField label="Title" autoComplete="off" {...field(`${lineAt}.title`, line.title, (d, v) => { lines(d)[l]!.title = v; })} />
                               <div className="sm:col-span-2">
-                                <TextField label="What it does" autoComplete="off" {...field(`${lineAt}.what`, line.what, (d, v) => { lines(d)[l]!.what = v; })} />
+                                <TextField label="What it does" autoComplete="off" hint={NO_PROMISES} {...field(`${lineAt}.what`, line.what, (d, v) => { lines(d)[l]!.what = v; })} />
                               </div>
                               <div className="sm:col-span-2">
-                                <TextField label="Why it is in here" autoComplete="off" {...field(`${lineAt}.why`, line.why, (d, v) => { lines(d)[l]!.why = v; })} />
+                                <TextField label="Why it is in here" autoComplete="off" hint={NO_PROMISES} {...field(`${lineAt}.why`, line.why, (d, v) => { lines(d)[l]!.why = v; })} />
                               </div>
                               <TextField
                                 label="Monthly price per location ($)"
@@ -161,6 +175,7 @@ export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; va
                                   type="button"
                                   variant="outline"
                                   size="sm"
+                                  disabled={busy}
                                   // The next row takes this one's place; with none after it, focus goes to "Add a line".
                                   onClick={() => moveRows((d) => { lines(d).splice(l, 1); }, l < group.lines.length - 1 ? `${lineAt}.module` : `${groupAt}.add-line`, true)}
                                 >
@@ -179,20 +194,35 @@ export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; va
                               type="button"
                               variant="outline"
                               size="sm"
+                              disabled={busy}
                               onClick={() => moveRows((d) => { lines(d).push(blankLine()); }, `${groupAt}.lines.${group.lines.length}.module`)}
                             >
                               Add a line
                             </Button>
                           )}
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            // The next group takes this one's place; with none after it, focus goes to "Add a group".
-                            onClick={() => moveRows((d) => { d.plans[key].groups.splice(g, 1); }, g < plan.groups.length - 1 ? `${groupAt}.title` : `${at}.add-group`, true)}
-                          >
-                            {`Remove group ${g + 1}`}
-                          </Button>
+                          {confirming === groupAt ? (
+                            // A group with typed lines asks first. "No" is the safe default, so focus lands on it.
+                            <div role="group" aria-labelledby={`${groupAt}.remove-question`} className="flex flex-wrap items-center gap-3">
+                              <p id={`${groupAt}.remove-question`} className="text-sm font-medium">{`Remove group ${g + 1} and its lines?`}</p>
+                              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={remove}>
+                                Yes, remove
+                              </Button>
+                              <Button id={`${groupAt}.remove-no`} type="button" variant="outline" size="sm" onClick={() => ask(null, `${groupAt}.remove`)}>
+                                No
+                              </Button>
+                            </div>
+                          ) : (
+                            <Button
+                              id={`${groupAt}.remove`}
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={busy}
+                              onClick={() => (typedLines(group) ? ask(groupAt, `${groupAt}.remove-no`) : remove())}
+                            >
+                              {`Remove group ${g + 1}`}
+                            </Button>
+                          )}
                         </div>
                       )}
                     </fieldset>
@@ -206,6 +236,7 @@ export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; va
                     type="button"
                     variant="outline"
                     size="sm"
+                    disabled={busy}
                     onClick={() => moveRows((d) => { d.plans[key].groups.push(blankGroup()); }, `${at}.groups.${plan.groups.length}.title`)}
                   >
                     Add a group
@@ -258,7 +289,7 @@ export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; va
           ))}
           {!readOnly && form.faq.length < MAX_FAQ && (
             <div>
-              <Button type="button" variant="outline" size="sm" onClick={() => moveRows((d) => { d.faq.push(blankFaq()); }, `faq.${form.faq.length}.question`)}>
+              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => moveRows((d) => { d.faq.push(blankFaq()); }, `faq.${form.faq.length}.question`)}>
                 Add a question
               </Button>
             </div>
@@ -267,7 +298,8 @@ export function OfferForm({ agencyId, values, readOnly }: { agencyId: number; va
       </fieldset>
       {!readOnly && (
         <>
-          <FormError id="offer-error" message={rowsMoved ? null : error} />
+          {/* "Check the highlighted fields" goes with the field errors when every one of them was hidden by a removal. */}
+          <FormError id="offer-error" message={fieldIds.length > 0 && fieldIds.every(rowKeyed) ? null : error} />
           <div className="flex items-center gap-3">
             <Button type="submit" disabled={busy}>Save plans and prices</Button>
             <p role="status" className="text-sm">{saved ? "Saved." : ""}</p>

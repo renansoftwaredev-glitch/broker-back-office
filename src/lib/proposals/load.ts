@@ -17,10 +17,13 @@ export async function loadRoiPacks(supabase: Supabase): Promise<RoiPack[]> {
   });
 }
 
-// The agency's plans and prices; null when it has none yet or the stored row does not pass.
-export async function loadOffer(supabase: Supabase, agencyId: number): Promise<AgencyOffer | null> {
+// The agency's plans and prices; null when it has none yet or the stored row does not pass. `unreadable` tells the second case apart, so
+// the Plans and prices page can say why it shows the defaults.
+export async function loadOfferState(supabase: Supabase, agencyId: number): Promise<{ offer: AgencyOffer | null; unreadable: boolean }> {
   const { data, error } = await supabase.from("agency_offer").select("plans, guarantee, terms, annual_discount_bp, faq").eq("agency_id", agencyId).maybeSingle();
   if (error) throw dbFailure(error, "load the plans and prices");
   const offer = offerSchema.safeParse(data);
-  return offer.success ? offer.data : null;
+  return offer.success ? { offer: offer.data, unreadable: false } : { offer: null, unreadable: data !== null };
 }
+
+export const loadOffer = async (supabase: Supabase, agencyId: number): Promise<AgencyOffer | null> => (await loadOfferState(supabase, agencyId)).offer;

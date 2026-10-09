@@ -16,7 +16,7 @@ import { roiSchema } from "@/lib/packs/schema";
 import { buildProposal, factsCheck } from "@/lib/proposals/build";
 import { CATALOG } from "@/lib/proposals/catalog";
 import type { ProposalDraft } from "@/lib/proposals/draft";
-import { loadOffer, loadRoiPacks } from "@/lib/proposals/load";
+import { loadOffer, loadOfferState, loadRoiPacks } from "@/lib/proposals/load";
 import { MODULES } from "@/lib/proposals/modules";
 import { offerFormSchema, type OfferFormValues } from "@/lib/proposals/offer";
 import { tokenHash } from "@/lib/proposals/token";
@@ -51,7 +51,7 @@ const draft: ProposalDraft = {
   note: "",
   missed_call_test: { date: "", placed: "", answered: "", recording_url: "" },
 };
-const proposal = { id: 12, client_id: 7, opportunity_id: 21, draft, link_token_hash: null, clients: { agency_id: 1, timezone: "America/Chicago", agencies: { name: "Trifecta" } } };
+const proposal = { id: 12, client_id: 7, opportunity_id: 21, draft, link_token_hash: null, link_revoked_at: null, clients: { agency_id: 1, timezone: "America/Chicago", agencies: { name: "Trifecta" } } };
 const send = (valid_until = "2026-11-08") => sendProposal({ proposal_id: 12, valid_until });
 const payload = (call: Call) => call.payload as Record<string, unknown>;
 const NOT_SENT = "Send the proposal before making a link.";
@@ -75,7 +75,7 @@ afterEach(() => {
 
 test("sends: the server builds the snapshot, and the first send makes the link", async () => {
   const r = await send();
-  expect(r.ok && r.data.version).toBe(1);
+  expect(r.ok && [r.data.version, r.data.earlier_link]).toEqual([1, null]);
   const link = r.ok ? r.data.link! : "";
   expect(link).toMatch(/^\/p\/[A-Za-z0-9_-]{43}$/);
   const call = fake.one("rpc.proposal_send");
@@ -88,16 +88,21 @@ test("sends: the server builds the snapshot, and the first send makes the link",
   expect(fake.one("agency_offer.select").filters).toContainEqual(["eq", "agency_id", 1]);
 });
 
-test("a later send keeps the link", async () => {
+test("a later send keeps the link and says whether it was on or turned off", async () => {
   fake.ok("proposals.select", { ...proposal, link_token_hash: "\\xabab" });
   fake.ok("rpc.proposal_send", { version: 2, new_link: false });
-  expect(await send()).toEqual({ ok: true, data: { version: 2, link: null } });
+  expect(await send()).toEqual({ ok: true, data: { version: 2, link: null, earlier_link: "on" } });
   expect(payload(fake.one("rpc.proposal_send")).p_new_token_hash).toBeNull();
+  // A turned-off link stays off after a send (proposal_send leaves link_revoked_at alone).
+  fake.calls = [];
+  fake.ok("proposals.select", { ...proposal, link_token_hash: "\\xabab", link_revoked_at: "2026-10-09T14:00:00Z" });
+  fake.ok("rpc.proposal_send", { version: 3, new_link: false });
+  expect(await send()).toEqual({ ok: true, data: { version: 3, link: null, earlier_link: "off" } });
 });
 
 test("an overlapping first send returns no link", async () => {
   fake.ok("rpc.proposal_send", { version: 1, new_link: false });
-  expect(await send()).toEqual({ ok: true, data: { version: 1, link: null } });
+  expect(await send()).toEqual({ ok: true, data: { version: 1, link: null, earlier_link: null } });
   expect(payload(fake.one("rpc.proposal_send")).p_new_token_hash).toMatch(/^\\x[0-9a-f]{64}$/);
 });
 
@@ -271,4 +276,12 @@ test("loadOffer is null without a valid row", async () => {
   expect(await loadOffer(fake.client() as never, 1)).toBeNull();
   fake.ok("agency_offer.select", { ...storedOffer, faq: "nope" });
   expect(await loadOffer(fake.client() as never, 1)).toBeNull();
+});
+
+test("loadOfferState tells no row yet from a stored row that does not pass", async () => {
+  expect(await loadOfferState(fake.client() as never, 1)).toEqual({ offer: storedOffer, unreadable: false });
+  fake.ok("agency_offer.select", null);
+  expect(await loadOfferState(fake.client() as never, 1)).toEqual({ offer: null, unreadable: false });
+  fake.ok("agency_offer.select", { ...storedOffer, faq: "nope" });
+  expect(await loadOfferState(fake.client() as never, 1)).toEqual({ offer: null, unreadable: true });
 });
