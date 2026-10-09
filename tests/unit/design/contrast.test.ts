@@ -9,7 +9,7 @@ function tokens(selector: RegExp): Map<string, string> {
   const body = selector.exec(css)?.[1] ?? "";
   return new Map([...body.matchAll(/--([\w-]+)\s*:\s*([^;]+);/g)].map((m) => [m[1]!, m[2]!.trim()]));
 }
-const LIGHT = tokens(/:root\s*\{([^}]*)\}/);
+const LIGHT = tokens(/:root(?:,\s*\.light)?\s*\{([^}]*)\}/);
 const DARK = new Map([...LIGHT, ...tokens(/\.dark\s*\{([^}]*)\}/)]);
 
 type Theme = "light" | "dark";

@@ -118,6 +118,10 @@ Environment variables (Production), from `.env.example`:
 
 `/api/worker` declares `maxDuration = 60`; the Vercel plan must allow a 60-second function. Check: `curl -X POST https://<app>/api/worker -H "Authorization: Bearer <WORKER_SECRET>"` answers `{"processed":0}` (no jobs yet), and without the header it answers 401.
 
+Proposal links (`/p/*`): if the Vercel plan offers Firewall rate limiting, add a rule on `/p/*` (for example 60 requests a minute per IP). Then check that `curl -I https://<app>/p/<any 43 letters>` answers 404 with `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer` and a `Cache-Control` containing `private` and `no-store`. (`next dev` always sends its own `Cache-Control: no-store`, so only a production deployment can show `private`.)
+
+The host's request log records proposal tokens; only the team can read it, and turning a link off takes one click. Next also carries the token inside the page's own data (the route parameter), as it does for any dynamic route; the proposal markup itself never shows it.
+
 ## 7. GoHighLevel
 
 1. **Before the first export of a real client, run `docs/ghl-manual-check.md`** against a GHL test sub-account. It settles what the GHL documentation did not (headers, request shapes, scopes). Renan creates the test token and pastes it into the app himself.

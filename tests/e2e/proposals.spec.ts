@@ -1,6 +1,22 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, test } from "@playwright/test";
+import { buildProposal, DEAD_LINK_MESSAGE, SECTION_TITLES, type ProposalContent } from "../../src/lib/proposals/build";
+import { CATALOG } from "../../src/lib/proposals/catalog";
+import { addDays, localDate } from "../../src/lib/time";
+import { draft, live, offer, roiPack } from "../fixtures/proposal";
 import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
-import { addMemberToAgency, createMemberInEmptyAgency, deleteAgency, deleteUserByEmail, enrollTotp } from "./users";
+import {
+  addMemberToAgency,
+  createMemberInEmptyAgency,
+  createPackClient,
+  deleteAgency,
+  deleteUserByEmail,
+  enrollTotp,
+  proposalState,
+  seedDeal,
+  seedSentProposal,
+  setProposalLink,
+} from "./users";
 
 // This spec's own agency and members, each with their own TOTP factor (F16). The shared local agency's Plans and prices are never touched.
 const ownerEmail = "e2e-proposals@example.com";
@@ -96,5 +112,91 @@ test.describe.serial("proposals", () => {
     await page.goto("/agency/offer");
     await expect(page.getByText("This page could not be found.")).toBeVisible();
     await expect(page.getByLabel("Monthly fee per location ($)")).toHaveCount(0);
+  });
+
+  // The private link (/p/<token>), opened in fresh browser contexts with no login. The proposals are seeded straight into the database
+  // from Task 6's fixture (the send screen is Task 12).
+  test.describe("the private link", () => {
+    const today = localDate(new Date(), "America/Chicago");
+    const build = (id: number): ProposalContent =>
+      buildProposal({ number: id, draft, pack: roiPack("hvac"), offer, agencyName: "E2E Agency", catalog: CATALOG, modules: live("crm", "ai_agents"), today }).content!;
+    let clientId = 0;
+    let seeded: { proposalId: number; token: string };
+    const deal = (name: string, company: string) =>
+      seedDeal(clientId, { name, stageKey: "discovery_held", custom: {}, company, contactFirst: "Pat", contactLast: "Hartley", ownerEmail: owner.email });
+
+    test.beforeAll(async () => {
+      clientId = await createPackClient(owner, "E2E Proposals", "ai-agency");
+      seeded = await seedSentProposal(clientId, await deal("Seeded HVAC", "Hartley HVAC"), owner.email, build, addDays(today, 30));
+    });
+
+    test("a link without login shows the seven sections in order, with labels, sources and the privacy headers", async ({ browser }) => {
+      const page = await (await browser.newContext()).newPage();
+      const response = (await page.goto(`/p/${seeded.token}`))!;
+      expect(response.status()).toBe(200);
+      expect(response.headers()["x-robots-tag"]).toBe("noindex, nofollow");
+      expect(response.headers()["referrer-policy"]).toBe("no-referrer");
+      test.info().annotations.push({ type: "cache-control", description: response.headers()["cache-control"] ?? "" }); // record what arrived
+      expect(response.headers()["cache-control"]).toMatch(/no-store/); // dev cannot send "private" (F5); the unit test and go-live cover it
+      await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex, nofollow");
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Proposal for Hartley HVAC");
+      await expect(page.getByRole("heading", { level: 2 })).toHaveText([...Object.values(SECTION_TITLES)]);
+      for (const label of ["Your figure", "Assumption", "Computed"]) await expect(page.getByText(label, { exact: true }).first()).toBeVisible();
+      await expect(page.getByRole("link", { name: "Source 1", exact: true }).first()).toHaveAttribute("href", "#source-1");
+      expect(await page.evaluate(() => [...document.scripts].filter((s) => s.src && new URL(s.src).origin !== location.origin).length)).toBe(0);
+    });
+
+    test("a request without scripts records no visit; the browser's open records one, with a timeline entry and a follow-up task", async ({ browser, request }) => {
+      // its own proposal on its own deal, so no other test's open of the shared link can count here (F6)
+      const own = await seedSentProposal(clientId, await deal("Visit count", "Visit Co"), owner.email, build, addDays(today, 30));
+      expect((await request.get(`/p/${own.token}`)).status()).toBe(200);
+      expect((await proposalState(own.proposalId)).visit_count).toBe(0);
+      const page = await (await browser.newContext()).newPage();
+      await page.goto(`/p/${own.token}`);
+      await expect.poll(async () => (await proposalState(own.proposalId)).visit_count).toBe(1);
+      const state = await proposalState(own.proposalId);
+      expect(state.activities).toContain("Proposal v1 opened (visit 1)");
+      expect(state.tasks.map((t) => t.title)).toEqual(["Proposal opened: follow up"]);
+      await page.reload();
+      await page.waitForTimeout(1_000);
+      expect((await proposalState(own.proposalId)).visit_count).toBe(1);
+    });
+
+    test("a dead link answers 404 with the one message", async ({ browser }) => {
+      const page = await (await browser.newContext()).newPage();
+      const off = await seedSentProposal(clientId, await deal("Turned off", "Off Co"), owner.email, build, addDays(today, 30));
+      await setProposalLink(off.proposalId, { revoked: true });
+      for (const token of ["abc", "Trifecta_proposal-link_fixture_token_000009", off.token]) {
+        expect((await page.goto(`/p/${token}`))!.status()).toBe(404);
+        await expect(page.getByRole("heading", { level: 1 })).toHaveText("Link not active");
+        await expect(page.getByText(DEAD_LINK_MESSAGE)).toBeVisible();
+      }
+      expect((await proposalState(off.proposalId)).visit_count).toBe(0);
+    });
+
+    test("at 375 px nothing scrolls sideways; print hides the buttons, prints source links and leaves no page margin", async ({ browser }) => {
+      const page = await (await browser.newContext({ viewport: { width: 375, height: 812 } })).newPage();
+      await page.goto(`/p/${seeded.token}`);
+      await expect(page.getByRole("button", { name: "Download PDF" })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await page.emulateMedia({ media: "print" });
+      await expect(page.getByRole("button", { name: "Download PDF" })).toBeHidden();
+      await expect(page.getByText("https://invoca.com/reports/the-invoca-home-services-lead-conversion-benchmarks-report-2026").first()).toBeVisible();
+      expect(await page.evaluate(() => [...document.styleSheets].some((s) => [...s.cssRules].some((r) => r instanceof CSSPageRule && r.style.margin === "0px")))).toBe(true);
+    });
+
+    test("the page passes an axe WCAG 2.2 AA scan, in the light theme even with the dark cookie", async ({ browser }) => {
+      const plain = await (await browser.newContext()).newPage();
+      await plain.goto(`/p/${seeded.token}`);
+      const light = await plain.locator("[data-proposal]").evaluate((e) => getComputedStyle(e).backgroundColor);
+      const context = await browser.newContext();
+      await context.addCookies([{ name: "theme", value: "dark", url: "http://localhost:3000" }]);
+      const page = await context.newPage();
+      await page.goto(`/p/${seeded.token}`);
+      await expect(page.locator("html")).toHaveClass(/\bdark\b/); // the cookie took effect, so the light theme below is the page's own
+      expect(await page.locator("[data-proposal]").evaluate((e) => getComputedStyle(e).backgroundColor)).toBe(light);
+      const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze(); // skip Next's dev tools (F26)
+      expect(violations.map((v) => v.id)).toEqual([]);
+    });
   });
 });

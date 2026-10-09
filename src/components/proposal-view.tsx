@@ -1,0 +1,501 @@
+import Image from "next/image";
+import type { ReactNode } from "react";
+import { NO_GUARANTEE_YET, NO_SOFTWARE, NO_TIME, PLANNED_HEADING, PROOF_TITLE, SECTION_TITLES, type PlanOption, type ProposalContent } from "@/lib/proposals/build";
+import { labelWord, pct, showValue, type Estimate, type Labelled, type Range } from "@/lib/proposals/figures";
+import { usdExact } from "@/lib/proposals/offer";
+
+// The proposal a prospect reads (spec §4–§7): the public page at /p/<token>, and later the editor's preview. Server-safe: no hooks, no
+// theme variants and no ui/button, so it reads the same inside the always-light wrapper under any theme (F26). It never receives the link
+// token. It renders what the snapshot holds and computes no figure: each number shows beside its label in words, with any formula it
+// carries, and a citation links to the Sources list and back.
+
+const dayFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+// "2026-10-09" → "Oct 9, 2026"; anything else prints as stored.
+const day = (date: string): string => {
+  const ms = /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(`${date}T00:00:00Z`) : NaN;
+  return Number.isNaN(ms) ? date : dayFormat.format(ms);
+};
+// Links come from the stored snapshot: only an https link becomes one.
+const https = (url: string | null): string | null => (url !== null && /^https:\/\/\S+$/i.test(url) ? url : null);
+
+const LINK = "underline underline-offset-2 hover:no-underline";
+// A link that stands on its own line: at least 24 px tall (WCAG 2.5.8).
+const LINK_BLOCK = `inline-flex min-h-6 items-center ${LINK}`;
+const BUTTON = "inline-flex min-h-9 items-center justify-center rounded-md px-4 text-sm font-medium shadow-xs";
+const PRIMARY = `${BUTTON} bg-primary text-primary-foreground hover:bg-[oklch(0.31_0.05_262)]`;
+const OUTLINE = `${BUTTON} border border-border bg-card hover:bg-accent`;
+const H2 = "section-title";
+const H3 = "mt-6 font-heading text-base font-semibold";
+const SMALL = "text-[0.8125rem] text-muted-foreground";
+const NOTE = `block ${SMALL}`;
+const NUM = "font-medium tabular-nums";
+const DL = "mt-3 grid gap-2";
+// Below 640 px a table becomes stacked cards: every row a block, every cell a line led by its column name, so nothing scrolls sideways.
+const TABLE = "mt-3 w-full border-collapse text-sm max-sm:block";
+const CAPTION = "mb-2 text-left font-medium max-sm:block";
+const HEAD = "max-sm:sr-only";
+const BODY = "max-sm:block";
+const ROW = "border-b border-border max-sm:block max-sm:py-2";
+const COL = `py-2 pr-3 text-left align-bottom font-medium ${SMALL}`;
+const CELL =
+  "py-2 pr-3 text-left align-top font-normal max-sm:block max-sm:py-0.5 max-sm:pr-0 max-sm:before:block max-sm:before:text-xs max-sm:before:font-medium max-sm:before:text-muted-foreground max-sm:before:content-[attr(data-label)]";
+const MONEY_CELL = `${CELL} tabular-nums sm:text-right`;
+
+const LEGEND = [
+  ["Your figure", "a number you gave us."],
+  ["Source N", "a published figure, listed under Sources."],
+  ["Assumption", "a number we chose; replace it with yours."],
+  ["Computed", "arithmetic on the numbers shown, with its formula."],
+] as const;
+
+export function ProposalView({ content: c, validUntil, actions, whatIf }: { content: ProposalContent; validUntil: string; actions?: ReactNode; whatIf?: ReactNode }) {
+  const proposal = c.mode === "proposal";
+
+  // Everything below is built by plain calls in document order, so the first citation of each source is the one that carries
+  // id="cite-n" (the target of its "Back to the text" link). Child components would render later and break that order.
+  const cited = new Set<number>();
+  const cite = (n: number) => {
+    const first = !cited.has(n);
+    cited.add(n);
+    return (
+      <a href={`#source-${n}`} id={first ? `cite-${n}` : undefined} className={`${LINK} ${SMALL}`}>
+        {`Source ${n}`}
+      </a>
+    );
+  };
+  const label = (l: Labelled) =>
+    l.kind === "sourced" && l.source !== undefined ? (
+      cite(l.source)
+    ) : (
+      <>
+        <span className={SMALL}>{labelWord(l)}</span>
+        {l.source !== undefined && <> {cite(l.source)}</>}
+      </>
+    );
+  const formula = (text: string | undefined) => text && <span className={NOTE}>{text}</span>;
+  // One number: its value, its label in words, and its formula.
+  const figure = (l: Labelled) => (
+    <>
+      <span className={NUM}>{showValue(l)}</span> {label(l)}
+      {formula(l.formula)}
+    </>
+  );
+  // "$1,496 to $7,182" (one value when both cases agree) with one label, or each case with its own when they differ; then the formulas.
+  const range = (r: Range, suffix = "") => {
+    const { conservative: lo, base: hi } = r;
+    const text = lo.value === hi.value ? showValue(hi) : `${showValue(lo)} to ${showValue(hi)}`;
+    const sameLabel = labelWord(lo) === labelWord(hi) && lo.source === hi.source;
+    return (
+      <>
+        {sameLabel ? (
+          <>
+            <span className={NUM}>{text + suffix}</span> {label(hi)}
+          </>
+        ) : (
+          <>
+            <span className={NUM}>{showValue(lo)}</span> {label(lo)} to <span className={NUM}>{showValue(hi)}</span> {label(hi)}
+            {suffix}
+          </>
+        )}
+        {lo.formula === hi.formula ? formula(hi.formula) : (
+          <>
+            {formula(lo.formula && `Conservative: ${lo.formula}`)}
+            {formula(hi.formula && `Base: ${hi.formula}`)}
+          </>
+        )}
+      </>
+    );
+  };
+  const row = (term: string, value: ReactNode) => (
+    <div key={term}>
+      <dt className="font-medium">{term}</dt>
+      <dd>{value}</dd>
+    </div>
+  );
+
+  // One money estimate: its range, what it equals in the pack's unit, and the figures it is built from.
+  const estimate = (e: Estimate, Heading: "h3" | "h4") => (
+    <div key={e.key}>
+      <Heading className={H3}>{e.need}</Heading>
+      <dl className={DL}>
+        {row(e.period === "one_time" ? "Estimate, one time" : "Estimate a month", range(e))}
+        {e.units && row(`In ${e.units.label}s`, range(e.units))}
+      </dl>
+      {e.factors.length > 0 && (
+        <table className={TABLE}>
+          <caption className={CAPTION}>{`Figures behind: ${e.need}`}</caption>
+          <thead className={HEAD}>
+            <tr>
+              <th scope="col" className={COL}>Figure</th>
+              <th scope="col" className={COL}>Conservative</th>
+              <th scope="col" className={COL}>Base</th>
+            </tr>
+          </thead>
+          <tbody className={BODY}>
+            {e.factors.map((f) => (
+              <tr key={f.key} className={ROW}>
+                <th scope="row" data-label="Figure" className={CELL}>{f.label}</th>
+                <td data-label="Conservative" className={CELL}>{figure(f.conservative)}</td>
+                <td data-label="Base" className={CELL}>{figure(f.base)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+
+  const option = (o: PlanOption, discountBp: number) => {
+    const p = o.prices;
+    const many = c.locations > 1;
+    return (
+      <div key={o.key}>
+        <h3 className={H3}>{`${o.label}: ${o.name}`}</h3>
+        <p className="mt-1">{`Live by ${day(o.live_by)}`}</p>
+        {o.live_by_note && <p className={SMALL}>{o.live_by_note}</p>}
+        <p>{`Price valid if signing by ${day(validUntil)}`}</p>
+        <table className={TABLE}>
+          <caption className={CAPTION}>{`${o.label}: ${o.name}, per location, per month`}</caption>
+          <thead className={HEAD}>
+            <tr>
+              <th scope="col" className={COL}>Item</th>
+              <th scope="col" className={`${COL} sm:text-right`}>Per location, per month</th>
+            </tr>
+          </thead>
+          {o.groups.map((g, i) => (
+            <tbody key={i} className={BODY}>
+              <tr className={ROW}>
+                <th scope="rowgroup" data-label="Item" className={`${CELL} font-semibold`}>{g.title}</th>
+                <td data-label="Per location, per month" className={MONEY_CELL}>
+                  <strong>{usdExact(g.subtotal_cents)}</strong>
+                </td>
+              </tr>
+              {g.lines.map((l, j) => (
+                <tr key={j} className={ROW}>
+                  <th scope="row" data-label="Item" className={`${CELL} sm:pl-4`}>
+                    {l.title}
+                    <span className={NOTE}>{l.what}</span>
+                    <span className={NOTE}>{l.why}</span>
+                  </th>
+                  <td data-label="Per location, per month" className={MONEY_CELL}>{l.monthly_cents === 0 ? "Included" : usdExact(l.monthly_cents)}</td>
+                </tr>
+              ))}
+            </tbody>
+          ))}
+          <tfoot className={BODY}>
+            <tr className={ROW}>
+              <th scope="row" data-label="Item" className={`${CELL} font-semibold`}>Total per location, per month</th>
+              <td data-label="Per location, per month" className={MONEY_CELL}>
+                <strong>{usdExact(p.monthly_per_location)}</strong>
+              </td>
+            </tr>
+            <tr className={ROW}>
+              <th scope="row" data-label="Item" className={`${CELL} font-semibold`}>Per location for 12 months</th>
+              <td data-label="Per location, per month" className={MONEY_CELL}>
+                <strong>{usdExact(p.twelve_months_per_location)}</strong>
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+        <ul className="mt-3 grid gap-1">
+          <li>{`Setup per location: ${usdExact(p.setup_per_location)}`}</li>
+          {many && <li>{`Monthly for all ${c.locations} locations: ${usdExact(p.monthly_all)}`}</li>}
+          {many && <li>{`Setup for all ${c.locations} locations: ${usdExact(p.setup_all)}`}</li>}
+          <li>{`Annual prepay per location: ${usdExact(p.annual_per_location)}${discountBp > 0 ? ` (${pct(discountBp / 10_000)} off 12 months)` : ""}`}</li>
+          {many && <li>{`Annual prepay for all ${c.locations} locations: ${usdExact(p.annual_all)}`}</li>}
+          {o.usage && <li>{`Usage: ${o.usage}`}</li>}
+          {o.term && <li>{`Term: ${o.term}`}</li>}
+        </ul>
+      </div>
+    );
+  };
+
+  const headline: [string, string, ReactNode][] = [
+    ["money", "Money at stake a month", c.headline.money && range(c.headline.money, " (estimate)")],
+    ["time", "Hours given back a month", c.headline.hours && range(c.headline.hours, " (estimate)")],
+    ["software", "Software you stop paying for", c.headline.software && figure(c.headline.software)],
+  ];
+  const { money, software, time, proof, options, guarantee } = c;
+  // A function, not a value: it cites, so it runs where it renders (PG3: no cost row when the content has none).
+  const timeBody = () =>
+    time && (
+      <dl className={DL}>
+        {row(time.label, range(time.estimate))}
+        {time.cap && row("Your team's hours a month", figure(time.cap))}
+        {row("Hours given back a month (estimate)", range(time.hours))}
+        {time.cost && row("Time value a month (estimate)", range(time.cost))}
+        {time.wage && row("Hourly wage", range(time.wage))}
+      </dl>
+    );
+  const booking = c.next_steps.actions.find((a) => a.kind === "book_call");
+  const reply = c.next_steps.actions.find((a) => a.kind === "reply");
+  const replyTo = reply?.mailto.startsWith("mailto:") ? reply.mailto.slice(7).split("?")[0] : null;
+
+  return (
+    <article className="mx-auto w-full max-w-[72ch] px-4 py-8 sm:px-6 print:max-w-none print:box-decoration-clone print:p-[0.6in]">
+      <header>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <Image src="/brand/logo-horizontal-dark.png" alt="Trifecta" width={1153} height={288} loading="eager" className="h-8 w-auto" />
+          {actions}
+        </div>
+        <h1 className="page-title mt-8">{proposal ? `Proposal for ${c.prepared_for.business}` : `Business breakdown for ${c.prepared_for.business}`}</h1>
+        <div className="meta mt-2">
+          <p>{`Prepared for ${c.prepared_for.person ? `${c.prepared_for.person}, ` : ""}${c.prepared_for.business}`}</p>
+          <p>{`Prepared by ${c.prepared_by}`}</p>
+          <p>{day(c.date)}</p>
+          <p>{`${proposal ? "Prices" : "Link"} valid until ${day(validUntil)}`}</p>
+          <p>{`Locations: ${c.locations}`}</p>
+        </div>
+        <div className="mt-6 text-sm">
+          <p className="font-medium">How to read the numbers</p>
+          <dl className="mt-1 grid gap-1">
+            {LEGEND.map(([term, meaning]) => (
+              <div key={term}>
+                <dt className="inline font-medium">{`${term}:`}</dt> <dd className="inline">{meaning}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+        <ul className="mt-6 grid gap-3 sm:grid-cols-3">
+          {headline.map(([id, title, value]) => (
+            <li key={id} className="rounded-lg border border-border bg-card p-4">
+              <a href={`#${id}`} className={`${LINK_BLOCK} font-medium`}>{title}</a>
+              <p className="mt-1">{value ?? "Not counted yet"}</p>
+            </li>
+          ))}
+        </ul>
+      </header>
+
+      {c.note && (
+        <aside aria-label={`A note from ${c.prepared_by}`} className="mt-8 rounded-lg border border-border bg-card p-4 whitespace-pre-line">
+          {c.note}
+        </aside>
+      )}
+
+      <section aria-labelledby="needs" className="mt-10">
+        <h2 id="needs" className={H2}>{SECTION_TITLES.needs}</h2>
+        <table className={TABLE}>
+          <caption className={CAPTION}>What each need is and why it matters</caption>
+          <thead className={HEAD}>
+            <tr>
+              <th scope="col" className={COL}>Need</th>
+              <th scope="col" className={COL}>Covered by</th>
+              <th scope="col" className={COL}>Status</th>
+              <th scope="col" className={COL}>Why</th>
+            </tr>
+          </thead>
+          <tbody className={BODY}>
+            {c.needs.map((n) => (
+              <tr key={n.key} className={ROW}>
+                <th scope="row" data-label="Need" className={`${CELL} font-medium`}>{n.need}</th>
+                <td data-label="Covered by" className={CELL}>{n.module}</td>
+                <td data-label="Status" className={CELL}>{n.status}</td>
+                <td data-label="Why" className={CELL}>
+                  {n.why} {n.source === null ? <span className={SMALL}>Assumption</span> : cite(n.source)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+
+      {/* Reading order (and so source order): counted rows, one-time, total, gross profit, break-even, planned rows last. */}
+      <section aria-labelledby="money" className="mt-10">
+        <h2 id="money" className={H2}>{SECTION_TITLES.money}</h2>
+        {money.counted.map((e) => estimate(e, "h3"))}
+        {money.one_time.map((e) => estimate(e, "h3"))}
+        {(money.total || money.gross_profit) && (
+          <dl className={`${DL} mt-6`}>
+            {money.total && row("Monthly total (estimate)", range(money.total))}
+            {money.gross_profit && row("Gross profit a month at your margin (estimate)", range(money.gross_profit))}
+          </dl>
+        )}
+        {money.break_even && (
+          <div className="mt-4">
+            <p>{money.break_even.text}</p>
+            <p>
+              <span className="font-medium">Break-even:</span> {figure(money.break_even.jobs)}
+            </p>
+          </div>
+        )}
+        {money.planned.length > 0 && (
+          <>
+            <h3 className={H3}>{PLANNED_HEADING}</h3>
+            {money.planned.map((e) => estimate(e, "h4"))}
+          </>
+        )}
+        {money.counted.length + money.one_time.length + money.planned.length === 0 && <p className="mt-3">No money estimate is shown yet.</p>}
+        {whatIf}
+      </section>
+
+      <section aria-labelledby="software" className="mt-10">
+        <h2 id="software" className={H2}>{SECTION_TITLES.software}</h2>
+        {software === null ? (
+          <p className="mt-3">{NO_SOFTWARE}</p>
+        ) : (
+          <>
+            <table className={TABLE}>
+              <caption className={CAPTION}>The software you pay for today</caption>
+              <thead className={HEAD}>
+                <tr>
+                  <th scope="col" className={COL}>Tool</th>
+                  <th scope="col" className={COL}>Per month</th>
+                  <th scope="col" className={COL}>With us</th>
+                  <th scope="col" className={COL}>Saving a year</th>
+                </tr>
+              </thead>
+              <tbody className={BODY}>
+                {software.rows.map((r, i) => (
+                  <tr key={i} className={ROW}>
+                    <th scope="row" data-label="Tool" className={`${CELL} font-medium`}>
+                      {r.tool}
+                      {r.plan && <span className={NOTE}>{r.plan}</span>}
+                    </th>
+                    <td data-label="Per month" className={CELL}>
+                      {figure(r.cost)}
+                      {r.price_label && <span className={NOTE}>{r.price_label}</span>}
+                    </td>
+                    <td data-label="With us" className={CELL}>{r.status_text}</td>
+                    <td data-label="Saving a year" className={CELL}>{r.saving_year ? figure(r.saving_year) : "None"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <dl className={`${DL} mt-4`}>
+              {row("You pay today, a month", figure(software.today))}
+              {row("You can stop paying, a month", figure(software.stop))}
+              {row("Stays, a month", figure(software.stays))}
+              {software.after.map((a) =>
+                row(
+                  `With ${a.option}, a month`,
+                  <>
+                    {figure(a.after)}
+                    <span className="block">{a.sentence}</span>
+                  </>,
+                ),
+              )}
+            </dl>
+          </>
+        )}
+      </section>
+
+      <section aria-labelledby="time" className="mt-10">
+        <h2 id="time" className={H2}>{SECTION_TITLES.time}</h2>
+        {time === null ? (
+          <p className="mt-3">{NO_TIME}</p>
+        ) : time.planned ? (
+          <>
+            <h3 className={H3}>{PLANNED_HEADING}</h3>
+            {timeBody()}
+          </>
+        ) : (
+          timeBody()
+        )}
+      </section>
+
+      {proof && (
+        <section aria-labelledby="proof" className="mt-10">
+          <h2 id="proof" className={H2}>{PROOF_TITLE}</h2>
+          {https(proof.demo_url) && (
+            <p className="mt-3">
+              <a href={https(proof.demo_url)!} className={LINK_BLOCK}>Open the demo workspace</a>
+            </p>
+          )}
+          {proof.test && (
+            <>
+              <h3 className={H3}>{`Missed-call test on ${day(proof.test.date)}`}</h3>
+              <dl className={DL}>
+                {row("Calls placed", figure(proof.test.placed))}
+                {row("Answered", figure(proof.test.answered))}
+                {row("Not answered", figure(proof.test.unanswered))}
+              </dl>
+              {https(proof.test.recording_url) && (
+                <p className="mt-3">
+                  <a href={https(proof.test.recording_url)!} className={LINK_BLOCK}>Listen to the recording</a>
+                </p>
+              )}
+            </>
+          )}
+        </section>
+      )}
+
+      {proposal && options && (
+        <section aria-labelledby="options" className="mt-10">
+          <h2 id="options" className={H2}>{SECTION_TITLES.options}</h2>
+          {option(options.a, options.annual_discount_bp)}
+          {option(options.b, options.annual_discount_bp)}
+        </section>
+      )}
+
+      {proposal && guarantee && (
+        <section aria-labelledby="guarantee" className="mt-10">
+          <h2 id="guarantee" className={H2}>{SECTION_TITLES.guarantee}</h2>
+          {guarantee.metrics.length > 0 ? (
+            <>
+              <ul className="mt-3 list-disc pl-5">
+                {guarantee.metrics.map((m) => (
+                  <li key={m}>{m}</li>
+                ))}
+              </ul>
+              {guarantee.refund && <p className="mt-3">{guarantee.refund}</p>}
+            </>
+          ) : (
+            <p className="mt-3">{NO_GUARANTEE_YET}</p>
+          )}
+          <h3 className={H3}>What we do not promise</h3>
+          <p className="mt-1">{guarantee.not_promised}</p>
+        </section>
+      )}
+
+      <section aria-labelledby="next-steps" className="mt-10">
+        <h2 id="next-steps" className={H2}>{SECTION_TITLES.next}</h2>
+        <ul className="mt-3 grid gap-1">
+          {c.next_steps.text.map((t) => (
+            <li key={t}>{t}</li>
+          ))}
+        </ul>
+        <div className="mt-4 flex flex-wrap gap-3 print:hidden">
+          {c.next_steps.actions.map((a, i) => {
+            const href = a.kind === "book_call" ? https(a.url) : a.mailto.startsWith("mailto:") ? a.mailto : null;
+            return href && <a key={a.kind} href={href} className={i === 0 ? PRIMARY : OUTLINE}>{a.label}</a>;
+          })}
+        </div>
+        <p className="hidden print:block mt-3">{[booking && `Book a call: ${booking.url}`, replyTo && `Reply to: ${replyTo}`].filter(Boolean).join(" · ")}</p>
+      </section>
+
+      {/* Reserved for the Ask Claude panel (PG2d): it renders nothing and holds no content until the panel fills it. */}
+      <section id="ask" data-reserved="ask-claude" hidden />
+
+      <section aria-labelledby="sources" className="mt-10">
+        <h2 id="sources" className={H2}>{SECTION_TITLES.sources}</h2>
+        {c.sources.length === 0 && <p className="mt-3">No published figure is cited.</p>}
+        <ol className="mt-3 grid list-decimal gap-2 pl-5 text-sm [overflow-wrap:anywhere]">
+          {c.sources.map((s, i) => {
+            const n = i + 1;
+            const url = https(s.url);
+            return (
+              <li key={n} id={`source-${n}`}>
+                {url ? <a href={url} className={LINK}>{s.name}</a> : s.name}
+                {url && (
+                  <>
+                    {" "}
+                    <span className="hidden print:inline">{url}</span>
+                  </>
+                )}
+                {[s.kind, s.date && day(s.date)].filter(Boolean).map((t) => `, ${t}`).join("")}
+                {cited.has(n) && (
+                  <>
+                    {" "}
+                    <a href={`#cite-${n}`} aria-label={`Back to where Source ${n} is cited`} className={`${LINK_BLOCK} print:hidden`}>
+                      Back to the text
+                    </a>
+                  </>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      </section>
+    </article>
+  );
+}

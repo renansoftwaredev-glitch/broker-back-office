@@ -17,6 +17,10 @@ test.each([
   "/mfas",
   "/auth/confirmed",
   "/set-password", // gets the session check (the proxy skips only the aal2 step there)
+  "/packs",
+  "/pipelines",
+  "/px",
+  "/p-x",
 ])("%s goes through the proxy", (path) => {
   expect(gated(path)).toBe(true);
 });
@@ -33,6 +37,8 @@ test.each([
   "/favicon.ico",
   "/logo.png",
   "/images/hero.webp",
+  "/p/abc", // a proposal link and its view action run as anon, with no session
+  "/p",
 ])("%s skips the proxy", (path) => {
   expect(gated(path)).toBe(false);
 });

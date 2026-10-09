@@ -50,9 +50,11 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Everything except the worker endpoint, the auth pages and link handler, and Next/static assets.
+  // Everything except the worker endpoint, the auth pages and link handler, the proposal pages, and Next/static assets.
+  // `/p/` pages and their view action (it posts to the page's own path) run as anon, with no session: the proxy never reads or refreshes
+  // a cookie there, and a prospect is never sent to /login.
   // Backslashes are doubled on purpose: in a plain string, "\\." is the regex \. (a lone "\." would become "."). Next needs a literal here.
   matcher: [
-    "/((?!api/worker(?:/|$)|login(?:/|$)|mfa(?:/|$)|auth/confirm(?:/|$)|_next/static|_next/image|favicon\\.ico$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!api/worker(?:/|$)|login(?:/|$)|p(?:/|$)|mfa(?:/|$)|auth/confirm(?:/|$)|_next/static|_next/image|favicon\\.ico$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

@@ -1,0 +1,45 @@
+// Task 6's proposal fixture (tests/unit/proposals/build.test.ts), shared by the view test and the proposals e2e: Hartley HVAC with every
+// estimate switched on, Growth (with a line on a planned module) as Option A and Starter as Option B, the CRM and AI receptionist live.
+// Relative imports, so Playwright loads it as Vitest does.
+import { loadAllPacks } from "../../src/lib/packs/load";
+import type { OwnFigure, ProposalDraft, RoiPack } from "../../src/lib/proposals/draft";
+import { MODULE_KEYS, MODULES, type ModuleKey, type ModuleRegistry } from "../../src/lib/proposals/modules";
+import { offerFormSchema, type OfferFormValues } from "../../src/lib/proposals/offer";
+
+export const roiPack = (key: string): RoiPack => {
+  const p = loadAllPacks().find((x) => x.key === key)!;
+  return { key: p.key, name: p.name, version: p.version, roi: p.roi! };
+};
+export const live = (...keys: ModuleKey[]): ModuleRegistry =>
+  Object.fromEntries(MODULE_KEYS.map((k) => [k, { ...MODULES[k], ...(keys.includes(k) ? { status: "live", delivered_on: "trifecta", evidence: "src/x" } : {}) }])) as ModuleRegistry;
+export const own = (typed: Record<string, string>): Record<string, OwnFigure> => Object.fromEntries(Object.entries(typed).map(([k, value]) => [k, { value, basis: "business" }]));
+
+type FormPlan = OfferFormValues["plans"]["starter"];
+const line = (title: string, monthly: string, module = "crm") => ({ module, title, what: `${title}: what`, why: `${title}: why`, monthly });
+const plan = (name: string, monthly = "", setup = "", groups: FormPlan["groups"] = []): FormPlan => ({ name, monthly, setup, usage: "", term: "", groups });
+const form: OfferFormValues = {
+  plans: {
+    starter: plan("Starter", "497", "497", [{ title: "Your new platform", lines: [line("Every lead in one place", "497")] }]),
+    growth: plan("Growth", "1497", "2500", [{ title: "Your new platform", lines: [line("Every lead in one place", "1497")] }, { title: "Follow-up", lines: [line("Estimate follow-up", "0", "campaigns")] }]),
+    complete: plan("Complete"),
+  },
+  annual_discount: "16.67", answer_rate: "98", text_share: "95", text_seconds: "60", pilot_days: "14", onboarding_days: "7", validity_days: "30",
+  booking_url: "https://cal.example.com/renan", reply_email: "renan@example.com", demo_url: "", faq: [],
+};
+export const offer = offerFormSchema.parse(form);
+
+export const draft: ProposalDraft = {
+  prepared_for: { person: "Pat Hartley", business: "Hartley HVAC" },
+  pack_key: "hvac",
+  locations: 1,
+  figures: own({ inbound_calls_per_month: "500" }),
+  show_estimates: { missed_calls_recovered: true, unsold_estimate_follow_up: true, membership_renewals: true, staff_hours_saved: true },
+  staff_hours: "",
+  gross_margin: "",
+  show_wage: true,
+  tools: [],
+  option_a: "growth",
+  include_options: true,
+  note: "",
+  missed_call_test: { date: "", placed: "", answered: "", recording_url: "" },
+};

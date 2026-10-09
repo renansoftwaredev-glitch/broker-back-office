@@ -65,7 +65,7 @@
   --inset-shadow-edge: var(--edge);
 }
 
-:root {
+:root, .light {
   color-scheme: light;
   --background: oklch(0.982 0.004 260);
   --foreground: oklch(0.205 0.032 262);

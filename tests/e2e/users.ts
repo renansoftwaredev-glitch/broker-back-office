@@ -2,7 +2,9 @@
 import { randomBytes } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { Secret, TOTP } from "otpauth";
-import type { Database } from "../../src/lib/database.types";
+import type { Database, Json } from "../../src/lib/database.types";
+import type { ProposalContent } from "../../src/lib/proposals/build";
+import { newLinkToken } from "../../src/lib/proposals/token";
 import { findUserByEmail, isLocalUrl } from "../../scripts/shared";
 import { addDays, localDate, localPeriod, wallClockToIso } from "../../src/lib/time";
 
@@ -412,6 +414,95 @@ export async function enrollTotp(email: string, password: string) {
   const verify = await user.auth.mfa.verify({ factorId: factor.id, challengeId: challenge.id, code: totp(factor.totp.secret).generate() });
   if (verify.error) throw verify.error;
   return factor.totp.secret;
+}
+
+// ---- proposals (Task 11)
+
+// A client built from the newest version of `packKey`, created the way the New client form does: by the member (signed in with the
+// publishable key, then TOTP to aal2) through create_client_with_pack, in the member's agency. Returns the client's id.
+export async function createPackClient(member: { email: string; password: string; totpSecret: string }, name: string, packKey: string): Promise<number> {
+  const user = createClient<Database>(localSupabaseUrl(), need("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"), options);
+  const signIn = await user.auth.signInWithPassword({ email: member.email, password: member.password });
+  if (signIn.error) throw signIn.error;
+  const { data: factors, error: factorsError } = await user.auth.mfa.listFactors();
+  if (factorsError) throw factorsError;
+  const factor = factors.totp[0];
+  if (!factor) throw new Error(`${member.email} has no TOTP factor`);
+  const { error: mfaError } = await user.auth.mfa.challengeAndVerify({ factorId: factor.id, code: totp(member.totpSecret).generate() });
+  if (mfaError) throw mfaError;
+  const admin = adminClient();
+  const membership = must(await admin.from("agency_members").select("agency_id").eq("user_id", signIn.data.user.id).single(), "find the member's agency");
+  const pack = must(await admin.from("packs").select("version").eq("key", packKey).order("version", { ascending: false }).limit(1).single(), `find pack ${packKey}`);
+  const { data: clientId, error } = await user.rpc("create_client_with_pack", {
+    p_agency_id: membership.agency_id, p_name: name, p_timezone: "America/Chicago", p_location: { name: "Main office" }, p_pack_key: packKey, p_pack_version: pack.version,
+  });
+  if (error) throw error;
+  return clientId;
+}
+
+// A deal in the client's `sales` pipeline at `stageKey`, with its own company and contact, owned by `ownerEmail`. Returns its id.
+export async function seedDeal(
+  clientId: number,
+  deal: { name: string; stageKey: string; custom: Record<string, Json>; company: string; contactFirst: string; contactLast: string; ownerEmail: string },
+): Promise<number> {
+  const admin = adminClient();
+  const owner = await findUserByEmail(admin, deal.ownerEmail);
+  if (!owner) throw new Error(`No user ${deal.ownerEmail} to own the deal`);
+  const pipeline = must(await admin.from("pipelines").select("id").match({ client_id: clientId, key: "sales" }).single(), "find the sales pipeline");
+  const stage = must(await admin.from("pipeline_stages").select("id").match({ pipeline_id: pipeline.id, key: deal.stageKey }).single(), `find stage ${deal.stageKey}`);
+  const company = must(await admin.from("companies").insert({ client_id: clientId, name: deal.company }).select("id").single(), "make the company");
+  const contact = must(
+    await admin.from("contacts").insert({ client_id: clientId, first_name: deal.contactFirst, last_name: deal.contactLast, company_id: company.id }).select("id").single(),
+    "make the contact",
+  );
+  const row = { client_id: clientId, pipeline_id: pipeline.id, stage_id: stage.id, name: deal.name, custom: deal.custom, company_id: company.id, contact_id: contact.id, owner_user_id: owner.id };
+  return must(await admin.from("opportunities").insert(row).select("id").single(), `make deal ${deal.name}`).id;
+}
+
+// A proposal on the deal, sent as version 1 by `senderEmail` with `build(proposalId)` as its content, and a live link that lasts to the end
+// of `validUntil` in the client's time zone (as proposal_send sets it). Service role, so no app code runs. Returns the id and the token.
+export async function seedSentProposal(
+  clientId: number,
+  dealId: number,
+  senderEmail: string,
+  build: (proposalId: number) => ProposalContent,
+  validUntil: string,
+): Promise<{ proposalId: number; token: string }> {
+  const admin = adminClient();
+  const sender = await findUserByEmail(admin, senderEmail);
+  if (!sender) throw new Error(`No user ${senderEmail} to send the proposal`);
+  const proposal = must(await admin.from("proposals").insert({ client_id: clientId, opportunity_id: dealId, created_by: sender.id }).select("id").single(), "make the proposal");
+  must(
+    await admin
+      .from("proposal_versions")
+      .insert({ proposal_id: proposal.id, client_id: clientId, version: 1, content: build(proposal.id) as unknown as NonNullable<Json>, valid_until: validUntil, sent_by: sender.id })
+      .select("id")
+      .single(),
+    "send version 1",
+  );
+  const client = must(await admin.from("clients").select("timezone").eq("id", clientId).single(), "read the client's time zone");
+  const expires = wallClockToIso(`${addDays(validUntil, 1)}T00:00`, client.timezone);
+  if (!expires) throw new Error(`Could not read the end of ${validUntil} in ${client.timezone}`);
+  const { token, hash } = newLinkToken();
+  must(await admin.from("proposals").update({ link_token_hash: hash, link_expires_at: expires }).eq("id", proposal.id).select("id").single(), "set the link");
+  return { proposalId: proposal.id, token };
+}
+
+// What an open of the link left behind: the visit count, the deal's system timeline texts and the deal's tasks.
+export async function proposalState(proposalId: number): Promise<{ visit_count: number; activities: string[]; tasks: { title: string; assignee_user_id: string | null }[] }> {
+  const admin = adminClient();
+  const proposal = must(await admin.from("proposals").select("visit_count, client_id, opportunity_id").eq("id", proposalId).single(), "read the proposal");
+  const deal = { client_id: proposal.client_id, opportunity_id: proposal.opportunity_id };
+  const activities = must(await admin.from("activities").select("body").match({ ...deal, type: "system" }).order("id"), "read the timeline");
+  const tasks = must(await admin.from("tasks").select("title, assignee_user_id").match(deal).order("id"), "read the tasks");
+  return { visit_count: proposal.visit_count, activities: activities.map((a) => String((a.body as { text?: unknown }).text)), tasks };
+}
+
+// Turns the link off (as "Turn off" does) or moves its expiry into the past.
+export async function setProposalLink(proposalId: number, change: { revoked?: true; expired?: true }): Promise<void> {
+  const past = new Date(Date.now() - 60_000).toISOString();
+  const set = { ...(change.revoked ? { link_revoked_at: past } : {}), ...(change.expired ? { link_expires_at: past } : {}) };
+  must(await adminClient().from("proposals").update(set).eq("id", proposalId).select("id").single(), "change the link");
 }
 
 // ---- local mail catcher (Mailpit, same API on the Inbucket port)

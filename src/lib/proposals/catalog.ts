@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { daysBetween } from "@/lib/time";
 import { MODULE_KEYS } from "./modules";
-import prices from "./software-prices.json";
+import prices from "./software-prices.json" with { type: "json" }; // the attribute lets Node and Playwright load it too
 
 // The machine copy of §1 of docs/research/pricing/software-prices-2026.md. Edit both together. One row per plan; prices are the
 // lower, annual monthly figure in integer cents. `basis` is the research file's code for the figure:
