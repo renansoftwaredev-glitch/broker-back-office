@@ -21,7 +21,7 @@ Replace or Connect (based on the Trifecta CRM roadmap: CRM and pipelines exist; 
 
 Fetch problems (not bypassed): clio.com/pricing (HTTP 403), constantcontact.com/pricing (403), buildertrend.com/pricing (403), pro.houzz.com/pricing (503), pandadoc.com/pricing (429 on direct fetch), docusign.com product page (404, used ecom.docusign.com instead), rosie.ai/pricing (404, used heyrosie.com), avoca.ai/pricing (404), getworkiz.com (no DNS). Where a vendor page was blocked, only search-engine excerpts or labelled third-party figures are used, or the tool is marked not researched.
 
-The machine copy of §1 is `src/lib/proposals/software-prices.json`; edit both together.
+The machine copy of §1 is `src/lib/proposals/software-prices.json`; edit both together. The JSON marks doubtful rows `unverified` and computed ones `D` (a deliberate difference from the Basis column), listed in `tests/unit/proposals/catalog.test.ts`.
 
 ---
 
