@@ -2,7 +2,7 @@
 // as planned or hidden (spec §6). This file is imported by client components, so it must not touch the file system: the check
 // that a live entry's evidence is real lives in module-evidence.ts.
 
-export const MODULE_KEYS = ["crm", "inbox", "ai_agents", "campaigns", "attribution", "website_forms", "calendar", "billing", "integrations"] as const;
+export const MODULE_KEYS = Object.freeze(["crm", "inbox", "ai_agents", "campaigns", "attribution", "website_forms", "calendar", "billing", "integrations"] as const);
 export type ModuleKey = (typeof MODULE_KEYS)[number];
 
 export type ModuleEntry = Readonly<{
@@ -37,19 +37,19 @@ export const MODULES: ModuleRegistry = Object.freeze(registry);
 export const TEXT_BACK_CLEARED = false;
 
 // Text is normalised before it is matched, so a lookalike cannot slip through: NFKC (non-breaking and fullwidth hyphens become
-// plain ones), zero-width characters dropped, every dash and the soft hyphen read as "-", then lower case.
-const normalise = (text: string): string =>
-  text
-    .normalize("NFKC")
-    .replace(/[​-‍⁠﻿]/g, "")
-    .replace(/[­‐-―−﹘﹣－]/g, "-")
-    .toLowerCase();
+// plain ones), then every invisible character is deleted (soft hyphen, combining grapheme joiner, Mongolian vowel separator,
+// zero-width and directional marks, bidi embeddings and overrides, invisible operators, variation selectors, byte order mark),
+// then every dash is read as "-", then lower case. All written as escapes, so none is hidden in this source.
+const INVISIBLE = /[\u00AD\u034F\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFE00-\uFE0F\uFEFF]/g;
+const DASHES = /[\u058A\u05BE\u2010-\u2015\u2212\u2E3A\u2E3B\u301C\u30A0\uFE58\uFE63\uFF0D]/g;
+const normalise = (text: string): string => text.normalize("NFKC").replace(INVISIBLE, "").replace(DASHES, "-").toLowerCase();
 
-// "text-back", "textback", "texted back", "texts back", "texting back", and "text" then up to three words then "back"
-// ("text the caller back"). \b before "text" keeps "context back" out, \b after "back" keeps "backed" out. It over-matches a
-// sentence like "text and call back"; that is the safe side, and the false block is fixed by rewording.
-const TEXT_BACK_PATTERN = /\btext(?:s|ed|ing)?(?:[\s-]+[a-z0-9']+){0,3}?[\s-]*back\b/;
-export const TEXT_BACK = { test: (text: string): boolean => TEXT_BACK_PATTERN.test(normalise(text)) };
+// "text-back", "textback", "text_back", "text/back", "texted back", "texts back", "texting back", and "text" then up to three
+// words then "back" ("text the caller back"). No letter may come right before "text" (so "context back" is out) or right after
+// "back" (so "backed" is out). It over-matches a sentence like "text and call back" or "text. Back at nine"; that is the safe
+// side, and the false block is fixed by rewording.
+const TEXT_BACK_PATTERN = /(?<![a-z])text(?:s|ed|ing)?(?:[\s_./-]+[a-z0-9']+){0,3}?[\s_./-]*back(?![a-z])/;
+export const TEXT_BACK = Object.freeze({ test: (text: string): boolean => TEXT_BACK_PATTERN.test(normalise(text)) });
 
 // True when `keys` is not empty and every key is live.
 export const isLive = (registry: ModuleRegistry, keys: readonly ModuleKey[]): boolean => keys.length > 0 && keys.every((key) => registry[key].status === "live");

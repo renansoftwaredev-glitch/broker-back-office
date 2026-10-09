@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, test, vi } from "vitest";
@@ -19,25 +19,40 @@ test("only crm is live at the start, delivered by Trifecta", () => {
   expect(MODULES.crm.delivered_on).toBe("trifecta");
 });
 
-test("the registry is frozen, entry by entry", () => {
+test("the registry, its key list and the text-back matcher are frozen", () => {
   expect(Object.isFrozen(MODULES)).toBe(true);
   for (const key of MODULE_KEYS) expect(Object.isFrozen(MODULES[key]), key).toBe(true);
   expect(() => Object.assign(MODULES.crm, { status: "planned" })).toThrow(TypeError);
   expect(() => Object.assign(MODULES.inbox, { status: "live" })).toThrow(TypeError);
   expect(() => Object.assign(MODULES, { inbox: MODULES.crm })).toThrow(TypeError);
+  expect(Object.isFrozen(MODULE_KEYS)).toBe(true);
+  expect(() => (MODULE_KEYS as unknown as string[]).push("extra")).toThrow(TypeError);
+  expect(Object.isFrozen(TEXT_BACK)).toBe(true);
+  expect(() => Object.assign(TEXT_BACK, { test: () => false })).toThrow(TypeError);
+});
+
+test("module-evidence.ts is server-only: its first statement is the server-only import", () => {
+  const first = readFileSync("src/lib/proposals/module-evidence.ts", "utf8")
+    .split(/\r?\n/)
+    .find((line) => line.trim() !== "" && !line.trim().startsWith("//"));
+  expect(first).toBe('import "server-only";');
 });
 
 // A throwaway repository root with the files the evidence rules look at.
 const root = mkdtempSync(join(tmpdir(), "module-evidence-"));
 const bareRoot = mkdtempSync(join(tmpdir(), "module-evidence-bare-"));
-mkdirSync(join(root, "docs/offers/starter"), { recursive: true });
+const fencedRoot = mkdtempSync(join(tmpdir(), "module-evidence-fenced-"));
+for (const dir of [root, fencedRoot]) mkdirSync(join(dir, "docs/offers/starter"), { recursive: true });
 mkdirSync(join(root, "src/lib/folder"), { recursive: true });
 writeFileSync(join(root, "docs/offers/starter/delivery-stack.md"), "# Delivery stack\n\n## Why GHL wins for Starter now\n\n## Tested: GHL voice with one real client\r\n\ntext\n");
+writeFileSync(
+  join(fencedRoot, "docs/offers/starter/delivery-stack.md"),
+  ["# Delivery stack", "", "How to record a test:", "", "```md", "## Tested: only shown as an example", "```", "", "~~~", "## Tested: also an example", "~~~", "", "## Tested: written outside any fence", ""].join("\n"),
+);
 writeFileSync(join(root, "src/lib/thing.ts"), "export {};\n");
 writeFileSync(join(root, "package.json"), "{}\n");
 afterAll(() => {
-  rmSync(root, { recursive: true, force: true });
-  rmSync(bareRoot, { recursive: true, force: true });
+  for (const dir of [root, bareRoot, fencedRoot]) rmSync(dir, { recursive: true, force: true });
 });
 
 const live = (delivered_on: ModuleEntry["delivered_on"], evidence: string | null): ModuleEntry => ({ ...MODULES.inbox, status: "live", delivered_on, evidence });
@@ -56,12 +71,28 @@ test("evidenceProblem: a live entry says who delivers it and has evidence, and a
   }
 });
 
+test("evidenceProblem: an unknown delivered_on or status is a problem", () => {
+  const odd = (patch: object) => ({ ...MODULES.crm, ...patch }) as unknown as ModuleEntry;
+  expect(problem(odd({ delivered_on: "carrier pigeon" }))).toMatch(/delivered_on must be/);
+  expect(problem(odd({ delivered_on: "" }))).toMatch(/delivered_on must be/);
+  expect(problem(odd({ delivered_on: undefined }))).toMatch(/delivered_on must be/);
+  expect(problem(odd({ status: "shipping" }))).toMatch(/status must be/);
+  expect(problem(odd({ evidence: 42 }), root)).toMatch(/needs evidence/); // not a string: a message, not a TypeError
+});
+
 test("evidenceProblem: Trifecta evidence is an existing file under src/", () => {
   expect(problem(live("trifecta", "src/lib/thing.ts"))).toBeNull();
   expect(problem(live("trifecta", "docs/offers/starter/delivery-stack.md"))).toMatch(/under src\//);
   expect(problem(live("trifecta", "src/lib/missing.ts"))).toMatch(/not an existing file/);
   expect(problem(live("trifecta", "src/lib/folder"))).toMatch(/not an existing file/); // a directory is not evidence
   expect(problem(live("trifecta", "src/../package.json"))).toMatch(/\.\./); // exists, but leaves src/
+});
+
+test("evidenceProblem: a path the file system refuses is a problem, not a throw", () => {
+  expect(problem(live("trifecta", "src/lib/thing.ts/inside.ts"))).toMatch(/not an existing file/); // a file in the middle: ENOTDIR
+  expect(problem(live("trifecta", "src/lib/th\u0000ing.ts"))).toMatch(/not an existing file/); // a NUL byte
+  expect(() => problem(live("managed_stack", `${MANAGED_STACK_DOC}#Tested: x`), "bad\u0000root")).not.toThrow();
+  expect(problem(live("managed_stack", `${MANAGED_STACK_DOC}#Tested: x`), "bad\u0000root")).toMatch(/does not exist/);
 });
 
 test("evidenceProblem: managed-stack evidence is a 'Tested: ' heading of delivery-stack.md", () => {
@@ -76,22 +107,30 @@ test("evidenceProblem: managed-stack evidence is a 'Tested: ' heading of deliver
   expect(problem(cite("Tested: GHL voice with one real client"), bareRoot)).toMatch(/does not exist/);
 });
 
+test("evidenceProblem: a '## Tested:' line inside a code fence is an example, not a record", () => {
+  const cite = (heading: string) => live("managed_stack", `${MANAGED_STACK_DOC}#${heading}`);
+  expect(problem(cite("Tested: only shown as an example"), fencedRoot)).toMatch(/has no heading/); // inside ```
+  expect(problem(cite("Tested: also an example"), fencedRoot)).toMatch(/has no heading/); // inside ~~~
+  expect(problem(cite("Tested: written outside any fence"), fencedRoot)).toBeNull();
+});
+
 test("every real registry entry passes evidenceProblem, and the real delivery-stack.md has no test record yet", () => {
   for (const key of MODULE_KEYS) expect(evidenceProblem(MODULES[key]), key).toBeNull();
   expect(evidenceProblem(live("managed_stack", `${MANAGED_STACK_DOC}#Tested: anything`))).toMatch(/has no heading/);
 });
 
+// Invisible and lookalike characters, as escapes only: the source holds no hidden character.
+const INVISIBLE = ["\u00AD", "\u034F", "\u180E", "\u200B", "\u200C", "\u200D", "\u200E", "\u200F", "\u202A", "\u202B", "\u202C", "\u202D", "\u202E", "\u2060", "\u2061", "\u2062", "\u2063", "\u2064", "\uFE00", "\uFE0F", "\uFEFF"];
+const DASHES = ["\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015", "\u2212", "\u058A", "\u05BE", "\u2E3A", "\u2E3B", "\u301C", "\u30A0", "\uFE58", "\uFE63", "\uFF0D"];
+
 test("text-back is not cleared, and the pattern catches its spellings", () => {
   expect(TEXT_BACK_CLEARED).toBe(false);
   for (const s of [
     "text-back", "Text back", "texted back", "textback", "TEXT-BACK", "texts back", "texting back",
-    "text the caller back", "text the missed caller back", "text\nback",
-    "text‑back", // non-breaking hyphen
-    "text­back", // soft hyphen
-    "text–back", // en dash
-    "text－back", // fullwidth hyphen-minus
-    "text​back", // zero-width space
-    "Missed-call text‑back is included",
+    "text_back", "text/back", "text.back", "text the caller back", "text the missed caller back", "text\nback",
+    "te\u00ADxt back", // soft hyphen inside the word
+    "my_text back", "1text back",
+    "Missed-call text\u2011back is included",
   ]) expect(TEXT_BACK.test(s), JSON.stringify(s)).toBe(true);
   for (const s of [
     "web-form text replies go out",
@@ -100,6 +139,16 @@ test("text-back is not cleared, and the pattern catches its spellings", () => {
     "texting backed up files",
     "textbook", "feedback", "text messages", "",
   ]) expect(TEXT_BACK.test(s), JSON.stringify(s)).toBe(false);
+});
+
+test("text-back: an invisible character or a lookalike dash cannot hide it", () => {
+  for (const c of INVISIBLE) {
+    expect(TEXT_BACK.test(`text${c}back`), `text${JSON.stringify(c)}back`).toBe(true);
+    expect(TEXT_BACK.test(`te${c}xt back`), `te${JSON.stringify(c)}xt back`).toBe(true);
+    expect(TEXT_BACK.test(`context${c} back`), `context${JSON.stringify(c)} back`).toBe(false); // still a different word
+  }
+  for (const c of DASHES) expect(TEXT_BACK.test(`text${c}back`), `text${JSON.stringify(c)}back`).toBe(true);
+  expect(TEXT_BACK.test("text\uFF0Dback")).toBe(true); // fullwidth hyphen-minus
 });
 
 test("no registry name or roadmap string mentions text-back", () => {

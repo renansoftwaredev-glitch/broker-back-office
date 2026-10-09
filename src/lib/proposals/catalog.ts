@@ -10,8 +10,8 @@ import prices from "./software-prices.json";
 //   unverified  the file marks V, but a caveat in the file leaves doubt (the row's `note` says which); when in doubt, it is not
 //               a proposal source (ruling PG6)
 // `price_kind` is "from" when the research file words the figure "from" or "about" (a starting price), else "exact".
-// `billed` is "annual" when `price_cents` is the monthly equivalent of an annual plan, "monthly" when it is the month-to-month
-// list price. `per_user` is true only when that plan is priced per user or per seat, so Task 5 multiplies by quantity only then.
+// `billed` is "annual" when the research file states `price_cents` as the monthly equivalent of an annual plan, and "monthly"
+// when it does not (not stated as annual-billed; the file may not say how the plan is billed). `per_user` is true only when that plan is priced per user or per seat, so Task 5 multiplies by quantity only then.
 
 export const CATALOG_BASES = ["V", "VS", "D", "T", "NP", "unverified"] as const;
 export type CatalogBasis = (typeof CATALOG_BASES)[number];
@@ -39,7 +39,14 @@ export const catalogRowSchema = z.strictObject({
 });
 export type CatalogRow = z.infer<typeof catalogRowSchema>;
 
-export const CATALOG: CatalogRow[] = z.array(catalogRowSchema).parse(prices);
+// Frozen, rows and their arrays too: nothing edits the catalog at run time.
+const rows = z.array(catalogRowSchema).parse(prices);
+for (const r of rows) {
+  Object.freeze(r.modules);
+  if (r.derived_from) Object.freeze(r.derived_from);
+  Object.freeze(r);
+}
+export const CATALOG: readonly CatalogRow[] = Object.freeze(rows);
 export const CATALOG_CHECKED = "2026-10-08";
 
 export const catalogRow = (id: string): CatalogRow | undefined => CATALOG.find((row) => row.id === id);

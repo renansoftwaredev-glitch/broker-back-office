@@ -48,6 +48,10 @@ const mdRows: MdRow[] = [];
     });
   }
 }
+// The fit a research "Replace or connect" cell means: REPLACE (partial...) stays, CONNECT (partial overlap...) is connect_partial.
+const fitOf = (cell: string): CatalogRow["fit"] =>
+  cell.startsWith("REPLACE (partial") ? "stays" : cell.startsWith("REPLACE") ? "replace" : cell.includes("(partial overlap") ? "connect_partial" : "connect";
+const kebab = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 const planParts = (plan: string) => plan.split(" / ").map((p) => p.trim());
 // The figures before the cell's first ";", outside parentheses, after any "NP-to-us ...; T:" lead-in (Clio Manage).
 const priceText = (cell: string) => cell.replace(/^NP-to-us[^;]*;\s*T:\s*/, "");
@@ -94,6 +98,11 @@ const DOUBTFUL = [
   "jobber-plus", // the 15-user tier price would mis-prefill a small shop
   "tidio-starter", // "mo-to-mo" label versus 290 / 12
   "tidio-growth", // 49.17 looks like annual / 12 too
+  "callrail-lead-tracking", // the file contradicts itself: 50 against "55+" and "yearly up to 10% off"
+  "callrail-lead-tracking-complete",
+  "callrail-lead-conversion",
+  "callrail-lead-conversion-complete",
+  "callrail-ai-voice-assistant",
   "companycam-core", // "about" figures that look derived
   "companycam-crew",
   "companycam-scale",
@@ -129,6 +138,7 @@ test("every JSON row matches its research row: tool, category, group, plan, unit
     expect(r.unit, r.id).toBe(m.unit);
     expect(r.url, r.id).toBe(m.url);
     expect(r.checked, r.id).toBe(CATALOG_CHECKED);
+    expect(r.fit, `${r.id} fit`).toBe(fitOf(m.replace));
     if (!split) expect(r.plan, r.id).toBe(m.plan);
     // price: the plan's own figure, or the annual total divided by 12, or the list price less 15% for annual billing
     const fig = split ? figures(m.price)[i] : figures(m.price)[0];
@@ -149,6 +159,42 @@ test("every research row and every tool of the summary table is in the JSON", ()
   expect(mdRows.filter((m) => !hit.has(m)).map((m) => `${m.tool} ${m.plan}`)).toEqual([]);
   const tools = new Set(mdRows.map((m) => m.tool));
   expect([...tools].filter((t) => !CATALOG.some((r) => r.tool === t))).toEqual([]);
+});
+
+test("one JSON row per plan part of every research row, with the documented id", () => {
+  // a research row makes one JSON row per plan when its figures split by plan, else one row with the whole plan text
+  const expected = new Map<string, number>();
+  for (const [index, m] of mdRows.entries()) {
+    const parts = planParts(m.plan);
+    const count = parts.length > 1 && figures(m.price).length === parts.length ? parts.length : 1;
+    for (let i = 0; i < count; i++) expected.set(`${index}:${i}`, 0);
+  }
+  for (const r of CATALOG) {
+    const { m, i } = source(r);
+    const key = `${mdRows.indexOf(m)}:${i}`;
+    expect(expected.has(key), `${r.id}: ${key}`).toBe(true);
+    expected.set(key, expected.get(key)! + 1);
+  }
+  expect([...expected].filter(([, n]) => n !== 1).map(([key]) => key)).toEqual([]);
+  expect(CATALOG.length).toBe(expected.size);
+  // id: kebab case of tool and plan; the later of two clashing ids also takes the category (smith-ai-pro-ai-receptionist)
+  for (const [index, r] of CATALOG.entries()) {
+    const plain = kebab(`${r.tool} ${r.plan}`);
+    if (r.id === plain) continue;
+    expect(r.id, r.id).toBe(`${plain}-${kebab(r.category)}`);
+    expect(CATALOG.slice(0, index).some((e) => e.id === plain), `${r.id} clashes with an earlier ${plain}`).toBe(true);
+  }
+});
+
+test("the catalog is frozen, rows and their arrays too", () => {
+  expect(Object.isFrozen(CATALOG)).toBe(true);
+  expect(() => (CATALOG as CatalogRow[]).push(CATALOG[0]!)).toThrow(TypeError);
+  for (const r of CATALOG) {
+    expect(Object.isFrozen(r), r.id).toBe(true);
+    expect(Object.isFrozen(r.modules), r.id).toBe(true);
+    if (r.derived_from) expect(Object.isFrozen(r.derived_from), r.id).toBe(true);
+  }
+  expect(() => Object.assign(row("quo-business"), { price_cents: 1 })).toThrow(TypeError);
 });
 
 test("only the pinned rows are unverified or derived, and each says why", () => {
@@ -211,7 +257,7 @@ test("priceLabel: starting list price or list price, and billed annually when th
   expect(priceLabel({ ...row("mailchimp-standard"), price_kind: "exact", billed: "annual" })).toBe("List price (billed annually)");
 });
 
-test("billed: annual for an annual plan's monthly equivalent, monthly for the month-to-month list price", () => {
+test("billed: annual when the file states an annual plan's monthly equivalent, monthly when it does not say so", () => {
   for (const id of ["highlevel-gohighlevel-starter", "highlevel-unlimited", "quo-business", "dropbox-sign-standard", "housecall-pro-basic", "docusign-personal", "rocket-matter-pro", "roofr-scale"]) {
     expect(row(id).billed, id).toBe("annual");
   }
@@ -337,7 +383,8 @@ test("a from price that is V still prefills; a doubtful one does not", () => {
   expect(prefillCents(row("mailchimp-premium"))).toBe(35000);
   expect(prefillCents(row("mailchimp-standard"))).toBe(2000);
   expect(prefillCents(row("tidio-growth"))).toBeNull();
-  expect(prefillCents(row("callrail-ai-voice-assistant"))).toBe(9500);
+  expect(prefillCents(row("mailchimp-essentials"))).toBe(1300);
+  expect(prefillCents(row("callrail-ai-voice-assistant"))).toBeNull();
   expect(prefillCents(row("keap-single-plan"))).toBeNull();
   expect(prefillCents(row("companycam-crew"))).toBeNull();
   expect(prefillCents(row("ringcentral-ai-receptionist"))).toBeNull();
