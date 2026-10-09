@@ -129,6 +129,70 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"authorization_texts": {
+                  Row: {
+                    "body": string,"body_sha256": string,"client_id": number,"counsel_reviewed_on": string | null,"created_at": string,"id": number,"kind": string,"published_by": string | null,"title": string,"updated_at": string,"version": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "body": string,"body_sha256": string,"client_id": number,"counsel_reviewed_on"?: string | null,"created_at"?: string,"id"?: never,"kind": string,"published_by"?: string | null,"title": string,"updated_at"?: string,"version"?: number
+                  }
+                  Update: {
+                    "body"?: string,"body_sha256"?: string,"client_id"?: number,"counsel_reviewed_on"?: string | null,"created_at"?: string,"id"?: never,"kind"?: string,"published_by"?: string | null,"title"?: string,"updated_at"?: string,"version"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "authorization_texts_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"authorizations": {
+                  Row: {
+                    "captured_at": string,"client_id": number,"contact_id": number | null,"created_at": string,"id": number,"ip": string | null,"kind": string,"note": string | null,"opportunity_id": number | null,"recorded_by": string | null,"revokes_id": number | null,"scope": NonNullable<Json>,"status": string,"text_id": number | null,"text_sha256": string | null,"updated_at": string,"user_agent": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "captured_at"?: string,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"id"?: never,"ip"?: string | null,"kind": string,"note"?: string | null,"opportunity_id"?: number | null,"recorded_by"?: string | null,"revokes_id"?: number | null,"scope"?: NonNullable<Json>,"status": string,"text_id"?: number | null,"text_sha256"?: string | null,"updated_at"?: string,"user_agent"?: string | null
+                  }
+                  Update: {
+                    "captured_at"?: string,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"id"?: never,"ip"?: string | null,"kind"?: string,"note"?: string | null,"opportunity_id"?: number | null,"recorded_by"?: string | null,"revokes_id"?: number | null,"scope"?: NonNullable<Json>,"status"?: string,"text_id"?: number | null,"text_sha256"?: string | null,"updated_at"?: string,"user_agent"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "authorizations_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "authorizations_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "authorizations_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "authorizations_client_id_revokes_id_fkey"
+      columns: ["client_id","revokes_id"]
+isOneToOne: true
+      referencedRelation: "authorizations"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "authorizations_client_id_text_id_fkey"
+      columns: ["client_id","text_id"]
+isOneToOne: false
+      referencedRelation: "authorization_texts"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"client_assignments": {
                   Row: {
                     "agency_id": number,"client_id": number,"created_at": string,"id": number,"updated_at": string,"user_id": string
@@ -727,6 +791,9 @@ isOneToOne: false
                            },
 "apply_pack":
 { Args: { "p_client_id": number,"p_pack_key": string,"p_pack_version": number }; Returns: Json
+                           },
+"authorization_revoke":
+{ Args: { "p_authorization_id": number,"p_note": string }; Returns: number
                            },
 "claim_sync_job":
 { Args: Record<PropertyKey, never>; Returns: {

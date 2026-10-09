@@ -77,6 +77,11 @@ insert into vault_documents (client_id, class, file_name, mime, size_bytes, stat
   select id, 'bank_statement', 'bank-statement-1.pdf', 'application/pdf', 1, 'stored', 'staff', id || '/' || gen_random_uuid() from clients;
 insert into vault_values (client_id, contact_id, kind, last4) select client_id, id, 'ssn', '6789' from contacts;
 insert into vault_access_log (client_id, item_kind, item_id, action) select client_id, 'document', id, 'upload' from vault_documents;
+-- consent records (published by owners; authorizations written by definer functions only): a text, then an authorization under it
+insert into authorization_texts (client_id, kind, title, body, body_sha256, published_by)
+  select id, 'data_sharing', 'Sharing', 'Text', sha256('Text'::bytea), '11111111-1111-1111-1111-111111111111' from clients;
+insert into authorizations (client_id, contact_id, kind, text_id, text_sha256, status)
+  select t.client_id, c.id, t.kind, t.id, t.body_sha256, 'granted' from authorization_texts t join contacts c on c.client_id = t.client_id;
 
 create temp table fx as
 select
@@ -330,8 +335,8 @@ select is(
           from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname)
          <> case
               when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'audit_log', 'client_grants',
-                                 'vault_documents', 'vault_values', 'vault_access_log') then 'SELECT'
-              when c.relname in ('sync_jobs', 'proposal_versions') then 'INSERT,SELECT'
+                                 'vault_documents', 'vault_values', 'vault_access_log', 'authorizations') then 'SELECT'
+              when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals') then 'INSERT,SELECT,UPDATE'
               else 'DELETE,INSERT,SELECT,UPDATE'
             end),

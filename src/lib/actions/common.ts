@@ -44,6 +44,7 @@ export const CODE_MESSAGES: Record<string, string> = {
   CR015: "This bulk action has already finished or was cancelled.",
   // Funding & Credit pack codes (its plan's "Error codes" table)
   CR020: "Sensitive number: store it in the vault",
+  CR021: "These figures were attested by the client. Ask the client to attest the new figures.",
   // a vault item under legal hold blocks its change or delete, and the delete of its contact, client or agency (Task 7, FR22)
   "55000": "This item is under legal hold.",
 };

@@ -1,6 +1,7 @@
 // Every action the database writes to audit_log today, in plain words for the Audit log page: the team functions (member.*), the settings
 // trigger (settings.<table>.<insert|update|delete> and client.*), the agency_offer trigger (settings.agency_offer.<insert|update>),
-// ghl_connection_save (ghl.*), the client_grants trigger (grant.*) and vault_legal_hold_set (vault.*). A code without a label (a later
+// ghl_connection_save (ghl.*), the client_grants trigger (grant.*), vault_legal_hold_set (vault.*) and the authorization triggers
+// (authorization_text.*, authorization.*). A code without a label (a later
 // feature's) shows as the code itself.
 const SETTINGS = {
   field_definitions: "a custom field",
@@ -25,6 +26,9 @@ export const AUDIT_LABELS: Record<string, string> = {
   "grant.added": "Gave access",
   "grant.removed": "Removed access",
   "vault.legal_hold": "Changed a legal hold",
+  "authorization_text.published": "Published an authorization text",
+  "authorization.granted": "Authorization given",
+  "authorization.revoked": "Authorization revoked",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

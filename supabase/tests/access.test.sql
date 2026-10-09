@@ -71,6 +71,11 @@ insert into vault_documents (client_id, class, file_name, mime, size_bytes, stat
   select id, 'bank_statement', 'bank-statement-1.pdf', 'application/pdf', 1, 'stored', 'staff', id || '/' || gen_random_uuid() from clients;
 insert into vault_values (client_id, contact_id, kind, last4) select client_id, id, 'ssn', '6789' from contacts;
 insert into vault_access_log (client_id, item_kind, item_id, action) select client_id, 'document', id, 'upload' from vault_documents;
+-- consent records: a text per client, then an authorization under it
+insert into authorization_texts (client_id, kind, title, body, body_sha256, published_by)
+  select id, 'data_sharing', 'Sharing', 'Text', sha256('Text'::bytea), '11111111-1111-1111-1111-111111111111' from clients;
+insert into authorizations (client_id, contact_id, kind, text_id, text_sha256, status)
+  select t.client_id, c.id, t.kind, t.id, t.body_sha256, 'granted' from authorization_texts t join contacts c on c.client_id = t.client_id;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',

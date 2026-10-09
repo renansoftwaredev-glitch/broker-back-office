@@ -1,0 +1,72 @@
+import { notFound } from "next/navigation";
+import { Collapsible } from "@/components/collapsible";
+import { AuthorizationTextForm, type LatestText } from "@/components/funding/authorization-text-form";
+import { canManageBilling, getClient, getMemberRoles, parseId, rows } from "@/lib/data/load";
+import { formatDateTime } from "@/lib/format";
+import { AUTH_KIND_LABELS, AUTH_KINDS, type AuthKind, isFundingPack } from "@/lib/funding/authorizations";
+import { createServerSupabase } from "@/lib/supabase/server";
+
+export const metadata = { title: "Authorization settings" };
+
+// A date column ("2026-10-01") as "Oct 1, 2026": a calendar day, so read in UTC.
+const day = (iso: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(iso));
+const review = (on: string | null) => (on ? `Counsel reviewed on ${day(on)}` : "Not reviewed");
+
+// Funding and credit-repair clients only (ruling FR7); owners and admins read, owners publish. Anyone else gets a 404, as for a page that
+// does not exist; the database refuses a publish by anyone but an owner as well. One section per kind, in the link's order: its latest
+// version, and every published version, read-only.
+export default async function AuthorizationSettingsPage({ params }: PageProps<"/clients/[clientId]/settings/authorizations">) {
+  const client = await getClient(parseId((await params).clientId));
+  const roles = await getMemberRoles();
+  if (!isFundingPack(client.pack_key) || !canManageBilling(roles, client.agency_id)) notFound();
+  const owner = roles.some((member) => member.agency_id === client.agency_id && member.role === "owner");
+
+  const supabase = await createServerSupabase();
+  const texts = rows(
+    await supabase
+      .from("authorization_texts")
+      .select("id, kind, version, title, body, counsel_reviewed_on, created_at")
+      .eq("client_id", client.id)
+      .order("version", { ascending: false }),
+    "load the authorization texts",
+  );
+  const versions = (kind: AuthKind) => texts.filter((text) => text.kind === kind);
+  const latest: Partial<Record<AuthKind, LatestText>> = {};
+  for (const kind of AUTH_KINDS) {
+    const top = versions(kind)[0];
+    if (top) latest[kind] = { version: top.version, title: top.title, body: top.body };
+  }
+  const published = (text: (typeof texts)[number]) => `Published ${formatDateTime(text.created_at, client.timezone)} · ${review(text.counsel_reviewed_on)}`;
+
+  return (
+    <div className="flex flex-col gap-6">
+      <p className="meta max-w-prose">
+        The exact words a client agrees to on their document link. Each publish adds a new version; a published version never changes.
+        {owner ? "" : " Only owners publish."}
+      </p>
+      {owner && <AuthorizationTextForm clientId={client.id} latest={latest} />}
+      {AUTH_KINDS.map((kind) => {
+        const list = versions(kind);
+        return (
+          <section key={kind} aria-labelledby={`authorization-${kind}`} className="card flex flex-col gap-3 p-5">
+            <h2 id={`authorization-${kind}`} className="section-title">{AUTH_KIND_LABELS[kind]}</h2>
+            <p className="meta">{list[0] ? `Version ${list[0].version} · ${published(list[0])}` : "Not published yet"}</p>
+            {list.length > 0 && (
+              <Collapsible title={`Published versions (${list.length})`} flat>
+                <div className="flex flex-col gap-5">
+                  {list.map((text) => (
+                    <article key={text.id} aria-labelledby={`authorization-text-${text.id}`} className="flex flex-col gap-1">
+                      <h3 id={`authorization-text-${text.id}`} className="font-medium [overflow-wrap:anywhere]">Version {text.version}: {text.title}</h3>
+                      <p className="meta">{published(text)}</p>
+                      <p className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{text.body}</p>
+                    </article>
+                  ))}
+                </div>
+              </Collapsible>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}

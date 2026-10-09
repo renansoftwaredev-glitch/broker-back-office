@@ -10,6 +10,7 @@ const CODES = [
   "settings.agency_offer.insert", "settings.agency_offer.update",
   "grant.added", "grant.removed",
   "vault.legal_hold",
+  "authorization_text.published", "authorization.granted", "authorization.revoked",
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {
@@ -22,6 +23,9 @@ test("every action code the database writes has a label in words, and no label i
   expect(auditLabel("grant.added")).toBe("Gave access");
   expect(auditLabel("grant.removed")).toBe("Removed access");
   expect(auditLabel("vault.legal_hold")).toBe("Changed a legal hold");
+  expect(auditLabel("authorization_text.published")).toBe("Published an authorization text");
+  expect(auditLabel("authorization.granted")).toBe("Authorization given");
+  expect(auditLabel("authorization.revoked")).toBe("Authorization revoked");
 });
 
 test("a code without a label shows as itself, and the Settings area is settings, client and ghl", () => {
