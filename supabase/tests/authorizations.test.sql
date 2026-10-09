@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(64);
+select plan(66);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -205,6 +205,14 @@ insert into authorizations (client_id, contact_id, kind, text_id, text_sha256, s
   from authorizations where id = (select g1 from ax);
 select is(private.authorization_in_force((select a from fx), (select ca from fx), 'data_sharing', '{"lender_ids": [7]}'),
   (select max(id) from authorizations where kind = 'data_sharing'), 'a grant given after the revocation is in force');
+-- Task 13: the older grant was withdrawn by that revocation, so it cannot be revoked again; a new revocation dated after the newest grant
+-- would withdraw that grant too (FR25)
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+select throws_ok($$select authorization_revoke((select max(id) from authorizations where scope = '{"lender_ids": [7, 8]}'), null)$$, '22023', null,
+  'a grant a later revocation already withdrew cannot be revoked again (FR25)');
+reset role;
+select is(private.authorization_in_force((select a from fx), (select ca from fx), 'data_sharing', '{"lender_ids": [7]}'),
+  (select max(id) from authorizations where kind = 'data_sharing' and status = 'granted'), 'and the newest grant stays in force');
 
 -- ---------------------------------------------------------------- attestation lock (owner M: a member fires the definer trigger)
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;

@@ -20,6 +20,30 @@ export const VAULT_CLASSES = [
 ] as const;
 export type VaultClass = (typeof VAULT_CLASSES)[number];
 
+// The classes a client is asked to upload through a document link (Task 13); the others are staff's own records.
+export const LINK_CLASSES = ["identity", "bank_statement", "tax_return", "credit_report", "business_document", "dispute_letter"] as const;
+
+// The class a requested document gets from its title (FC34); staff can change it.
+export function classForTitle(title: string): VaultClass {
+  if (/bank statements?/i.test(title)) return "bank_statement";
+  if (/\bID\b/.test(title)) return "identity";
+  if (/tax returns?/i.test(title)) return "tax_return";
+  if (/credit reports?/i.test(title)) return "credit_report";
+  return "business_document";
+}
+
+// A stage checklist's "Collect …" items as the documents a link offers to ask for: the words after "collect", each with its class. An item
+// that applies only sometimes ("SBA deal: collect …") keeps its condition and starts unticked.
+export function checklistRequests(titles: string[]): { title: string; class: VaultClass; checked: boolean }[] {
+  return titles.flatMap((item) => {
+    const match = /^(?:(.+?): )?collect (.+)$/i.exec(item.trim());
+    if (!match) return [];
+    const [, condition, what = ""] = match;
+    const title = condition ? `${condition}: ${what}` : what.charAt(0).toUpperCase() + what.slice(1);
+    return [{ title, class: classForTitle(title), checked: !condition }];
+  });
+}
+
 export const VALUE_KINDS = ["ssn", "itin", "ein", "dob", "account_number"] as const;
 export type ValueKind = (typeof VALUE_KINDS)[number];
 

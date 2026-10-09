@@ -58,6 +58,7 @@ export const LINK_COPY = {
   pullHard: "Hard pull",
   scopeProduct: "Product",
   scopeIssuer: "Issuer",
+  scopeTarget: "Business that receives the summary",
   scopeReports: "Credit reports shared",
   yes: "Yes",
   no: "No",

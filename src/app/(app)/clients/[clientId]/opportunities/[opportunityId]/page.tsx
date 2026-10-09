@@ -3,20 +3,60 @@ import { AppLink } from "@/components/app-link";
 import { ChecklistButton } from "@/components/checklist-button";
 import { TaskForm } from "@/components/contact-forms";
 import { Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
+import { LinkPanel } from "@/components/funding/link-panel";
 import { VaultPanel } from "@/components/funding/vault-panel";
 import { MoveStageForm } from "@/components/move-stage-form";
 import { EditOpportunity } from "@/components/opportunity-form";
 import { ProposalSection } from "@/components/proposal-section";
 import { StatusBadge } from "@/components/status-badge";
 import { checklistOf } from "@/lib/checklists";
+import { type AuthKind, inForce } from "@/lib/funding/authorizations";
 import { canManageBilling, getClient, getClientPowers, getMemberRoles, getUserId, one, parseId, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { contactName, formatDateTime, formatMoney } from "@/lib/format";
+import type { Supabase } from "@/lib/actions/common";
 import { createServerSupabase } from "@/lib/supabase/server";
 import type { VaultClass } from "@/lib/vault/files";
 
 export const metadata = { title: "Opportunity" };
+
+// The document link (Task 13): the deal's links and what they asked for, the kinds with a published text, the funding clients a summary
+// can go to (share_summary), and the grants given on this deal, newest first, each in force or not by ruling FR25 over all the contact's
+// authorizations (a revocation on another deal withdraws this deal's grants too).
+async function linkData(supabase: Supabase, clientId: number, dealId: number, contactId: number | null) {
+  const mine = { client_id: clientId };
+  const [links, texts, targets, all] = await Promise.all([
+    supabase
+      .from("document_links")
+      .select("id, created_at, expires_at, revoked_at, document_requests(id, kind, position, title, status, reason)")
+      .match({ ...mine, opportunity_id: dealId })
+      .order("created_at", { ascending: false })
+      .order("position", { referencedTable: "document_requests" }),
+    supabase.from("authorization_texts").select("kind").match(mine),
+    supabase.from("clients").select("id, name").eq("pack_key", "funding").neq("id", clientId).order("name"),
+    (async () =>
+      contactId === null
+        ? []
+        : rows(
+            await supabase.from("authorizations").select("id, contact_id, opportunity_id, kind, status, revokes_id, captured_at").match({ ...mine, contact_id: contactId }),
+            "load the authorizations",
+          ))(),
+  ]);
+  return {
+    // read when the page is rendered, which is on every request
+    links: rows(links, "load the document links").map((l) => ({
+      ...l,
+      state: l.revoked_at ? ("off" as const) : Date.parse(l.expires_at) <= Date.now() ? ("expired" as const) : ("active" as const),
+    })),
+    kinds: [...new Set(rows(texts, "load the authorization texts").map((t) => t.kind as AuthKind))],
+    targets: rows(targets, "load the clients"),
+    grants: all
+      .filter((a) => a.status === "granted" && a.opportunity_id === dealId)
+      .sort((a, b) => Date.parse(b.captured_at) - Date.parse(a.captured_at))
+      .map((a) => ({ id: a.id, kind: a.kind as AuthKind, captured_at: a.captured_at, inForce: inForce(a, all) })),
+  };
+}
 
 const HISTORY_LIMIT = 100;
 
@@ -48,7 +88,9 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const deal = row(dealResult, "load the opportunity") ?? notFound();
   // The vault belongs to the funding and credit-repair packs; see the contact page.
   const vault = client.pack_key === "funding" || client.pack_key === "credit-repair";
-  const [powers, team] = vault ? await Promise.all([getClientPowers(clientId), getClientTeam(clientId)]) : [null, []];
+  const [powers, team, link] = vault
+    ? await Promise.all([getClientPowers(clientId), getClientTeam(clientId), linkData(supabase, clientId, id, deal.contact_id)])
+    : [null, [], null];
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const stages = rows(stageRows, "load the stages").filter((s) => s.pipeline_id === deal.pipeline_id);
   const stageNames = new Map(stages.map((s) => [s.id, s.name]));
@@ -100,8 +142,31 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
             </Section>
           )}
 
-          {vault && (
+          {vault && link && (
             <Section id="documents" title="Documents">
+              <LinkPanel
+                clientId={clientId}
+                contactId={deal.contact_id}
+                opportunityId={id}
+                business={client.name}
+                firstName={contact?.first_name ?? ""}
+                checklist={checklist.map((item) => item.title)}
+                publishedKinds={link.kinds}
+                targets={link.targets}
+                figures={Object.fromEntries(
+                  (["monthly_revenue_stated", "annual_income_stated", "monthly_debt_stated"] as const).flatMap((key) =>
+                    Number.isSafeInteger(custom[key]) ? [[key, custom[key] as number]] : [],
+                  ),
+                )}
+                links={link.links.map((l) => ({
+                  id: l.id,
+                  made: when(l.created_at),
+                  expires: when(l.expires_at),
+                  state: l.state,
+                  requests: l.document_requests,
+                }))}
+                grants={link.grants.map((grant) => ({ ...grant, given: when(grant.captured_at) }))}
+              />
               <VaultPanel
                 clientId={clientId}
                 contactId={deal.contact_id}

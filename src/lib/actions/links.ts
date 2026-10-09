@@ -1,0 +1,232 @@
+"use server";
+
+import { z } from "zod";
+import { AUTH_KIND_LABELS, type AuthKind, DATA_CLASS_WORDS, inForce, LENDER_CLASS_WORDS } from "@/lib/funding/authorizations";
+import { claimProblems } from "@/lib/funding/claims";
+import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS, LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
+import { MAX_VALUE_CENTS } from "@/lib/money";
+import { newLinkToken } from "@/lib/proposals/token";
+import { LINK_CLASSES, type VaultClass } from "@/lib/vault/files";
+import { documentLinkPath } from "@/lib/vault/link";
+import { attempt, begin, dbFailure, fail, idOnly, invalid, recordId, requiredText, writtenId } from "./common";
+import type { ActionResult } from "./result";
+
+// The staff side of the client's document link (Funding Task 13, spec §7): make a link that asks for documents and authorizations, review
+// what the client uploads, turn a link off, record a client's revocation. Row-level security limits each call to members who reach the
+// client, after MFA. The link's token leaves once, in the path returned to the member who made it; only its hash is stored, and it is
+// never logged. The database adds the one reminder task ("Documents still missing: N of N", FC34).
+
+const DAY_MS = 86_400_000;
+const NOT_IN_FORCE = "This authorization is no longer in force, so there is nothing to revoke.";
+
+// Staff type these and the client reads them (FC32): no promise, no tool name.
+const claims = (text: string, ctx: z.RefinementCtx) => {
+  const problem = claimProblems(text)[0];
+  if (problem) ctx.addIssue({ code: "custom", message: problem });
+};
+
+// ---------------------------------------------------------------- what a box covers, typed per kind (FR27, FR28)
+
+// Every scope value as the database checks it (Task 11 fix round 2), and as the /d/ page can say it in words (Task 12): a scope with a key
+// it does not take, or without the recipient it must name (AUTH_SCOPE_REQUIRED), is refused here first.
+const scope = <S extends z.ZodRawShape>(shape: S) =>
+  z.strictObject(shape, {
+    error: (issue) => (issue.code === "unrecognized_keys" ? "This authorization does not take that detail." : "Enter this authorization's details."),
+  });
+// A value the client reads as written: plain words, never a code such as "mca" or "term_loan".
+const plainWords = (missing: string) =>
+  z
+    .string({ error: missing })
+    .trim()
+    .min(1, missing)
+    .max(120, "Use 120 characters or fewer")
+    .refine((value) => !value.includes("_") && !/^[a-z0-9]+$/.test(value), "Use plain words, as the client reads them (for example, Term loan)")
+    .superRefine(claims);
+const chosen = <T extends readonly [string, ...string[]]>(words: T, missing: string) =>
+  z
+    .array(z.enum(words, { error: "Choose from the list" }), { error: missing })
+    .min(1, missing)
+    .max(words.length)
+    .transform((list) => [...new Set(list)]);
+const cents = z
+  .int({ error: "Enter an amount in dollars, such as 4500.00" })
+  .min(0, "Enter an amount of 0 or more")
+  .max(MAX_VALUE_CENTS, "Enter a smaller amount");
+
+const SCOPES = {
+  e_records: scope({}),
+  data_sharing: scope({
+    lender_classes: chosen(LENDER_CLASS_WORDS, "Choose at least one kind of lender"),
+    data_classes: chosen(DATA_CLASS_WORDS, "Choose what is shared").optional(),
+  }),
+  credit_pull: scope({ pull_type: z.enum(["soft", "hard"], { error: "Choose a soft or a hard pull" }) }),
+  application: scope({
+    issuer: plainWords("Enter who receives the application"),
+    product: plainWords("Enter the product applied for"),
+    attested: scope({ monthly_revenue_stated: cents.optional(), annual_income_stated: cents.optional(), monthly_debt_stated: cents.optional() })
+      .refine((figures) => Object.keys(figures).length > 0, "Enter at least one figure, or leave them all blank")
+      .optional(),
+  }),
+  fee_terms: scope({}),
+  texts: scope({}),
+  privacy_notice: scope({}),
+  report_import: scope({}),
+  // FR28: the receiving business's name as shown, checked against that client below and by the database
+  share_summary: scope({
+    target_client_id: recordId("Choose the business that receives the summary"),
+    target_name: z.string({ error: "Choose the business that receives the summary" }).min(1).max(200),
+    reports: z.boolean({ error: "Say whether credit reports are shared" }),
+  }),
+} satisfies Record<AuthKind, z.ZodType>;
+
+const box = <K extends AuthKind>(kind: K) => z.object({ kind: z.literal(kind), scope: SCOPES[kind] });
+const authorizationItem = z.discriminatedUnion(
+  "kind",
+  [
+    box("e_records"),
+    box("data_sharing"),
+    box("credit_pull"),
+    box("application"),
+    box("fee_terms"),
+    box("texts"),
+    box("privacy_notice"),
+    box("report_import"),
+    box("share_summary"),
+  ],
+  { error: "Choose an authorization" },
+);
+
+const createSchema = z
+  .object({
+    client_id: recordId(),
+    contact_id: recordId("Choose a contact"),
+    opportunity_id: recordId().nullable(),
+    documents: z
+      .array(z.object({ title: requiredText("Enter what the client should upload").superRefine(claims), class: z.enum(LINK_CLASSES, { error: "Choose a type" }) }))
+      .max(LINK_MAX_ITEMS),
+    authorizations: z.array(authorizationItem).max(LINK_MAX_ITEMS),
+  })
+  .superRefine((input, ctx) => {
+    const total = input.documents.length + input.authorizations.length;
+    if (total === 0) ctx.addIssue({ code: "custom", path: ["documents"], message: "Choose at least one document or authorization" });
+    if (total > LINK_MAX_ITEMS) ctx.addIssue({ code: "custom", path: ["documents"], message: `A link asks for at most ${LINK_MAX_ITEMS} items` });
+    input.authorizations.forEach((item, i) => {
+      if (item.kind === "application" && item.scope.attested && input.opportunity_id === null) {
+        ctx.addIssue({ code: "custom", path: ["authorizations", i, "scope", "attested"], message: "Attested figures need a deal: make the link from the deal." });
+      }
+      if (item.kind === "share_summary" && item.scope.target_client_id === input.client_id) {
+        ctx.addIssue({ code: "custom", path: ["authorizations", i, "scope", "target_client_id"], message: "Choose another business." });
+      }
+    });
+  });
+
+// Makes a link for the contact (and the deal, when there is one) that asks for these documents and authorizations, live LINK_EXPIRY_DAYS,
+// with its reminder task due in DOCS_REMINDER_DAYS. Returns the link's path, the only time its token is shown.
+export async function createDocumentLink(input: {
+  client_id: number;
+  contact_id: number;
+  opportunity_id: number | null;
+  documents: { title: string; class: VaultClass }[];
+  authorizations: { kind: AuthKind; scope: Record<string, unknown> }[];
+}): Promise<ActionResult<{ link: string }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(createSchema, input);
+    if (data.authorizations.length > 0) {
+      // the database refuses a kind with no published text too (22023); this names it
+      const { data: texts, error } = await supabase.from("authorization_texts").select("kind").eq("client_id", data.client_id);
+      if (error) throw dbFailure(error, "check the authorization texts");
+      const published = new Set((texts ?? []).map((t) => t.kind));
+      const missing = data.authorizations.flatMap((item, i) =>
+        published.has(item.kind) ? [] : [[`authorizations.${i}.kind`, `Publish the ${AUTH_KIND_LABELS[item.kind]} text first, under Settings, Authorizations.`]],
+      );
+      if (missing.length > 0) throw invalid(Object.fromEntries(missing));
+    }
+    for (const [i, item] of data.authorizations.entries()) {
+      if (item.kind !== "share_summary") continue;
+      const { data: target, error } = await supabase.from("clients").select("name").eq("id", item.scope.target_client_id).maybeSingle();
+      if (error) throw dbFailure(error, "check the business that receives the summary");
+      const field = `authorizations.${i}.scope.target_client_id`;
+      if (!target) throw invalid({ [field]: "Choose a business you work with." });
+      if (target.name !== item.scope.target_name) throw invalid({ [field]: "Choose the business again: its name has changed." });
+    }
+
+    const { token, hash } = newLinkToken();
+    const now = Date.now();
+    const { error } = await supabase.rpc("document_link_create", {
+      p_client_id: data.client_id,
+      p_contact_id: data.contact_id,
+      p_opportunity_id: data.opportunity_id as number, // the generated type says number; null makes a link with no deal
+      p_token_hash: hash,
+      p_expires_at: new Date(now + LINK_EXPIRY_DAYS * DAY_MS).toISOString(),
+      p_items: [
+        ...data.documents.map((d) => ({ kind: "document", title: d.title, class: d.class })),
+        ...data.authorizations.map((a) => ({ kind: "authorization", authorization_kind: a.kind, scope: a.scope })),
+      ],
+      p_due_at: new Date(now + DOCS_REMINDER_DAYS * DAY_MS).toISOString(),
+    });
+    // after the checks above, 22023 means the deal is not the contact's (or a text was withdrawn meanwhile, which cannot happen today)
+    if (error?.code === "22023") throw fail("The link could not be made. Check that the deal is this contact's, then try again.");
+    if (error) throw dbFailure(error, "make the link");
+    return { ok: true, data: { link: documentLinkPath(token) } };
+  });
+}
+
+// Turns a link off for good: the client's page then shows that the link is not active. A new link is a new token.
+export async function turnOffDocumentLink(input: { id: number }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(idOnly, input);
+    const { data: rows, error } = await supabase
+      .from("document_links")
+      .update({ revoked_at: new Date().toISOString() })
+      .eq("id", data.id)
+      .is("revoked_at", null)
+      .select("id");
+    return writtenId(rows, error, "turn off the link", "The link is already off.");
+  });
+}
+
+const reviewSchema = z
+  .object({
+    id: recordId(),
+    status: z.enum(["accepted", "replace"], { error: "Choose Accept or Please replace" }),
+    reason: z.string().trim().max(300, "Use 300 characters or fewer").superRefine(claims), // the client reads it (FC32)
+  })
+  .superRefine((input, ctx) => {
+    if (input.status === "replace" && !input.reason) ctx.addIssue({ code: "custom", path: ["reason"], message: "Say what to replace and why" });
+  });
+
+// Accepts a file the client uploaded, or asks for a new one with a reason the client sees on the link's page.
+export async function reviewDocumentRequest(input: { id: number; status: "accepted" | "replace"; reason: string }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(reviewSchema, input);
+    const { error } = await supabase.rpc("document_request_review", { p_request_id: data.id, p_status: data.status, p_reason: data.reason });
+    if (error?.code === "22023") throw fail("Only a file the client has uploaded can be accepted or sent back.");
+    if (error) throw dbFailure(error, "save the review");
+    return { ok: true, data: { id: data.id } };
+  });
+}
+
+const revokeSchema = z.object({ id: recordId(), note: z.string().trim().max(300, "Use 300 characters or fewer") });
+const GRANT_COLUMNS = "id, client_id, contact_id, kind, status, revokes_id, captured_at";
+
+// Records the client's revocation of an authorization. Only a grant still in force (FR25): revoking one a later revocation already
+// withdrew would withdraw every grant given since. The database refuses it too.
+export async function revokeAuthorization(input: { id: number; note: string }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(revokeSchema, input);
+    const { data: grant, error } = await supabase.from("authorizations").select(GRANT_COLUMNS).eq("id", data.id).maybeSingle();
+    if (error) throw dbFailure(error, "check the authorization");
+    if (!grant) throw fail("Authorization not found.");
+    if (grant.contact_id === null) throw fail(NOT_IN_FORCE);
+    const { data: revocations, error: readError } = await supabase
+      .from("authorizations")
+      .select(GRANT_COLUMNS)
+      .match({ client_id: grant.client_id, contact_id: grant.contact_id, kind: grant.kind, status: "revoked" });
+    if (readError) throw dbFailure(readError, "check the authorization");
+    if (!inForce(grant, revocations ?? [])) throw fail(NOT_IN_FORCE);
+    const { data: id, error: revokeError } = await supabase.rpc("authorization_revoke", { p_authorization_id: grant.id, p_note: data.note });
+    if (revokeError?.code === "22023") throw fail(NOT_IN_FORCE);
+    if (revokeError) throw dbFailure(revokeError, "revoke the authorization");
+    return { ok: true, data: { id } };
+  });
+}

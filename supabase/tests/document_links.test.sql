@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(170);
+select plan(182);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -129,8 +129,8 @@ select is((select row(l.client_id = fx.a, l.contact_id = fx.ca, l.opportunity_id
   '(t,t,t,0,,44444444-4444-4444-4444-444444444444)', 'the link is on the client, contact and deal, made by the caller, with no upload yet');
 select lives_ok($$select document_link_create(a, ca, deal, sha256('tok2'::bytea), now() + interval '14 days',
   '[{"kind":"authorization","authorization_kind":"texts"},{"kind":"document","title":"Photo ID","class":"identity"},
-    {"kind":"authorization","authorization_kind":"application","scope":{"attested":{"monthly_revenue_stated":5000000}}},
-    {"kind":"authorization","authorization_kind":"data_sharing"},{"kind":"document","title":" Tax return ","class":"tax_return"}]',
+    {"kind":"authorization","authorization_kind":"application","scope":{"issuer":"First Bank","attested":{"monthly_revenue_stated":5000000}}},
+    {"kind":"authorization","authorization_kind":"data_sharing","scope":{"lender_classes":["Banks"]}},{"kind":"document","title":" Tax return ","class":"tax_return"}]',
   now() + interval '2 days') from fx$$, 'a link asks for several documents and authorizations');
 select is(pg_temp.requests('tok2'),
   '1:document:identity:Photo ID:needed,2:document:tax_return:Tax return:needed,3:authorization:data_sharing:Sharing with lenders:needed,'
@@ -158,7 +158,7 @@ select throws_ok($$select document_link_create(a, ca, deal, sha256('x5'::bytea),
   '[{"kind":"authorization","authorization_kind":"application","scope":{"attested":{"monthly_revenue_stated":"5000000"}}}]', null) from fx$$,
   '22023', null, 'attested figures are integer cents');
 select throws_ok($$select document_link_create(a, ca, deal, sha256('x6'::bytea), now() + interval '14 days',
-  '[{"kind":"authorization","authorization_kind":"application","scope":{"attested":{"credit_score":700}}}]', null) from fx$$,
+  '[{"kind":"authorization","authorization_kind":"application","scope":{"issuer":"First Bank","attested":{"credit_score":700}}}]', null) from fx$$,
   '23514', null, 'only revenue, income and debt are attested');
 select throws_ok($$select document_link_create(a, ca, null, sha256('x7'::bytea), now() + interval '14 days',
   '[{"kind":"authorization","authorization_kind":"application","scope":{"attested":{"monthly_revenue_stated":5000000}}}]', null) from fx$$,
@@ -202,7 +202,7 @@ select throws_ok($$insert into document_requests (client_id, link_id, kind, posi
   from document_links l, fx where l.token_hash = sha256('tok3'::bytea)$$,
   '23514', null, 'the allow-list also holds for a direct insert');
 select throws_ok($$select document_link_create(a, ca, deal, sha256('x19'::bytea), now() + interval '14 days',
-  '[{"kind":"authorization","authorization_kind":"application","scope":{"attested":{}}}]', null) from fx$$,
+  '[{"kind":"authorization","authorization_kind":"application","scope":{"issuer":"First Bank","attested":{}}}]', null) from fx$$,
   '23514', null, 'an empty attestation is refused');
 select throws_ok($$select document_link_create(a, ca, null, sha256('x20'::bytea), now() + interval '1 year 1 day',
   '[{"kind":"document","title":"Bank statements","class":"bank_statement"}]', null) from fx$$,
@@ -239,7 +239,7 @@ select throws_ok(pg_temp.bad_scope('application', '{"attested": {"monthly_revenu
   'an attested figure is a number, not a list');
 select lives_ok($$select document_link_create(a, ca, deal, sha256('good-scopes'::bytea), now() + interval '14 days',
   jsonb_build_array(
-    jsonb_build_object('kind', 'authorization', 'authorization_kind', 'share_summary', 'scope', jsonb_build_object('target_client_id', a, 'reports', true)),
+    jsonb_build_object('kind', 'authorization', 'authorization_kind', 'share_summary', 'scope', jsonb_build_object('target_client_id', a, 'target_name', 'A', 'reports', true)),
     '{"kind": "authorization", "authorization_kind": "credit_pull", "scope": {"pull_type": "soft"}}'::jsonb,
     '{"kind": "authorization", "authorization_kind": "data_sharing", "scope": {"lender_ids": [7, 8], "lender_classes": ["mca"], "data_classes": ["bank_statement"]}}'::jsonb,
     '{"kind": "authorization", "authorization_kind": "application", "scope": {"lender_ids": [7], "product": "Term loan", "issuer": "First Bank", "attested": {"monthly_revenue_stated": 4000000}}}'::jsonb),
@@ -249,7 +249,7 @@ select throws_ok($$select document_link_create(a, ca, null, sha256('x22'::bytea)
   '22023', null, 'a document item takes no scope');
 select throws_ok($$select document_link_create(a, ca, null, sha256('x23'::bytea), now() + interval '14 days',
   (select jsonb_build_array(jsonb_build_object('kind', 'authorization', 'authorization_kind', 'data_sharing',
-                                               'scope', jsonb_build_object('lender_ids', jsonb_agg(100000000 + n))))
+                                               'scope', jsonb_build_object('lender_classes', '["mca"]'::jsonb, 'lender_ids', jsonb_agg(100000000 + n))))
    from generate_series(1, 600) n), null) from fx$$,
   '23514', null, 'a request scope is at most 6000 bytes');
 select throws_ok($$insert into document_links (client_id, contact_id, token_hash, expires_at, created_by, created_at)
@@ -259,6 +259,18 @@ select lives_ok($$insert into document_links (client_id, contact_id, token_hash,
   select a, ca, sha256('x25'::bytea), now() + interval '1 day', '44444444-4444-4444-4444-444444444444', '2000-01-01' from fx$$,
   'a member''s link insert');
 select is((select created_at from document_links where token_hash = sha256('x25'::bytea)), now(), 'its creation time is now, whatever was sent');
+-- Task 13: every box names its recipient (authorization_scope_required, 23514 for every writer), and the receiving business is shown
+-- by its own name (FR28, 22023); a list of names is never empty and a name never blank (22023)
+select throws_ok(pg_temp.bad_scope('share_summary', jsonb_build_object('target_client_id', (select a from fx), 'target_name', 'Another business', 'reports', true)),
+  '22023', null, 'the receiving business is named by its own name (FR28)');
+select throws_ok(pg_temp.bad_scope('share_summary', jsonb_build_object('target_client_id', (select a from fx), 'reports', true)), '23514', null,
+  'a summary names the business that receives it');
+select throws_ok(pg_temp.bad_scope('share_summary', jsonb_build_object('target_client_id', (select a from fx), 'target_name', '  ')), '22023', null,
+  'the receiving business''s name is not blank');
+select throws_ok(pg_temp.bad_scope('data_sharing', '{"data_classes": ["Bank statements"]}'), '23514', null, 'data sharing names the kinds of lender');
+select throws_ok(pg_temp.bad_scope('data_sharing', '{"lender_classes": []}'), '22023', null, 'an empty list of lenders names no one');
+select throws_ok(pg_temp.bad_scope('application', '{"product": "Term loan"}'), '23514', null, 'an application names who receives it');
+select throws_ok(pg_temp.bad_scope('application', '{"issuer": " ", "product": "Term loan"}'), '22023', null, 'an issuer is not blank');
 
 -- the link's columns: only its expiry changes, and it is turned off once
 select lives_ok($$update document_links set expires_at = now() + interval '7 days' where token_hash = sha256('tok'::bytea)$$,
@@ -383,6 +395,10 @@ select throws_ok($$insert into document_requests (client_id, link_id, kind, posi
   select l.client_id, l.id, 'authorization', 2, 'share_summary', t.id, jsonb_build_object('target_client_id', fx.c)
   from document_links l, fx, authorization_texts t where l.token_hash = sha256('tok3'::bytea) and t.kind = 'share_summary'$$,
   '22023', null, 'a member''s direct insert cannot point target_client_id at a client they do not reach');
+select throws_ok($$insert into document_requests (client_id, link_id, kind, position, authorization_kind, text_id, scope)
+  select l.client_id, l.id, 'authorization', 2, 'share_summary', t.id, jsonb_build_object('target_client_id', fx.a, 'target_name', 'Not A')
+  from document_links l, fx, authorization_texts t where l.token_hash = sha256('tok3'::bytea) and t.kind = 'share_summary'$$,
+  '22023', null, 'nor show the receiving business under another name (FR28)');
 reset role;
 set local request.jwt.claims = '';
 set local role service_role;
@@ -400,6 +416,10 @@ select throws_ok($$update document_requests set client_id = (select c from fx) w
   'a request stays on its client');
 select throws_ok($$delete from document_requests where id = (select bank from lx)$$, '42501', null, 'the service role deletes no request');
 select throws_ok($$delete from document_links where id = (select link3 from lx)$$, '42501', null, 'the service role deletes no link');
+select throws_ok($$insert into document_requests (client_id, link_id, kind, position, authorization_kind, text_id, scope)
+  select l.client_id, l.id, 'authorization', 2, 'data_sharing', fx.ds2, '{"data_classes": ["Bank statements"]}'
+  from document_links l, fx where l.token_hash = sha256('tok3'::bytea)$$,
+  '23514', null, 'the recipient check holds for the service role too');
 reset role;
 
 -- the client uploads the replacement
@@ -453,7 +473,7 @@ select is((select char_length(user_agent) from authorizations where kind = 'text
 select is((select custom ->> 'monthly_revenue_stated' from opportunities where id = (select deal from fx)), '5000000',
   'a new attestation updates the attested figures');
 select is((select scope - 'signer' from authorizations where kind = 'application' order by id desc limit 1),
-  jsonb_build_object('attested', jsonb_build_object('monthly_revenue_stated', 5000000), 'opportunity_id', (select deal from fx)),
+  jsonb_build_object('issuer', 'First Bank', 'attested', jsonb_build_object('monthly_revenue_stated', 5000000), 'opportunity_id', (select deal from fx)),
   'an application grant names its deal and the attested figures');
 do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
 select throws_ok($$update opportunities set custom = custom || '{"monthly_revenue_stated": 6000000}' where id = (select deal from fx)$$, 'CR021', null,
@@ -462,16 +482,16 @@ select throws_ok($$update opportunities set custom = custom || '{"monthly_revenu
 -- ---------------------------------------------------------------- fix round 1: the lock per figure, the deal at tick time, the signer
 -- link 4 attests the debt only; links 5 and 6 test the deal when the client ticks; link 7 is Dee's (no deal)
 select lives_ok($$select document_link_create(a, ca, deal, sha256('tok4'::bytea), now() + interval '14 days',
-  '[{"kind":"authorization","authorization_kind":"application","scope":{"attested":{"monthly_debt_stated":100000}}}]', null) from fx$$,
+  '[{"kind":"authorization","authorization_kind":"application","scope":{"issuer":"First Bank","attested":{"monthly_debt_stated":100000}}}]', null) from fx$$,
   'a link asks to attest the debt only');
 select lives_ok($$select document_link_create(a, ca, deal, sha256('tok5'::bytea), now() + interval '14 days',
-  '[{"kind":"authorization","authorization_kind":"application","scope":{"lender_ids":[7],"product":"Term loan"}}]', null) from fx$$,
+  '[{"kind":"authorization","authorization_kind":"application","scope":{"lender_ids":[7],"product":"Term loan","issuer":"First Bank"}}]', null) from fx$$,
   'a link asks for an application authorization');
 select lives_ok($$select document_link_create(a, cb, dealb, sha256('tok6'::bytea), now() + interval '14 days',
-  '[{"kind":"authorization","authorization_kind":"application","scope":{"attested":{"monthly_revenue_stated":4000000}}}]', null) from fx$$,
+  '[{"kind":"authorization","authorization_kind":"application","scope":{"issuer":"First Bank","attested":{"monthly_revenue_stated":4000000}}}]', null) from fx$$,
   'a link on Ben''s deal asks to attest a figure');
 select lives_ok($$select document_link_create(a, cd, null, sha256('tok7'::bytea), now() + interval '14 days',
-  '[{"kind":"authorization","authorization_kind":"data_sharing"}]', null) from fx$$, 'a link for Dee');
+  '[{"kind":"authorization","authorization_kind":"data_sharing","scope":{"lender_classes":["Banks"]}}]', null) from fx$$, 'a link for Dee');
 reset role;
 set local request.jwt.claims = '';
 set local role service_role;
@@ -555,8 +575,8 @@ select throws_ok($$update opportunities set custom = custom || '{"monthly_debt_s
 -- the largest signer on a scope near its cap still fits an authorization (fix round 2, item 4)
 select lives_ok($$select document_link_create(a, ce, null, sha256('tok8'::bytea), now() + interval '14 days',
   (select jsonb_build_array(jsonb_build_object('kind', 'authorization', 'authorization_kind', 'data_sharing',
-                                               'scope', jsonb_build_object('lender_ids', jsonb_agg(100000000 + n))))
-   from generate_series(1, 543) n), null) from fx$$, 'a link for Eve with a scope near the cap');
+                                               'scope', jsonb_build_object('lender_classes', '["mca"]'::jsonb, 'lender_ids', jsonb_agg(100000000 + n))))
+   from generate_series(1, 541) n), null) from fx$$, 'a link for Eve with a scope near the cap');
 reset role;
 select ok((select octet_length(r.scope::text) between 5900 and 6000 from document_requests r join document_links l on l.id = r.link_id
            where l.token_hash = sha256('tok8'::bytea)), 'the request scope is just under 6000 bytes');
@@ -641,6 +661,18 @@ select is((select array_agg(has_function_privilege(r, 'public.authorization_scop
            from unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, true, true], 'the scope allow-list is readable by members and the service role, whose writes its check runs for');
 select is(public.authorization_scope_keys('application'), array['attested', 'issuer', 'lender_ids', 'product'], 'the application allow-list');
+-- Task 13
+select is(public.authorization_scope_keys('share_summary'), array['reports', 'target_client_id', 'target_name'],
+  'share_summary may name the receiving business (FR28)');
+select is(array(select k || ':' || array_to_string(public.authorization_scope_required(k), '+')
+                from unnest(array['e_records', 'data_sharing', 'credit_pull', 'application', 'fee_terms', 'texts', 'privacy_notice',
+                                  'report_import', 'share_summary']) k),
+  array['e_records:', 'data_sharing:lender_classes', 'credit_pull:', 'application:issuer', 'fee_terms:', 'texts:', 'privacy_notice:',
+        'report_import:', 'share_summary:target_client_id+target_name'],
+  'the recipient each kind of box must name');
+select is((select array_agg(has_function_privilege(r, 'public.authorization_scope_required(text)', 'execute') order by r)
+           from unnest(array['anon', 'authenticated', 'service_role']) r),
+  array[false, true, true], 'the recipient list is readable by members and the service role, whose writes its check runs for');
 -- fix round 2
 select is(array[has_table_privilege('service_role', 'public.document_links', 'delete'), has_table_privilege('service_role', 'public.document_requests', 'delete'),
                 has_table_privilege('authenticated', 'public.document_links', 'delete'), has_table_privilege('authenticated', 'public.document_requests', 'delete')],

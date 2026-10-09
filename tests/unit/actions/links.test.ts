@@ -1,0 +1,310 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+vi.mock("@/lib/supabase/server", async () => {
+  const { fake } = await import("./fake-supabase");
+  return { createServerSupabase: async () => fake.client() };
+});
+
+import { createDocumentLink, reviewDocumentRequest, revokeAuthorization, turnOffDocumentLink } from "@/lib/actions/links";
+import { AUTH_KINDS, AUTH_SCOPE_KEYS, AUTH_SCOPE_REQUIRED, DATA_CLASS_WORDS, inForce, LENDER_CLASS_WORDS } from "@/lib/funding/authorizations";
+import { claimProblems } from "@/lib/funding/claims";
+import { LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
+import { isLinkToken, tokenHash } from "@/lib/proposals/token";
+import { checklistRequests, classForTitle } from "@/lib/vault/files";
+import { fake } from "./fake-supabase";
+
+// The staff side of the document link (Funding Task 13): make a link with its requested documents and authorizations, review what the
+// client uploads, turn a link off, and record a client's revocation.
+const M = "11111111-1111-1111-1111-111111111111";
+const NOW = new Date("2026-10-09T15:00:00Z");
+const base = { client_id: 7, contact_id: 5, opportunity_id: 21 };
+const documents = [
+  { title: "3 to 6 months of business bank statements, all pages", class: "bank_statement" as const },
+  { title: "A government ID for every owner", class: "identity" as const },
+];
+const link = (extra: Partial<Parameters<typeof createDocumentLink>[0]> = {}) => createDocumentLink({ ...base, documents, authorizations: [], ...extra });
+const sharing = { kind: "data_sharing" as const, scope: { lender_classes: ["Banks and SBA lenders"], data_classes: ["Bank statements"] } };
+const summary = (scope: Record<string, unknown>) => ({ kind: "share_summary" as const, scope: { target_client_id: 9, target_name: "Trifecta Funding", reports: false, ...scope } });
+const invalidOnly = (fieldErrors: Record<string, unknown>) => ({ ok: false, error: "Check the highlighted fields.", fieldErrors });
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  fake.reset();
+  fake.user = { id: M };
+  fake.ok("rpc.document_link_create", 41);
+  fake.ok("authorization_texts.select", AUTH_KINDS.map((kind) => ({ kind })));
+  fake.ok("clients.select", { name: "Trifecta Funding" });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+// ---------------------------------------------------------------- making a link
+
+test("a new link expires in 14 days and its reminder is due in 2", async () => {
+  expect(await link()).toMatchObject({ ok: true });
+  expect(fake.one("rpc.document_link_create").payload).toMatchObject({
+    p_expires_at: "2026-10-23T15:00:00.000Z",
+    p_due_at: "2026-10-11T15:00:00.000Z",
+  });
+});
+
+test("the token is returned once and never sent to the database", async () => {
+  const error = vi.spyOn(console, "error");
+  const log = vi.spyOn(console, "log");
+  const result = await link();
+  if (!result.ok) throw new Error(result.error);
+  const token = /^\/d\/(.+)$/.exec(result.data.link)?.[1] ?? "";
+  expect(isLinkToken(token)).toBe(true);
+  const { payload } = fake.one("rpc.document_link_create");
+  expect(payload).toMatchObject({ p_token_hash: tokenHash(token) });
+  expect(JSON.stringify(fake.calls)).not.toContain(token);
+  expect([...error.mock.calls, ...log.mock.calls].flat().join(" ")).not.toContain(token);
+  const again = await link();
+  expect(again.ok && again.data.link).not.toBe(result.data.link); // every link has its own token
+});
+
+test("the items go to the database as asked: documents in order, then each authorization with its typed scope", async () => {
+  await link({ opportunity_id: 21, authorizations: [sharing, { kind: "credit_pull", scope: { pull_type: "soft" } }, { kind: "texts", scope: {} }] });
+  expect(fake.one("rpc.document_link_create").payload).toMatchObject({
+    p_client_id: 7,
+    p_contact_id: 5,
+    p_opportunity_id: 21,
+    p_items: [
+      { kind: "document", title: documents[0]!.title, class: "bank_statement" },
+      { kind: "document", title: documents[1]!.title, class: "identity" },
+      { kind: "authorization", authorization_kind: "data_sharing", scope: sharing.scope },
+      { kind: "authorization", authorization_kind: "credit_pull", scope: { pull_type: "soft" } },
+      { kind: "authorization", authorization_kind: "texts", scope: {} },
+    ],
+  });
+});
+
+test("only one reminder task is created: the database function's", async () => {
+  await link();
+  expect(fake.calls.filter((c) => c.key.startsWith("tasks."))).toEqual([]);
+  expect(fake.all("rpc.document_link_create")).toHaveLength(1);
+});
+
+test("a requested title or a replace reason that names a tool or promises approval is a field error, before any call", async () => {
+  const titled = await link({ documents: [documents[0]!, { title: "Bank statements for our AI review", class: "bank_statement" }] });
+  expect(titled).toEqual(invalidOnly({ "documents.1.title": claimProblems("Bank statements for our AI review")[0] }));
+  const promised = await reviewDocumentRequest({ id: 3, status: "replace", reason: "Send page 2 and approval is guaranteed" });
+  expect(promised).toEqual(invalidOnly({ reason: claimProblems("Send page 2 and approval is guaranteed")[0] }));
+  expect(fake.calls).toEqual([]);
+});
+
+test("a link asks for 1 to LINK_MAX_ITEMS items, documents and authorizations together", async () => {
+  const many = Array.from({ length: LINK_MAX_ITEMS }, (_, i) => ({ title: `Page ${i + 1}`, class: "business_document" as const }));
+  expect(await link({ documents: [] })).toMatchObject({ ok: false, fieldErrors: { documents: "Choose at least one document or authorization" } });
+  expect(await link({ documents: many, authorizations: [{ kind: "texts", scope: {} }] })).toMatchObject({
+    ok: false,
+    fieldErrors: { documents: `A link asks for at most ${LINK_MAX_ITEMS} items` },
+  });
+  expect(fake.calls).toEqual([]);
+  expect(await link({ documents: many })).toMatchObject({ ok: true });
+});
+
+test("a document is one of the classes a client uploads", async () => {
+  expect(await link({ documents: [{ title: "Broker kit", class: "broker_kit" as "identity" }] })).toMatchObject({
+    ok: false,
+    fieldErrors: { "documents.0.class": "Choose a type" },
+  });
+  expect(fake.calls).toEqual([]);
+});
+
+// ---------------------------------------------------------------- every scope value typed (Task 11 fix round 2, FR27, FR28)
+
+test.each([
+  ["a pull type other than soft or hard", { kind: "credit_pull", scope: { pull_type: "medium" } }, "authorizations.0.scope.pull_type"],
+  ["no pull type", { kind: "credit_pull", scope: {} }, "authorizations.0.scope.pull_type"],
+  ["reports as a word", summary({ reports: "yes" }), "authorizations.0.scope.reports"],
+  ["a lender class as a code", { kind: "data_sharing", scope: { lender_classes: ["mca"] } }, "authorizations.0.scope.lender_classes.0"],
+  ["a data class off the list", { kind: "data_sharing", scope: { lender_classes: ["Card issuers"], data_classes: ["bank_statement"] } }, "authorizations.0.scope.data_classes.0"],
+  ["an empty list of lenders", { kind: "data_sharing", scope: { lender_classes: [] } }, "authorizations.0.scope.lender_classes"],
+  ["lender ids, which the page cannot name yet", { kind: "data_sharing", scope: { lender_classes: ["Card issuers"], lender_ids: [4] } }, "authorizations.0.scope"],
+  ["a product as a code", { kind: "application", scope: { issuer: "First Street Bank", product: "mca" } }, "authorizations.0.scope.product"],
+  ["a product with an underscore", { kind: "application", scope: { issuer: "First Street Bank", product: "Term_loan" } }, "authorizations.0.scope.product"],
+  ["an issuer that promises", { kind: "application", scope: { issuer: "Guaranteed Approval Bank", product: "Term loan" } }, "authorizations.0.scope.issuer"],
+  ["no product", { kind: "application", scope: { issuer: "First Street Bank" } }, "authorizations.0.scope.product"],
+  ["a figure in dollars, not whole cents", { kind: "application", scope: { issuer: "First Street Bank", product: "Term loan", attested: { monthly_revenue_stated: 4500.5 } } }, "authorizations.0.scope.attested.monthly_revenue_stated"],
+  ["a negative figure", { kind: "application", scope: { issuer: "First Street Bank", product: "Term loan", attested: { monthly_debt_stated: -1 } } }, "authorizations.0.scope.attested.monthly_debt_stated"],
+  ["an unreadable figure", { kind: "application", scope: { issuer: "First Street Bank", product: "Term loan", attested: { monthly_debt_stated: null } } }, "authorizations.0.scope.attested.monthly_debt_stated"],
+  ["a figure that is not attested", { kind: "application", scope: { issuer: "First Street Bank", product: "Term loan", attested: { credit_score: 700 } } }, "authorizations.0.scope.attested"],
+  ["an empty attestation", { kind: "application", scope: { issuer: "First Street Bank", product: "Term loan", attested: {} } }, "authorizations.0.scope.attested"],
+  ["a target that is not an id", summary({ target_client_id: "9" }), "authorizations.0.scope.target_client_id"],
+  ["no target name", { kind: "share_summary", scope: { target_client_id: 9, reports: true } }, "authorizations.0.scope.target_name"],
+  ["the link's own client as the target", summary({ target_client_id: 7 }), "authorizations.0.scope.target_client_id"],
+  ["a scope on a kind that takes none", { kind: "texts", scope: { pull_type: "soft" } }, "authorizations.0.scope"],
+  ["an unknown kind", { kind: "payday", scope: {} }, "authorizations.0.kind"],
+])("%s is a field error, before any call", async (_, authorization, path) => {
+  const result = await link({ authorizations: [authorization as never] });
+  expect(result).toMatchObject({ ok: false, fieldErrors: { [path]: expect.any(String) } });
+  expect(fake.calls).toEqual([]);
+});
+
+test("attested figures need the deal they are for", async () => {
+  const application = { kind: "application" as const, scope: { issuer: "First Street Bank", product: "Term loan", attested: { monthly_revenue_stated: 4500000 } } };
+  expect(await link({ opportunity_id: null, authorizations: [application] })).toMatchObject({
+    ok: false,
+    fieldErrors: { "authorizations.0.scope.attested": "Attested figures need a deal: make the link from the deal." },
+  });
+  expect(fake.calls).toEqual([]);
+  expect(await link({ authorizations: [application] })).toMatchObject({ ok: true });
+});
+
+test("the TypeScript allow-list types every key: a key outside it, or a missing required key, is refused (the integration test ties both lists to SQL)", async () => {
+  const good: Record<string, Record<string, unknown>> = {
+    data_sharing: sharing.scope,
+    credit_pull: { pull_type: "hard" },
+    application: { issuer: "First Street Bank", product: "Term loan" },
+    share_summary: summary({}).scope,
+  };
+  for (const kind of AUTH_KINDS) {
+    const scope = good[kind] ?? {};
+    expect(await link({ authorizations: [{ kind, scope }] }), kind).toMatchObject({ ok: true });
+    expect(await link({ authorizations: [{ kind, scope: { ...scope, signer: { name: "Someone" } } }] }), kind).toMatchObject({ ok: false });
+    for (const key of AUTH_SCOPE_REQUIRED[kind]) {
+      expect(AUTH_SCOPE_KEYS[kind]).toContain(key);
+      const without = Object.fromEntries(Object.entries(scope).filter(([name]) => name !== key));
+      expect(await link({ authorizations: [{ kind, scope: without }] }), `${kind} without ${key}`).toMatchObject({ ok: false });
+    }
+  }
+});
+
+test("FR28: the summary names the receiving business by its own name, read from the database", async () => {
+  expect(await link({ authorizations: [summary({ reports: true })] })).toMatchObject({ ok: true });
+  expect(fake.one("clients.select").filters).toContainEqual(["eq", "id", 9]);
+  expect(fake.one("rpc.document_link_create").payload).toMatchObject({
+    p_items: expect.arrayContaining([{ kind: "authorization", authorization_kind: "share_summary", scope: { target_client_id: 9, target_name: "Trifecta Funding", reports: true } }]),
+  });
+  fake.reset();
+  fake.user = { id: M };
+  fake.ok("authorization_texts.select", [{ kind: "share_summary" }]);
+  fake.ok("clients.select", { name: "Trifecta Funding LLC" });
+  expect(await link({ authorizations: [summary({})] })).toEqual(
+    invalidOnly({ "authorizations.0.scope.target_client_id": "Choose the business again: its name has changed." }),
+  );
+  fake.ok("clients.select", null);
+  expect(await link({ authorizations: [summary({})] })).toEqual(invalidOnly({ "authorizations.0.scope.target_client_id": "Choose a business you work with." }));
+  expect(fake.all("rpc.document_link_create")).toEqual([]);
+});
+
+test("an authorization whose text is not published yet is named before any write", async () => {
+  fake.ok("authorization_texts.select", [{ kind: "texts" }]);
+  expect(await link({ authorizations: [{ kind: "texts", scope: {} }, sharing] })).toEqual(
+    invalidOnly({ "authorizations.1.kind": "Publish the Sharing with lenders text first, under Settings, Authorizations." }),
+  );
+  expect(fake.all("rpc.document_link_create")).toEqual([]);
+});
+
+test("database refusals show plain words, never the database text", async () => {
+  fake.fail("rpc.document_link_create", { code: "22023", message: "the deal is not the contact's" });
+  expect(await link()).toEqual({ ok: false, error: "The link could not be made. Check that the deal is this contact's, then try again." });
+  fake.fail("rpc.document_link_create", { code: "CR020", message: "sensitive" });
+  expect(await link()).toEqual({ ok: false, error: "Sensitive number: store it in the vault" });
+  fake.fail("rpc.document_request_review", { code: "22023", message: "accept a received file, or ask to replace it with a reason" });
+  expect(await reviewDocumentRequest({ id: 3, status: "accepted", reason: "" })).toEqual({
+    ok: false,
+    error: "Only a file the client has uploaded can be accepted or sent back.",
+  });
+});
+
+// ---------------------------------------------------------------- reviewing, turning off
+
+test("Please replace needs a reason", async () => {
+  expect(await reviewDocumentRequest({ id: 3, status: "replace", reason: "  " })).toEqual(invalidOnly({ reason: "Say what to replace and why" }));
+  expect(fake.calls).toEqual([]);
+  expect(await reviewDocumentRequest({ id: 3, status: "replace", reason: " Page 2 is missing " })).toEqual({ ok: true, data: { id: 3 } });
+  expect(fake.one("rpc.document_request_review").payload).toEqual({ p_request_id: 3, p_status: "replace", p_reason: "Page 2 is missing" });
+});
+
+test("Turn off link sets the time once; a link already off says so", async () => {
+  fake.ok("document_links.update", [{ id: 41 }]);
+  expect(await turnOffDocumentLink({ id: 41 })).toEqual({ ok: true, data: { id: 41 } });
+  const call = fake.one("document_links.update");
+  expect(call.payload).toEqual({ revoked_at: NOW.toISOString() });
+  expect(call.filters).toEqual([["eq", "id", 41], ["is", "revoked_at", null]]);
+  fake.ok("document_links.update", []);
+  expect(await turnOffDocumentLink({ id: 41 })).toEqual({ ok: false, error: "The link is already off." });
+});
+
+// ---------------------------------------------------------------- revoking (FR25)
+
+const grant = { id: 30, client_id: 7, contact_id: 5, kind: "data_sharing", status: "granted", revokes_id: null, captured_at: "2026-10-01T10:00:00+00:00" };
+const revocation = (at: string, revokes: number) => ({ id: 31, client_id: 7, contact_id: 5, kind: "data_sharing", status: "revoked", revokes_id: revokes, captured_at: at });
+
+test("a grant in force is revoked with the note", async () => {
+  fake.okOnce("authorizations.select", grant);
+  fake.okOnce("authorizations.select", []);
+  fake.ok("rpc.authorization_revoke", 32);
+  expect(await revokeAuthorization({ id: 30, note: " Client called " })).toEqual({ ok: true, data: { id: 32 } });
+  expect(fake.one("rpc.authorization_revoke").payload).toEqual({ p_authorization_id: 30, p_note: "Client called" });
+});
+
+test("FR25: a grant already withdrawn, directly or by a later revocation of its kind, is not revoked again", async () => {
+  for (const rows of [[revocation("2026-10-02T10:00:00+00:00", 29)], [revocation("2026-10-01T09:00:00+00:00", 30)]]) {
+    fake.reset();
+    fake.user = { id: M };
+    fake.okOnce("authorizations.select", grant);
+    fake.okOnce("authorizations.select", rows);
+    expect(await revokeAuthorization({ id: 30, note: "" })).toEqual({ ok: false, error: "This authorization is no longer in force, so there is nothing to revoke." });
+    expect(fake.all("rpc.authorization_revoke")).toEqual([]);
+  }
+  fake.reset();
+  fake.user = { id: M };
+  fake.okOnce("authorizations.select", grant);
+  fake.okOnce("authorizations.select", []);
+  fake.fail("rpc.authorization_revoke", { code: "22023", message: "only a grant still in force can be revoked" });
+  expect(await revokeAuthorization({ id: 30, note: "" })).toEqual({ ok: false, error: "This authorization is no longer in force, so there is nothing to revoke." });
+});
+
+test("inForce reads FR25 as the database does", () => {
+  expect(inForce(grant, [])).toBe(true);
+  expect(inForce(grant, [revocation("2026-10-01T09:00:00+00:00", 29)])).toBe(true); // an earlier revocation of an older grant
+  expect(inForce(grant, [revocation("2026-10-01T09:00:00+00:00", 30)])).toBe(false); // one pointing at it
+  expect(inForce(grant, [revocation("2026-10-02T10:00:00+00:00", 29)])).toBe(false); // a later one of the same contact and kind
+  expect(inForce(grant, [{ ...revocation("2026-10-02T10:00:00+00:00", 29), kind: "texts" }])).toBe(true);
+  expect(inForce({ ...grant, contact_id: null }, [])).toBe(false); // a deleted contact's grant is never in force
+  expect(inForce({ ...grant, status: "revoked" }, [])).toBe(false);
+});
+
+// ---------------------------------------------------------------- the words the client reads, and the checklist prefill
+
+test("the kinds of lender and of data are plain words that pass the claims check", () => {
+  for (const words of [...LENDER_CLASS_WORDS, ...DATA_CLASS_WORDS]) {
+    expect(claimProblems(words), words).toEqual([]);
+    expect(words).toMatch(/^[A-Z]/);
+    expect(words.length).toBeLessThanOrEqual(60);
+  }
+});
+
+test("a requested document's class comes from its title (FC34)", () => {
+  expect(classForTitle("3 to 6 months of business bank statements, all pages")).toBe("bank_statement");
+  expect(classForTitle("A government ID for every owner")).toBe("identity");
+  expect(classForTitle("A photo ID")).toBe("identity");
+  expect(classForTitle("The last business tax return")).toBe("tax_return");
+  expect(classForTitle("Your credit report")).toBe("credit_report");
+  expect(classForTitle("The operating agreement")).toBe("business_document");
+  expect(classForTitle("Idaho registration")).toBe("business_document");
+});
+
+test("the stage checklist's Collect items become the requests offered, conditional ones unticked", () => {
+  expect(
+    checklistRequests([
+      "Collect the EIN confirmation letter",
+      "Collect a government ID for every owner",
+      "Get the owner's credit report authorization",
+      "SBA deal: collect SBA Forms 1919 and 413 and the lender's list",
+      "Send the client the document link",
+    ]),
+  ).toEqual([
+    { title: "The EIN confirmation letter", class: "business_document", checked: true },
+    { title: "A government ID for every owner", class: "identity", checked: true },
+    { title: "SBA deal: SBA Forms 1919 and 413 and the lender's list", class: "business_document", checked: false },
+  ]);
+});

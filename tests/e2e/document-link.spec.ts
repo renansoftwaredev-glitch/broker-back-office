@@ -1,16 +1,18 @@
 import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContextOptions, expect, type Page, test } from "@playwright/test";
+import { AUTH_KIND_LABELS } from "../../src/lib/funding/authorizations";
 import { claimProblems } from "../../src/lib/funding/claims";
 import { LINK_COPY } from "../../src/lib/funding/templates";
 import { fromBase64, unseal, unwrapKey } from "../../src/lib/vault/crypto";
 import { documentContext } from "../../src/lib/vault/files";
-import { type Credentials, deleteE2eAuthorizations, hydrated, localQuery } from "./helpers";
+import { type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa } from "./helpers";
 import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, expireDocumentLink, LINK_TEXTS, seedDocumentLink, vaultObject } from "./users";
 
 // The client's document link, /d/<token> (Funding Task 12), opened in fresh browser contexts with no login. This spec's own owner (with
-// a TOTP factor of its own) makes the funding client; the link is seeded with the service role (the staff screen is Task 13). The data
-// sharing box is given here, so its authorization is removed as the superuser before the client is (FR26: deleteE2eAuthorizations, also
-// run by global setup after a crashed run).
+// a TOTP factor of its own) makes the funding client; the first link is seeded with the service role, and the owner makes another one on
+// the deal page (Task 13), signed in once in a context of its own. The data sharing box is given and revoked here, so those
+// authorizations are removed as the superuser before the client is (FR26: deleteE2eAuthorizations, also run by global setup after a
+// crashed run).
 const ownerEmail = "e2e-document-link-owner@example.com";
 const CLIENT = "E2E Document Link";
 const TITLE = `${LINK_COPY.heading} ${CLIENT}`;
@@ -19,6 +21,10 @@ const GIF = Buffer.from("GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\
 let owner: Credentials;
 let clientId = 0;
 let seeded: { token: string; dealId: number; contactId: number };
+let staff: Page | null = null; // the owner, signed in once for the staff tests (a TOTP code is not used twice)
+let madeUrl = ""; // the link the owner made on the deal page (Task 13)
+const ID_TITLE = "A government ID for every owner"; // two of the docs_needed stage's "Collect …" items
+const STATEMENTS_TITLE = "3 to 6 months of business bank statements, all pages";
 
 async function axe(page: Page) {
   const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
@@ -56,6 +62,7 @@ test.describe.serial("the document link", () => {
     seeded = await seedDocumentLink(clientId);
   });
   test.afterAll(async () => {
+    await staff?.context().close();
     deleteE2eAuthorizations();
     await deleteClientsNamed(CLIENT); // its vault file too
     await deleteUserByEmail(ownerEmail);
@@ -201,6 +208,124 @@ test.describe.serial("the document link", () => {
       expect(html).not.toContain(CLIENT);
     }
     await axe(page);
+  });
+
+  // ---------------------------------------------------------------- the staff side (Task 13)
+
+  async function dealPage() {
+    await staff!.goto(`/clients/${clientId}/opportunities/${seeded.dealId}`);
+    await hydrated(staff!);
+    return staff!.getByRole("region", { name: "Documents" });
+  }
+  const requestItem = (title: string) =>
+    staff!.getByRole("list", { name: "Documents asked for" }).getByRole("listitem").filter({ has: staff!.getByText(title, { exact: true }) });
+
+  test("staff request documents, the client uploads, staff accept one and ask to replace another; the client sees the reason", async ({ browser }) => {
+    staff = await (await browser.newContext()).newPage();
+    await loginWithMfa(staff, owner);
+    const documents = await dealPage();
+    const form = await expand(staff, "Request documents");
+
+    // the docs_needed checklist's "Collect …" items, each with a type from its title (FC34); keep two of them
+    await expect(form.getByLabel("What the client uploads")).toHaveCount(7);
+    await expect(form.getByLabel("What the client uploads").nth(3)).toHaveValue(ID_TITLE);
+    await expect(form.getByLabel("Type").nth(3)).toHaveValue("identity");
+    await expect(form.getByLabel("Type").nth(4)).toHaveValue("bank_statement");
+    for (const n of [1, 2, 3]) await form.getByRole("checkbox", { name: `Ask for document ${n}` }).uncheck();
+    await expect(form.getByRole("checkbox", { name: "Ask for document 6" })).not.toBeChecked(); // "Established business: …" applies only sometimes
+    await form.getByRole("checkbox", { name: AUTH_KIND_LABELS.texts }).check();
+
+    // the client reads the title: a tool name is refused under the field, with focus on it (FC32), before anything is made
+    const idTitle = form.getByLabel("What the client uploads").nth(3);
+    await idTitle.fill("ID for our AI review");
+    await form.getByRole("button", { name: "Make the link" }).click();
+    await expect(idTitle).toBeFocused();
+    await expect(form.getByText(/names a tool/)).toBeVisible();
+    await idTitle.fill(ID_TITLE);
+    await form.getByRole("button", { name: "Make the link" }).click();
+    await expect(form.getByRole("status")).toHaveText("Link made. Copy it from the box above: it is shown only once.");
+
+    // the link once, and the reminder message to send from the owner's own email or phone
+    madeUrl = await documents.getByLabel("Document link").inputValue();
+    expect(madeUrl).toMatch(/^http:\/\/localhost:3000\/d\/[A-Za-z0-9_-]{43}$/);
+    await expect(documents.getByLabel("Message to send from your own email or phone")).toHaveValue(
+      `Hi Robin, ${CLIENT} still needs 2 of 2 documents for your file.\n\nYou can upload them here: ${madeUrl}`,
+    );
+    await expect(documents.getByRole("button", { name: "Copy message" })).toBeVisible();
+    await axe(staff);
+    const stored = localQuery<{ hashed: boolean; days: number }>(
+      `select l.token_hash = sha256(convert_to('${madeUrl.split("/d/")[1]}', 'UTF8')) as hashed, round(extract(epoch from l.expires_at - l.created_at) / 86400)::int as days from public.document_links l join public.clients c on c.id = l.client_id where c.name = '${CLIENT}' order by l.id desc limit 1`,
+    );
+    expect(stored).toEqual([{ hashed: true, days: 14 }]); // only the hash is stored; it lives 14 days
+
+    // the client uploads both files
+    const client = await open(browser);
+    await client.goto(madeUrl);
+    await hydrated(client);
+    for (const title of [ID_TITLE, STATEMENTS_TITLE]) {
+      const item = client.getByRole("listitem").filter({ has: client.getByRole("heading", { name: title }) });
+      await item.getByLabel(LINK_COPY.uploadLabel).setInputFiles({ name: "scan.pdf", mimeType: "application/pdf", buffer: PDF });
+      await item.getByRole("button", { name: /^Upload/ }).click();
+      await expect(item.getByRole("status")).toHaveText(LINK_COPY.uploaded);
+    }
+    await expect(client.getByRole("article", { name: LINK_TEXTS.texts.title })).toBeVisible();
+
+    // staff accept the ID and send the statements back with a reason
+    await dealPage();
+    await expect(requestItem(ID_TITLE)).toContainText("Received");
+    await requestItem(ID_TITLE).getByRole("button", { name: `Accept ${ID_TITLE}` }).click();
+    await expect(requestItem(ID_TITLE).getByRole("status")).toHaveText("Accepted.");
+    await expect(requestItem(ID_TITLE).getByRole("button", { name: `Accept ${ID_TITLE}` })).toHaveCount(0);
+    const statements = requestItem(STATEMENTS_TITLE);
+    await statements.locator("summary", { hasText: "Please replace" }).click();
+    await statements.getByRole("button", { name: "Send back to the client" }).click();
+    await expect(statements.getByText("Say what to replace and why")).toBeVisible(); // a reason is required
+    await statements.getByLabel(`Why replace ${STATEMENTS_TITLE}`).fill("Page 2 is missing");
+    await statements.getByRole("button", { name: "Send back to the client" }).click();
+    await expect(statements).toContainText("Asked to replace");
+    await expect(statements).toContainText("Reason given: Page 2 is missing");
+
+    // the client sees the reason, and the accepted ID
+    await client.reload();
+    const back = client.getByRole("listitem").filter({ has: client.getByRole("heading", { name: STATEMENTS_TITLE }) });
+    await expect(back).toContainText(LINK_COPY.replace);
+    await expect(back).toContainText("Page 2 is missing");
+    await expect(back.getByLabel(LINK_COPY.uploadLabel)).toBeVisible();
+    await expect(client.getByRole("listitem").filter({ has: client.getByRole("heading", { name: ID_TITLE }) })).toContainText(LINK_COPY.statusAccepted);
+    await client.context().close();
+  });
+
+  test("the reminder task reads Documents still missing: 2 of 2", async () => {
+    await dealPage();
+    await expect(staff!.getByRole("region", { name: "Tasks" })).toContainText("Documents still missing: 2 of 2");
+    const tasks = localQuery<{ n: number }>(`select count(*)::int as n from public.tasks where opportunity_id = ${seeded.dealId} and title like 'Documents still missing%'`);
+    expect(tasks).toEqual([{ n: 1 }]); // one reminder, the database function's
+  });
+
+  test("staff turn the link off for good, and record the client's revocation; Revoke shows only while the authorization is in force", async ({ browser }) => {
+    const documents = await dealPage();
+    const made = documents.getByRole("listitem").filter({ has: staff!.getByRole("heading", { level: 4 }) }).filter({ has: staff!.getByText(STATEMENTS_TITLE, { exact: true }) });
+    await made.locator("summary", { hasText: "Turn off link" }).click();
+    await made.getByRole("button", { name: "Turn off for good" }).click();
+    await expect(made).toContainText("Turned off");
+    await expect(made.locator("summary", { hasText: "Turn off link" })).toHaveCount(0);
+    const client = await open(browser);
+    expect((await client.goto(madeUrl))!.status()).toBe(404);
+    await client.context().close();
+
+    // the data-sharing box the client agreed to in the second test
+    const given = documents.getByRole("listitem").filter({ hasText: AUTH_KIND_LABELS.data_sharing });
+    await expect(given).toContainText("In force");
+    await given.locator("summary", { hasText: "Revoke" }).click();
+    await given.getByLabel(`Note on revoking ${AUTH_KIND_LABELS.data_sharing} (optional)`).fill("Client asked by phone");
+    await given.getByRole("button", { name: "Record the revocation" }).click();
+    await expect(given).toContainText("No longer in force");
+    await expect(given.locator("summary", { hasText: "Revoke" })).toHaveCount(0); // FR25: nothing to revoke again
+    await axe(staff!);
+    const rows = localQuery<{ status: string; note: string | null }>(
+      `select a.status, a.note from public.authorizations a join public.clients c on c.id = a.client_id where c.name = '${CLIENT}' and a.kind = 'data_sharing' order by a.id`,
+    );
+    expect(rows).toEqual([{ status: "granted", note: null }, { status: "revoked", note: "Client asked by phone" }]);
   });
 });
 

@@ -19,6 +19,7 @@ import { POST as authorizeRoute } from "@/app/(public)/d/[token]/authorizations/
 import { POST as completeRoute } from "@/app/(public)/d/[token]/files/[documentId]/route";
 import { POST as beginRoute } from "@/app/(public)/d/[token]/files/route";
 import { openVaultItem } from "@/lib/actions/vault";
+import { AUTH_KINDS, AUTH_SCOPE_KEYS, AUTH_SCOPE_REQUIRED } from "@/lib/funding/authorizations";
 import { LINK_COPY } from "@/lib/funding/templates";
 import { newLinkToken } from "@/lib/proposals/token";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -82,7 +83,7 @@ beforeAll(async () => {
   statements = ok(await request("document", { position: 1, title: "Bank statements", class: "bank_statement" }), "ask for statements").id;
   taxes = ok(await request("document", { position: 2, title: "Tax returns", class: "tax_return" }), "ask for tax returns").id;
   sharing = ok(
-    await request("authorization", { position: 3, title: "Sharing your application", authorization_kind: "data_sharing", text_id: text.id, scope: { lender_ids: [4] } }),
+    await request("authorization", { position: 3, title: "Sharing your application", authorization_kind: "data_sharing", text_id: text.id, scope: { lender_classes: ["Banks and SBA lenders"], lender_ids: [4] } }),
     "ask for an authorization",
   ).id;
 
@@ -223,4 +224,14 @@ test("everything else is Not found: a dead or malformed token, another link's or
   await notFound(await authorize(link.token, { requestId: sharing, accepted: true }), "lenders the page cannot name");
   await notFound(await authorize(link.token, { requestId: statements, accepted: true }), "a document is not an authorization");
   expect(ok(await admin.from("authorizations").select("id").eq("client_id", clientId), "read the authorizations")).toEqual([]);
+});
+
+// Task 13: the staff action types each scope against the TypeScript copies of the database's lists, so they are the database's, kind by kind.
+test("the scope keys a box may hold, and the recipient it must name, are the database's lists", async () => {
+  for (const kind of AUTH_KINDS) {
+    const keys = ok(await admin.rpc("authorization_scope_keys", { p_kind: kind }), `read the keys of ${kind}`);
+    const required = ok(await admin.rpc("authorization_scope_required", { p_kind: kind }), `read the required keys of ${kind}`);
+    expect([...keys].sort(), kind).toEqual([...AUTH_SCOPE_KEYS[kind]].sort());
+    expect([...required].sort(), kind).toEqual([...AUTH_SCOPE_REQUIRED[kind]].sort());
+  }
 });

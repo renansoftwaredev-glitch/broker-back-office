@@ -1,0 +1,572 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { type FormEvent, type RefObject, useId, useRef, useState } from "react";
+import { Collapsible, useCloseCollapsible } from "@/components/collapsible";
+import { CLASS_LABELS } from "@/components/funding/vault-upload";
+import { control, FormError, SelectField, TextField } from "@/components/text-field";
+import { Button } from "@/components/ui/button";
+import { useSubmit } from "@/components/use-submit";
+import { createDocumentLink, reviewDocumentRequest, revokeAuthorization, turnOffDocumentLink } from "@/lib/actions/links";
+import { AUTH_KIND_LABELS, AUTH_KINDS, type AuthKind, DATA_CLASS_WORDS, LENDER_CLASS_WORDS } from "@/lib/funding/authorizations";
+import { renderTemplate } from "@/lib/funding/templates";
+import { LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
+import { toCents } from "@/lib/money";
+import { checklistRequests, LINK_CLASSES, type VaultClass } from "@/lib/vault/files";
+
+export type LinkRequestRow = { id: number; kind: string; title: string | null; status: string; reason: string | null };
+export type LinkRow = { id: number; made: string; expires: string; state: "active" | "off" | "expired"; requests: LinkRequestRow[] };
+export type GrantRow = { id: number; kind: AuthKind; given: string; inForce: boolean };
+type Figure = "monthly_revenue_stated" | "annual_income_stated" | "monthly_debt_stated";
+
+const STATUS: Record<string, string> = { needed: "Needed", received: "Received", accepted: "Accepted", replace: "Asked to replace", done: "Given" };
+const FIGURES: [Figure, string][] = [
+  ["monthly_revenue_stated", "Monthly revenue"],
+  ["annual_income_stated", "Annual income"],
+  ["monthly_debt_stated", "Monthly debt payments"],
+];
+const box = "size-4 shrink-0 accent-primary";
+const choice = "inline-flex min-h-8 items-center gap-2 text-sm";
+
+// The document link on a deal (Funding Task 13, spec §7): ask the client for documents and authorizations through one private link, see
+// what came back, accept a file or ask for a new one, turn a link off, and record a client's revocation. The link is shown once, right
+// after it is made; with it, the "Documents still missing" message to send from your own email or phone.
+export function LinkPanel(props: {
+  clientId: number;
+  contactId: number | null;
+  opportunityId: number;
+  business: string;
+  firstName: string;
+  checklist: string[];
+  publishedKinds: AuthKind[];
+  targets: { id: number; name: string }[];
+  figures: Partial<Record<Figure, number>>;
+  links: LinkRow[];
+  grants: GrantRow[];
+}) {
+  const [made, setMade] = useState<{ path: string; documents: number } | null>(null);
+  return (
+    <div className="flex flex-col gap-4">
+      <h3 className="font-medium">Document links</h3>
+      {made && <NewLink path={made.path} documents={made.documents} business={props.business} firstName={props.firstName} />}
+      {props.links.length === 0 ? (
+        <p className="meta">No document links yet.</p>
+      ) : (
+        <ul className="flex flex-col gap-3">
+          {props.links.map((link) => (
+            <LinkItem key={link.id} link={link} />
+          ))}
+        </ul>
+      )}
+      {props.contactId === null ? (
+        <p className="meta">Add a contact to this deal to ask for documents by link.</p>
+      ) : (
+        <Collapsible flat title="Request documents">
+          <RequestForm {...props} contactId={props.contactId} onMade={setMade} />
+        </Collapsible>
+      )}
+
+      <div className="flex flex-col gap-3 border-t pt-4">
+        <h3 className="font-medium">Authorizations given</h3>
+        {props.grants.length === 0 ? (
+          <p className="meta">None yet.</p>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {props.grants.map((grant) => (
+              <GrantItem key={grant.id} grant={grant} />
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- the new link, shown once
+
+function NewLink({ path, documents, business, firstName }: { path: string; documents: number; business: string; firstName: string }) {
+  const id = useId();
+  const [copied, setCopied] = useState("");
+  const url = `${window.location.origin}${path}`; // rendered only after the action returned the path, so always in the browser
+  const message =
+    documents > 0
+      ? renderTemplate("documents_missing", { first_name: firstName || "there", business, missing: String(documents), total: String(documents), link: url }).body
+      : null;
+
+  async function copy(text: string, what: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(`${what} copied.`);
+    } catch {
+      setCopied(`Could not copy. Select the ${what.toLowerCase()} and copy it.`);
+    }
+  }
+
+  return (
+    <div className="card flex flex-col gap-2 p-4">
+      <p className="text-sm">
+        Copy this link now: it is shown only once, because we keep only a fingerprint of it. It works for {LINK_EXPIRY_DAYS} days. If it is lost, turn
+        it off and make a new one.
+      </p>
+      <label htmlFor={`${id}-link`} className="text-sm font-medium">
+        Document link
+      </label>
+      <div className="flex flex-wrap items-center gap-3">
+        <input id={`${id}-link`} readOnly value={url} onFocus={(event) => event.currentTarget.select()} className={`h-9 min-w-0 flex-1 basis-80 ${control}`} />
+        <Button type="button" variant="outline" onClick={() => copy(url, "Link")}>
+          Copy link
+        </Button>
+      </div>
+      {message && (
+        <>
+          <label htmlFor={`${id}-message`} className="text-sm font-medium">
+            Message to send from your own email or phone
+          </label>
+          <textarea id={`${id}-message`} readOnly value={message} rows={4} className={`py-2 ${control}`} />
+          <div>
+            <Button type="button" variant="outline" onClick={() => copy(message, "Message")}>
+              Copy message
+            </Button>
+          </div>
+        </>
+      )}
+      <p role="status" className="min-h-5 text-sm">
+        {copied}
+      </p>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- asking for documents and authorizations
+
+type DocRow = { key: number; title: string; class: VaultClass; checked: boolean };
+// A dollars field to whole cents: blank is no figure; text that is not an amount is sent as null, which the action names.
+const centsOf = (text: string) => (text.trim() === "" ? undefined : toCents(text));
+const dollarsOf = (cents: number | undefined) => (cents === undefined ? "" : (cents / 100).toFixed(2));
+
+function RequestForm({
+  clientId,
+  contactId,
+  opportunityId,
+  checklist,
+  publishedKinds,
+  targets,
+  figures,
+  onMade,
+}: {
+  clientId: number;
+  contactId: number;
+  opportunityId: number;
+  checklist: string[];
+  publishedKinds: AuthKind[];
+  targets: { id: number; name: string }[];
+  figures: Partial<Record<Figure, number>>;
+  onMade: (made: { path: string; documents: number }) => void;
+}) {
+  const router = useRouter();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const [docs, setDocs] = useState<DocRow[]>(() => checklistRequests(checklist).map((row, key) => ({ key, ...row })));
+  const nextKey = useRef(docs.length);
+  const [kinds, setKinds] = useState<AuthKind[]>([]);
+  const [sent, setSent] = useState<{ docs: number[]; kinds: AuthKind[] }>({ docs: [], kinds: [] });
+  const [status, setStatus] = useState("");
+
+  // The first error at this path or under it (zod paths: documents.0.title, authorizations.1.scope.lender_classes.0).
+  const errorAt = (path: string) => Object.entries(fieldErrors).find(([key]) => key === path || key.startsWith(`${path}.`))?.[1] ?? null;
+  const docError = (key: number, field: string) => (sent.docs.includes(key) ? errorAt(`documents.${sent.docs.indexOf(key)}.${field}`) : null);
+  const kindPath = (kind: AuthKind) => `authorizations.${sent.kinds.indexOf(kind)}`;
+  const kindError = (kind: AuthKind, field: string) => (sent.kinds.includes(kind) ? errorAt(`${kindPath(kind)}.scope.${field}`) : null);
+  const kindLevelError = (kind: AuthKind) =>
+    sent.kinds.includes(kind)
+      ? (fieldErrors[`${kindPath(kind)}.kind`] ?? fieldErrors[`${kindPath(kind)}.scope`] ?? fieldErrors[`${kindPath(kind)}.scope.attested`] ?? null)
+      : null;
+
+  function scopeOf(kind: AuthKind, data: FormData): Record<string, unknown> {
+    const text = (name: string) => String(data.get(name) ?? "");
+    switch (kind) {
+      case "data_sharing": {
+        const shared = data.getAll("link_shared").map(String);
+        return { lender_classes: data.getAll("link_lenders").map(String), ...(shared.length > 0 ? { data_classes: shared } : {}) };
+      }
+      case "credit_pull":
+        return { pull_type: text("link_pull") };
+      case "application": {
+        const attested = Object.fromEntries(
+          FIGURES.flatMap(([key]) => {
+            const cents = centsOf(text(`link_${key}`));
+            return cents === undefined ? [] : [[key, cents]];
+          }),
+        );
+        return { issuer: text("link_issuer"), product: text("link_product"), ...(Object.keys(attested).length > 0 ? { attested } : {}) };
+      }
+      case "share_summary": {
+        const target = targets.find((t) => String(t.id) === text("link_target"));
+        return { target_client_id: target?.id ?? 0, target_name: target?.name ?? "", reports: data.get("link_reports") === "on" };
+      }
+      default:
+        return {};
+    }
+  }
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const chosen = docs.filter((row) => data.get(`link_doc_${row.key}`) === "on");
+    setSent({ docs: chosen.map((row) => row.key), kinds });
+    setStatus("");
+    const result = await submit(() =>
+      createDocumentLink({
+        client_id: clientId,
+        contact_id: contactId,
+        opportunity_id: opportunityId,
+        documents: chosen.map((row) => ({ title: String(data.get(`link_doc_title_${row.key}`) ?? ""), class: String(data.get(`link_doc_class_${row.key}`) ?? "") as VaultClass })),
+        authorizations: kinds.map((kind) => ({ kind, scope: scopeOf(kind, data) })),
+      }),
+    );
+    if (!result) return;
+    onMade({ path: result.link, documents: chosen.length });
+    setStatus("Link made. Copy it from the box above: it is shown only once.");
+    router.refresh();
+  }
+
+  const toggleKind = (kind: AuthKind, on: boolean) => setKinds((list) => (on ? AUTH_KINDS.filter((k) => k === kind || list.includes(k)) : list.filter((k) => k !== kind)));
+  const offered = AUTH_KINDS.filter((kind) => publishedKinds.includes(kind));
+
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-5">
+      <fieldset className="flex flex-col gap-3">
+        <legend className="mb-2 text-sm font-medium">Documents</legend>
+        {docs.length === 0 && <p className="meta">This stage lists no documents to collect. Add one below.</p>}
+        {docs.map((row, i) => (
+          <div key={row.key} className="flex flex-col gap-2 rounded-md border p-3">
+            <label className={choice}>
+              <input type="checkbox" name={`link_doc_${row.key}`} defaultChecked={row.checked} className={box} />
+              Ask for document {i + 1}
+            </label>
+            <TextField label="What the client uploads" id={`link_doc_title_${row.key}`} defaultValue={row.title} maxLength={200} error={docError(row.key, "title")} />
+            <SelectField label="Type" id={`link_doc_class_${row.key}`} defaultValue={row.class} error={docError(row.key, "class")}>
+              {LINK_CLASSES.map((cls) => (
+                <option key={cls} value={cls}>
+                  {CLASS_LABELS[cls]}
+                </option>
+              ))}
+            </SelectField>
+          </div>
+        ))}
+        <div>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setDocs((rows) => [...rows, { key: nextKey.current++, title: "", class: "business_document", checked: true }])}
+          >
+            Add a document
+          </Button>
+        </div>
+        <FormError id="link-documents-error" message={fieldErrors.documents ?? null} />
+      </fieldset>
+
+      <fieldset className="flex flex-col gap-3">
+        <legend className="mb-2 text-sm font-medium">Authorizations</legend>
+        {offered.length === 0 ? (
+          <p className="meta">No authorization text is published for this client yet. An owner publishes them under Settings, Authorizations.</p>
+        ) : (
+          <p className="meta">The client reads the published text of each one you tick, with the details below, and agrees on the link&apos;s page.</p>
+        )}
+        {offered.map((kind) => (
+          <div key={kind} className="flex flex-col gap-2">
+            <label className={choice}>
+              <input type="checkbox" checked={kinds.includes(kind)} onChange={(event) => toggleKind(kind, event.currentTarget.checked)} className={box} />
+              {AUTH_KIND_LABELS[kind]}
+            </label>
+            {kinds.includes(kind) && (
+              <div className="ml-6 flex flex-col gap-3">
+                <ScopeFields kind={kind} targets={targets} figures={figures} errorFor={(field) => kindError(kind, field)} />
+                <FormError id={`link-${kind}-error`} message={kindLevelError(kind)} />
+              </div>
+            )}
+          </div>
+        ))}
+      </fieldset>
+
+      <FormError id="link-error" message={error} />
+      <p role="status" className="min-h-5 text-sm">
+        {status}
+      </p>
+      <div>
+        <Button type="submit" disabled={busy}>
+          Make the link
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+// What one ticked authorization covers: the recipient it must name, and what the client is shown before agreeing (FR27, FR28).
+function ScopeFields({
+  kind,
+  targets,
+  figures,
+  errorFor,
+}: {
+  kind: AuthKind;
+  targets: { id: number; name: string }[];
+  figures: Partial<Record<Figure, number>>;
+  errorFor: (field: string) => string | null;
+}) {
+  switch (kind) {
+    case "data_sharing":
+      return (
+        <>
+          <Choices legend="Kinds of lender it may go to" name="link_lenders" words={LENDER_CLASS_WORDS} error={errorFor("lender_classes")} />
+          <Choices legend="What is shared (optional)" name="link_shared" words={DATA_CLASS_WORDS} error={errorFor("data_classes")} />
+        </>
+      );
+    case "credit_pull":
+      return (
+        <fieldset className="flex flex-col gap-1">
+          <legend className="text-sm font-medium">Kind of credit check</legend>
+          {(["soft", "hard"] as const).map((pull) => (
+            <label key={pull} className={choice}>
+              <input type="radio" name="link_pull" value={pull} defaultChecked={pull === "soft"} className={box} />
+              {pull === "soft" ? "Soft pull" : "Hard pull"}
+            </label>
+          ))}
+          <FormError id="link_pull-error" message={errorFor("pull_type")} />
+        </fieldset>
+      );
+    case "application":
+      return (
+        <>
+          <TextField label="Who receives the application" id="link_issuer" maxLength={120} hint="The lender or card issuer, as the client knows it." error={errorFor("issuer")} />
+          <TextField label="Product" id="link_product" maxLength={120} hint="In plain words, for example Term loan." error={errorFor("product")} />
+          <p className="meta">Figures the client confirms (optional, in dollars). They come from the deal; once agreed, they are locked.</p>
+          {FIGURES.map(([key, label]) => (
+            <TextField key={key} label={label} id={`link_${key}`} inputMode="decimal" defaultValue={dollarsOf(figures[key])} error={errorFor(`attested.${key}`)} />
+          ))}
+        </>
+      );
+    case "share_summary":
+      return (
+        <>
+          <SelectField label="Business that receives the summary" id="link_target" defaultValue="" error={errorFor("target_client_id") ?? errorFor("target_name")}>
+            <option value="" disabled>
+              Choose a business
+            </option>
+            {targets.map((target) => (
+              <option key={target.id} value={target.id}>
+                {target.name}
+              </option>
+            ))}
+          </SelectField>
+          <label className={choice}>
+            <input type="checkbox" name="link_reports" className={box} />
+            Credit reports go with the summary
+          </label>
+        </>
+      );
+    default:
+      return <p className="meta">The client reads the published text and agrees to it as written.</p>;
+  }
+}
+
+function Choices({ legend, name, words, error }: { legend: string; name: string; words: readonly string[]; error: string | null }) {
+  const errorId = `${name}-error`;
+  return (
+    <fieldset className="flex flex-col gap-1">
+      <legend className="text-sm font-medium">{legend}</legend>
+      {words.map((word) => (
+        <label key={word} className={choice}>
+          <input type="checkbox" name={name} value={word} aria-invalid={error ? true : undefined} aria-describedby={error ? errorId : undefined} className={box} />
+          {word}
+        </label>
+      ))}
+      <FormError id={errorId} message={error} />
+    </fieldset>
+  );
+}
+
+// ---------------------------------------------------------------- a link and what came back
+
+function LinkItem({ link }: { link: LinkRow }) {
+  const router = useRouter();
+  const { busy, error, submit } = useSubmit();
+  const [status, setStatus] = useState("");
+
+  async function onTurnOff(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!(await submit(() => turnOffDocumentLink({ id: link.id })))) return;
+    setStatus("Link turned off.");
+    router.refresh();
+  }
+
+  const documents = link.requests.filter((r) => r.kind !== "authorization");
+  const authorizations = link.requests.filter((r) => r.kind === "authorization");
+  return (
+    <li className="flex flex-col gap-3 rounded-md border p-3">
+      <div>
+        <h4 className="text-sm font-medium">Link made {link.made}</h4>
+        <p className="meta">{link.state === "active" ? `Works until ${link.expires}` : link.state === "off" ? "Turned off" : `Expired ${link.expires}`}</p>
+      </div>
+      {documents.length > 0 && (
+        <ul className="flex flex-col gap-2" aria-label="Documents asked for">
+          {documents.map((request) => (
+            <RequestItem key={request.id} request={request} />
+          ))}
+        </ul>
+      )}
+      {authorizations.length > 0 && (
+        <ul className="flex flex-col gap-1" aria-label="Authorizations asked for">
+          {authorizations.map((request) => (
+            <li key={request.id} className="flex flex-wrap justify-between gap-x-3 text-sm">
+              <span className="min-w-0 break-words">{request.title}</span>
+              <span>{request.status === "done" ? "Given" : "Waiting"}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {link.state === "active" && (
+        <Collapsible flat title="Turn off link">
+          <form method="post" onSubmit={onTurnOff} className="flex flex-col gap-2">
+            <p className="text-sm">The client can no longer open this link. This cannot be undone: make a new link if they need one.</p>
+            <div>
+              <Button type="submit" variant="outline" disabled={busy}>
+                Turn off for good
+              </Button>
+            </div>
+          </form>
+        </Collapsible>
+      )}
+      <FormError id={`link-${link.id}-error`} message={error} />
+      <p role="status" className="text-sm">
+        {status}
+      </p>
+    </li>
+  );
+}
+
+function RequestItem({ request }: { request: LinkRequestRow }) {
+  const router = useRouter();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const [status, setStatus] = useState("");
+  const title = request.title ?? "";
+  const reviewed = (done: string) => {
+    setStatus(done);
+    router.refresh();
+  };
+
+  async function onAccept(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (await submit(() => reviewDocumentRequest({ id: request.id, status: "accepted", reason: "" }))) reviewed("Accepted.");
+  }
+
+  return (
+    <li className="flex flex-col gap-2 border-t pt-2 first:border-t-0 first:pt-0">
+      <div className="flex flex-wrap justify-between gap-x-3 text-sm">
+        <span className="min-w-0 font-medium break-words">{title}</span>
+        <span>{STATUS[request.status] ?? request.status}</span>
+      </div>
+      {request.status === "replace" && request.reason && <p className="meta break-words">Reason given: {request.reason}</p>}
+      <div className="flex flex-wrap items-start gap-3">
+        {(request.status === "received" || request.status === "replace") && (
+          <form method="post" onSubmit={onAccept}>
+            <Button type="submit" variant="outline" size="sm" disabled={busy} aria-label={`Accept ${title}`}>
+              Accept
+            </Button>
+          </form>
+        )}
+      </div>
+      {(request.status === "received" || request.status === "accepted") && (
+        <Collapsible flat title="Please replace">
+          <ReplaceForm id={request.id} title={title} formRef={formRef} busy={busy} fieldError={fieldErrors.reason ?? null} submit={submit} onDone={() => reviewed("Sent back with your reason.")} />
+        </Collapsible>
+      )}
+      <FormError id={`request-${request.id}-error`} message={error && !fieldErrors.reason ? error : null} />
+      <p role="status" className="text-sm">
+        {status}
+      </p>
+    </li>
+  );
+}
+
+function ReplaceForm({
+  id,
+  title,
+  formRef,
+  busy,
+  fieldError,
+  submit,
+  onDone,
+}: {
+  id: number;
+  title: string;
+  formRef: RefObject<HTMLFormElement | null>;
+  busy: boolean;
+  fieldError: string | null;
+  submit: ReturnType<typeof useSubmit>["submit"];
+  onDone: () => void;
+}) {
+  const close = useCloseCollapsible();
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const reason = String(new FormData(event.currentTarget).get(`replace_reason_${id}`) ?? "");
+    if (!(await submit(() => reviewDocumentRequest({ id, status: "replace", reason })))) return;
+    close();
+    onDone();
+  }
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-2">
+      <TextField label={`Why replace ${title}`} id={`replace_reason_${id}`} maxLength={300} hint="The client reads this on the link's page." error={fieldError} />
+      <div>
+        <Button type="submit" variant="outline" disabled={busy}>
+          Send back to the client
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+// ---------------------------------------------------------------- a grant, and its revocation (FR25)
+
+function GrantItem({ grant }: { grant: GrantRow }) {
+  const router = useRouter();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const [status, setStatus] = useState("");
+  const label = AUTH_KIND_LABELS[grant.kind];
+
+  async function onRevoke(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const note = String(new FormData(event.currentTarget).get(`revoke_note_${grant.id}`) ?? "");
+    if (!(await submit(() => revokeAuthorization({ id: grant.id, note })))) return;
+    setStatus("Revocation recorded.");
+    router.refresh();
+  }
+
+  return (
+    <li className="flex flex-col gap-2 text-sm">
+      <div className="flex flex-wrap justify-between gap-x-3">
+        <span className="font-medium">{label}</span>
+        <span>
+          Given {grant.given} · {grant.inForce ? "In force" : "No longer in force"}
+        </span>
+      </div>
+      {/* FR25: only a grant in force is revoked; revoking a withdrawn one would also withdraw any grant given since */}
+      {grant.inForce && (
+        <Collapsible flat title="Revoke">
+          <form ref={formRef} method="post" onSubmit={onRevoke} noValidate className="flex flex-col gap-2">
+            <p>Record this when the client withdraws it. To agree again, the client uses a new link.</p>
+            <TextField label={`Note on revoking ${label} (optional)`} id={`revoke_note_${grant.id}`} maxLength={300} error={fieldErrors.note} />
+            <div>
+              <Button type="submit" variant="outline" disabled={busy}>
+                Record the revocation
+              </Button>
+            </div>
+          </form>
+        </Collapsible>
+      )}
+      <FormError id={`grant-${grant.id}-error`} message={error && !fieldErrors.note ? error : null} />
+      <p role="status">
+        {status}
+      </p>
+    </li>
+  );
+}

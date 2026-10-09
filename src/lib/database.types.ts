@@ -874,6 +874,9 @@ isOneToOne: false
 "authorization_scope_keys":
 { Args: { "p_kind": string }; Returns: (string)[]
                            },
+"authorization_scope_required":
+{ Args: { "p_kind": string }; Returns: (string)[]
+                           },
 "claim_sync_job":
 { Args: Record<PropertyKey, never>; Returns: {
               "client_id": number,

@@ -47,14 +47,16 @@ const words = (value: unknown) =>
 const text = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value : null);
 
 // Each scope key the page can say, in the order it says them. A key that is not here cannot be said, so its box cannot be ticked:
-// lender_ids, until the lenders table gives their names (Task 18), and target_client_id, whose name is another client's and which
-// ruling 54 gives the link no read of.
+// lender_ids, until the lenders table gives their names (Tasks 18, 23). target_client_id is said by target_name, the receiving
+// business's name as it was when the link was made (ruling FR28: the database checks it equals that client's name), so the page reads
+// no other client.
 const DETAILS: [key: string, label: string, say: (value: unknown) => string | null][] = [
   ["data_classes", LINK_COPY.scopeDataClasses, words],
   ["lender_classes", LINK_COPY.scopeLenderClasses, words],
   ["pull_type", LINK_COPY.scopePull, (v) => (v === "soft" ? LINK_COPY.pullSoft : v === "hard" ? LINK_COPY.pullHard : null)],
   ["product", LINK_COPY.scopeProduct, text],
   ["issuer", LINK_COPY.scopeIssuer, text],
+  ["target_name", LINK_COPY.scopeTarget, text],
   ["reports", LINK_COPY.scopeReports, (v) => (v === true ? LINK_COPY.yes : v === false ? LINK_COPY.no : null)],
 ];
 // The attested figures (document_requests_attested_check), in whole cents.
@@ -69,7 +71,9 @@ const dollars = (cents: unknown) => (Number.isSafeInteger(cents) && (cents as nu
 // said in full, never a blank line.
 export function describeScope(scope: unknown): ScopeView | null {
   if (!isObject(scope)) return null;
-  if (Object.keys(scope).some((key) => key !== "attested" && !DETAILS.some(([known]) => known === key))) return null;
+  const said = (key: string) =>
+    key === "attested" || DETAILS.some(([known]) => known === key) || (key === "target_client_id" && Object.hasOwn(scope, "target_name"));
+  if (!Object.keys(scope).every(said)) return null;
   const details: ScopeLine[] = [];
   for (const [key, label, say] of DETAILS) {
     if (!Object.hasOwn(scope, key)) continue;

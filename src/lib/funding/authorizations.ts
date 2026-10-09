@@ -28,3 +28,54 @@ export const AUTH_KIND_LABELS: Record<AuthKind, string> = {
 
 // Ruling FR7: only clients on the funding or credit-repair packs have authorization texts (the Authorizations settings tab and page).
 export const isFundingPack = (packKey: string | null): boolean => packKey === "funding" || packKey === "credit-repair";
+
+// The scope keys a request of each kind may hold (FR27), a copy of public.authorization_scope_keys, and the ones it must hold, a copy of
+// public.authorization_scope_required: no box without its recipient (Task 13). tests/integration/document-link.test.ts ties both to SQL.
+export const AUTH_SCOPE_KEYS: Readonly<Record<AuthKind, readonly string[]>> = {
+  e_records: [],
+  data_sharing: ["data_classes", "lender_classes", "lender_ids"],
+  credit_pull: ["pull_type"],
+  application: ["attested", "issuer", "lender_ids", "product"],
+  fee_terms: [],
+  texts: [],
+  privacy_notice: [],
+  report_import: [],
+  share_summary: ["reports", "target_client_id", "target_name"],
+};
+export const AUTH_SCOPE_REQUIRED: Readonly<Record<AuthKind, readonly string[]>> = {
+  e_records: [],
+  data_sharing: ["lender_classes"],
+  credit_pull: [],
+  application: ["issuer"],
+  fee_terms: [],
+  texts: [],
+  privacy_notice: [],
+  report_import: [],
+  share_summary: ["target_client_id", "target_name"],
+};
+
+// The kinds of lender and of shared data staff choose from. The /d/ page shows a scope's values as stored, so they are plain words,
+// never codes such as "mca" (Task 12). The package check (Task 23) matches a lender's class against these words.
+export const LENDER_CLASS_WORDS = [
+  "Banks and SBA lenders",
+  "Term loan lenders",
+  "Equipment finance lenders",
+  "Merchant cash advance providers",
+  "Card issuers",
+  "Personal loan lenders",
+] as const;
+export const DATA_CLASS_WORDS = ["Application", "Bank statements", "Tax returns", "Business documents", "ID documents", "Credit reports"] as const;
+
+export type AuthorizationRow = { id: number; contact_id: number | null; kind: string; status: string; revokes_id: number | null; captured_at: string };
+
+// Ruling FR25, as private.authorization_in_force and authorization_revoke read it: a grant is in force until a revocation points at it or
+// a revocation of the same contact and kind is captured after it. A deleted contact's grant (contact_id null) is never in force.
+// ponytail: compares at millisecond precision, the database at microseconds; the database refuses the rare tie (22023).
+export const inForce = (grant: AuthorizationRow, rows: AuthorizationRow[]): boolean =>
+  grant.status === "granted" &&
+  grant.contact_id !== null &&
+  !rows.some(
+    (r) =>
+      r.status === "revoked" &&
+      (r.revokes_id === grant.id || (r.contact_id === grant.contact_id && r.kind === grant.kind && Date.parse(r.captured_at) > Date.parse(grant.captured_at))),
+  );

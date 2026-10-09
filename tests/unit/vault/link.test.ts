@@ -96,13 +96,23 @@ test("describeScope says every key of each kind in words; the attested figures a
   });
   expect(describeScope({ reports: true })).toEqual({ details: [{ label: LINK_COPY.scopeReports, value: LINK_COPY.yes }], figures: [] });
   expect(describeScope({ reports: false })).toEqual({ details: [{ label: LINK_COPY.scopeReports, value: LINK_COPY.no }], figures: [] });
+  // FR28: the receiving business is said by the name stored with the request, which the database checked against that client
+  expect(describeScope({ target_client_id: 9, target_name: "Trifecta Funding", reports: true })).toEqual({
+    details: [
+      { label: LINK_COPY.scopeTarget, value: "Trifecta Funding" },
+      { label: LINK_COPY.scopeReports, value: LINK_COPY.yes },
+    ],
+    figures: [],
+  });
 });
 
 test("describeScope fails closed: a key it cannot say in words, or a value of the wrong shape, gives null (the box cannot be ticked)", () => {
   const closed: unknown[] = [
     { lender_ids: [4] }, // lenders by name need the lenders table (Task 18)
     { lender_ids: [4], product: "Term loan" },
-    { target_client_id: 9 }, // the receiving business's name is another client's: ruling 54 allows no such read
+    { target_client_id: 9 }, // no name to say it by: the page reads no other client (ruling 54, FR28)
+    { target_client_id: 9, target_name: " " },
+    { target_client_id: 9, target_name: 9 },
     { signer: { name: "Pat" } },
     { something_new: "x" },
     { pull_type: "medium" },
