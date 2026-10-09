@@ -131,11 +131,13 @@ select is(
                 then 'authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
               when c.relname in ('sync_jobs', 'proposal_versions')
                 then 'authenticated:INSERT,authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
-              when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests')
+              when c.relname in ('client_billing', 'agency_offer', 'proposals')
                 then 'authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+              when c.relname in ('document_links', 'document_requests')
+                then 'authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
               else 'authenticated:DELETE,authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
             end),
-  0::bigint, 'grant matrix: audit_log and vault_access_log select-only for authenticated and service_role (append-only); authorizations append-only (service_role inserts) and authorization_texts insert-only (published versions never change); otherwise service_role full; authenticated read-only on tenancy and system tables, client_assignments, client_grants, vault_documents and vault_values, select and insert on sync_jobs and proposal_versions, select, insert and update on client_billing, agency_offer, proposals, document_links and document_requests; anon nothing');
+  0::bigint, 'grant matrix: audit_log and vault_access_log select-only for authenticated and service_role (append-only); authorizations append-only (service_role inserts) and authorization_texts insert-only (published versions never change); otherwise service_role full; authenticated read-only on tenancy and system tables, client_assignments, client_grants, vault_documents and vault_values, select and insert on sync_jobs and proposal_versions, select, insert and update on client_billing, agency_offer and proposals, and on document_links and document_requests (which not even the service role deletes); anon nothing');
 select is(
   (select has_schema_privilege('anon', 'private', 'usage') or has_schema_privilege('authenticated', 'private', 'usage')),
   false, 'private schema is closed to API roles');
