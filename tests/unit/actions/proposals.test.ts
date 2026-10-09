@@ -1,0 +1,274 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+vi.mock("@/lib/supabase/server", async () => {
+  const { fake } = await import("./fake-supabase");
+  return { createServerSupabase: async () => fake.client() };
+});
+// The real check runs on every send; one test makes it report a problem.
+vi.mock("@/lib/proposals/build", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/proposals/build")>();
+  return { ...actual, factsCheck: vi.fn(actual.factsCheck) };
+});
+
+import { newProposalLink, saveProposalDraft, sendProposal, turnOffProposalLink } from "@/lib/actions/proposals";
+import { loadAllPacks } from "@/lib/packs/load";
+import { roiSchema } from "@/lib/packs/schema";
+import { buildProposal, factsCheck } from "@/lib/proposals/build";
+import { CATALOG } from "@/lib/proposals/catalog";
+import type { ProposalDraft } from "@/lib/proposals/draft";
+import { loadOffer, loadRoiPacks } from "@/lib/proposals/load";
+import { MODULES } from "@/lib/proposals/modules";
+import { offerFormSchema, type OfferFormValues } from "@/lib/proposals/offer";
+import { tokenHash } from "@/lib/proposals/token";
+import { fake, type Call } from "./fake-supabase";
+
+// Task 6's fixtures: the HVAC pack as the packs table stores it, an offer whose lines add up to the fees, and a full draft.
+const hvacDefinition = JSON.parse(JSON.stringify(loadAllPacks().find((p) => p.key === "hvac")));
+type FormPlan = OfferFormValues["plans"]["starter"];
+const line = (title: string, monthly: string, module = "crm") => ({ module, title, what: `${title}: what`, why: `${title}: why`, monthly });
+const plan = (name: string, monthly = "", setup = "", groups: FormPlan["groups"] = []): FormPlan => ({ name, monthly, setup, usage: "", term: "", groups });
+const storedOffer = offerFormSchema.parse({
+  plans: {
+    starter: plan("Starter", "497", "497", [{ title: "Your new platform", lines: [line("Every lead in one place", "497")] }]),
+    growth: plan("Growth", "1497", "2500", [{ title: "Your new platform", lines: [line("Every lead in one place", "1497")] }, { title: "Follow-up", lines: [line("Estimate follow-up", "0", "campaigns")] }]),
+    complete: plan("Complete"),
+  },
+  annual_discount: "16.67", answer_rate: "98", text_share: "95", text_seconds: "60", pilot_days: "14", onboarding_days: "7", validity_days: "30",
+  booking_url: "https://cal.example.com/renan", reply_email: "renan@example.com", demo_url: "", faq: [],
+} satisfies OfferFormValues);
+const draft: ProposalDraft = {
+  prepared_for: { person: "Pat Hartley", business: "Hartley HVAC" },
+  pack_key: "hvac",
+  locations: 1,
+  figures: { inbound_calls_per_month: { value: "500", basis: "business" } },
+  show_estimates: { missed_calls_recovered: true, unsold_estimate_follow_up: true, membership_renewals: true, staff_hours_saved: true },
+  staff_hours: "",
+  gross_margin: "",
+  show_wage: true,
+  tools: [],
+  option_a: "growth",
+  include_options: true,
+  note: "",
+  missed_call_test: { date: "", placed: "", answered: "", recording_url: "" },
+};
+const proposal = { id: 12, client_id: 7, opportunity_id: 21, draft, link_token_hash: null, clients: { agency_id: 1, timezone: "America/Chicago", agencies: { name: "Trifecta" } } };
+const send = (valid_until = "2026-11-08") => sendProposal({ proposal_id: 12, valid_until });
+const payload = (call: Call) => call.payload as Record<string, unknown>;
+const NOT_SENT = "Send the proposal before making a link.";
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-10-09T15:00:00Z")); // 10:00 on Oct 9 in Chicago
+  fake.reset();
+  fake.ok("proposals.select", proposal);
+  fake.ok("packs.select", [{ key: "hvac", name: "HVAC", version: 1, definition: hvacDefinition }]);
+  fake.ok("agency_offer.select", storedOffer);
+  fake.ok("rpc.proposal_send", { version: 1, new_link: true });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+// ---------------------------------------------------------------- sendProposal
+
+test("sends: the server builds the snapshot, and the first send makes the link", async () => {
+  const r = await send();
+  expect(r.ok && r.data.version).toBe(1);
+  const link = r.ok ? r.data.link! : "";
+  expect(link).toMatch(/^\/p\/[A-Za-z0-9_-]{43}$/);
+  const call = fake.one("rpc.proposal_send");
+  expect(call.payload).toMatchObject({ p_proposal_id: 12, p_valid_until: "2026-11-08", p_new_token_hash: tokenHash(link.slice(3)), p_content: { v: 1, number: 12, mode: "proposal" } });
+  // The whole snapshot is the server's build from the stored draft, the newest pack, the agency's offer and the client's today.
+  const pack = { key: "hvac", name: "HVAC", version: 1, roi: roiSchema.parse(hvacDefinition.roi) };
+  const built = buildProposal({ number: 12, draft, pack, offer: storedOffer, agencyName: "Trifecta", catalog: CATALOG, modules: MODULES, today: "2026-10-09" });
+  expect(payload(call).p_content).toEqual(built.content);
+  expect(fake.one("proposals.select").filters).toContainEqual(["eq", "id", 12]);
+  expect(fake.one("agency_offer.select").filters).toContainEqual(["eq", "agency_id", 1]);
+});
+
+test("a later send keeps the link", async () => {
+  fake.ok("proposals.select", { ...proposal, link_token_hash: "\\xabab" });
+  fake.ok("rpc.proposal_send", { version: 2, new_link: false });
+  expect(await send()).toEqual({ ok: true, data: { version: 2, link: null } });
+  expect(payload(fake.one("rpc.proposal_send")).p_new_token_hash).toBeNull();
+});
+
+test("an overlapping first send returns no link", async () => {
+  fake.ok("rpc.proposal_send", { version: 1, new_link: false });
+  expect(await send()).toEqual({ ok: true, data: { version: 1, link: null } });
+  expect(payload(fake.one("rpc.proposal_send")).p_new_token_hash).toMatch(/^\\x[0-9a-f]{64}$/);
+});
+
+test("refuses before any write when prices are missing", async () => {
+  fake.ok("agency_offer.select", null);
+  expect(await send()).toEqual({ ok: false, error: "Set your plan prices first" });
+  expect(fake.all("rpc.proposal_send")).toHaveLength(0);
+});
+
+test("an invalid stored offer counts as no prices", async () => {
+  fake.ok("agency_offer.select", { ...storedOffer, annual_discount_bp: 9999 });
+  expect(await send()).toEqual({ ok: false, error: "Set your plan prices first" });
+  expect(fake.all("rpc.proposal_send")).toHaveLength(0);
+});
+
+test("the send runs factsCheck and refuses an unlabelled number", async () => {
+  vi.mocked(factsCheck).mockReturnValueOnce(["money.total: a number has no label"]);
+  expect(await send()).toEqual({ ok: false, error: "Not sent: money.total: a number has no label" });
+  expect(fake.all("rpc.proposal_send")).toHaveLength(0);
+});
+
+test("valid-until must be from today to 90 days ahead in the client's time zone", async () => {
+  const message = "Choose a day from today to 90 days ahead";
+  for (const day of ["2026-10-08", "2027-01-08"]) expect(await send(day)).toMatchObject({ ok: false, fieldErrors: { valid_until: message } });
+  expect(fake.all("rpc.proposal_send")).toHaveLength(0);
+  for (const day of ["2026-10-09", "2027-01-07"]) expect(await send(day)).toMatchObject({ ok: true });
+  // 22:00 on Oct 9 in Chicago is already Oct 10 in UTC: today is the client's day.
+  vi.setSystemTime(new Date("2026-10-10T03:00:00Z"));
+  expect(await send("2026-10-09")).toMatchObject({ ok: true });
+});
+
+test("valid-until must be a real day, checked before any database call", async () => {
+  for (const day of ["2026-02-30", "tomorrow", "2026-11-8", ""]) {
+    expect(await send(day)).toMatchObject({ ok: false, fieldErrors: { valid_until: expect.any(String) } });
+  }
+  expect(await sendProposal({ proposal_id: 0, valid_until: "2026-11-08" })).toMatchObject({ ok: false, fieldErrors: { proposal_id: expect.any(String) } });
+  expect(fake.calls).toHaveLength(0);
+});
+
+test("staff never find the proposal", async () => {
+  fake.ok("proposals.select", null);
+  expect(await send()).toEqual({ ok: false, error: "Proposal not found." });
+  expect(fake.all("rpc.proposal_send")).toHaveLength(0);
+});
+
+test("a stored draft that no longer passes is never sent", async () => {
+  fake.ok("proposals.select", { ...proposal, draft: { ...draft, locations: 0 } });
+  expect(await send()).toEqual({ ok: false, error: "Open the editor and save the proposal again." });
+  expect(fake.all("rpc.proposal_send")).toHaveLength(0);
+});
+
+test("the database's own refusals become plain messages", async () => {
+  fake.fail("rpc.proposal_send", { code: "PR001", message: "proposal not found" });
+  expect(await send()).toEqual({ ok: false, error: "Proposal not found." });
+  fake.fail("rpc.proposal_send", { code: "PR002", message: "the valid-until day is missing or in the past" });
+  expect(await send()).toEqual({ ok: false, error: "Check the highlighted fields.", fieldErrors: { valid_until: "Choose today or a later day" } });
+});
+
+test("a database error is a plain message and never logs the token", async () => {
+  fake.fail("rpc.proposal_send", { code: "XX000", message: "boom" });
+  const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+  expect(await send()).toEqual({ ok: false, error: "Could not send the proposal. Please try again." });
+  const hash = (fake.one("rpc.proposal_send").payload as { p_new_token_hash: string }).p_new_token_hash;
+  expect(JSON.stringify(spy.mock.calls)).not.toContain(hash.slice(2));
+  expect(spy).toHaveBeenCalledWith("could not send the proposal", { code: "XX000", message: "boom" });
+});
+
+// ---------------------------------------------------------------- saveProposalDraft
+
+test("saveProposalDraft takes created_by from the session and validates the draft", async () => {
+  fake.user = { id: "session-user" };
+  fake.ok("proposals.update", []);
+  fake.ok("proposals.insert", [{ id: 12 }]);
+  const input = { client_id: 7, opportunity_id: 21, draft, created_by: "someone-else" };
+  expect(await saveProposalDraft(input)).toEqual({ ok: true, data: { id: 12 } });
+  const update = fake.one("proposals.update");
+  expect([update.payload, update.filters]).toEqual([{ draft }, [["match", { client_id: 7, opportunity_id: 21 }]]]);
+  expect(fake.one("proposals.insert").payload).toEqual({ client_id: 7, opportunity_id: 21, draft, created_by: "session-user" });
+
+  // An existing proposal is updated in place.
+  fake.calls = [];
+  fake.ok("proposals.update", [{ id: 12 }]);
+  expect(await saveProposalDraft({ client_id: 7, opportunity_id: 21, draft })).toEqual({ ok: true, data: { id: 12 } });
+  expect(fake.all("proposals.insert")).toHaveLength(0);
+
+  // No proposal and no deal to attach one to.
+  fake.ok("proposals.update", []);
+  fake.ok("proposals.insert", []);
+  expect(await saveProposalDraft({ client_id: 7, opportunity_id: 99, draft })).toEqual({ ok: false, error: "Opportunity not found." });
+
+  fake.calls = [];
+  const bad = await saveProposalDraft({ client_id: 7, opportunity_id: 21, draft: { ...draft, locations: 0, note: "x".repeat(601) } });
+  expect(bad).toMatchObject({ ok: false, fieldErrors: { "draft.locations": "Use a whole number from 1 to 100", "draft.note": expect.any(String) } });
+  expect(fake.calls).toHaveLength(0);
+});
+
+// ---------------------------------------------------------------- the link actions
+
+test("newProposalLink replaces the hash and clears revoked; before a send it refuses", async () => {
+  fake.ok("proposals.select", { link_token_hash: "\\xabab", link_expires_at: "2026-11-09T06:00:00Z" });
+  fake.ok("proposals.update", [{ id: 12 }]);
+  const r = await newProposalLink({ id: 12 });
+  const link = r.ok ? r.data.link : "";
+  expect(link).toMatch(/^\/p\/[A-Za-z0-9_-]{43}$/);
+  const update = fake.one("proposals.update");
+  expect(update.payload).toEqual({ link_token_hash: tokenHash(link.slice(3)), link_revoked_at: null });
+  expect(update.filters).toEqual([["eq", "id", 12], ["not", "link_token_hash", "is", null]]);
+
+  fake.calls = [];
+  fake.ok("proposals.select", { link_token_hash: null, link_expires_at: null });
+  expect(await newProposalLink({ id: 12 })).toEqual({ ok: false, error: NOT_SENT });
+  expect(fake.all("proposals.update")).toHaveLength(0);
+
+  // The hash was cleared between the read and the write.
+  fake.ok("proposals.select", { link_token_hash: "\\xabab", link_expires_at: "2026-11-09T06:00:00Z" });
+  fake.ok("proposals.update", []);
+  expect(await newProposalLink({ id: 12 })).toEqual({ ok: false, error: NOT_SENT });
+
+  fake.ok("proposals.select", null);
+  expect(await newProposalLink({ id: 12 })).toEqual({ ok: false, error: "Proposal not found." });
+});
+
+test("newProposalLink refuses an expired link", async () => {
+  for (const expires of ["2026-10-01T05:00:00Z", "2026-10-09T15:00:00Z"]) {
+    fake.ok("proposals.select", { link_token_hash: "\\xabab", link_expires_at: expires });
+    expect(await newProposalLink({ id: 12 })).toEqual({ ok: false, error: "The link has expired; send a new version." });
+  }
+  expect(fake.all("proposals.update")).toHaveLength(0);
+});
+
+test.each([{ id: -1 }, { id: 1.5 }, {}])("the link actions validate the id: %j", async (input) => {
+  expect(await newProposalLink(input as { id: number })).toMatchObject({ ok: false, fieldErrors: { id: expect.any(String) } });
+  expect(await turnOffProposalLink(input as { id: number })).toMatchObject({ ok: false, fieldErrors: { id: expect.any(String) } });
+  expect(fake.calls).toHaveLength(0);
+});
+
+test("turnOffProposalLink sets revoked once", async () => {
+  fake.ok("proposals.update", [{ id: 12 }]);
+  expect(await turnOffProposalLink({ id: 12 })).toEqual({ ok: true, data: { id: 12 } });
+  const update = fake.one("proposals.update");
+  expect(update.payload).toEqual({ link_revoked_at: "2026-10-09T15:00:00.000Z" });
+  expect(update.filters).toEqual([["eq", "id", 12], ["is", "link_revoked_at", null]]);
+
+  fake.ok("proposals.update", []);
+  expect(await turnOffProposalLink({ id: 12 })).toEqual({ ok: false, error: "The link is already off." });
+});
+
+// ---------------------------------------------------------------- loaders
+
+test("loadRoiPacks keeps the newest version of each pack with a valid ROI block, never ai-agency", async () => {
+  fake.ok("packs.select", [
+    { key: "hvac", name: "HVAC old", version: 1, definition: hvacDefinition },
+    { key: "hvac", name: "HVAC", version: 2, definition: hvacDefinition },
+    { key: "plumbing", name: "Plumbing", version: 3, definition: { ...hvacDefinition, roi: { estimates: "broken" } } },
+    { key: "plumbing", name: "Plumbing old", version: 2, definition: hvacDefinition },
+    { key: "ai-agency", name: "AI agency", version: 1, definition: hvacDefinition },
+    { key: "visit", name: "Visit", version: 1, definition: null },
+  ]);
+  const packs = await loadRoiPacks(fake.client() as never);
+  expect(packs.map((p) => [p.key, p.name, p.version])).toEqual([["hvac", "HVAC", 2]]);
+  expect(packs[0]!.roi).toEqual(roiSchema.parse(hvacDefinition.roi));
+
+  fake.fail("packs.select", { code: "XX000", message: "boom" });
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  await expect(loadRoiPacks(fake.client() as never)).rejects.toMatchObject({ result: { ok: false, error: "Could not load the industry packs. Please try again." } });
+});
+
+test("loadOffer is null without a valid row", async () => {
+  expect(await loadOffer(fake.client() as never, 1)).toEqual(storedOffer);
+  fake.ok("agency_offer.select", null);
+  expect(await loadOffer(fake.client() as never, 1)).toBeNull();
+  fake.ok("agency_offer.select", { ...storedOffer, faq: "nope" });
+  expect(await loadOffer(fake.client() as never, 1)).toBeNull();
+});
