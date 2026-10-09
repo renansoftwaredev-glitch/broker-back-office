@@ -1,8 +1,9 @@
+import "server-only";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { ModuleEntry } from "./modules";
 
-// Server and test only (it reads files). Paths are relative to `root`, the repository root.
+// Server only (it reads files; "server-only" keeps it out of client bundles). Paths are relative to `root`, the repository root.
 export const MANAGED_STACK_DOC = "docs/offers/starter/delivery-stack.md";
 export const TESTED_PREFIX = "Tested: ";
 

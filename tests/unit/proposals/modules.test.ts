@@ -1,10 +1,13 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, expect, test } from "vitest";
+import { afterAll, expect, test, vi } from "vitest";
 import { loadAllPacks } from "@/lib/packs/load";
 import { evidenceProblem, MANAGED_STACK_DOC } from "@/lib/proposals/module-evidence";
 import { isLive, MODULE_KEYS, MODULES, moduleStatusText, TEXT_BACK, TEXT_BACK_CLEARED, type ModuleEntry } from "@/lib/proposals/modules";
+
+// module-evidence.ts imports "server-only", which throws outside a Next.js server build.
+vi.mock("server-only", () => ({}));
 
 test("the nine module keys are exactly the ones the packs use", () => {
   const used = new Set(loadAllPacks().flatMap((p) => Object.values(p.extensions.modules as Record<string, string[]>).flat()));

@@ -93,6 +93,7 @@ const DOUBTFUL = [
   "jobber-grow",
   "jobber-plus", // the 15-user tier price would mis-prefill a small shop
   "tidio-starter", // "mo-to-mo" label versus 290 / 12
+  "tidio-growth", // 49.17 looks like annual / 12 too
   "companycam-core", // "about" figures that look derived
   "companycam-crew",
   "companycam-scale",
@@ -334,7 +335,8 @@ test("V and D-from-V prices prefill the lower annual figure; VS, T, NP and unver
 
 test("a from price that is V still prefills; a doubtful one does not", () => {
   expect(prefillCents(row("mailchimp-premium"))).toBe(35000);
-  expect(prefillCents(row("tidio-growth"))).toBe(4917);
+  expect(prefillCents(row("mailchimp-standard"))).toBe(2000);
+  expect(prefillCents(row("tidio-growth"))).toBeNull();
   expect(prefillCents(row("callrail-ai-voice-assistant"))).toBe(9500);
   expect(prefillCents(row("keap-single-plan"))).toBeNull();
   expect(prefillCents(row("companycam-crew"))).toBeNull();
