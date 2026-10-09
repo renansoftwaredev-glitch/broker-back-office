@@ -208,6 +208,47 @@ test.describe.serial("proposals", () => {
       const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze(); // skip Next's dev tools (F26)
       expect(violations.map((v) => v.id)).toEqual([]);
     });
+
+    test("what-if: a slider recomputes in the browser, labelled Your what-if; the sent figures stay and nothing is saved", async ({ browser }) => {
+      const page = await (await browser.newContext()).newPage();
+      await page.goto(`/p/${seeded.token}`);
+      await page.waitForLoadState("networkidle"); // the view beacon has gone out
+      await hydrated(page);
+      const before = await proposalState(seeded.proposalId);
+      const writes: string[] = [];
+      page.on("request", (r) => {
+        if (r.method() !== "GET") writes.push(r.url());
+      });
+      const panel = page.getByRole("region", { name: "Try your own numbers" });
+      await expect(panel).toContainText("No what-if yet.");
+      await panel.getByLabel("Inbound calls per month").fill("750");
+      await expect(panel).toContainText("Your what-if $2,244 to $10,773, sent $1,496 to $7,182");
+      await expect(page.getByText("$1,400 to $7,100 (estimate)")).toBeVisible(); // the frozen headline is untouched
+      expect(writes).toEqual([]);
+      expect(await proposalState(seeded.proposalId)).toEqual(before);
+      // The keyboard moves a slider too, its value in words; hours are costed at the shown wage.
+      const hours = panel.getByLabel("Office hours saved per month");
+      await hours.focus();
+      await page.keyboard.press("ArrowLeft");
+      await expect(hours).toHaveAttribute("aria-valuetext", "39 hours");
+      await expect(panel).toContainText("Hours given back: Your what-if 39 h, sent 20 h to 40 h");
+      await expect(panel).toContainText("Time value: Your what-if $780 to $975, sent $400 to $1,000");
+      await expect(panel.getByText("Your figure", { exact: true })).toHaveCount(2);
+      // At 320 px the panel fits without scrolling sideways.
+      await page.setViewportSize({ width: 320, height: 800 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await panel.getByRole("button", { name: "Back to the sent figures" }).click();
+      await expect(panel).toContainText("No what-if yet.");
+      await panel.getByLabel("Inbound calls per month").fill("750");
+      await page.reload();
+      await expect(page.getByRole("region", { name: "Try your own numbers" })).toContainText("No what-if yet.");
+      await page.emulateMedia({ media: "print" });
+      await expect(page.getByRole("region", { name: "Try your own numbers" })).toBeHidden();
+      await page.emulateMedia({ media: "screen" });
+      const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(violations.map((v) => v.id)).toEqual([]);
+    });
   });
 
   // The editor on the deal and the send screen (Task 12), on this spec's own client, deal and the owner's saved plans and prices (test 1).

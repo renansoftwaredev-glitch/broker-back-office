@@ -2,8 +2,10 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ProposalActions } from "@/components/proposal-actions";
 import { ProposalView } from "@/components/proposal-view";
+import { WhatIf } from "@/components/what-if";
 import { readProposalView } from "@/lib/proposals/build";
 import { isLinkToken } from "@/lib/proposals/token";
+import { whatIfModel } from "@/lib/proposals/what-if";
 import { createAnonSupabase } from "@/lib/supabase/anon";
 
 export const metadata: Metadata = { title: "Proposal", robots: { index: false, follow: false } };
@@ -20,9 +22,10 @@ export default async function ProposalPage({ params }: PageProps<"/p/[token]">) 
     throw new Error("Could not load the proposal.");
   }
   const view = readProposalView(data) ?? notFound();
+  const model = whatIfModel(view.content);
   return (
     <main>
-      <ProposalView content={view.content} validUntil={view.valid_until} actions={<ProposalActions />} />
+      <ProposalView content={view.content} validUntil={view.valid_until} actions={<ProposalActions />} whatIf={model && <WhatIf model={model} />} />
     </main>
   );
 }
