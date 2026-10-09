@@ -14,7 +14,7 @@ do $$ begin
 end $$;
 
 -- Fixtures (superuser; rolled back at the end).
--- M  = staff of agency 1 (a non-admin must be able to move deals)   M2 = owner of agency 2
+-- M  = staff of agency 1, assigned to A (a non-admin must be able to move deals)   M2 = owner of agency 2
 -- Client A (agency 1): pipeline sales (new, quoted, won, lost) and pipeline service (booked); one deal in sales/new.
 -- Client C (agency 2): pipeline sales (new, won) and one deal in new.
 insert into auth.users (id) values
@@ -28,6 +28,8 @@ insert into agency_members (agency_id, user_id, role)
     ('agency-1', '11111111-1111-1111-1111-111111111111', 'staff'),
     ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r) on v.n = a.name;
 insert into clients (agency_id, name) select id, case name when 'agency-1' then 'A' else 'C' end from agencies where name in ('agency-1', 'agency-2');
+insert into client_assignments (agency_id, client_id, user_id)
+  select agency_id, id, '11111111-1111-1111-1111-111111111111' from clients where name = 'A';
 insert into pipelines (client_id, key, name)
   select c.id, v.k, v.k from clients c join (values ('A', 'sales'), ('A', 'service'), ('C', 'sales')) v (cn, k) on v.cn = c.name;
 insert into pipeline_stages (client_id, pipeline_id, key, name, kind, position)

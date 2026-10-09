@@ -14,7 +14,7 @@ do $$ begin
 end $$;
 
 -- Fixtures (superuser; rolled back at the end).
--- M  = owner of agency 1   S = staff of agency 1   M2 = owner of agency 2   O = outsider (member of no agency)
+-- M  = owner of agency 1   S = staff of agency 1, assigned to A, B and T   M2 = owner of agency 2   O = outsider (member of no agency)
 -- Agency 1 clients: A (America/Chicago), T (Asia/Tokyo), B (UTC), X (archived). Agency 2 client: C.
 -- wk(tz) is the start of the client's local Monday, mo(tz) the start of its local month (both as timestamptz).
 insert into auth.users (id) values
@@ -39,6 +39,8 @@ insert into clients (agency_id, name, timezone, status, created_at)
     ('agency-1', 'B', 'UTC', 'active', '2026-01-15 20:00:00+00'),
     ('agency-1', 'X', 'UTC', 'archived', '2026-01-15 20:00:00+00'),
     ('agency-2', 'C', 'UTC', 'active', '2026-01-15 20:00:00+00')) v (an, n, tz, st, created) on v.an = a.name;
+insert into client_assignments (agency_id, client_id, user_id)
+  select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name in ('A', 'B', 'T');
 insert into pipelines (client_id, key, name) select id, 'sales', 'Sales' from clients;
 insert into pipeline_stages (client_id, pipeline_id, key, name) select client_id, id, 'new', 'New' from pipelines;
 

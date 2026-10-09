@@ -14,7 +14,7 @@ do $$ begin
 end $$;
 
 -- Ruling 48: the contacts search runs in search_contacts, called with rpc (POST), so the search text is never in a URL.
--- Fixtures (superuser; rolled back at the end): M = staff of agency 1 (client A), M2 = owner of agency 2 (client C).
+-- Fixtures (superuser; rolled back at the end): M = staff of agency 1 (assigned to client A), M2 = owner of agency 2 (client C).
 insert into auth.users (id) values
   ('11111111-1111-1111-1111-111111111111'),
   ('22222222-2222-2222-2222-222222222222');
@@ -25,6 +25,8 @@ insert into agency_members (agency_id, user_id, role)
                ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r) on v.n = a.name;
 insert into clients (agency_id, name)
   select a.id, v.cn from agencies a join (values ('agency-1', 'A'), ('agency-2', 'C')) v (an, cn) on v.an = a.name;
+insert into client_assignments (agency_id, client_id, user_id)
+  select agency_id, id, '11111111-1111-1111-1111-111111111111' from clients where name = 'A';
 insert into contacts (client_id, first_name, last_name, email, phone, tags)
   select c.id, v.f, v.l, v.e, v.p, v.t from clients c,
   (values

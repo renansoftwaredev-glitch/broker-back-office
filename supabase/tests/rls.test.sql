@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(65);
+select plan(66);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -15,7 +15,7 @@ end $$;
 
 -- Fixtures (superuser; rolled back at the end). Two agencies, one client each (A and C),
 -- one row in every public table per client, two packs.
--- M  = owner of agency 1 (owns client A)   S = staff of agency 1   D = admin of agency 1
+-- M  = owner of agency 1 (owns client A)   S = staff of agency 1, assigned to A   D = admin of agency 1
 -- M2 = owner of agency 2 (owns client C)
 -- O  = outsider, member of no agency
 -- Every public table needs a fixture row so the "member sees every table" check is a real positive control.
@@ -61,6 +61,8 @@ insert into client_billing (client_id) select id from clients;
 insert into agency_offer (agency_id) select id from agencies;
 insert into proposals (client_id, opportunity_id) select client_id, id from opportunities;
 insert into proposal_versions (proposal_id, client_id, version, content, valid_until) select id, client_id, 1, '{"v":1}', current_date from proposals;
+-- S is staff and reaches only the clients assigned to it: A
+insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'A';
 
 create temp table fx as
 select
@@ -279,18 +281,23 @@ select is(
 
 select is(
   (select array_agg(has_function_privilege(r.role, f.sig, 'execute') order by f.sig, r.role)
-   from (values ('private.accessible_client_ids()'), ('private.admin_client_ids()'), ('private.agency_ids_with_role(text[])'), ('private.has_client_access(bigint)'),
-                ('private.is_agency_member(bigint)'), ('private.is_any_agency_member()'),
-                ('private.is_client_admin(bigint)')) f (sig)
+   from (values ('private.accessible_client_ids()'), ('private.admin_agency_ids()'), ('private.admin_client_ids()'), ('private.agency_ids_with_role(text[])'),
+                ('private.has_client_access(bigint)'), ('private.is_agency_admin(bigint)'), ('private.is_agency_member(bigint)'), ('private.is_any_agency_member()'),
+                ('private.is_client_admin(bigint)'), ('private.require_client_access(bigint)'), ('private.require_client_admin(bigint)')) f (sig)
    cross join (values ('anon'), ('authenticated')) r (role)),
-  array[false, true, false, true, false, true, false, true, false, true, false, true, false, true],
+  array[false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true],
   'access helpers are executable by authenticated only');
 select is(
   (select count(*) from pg_proc p
    where p.pronamespace = 'private'::regnamespace
-     and p.proname in ('accessible_client_ids', 'admin_client_ids', 'agency_ids_with_role', 'has_client_access', 'is_agency_member', 'is_any_agency_member', 'is_client_admin')
+     and p.proname in ('accessible_client_ids', 'admin_agency_ids', 'admin_client_ids', 'agency_ids_with_role', 'has_client_access', 'is_agency_admin',
+                       'is_agency_member', 'is_any_agency_member', 'is_client_admin', 'require_client_access', 'require_client_admin')
      and p.prosecdef and p.provolatile = 's' and p.proconfig @> array['search_path=""']),
-  7::bigint, 'access helpers are stable security definer with an empty search_path');
+  11::bigint, 'access helpers are stable security definer with an empty search_path');
+-- client_ids_of takes any user id (granted, it would list another member's clients); the backfill writes. Neither is granted.
+select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
+           from unnest(array['private.backfill_client_assignments()', 'private.client_ids_of(uuid)']) f, unnest(array['anon', 'authenticated']) r),
+  array[false, false, false, false], 'client_ids_of and backfill_client_assignments are executable by neither anon nor authenticated');
 select is(
   (select count(*) from pg_policies where schemaname = 'public' and roles <> '{authenticated}'),
   0::bigint, 'every policy is scoped to authenticated');
@@ -306,7 +313,7 @@ select is(
      and (select coalesce(string_agg(distinct p.cmd, ',' order by p.cmd), '')
           from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname)
          <> case
-              when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map') then 'SELECT'
+              when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments') then 'SELECT'
               when c.relname in ('sync_jobs', 'proposal_versions') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals') then 'INSERT,SELECT,UPDATE'
               else 'DELETE,INSERT,SELECT,UPDATE'

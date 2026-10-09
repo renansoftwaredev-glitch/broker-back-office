@@ -13,7 +13,8 @@ do $$ begin
   delete from public.agencies;
 end $$;
 
--- Fixtures (superuser; rolled back at the end). Agency 1: M owner, S staff. Client A in Chicago with one sales pipeline and contact k.
+-- Fixtures (superuser; rolled back at the end). Agency 1: M owner, S staff assigned to A (so its refusal tests the role). Client A in
+-- Chicago with one sales pipeline and contact k.
 -- Deals: d1 at discovery_held (owner M), d2 at discovery_held (no owner), d3 at contract_out, d4 won. Proposals p1–p4, one per deal.
 -- Link tokens Tn = 'Trifecta_proposal-link_fixture_token_00000' || n (43 base64url characters).
 insert into auth.users (id) values
@@ -27,6 +28,8 @@ insert into agency_members (agency_id, user_id, role)
     ('11111111-1111-1111-1111-111111111111', 'owner'),
     ('44444444-4444-4444-4444-444444444444', 'staff')) v (u, r);
 insert into clients (agency_id, name, timezone) select id, 'A', 'America/Chicago' from agencies;
+insert into client_assignments (agency_id, client_id, user_id)
+  select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'A';
 insert into pipelines (client_id, key, name) select id, 'sales', 'Sales' from clients;
 insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind)
   select p.client_id, p.id, v.k, v.k, v.pos, v.kind

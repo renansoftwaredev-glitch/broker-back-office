@@ -14,7 +14,7 @@ do $$ begin
 end $$;
 
 -- Fixtures (superuser; rolled back at the end).
--- M  = staff of agency 1 (client A)   M2 = owner of agency 2 (client C)   M3 = staff of both agencies
+-- M  = staff of agency 1 (assigned to client A)   M2 = owner of agency 2 (client C)   M3 = staff of both agencies (assigned to A and C)
 -- Client A has seven contacts; the first three carry values, the rest test missing and unusable values:
 --   age9 / age10 / age15  full values (system_age 9 / 10 / 15), created 10 / 8 / 3 days ago
 --   nulls                 every custom key is JSON null; email, phone and source are null
@@ -38,6 +38,13 @@ insert into agency_members (agency_id, user_id, role)
 insert into clients (agency_id, name)
   select a.id, v.cn from agencies a
   join (values ('agency-1', 'A'), ('agency-2', 'C')) v (an, cn) on v.an = a.name;
+insert into client_assignments (agency_id, client_id, user_id)
+  select c.agency_id, c.id, v.u::uuid
+  from clients c
+  join (values
+    ('A', '11111111-1111-1111-1111-111111111111'),
+    ('A', '33333333-3333-3333-3333-333333333333'),
+    ('C', '33333333-3333-3333-3333-333333333333')) v (cn, u) on v.cn = c.name;
 
 insert into field_definitions (client_id, object, key, label, type, options)
   select c.id, 'contact', v.k, v.k, v.t, v.o::jsonb

@@ -26,6 +26,13 @@ Work through the sections in order. Each step says how to check it.
    1. Decide which client really owns the sub-account. Open the other client(s) in GHL and in the app and check what was exported there (contacts, deals, tasks and notes of the wrong client in the sub-account). Nothing in this app deletes records in GHL; clean them up in GHL by hand.
    2. For each client that does **not** own the location, give it its own sub-account: first cancel the client's queued or running sync jobs (Settings, Sync), because a different location is refused while one is queued or running (CR004); then, in its Settings, Sync, GoHighLevel connection, save its own location ID and token. Saving a different location starts that client's GHL mapping over (its `sync_map` rows are cleared; nothing is deleted in either sub-account). If the client has no sub-account of its own yet, remove its connection instead: `delete from public.ghl_connections where client_id = <client id>;` (the trigger also deletes its token from Vault), and connect it later.
    3. Run the query again until it returns no rows, then `db push`. Check: `select indexname from pg_indexes where indexname = 'ghl_connections_location_idx';` returns one row.
+
+   Migration `20261009064258_client_assignments` refuses a client time zone that PostgreSQL does not know and a deal value above $1,000,000,000.00 (either one makes the HQ page, where sign-in lands, fail). A larger deal value makes `db push` stop at that migration; an unknown time zone is not re-checked there, and the client keeps failing HQ. Both queries must return **no rows** before `db push`; otherwise fix those rows by hand first (a real zone name such as `America/Chicago`, and the deal's real value):
+
+   ```sql
+   select id, timezone from public.clients where timezone not in (select name from pg_timezone_names);
+   select id, client_id, value_cents from public.opportunities where value_cents > 100000000000;
+   ```
 3. **pg_cron and pg_net.** The `worker_cron` migration creates both extensions and schedules the job. Check: `select jobname, schedule from cron.job;` returns `sync-worker` with `* * * * *`. If `db push` stopped at that migration, enable both under Database, Extensions, then push again.
 
 ## 2. Auth settings (Authentication in the dashboard)

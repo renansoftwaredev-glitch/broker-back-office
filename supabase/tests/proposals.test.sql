@@ -14,7 +14,7 @@ do $$ begin
 end $$;
 
 -- Fixtures (superuser; rolled back at the end). Agency 1 has client A (deals da, da2), agency 2 has client C (deal dc).
--- M  = owner of agency 1   D = admin of agency 1   S = staff of agency 1
+-- M  = owner of agency 1   D = admin of agency 1   S = staff of agency 1, assigned to A (so its refusals test the role)
 -- M2 = owner of agency 2   O = outsider, member of no agency
 -- Plans and prices for both agencies; proposal pa for deal da (created by M) with version 1.
 insert into auth.users (id) values
@@ -33,6 +33,8 @@ insert into agency_members (agency_id, user_id, role)
     ('agency-1', '55555555-5555-5555-5555-555555555555', 'admin'),
     ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r) on v.n = a.name;
 insert into clients (agency_id, name) select id, case name when 'agency-1' then 'A' else 'C' end from agencies;
+insert into client_assignments (agency_id, client_id, user_id)
+  select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'A';
 insert into pipelines (client_id, key, name) select id, 'sales', 'Sales' from clients;
 insert into pipeline_stages (client_id, pipeline_id, key, name) select client_id, id, 'new', 'New' from pipelines;
 insert into opportunities (client_id, pipeline_id, stage_id, name)

@@ -1,0 +1,290 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+select plan(35);
+
+-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
+-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
+  delete from public.agencies;
+end $$;
+
+-- Per-client access (GHL parity Task 19): staff reach only the clients they are assigned to; owners and admins reach every
+-- client of their agency; settings and client details are written by owners and admins only.
+-- Fixtures (superuser; rolled back at the end). Agency 1 has clients A and B, agency 2 has client C.
+-- M  = owner of agency 1   D = admin of agency 1   SA, S2 = staff of agency 1 (assigned to A)   S0 = staff of agency 1 (no assignment)
+-- M2 = owner of agency 2   O = outsider, member of no agency
+-- Every client table gets one row per client, so each leak or hidden check below is a real control.
+insert into auth.users (id) values
+  ('11111111-1111-1111-1111-111111111111'),
+  ('22222222-2222-2222-2222-222222222222'),
+  ('33333333-3333-3333-3333-333333333333'),
+  ('44444444-4444-4444-4444-444444444444'),
+  ('55555555-5555-5555-5555-555555555555'),
+  ('66666666-6666-6666-6666-666666666666'),
+  ('77777777-7777-7777-7777-777777777777');
+insert into agencies (name) values ('agency-1'), ('agency-2');
+insert into agency_members (agency_id, user_id, role)
+  select a.id, v.u::uuid, v.r
+  from agencies a
+  join (values
+    ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'),
+    ('agency-1', '55555555-5555-5555-5555-555555555555', 'admin'),
+    ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'),
+    ('agency-1', '66666666-6666-6666-6666-666666666666', 'staff'),
+    ('agency-1', '77777777-7777-7777-7777-777777777777', 'staff'),
+    ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r) on v.n = a.name;
+insert into clients (agency_id, name)
+  select a.id, v.n from agencies a
+  join (values ('agency-1', 'A'), ('agency-1', 'B'), ('agency-2', 'C')) v (an, n) on v.an = a.name;
+insert into locations (client_id, name) select id, 'loc' from clients;
+insert into companies (client_id, name) select id, 'co' from clients;
+insert into contacts (client_id, first_name) select id, 'c' || name from clients;
+insert into field_definitions (client_id, object, key, label, type) select id, 'contact', 'k', 'K', 'text' from clients;
+insert into segments (client_id, name) select id, 'seg' from clients;
+insert into pipelines (client_id, key, name) select id, 'sales', 'Sales' from clients;
+insert into pipeline_stages (client_id, pipeline_id, key, name) select client_id, id, 'new', 'New' from pipelines;
+insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
+  select p.client_id, p.id, s.id, c.id, 'deal'
+  from pipelines p
+  join pipeline_stages s on s.pipeline_id = p.id
+  join contacts c on c.client_id = p.client_id;
+insert into tasks (client_id, contact_id, title) select client_id, id, 'task' from contacts;
+insert into activities (client_id, contact_id, type) select client_id, id, 'note' from contacts;
+insert into consents (client_id, contact_id, channel, purpose, status)
+  select client_id, id, 'sms', 'marketing', 'granted' from contacts;
+insert into ghl_connections (client_id, ghl_location_id) select id, 'access-loc-' || name from clients;
+insert into sync_jobs (client_id, direction, mode, status) select id, 'export', 'full', 'done' from clients;
+insert into sync_errors (client_id, job_id, record_type, message) select client_id, id, 'contact', 'boom' from sync_jobs;
+insert into sync_map (client_id, record_type, local_id, ghl_id) select id, 'contact', 1, 'g' || name from clients;
+insert into client_billing (client_id) select id from clients;
+insert into proposals (client_id, opportunity_id) select client_id, id from opportunities;
+insert into proposal_versions (proposal_id, client_id, version, content, valid_until)
+  select id, client_id, 1, '{"v":1}', current_date from proposals;
+-- the pack create_client_with_pack applies below
+insert into packs (key, version, archetype, name, definition) values
+  ('testpack', 1, 'job-estimate', 'Test pack',
+   '{"pipelines": [{"key": "sales", "name": "Sales", "stages": [{"key": "new_lead", "name": "New Lead", "kind": "open"}]}]}');
+
+create temp table fx as
+select
+  (select id from agencies where name = 'agency-1') as agency1,
+  (select id from agencies where name = 'agency-2') as agency2,
+  (select id from clients where name = 'A') as a,
+  (select id from clients where name = 'B') as b,
+  (select id from clients where name = 'C') as c,
+  '11111111-1111-1111-1111-111111111111'::uuid as m,
+  '22222222-2222-2222-2222-222222222222'::uuid as m2,
+  '33333333-3333-3333-3333-333333333333'::uuid as o,
+  '44444444-4444-4444-4444-444444444444'::uuid as sa,
+  '55555555-5555-5555-5555-555555555555'::uuid as d,
+  '66666666-6666-6666-6666-666666666666'::uuid as s2,
+  '77777777-7777-7777-7777-777777777777'::uuid as s0;
+grant select on fx to authenticated;
+
+-- ---------------------------------------------------------------- test helpers
+-- as(user, aal): the user's JWT claims, and role authenticated (`reset role` afterwards keeps the claims for superuser calls).
+create function pg_temp.as(p_user uuid, p_aal text) returns void language plpgsql as $$
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', p_aal)::text, true);
+  perform set_config('role', 'authenticated', true);
+end $$;
+
+-- Rows of one client that the current role sees, per client table: every public table with a client_id column, read from the
+-- catalog (a new table is checked without editing this file), plus clients (keyed by id).
+create function pg_temp.counts(p_client bigint) returns table (name text, n bigint) language plpgsql as $$
+declare
+  t record;
+begin
+  for t in
+    select c.table_name::text as tname, 'client_id' as col
+    from information_schema.columns c
+    where c.table_schema = 'public' and c.column_name = 'client_id'
+    union all
+    select 'clients', 'id'
+  loop
+    name := t.tname;
+    execute format('select count(*) from public.%I where %I = $1', t.tname, t.col) into n using p_client;
+    return next;
+  end loop;
+end $$;
+
+-- the client tables where the current role sees at least one row of p_client
+create function pg_temp.leaks(p_client bigint) returns text[] language sql as $$
+  select coalesce(array_agg(name order by name collate "C") filter (where n > 0), '{}') from pg_temp.counts(p_client)
+$$;
+
+-- the client tables where the current role sees no row of p_client
+create function pg_temp.hidden(p_client bigint) returns text[] language sql as $$
+  select coalesce(array_agg(name order by name collate "C") filter (where n = 0), '{}') from pg_temp.counts(p_client)
+$$;
+
+-- the client tables only owners and admins read (assigned staff do not), as far as they exist yet
+create function pg_temp.admin_only() returns text[] language sql as $$
+  select coalesce(array_agg(t order by t collate "C"), '{}')
+  from unnest(array['audit_log', 'client_billing', 'contact_merges', 'proposal_versions', 'proposals']) t
+  where to_regclass('public.' || t) is not null
+$$;
+
+-- as superuser: the client tables missing a fixture row for A, B or C (a new client table must add one per client here)
+create function pg_temp.tables_without_fixture() returns text[] language sql as $$
+  select coalesce(array_agg(distinct t order by t), '{}')
+  from fx, unnest(pg_temp.hidden(fx.a) || pg_temp.hidden(fx.b) || pg_temp.hidden(fx.c)) t
+$$;
+
+-- as superuser: has_client_access(id) and "id in accessible_client_ids()" give the same answer for every user (with and without
+-- MFA) and every client
+create function pg_temp.helpers_agree() returns boolean language plpgsql as $$
+declare
+  r record;
+  v_bad bigint := 0;
+  v_n bigint;
+begin
+  for r in select u, l from fx, unnest(array[fx.m, fx.m2, fx.o, fx.sa, fx.d, fx.s2, fx.s0]) u, unnest(array['aal1', 'aal2']) l loop
+    perform set_config('request.jwt.claims', json_build_object('sub', r.u, 'aal', r.l)::text, true);
+    select count(*) into v_n from public.clients c
+    where private.has_client_access(c.id) is distinct from (c.id in (select private.accessible_client_ids()));
+    v_bad := v_bad + v_n;
+  end loop;
+  return v_bad = 0;
+end $$;
+
+-- ---------------------------------------------------------------- backfill (superuser, a fresh state: no assignment yet)
+-- T is the agency's own client (pack ai-agency): its deals hold the agency's fees, so the backfill gives staff no access to it.
+delete from client_assignments;
+insert into clients (agency_id, name, pack_key) select agency1, 'T', 'ai-agency' from fx;
+
+select is(private.backfill_client_assignments(), 6, 'backfill inserts one row per staff member and client of their agency');
+select set_eq(
+  $$select user_id, client_id from client_assignments$$,
+  $$select sa, a from fx union all select sa, b from fx union all select s2, a from fx
+    union all select s2, b from fx union all select s0, a from fx union all select s0, b from fx$$,
+  'backfill pairs are staff × their own agency''s clients');
+select is(
+  (select count(*) from client_assignments where client_id = (select id from clients where name = 'T')), 0::bigint,
+  'backfill does not assign staff to an ai-agency client');
+select is(private.backfill_client_assignments(), 0, 'backfill is idempotent');
+
+-- The assignments the rest of this file uses: SA and S2 on A. D on B and M2 on C need no assignment to read (owners and admins
+-- reach every client of their agency); their rows are the client_assignments fixtures for B and C.
+delete from clients where name = 'T';
+delete from client_assignments;
+insert into client_assignments (agency_id, client_id, user_id)
+  select agency1, a, sa from fx
+  union all select agency1, a, s2 from fx
+  union all select agency1, b, d from fx
+  union all select agency2, c, m2 from fx;
+
+select is(pg_temp.tables_without_fixture(), '{}'::text[], 'every client table has a fixture row for A, B and C');
+
+-- ---------------------------------------------------------------- staff SA (assigned to A, MFA done)
+do $$ begin perform pg_temp.as((select sa from fx), 'aal2'); end $$;
+
+select is(pg_temp.leaks((select b from fx)), '{}'::text[], 'staff on A sees nothing of B in any client table');
+select is(pg_temp.hidden((select a from fx)), pg_temp.admin_only(), 'staff on A sees every client table of A except admin-only ones');
+
+-- ---------------------------------------------------------------- staff S0 (no assignment, MFA done; Review Focus 1)
+do $$ begin perform pg_temp.as((select s0 from fx), 'aal2'); end $$;
+
+select is(pg_temp.leaks((select a from fx)) || pg_temp.leaks((select b from fx)), '{}'::text[], 'staff with no assignment sees no row in any client table');
+select is((select count(*) from clients), 0::bigint, 'staff with no assignment sees no client');
+
+-- ---------------------------------------------------------------- owner M, then admin D (MFA done, no assignment needed)
+do $$ begin perform pg_temp.as((select m from fx), 'aal2'); end $$;
+
+select is(pg_temp.hidden((select a from fx)) || pg_temp.hidden((select b from fx)), '{}'::text[], 'owner/admin read both clients without assignments (owner)');
+select is(pg_temp.leaks((select c from fx)), '{}'::text[], 'owner of agency 1 sees nothing of agency 2');
+
+do $$ begin perform pg_temp.as((select d from fx), 'aal2'); end $$;
+
+select is(pg_temp.hidden((select a from fx)) || pg_temp.hidden((select b from fx)), '{}'::text[], 'owner/admin read both clients without assignments (admin)');
+
+-- ---------------------------------------------------------------- owner M without MFA; outsider O
+do $$ begin perform pg_temp.as((select m from fx), 'aal1'); end $$;
+
+select is(pg_temp.leaks((select a from fx)), '{}'::text[], 'aal1 member reaches no client');
+
+do $$ begin perform pg_temp.as((select o from fx), 'aal2'); end $$;
+
+select is(pg_temp.leaks((select a from fx)), '{}'::text[], 'outsider reaches no client');
+
+-- ---------------------------------------------------------------- an assignment removed, then restored
+reset role;
+delete from client_assignments where user_id = (select sa from fx);
+do $$ begin perform pg_temp.as((select sa from fx), 'aal2'); end $$;
+
+select is(pg_temp.leaks((select a from fx)), '{}'::text[], 'removing an assignment cuts access on the next query');
+
+reset role;
+insert into client_assignments (agency_id, client_id, user_id) select agency1, a, sa from fx;
+
+select ok(pg_temp.helpers_agree(), 'has_client_access(id) equals id in accessible_client_ids() for every user and client');
+-- superuser: as SA the insert is refused earlier (42501, no insert grant), so the foreign key is checked here
+select throws_ok(
+  $$insert into client_assignments (agency_id, client_id, user_id) select agency1, c, sa from fx$$,
+  '23503', null, 'cannot assign a member to another agency''s client');
+
+delete from agency_members where user_id = (select s2 from fx);
+select is((select count(*) from client_assignments where user_id = (select s2 from fx)), 0::bigint, 'removing a member removes their assignments');
+
+-- ---------------------------------------------------------------- staff SA: settings and client details are owner/admin-only
+do $$ begin perform pg_temp.as((select sa from fx), 'aal2'); end $$;
+
+select throws_ok(
+  $$insert into field_definitions (client_id, object, key, label, type) select a, 'contact', 'k2', 'K2', 'text' from fx$$,
+  '42501', null, 'staff cannot add a field');
+select is_empty($$update pipelines set name = 'x' where client_id = (select a from fx) returning id$$, 'staff cannot rename a pipeline');
+select is_empty($$update clients set name = 'x' where id = (select a from fx) returning id$$, 'staff cannot edit client details');
+select throws_ok(
+  $$select create_client_with_pack((select agency1 from fx), 'X', 'UTC', '{"name":"L"}', 'testpack', 1)$$,
+  '42501', null, 'staff cannot create a client');
+
+-- ---------------------------------------------------------------- admin D
+do $$ begin perform pg_temp.as((select d from fx), 'aal2'); end $$;
+
+select isnt_empty($$update pipelines set name = 'x' where client_id = (select a from fx) returning id$$, 'an admin renames a pipeline');
+select ok(
+  (select create_client_with_pack((select agency1 from fx), 'X', 'UTC', '{"name":"L"}', 'testpack', 1)) is not null,
+  'admin creates a client and sees it');
+
+-- ---------------------------------------------------------------- require_client_access / require_client_admin
+-- The private schema is closed to API roles, so these run as superuser with the actor's claims.
+do $$ begin perform pg_temp.as((select sa from fx), 'aal2'); end $$;
+reset role;
+
+select throws_ok($$select private.require_client_admin((select a from fx))$$, 'CR007', null, 'staff on A is refused as not owner or admin');
+select throws_ok($$select private.require_client_admin((select b from fx))$$, '42501', null, 'staff cannot reach B');
+select lives_ok($$select private.require_client_access((select a from fx))$$, 'assigned staff passes require_client_access');
+
+do $$ begin perform pg_temp.as((select d from fx), 'aal2'); end $$;
+reset role;
+
+select lives_ok($$select private.require_client_admin((select a from fx))$$, 'an admin passes require_client_admin');
+
+do $$ begin perform pg_temp.as((select s0 from fx), 'aal2'); end $$;
+reset role;
+
+select throws_ok($$select private.require_client_access((select a from fx))$$, '42501', null, 'unassigned staff fails require_client_access');
+
+-- ---------------------------------------------------------------- admin D: time zone and deal value checks
+do $$ begin perform pg_temp.as((select d from fx), 'aal2'); end $$;
+
+select throws_ok(
+  $$select create_client_with_pack((select agency1 from fx), 'Z', 'Mars/Olympus', '{"name":"L"}', 'testpack', 1)$$,
+  '22023', null, 'an invalid time zone is refused on create');
+select throws_ok($$update clients set timezone = 'Nowhere/City' where id = (select a from fx)$$, '22023', null, 'an invalid time zone is refused on update');
+select lives_ok($$update clients set timezone = 'America/Chicago' where id = (select a from fx)$$, 'America/Chicago passes');
+select lives_ok($$update clients set timezone = 'UTC' where id = (select a from fx)$$, 'UTC passes');
+select throws_ok(
+  $$update opportunities set value_cents = 100000000001 where client_id = (select a from fx)$$,
+  '23514', null, 'a deal value above $1,000,000,000.00 is refused');
+select lives_ok(
+  $$update opportunities set value_cents = 100000000000 where client_id = (select a from fx)$$,
+  'a deal value of exactly $1,000,000,000.00 passes');
+
+select * from finish();
+rollback;

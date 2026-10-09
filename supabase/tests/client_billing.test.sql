@@ -35,6 +35,9 @@ insert into agency_members (agency_id, user_id, role)
 insert into clients (agency_id, name)
   select a.id, v.n from agencies a
   join (values ('agency-1', 'A'), ('agency-1', 'A2'), ('agency-2', 'C')) v (an, n) on v.an = a.name;
+-- S reaches A and A2, so its refusals below test the role, not missing access
+insert into client_assignments (agency_id, client_id, user_id)
+  select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name in ('A', 'A2');
 insert into client_billing (client_id, monthly_fee_cents) select id, 49700 from clients where name = 'A';
 insert into client_billing (client_id) select id from clients where name = 'C';
 

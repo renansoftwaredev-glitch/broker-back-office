@@ -14,7 +14,7 @@ do $$ begin
 end $$;
 
 -- Fixtures (superuser; rolled back at the end).
--- M  = staff of agency 1 (clients A and B)   M2 = owner of agency 2 (client C)
+-- M  = staff of agency 1 (assigned to clients A and B)   M2 = owner of agency 2 (client C)
 -- Client A has four contacts: PhoneOnly (phone), Existing (email, tags, custom, no last name), Priority X (email only),
 -- Priority Y (phone only). Client C has one contact whose email and phone are also used in A.
 insert into auth.users (id) values
@@ -30,6 +30,8 @@ insert into agency_members (agency_id, user_id, role)
 insert into clients (agency_id, name)
   select a.id, v.cn from agencies a
   join (values ('agency-1', 'A'), ('agency-1', 'B'), ('agency-2', 'C')) v (an, cn) on v.an = a.name;
+insert into client_assignments (agency_id, client_id, user_id)
+  select agency_id, id, '11111111-1111-1111-1111-111111111111' from clients where name in ('A', 'B');
 insert into contacts (client_id, first_name, phone)
   select id, 'PhoneOnly', '+15551234567' from clients where name = 'A';
 insert into contacts (client_id, first_name, email, tags, custom)

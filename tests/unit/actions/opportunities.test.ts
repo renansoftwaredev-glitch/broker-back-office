@@ -6,6 +6,7 @@ vi.mock("@/lib/supabase/server", async () => {
 });
 
 import { createOpportunity, moveOpportunity, updateOpportunity } from "@/lib/actions/opportunities";
+import { MAX_VALUE_CENTS } from "@/lib/money";
 import { fake } from "./fake-supabase";
 
 const ME = "11111111-1111-1111-1111-111111111111";
@@ -51,6 +52,13 @@ test("the value is whole cents and not negative", async () => {
     expect(await createOpportunity({ ...base, value_cents })).toMatchObject({ ok: false, fieldErrors: { value_cents: expect.any(String) } });
   }
   expect(fake.all("opportunities.insert")).toHaveLength(0);
+});
+
+test("a deal value above MAX_VALUE_CENTS is a field error", async () => {
+  const result = await createOpportunity({ ...base, value_cents: 100_000_000_001 });
+  expect(result).toMatchObject({ ok: false, fieldErrors: { value_cents: "Enter $1,000,000,000.00 or less" } });
+  expect(fake.all("opportunities.insert")).toHaveLength(0);
+  expect(await createOpportunity({ ...base, value_cents: MAX_VALUE_CENTS })).toEqual({ ok: true, data: { id: 21 } });
 });
 
 test.each([

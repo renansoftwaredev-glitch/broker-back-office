@@ -4,13 +4,14 @@ import { z } from "zod";
 import {
   attempt, begin, changes, checkReferences, customInput, dbFailure, fail, invalid, recordId, requiredText, teamMember, writtenId,
 } from "./common";
+import { MAX_VALUE_CENTS } from "@/lib/money";
 import type { ActionResult } from "./result";
 
 const fields = {
   contact_id: recordId().nullish(),
   company_id: recordId().nullish(),
   location_id: recordId().nullish(),
-  value_cents: z.int({ error: "Enter a whole number of cents" }).min(0, "Enter 0 or more").optional(),
+  value_cents: z.int({ error: "Enter a whole number of cents" }).min(0, "Enter 0 or more").max(MAX_VALUE_CENTS, "Enter $1,000,000,000.00 or less").optional(),
   owner_user_id: teamMember,
   custom: customInput,
 };

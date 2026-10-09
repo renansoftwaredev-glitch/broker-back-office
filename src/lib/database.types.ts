@@ -109,6 +109,32 @@ isOneToOne: true
       referencedColumns: ["id"]
     }
                   ]
+                },"client_assignments": {
+                  Row: {
+                    "agency_id": number,"client_id": number,"created_at": string,"id": number,"updated_at": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "agency_id": number,"client_id": number,"created_at"?: string,"id"?: never,"updated_at"?: string,"user_id": string
+                  }
+                  Update: {
+                    "agency_id"?: number,"client_id"?: number,"created_at"?: string,"id"?: never,"updated_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "client_assignments_agency_id_client_id_fkey"
+      columns: ["agency_id","client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["agency_id","id"]
+    },{
+      foreignKeyName: "client_assignments_agency_id_user_id_fkey"
+      columns: ["agency_id","user_id"]
+isOneToOne: false
+      referencedRelation: "agency_members"
+      referencedColumns: ["agency_id","user_id"]
+    }
+                  ]
                 },"client_billing": {
                   Row: {
                     "billing_status": string,"client_id": number,"created_at": string,"monthly_fee_cents": number,"notes": string | null,"setup_fee_cents": number,"started_on": string | null,"term_ends_on": string | null,"term_months": number | null,"updated_at": string,"went_live_on": string | null

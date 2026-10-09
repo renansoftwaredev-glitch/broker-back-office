@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(43);
+select plan(44);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -14,22 +14,28 @@ do $$ begin
 end $$;
 
 -- Fixtures (superuser; rolled back at the end).
--- M  = staff of agency 1 (a non-admin must be able to apply packs)   M2 = owner of agency 2
--- Clients: A (agency 1, no tags), T (agency 1, tags vip + hot), C (agency 2)
+-- M  = owner of agency 1 (an owner applies packs: a pack writes settings, which are owner/admin-only)   M2 = owner of agency 2
+-- S  = staff of agency 1, assigned to B (staff cannot apply a pack)
+-- Clients: A (agency 1, no tags), T (agency 1, tags vip + hot), B (agency 1, no pack), C (agency 2)
 insert into auth.users (id) values
   ('11111111-1111-1111-1111-111111111111'),
-  ('22222222-2222-2222-2222-222222222222');
+  ('22222222-2222-2222-2222-222222222222'),
+  ('44444444-4444-4444-4444-444444444444');
 insert into agencies (name) values ('agency-1'), ('agency-2');
 insert into agency_members (agency_id, user_id, role)
   select a.id, v.u::uuid, v.r
   from agencies a
   join (values
-    ('agency-1', '11111111-1111-1111-1111-111111111111', 'staff'),
+    ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'),
+    ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'),
     ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r) on v.n = a.name;
 insert into clients (agency_id, name, tag_options)
   select a.id, v.n, v.t::text[]
   from agencies a
-  join (values ('agency-1', 'A', '{}'), ('agency-1', 'T', '{vip,hot}'), ('agency-2', 'C', '{}')) v (an, n, t) on v.an = a.name;
+  join (values ('agency-1', 'A', '{}'), ('agency-1', 'T', '{vip,hot}'), ('agency-1', 'B', '{}'), ('agency-2', 'C', '{}')) v (an, n, t)
+    on v.an = a.name;
+insert into client_assignments (agency_id, client_id, user_id)
+  select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'B';
 
 -- Two versions of one pack. v2 = v1 + a pipeline (service, between the two old ones) + a stage in the middle of an
 -- existing pipeline (financing) + a field listed before the old ones (refrigerant_type). In array order every one of
@@ -86,12 +92,13 @@ select
   (select id from agencies where name = 'agency-2') as agency2,
   (select id from clients where name = 'A') as a,
   (select id from clients where name = 'T') as t,
+  (select id from clients where name = 'B') as b,
   (select id from clients where name = 'C') as c;
 grant select on fx to authenticated;
 create temp table created (id bigint);
 grant select, insert on created to authenticated;
 
--- ---------------------------------------------------------------- member M (staff, MFA done)
+-- ---------------------------------------------------------------- member M (owner, MFA done)
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 
@@ -234,6 +241,17 @@ select throws_ok(
 select throws_ok(
   $$select create_client_with_pack((select agency2 from fx), 'Intruder', 'UTC', '{"name": "HQ"}', 'testpack', 1)$$,
   '42501', 'new row violates row-level security policy for table "clients"', 'cannot create a client in another agency');
+
+-- ---------------------------------------------------------------- staff S (assigned to B, MFA done)
+reset role;
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+set local role authenticated;
+
+-- apply_pack locks the client row first (select ... for update), which needs the clients update policy (owner/admin-only), so
+-- staff are refused there, before any settings write, with the function's own "client not found".
+select throws_ok(
+  $$select apply_pack((select b from fx), 'testpack', 1)$$, 'P0001', 'client not found',
+  'staff cannot apply a pack: the client lock is refused before any settings write');
 
 -- without MFA nothing works
 reset role;
