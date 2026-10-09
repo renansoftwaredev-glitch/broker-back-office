@@ -32,3 +32,5 @@ export const auditLabel = (action: string): string => AUDIT_LABELS[action] ?? ac
 
 // The actions of the Settings area (A27), and the ones whose changes the page can list field by field.
 export const SETTINGS_ACTION = /^(settings|client|ghl)\./;
+// The actions of the Team area: membership changes and money or vault grants.
+export const TEAM_ACTION = /^(member|grant)\./;

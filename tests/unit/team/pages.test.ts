@@ -118,3 +118,13 @@ test("a grant row names the member and the grant, never the bare user id (Fundin
   for (const words of ["Gave access", "Removed access", "owner@example.com (vault)", "Former member (money)"]) expect(page).toContain(words);
   expect(page).not.toContain(GONE);
 });
+
+test("the Team area lists member and grant actions only", async () => {
+  fake.ok("audit_log.select", []);
+  await audit({ area: "team" });
+  const filter = fake.one("audit_log.select").filters.find(([method, column]) => (method === "filter" || method === "like") && column === "action");
+  expect(filter?.slice(0, 3)).toEqual(["filter", "action", "match"]);
+  const team = new RegExp(String(filter?.[3]));
+  for (const code of ["member.invited", "member.removed", "grant.added", "grant.removed"]) expect(team.test(code), code).toBe(true);
+  for (const code of ["settings.pipelines.update", "client.updated", "ghl.connection_saved", "xmember.invited", "grants.added"]) expect(team.test(code), code).toBe(false);
+});

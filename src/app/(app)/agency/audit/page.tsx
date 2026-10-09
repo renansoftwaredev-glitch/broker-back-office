@@ -6,7 +6,7 @@ import { EmptyState } from "@/components/empty-state";
 import { SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { auditDiff } from "@/lib/audit/diff";
-import { auditLabel, SETTINGS_ACTION } from "@/lib/audit/labels";
+import { auditLabel, SETTINGS_ACTION, TEAM_ACTION } from "@/lib/audit/labels";
 import { getMemberRoles, rows } from "@/lib/data/load";
 import { getAgencyTeam } from "@/lib/data/team";
 import { formatDateTime } from "@/lib/format";
@@ -60,7 +60,7 @@ export default async function AuditLogPage({ searchParams }: PageProps<"/agency/
     .eq("agency_id", agencyId);
   if (member) entries = entries.eq("actor_user_id", member);
   if (client) entries = entries.eq("client_id", client);
-  if (area === "team") entries = entries.like("action", "member.%");
+  if (area === "team") entries = entries.filter("action", "match", TEAM_ACTION.source);
   if (area === "settings") entries = entries.filter("action", "match", SETTINGS_ACTION.source);
   if (from) entries = entries.gte("created_at", `${from}T00:00:00Z`);
   if (to) entries = entries.lt("created_at", `${addDays(to, 1)}T00:00:00Z`);
