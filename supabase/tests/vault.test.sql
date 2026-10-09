@@ -339,7 +339,8 @@ select is(
 select is(
   (select string_agg(p.proname || ':' || p.prosecdef, ',' order by p.proname) from pg_proc p
    where p.pronamespace = 'public'::regnamespace and p.proname like 'vault\_%' and p.proconfig @> array['search_path=""']),
-  'vault_document_begin:true,vault_document_complete:true,vault_legal_hold_set:true,vault_open:true,vault_open_bursts:false,vault_value_set:true',
+  'vault_dispose_claim:true,vault_dispose_due:true,vault_dispose_release:true,vault_document_begin:true,vault_document_complete:true,'
+    || 'vault_legal_hold_set:true,vault_mark_disposed:true,vault_open:true,vault_open_bursts:false,vault_value_set:true',
   'the vault functions set an empty search_path; all are security definer but vault_open_bursts');
 select is(
   (select count(*) from pg_proc p

@@ -16,7 +16,9 @@ process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this ru
 const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 
+import { GET as disposeGet, POST as disposePost } from "@/app/api/vault/dispose/route";
 import { beginVaultUpload, finishVaultUpload, openVaultItem, saveVaultValue } from "@/lib/actions/vault";
+import { disposeDue } from "@/lib/vault/dispose";
 import { objectExists, signedDownload, signedUpload } from "@/lib/vault/server";
 
 type Member = { id: string; client: SupabaseClient<Database> };
@@ -157,4 +159,106 @@ test("a path outside the client is refused before any Storage call", async () =>
   }
   expect(spy).not.toHaveBeenCalled();
   spy.mockRestore();
+});
+
+// ---------------------------------------------------------------- the daily disposal (Funding Task 9)
+
+// An upload begun 3 hours ago (past the signed upload token's 2 hours) and never finished; with `file`, its sealed file did arrive.
+async function abandonedUpload(file: boolean): Promise<{ id: number; path: string }> {
+  as(staff);
+  const begun = await beginVaultUpload({ client_id: clientId, contact_id: contactId, opportunity_id: null, class: "identity", mime: "image/png", size: 4 });
+  if (!begun.ok) throw new Error(begun.error);
+  const { id, path, uploadToken, key } = begun.data;
+  paths.push(path);
+  if (file) {
+    const sealed = await seal(fromBase64(key), new Uint8Array([1, 2, 3, 4]), documentContext(id, "identity"));
+    const upload = await staff.client.storage.from("vault").uploadToSignedUrl(path, uploadToken, sealed, { contentType: "application/octet-stream" });
+    if (upload.error) throw new Error(`could not upload: ${upload.error.message}`);
+  }
+  ok(await admin.from("vault_documents").update({ created_at: new Date(Date.now() - 3 * 3_600_000).toISOString() }).eq("id", id).select("id"), "age the upload");
+  return { id, path };
+}
+
+const stored = async (path: string) => (await admin.storage.from("vault").exists(path)).data === true;
+const disposeLog = async (kind: "document" | "value", id: number) =>
+  ok(await admin.from("vault_access_log").select("user_id").match({ item_kind: kind, item_id: id, action: "dispose" }), "read the dispose log");
+
+test("disposal removes the object and the key and keeps the record", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const documentPath = ok(await admin.from("vault_documents").select("storage_path").eq("id", documentId).single(), "read the document").storage_path;
+  const valueId = ok(await admin.from("vault_values").select("id").match({ client_id: clientId, contact_id: contactId, kind: "ssn" }).single(), "read the value").id;
+  // past their dates (the retention triggers run only when the received date, contact or deal changes)
+  ok(await admin.from("vault_documents").update({ retain_until: "2020-01-01" }).eq("id", documentId).select("id"), "date the document");
+  ok(await admin.from("vault_values").update({ retain_until: "2020-01-01" }).eq("id", valueId).select("id"), "date the value");
+  const partial = await abandonedUpload(true);
+  const empty = await abandonedUpload(false);
+  expect(await stored(documentPath)).toBe(true);
+  expect(await stored(partial.path)).toBe(true);
+
+  // while another run holds the lease, a run touches nothing
+  const lease = ok(await admin.rpc("vault_dispose_claim"), "take the lease");
+  try {
+    expect(await disposeDue(admin)).toEqual({ disposed: 0 });
+    expect(ok(await admin.from("vault_documents").select("status").eq("id", documentId).single(), "read the document").status).toBe("stored");
+  } finally {
+    expect((await admin.rpc("vault_dispose_release", { p_lock: lease })).error).toBeNull();
+  }
+
+  // a run whose Storage calls fail: the database half is done (keys gone, records disposed), the files stay for the next run
+  const flaky = {
+    rpc: admin.rpc.bind(admin),
+    storage: { from: () => ({ remove: async () => ({ data: null, error: { message: "Storage is down", status: 503 } }) }) },
+  } as unknown as SupabaseClient<Database>;
+  await disposeDue(flaky);
+  expect(ok(await admin.from("vault_documents").select("status").eq("id", documentId).single(), "read the document").status).toBe("disposed");
+  expect(await stored(documentPath)).toBe(true);
+  expect(await stored(partial.path)).toBe(true);
+
+  // the next run removes them; a file that is not there counts as removed
+  const run = await disposeDue(admin);
+  expect(run.disposed).toBeGreaterThanOrEqual(2);
+  expect(await stored(documentPath)).toBe(false);
+  expect(await stored(partial.path)).toBe(false);
+  const rows = ok(await admin.from("vault_documents").select("id, status, disposed_at").in("id", [documentId, partial.id, empty.id]).order("id"), "read the documents");
+  expect(rows).toEqual([
+    { id: documentId, status: "disposed", disposed_at: expect.any(String) }, // the record stays
+    { id: partial.id, status: "disposed", disposed_at: expect.any(String) }, // a file arrived: its record stays too
+  ]); // the upload whose file never arrived is gone
+  expect(ok(await admin.from("vault_values").select("disposed_at").eq("id", valueId).single(), "read the value").disposed_at).not.toBeNull();
+  for (const [kind, id] of [["document", documentId], ["document", partial.id], ["document", empty.id], ["value", valueId]] as const) {
+    expect(await disposeLog(kind, id), `${kind} ${id}`).toEqual([{ user_id: null }]); // once, by the system
+  }
+
+  // the keys are gone: the owner, freshly verified, is told so in plain words
+  as(owner);
+  expect(await openVaultItem({ kind: "document", id: documentId, reason: "review", reason_text: "" })).toEqual({ ok: false, error: "This item was disposed of under the retention schedule." });
+  expect(await openVaultItem({ kind: "value", id: valueId, reason: "review", reason_text: "" })).toEqual({ ok: false, error: "This item was disposed of under the retention schedule." });
+
+  expect(await disposeDue(admin)).toEqual({ disposed: 0 }); // nothing left: running again changes nothing
+  expect(JSON.stringify(log.mock.calls)).not.toContain("Storage is down");
+  log.mockRestore();
+});
+
+test("the dispose route answers 401 to a wrong bearer and 405 to GET", async () => {
+  const secret = "dispose-secret-for-tests-0123456789";
+  const call = (authorization?: string) =>
+    disposePost(new Request("http://localhost:3000/api/vault/dispose", { method: "POST", headers: authorization ? { Authorization: authorization } : {} }));
+  vi.stubEnv("WORKER_SECRET", "");
+  expect(await (await call(`Bearer ${secret}`)).json()).toEqual({ error: "Worker not configured" });
+  vi.stubEnv("WORKER_SECRET", `${secret}\n`); // trimmed, as the worker route trims it
+  try {
+    for (const header of [undefined, "Bearer wrong", `Bearer ${secret}x`, `Basic ${secret}`]) {
+      const response = await call(header);
+      expect(response.status, String(header)).toBe(401);
+      expect(await response.json()).toEqual({ error: "Unauthorized" });
+    }
+    const response = await call(`Bearer ${secret}`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ disposed: 0 });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  const get = disposeGet();
+  expect(get.status).toBe(405);
+  expect(get.headers.get("Allow")).toBe("POST");
 });

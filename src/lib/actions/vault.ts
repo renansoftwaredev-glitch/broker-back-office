@@ -149,6 +149,7 @@ type Opened =
 const REFUSALS: Record<string, string> = {
   NO_ACCESS: "You cannot open this item.",
   DISPOSED: "This item was disposed of under the retention schedule.",
+  PENDING: "This file has not finished uploading.",
 };
 
 type OpenResult = { url: string; key: string; file_name: string; class: VaultClass } | { value: string } | { stepUp: true };

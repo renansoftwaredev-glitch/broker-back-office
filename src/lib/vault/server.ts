@@ -43,8 +43,8 @@ export const openDataKey = (wrapped: Uint8Array, version: string): Promise<Uint8
 const bucket = () => createAdminSupabase().storage.from("vault");
 
 // A vault object's path is "<client id>/<uuid>" (vault_document_begin). Anything else, another client's folder included, is refused
-// before Storage is called.
-function checkPath(clientId: number, path: string) {
+// before Storage is called (here and in the disposal, dispose.ts).
+export function checkPath(clientId: number, path: string) {
   if (!Number.isSafeInteger(clientId) || clientId < 1 || !new RegExp(`^${clientId}/[0-9a-f-]{36}$`).test(path)) {
     throw new Error("Vault path outside the client");
   }

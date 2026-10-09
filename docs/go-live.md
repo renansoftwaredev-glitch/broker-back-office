@@ -72,6 +72,16 @@ select vault.create_secret('<the same value as WORKER_SECRET on Vercel>', 'worke
 
 Check, a few minutes after the deployment in section 6: `select status_code, created from net._http_response order by created desc limit 3;` shows `200`. While either secret is missing the job does nothing, and `401` means the two values differ.
 
+The vault's daily disposal (job `vault-dispose`, 04:23 UTC) calls `POST /api/vault/dispose` with the same `worker_secret` and one more secret:
+
+```sql
+select vault.create_secret('https://<app>/api/vault/dispose', 'vault_dispose_url');
+```
+
+It deletes the keys of vault items whose retention date has passed (never one under a legal hold), keeps each item's row as the disposal record, removes the file through the Storage API, and removes uploads begun more than 2 hours ago that never finished. Check once in the SQL editor that `select count(*) from public.vault_dispose_due(1000);` runs without an error (the function reads `storage.objects`); the day after go-live, `select status, start_time from cron.job_run_details where jobid = (select jobid from cron.job where jobname = 'vault-dispose') order by start_time desc limit 1;` shows `succeeded`, and Vercel's logs show `POST /api/vault/dispose` answered `200` (`401` means `worker_secret` and `WORKER_SECRET` differ).
+
+Backups: a disposed item's key and value stay in Supabase's database backups until those age out on Supabase's schedule (verified 2026-10-09 at https://supabase.com/docs/guides/platform/backups): daily backups are kept 7 days on Pro, 14 days on Team and up to 30 days on Enterprise; with point-in-time recovery the window chosen (7, 14 or 28 days) applies instead. Storage files are not in database backups ("Database backups do not include objects you store via the Storage API"), so a removed file is gone at once. Restoring a backup older than a disposal brings the key back without its file.
+
 ## 4. Deleting a client deletes its GHL token (hosted check)
 
 When a client is deleted, a trigger (`private.delete_ghl_secret`, migration `sync_infra`) deletes its token from `vault.secrets`. Locally the database owner is a superuser; on a hosted project `postgres` is not, so check once that the trigger is allowed to delete from Vault. Run the whole block in the SQL editor; it changes nothing (it ends with `rollback`):

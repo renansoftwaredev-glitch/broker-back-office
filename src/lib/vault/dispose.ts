@@ -1,0 +1,75 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/lib/database.types";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { checkPath } from "./server";
+
+// The daily disposal (spec §6, Funding Task 9). pg_cron calls POST /api/vault/dispose at 04:23 UTC (migration vault_dispose), and the
+// route runs disposeDue with the service-role client it is given.
+//
+// The run holds the lease (vault_dispose_claim, 180 s) so two runs never work at once, then takes batches of due items
+// (vault_dispose_due, every client's: the one unscoped call ruling 54 names) until a batch is short, makes no progress, or the time is
+// used. Per item, in this order:
+//   1. vault_mark_disposed, through scopedDb: the secret is deleted and the row marked disposed (or a begun upload whose file never
+//      arrived is removed), logged as 'dispose' by the system. The database checks the legal hold and the date again under the row
+//      lock; an item it refuses is skipped, and its file stays.
+//   2. the file, through the Storage API (SQL cannot remove a file). A file that is not there counts as removed.
+// A failure between the two leaves a disposed record whose file is still there; vault_dispose_due lists it again and the next run
+// finishes it. Logs carry the item's kind, id and a code, never Storage's or the database's text.
+
+/** Items per batch (vault_dispose_due's p_limit). */
+export const DISPOSE_BATCH = 200;
+/** No batch or item is started after this long: inside the route's 60 s and the lease's 180 s. */
+export const DISPOSE_BUDGET_MS = 40_000;
+
+type Admin = SupabaseClient<Database>;
+type DueItem = Database["public"]["Functions"]["vault_dispose_due"]["Returns"][number];
+
+export async function disposeDue(admin: Admin, limit = DISPOSE_BATCH): Promise<{ disposed: number }> {
+  const { data: lock, error: claimError } = await admin.rpc("vault_dispose_claim");
+  if (claimError) throw new Error(`vault disposal: could not take the lease (database error ${claimError.code})`);
+  if (!lock) return { disposed: 0 }; // another run is working
+
+  const deadline = Date.now() + DISPOSE_BUDGET_MS;
+  let disposed = 0;
+  try {
+    for (;;) {
+      const { data: due, error } = await admin.rpc("vault_dispose_due", { p_limit: limit });
+      if (error) throw new Error(`vault disposal: could not list the due items (database error ${error.code})`);
+      let done = 0;
+      for (const item of due) {
+        if (Date.now() > deadline) break;
+        if (await disposeOne(admin, item)) done += 1;
+      }
+      disposed += done;
+      if (due.length < limit || done === 0 || Date.now() > deadline) break;
+    }
+  } finally {
+    await admin.rpc("vault_dispose_release", { p_lock: lock });
+  }
+  return { disposed };
+}
+
+async function disposeOne(admin: Admin, { client_id, kind, id, storage_path }: DueItem): Promise<boolean> {
+  if (storage_path) {
+    try {
+      checkPath(client_id, storage_path);
+    } catch {
+      console.error("vault disposal skipped an item", { kind, id, code: "PATH" });
+      return false;
+    }
+  }
+  const { error } = await scopedDb(admin, client_id).rpc("vault_mark_disposed", { p_kind: kind, p_id: id });
+  if (error) {
+    console.error("vault disposal skipped an item", { kind, id, code: error.code });
+    return false;
+  }
+  if (storage_path) {
+    const { error: removeError } = await admin.storage.from("vault").remove([storage_path]);
+    if (removeError) {
+      console.error("vault disposal could not remove a file", { kind, id, status: "status" in removeError ? removeError.status : undefined });
+      return false;
+    }
+  }
+  return true;
+}

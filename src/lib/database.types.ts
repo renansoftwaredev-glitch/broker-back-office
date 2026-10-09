@@ -828,6 +828,17 @@ isOneToOne: false
 "set_member_role":
 { Args: { "p_client_ids"?: (number)[],"p_member_id": number,"p_role": string }; Returns: undefined
                            },
+"vault_dispose_claim":
+{ Args: Record<PropertyKey, never>; Returns: string
+                           },
+"vault_dispose_due":
+{ Args: { "p_limit": number }; Returns: {
+              "client_id": number,"id": number,"kind": string,"storage_path": string
+            }[]
+                           },
+"vault_dispose_release":
+{ Args: { "p_lock": string }; Returns: undefined
+                           },
 "vault_document_begin":
 { Args: { "p_class": string,"p_client_id": number,"p_contact_id": number,"p_kek_version": string,"p_mime": string,"p_opportunity_id": number,"p_size": number,"p_wrapped_key": string }; Returns: {
               "file_name": string,"id": number,"storage_path": string
@@ -838,6 +849,9 @@ isOneToOne: false
                            },
 "vault_legal_hold_set":
 { Args: { "p_id": number,"p_kind": string,"p_on": boolean }; Returns: undefined
+                           },
+"vault_mark_disposed":
+{ Args: { "p_client_id": number,"p_id": number,"p_kind": string }; Returns: undefined
                            },
 "vault_open":
 { Args: { "p_id": number,"p_kind": string,"p_reason": string,"p_reason_text": string }; Returns: Json

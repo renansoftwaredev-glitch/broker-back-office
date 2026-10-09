@@ -13,6 +13,9 @@ test.each([
   "/clientspng",
   "/api/workers",
   "/api/other",
+  "/api/vaults",
+  "/api/vault/other",
+  "/api/vault/disposer",
   "/loginx",
   "/mfas",
   "/auth/confirmed",
@@ -28,6 +31,7 @@ test.each([
 test.each([
   "/api/worker",
   "/api/worker/run",
+  "/api/vault/dispose", // the disposal job's endpoint: pg_cron calls it with the worker secret
   "/login",
   "/mfa",
   "/mfa/enroll",
