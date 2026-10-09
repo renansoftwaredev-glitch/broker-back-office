@@ -871,6 +871,9 @@ isOneToOne: false
 "authorization_revoke":
 { Args: { "p_authorization_id": number,"p_note": string }; Returns: number
                            },
+"authorization_scope_keys":
+{ Args: { "p_kind": string }; Returns: (string)[]
+                           },
 "claim_sync_job":
 { Args: Record<PropertyKey, never>; Returns: {
               "client_id": number,
@@ -955,15 +958,15 @@ isOneToOne: false
             }[]
                            },
 "link_authorize":
-{ Args: { "p_client_id": number,"p_ip": string,"p_link_id": number,"p_request_id": number,"p_user_agent": string }; Returns: number
+{ Args: { "p_client_id": number,"p_ip": string,"p_request_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: number
                            },
 "link_document_begin":
-{ Args: { "p_client_id": number,"p_kek_version": string,"p_link_id": number,"p_mime": string,"p_request_id": number,"p_size": number,"p_wrapped_key": string }; Returns: {
+{ Args: { "p_client_id": number,"p_kek_version": string,"p_mime": string,"p_request_id": number,"p_size": number,"p_token_hash": string,"p_wrapped_key": string }; Returns: {
               "class": string,"id": number,"storage_path": string
             }[]
                            },
 "link_document_complete":
-{ Args: { "p_client_id": number,"p_document_id": number,"p_link_id": number }; Returns: undefined
+{ Args: { "p_client_id": number,"p_document_id": number,"p_token_hash": string }; Returns: undefined
                            },
 "move_opportunity":
 { Args: { "p_opportunity_id": number,"p_stage_id": number }; Returns: undefined

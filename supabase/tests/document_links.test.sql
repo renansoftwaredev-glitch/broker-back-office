@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(87);
+select plan(123);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -14,7 +14,7 @@ do $$ begin
 end $$;
 
 -- The document link (Funding Task 11, spec §7): staff make a link with the items it asks for; the /d/ page (Task 12) calls the
--- service-role link functions with the link's id after it has matched the token's hash. Every authorization, hold and upload made
+-- service-role link functions with the token's hash (fix round 1: every write is bound to the token). Every authorization, hold and upload made
 -- here is rolled back with the file (the FR22 cleanup).
 -- Fixtures (superuser). Agency 1 has client A on the funding pack: contacts Ana (with an email and a phone) and Ben, a deal of each
 -- (Ana's states a revenue of 4,000,000 cents, attested a day ago). Agency 2 has client C. The clients are back-dated a day, as the
@@ -47,6 +47,8 @@ insert into pipeline_stages (client_id, pipeline_id, key, name) select client_id
 insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, custom)
   select p.client_id, p.id, s.id, c.id, 'deal-' || c.first_name, '{"monthly_revenue_stated": 4000000}'
   from pipelines p join pipeline_stages s on s.pipeline_id = p.id join contacts c on c.client_id = p.client_id;
+-- Dee (no deal): a name and an email longer than a signer holds (fix round 1, minor 2)
+insert into contacts (client_id, first_name, email) select id, repeat('n', 300), repeat('e', 400) || '@example.com' from clients where name = 'A';
 -- A's texts, published by M: data sharing (versions 1 and 2), texts and application. No fee-terms text.
 insert into authorization_texts (client_id, kind, title, body, body_sha256, published_by)
   select c.id, v.k, v.t, v.b, sha256(convert_to(v.b, 'UTF8')), '11111111-1111-1111-1111-111111111111'
@@ -67,6 +69,7 @@ select
   (select id from clients where name = 'C') as c,
   (select id from contacts where first_name = 'Ana') as ca,
   (select id from contacts where first_name = 'Ben') as cb,
+  (select id from contacts where first_name like 'nnn%') as cd,
   (select id from opportunities where name = 'deal-Ana') as deal,
   (select id from opportunities where name = 'deal-Ben') as dealb,
   (select id from authorization_texts where kind = 'data_sharing' and version = 2) as ds2;
@@ -161,6 +164,36 @@ select throws_ok($$select document_link_create(a, ca, null, sha256('x12'::bytea)
 select throws_ok($$insert into document_requests (client_id, link_id, kind, position, title, class)
   select l.client_id, l.id, 'document', 51, 'One more', 'identity' from document_links l where l.token_hash = sha256('tok50'::bytea)$$,
   '23514', null, 'the database holds a link to 50 requests, also for a direct insert');
+-- fix round 1: the scope keys a grant may record (FR27), an empty attestation, the expiry ceiling, MFA
+select throws_ok($$select document_link_create(a, ca, deal, sha256('x15'::bytea), now() + interval '14 days',
+  '[{"kind":"authorization","authorization_kind":"data_sharing","scope":{"lender_names":["Lender X"]}}]', null) from fx$$,
+  '22023', null, 'a scope key outside its kind''s allow-list is refused');
+select throws_ok($$select document_link_create(a, ca, deal, sha256('x16'::bytea), now() + interval '14 days',
+  '[{"kind":"authorization","authorization_kind":"texts","scope":{"lender_ids":[7]}}]', null) from fx$$,
+  '22023', null, 'a key allowed for one kind is refused on another');
+select throws_ok($$select document_link_create(a, ca, deal, sha256('x17'::bytea), now() + interval '14 days',
+  format('[{"kind":"authorization","authorization_kind":"application","scope":{"opportunity_id":%s}}]', dealb)::jsonb, null) from fx$$,
+  '22023', null, 'the reserved key opportunity_id is refused');
+select throws_ok($$select document_link_create(a, ca, deal, sha256('x18'::bytea), now() + interval '14 days',
+  '[{"kind":"authorization","authorization_kind":"data_sharing","scope":{"signer":{"name":"Someone else"}}}]', null) from fx$$,
+  '22023', null, 'the reserved key signer is refused');
+select throws_ok($$insert into document_requests (client_id, link_id, kind, position, authorization_kind, text_id, scope)
+  select l.client_id, l.id, 'authorization', 2, 'data_sharing', fx.ds2, '{"signer": {"name": "Someone else"}}'
+  from document_links l, fx where l.token_hash = sha256('tok3'::bytea)$$,
+  '23514', null, 'the allow-list also holds for a direct insert');
+select throws_ok($$select document_link_create(a, ca, deal, sha256('x19'::bytea), now() + interval '14 days',
+  '[{"kind":"authorization","authorization_kind":"application","scope":{"attested":{}}}]', null) from fx$$,
+  '23514', null, 'an empty attestation is refused');
+select throws_ok($$select document_link_create(a, ca, null, sha256('x20'::bytea), now() + interval '1 year 1 day',
+  '[{"kind":"document","title":"Bank statements","class":"bank_statement"}]', null) from fx$$,
+  '23514', null, 'a link lives at most a year');
+select throws_ok($$update document_links set expires_at = now() + interval '2 years' where token_hash = sha256('tok'::bytea)$$,
+  '23514', null, 'nor can its expiry be stretched past a year');
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal1'); end $$;
+select throws_ok($$select document_link_create(a, ca, null, sha256('x21'::bytea), now() + interval '14 days',
+  '[{"kind":"document","title":"Bank statements","class":"bank_statement"}]', null) from fx$$,
+  '42501', null, 'an owner without MFA (aal1) cannot make a link');
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
 
 -- the link's columns: only its expiry changes, and it is turned off once
 select lives_ok($$update document_links set expires_at = now() + interval '7 days' where token_hash = sha256('tok'::bytea)$$,
@@ -187,6 +220,7 @@ select
   (select id from document_links where token_hash = sha256('tok'::bytea)) as link1,
   (select id from document_links where token_hash = sha256('tok2'::bytea)) as link2,
   (select id from document_links where token_hash = sha256('tok3'::bytea)) as link3,
+  sha256('tok'::bytea) as h1, sha256('tok2'::bytea) as h2, sha256('tok3'::bytea) as h3,
   (select r.id from document_requests r join document_links l on l.id = r.link_id where l.token_hash = sha256('tok'::bytea) and r.kind = 'document') as bank,
   (select r.id from document_requests r join document_links l on l.id = r.link_id where l.token_hash = sha256('tok'::bytea) and r.kind = 'authorization') as ds,
   (select r.id from document_requests r join document_links l on l.id = r.link_id where l.token_hash = sha256('tok2'::bytea) and r.class = 'identity') as photo,
@@ -199,21 +233,21 @@ grant select on lx to authenticated, service_role;
 set local request.jwt.claims = '';
 set local role service_role;
 
-select isnt_empty($$select b.* from fx, lx, link_document_begin(a, link1, bank, 'application/pdf', 1000, '\x00'::bytea, 'v1') b$$,
+select isnt_empty($$select b.* from fx, lx, link_document_begin(a, h1, bank, 'application/pdf', 1000, '\x00'::bytea, 'v1') b$$,
   'the link starts an upload for its own request');
-select throws_ok($$select b.* from fx, lx, link_document_begin(c, link1, bank, 'application/pdf', 1000, '\x00'::bytea, 'v1') b$$,
+select throws_ok($$select b.* from fx, lx, link_document_begin(c, h1, bank, 'application/pdf', 1000, '\x00'::bytea, 'v1') b$$,
   '22023', 'link not found', 'the link refuses another client');
-select throws_ok($$select b.* from fx, lx, link_document_begin(a, link1 + 1000, bank, 'application/pdf', 1000, '\x00'::bytea, 'v1') b$$,
+select throws_ok($$select b.* from fx, lx, link_document_begin(a, sha256('nope'::bytea), bank, 'application/pdf', 1000, '\x00'::bytea, 'v1') b$$,
   '22023', 'link not found', 'an unknown link gets the same answer');
-select throws_ok($$select b.* from fx, lx, link_document_begin(a, link1, check3, 'application/pdf', 1000, '\x00'::bytea, 'v1') b$$,
+select throws_ok($$select b.* from fx, lx, link_document_begin(a, h1, check3, 'application/pdf', 1000, '\x00'::bytea, 'v1') b$$,
   '22023', 'request not found', 'the link takes uploads for its own requests only');
-select throws_ok($$select b.* from fx, lx, link_document_begin(a, link1, ds, 'application/pdf', 1000, '\x00'::bytea, 'v1') b$$,
+select throws_ok($$select b.* from fx, lx, link_document_begin(a, h1, ds, 'application/pdf', 1000, '\x00'::bytea, 'v1') b$$,
   '22023', 'request not found', 'an authorization takes no upload');
-select throws_ok($$select b.* from fx, lx, link_document_begin(a, link1, bank, 'image/gif', 1000, '\x00'::bytea, 'v1') b$$,
+select throws_ok($$select b.* from fx, lx, link_document_begin(a, h1, bank, 'image/gif', 1000, '\x00'::bytea, 'v1') b$$,
   '22023', 'unknown file type', 'the type comes from the list (PDF, JPEG, PNG, HEIC, and text for dispute letters)');
-select throws_ok($$select b.* from fx, lx, link_document_begin(a, link1, bank, 'text/plain', 1000, '\x00'::bytea, 'v1') b$$,
+select throws_ok($$select b.* from fx, lx, link_document_begin(a, h1, bank, 'text/plain', 1000, '\x00'::bytea, 'v1') b$$,
   '23514', null, 'plain text is only for dispute letters');
-select throws_ok($$select b.* from fx, lx, link_document_begin(a, link1, bank, 'application/pdf', 26214401, '\x00'::bytea, 'v1') b$$,
+select throws_ok($$select b.* from fx, lx, link_document_begin(a, h1, bank, 'application/pdf', 26214401, '\x00'::bytea, 'v1') b$$,
   '23514', null, 'a file is at most 25 MB');
 
 reset role;
@@ -227,12 +261,12 @@ select ok((select l.uploads = 1 and s.kek_version = 'v1' and s.wrapped_key = '\x
   'its wrapped key is kept and the link counts the upload; refused calls count nothing');
 
 set local role service_role;
-select lives_ok($$select link_document_complete(a, link1, (select vault_document_id from document_requests where id = bank)) from fx, lx$$,
+select lives_ok($$select link_document_complete(a, h1, (select vault_document_id from document_requests where id = bank)) from fx, lx$$,
   'the link completes its upload');
 select is((select status from document_requests where id = (select bank from lx)), 'received', 'completing marks the request received');
-select throws_ok($$select link_document_complete(a, link1, (select vault_document_id from document_requests where id = bank)) from fx, lx$$,
+select throws_ok($$select link_document_complete(a, h1, (select vault_document_id from document_requests where id = bank)) from fx, lx$$,
   '22023', 'request not found', 'an upload completes once');
-select throws_ok($$select b.* from fx, lx, link_document_begin(a, link1, bank, 'application/pdf', 1000, '\x00'::bytea, 'v1') b$$,
+select throws_ok($$select b.* from fx, lx, link_document_begin(a, h1, bank, 'application/pdf', 1000, '\x00'::bytea, 'v1') b$$,
   '22023', 'request not found', 'a received document takes no more uploads');
 
 reset role;
@@ -257,15 +291,39 @@ select is((select row(status, reason)::text from document_requests where id = (s
 do $$ begin perform pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2'); end $$;
 select throws_ok($$select document_request_review(bank, 'accepted', null) from lx$$, '42501', null, 'another agency cannot review the request');
 
+-- ruling FR27: what the client is asked is frozen; members change only a received file's review
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+select throws_ok($$update document_requests set scope = '{"lender_classes": ["mca", "term"]}' where id = (select ds from lx)$$, '42501', null,
+  'members cannot change a request''s scope');
+select throws_ok($$update document_requests set text_id = (select id from authorization_texts where kind = 'data_sharing' and version = 1)
+  where id = (select ds from lx)$$, '42501', null, 'members cannot change the text version shown');
+select throws_ok($$update document_requests set authorization_kind = 'texts' where id = (select ds from lx)$$, '42501', null,
+  'members cannot change an authorization''s kind');
+select throws_ok($$update document_requests set status = 'done' where id = (select ds from lx)$$, '42501', null,
+  'members cannot mark an authorization given');
+select throws_ok($$update document_requests set status = 'received' where id = (select photo from lx)$$, '42501', null,
+  'members cannot mark a document received');
+select throws_ok($$update document_requests set vault_document_id = null where id = (select bank from lx)$$, '42501', null,
+  'members cannot move a request off its upload');
+select throws_ok($$insert into document_requests (client_id, link_id, kind, position, title, class, status)
+  select l.client_id, l.id, 'document', 2, 'Lease', 'business_document', 'received' from document_links l where l.token_hash = sha256('tok3'::bytea)$$,
+  '42501', null, 'members insert requests only as needed');
+reset role;
+set local request.jwt.claims = '';
+set local role service_role;
+select throws_ok($$update document_requests set scope = '{}' where id = (select ds from lx)$$, '42501', null,
+  'no role, the service role included, changes what the client is asked');
+reset role;
+
 -- the client uploads the replacement
 reset role;
 set local request.jwt.claims = '';
 set local role service_role;
-select isnt_empty($$select b.* from fx, lx, link_document_begin(a, link1, bank, 'image/png', 2000, '\x01'::bytea, 'v1') b$$,
+select isnt_empty($$select b.* from fx, lx, link_document_begin(a, h1, bank, 'image/png', 2000, '\x01'::bytea, 'v1') b$$,
   'a file asked to be replaced takes a new upload');
 select is((select d.file_name from vault_documents d where d.id = (select vault_document_id from document_requests where id = (select bank from lx))),
   'bank-statement-2.png', 'the request now points at the new upload, named as the next file of its class');
-select lives_ok($$select link_document_complete(a, link1, (select vault_document_id from document_requests where id = bank)) from fx, lx$$,
+select lives_ok($$select link_document_complete(a, h1, (select vault_document_id from document_requests where id = bank)) from fx, lx$$,
   'the replacement completes');
 do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
 select lives_ok($$select document_request_review(bank, 'accepted', null) from lx$$, 'staff accept the replacement');
@@ -275,11 +333,11 @@ select is((select row(status, reason)::text from document_requests where id = (s
 reset role;
 set local request.jwt.claims = '';
 set local role service_role;
-select isnt((select link_authorize(a, link1, ds, '203.0.113.7', 'Mozilla/5.0') from fx, lx), null, 'the client agrees to data sharing through the link');
-select throws_ok($$select link_authorize(a, link1, ds, '203.0.113.7', 'Mozilla/5.0') from fx, lx$$, '22023', 'request not found',
+select isnt((select link_authorize(a, h1, ds, '203.0.113.7', 'Mozilla/5.0') from fx, lx), null, 'the client agrees to data sharing through the link');
+select throws_ok($$select link_authorize(a, h1, ds, '203.0.113.7', 'Mozilla/5.0') from fx, lx$$, '22023', 'request not found',
   'an authorization is given once per request');
-select throws_ok($$select link_authorize(a, link1, bank, null, null) from fx, lx$$, '22023', 'request not found', 'a document is not an authorization');
-select throws_ok($$select link_authorize(c, link1, ds, null, null) from fx, lx$$, '22023', 'link not found', 'the link refuses another client here too');
+select throws_ok($$select link_authorize(a, h1, bank, null, null) from fx, lx$$, '22023', 'request not found', 'a document is not an authorization');
+select throws_ok($$select link_authorize(c, h1, ds, null, null) from fx, lx$$, '22023', 'link not found', 'the link refuses another client here too');
 
 reset role;
 select is((select row(a.status, a.kind, a.text_id = fx.ds2, a.text_sha256 = t.body_sha256, a.contact_id = fx.ca, a.opportunity_id = fx.deal, a.ip,
@@ -297,8 +355,8 @@ select is((select action || ':' || coalesce(actor_user_id::text, 'link') from au
   'authorization.granted:link', 'the grant is audited, with no actor');
 
 set local role service_role;
-select isnt((select link_authorize(a, link2, texts, '203.0.113.7', repeat('x', 500)) from fx, lx), null, 'the client agrees to texts');
-select isnt((select link_authorize(a, link2, app, null, null) from fx, lx), null, 'the client attests the figures');
+select isnt((select link_authorize(a, h2, texts, '203.0.113.7', repeat('x', 500)) from fx, lx), null, 'the client agrees to texts');
+select isnt((select link_authorize(a, h2, app, null, null) from fx, lx), null, 'the client attests the figures');
 reset role;
 select is((select count(*) from consents where evidence like 'authorization #%'), 1::bigint, 'the texts box also writes the consent row');
 select is((select row(c.channel, c.purpose, c.status, c.source, c.evidence = 'authorization #' || a.id, c.contact_id = fx.ca)::text
@@ -314,19 +372,90 @@ do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); 
 select throws_ok($$update opportunities set custom = custom || '{"monthly_revenue_stated": 6000000}' where id = (select deal from fx)$$, 'CR021', null,
   'the new attestation locks the figures');
 
+-- ---------------------------------------------------------------- fix round 1: the lock per figure, the deal at tick time, the signer
+-- link 4 attests the debt only; links 5 and 6 test the deal when the client ticks; link 7 is Dee's (no deal)
+select lives_ok($$select document_link_create(a, ca, deal, sha256('tok4'::bytea), now() + interval '14 days',
+  '[{"kind":"authorization","authorization_kind":"application","scope":{"attested":{"monthly_debt_stated":100000}}}]', null) from fx$$,
+  'a link asks to attest the debt only');
+select lives_ok($$select document_link_create(a, ca, deal, sha256('tok5'::bytea), now() + interval '14 days',
+  '[{"kind":"authorization","authorization_kind":"application","scope":{"lender_ids":[7],"product":"Term loan"}}]', null) from fx$$,
+  'a link asks for an application authorization');
+select lives_ok($$select document_link_create(a, cb, dealb, sha256('tok6'::bytea), now() + interval '14 days',
+  '[{"kind":"authorization","authorization_kind":"application","scope":{"attested":{"monthly_revenue_stated":4000000}}}]', null) from fx$$,
+  'a link on Ben''s deal asks to attest a figure');
+select lives_ok($$select document_link_create(a, cd, null, sha256('tok7'::bytea), now() + interval '14 days',
+  '[{"kind":"authorization","authorization_kind":"data_sharing"}]', null) from fx$$, 'a link for Dee');
+reset role;
+set local request.jwt.claims = '';
+set local role service_role;
+select isnt((select link_authorize(fx.a, sha256('tok4'::bytea), r.id, null, null)
+             from fx, document_requests r join document_links l on l.id = r.link_id where l.token_hash = sha256('tok4'::bytea)), null,
+  'the client attests the debt');
+reset role;
+select is((select custom -> 'monthly_debt_stated' from opportunities where id = (select deal from fx)), '100000'::jsonb, 'the debt is written to the deal');
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+select throws_ok($$update opportunities set custom = custom || '{"monthly_revenue_stated": 6000000}' where id = (select deal from fx)$$, 'CR021', null,
+  'after a debt-only attestation, revenue stays locked to the earlier attested value');
+select throws_ok($$update opportunities set custom = custom || '{"monthly_debt_stated": 200000}' where id = (select deal from fx)$$, 'CR021', null,
+  'and the debt is locked to its own attestation');
+-- FR25 per figure: the revocation of the newest grant withdraws the earlier ones of the deal (dated apart here, as they would be)
+reset role;
+update authorizations set captured_at = now() - interval '2 hours' where kind = 'application' and scope -> 'attested' ? 'monthly_revenue_stated'
+  and captured_at = now();
+update authorizations set captured_at = now() - interval '1 hour' where kind = 'application' and scope -> 'attested' ? 'monthly_debt_stated';
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+do $$ begin perform authorization_revoke((select id from authorizations where kind = 'application' and scope -> 'attested' ? 'monthly_debt_stated'), null); end $$;
+select lives_ok($$update opportunities set custom = custom || '{"monthly_revenue_stated": 6000000, "monthly_debt_stated": 200000}'
+  where id = (select deal from fx)$$, 'revoking the newest attestation falls back to nothing older for that deal (FR25)');
+
+-- the deal is checked when the client ticks
+reset role;
+update opportunities set contact_id = (select cb from fx) where id = (select deal from fx);
+set local request.jwt.claims = '';
+set local role service_role;
+select throws_ok($$select link_authorize(fx.a, sha256('tok5'::bytea), r.id, null, null)
+  from fx, document_requests r join document_links l on l.id = r.link_id where l.token_hash = sha256('tok5'::bytea)$$, '22023', 'request not found',
+  'an application whose deal moved to another contact is refused at the tick');
+reset role;
+update opportunities set contact_id = (select ca from fx) where id = (select deal from fx);
+delete from opportunities where id = (select dealb from fx);
+set local role service_role;
+select throws_ok($$select link_authorize(fx.a, sha256('tok6'::bytea), r.id, null, null)
+  from fx, document_requests r join document_links l on l.id = r.link_id where l.token_hash = sha256('tok6'::bytea)$$, '22023', 'request not found',
+  'attested figures are refused once the link has no deal');
+select isnt((select link_authorize(fx.a, sha256('tok5'::bytea), r.id, null, null)
+             from fx, document_requests r join document_links l on l.id = r.link_id where l.token_hash = sha256('tok5'::bytea)), null,
+  'back on the contact, the application is given');
+select isnt((select link_authorize(fx.a, sha256('tok7'::bytea), r.id, null, null)
+             from fx, document_requests r join document_links l on l.id = r.link_id where l.token_hash = sha256('tok7'::bytea)), null,
+  'Dee agrees to data sharing');
+reset role;
+select is((select array[char_length(scope -> 'signer' ->> 'name'), char_length(scope -> 'signer' ->> 'email')] from authorizations
+           where contact_id = (select cd from fx)), array[200, 320],
+  'an oversized name and email are cut to 200 and 320 characters, so they never block the tick');
+
+-- revoking the texts authorization withdraws the sms consent (minor 1)
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+do $$ begin perform authorization_revoke((select id from authorizations where kind = 'texts' and status = 'granted'), 'Client asked by phone'); end $$;
+reset role;
+select is((select c.status || ':' || c.evidence from consents c, fx
+           where c.contact_id = fx.ca and c.channel = 'sms' and c.purpose = 'transactional' order by c.captured_at desc, c.id desc limit 1),
+  'revoked:authorization #' || (select id from authorizations where kind = 'texts' and status = 'revoked'),
+  'revoking the texts authorization writes a revoked sms consent, so the send gate stops');
+
 -- ---------------------------------------------------------------- dead links: the 51st upload, expired, turned off
 reset role;
 update document_links set uploads = 49 where id = (select link3 from lx);
 set local request.jwt.claims = '';
 set local role service_role;
-select isnt_empty($$select b.* from fx, lx, link_document_begin(a, link3, check3, 'application/pdf', 1000, '\x00'::bytea, 'v1') b$$,
+select isnt_empty($$select b.* from fx, lx, link_document_begin(a, h3, check3, 'application/pdf', 1000, '\x00'::bytea, 'v1') b$$,
   'the 50th upload is accepted');
-select throws_ok($$select b.* from fx, lx, link_document_begin(a, link3, check3, 'application/pdf', 1000, '\x00'::bytea, 'v1') b$$,
+select throws_ok($$select b.* from fx, lx, link_document_begin(a, h3, check3, 'application/pdf', 1000, '\x00'::bytea, 'v1') b$$,
   '22023', 'upload limit', 'the 51st upload is refused (LINK_MAX_FILES)');
 reset role;
 update document_links set expires_at = now() - interval '1 second' where id = (select link3 from lx);
 set local role service_role;
-select throws_ok($$select b.* from fx, lx, link_document_begin(a, link3, check3, 'application/pdf', 1000, '\x00'::bytea, 'v1') b$$,
+select throws_ok($$select b.* from fx, lx, link_document_begin(a, h3, check3, 'application/pdf', 1000, '\x00'::bytea, 'v1') b$$,
   '22023', 'link not found', 'an expired link refuses uploads, with the same answer');
 reset role;
 update document_links set expires_at = now() + interval '1 day' where id = (select link3 from lx);
@@ -336,17 +465,17 @@ select throws_ok($$update document_links set revoked_at = null where id = (selec
 reset role;
 set local request.jwt.claims = '';
 set local role service_role;
-select throws_ok($$select link_document_complete(a, link3, (select vault_document_id from document_requests where id = check3)) from fx, lx$$,
+select throws_ok($$select link_document_complete(a, h3, (select vault_document_id from document_requests where id = check3)) from fx, lx$$,
   '22023', 'link not found', 'a turned-off link refuses to complete an upload, with the same answer');
 
 -- ---------------------------------------------------------------- members cannot call the link functions; catalog
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
-select throws_ok($$select link_authorize(a, link2, app, null, null) from fx, lx$$, '42501', null, 'authenticated cannot call link functions');
+select throws_ok($$select link_authorize(a, h2, app, null, null) from fx, lx$$, '42501', null, 'authenticated cannot call link functions');
 reset role;
 select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
-           from unnest(array['public.link_authorize(bigint, bigint, bigint, text, text)',
-                             'public.link_document_begin(bigint, bigint, bigint, text, integer, bytea, text)',
-                             'public.link_document_complete(bigint, bigint, bigint)']) f,
+           from unnest(array['public.link_authorize(bigint, bytea, bigint, text, text)',
+                             'public.link_document_begin(bigint, bytea, bigint, text, integer, bytea, text)',
+                             'public.link_document_complete(bigint, bytea, bigint)']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, false, true, false, false, true, false, false, true], 'the link functions are for the service role only');
 select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
@@ -364,6 +493,20 @@ select ok((select p.prosecdef and p.proowner = 'postgres'::regrole and p.proconf
                   and not has_function_privilege('service_role', p.oid, 'execute')
            from pg_proc p where p.oid = 'private.document_links_guard_update()'::regprocedure),
   'the link guard is a postgres-owned definer that no API role may call');
+-- fix round 1
+select is(array[to_regprocedure('public.link_authorize(bigint, bigint, bigint, text, text)'),
+                to_regprocedure('public.link_document_begin(bigint, bigint, bigint, text, integer, bytea, text)'),
+                to_regprocedure('public.link_document_complete(bigint, bigint, bigint)')]::text[],
+  array[null, null, null]::text[], 'the link functions take the token''s hash: the versions taking a link id are gone');
+select ok((select p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig @> array['search_path=""']
+                  and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')
+                  and not has_function_privilege('service_role', p.oid, 'execute')
+           from pg_proc p where p.oid = 'private.document_requests_guard()'::regprocedure),
+  'the request guard is a postgres-owned definer that no API role may call');
+select is((select array_agg(has_function_privilege(r, 'public.authorization_scope_keys(text)', 'execute') order by r)
+           from unnest(array['anon', 'authenticated', 'service_role']) r),
+  array[false, true, true], 'the scope allow-list is readable by members and the service role, whose writes its check runs for');
+select is(public.authorization_scope_keys('application'), array['attested', 'issuer', 'lender_ids', 'product'], 'the application allow-list');
 
 select * from finish();
 rollback;
