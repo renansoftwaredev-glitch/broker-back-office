@@ -61,6 +61,40 @@ Calendars · Preferences · Availability · Connections; within Calendars: Calen
 - Other settings: Objects · Custom Fields · Custom Values · Import Data · **Manage Scoring** · Domains & URL Redirects · External Tracking · Integrations · Private Integrations · Conversation Providers · Tags · Labs · Audit Logs · Brand Boards.
 - Business Profile holds: logo, friendly name, legal name (as on the EIN), business email and phone, branded domain, website, physical address, time zone, platform language — the fields Trifecta's brand kit (1b) needs.
 
+## Tour part 2 (2026-10-09, Renan widened permissions: "go through everything")
+
+Still read-only; record lists were viewed only at the header so no customer data was read or recorded.
+
+- **Calendars → Availability**: reusable **schedules** (weekly hours per person, time zone, applied to several calendars at once) plus **date-specific overrides**.
+- **Opportunities & Pipelines settings**: separate owners for contact and deal (optional), auto-follow rules (deal owner follows the contact; contact owner follows their deals).
+- **Opportunities**: tabs Opportunities · **Forecast** · Pipelines · Bulk Actions; board/list toggle, import, saved list views, advanced filters, sort, manage fields.
+  - **Forecast**: max potential revenue, **expected revenue (by stage probability)**, won revenue, open count; **at-risk deals** (close date slipped: high = 2+ slips or 14+ days, medium, low); **"Fix your forecast data"** nudges (deals missing a close date, missing a value, overdue); grouping by status; a forecast timeline.
+- **Contacts**: tabs Smart Lists · Bulk Actions · Custom Fields · Tasks · Companies; saved smart lists as tabs; choose columns (7 of 143 shown); unsaved-changes indicator on a list view.
+- **Custom fields**: per object (contact, opportunity, business/company) with counts.
+- **Objects**: standard Contacts, Opportunities, Companies + custom objects with fields and relations.
+- **Manage Scoring**: rule builder, e.g. "email opened +1", "appointment confirmed +1", "replied and has tag +1", "booked in calendar X +1"; published profile ("Engagement Score").
+- **External Tracking**: one script for the client's other websites → page views and form fills flow into the CRM, with analytics and a submissions list.
+- **Conversations**: Team inbox · Manual Actions · Snippets · Trigger Links · Analytics · Settings; **SLA settings** (response-time targets) with an **SLA performance** report.
+- **Payments → Invoices**: KPI tiles at the top — draft, due, received, **overdue** (count and total) — then the list. **Documents & Contracts** covers proposals, estimates and contracts. **Products**: import from CSV or **from Stripe**, physical/digital types, products linked to calendars (paid bookings).
+- **Reputation → Settings**: review link, SMS/email/WhatsApp request templates, **review QR code**, **spam review** handling; **Reviews AI** with three modes (auto-reply, suggest, off), a wait time before replying, **drip mode** for replying to backlogs, and review-reply agents by review type, source and tone.
+- **Dashboard**: several named dashboards, quick filters, date range, edit mode; widgets seen: opportunity status, **funnel with cumulative and next-step conversion %**, conversion rate.
+- **Labs (GHL's beta list, a preview of where they are heading)**: AI email sequences; WhatsApp template library; **memory for AI agents**; secure conversation attachments (HIPAA); Google organic booking per Business Profile; **client invite link to connect their own social accounts**; events with ticketing and QR check-in; **auto-create companies from email domain**; new custom field types (links, date-time, rich text, team member); unified client portal; **AI invoice layouts per business type**; course pricing; **working hours for AI agents**; **conditional show/require for deal fields**; messaging-compliance revamp (opt-out, sender info, periodic opt-out reminders); global search v2; smart-list preferences; **prompt optimizer that tests an AI agent's prompt before going live**; contact-conversation overlay from list views; **a guided onboarding "Launchpad"** inside each account; email AI; email builder autosave; **email preference center** (per-topic unsubscribe).
+
+## More worth taking (part 2)
+
+13. **Deal forecast** with expected revenue by stage probability, at-risk (slipped) deals and "fix your data" nudges — beats Trifecta's current board totals; fits HQ and the client dashboard.
+14. **Invoice KPI tiles** (draft / due / received / overdue) — and pair them with the invoice chaser so overdue money gets chased automatically.
+15. **Response-time SLAs** per team with an SLA report — Trifecta can do better by tying it to speed-to-lead and HQ flags.
+16. **Lead scoring rules** (engagement score) — simple rule builder, used by workflows and sorting.
+17. **External tracking script** for a client's other sites → page views and form fills into the CRM (part of "Get found" / attribution).
+18. **Review QR codes, spam-review handling, AI reply modes (auto / suggest / off) with a wait time and drip mode** — for the reputation work.
+19. **Reusable availability schedules** with date overrides; **products linked to paid bookings**; **import products from Stripe**.
+20. **Conditional deal fields** (show/require by deal), **auto-create companies from email domain**, **new field types** (link, date-time, rich text, team member).
+21. **AI agent memory, working hours for AI agents, and a prompt tester before go-live** — for the receptionist and the Claude panel.
+22. **Client invite link** so a client connects their own accounts (social, Google) without sharing passwords — Trifecta should use this for every connector a client must authorize.
+23. **Guided onboarding checklist inside each client account** — matches Trifecta's guided onboarding (1b).
+24. **Email preference center** (per-topic unsubscribe) — compliance plus fewer full unsubscribes.
+
 ## More worth taking (ideas, built Trifecta's own way, easier to use)
 
 6. **Knowledge-base gaps**: count and list the questions the AI could not answer, so the owner fills the gap — for Trifecta's receptionist and Claude panel.
