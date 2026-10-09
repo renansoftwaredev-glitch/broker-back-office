@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { ProposalView } from "@/components/proposal-view";
+import { proposalPrintCss, ProposalView } from "@/components/proposal-view";
 import { buildProposal, NO_SOFTWARE, NO_TIME, PLANNED_HEADING, PROOF_TITLE, SECTION_TITLES, type BuildInput, type ProposalContent } from "@/lib/proposals/build";
 import { CATALOG } from "@/lib/proposals/catalog";
 import type { DraftTool } from "@/lib/proposals/draft";
@@ -13,19 +13,33 @@ const input = (over: Partial<BuildInput> = {}): BuildInput =>
   ({ number: 12, draft, pack: roiPack("hvac"), offer, agencyName: "Trifecta", catalog: CATALOG, modules: live("crm", "ai_agents"), today: "2026-10-09", ...over });
 const contentOf = (over: Partial<BuildInput> = {}): ProposalContent => buildProposal(input(over)).content!;
 const render = (content: ProposalContent) => renderToStaticMarkup(createElement(ProposalView, { content, validUntil: "2026-11-08" }));
-const h2s = (markup: string) => [...markup.matchAll(/<h2[^>]*>([^<]*)<\/h2>/g)].map((m) => m[1]);
+const text = (markup: string) => markup.replace(/<[^>]+>/g, "");
+// Each h2 as it reads ("01 What you need and why"), and the section titles without their numbers.
+const numbered = (markup: string) => [...markup.matchAll(/<h2[^>]*>([\s\S]*?)<\/h2>/g)].map((m) => text(m[1]!));
+const h2s = (markup: string) => numbered(markup).map((t) => t.replace(/^\d\d /, ""));
+const between = (markup: string, from: string, to: string) => markup.slice(markup.indexOf(from), markup.indexOf(to, markup.indexOf(from)));
 const count = (markup: string, text: string) => markup.split(text).length - 1;
 const escaped = (text: string) => text.replaceAll("'", "&#x27;"); // as React writes it
 
 const content = contentOf();
 const html = render(content);
 const titles = Object.values(SECTION_TITLES) as string[];
+const IDS = ["needs", "money", "software", "time", "options", "guarantee", "next-steps", "sources"];
 
-test("one h1 and the section h2s in order", () => {
+test("one h1 (the cover title), At a glance, the sections numbered 01 to 08 in order with money as 02, then the print-only Accept", () => {
   expect(html.match(/<h1/g)).toHaveLength(1);
-  expect(html).toContain(">Proposal for Hartley HVAC</h1>");
-  expect(h2s(html)).toEqual(["What you need and why", "Money you could recover (estimate)", "Software you can stop paying for", "Time given back", "Your options", "Guarantee", "Next steps", "Sources"]);
-  for (const id of ["needs", "money", "software", "time", "options", "guarantee", "next-steps", "sources"]) expect(html).toMatch(new RegExp(`<h2 id="${id}"`));
+  expect(between(html, "<header", "</header>")).toContain(">Proposal for Hartley HVAC</h1>"); // inside the cover
+  expect(numbered(html)).toEqual(["At a glance", "01 What you need and why", "02 Money you could recover (estimate)", "03 Software you can stop paying for", "04 Time given back", "05 Your options", "06 Guarantee", "07 Next steps", "08 Sources", "Accept"]);
+  for (const id of ["glance", ...IDS, "accept"]) expect(html).toMatch(new RegExp(`<h2 id="${id}"`));
+  expect(html).toContain("The figures in section 2 are estimates"); // What we do not promise cites the money section, which is 02
+});
+
+test("numbering follows the sections shown: proof adds one, a breakdown has no options or guarantee", () => {
+  const proof = render(contentOf({ offer: { ...offer, terms: { ...offer.terms, demo_url: "https://demo.example.com" } } }));
+  expect(numbered(proof).slice(5, 8)).toEqual(["05 See it working", "06 Your options", "07 Guarantee"]);
+  expect(proof).toContain("Prices are those in section 6, valid if signing by Nov 8, 2026."); // the Accept page follows the options' number
+  const breakdown = render(contentOf({ draft: { ...draft, include_options: false } }));
+  expect(numbered(breakdown)).toEqual(["At a glance", "01 What you need and why", "02 Money you could recover (estimate)", "03 Software you can stop paying for", "04 Time given back", "05 Next steps", "06 Sources"]);
 });
 
 test("embedded: every id, in-page link and label reference carries the prefix, the title is an h2 and the sections are h3s", () => {
@@ -33,9 +47,10 @@ test("embedded: every id, in-page link and label reference carries the prefix, t
   expect(markup).not.toMatch(/<h1/);
   expect(markup.match(/<h2/g)).toHaveLength(1);
   expect(markup).toContain(">Proposal for Hartley HVAC</h2>");
-  expect([...markup.matchAll(/<h3 id="([^"]*)"[^>]*>([^<]*)<\/h3>/g)].map((m) => [m[1], m[2]])).toEqual(
-    ["needs", "money", "software", "time", "options", "guarantee", "next-steps", "sources"].map((id, i) => [`v2-${id}`, titles[i]]),
+  expect([...markup.matchAll(/<h3 id="([^"]*)"[^>]*>([\s\S]*?)<\/h3>/g)].map((m) => [m[1], text(m[2]!).replace(/^\d\d /, "")])).toEqual(
+    [["v2-glance", "At a glance"], ...IDS.map((id, i) => [`v2-${id}`, titles[i]]), ["v2-accept", "Accept"]],
   );
+  expect(markup).toContain(`class="pv-cover pv-compact"`); // the cover is a compact header inside the editor
   expect(markup).toMatch(/<h4[^>]*>Option A: Growth<\/h4>/); // and every heading below a section one level lower too
   const refs = [...markup.matchAll(/ (?:id|aria-labelledby)="([^"]*)"|href="#([^"]*)"/g)].map((m) => m[1] ?? m[2]);
   expect(refs.length).toBeGreaterThan(20);
@@ -50,22 +65,55 @@ test("embedded under a page's own h2 (a sent version under Sent versions), the t
   expect(markup).not.toMatch(/<h[12][\s>]/);
   expect(markup.match(/<h3/g)).toHaveLength(1);
   expect(markup).toContain(">Proposal for Hartley HVAC</h3>");
-  expect([...markup.matchAll(/<h4 id="([^"]*)"/g)].map((m) => m[1])).toEqual(["needs", "money", "software", "time", "options", "guarantee", "next-steps", "sources"].map((id) => `v1-${id}`));
+  expect([...markup.matchAll(/<h4 id="([^"]*)"/g)].map((m) => m[1])).toEqual(["glance", ...IDS, "accept"].map((id) => `v1-${id}`));
   expect(markup).toMatch(/<h5[^>]*>Option A: Growth<\/h5>/);
   expect(markup).toContain(`>${PLANNED_HEADING}</h5>`);
   expect(markup).toMatch(/<h6[^>]*>Calls nobody answers \(mid-job, nights, summer\)<\/h6>/);
 });
 
-test("the top band: who it is for and from, the dates, the legend and the three headline links", () => {
-  for (const text of ["Prepared for Pat Hartley, Hartley HVAC", "Prepared by Trifecta", "Oct 9, 2026", "Prices valid until Nov 8, 2026", "Locations: 1", "How to read the numbers",
-    "a number you gave us.", "a published figure, listed under Sources.", "a number we chose; replace it with yours.", "arithmetic on the numbers shown, with its formula.",
-    "$1,400 to $7,100 (estimate)", 'alt="Trifecta"', "logo-horizontal-dark.png"])
-    expect(html, text).toContain(text);
-  for (const [href, name] of [["#money", "Money at stake a month"], ["#time", "Hours given back a month"], ["#software", "Software you stop paying for"]])
-    expect(html).toMatch(new RegExp(`<a href="${href}"[^>]*>${name}</a>`));
-  expect(html).toContain("Not counted yet"); // no software listed
+test("the cover: the white logo, the brass rule, the lead line from the headline with its own label, and who, when and which proposal", () => {
+  const cover = between(html, "<header", "</header>");
+  for (const t of ['alt="Trifecta"', "logo-stacked-white.png", `<hr class="pv-rule"/>`]) expect(cover, t).toContain(t);
+  expect(text(cover)).toContain("Up to $7,100 a month at stake (estimate)");
+  expect(cover).toMatch(/<span[^>]*>Assumption<\/span>\. Section 2 monthly total, rounded down to \$100<\/p>/); // the headline's own label and formula
+  for (const [term, value] of [["Prepared for", "Pat Hartley, Hartley HVAC"], ["Prepared by", "Trifecta"], ["Date", "Oct 9, 2026"], ["Prices valid until", "Nov 8, 2026"], ["Locations", "1"], ["Proposal", "#12"]])
+    expect(cover).toContain(`<dt>${term}</dt><dd>${value}</dd>`);
   const noPerson = render(contentOf({ draft: { ...draft, prepared_for: { person: "", business: "Hartley HVAC" } } }));
-  expect(noPerson).toContain("Prepared for Hartley HVAC<");
+  expect(noPerson).toContain("<dt>Prepared for</dt><dd>Hartley HVAC</dd>");
+});
+
+test("the lead line is the larger case as the headline holds it, and is left out when no money is counted", () => {
+  const flipped = structuredClone(content);
+  flipped.headline.money = { conservative: flipped.headline.money!.base, base: flipped.headline.money!.conservative };
+  expect(text(between(render(flipped), "<header", "</header>"))).toContain("Up to $7,100 a month at stake (estimate)");
+  expect(render(contentOf({ modules: MODULES }))).not.toContain("a month</strong> at stake"); // nothing live: the headline counts nothing
+  const zero = structuredClone(content);
+  zero.headline.money = { conservative: { ...zero.headline.money!.conservative, value: 0 }, base: { ...zero.headline.money!.base, value: 0 } };
+  expect(render(zero)).not.toContain("a month</strong> at stake");
+});
+
+test("at a glance: the three headline figures with their labels in words, range bars from Conservative to Base, the why line and the key", () => {
+  const glance = between(html, 'id="glance"', 'id="needs"');
+  for (const [href, name] of [["#money", "Money at stake a month"], ["#time", "Hours given back a month"], ["#software", "Software you stop paying for"]])
+    expect(glance).toMatch(new RegExp(`<a href="${href}"[^>]*>${name}</a>`));
+  expect(text(glance)).toContain("$1,400 to $7,100(estimate) Assumption");
+  expect(text(glance)).toContain("20 h to 40 h(estimate) Assumption");
+  // Each bar is decoration only; its ends are named in words with their figures. Base sits at 88%, conservative in proportion.
+  expect(glance.match(/<div class="[^"]*" aria-hidden="true"><span class="[^"]*"><\/span><\/div>/g)).toHaveLength(2);
+  expect(glance).toContain('style="--lo:17.35%"'); // $1,400 ÷ $7,100 × 88%
+  expect(glance).toContain('style="--lo:44%"'); // 20 h ÷ 40 h × 88%
+  for (const t of ["Conservative <b>$1,400</b>", "Base <b>$7,100</b>", "Conservative <b>20 h</b>", "Base <b>40 h</b>"]) expect(glance, t).toContain(t);
+  expect(glance).toContain("Section 2 monthly total, rounded down to $100");
+  expect(text(glance)).toContain("Not counted yet" + NO_SOFTWARE); // no software listed
+  // The why: the first verified, cited need on a live module, word for word, then what covers it.
+  expect(glance).toMatch(/>52% of home-services callers reach a person <a href="#source-1" id="cite-1"[^>]*>Source 1<\/a>\. Covered by the AI receptionist, live today\.<\/p>/);
+  for (const t of ["How to read the numbers", "a number you gave us.", "a published figure, listed under Sources.", "a number we chose; replace it with yours.", "arithmetic on the numbers shown, with its formula."])
+    expect(glance, t).toContain(t);
+  // No bar when both cases agree; no why line when no need with a cited why is live.
+  const same = structuredClone(content);
+  same.headline.money = { conservative: same.headline.money!.base, base: same.headline.money!.base };
+  expect(between(render(same), 'id="glance"', 'id="needs"').match(/aria-hidden="true"><span/g)).toHaveLength(1);
+  expect(between(render(contentOf({ modules: live("crm") })), 'id="glance"', 'id="needs"')).not.toContain("Covered by");
 });
 
 test("the software headline: $0 because every listed tool stays reads Nothing to stop paying for; $0 while a replacement is planned reads Not counted yet", () => {
@@ -79,22 +127,21 @@ test("the software headline: $0 because every listed tool stays reads Nothing to
   expect(headline(render(contentOf({ draft: { ...draft, tools: [typed("Old CRM", ["crm"])] } })))).toMatch(/\$40<\/span>/);
 });
 
-test("a breakdown has no options, guarantee or price", () => {
+test("a breakdown has no options, guarantee, price, badge or Accept page", () => {
   const breakdown = render(contentOf({ draft: { ...draft, include_options: false } }));
-  expect(h2s(breakdown)).toEqual(titles.filter((t) => t !== SECTION_TITLES.options && t !== SECTION_TITLES.guarantee));
+  expect(h2s(breakdown)).toEqual(["At a glance", ...titles.filter((t) => t !== SECTION_TITLES.options && t !== SECTION_TITLES.guarantee)]);
   expect(breakdown).toContain(">Business breakdown for Hartley HVAC</h1>");
-  expect(breakdown).toContain("Link valid until Nov 8, 2026");
-  expect(breakdown).not.toContain("$497");
-  expect(breakdown).not.toContain("Prices valid until");
+  expect(breakdown).toContain("<dt>Link valid until</dt><dd>Nov 8, 2026</dd>");
+  for (const t of ["$497", "Prices valid until", "Recommended", ">Accept</h2>"]) expect(breakdown, t).not.toContain(t);
 });
 
 test("a section with no data keeps its h2 and shows one line (F15)", () => {
-  expect(html).toMatch(new RegExp(`>${SECTION_TITLES.software}</h2><p[^>]*>${NO_SOFTWARE}</p>`));
+  expect(html).toMatch(new RegExp(`>${SECTION_TITLES.software}</span></h2><div[^>]*><p>${NO_SOFTWARE}</p></div>`));
   const appointment = contentOf({ pack: roiPack("appointment"), draft: { ...draft, pack_key: "appointment", figures: {} } });
   expect(appointment.time).toBeNull();
   const markup = render(appointment);
-  expect(h2s(markup)).toEqual(titles);
-  expect(markup).toMatch(new RegExp(`>${SECTION_TITLES.time}</h2><p[^>]*>${escaped(NO_TIME)}</p>`));
+  expect(h2s(markup)).toEqual(["At a glance", ...titles, "Accept"]);
+  expect(markup).toMatch(new RegExp(`>${SECTION_TITLES.time}</span></h2><div[^>]*><p>${escaped(NO_TIME)}</p></div>`));
 });
 
 test("options show grouped priced lines, bold subtotals, the totals per month and for 12 months, live within (PG17) and Price valid if signing by (PG1)", () => {
@@ -113,11 +160,60 @@ test("options show grouped priced lines, bold subtotals, the totals per month an
   for (const word of ["Your figure", "Computed", "Assumption", "Source "]) expect(options, word).not.toContain(word);
 });
 
+test("options are cards with one Recommended badge: the offer's marked plan, else Option A, never picked by price", () => {
+  const badges = (markup: string) =>
+    [...markup.matchAll(new RegExp(`<div class="pv-plan pv-rec"><h3[^>]*>([^<]*)</h3><p class="pv-badge">Recommended</p>`, "g"))].map((m) => m[1]);
+  expect(count(html, "Recommended")).toBe(1);
+  expect(badges(html)).toEqual(["Option A: Growth"]); // the offer marks none: the first option
+  const cheaperFirst = render(contentOf({ draft: { ...draft, option_a: "complete" }, offer: { ...offer, plans: { ...offer.plans, complete: { ...offer.plans.starter, name: "Complete" } } } }));
+  expect(badges(cheaperFirst)).toEqual(["Option A: Complete"]); // still the first, whatever the prices
+  const marked = (key: "starter" | "growth" | "complete") => render({ ...content, options: { ...content.options!, recommended: key } });
+  expect(badges(marked("starter"))).toEqual(["Option B: Starter"]);
+  expect(badges(marked("growth"))).toEqual(["Option A: Growth"]);
+  expect(badges(marked("complete"))).toEqual(["Option A: Growth"]); // a mark on neither option: the first
+  for (const markup of [marked("starter"), cheaperFirst]) expect(count(markup, "Recommended")).toBe(1);
+});
+
+test("the Accept page prints last and never shows on screen: a box per option, signature, name and date lines, next steps", () => {
+  const accept = html.slice(html.indexOf('<section aria-labelledby="accept"'));
+  expect(accept).toMatch(new RegExp(`^<section aria-labelledby="accept" class="pv-wrap pv-accept pv-printOnly">`));
+  expect(html.indexOf('aria-labelledby="accept"')).toBeGreaterThan(html.indexOf('id="sources"'));
+  for (const t of [
+    "Tick one plan, sign and date this page, and send it back to Trifecta. Prices are those in section 5, valid if signing by Nov 8, 2026.",
+    "Option A: Growth",
+    "$1,497.00 per location, per month · Setup per location: $2,500.00 · Live within 7 days of signing (by Oct 16, 2026 if signed on Oct 9, 2026)",
+    "Option B: Starter",
+    "$497.00 per location, per month · Setup per location: $497.00",
+    "Signed for Hartley HVAC",
+    "Signature",
+    "Name and title",
+    ">Date<",
+    "Onboarding:</strong> live within 7 days of the kickoff call.",
+    "Book a call: https://cal.example.com/renan · Reply to: renan@example.com",
+  ])
+    expect(accept, t).toContain(t);
+  expect(accept.match(new RegExp(`<span class="pv-box" aria-hidden="true">`, "g"))).toHaveLength(2);
+  expect(accept).not.toContain("Recommended");
+});
+
+test("print hides the buttons and back links and prints the source links; the footer names the proposal and never a URL", () => {
+  expect(between(html, 'id="next-steps"', 'id="ask"')).toContain(`<div class="pv-actions pv-noPrint">`);
+  expect(html).toContain(`class="pv-block pv-back pv-noPrint">Back to the text</a>`);
+  const paper = proposalPrintCss(12);
+  expect(paper).toContain('@bottom-left { content: "Trifecta · Proposal #12 · Page " counter(page) " of " counter(pages);');
+  expect(paper).toContain("@page { size: letter; margin: 0.7in 0.75in 0.8in;");
+  expect(paper).toContain("@page :first { margin: 0;"); // no room on page 1 for the browser's own header and footer, so none on any page
+  expect(paper).not.toMatch(/https?:|\/p\/|token/i);
+  // Only a whole number reaches the stylesheet.
+  expect(proposalPrintCss('1"; } body { display: none } "' as unknown as number)).toContain('content: "Trifecta · Page "');
+  expect(proposalPrintCss(-3)).toContain('content: "Trifecta · Page "');
+});
+
 test("a frozen snapshot from before PG17, with no live_within_days, still renders its Live by date", () => {
   const older = structuredClone(content);
   for (const o of [older.options!.a, older.options!.b]) delete o.live_within_days;
   const markup = render(older);
-  expect(count(markup, "Live by Oct 16, 2026")).toBe(2);
+  expect(count(markup, "Live by Oct 16, 2026")).toBe(4); // each card, and each plan on the Accept page
   expect(markup).not.toMatch(/undefined|Live within/);
 });
 
@@ -125,7 +221,7 @@ test("a free line reads Included, and more than one location shows the figures f
   const free = { ...offer, plans: { ...offer.plans, growth: { ...offer.plans.growth, groups: [{ title: "Your new platform", lines: [{ module: "crm" as const, title: "Every lead in one place", what: "w", why: "y", monthly_cents: 149_700 }, { module: "crm" as const, title: "Setup help", what: "w", why: "y", monthly_cents: 0 }] }] } } };
   const markup = render(contentOf({ offer: free, draft: { ...draft, locations: 3 } }));
   expect(markup).toContain("Included");
-  expect(markup).toContain("Locations: 3");
+  expect(markup).toContain("<dt>Locations</dt><dd>3</dd>");
   for (const text of ["$4,491.00", "$7,500.00"]) expect(markup, text).toContain(text); // Growth monthly and setup for 3 locations
 });
 
@@ -171,9 +267,8 @@ test("Source n links to the Sources list and back", () => {
     expect(count(html, `id="cite-${n}"`), `cite-${n}`).toBe(1); // only the first citation carries the id
     expect(count(html, `id="source-${n}"`)).toBe(1);
     expect(html.indexOf(`id="cite-${n}"`)).toBeLessThan(html.indexOf('id="sources"'));
-    if (s.url) expect(html).toContain(`>${s.url}</span>`); // printed
+    if (s.url) expect(html).toContain(`<span class="pv-url">${s.url}</span>`); // printed only
   });
-  expect(html).toContain('class="hidden print:inline"');
 });
 
 test("labels are words: Your figure, Source n, Assumption, Computed, each beside its number", () => {
@@ -191,7 +286,7 @@ test("a need whose evidence is not verified shows its row and status, and No pub
   const row = (need: string) => needs.slice(needs.indexOf(`>${need}</th>`), needs.indexOf("</tr>", needs.indexOf(`>${need}</th>`)));
   const hours = row("Office hours on phones, reminders and follow-up");
   expect(hours).toContain('data-label="Status"');
-  expect(hours).toContain(">Live</td>");
+  expect(hours).toContain(">Live</span></td>");
   expect(hours).toMatch(/data-label="Why"[^>]*>No published figure yet<\/td>/);
   expect(needs).not.toContain("Hours saved are an assumption until your team logs them");
   expect(needs).not.toContain("Assumption");
@@ -211,7 +306,8 @@ test("an assumption is never cited, even when it carries a source number (PG5)",
   expect([c.headline.money.base.kind, c.money.counted[0]!.base.kind]).toEqual(["assumption", "assumption"]);
   const markup = render(c);
   expect(markup).not.toMatch(/#source-9[89]|Source 9[89]/);
-  expect(markup).toMatch(/>\$1,400 to \$7,100 \(estimate\)<\/span> <span[^>]*>Assumption<\/span><span/); // the label, then the formula: no link between
+  expect(markup).toMatch(/\(estimate\) <span[^>]*>Assumption<\/span><\/p>/); // at a glance: the label alone, no link
+  expect(markup).toMatch(/<span[^>]*>Assumption<\/span>\. Section 2 monthly total/); // the cover: the label, then the formula
   // A computed figure that rests on a source keeps its citation (break-even on the benchmark job value).
   expect(markup).toMatch(/>1\.5<\/span> <span[^>]*>Computed<\/span> <a href="#source-\d+"/);
 });
@@ -253,10 +349,10 @@ test("the note is an aside named for the sender", () => {
 
 test("guarantee and next steps: the metric, refund, what we do not promise, the actions and a print-only contact line", () => {
   for (const text of ["At least 98% of calls that reach our line are answered", "If we miss it in a calendar month", "What we do not promise", "We do not promise a number of jobs",
-    "Onboarding: live within 7 days of the kickoff call.", 'href="https://cal.example.com/renan"', ">Book a call</a>", ">Reply to accept</a>",
+    "<strong>Onboarding:</strong> live within 7 days of the kickoff call.", 'href="https://cal.example.com/renan"', ">Book a call</a>", ">Reply to accept</a>",
     'href="mailto:renan@example.com?subject=Proposal%20P-12%3A%20I&#x27;d%20like%20to%20go%20ahead"', "https://cal.example.com/renan", "renan@example.com"])
     expect(html, text).toContain(text);
-  expect(html).toMatch(/class="hidden print:block[^"]*"[^>]*>[^<]*https:\/\/cal\.example\.com\/renan/);
+  expect(between(html, 'id="next-steps"', 'id="ask"')).toContain(`<p class="pv-contact pv-printOnly">Book a call: https://cal.example.com/renan · Reply to: renan@example.com</p>`);
 });
 
 test("the markup holds no link token or proposal path", () => expect(html).not.toMatch(/\/p\/[A-Za-z0-9_-]{43}/));

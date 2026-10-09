@@ -1,13 +1,14 @@
 import Image from "next/image";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { NO_GUARANTEE_YET, NO_SOFTWARE, NO_TIME, PLANNED_HEADING, PROOF_TITLE, SECTION_TITLES, type PlanOption, type ProposalContent } from "@/lib/proposals/build";
-import { labelWord, pct, showValue, type Estimate, type Labelled, type Range } from "@/lib/proposals/figures";
+import { labelWord, pct, showValue, usd, type Estimate, type Labelled, type Range } from "@/lib/proposals/figures";
 import { usdExact } from "@/lib/proposals/offer";
+import "./proposal-view.css";
 
-// The proposal a prospect reads (spec §4–§7): the public page at /p/<token>, and later the editor's preview. Server-safe: no hooks, no
-// theme variants and no ui/button, so it reads the same inside the always-light wrapper under any theme (F26). It never receives the link
-// token. It renders what the snapshot holds and computes no figure: each number shows beside its label in words, with any formula it
-// carries, and a citation links to the Sources list and back.
+// The proposal a prospect reads (spec §4–§7; PG14 and PG18: mock B): the public page at /p/<token>, and the editor's preview and sent
+// versions. Server-safe: no hooks, no theme variants and no ui/button, so it reads the same inside the always-light wrapper under any
+// theme (F26). It never receives the link token. It renders what the snapshot holds and computes no figure: each number shows beside its
+// label in words, with any formula it carries, and a citation links to the Sources list and back.
 
 const dayFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 // "2026-10-09" → "Oct 9, 2026"; anything else prints as stored.
@@ -17,29 +18,6 @@ const day = (date: string): string => {
 };
 // Links come from the stored snapshot: only an https link becomes one.
 const https = (url: string | null): string | null => (url !== null && /^https:\/\/\S+$/i.test(url) ? url : null);
-
-const LINK = "underline underline-offset-2 hover:no-underline";
-// A link that stands on its own line: at least 24 px tall (WCAG 2.5.8).
-const LINK_BLOCK = `inline-flex min-h-6 items-center ${LINK}`;
-const BUTTON = "inline-flex min-h-9 items-center justify-center rounded-md px-4 text-sm font-medium shadow-xs";
-const PRIMARY = `${BUTTON} bg-primary text-primary-foreground hover:bg-[oklch(0.31_0.05_262)]`;
-const OUTLINE = `${BUTTON} border border-border bg-card hover:bg-accent`;
-const H2 = "section-title";
-const H3 = "mt-6 font-heading text-base font-semibold";
-const SMALL = "text-[0.8125rem] text-muted-foreground";
-const NOTE = `block ${SMALL}`;
-const NUM = "font-medium tabular-nums";
-const DL = "mt-3 grid gap-2";
-// Below 640 px a table becomes stacked cards: every row a block, every cell a line led by its column name, so nothing scrolls sideways.
-const TABLE = "mt-3 w-full border-collapse text-sm max-sm:block";
-const CAPTION = "mb-2 text-left font-medium max-sm:block";
-const HEAD = "max-sm:sr-only";
-const BODY = "max-sm:block";
-const ROW = "border-b border-border max-sm:block max-sm:py-2";
-const COL = `py-2 pr-3 text-left align-bottom font-medium ${SMALL}`;
-const CELL =
-  "py-2 pr-3 text-left align-top font-normal max-sm:block max-sm:py-0.5 max-sm:pr-0 max-sm:before:block max-sm:before:text-xs max-sm:before:font-medium max-sm:before:text-muted-foreground max-sm:before:content-[attr(data-label)]";
-const MONEY_CELL = `${CELL} tabular-nums sm:text-right`;
 
 const LEGEND = [
   ["Your figure", "a number you gave us."],
@@ -51,9 +29,42 @@ const LEGEND = [
 const LEVELS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
 type Level = (typeof LEVELS)[number];
 
+// Decorative icons (lucide shapes); the words beside them carry the meaning.
+const icon = (shape: ReactNode) => (
+  <svg className="pv-icon" viewBox="0 0 24 24" aria-hidden="true">
+    {shape}
+  </svg>
+);
+const LIVE_ICON = icon(<><circle cx="12" cy="12" r="10" /><path d="m9 12 2 2 4-4" /></>);
+const SOON_ICON = icon(<circle cx="12" cy="12" r="10" strokeDasharray="4 3" />);
+const CLOCK_ICON = icon(<><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></>);
+const CALENDAR_ICON = icon(<><rect width="18" height="18" x="3" y="4" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></>);
+
+// PG17b: the date counts from the send day, so it says so. A snapshot frozen before PG17 has no day count and keeps "Live by" (PG15).
+const liveText = (o: PlanOption, sent: string): string =>
+  typeof o.live_within_days === "number"
+    ? `Live within ${o.live_within_days} ${o.live_within_days === 1 ? "day" : "days"} of signing (by ${day(o.live_by)} if signed on ${day(sent)})`
+    : `Live by ${day(o.live_by)}`;
+
+// The Recommended badge (PG18): the plan the offer marks, else Option A. Never a guess from the prices.
+export const recommendedOption = (options: NonNullable<ProposalContent["options"]>): "a" | "b" =>
+  options.recommended !== undefined && options.recommended === options.b.key && options.b.key !== options.a.key ? "b" : "a";
+
+// The paper (PG18), for the public page only: Letter, the cover full bleed on page 1, and a running footer in the margin of every later
+// page. Page 1 has no margin, so Chromium has no room for its own header and footer (they would print the URL, and so the token) on any
+// page. The proposal number is the only value in it, and only a whole number gets in.
+export const proposalPrintCss = (number: number): string => {
+  const no = Number.isSafeInteger(number) && number > 0 ? ` · Proposal #${number}` : "";
+  return [
+    `@page { size: letter; margin: 0.7in 0.75in 0.8in; @bottom-left { content: "Trifecta${no} · Page " counter(page) " of " counter(pages); font: 400 7.5pt Geist, "Segoe UI", system-ui, sans-serif; color: #565e6c; } }`,
+    "@page :first { margin: 0; @bottom-left { content: none; } }",
+    "@media print { html { font-size: 12.5px; } body { display: block; } body, [data-proposal] { background: #fff; } }",
+  ].join("\n");
+};
+
 // `embedded`: the view sits inside another page (the editor's preview, a sent version), so every id, in-page link and label reference starts
-// with it, and the title is a heading of `titleLevel` (2 by default; 3 under the page's own h2), with every heading below it following. The
-// public page leaves both out, so its title is the page's one h1.
+// with it, the cover is a compact header, and the title is a heading of `titleLevel` (2 by default; 3 under the page's own h2), with every
+// heading below it following. The public page leaves both out, so its title is the page's one h1.
 export function ProposalView({
   content: c,
   validUntil,
@@ -81,7 +92,7 @@ export function ProposalView({
     const first = !cited.has(n);
     cited.add(n);
     return (
-      <a href={`#${at}source-${n}`} id={first ? `${at}cite-${n}` : undefined} className={`${LINK} ${SMALL}`}>
+      <a href={`#${at}source-${n}`} id={first ? `${at}cite-${n}` : undefined} className="pv-cite">
         {`Source ${n}`}
       </a>
     );
@@ -92,15 +103,22 @@ export function ProposalView({
       cite(l.source)
     ) : (
       <>
-        <span className={SMALL}>{labelWord(l)}</span>
+        <span className="pv-lb">{labelWord(l)}</span>
         {l.source !== undefined && l.kind !== "assumption" && <> {cite(l.source)}</>}
       </>
     );
-  const formula = (text: string | undefined) => text && <span className={NOTE}>{text}</span>;
+  const formula = (text: string | undefined) => text && <span className="pv-fx">{text}</span>;
+  const formulas = ({ conservative: lo, base: hi }: Range) =>
+    lo.formula === hi.formula ? formula(hi.formula) : (
+      <>
+        {formula(lo.formula && `Conservative: ${lo.formula}`)}
+        {formula(hi.formula && `Base: ${hi.formula}`)}
+      </>
+    );
   // One number: its value, its label in words, and its formula.
   const figure = (l: Labelled) => (
     <>
-      <span className={NUM}>{showValue(l)}</span> {label(l)}
+      <span className="pv-num">{showValue(l)}</span> {label(l)}
       {formula(l.formula)}
     </>
   );
@@ -113,120 +131,182 @@ export function ProposalView({
       <>
         {sameLabel ? (
           <>
-            <span className={NUM}>{text + suffix}</span> {label(hi)}
+            <span className="pv-num">{text + suffix}</span> {label(hi)}
           </>
         ) : (
           <>
-            <span className={NUM}>{showValue(lo)}</span> {label(lo)} to <span className={NUM}>{showValue(hi)}</span> {label(hi)}
+            <span className="pv-num">{showValue(lo)}</span> {label(lo)} to <span className="pv-num">{showValue(hi)}</span> {label(hi)}
             {suffix}
           </>
         )}
-        {lo.formula === hi.formula ? formula(hi.formula) : (
-          <>
-            {formula(lo.formula && `Conservative: ${lo.formula}`)}
-            {formula(hi.formula && `Base: ${hi.formula}`)}
-          </>
-        )}
+        {formulas(r)}
       </>
     );
   };
   const row = (term: string, value: ReactNode) => (
     <div key={term}>
-      <dt className="font-medium">{term}</dt>
+      <dt>{term}</dt>
       <dd>{value}</dd>
     </div>
   );
 
+  // The range bar, Conservative to Base: drawn only for a real range (0 ≤ conservative < base). The base sits at 88% of the track and
+  // the conservative case in proportion; the words under the bar name both ends and their figures. Near the left edge the conservative
+  // label starts at its dot; further in, it ends there.
+  const bar = ({ conservative: lo, base: hi }: Range) => {
+    if (!(lo.value >= 0 && hi.value > lo.value)) return null;
+    const at = Math.round((lo.value / hi.value) * 8800) / 100;
+    return (
+      <div className="pv-range" style={{ "--lo": `${at}%` } as CSSProperties}>
+        <div className="pv-track" aria-hidden="true">
+          <span className="pv-fill" />
+        </div>
+        <p className="pv-ends">
+          <span className={at < 30 ? "pv-endLo pv-from" : "pv-endLo"}>
+            Conservative <b>{showValue(lo)}</b>
+          </span>{" "}
+          <span className="pv-endHi">
+            Base <b>{showValue(hi)}</b>
+          </span>
+        </p>
+      </div>
+    );
+  };
+  const notCounted = (text: string) => <p className="pv-big pv-word">{text}</p>;
+  // A headline range at a glance: the two figures large, "(estimate)" and the label in words, the bar, and the formula.
+  const glanceRange = (r: Range | null) => {
+    if (r === null) return notCounted("Not counted yet");
+    const { conservative: lo, base: hi } = r;
+    const sameLabel = labelWord(lo) === labelWord(hi) && lo.source === hi.source;
+    return (
+      <>
+        <p className="pv-big">
+          {lo.value === hi.value ? (
+            <span className="pv-nw">{showValue(hi)}</span>
+          ) : (
+            <>
+              <span className="pv-nw">{showValue(lo)}</span> <span className="pv-to">to</span> <span className="pv-nw">{showValue(hi)}</span>
+            </>
+          )}
+        </p>
+        <p className="pv-cellSub">
+          (estimate){" "}
+          {sameLabel ? label(hi) : (
+            <>
+              Conservative {label(lo)}, Base {label(hi)}
+            </>
+          )}
+        </p>
+        {bar(r)}
+        {(lo.formula || hi.formula) && <div className="pv-cellNote">{formulas(r)}</div>}
+      </>
+    );
+  };
+
+  // A table that stacks into cards in a narrow view (pv-stack) spells out its table roles, which a browser drops once the table's display
+  // changes, so a screen reader still reads rows, header cells and cells.
   // One money estimate: its range, what it equals in the pack's unit, and the figures it is built from.
   const estimate = (e: Estimate, Level: Level) => (
-    <div key={e.key}>
-      <Level className={H3}>{e.need}</Level>
-      <dl className={DL}>
-        {row(e.period === "one_time" ? "Estimate, one time" : "Estimate a month", range(e))}
-        {e.units && row(`In ${e.units.label}s`, range(e.units))}
-      </dl>
-      {e.factors.length > 0 && (
-        <table className={TABLE}>
-          <caption className={CAPTION}>{`Figures behind: ${e.need}`}</caption>
-          <thead className={HEAD}>
-            <tr>
-              <th scope="col" className={COL}>Figure</th>
-              <th scope="col" className={COL}>Conservative</th>
-              <th scope="col" className={COL}>Base</th>
-            </tr>
-          </thead>
-          <tbody className={BODY}>
-            {e.factors.map((f) => (
-              <tr key={f.key} className={ROW}>
-                <th scope="row" data-label="Figure" className={CELL}>{f.label}</th>
-                <td data-label="Conservative" className={CELL}>{figure(f.conservative)}</td>
-                <td data-label="Base" className={CELL}>{figure(f.base)}</td>
+    <div key={e.key} className="pv-est">
+      <Level className="pv-estH">{e.need}</Level>
+      <div className="pv-estGrid">
+        <dl className="pv-figs">
+          {row(e.period === "one_time" ? "Estimate, one time" : "Estimate a month", range(e))}
+          {e.units && row(`In ${e.units.label}s`, range(e.units))}
+        </dl>
+        {e.factors.length > 0 && (
+          <table className="pv-stack" role="table">
+            <caption>{`Figures behind: ${e.need}`}</caption>
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader">Figure</th>
+                <th scope="col" role="columnheader">Conservative</th>
+                <th scope="col" role="columnheader">Base</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+            </thead>
+            <tbody role="rowgroup">
+              {e.factors.map((f) => (
+                <tr role="row" key={f.key}>
+                  <th scope="row" role="rowheader">{f.label}</th>
+                  <td role="cell" data-label="Conservative">{figure(f.conservative)}</td>
+                  <td role="cell" data-label="Base">{figure(f.base)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
     </div>
   );
 
-  const option = (o: PlanOption, discountBp: number) => {
+  const option = (o: PlanOption, discountBp: number, recommended: boolean) => {
     const p = o.prices;
     const many = c.locations > 1;
     return (
-      <div key={o.key}>
-        <Sub className={H3}>{`${o.label}: ${o.name}`}</Sub>
-        {/* PG17b: the date counts from the send day, so it says so. A snapshot frozen before PG17 has no day count and keeps "Live by". */}
-        <p className="mt-1">
-          {typeof o.live_within_days === "number"
-            ? `Live within ${o.live_within_days} ${o.live_within_days === 1 ? "day" : "days"} of signing (by ${day(o.live_by)} if signed on ${day(c.date)})`
-            : `Live by ${day(o.live_by)}`}
+      <div key={o.label} className={recommended ? "pv-plan pv-rec" : "pv-plan"}>
+        <Sub className="pv-planH">{`${o.label}: ${o.name}`}</Sub>
+        {recommended && <p className="pv-badge">Recommended</p>}
+        {/* The agency's own price: it carries no label (F22a). */}
+        <p className="pv-price">
+          <span className="pv-amt">{usd(p.monthly_per_location)}</span> <span className="pv-per">per location, per month</span>
         </p>
-        {o.live_by_note && <p className={SMALL}>{o.live_by_note}</p>}
-        <p>{`Price valid if signing by ${day(validUntil)}`}</p>
-        <table className={TABLE}>
-          <caption className={CAPTION}>{`${o.label}: ${o.name}, per location, per month`}</caption>
-          <thead className={HEAD}>
+        <ul className="pv-when">
+          <li>
+            {CLOCK_ICON}
+            <span>
+              {liveText(o, c.date)}
+              {o.live_by_note && <span className="pv-small">{o.live_by_note}</span>}
+            </span>
+          </li>
+          <li>
+            {CALENDAR_ICON}
+            <span>{`Price valid if signing by ${day(validUntil)}`}</span>
+          </li>
+        </ul>
+        <table className="pv-lines">
+          <caption className="pv-srOnly">{`${o.label}: ${o.name}, per location, per month`}</caption>
+          <thead>
             <tr>
-              <th scope="col" className={COL}>Item</th>
-              <th scope="col" className={`${COL} sm:text-right`}>Per location, per month</th>
+              <th scope="col">Item</th>
+              <th scope="col" className="pv-right">Per location, per month</th>
             </tr>
           </thead>
           {o.groups.map((g, i) => (
-            <tbody key={i} className={BODY}>
-              <tr className={ROW}>
-                <th scope="rowgroup" data-label="Item" className={`${CELL} font-semibold`}>{g.title}</th>
-                <td data-label="Per location, per month" className={MONEY_CELL}>
+            <tbody key={i}>
+              <tr className="pv-grp">
+                <th scope="rowgroup">{g.title}</th>
+                <td className="pv-right">
                   <strong>{usdExact(g.subtotal_cents)}</strong>
                 </td>
               </tr>
               {g.lines.map((l, j) => (
-                <tr key={j} className={ROW}>
-                  <th scope="row" data-label="Item" className={`${CELL} sm:pl-4`}>
+                <tr key={j} className="pv-line">
+                  <th scope="row">
                     {l.title}
-                    <span className={NOTE}>{l.what}</span>
-                    <span className={NOTE}>{l.why}</span>
+                    <span className="pv-small">{l.what}</span>
+                    <span className="pv-small">{l.why}</span>
                   </th>
-                  <td data-label="Per location, per month" className={MONEY_CELL}>{l.monthly_cents === 0 ? "Included" : usdExact(l.monthly_cents)}</td>
+                  <td className="pv-right">{l.monthly_cents === 0 ? "Included" : usdExact(l.monthly_cents)}</td>
                 </tr>
               ))}
             </tbody>
           ))}
-          <tfoot className={BODY}>
-            <tr className={ROW}>
-              <th scope="row" data-label="Item" className={`${CELL} font-semibold`}>Total per location, per month</th>
-              <td data-label="Per location, per month" className={MONEY_CELL}>
+          <tfoot>
+            <tr>
+              <th scope="row">Total per location, per month</th>
+              <td className="pv-right">
                 <strong>{usdExact(p.monthly_per_location)}</strong>
               </td>
             </tr>
-            <tr className={ROW}>
-              <th scope="row" data-label="Item" className={`${CELL} font-semibold`}>Per location for 12 months</th>
-              <td data-label="Per location, per month" className={MONEY_CELL}>
+            <tr>
+              <th scope="row">Per location for 12 months</th>
+              <td className="pv-right">
                 <strong>{usdExact(p.twelve_months_per_location)}</strong>
               </td>
             </tr>
           </tfoot>
         </table>
-        <ul className="mt-3 grid gap-1">
+        <ul className="pv-extra">
           <li>{`Setup per location: ${usdExact(p.setup_per_location)}`}</li>
           {many && <li>{`Monthly for all ${c.locations} locations: ${usdExact(p.monthly_all)}`}</li>}
           {many && <li>{`Setup for all ${c.locations} locations: ${usdExact(p.setup_all)}`}</li>}
@@ -240,17 +320,33 @@ export function ProposalView({
   };
 
   const { money, software, time, proof, options, guarantee } = c;
+  // Sections are numbered in reading order; money is always 02, which "What we do not promise" cites as section 2.
+  const order = ["needs", "money", "software", "time", ...(proof ? ["proof"] : []), ...(proposal && options ? ["options"] : []), ...(proposal && guarantee ? ["guarantee"] : []), "next-steps", "sources"];
+  const no = (key: string) => order.indexOf(key) + 1;
+  const section = (key: string, title: string, body: ReactNode, className = "") => (
+    <section aria-labelledby={`${at}${key}`} className={className ? `pv-wrap pv-sec ${className}` : "pv-wrap pv-sec"}>
+      <Heading id={`${at}${key}`} className="pv-serif pv-secH">
+        <span className="pv-secNum">{String(no(key)).padStart(2, "0")}</span> <span>{title}</span>
+      </Heading>
+      <div className="pv-secBody">{body}</div>
+    </section>
+  );
+
+  const liveModules = new Set(c.modules.filter((m) => m.status === "live").map((m) => m.name));
+  // At a glance, one line on why: the first need with a verified, cited why (PG5, PG16) whose module is live, in its own words.
+  const lead = c.needs.find((n) => n.why !== null && n.source !== null && liveModules.has(n.module));
+  const leadBy = lead && c.modules.find((m) => m.name === lead.module)?.roadmap;
+  // The cover's lead line: the top of the counted monthly estimate, as the headline holds it, with its own label (never a new figure).
+  const stake = c.headline.money && [c.headline.money.base, c.headline.money.conservative].reduce((x, y) => (y.value > x.value ? y : x));
   // With tools listed, $0 to stop paying is a fact, unless a replacement is planned: then it is not counted yet.
   const nothingToStop = software !== null && !software.rows.some((r) => r.status === "planned") ? "Nothing to stop paying for" : null;
-  const headline: [string, string, ReactNode][] = [
-    ["money", "Money at stake a month", c.headline.money && range(c.headline.money, " (estimate)")],
-    ["time", "Hours given back a month", c.headline.hours && range(c.headline.hours, " (estimate)")],
-    ["software", "Software you stop paying for", c.headline.software ? figure(c.headline.software) : nothingToStop],
-  ];
+  const sw = c.headline.software;
+  // Planned estimates wait on modules that are not live; the note names them.
+  const waiting = [...new Set(money.planned.map((e) => c.needs.find((n) => n.key === e.key)?.module).filter((m): m is string => m !== undefined))];
   // A function, not a value: it cites, so it runs where it renders (PG3: no cost row when the content has none).
   const timeBody = () =>
     time && (
-      <dl className={DL}>
+      <dl className="pv-stmt">
         {row(time.label, range(time.estimate))}
         {time.cap && row("Your team's hours a month", figure(time.cap))}
         {row("Hours given back a month (estimate)", range(time.hours))}
@@ -261,68 +357,143 @@ export function ProposalView({
   const booking = c.next_steps.actions.find((a) => a.kind === "book_call");
   const reply = c.next_steps.actions.find((a) => a.kind === "reply");
   const replyTo = reply?.mailto.startsWith("mailto:") ? reply.mailto.slice(7).split("?")[0] : null;
+  const contact = [booking && `Book a call: ${booking.url}`, replyTo && `Reply to: ${replyTo}`].filter(Boolean).join(" · ");
+  // "Onboarding: live within 7 days…" leads with its name in bold.
+  const steps = c.next_steps.text.map((t) => {
+    const i = t.indexOf(": ");
+    return (
+      <li key={t}>
+        {i > 0 ? (
+          <>
+            <strong>{t.slice(0, i + 1)}</strong> {t.slice(i + 2)}
+          </>
+        ) : (
+          t
+        )}
+      </li>
+    );
+  });
+  const rec = options && recommendedOption(options);
 
   return (
-    <article className="mx-auto w-full max-w-[72ch] px-4 py-8 sm:px-6 print:max-w-none print:box-decoration-clone print:p-[0.6in]">
-      <header>
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <Image src="/brand/logo-horizontal-dark.png" alt="Trifecta" width={1153} height={288} loading="eager" className="h-8 w-auto" />
-          {actions}
+    <article className="pv-view">
+      <header className={embedded === undefined ? "pv-cover" : "pv-cover pv-compact"}>
+        <div className="pv-wrap pv-coverIn">
+          <div className="pv-coverTop">
+            <Image src="/brand/logo-stacked-white.png" alt="Trifecta" width={872} height={709} loading="eager" className="pv-logo" />
+            {actions}
+          </div>
+          <div className="pv-coverMain">
+            <Title className="pv-serif pv-title">{proposal ? `Proposal for ${c.prepared_for.business}` : `Business breakdown for ${c.prepared_for.business}`}</Title>
+            {stake && stake.value > 0 && (
+              <>
+                <p className="pv-stake">
+                  Up to <strong className="pv-nw">{`${showValue(stake)} a month`}</strong> at stake (estimate)
+                </p>
+                <p className="pv-stakeNote">
+                  {label(stake)}
+                  {stake.formula && `. ${stake.formula}`}
+                </p>
+              </>
+            )}
+          </div>
+          <hr className="pv-rule" />
+          <dl className="pv-meta">
+            {row("Prepared for", `${c.prepared_for.person ? `${c.prepared_for.person}, ` : ""}${c.prepared_for.business}`)}
+            {row("Prepared by", c.prepared_by)}
+            {row("Date", day(c.date))}
+            {row(`${proposal ? "Prices" : "Link"} valid until`, day(validUntil))}
+            {row("Locations", String(c.locations))}
+            {row("Proposal", `#${c.number}`)}
+          </dl>
         </div>
-        <Title className="page-title mt-8">{proposal ? `Proposal for ${c.prepared_for.business}` : `Business breakdown for ${c.prepared_for.business}`}</Title>
-        <div className="meta mt-2">
-          <p>{`Prepared for ${c.prepared_for.person ? `${c.prepared_for.person}, ` : ""}${c.prepared_for.business}`}</p>
-          <p>{`Prepared by ${c.prepared_by}`}</p>
-          <p>{day(c.date)}</p>
-          <p>{`${proposal ? "Prices" : "Link"} valid until ${day(validUntil)}`}</p>
-          <p>{`Locations: ${c.locations}`}</p>
-        </div>
-        <div className="mt-6 text-sm">
-          <p className="font-medium">How to read the numbers</p>
-          <dl className="mt-1 grid gap-1">
+      </header>
+
+      <section aria-labelledby={`${at}glance`} className="pv-wrap pv-glance">
+        <Heading id={`${at}glance`} className="pv-serif pv-glanceTitle">At a glance</Heading>
+        {lead && (
+          <p className="pv-why">
+            {lead.why} {cite(lead.source!)}.{leadBy && ` Covered by ${leadBy}, live today.`}
+          </p>
+        )}
+        <ul className="pv-band">
+          <li className="pv-cell">
+            <p className="pv-cellLabel">
+              <a href={`#${at}money`} className="pv-block">Money at stake a month</a>
+            </p>
+            {glanceRange(c.headline.money)}
+          </li>
+          <li className="pv-cell">
+            <p className="pv-cellLabel">
+              <a href={`#${at}time`} className="pv-block">Hours given back a month</a>
+            </p>
+            {glanceRange(c.headline.hours)}
+          </li>
+          <li className="pv-cell">
+            <p className="pv-cellLabel">
+              <a href={`#${at}software`} className="pv-block">Software you stop paying for</a>
+            </p>
+            {sw ? (
+              <>
+                <p className="pv-big">
+                  <span className="pv-nw">{showValue(sw)}</span>
+                </p>
+                <p className="pv-cellSub">{label(sw)}</p>
+                {sw.formula && <div className="pv-cellNote">{formula(sw.formula)}</div>}
+              </>
+            ) : (
+              <>
+                {notCounted(nothingToStop ?? "Not counted yet")}
+                {software === null && <p className="pv-cellNote pv-small">{NO_SOFTWARE}</p>}
+              </>
+            )}
+          </li>
+        </ul>
+        <div className="pv-key">
+          <Sub className="pv-serif pv-keyTitle">How to read the numbers</Sub>
+          <dl>
             {LEGEND.map(([term, meaning]) => (
               <div key={term}>
-                <dt className="inline font-medium">{`${term}:`}</dt> <dd className="inline">{meaning}</dd>
+                <dt>{term}</dt>
+                <dd>{meaning}</dd>
               </div>
             ))}
           </dl>
         </div>
-        <ul className="mt-6 grid gap-3">
-          {headline.map(([id, title, value]) => (
-            <li key={id} className="rounded-lg border border-border bg-card p-4">
-              <a href={`#${at}${id}`} className={`${LINK_BLOCK} font-medium`}>{title}</a>
-              <p className="mt-1">{value ?? "Not counted yet"}</p>
-            </li>
-          ))}
-        </ul>
-      </header>
+      </section>
 
       {c.note && (
-        <aside aria-label={`A note from ${c.prepared_by}`} className="mt-8 rounded-lg border border-border bg-card p-4 whitespace-pre-line">
-          {c.note}
+        <aside aria-label={`A note from ${c.prepared_by}`} className="pv-wrap">
+          <p className="pv-note">{c.note}</p>
         </aside>
       )}
 
-      <section aria-labelledby={`${at}needs`} className="mt-10">
-        <Heading id={`${at}needs`} className={H2}>{SECTION_TITLES.needs}</Heading>
-        <table className={TABLE}>
-          <caption className={CAPTION}>What each need is and why it matters</caption>
-          <thead className={HEAD}>
-            <tr>
-              <th scope="col" className={COL}>Need</th>
-              <th scope="col" className={COL}>Covered by</th>
-              <th scope="col" className={COL}>Status</th>
-              <th scope="col" className={COL}>Why</th>
+      {section(
+        "needs",
+        SECTION_TITLES.needs,
+        <table className="pv-stack" role="table">
+          <caption className="pv-srOnly">What each need is and why it matters</caption>
+          <thead role="rowgroup">
+            <tr role="row">
+              <th scope="col" role="columnheader">Need</th>
+              <th scope="col" role="columnheader">Covered by</th>
+              <th scope="col" role="columnheader">Status</th>
+              <th scope="col" role="columnheader">Why</th>
             </tr>
           </thead>
-          <tbody className={BODY}>
+          <tbody role="rowgroup">
             {c.needs.map((n) => (
-              <tr key={n.key} className={ROW}>
-                <th scope="row" data-label="Need" className={`${CELL} font-medium`}>{n.need}</th>
-                <td data-label="Covered by" className={CELL}>{n.module}</td>
-                <td data-label="Status" className={CELL}>{n.status}</td>
+              <tr role="row" key={n.key}>
+                <th scope="row" role="rowheader">{n.need}</th>
+                <td role="cell" data-label="Covered by">{n.module}</td>
+                <td role="cell" data-label="Status">
+                  <span className={`pv-status ${liveModules.has(n.module) ? "pv-live" : "pv-soon"}`}>
+                    {liveModules.has(n.module) ? LIVE_ICON : SOON_ICON}
+                    {n.status}
+                  </span>
+                </td>
                 {/* PG16: a why from evidence that is not verified is never shown, even from a snapshot stored before the rule. */}
-                <td data-label="Why" className={CELL}>
+                <td role="cell" data-label="Why">
                   {n.why === null || n.source === null ? (
                     "No published figure yet"
                   ) : (
@@ -334,72 +505,82 @@ export function ProposalView({
               </tr>
             ))}
           </tbody>
-        </table>
-      </section>
+        </table>,
+        "pv-first",
+      )}
 
       {/* Reading order (and so source order): counted rows, one-time, total, gross profit, break-even, planned rows last. */}
-      <section aria-labelledby={`${at}money`} className="mt-10">
-        <Heading id={`${at}money`} className={H2}>{SECTION_TITLES.money}</Heading>
-        {money.counted.map((e) => estimate(e, Sub))}
-        {money.one_time.map((e) => estimate(e, Sub))}
-        {(money.total || money.gross_profit) && (
-          <dl className={`${DL} mt-6`}>
-            {money.total && row("Monthly total (estimate)", range(money.total))}
-            {money.gross_profit && row("Gross profit a month at your margin (estimate)", range(money.gross_profit))}
-          </dl>
-        )}
-        {money.break_even && (
-          <div className="mt-4">
-            <p>{money.break_even.text}</p>
-            <p>
-              <span className="font-medium">Break-even:</span> {figure(money.break_even.jobs)}
-            </p>
-          </div>
-        )}
-        {money.planned.length > 0 && (
-          <>
-            <Sub className={H3}>{PLANNED_HEADING}</Sub>
-            {money.planned.map((e) => estimate(e, SubSub))}
-          </>
-        )}
-        {money.counted.length + money.one_time.length + money.planned.length === 0 && <p className="mt-3">No money estimate is shown yet.</p>}
-        {whatIf}
-      </section>
+      {section(
+        "money",
+        SECTION_TITLES.money,
+        <>
+          {money.counted.map((e) => estimate(e, Sub))}
+          {money.one_time.map((e) => estimate(e, Sub))}
+          {(money.total || money.gross_profit || money.break_even) && (
+            <dl className="pv-sum">
+              {money.total && row("Monthly total (estimate)", range(money.total))}
+              {money.gross_profit && row("Gross profit a month at your margin (estimate)", range(money.gross_profit))}
+              {money.break_even &&
+                row(
+                  "Break-even",
+                  <>
+                    <p>{money.break_even.text}</p>
+                    {figure(money.break_even.jobs)}
+                  </>,
+                )}
+            </dl>
+          )}
+          {money.planned.length > 0 && (
+            <div className="pv-planned">
+              <Sub className="pv-plannedH">{PLANNED_HEADING}</Sub>
+              <p className="pv-plannedNote">
+                {waiting.length === 1
+                  ? `These need a service that is not live yet: ${waiting[0]}. They are left out of every total above.`
+                  : `These need services that are not live yet${waiting.length > 1 ? `: ${waiting.join("; ")}` : ""}. They are left out of every total above.`}
+              </p>
+              {money.planned.map((e) => estimate(e, SubSub))}
+            </div>
+          )}
+          {money.counted.length + money.one_time.length + money.planned.length === 0 && <p>No money estimate is shown yet.</p>}
+          {whatIf}
+        </>,
+      )}
 
-      <section aria-labelledby={`${at}software`} className="mt-10">
-        <Heading id={`${at}software`} className={H2}>{SECTION_TITLES.software}</Heading>
-        {software === null ? (
-          <p className="mt-3">{NO_SOFTWARE}</p>
+      {section(
+        "software",
+        SECTION_TITLES.software,
+        software === null ? (
+          <p>{NO_SOFTWARE}</p>
         ) : (
           <>
-            <table className={TABLE}>
-              <caption className={CAPTION}>The software you pay for today</caption>
-              <thead className={HEAD}>
-                <tr>
-                  <th scope="col" className={COL}>Tool</th>
-                  <th scope="col" className={COL}>Per month</th>
-                  <th scope="col" className={COL}>With us</th>
-                  <th scope="col" className={COL}>Saving a year</th>
+            <table className="pv-stack" role="table">
+              <caption>The software you pay for today</caption>
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th scope="col" role="columnheader">Tool</th>
+                  <th scope="col" role="columnheader">Per month</th>
+                  <th scope="col" role="columnheader">With us</th>
+                  <th scope="col" role="columnheader">Saving a year</th>
                 </tr>
               </thead>
-              <tbody className={BODY}>
+              <tbody role="rowgroup">
                 {software.rows.map((r, i) => (
-                  <tr key={i} className={ROW}>
-                    <th scope="row" data-label="Tool" className={`${CELL} font-medium`}>
+                  <tr role="row" key={i}>
+                    <th scope="row" role="rowheader">
                       {r.tool}
-                      {r.plan && <span className={NOTE}>{r.plan}</span>}
+                      {r.plan && <span className="pv-small">{r.plan}</span>}
                     </th>
-                    <td data-label="Per month" className={CELL}>
+                    <td role="cell" data-label="Per month">
                       {figure(r.cost)}
-                      {r.price_label && <span className={NOTE}>{r.price_label}</span>}
+                      {r.price_label && <span className="pv-small">{r.price_label}</span>}
                     </td>
-                    <td data-label="With us" className={CELL}>{r.status_text}</td>
-                    <td data-label="Saving a year" className={CELL}>{r.saving_year ? figure(r.saving_year) : "None"}</td>
+                    <td role="cell" data-label="With us">{r.status_text}</td>
+                    <td role="cell" data-label="Saving a year">{r.saving_year ? figure(r.saving_year) : "None"}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            <dl className={`${DL} mt-4`}>
+            <dl className="pv-stmt">
               {row("You pay today, a month", figure(software.today))}
               {row("You can stop paying, a month", figure(software.stop))}
               {row("Stays, a month", figure(software.stays))}
@@ -408,132 +589,181 @@ export function ProposalView({
                   `With ${a.option}, a month`,
                   <>
                     {figure(a.after)}
-                    <span className="block">{a.sentence}</span>
+                    <span className="pv-small">{a.sentence}</span>
                   </>,
                 ),
               )}
             </dl>
           </>
-        )}
-      </section>
+        ),
+      )}
 
-      <section aria-labelledby={`${at}time`} className="mt-10">
-        <Heading id={`${at}time`} className={H2}>{SECTION_TITLES.time}</Heading>
-        {time === null ? (
-          <p className="mt-3">{NO_TIME}</p>
+      {section(
+        "time",
+        SECTION_TITLES.time,
+        time === null ? (
+          <p>{NO_TIME}</p>
         ) : time.planned ? (
           <>
-            <Sub className={H3}>{PLANNED_HEADING}</Sub>
+            <Sub className="pv-plannedH">{PLANNED_HEADING}</Sub>
             {timeBody()}
           </>
         ) : (
           timeBody()
+        ),
+      )}
+
+      {proof &&
+        section(
+          "proof",
+          PROOF_TITLE,
+          <>
+            {https(proof.demo_url) && (
+              <p>
+                <a href={https(proof.demo_url)!} className="pv-block">Open the demo workspace</a>
+              </p>
+            )}
+            {proof.test && (
+              <>
+                <Sub className="pv-plannedH">{`Missed-call test on ${day(proof.test.date)}`}</Sub>
+                <dl className="pv-stmt">
+                  {row("Calls placed", figure(proof.test.placed))}
+                  {row("Answered", figure(proof.test.answered))}
+                  {row("Not answered", figure(proof.test.unanswered))}
+                </dl>
+                {https(proof.test.recording_url) && (
+                  <p>
+                    <a href={https(proof.test.recording_url)!} className="pv-block">Listen to the recording</a>
+                  </p>
+                )}
+              </>
+            )}
+          </>,
         )}
-      </section>
 
-      {proof && (
-        <section aria-labelledby={`${at}proof`} className="mt-10">
-          <Heading id={`${at}proof`} className={H2}>{PROOF_TITLE}</Heading>
-          {https(proof.demo_url) && (
-            <p className="mt-3">
-              <a href={https(proof.demo_url)!} className={LINK_BLOCK}>Open the demo workspace</a>
-            </p>
-          )}
-          {proof.test && (
-            <>
-              <Sub className={H3}>{`Missed-call test on ${day(proof.test.date)}`}</Sub>
-              <dl className={DL}>
-                {row("Calls placed", figure(proof.test.placed))}
-                {row("Answered", figure(proof.test.answered))}
-                {row("Not answered", figure(proof.test.unanswered))}
-              </dl>
-              {https(proof.test.recording_url) && (
-                <p className="mt-3">
-                  <a href={https(proof.test.recording_url)!} className={LINK_BLOCK}>Listen to the recording</a>
-                </p>
-              )}
-            </>
-          )}
-        </section>
+      {proposal &&
+        options &&
+        section(
+          "options",
+          SECTION_TITLES.options,
+          <div className="pv-plans">
+            {option(options.a, options.annual_discount_bp, rec === "a")}
+            {option(options.b, options.annual_discount_bp, rec === "b")}
+          </div>,
+          "pv-options",
+        )}
+
+      {proposal &&
+        guarantee &&
+        section(
+          "guarantee",
+          SECTION_TITLES.guarantee,
+          <>
+            {guarantee.metrics.length > 0 ? (
+              <>
+                <ul className="pv-pledge">
+                  {guarantee.metrics.map((m) => (
+                    <li key={m}>{m}</li>
+                  ))}
+                </ul>
+                {guarantee.refund && <p className="pv-refund">{guarantee.refund}</p>}
+              </>
+            ) : (
+              <p>{NO_GUARANTEE_YET}</p>
+            )}
+            <div className="pv-np">
+              <Sub className="pv-npH">What we do not promise</Sub>
+              <p>{guarantee.not_promised}</p>
+            </div>
+          </>,
+        )}
+
+      {section(
+        "next-steps",
+        SECTION_TITLES.next,
+        <>
+          <ol className="pv-steps">{steps}</ol>
+          <div className="pv-actions pv-noPrint">
+            {c.next_steps.actions.map((a, i) => {
+              const href = a.kind === "book_call" ? https(a.url) : a.mailto.startsWith("mailto:") ? a.mailto : null;
+              return (
+                href && (
+                  <a key={a.kind} href={href} className={`pv-btn ${i === 0 ? "pv-primary" : "pv-outline"}`}>
+                    {a.label}
+                  </a>
+                )
+              );
+            })}
+          </div>
+          {contact && <p className="pv-contact pv-printOnly">{contact}</p>}
+        </>,
       )}
-
-      {proposal && options && (
-        <section aria-labelledby={`${at}options`} className="mt-10">
-          <Heading id={`${at}options`} className={H2}>{SECTION_TITLES.options}</Heading>
-          {option(options.a, options.annual_discount_bp)}
-          {option(options.b, options.annual_discount_bp)}
-        </section>
-      )}
-
-      {proposal && guarantee && (
-        <section aria-labelledby={`${at}guarantee`} className="mt-10">
-          <Heading id={`${at}guarantee`} className={H2}>{SECTION_TITLES.guarantee}</Heading>
-          {guarantee.metrics.length > 0 ? (
-            <>
-              <ul className="mt-3 list-disc pl-5">
-                {guarantee.metrics.map((m) => (
-                  <li key={m}>{m}</li>
-                ))}
-              </ul>
-              {guarantee.refund && <p className="mt-3">{guarantee.refund}</p>}
-            </>
-          ) : (
-            <p className="mt-3">{NO_GUARANTEE_YET}</p>
-          )}
-          <Sub className={H3}>What we do not promise</Sub>
-          <p className="mt-1">{guarantee.not_promised}</p>
-        </section>
-      )}
-
-      <section aria-labelledby={`${at}next-steps`} className="mt-10">
-        <Heading id={`${at}next-steps`} className={H2}>{SECTION_TITLES.next}</Heading>
-        <ul className="mt-3 grid gap-1">
-          {c.next_steps.text.map((t) => (
-            <li key={t}>{t}</li>
-          ))}
-        </ul>
-        <div className="mt-4 flex flex-wrap gap-3 print:hidden">
-          {c.next_steps.actions.map((a, i) => {
-            const href = a.kind === "book_call" ? https(a.url) : a.mailto.startsWith("mailto:") ? a.mailto : null;
-            return href && <a key={a.kind} href={href} className={i === 0 ? PRIMARY : OUTLINE}>{a.label}</a>;
-          })}
-        </div>
-        <p className="hidden print:block mt-3">{[booking && `Book a call: ${booking.url}`, replyTo && `Reply to: ${replyTo}`].filter(Boolean).join(" · ")}</p>
-      </section>
 
       {/* Reserved for the Ask Claude panel (PG2d): it renders nothing and holds no content until the panel fills it. */}
       <section id={`${at}ask`} data-reserved="ask-claude" hidden />
 
-      <section aria-labelledby={`${at}sources`} className="mt-10">
-        <Heading id={`${at}sources`} className={H2}>{SECTION_TITLES.sources}</Heading>
-        {c.sources.length === 0 && <p className="mt-3">No published figure is cited.</p>}
-        <ol className="mt-3 grid list-decimal gap-2 pl-5 text-sm [overflow-wrap:anywhere]">
-          {c.sources.map((s, i) => {
-            const n = i + 1;
-            const url = https(s.url);
-            return (
-              <li key={n} id={`${at}source-${n}`}>
-                {url ? <a href={url} className={LINK}>{s.name}</a> : s.name}
-                {url && (
-                  <>
-                    {" "}
-                    <span className="hidden print:inline">{url}</span>
-                  </>
-                )}
-                {[s.kind, s.date && day(s.date)].filter(Boolean).map((t) => `, ${t}`).join("")}
-                {cited.has(n) && (
-                  <>
-                    {" "}
-                    <a href={`#${at}cite-${n}`} aria-label={`Back to the text where Source ${n} is cited`} className={`${LINK_BLOCK} print:hidden`}>
-                      Back to the text
-                    </a>
-                  </>
-                )}
+      {section(
+        "sources",
+        SECTION_TITLES.sources,
+        <>
+          {c.sources.length === 0 && <p>No published figure is cited.</p>}
+          <ol className="pv-sources">
+            {c.sources.map((src, i) => {
+              const n = i + 1;
+              const url = https(src.url);
+              return (
+                <li key={n} id={`${at}source-${n}`}>
+                  <span>
+                    {url ? <a href={url}>{src.name}</a> : src.name}
+                    {[src.kind, src.date && day(src.date)].filter(Boolean).map((t) => `, ${t}`).join("")}
+                    {cited.has(n) && (
+                      <>
+                        {" "}
+                        <a href={`#${at}cite-${n}`} aria-label={`Back to the text where Source ${n} is cited`} className="pv-block pv-back pv-noPrint">
+                          Back to the text
+                        </a>
+                      </>
+                    )}
+                    {url && <span className="pv-url">{url}</span>}
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+        </>,
+      )}
+
+      {/* The last printed page: the prospect ticks a plan, signs and sends it back. Never on screen. */}
+      {proposal && options && (
+        <section aria-labelledby={`${at}accept`} className="pv-wrap pv-accept pv-printOnly">
+          <Heading id={`${at}accept`} className="pv-serif pv-acceptH">Accept</Heading>
+          <p className="pv-acceptLead">{`Tick one plan, sign and date this page, and send it back to ${c.prepared_by}. Prices are those in section ${no("options")}, valid if signing by ${day(validUntil)}.`}</p>
+          <Sub className="pv-acceptSub">Plan</Sub>
+          <ul className="pv-choices">
+            {[options.a, options.b].map((o) => (
+              <li key={o.label} className="pv-choice">
+                <span className="pv-box" aria-hidden="true" />
+                <span>
+                  <strong>{`${o.label}: ${o.name}`}</strong>
+                  <span className="pv-small">{`${usdExact(o.prices.monthly_per_location)} per location, per month · Setup per location: ${usdExact(o.prices.setup_per_location)} · ${liveText(o, c.date)}`}</span>
+                </span>
               </li>
-            );
-          })}
-        </ol>
-      </section>
+            ))}
+          </ul>
+          <Sub className="pv-acceptSub">{`Signed for ${c.prepared_for.business}`}</Sub>
+          <div className="pv-sign">
+            {["Signature", "Name and title", "Date"].map((caption) => (
+              <div key={caption} className={caption === "Signature" ? "pv-full" : undefined}>
+                <div className="pv-ln" />
+                <p className="pv-small">{caption}</p>
+              </div>
+            ))}
+          </div>
+          <Sub className="pv-acceptSub">Next steps</Sub>
+          <ol className="pv-steps pv-acceptSteps">{steps}</ol>
+          {contact && <p className="pv-contact">{contact}</p>}
+        </section>
+      )}
     </article>
   );
 }

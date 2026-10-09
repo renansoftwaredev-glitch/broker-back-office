@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ProposalActions } from "@/components/proposal-actions";
-import { ProposalView } from "@/components/proposal-view";
+import { proposalPrintCss, ProposalView } from "@/components/proposal-view";
 import { WhatIf } from "@/components/what-if";
 import { readProposalView } from "@/lib/proposals/build";
 import { isLinkToken } from "@/lib/proposals/token";
@@ -25,6 +25,9 @@ export default async function ProposalPage({ params }: PageProps<"/p/[token]">) 
   const model = whatIfModel(view.content);
   return (
     <main>
+      <style href="proposal-paper" precedence="default">
+        {proposalPrintCss(view.content.number)}
+      </style>
       <ProposalView content={view.content} validUntil={view.valid_until} actions={<ProposalActions />} whatIf={model && <WhatIf model={model} />} />
     </main>
   );
