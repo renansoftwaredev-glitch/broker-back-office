@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import { ageMfa, type Credentials, hydrated, loginWithMfa, stepUp } from "./helpers";
-import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDeal } from "./users";
+import { fromBase64, unseal, unwrapKey } from "../../src/lib/vault/crypto";
+import { documentContext } from "../../src/lib/vault/files";
+import { ageMfa, type Credentials, hydrated, localQuery, loginWithMfa, stepUp } from "./helpers";
+import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDeal, vaultObject } from "./users";
 
 // The vault in the app (Funding Task 8). This spec's own owner and staff member (each with a TOTP factor of their own) join the suite's
 // single agency; the staff member is assigned to this spec's funding client, with no vault grant. Files are sealed in the browser and
@@ -69,6 +71,17 @@ test.describe.serial("the vault", () => {
     await expect(row).toBeVisible();
     expect(await page.content()).not.toContain("Chase statement");
     await axe(page);
+
+    // What the browser stored is the file sealed under its own row (ruling FR19): the stored object, with the data key the database keeps
+    // wrapped under this run's KEK, opens with documentContext(id, class) and with nothing else.
+    const [stored] = localQuery<{ id: number; storage_path: string; wrapped_key: string }>(
+      `select d.id, d.storage_path, encode(s.wrapped_key, 'base64') as wrapped_key from public.vault_documents d join private.vault_secrets s on s.document_id = d.id join public.clients c on c.id = d.client_id where c.name = '${CLIENT}'`,
+    );
+    const dataKey = await unwrapKey(fromBase64(process.env.VAULT_KEK_V1!), fromBase64(stored!.wrapped_key));
+    const sealed = await vaultObject(stored!.storage_path);
+    expect(Buffer.from(await unseal(dataKey, sealed, documentContext(stored!.id, "bank_statement")))).toEqual(PDF);
+    await expect(unseal(dataKey, sealed, documentContext(stored!.id + 1, "bank_statement"))).rejects.toThrow("cannot decrypt");
+    await expect(unseal(dataKey, sealed)).rejects.toThrow("cannot decrypt");
   });
 
   test("staff without the vault grant sees the list but no Open button; after step-up the owner opens a document", async ({ page }) => {
@@ -122,9 +135,15 @@ test.describe.serial("the vault", () => {
     await axe(page); // the reason form
     await dialog.getByRole("button", { name: "Reveal", exact: true }).click();
     await expect(dialog.getByText("Choose why you are opening it")).toBeVisible();
+    await expect(dialog.getByRole("radio", { name: "Review" })).toBeFocused(); // a failure puts focus on the reason
     await dialog.getByLabel("Other").check();
     await dialog.getByRole("button", { name: "Reveal", exact: true }).click();
     await expect(dialog.getByText("Say why you are opening it")).toBeVisible();
+    await expect(dialog.getByLabel("Reason", { exact: true })).toBeFocused();
+    await dialog.getByLabel("Reason", { exact: true }).fill("Lender asked to confirm SSN 123-45-6789");
+    await dialog.getByRole("button", { name: "Reveal", exact: true }).click();
+    await expect(dialog.getByText("Leave numbers such as an SSN out of the reason.")).toBeVisible(); // the database refuses it (REASON)
+    await expect(dialog.getByLabel("Reason", { exact: true })).toBeFocused();
     await dialog.getByLabel("Reason", { exact: true }).fill("The lender asked to confirm it");
     await dialog.getByRole("button", { name: "Reveal", exact: true }).click();
     await expect(dialog.getByText("123456789")).toBeVisible();

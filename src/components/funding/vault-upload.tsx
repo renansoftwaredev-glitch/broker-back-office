@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { beginVaultUpload, finishVaultUpload } from "@/lib/actions/vault";
 import { LINK_MAX_FILE_BYTES } from "@/lib/funding/thresholds";
 import { createBrowserSupabase } from "@/lib/supabase/browser";
-import { fromBase64, seal, VaultCryptoError } from "@/lib/vault/crypto";
+import { fromBase64, seal } from "@/lib/vault/crypto";
 import { documentContext, isPlainText, sniffType, VAULT_CLASSES, type VaultClass } from "@/lib/vault/files";
 
 export const CLASS_LABELS: Record<VaultClass, string> = {
@@ -80,7 +80,8 @@ export function VaultUpload({ clientId, contactId, opportunityId }: { clientId: 
     const sealed = await seal(fromBase64(key), new Uint8Array(await file.arrayBuffer()), documentContext(id, cls as VaultClass));
 
     setStatus("Uploading…");
-    const sent = await createBrowserSupabase().storage.from("vault").uploadToSignedUrl(path, uploadToken, sealed, { contentType: "application/octet-stream" });
+    // sealed bytes only (the bucket takes nothing else), and no cache may keep them
+    const sent = await createBrowserSupabase().storage.from("vault").uploadToSignedUrl(path, uploadToken, sealed, { contentType: "application/octet-stream", cacheControl: "0" });
     if (sent.error) return stop("Could not upload the file. Try again.");
     const finished = await finishVaultUpload({ id });
     if (!finished.ok) return stop(finished.error);
@@ -101,8 +102,9 @@ export function VaultUpload({ clientId, contactId, opportunityId }: { clientId: 
     setStatus("");
     try {
       await upload(event.currentTarget);
-    } catch (caught) {
-      stop(caught instanceof VaultCryptoError ? caught.message : "Could not upload the file. Check your connection and try again.");
+    } catch {
+      // WebCrypto exists only on https pages (and localhost); any other failure gets the plain message, never an error's own text
+      stop(globalThis.crypto?.subtle ? "Could not upload the file. Check your connection and try again." : "Secure upload needs a secure (https) connection.");
     }
   }
 

@@ -25,6 +25,8 @@ function vaultFailure(error: { code?: string; message?: string }, what: string, 
 
 const CANNOT_OPEN = "Could not open this item. Please try again.";
 const SAY_WHY = "Say why you are opening it";
+// the database also refuses a reason text that holds an SSN or a card number: it would be stored in the access log
+const NO_NUMBERS = "Leave numbers such as an SSN out of the reason.";
 const MB = LINK_MAX_FILE_BYTES / (1024 * 1024);
 
 // ---------------------------------------------------------------- uploads
@@ -167,7 +169,7 @@ export async function openVaultItem(input: {
     const opened = result as Opened;
     if (!opened.ok) {
       if (opened.code === "STEP_UP") return { ok: true, data: { stepUp: true } };
-      if (opened.code === "REASON") throw invalid({ reason_text: SAY_WHY });
+      if (opened.code === "REASON") throw invalid({ reason_text: data.reason_text ? NO_NUMBERS : SAY_WHY });
       throw fail(REFUSALS[opened.code] ?? CANNOT_OPEN);
     }
 

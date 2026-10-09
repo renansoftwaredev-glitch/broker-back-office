@@ -10,25 +10,42 @@ const ALLOWED = [
   "src/lib/actions/ghl.ts",
   "src/lib/actions/team.ts",
   "src/lib/data/team.ts",
-  "src/lib/vault/**",
+  "src/lib/vault/server.ts", // ruling 54 allows src/lib/vault/**; only this file of it needs the service role
   "src/app/(public)/d/**",
   "src/app/api/vault/**",
 ];
+const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 
-// An import of the service-role module in any form: static or dynamic, either quote, by alias or by relative path.
-const IMPORTS_ADMIN = /supabase\/admin["']/;
+// Service-role code in any form: an import of the admin module (static or dynamic, either quote, by alias, by relative path or as
+// "./admin" next to it), its function's name, or the key's variable.
+const SERVICE_ROLE = /supabase\/admin["']|["']\.\/admin(\.[cm]?[jt]s)?["']|createAdminSupabase|SUPABASE_SERVICE_ROLE_KEY/;
 
-test("only the ruling 54 files import the service-role client", () => {
-  const files = globSync("src/**/*.{ts,tsx}").filter((f) => IMPORTS_ADMIN.test(readFileSync(f, "utf8")));
-  expect(files.filter((f) => !ALLOWED.some((g) => matchesGlob(f.replaceAll("\\", "/"), g)))).toEqual([]);
+test("only the ruling 54 files reach the service-role client", () => {
+  const files = globSync("src/**/*.{ts,tsx,js,mjs}")
+    .map((f) => f.replaceAll("\\", "/"))
+    .filter((f) => f !== ADMIN_MODULE && SERVICE_ROLE.test(readFileSync(f, "utf8")));
+  expect(files.filter((f) => !ALLOWED.some((g) => matchesGlob(f, g)))).toEqual([]);
 });
 
-test("the import check and the globs catch what they must", () => {
-  for (const line of [`import { createAdminSupabase } from "@/lib/supabase/admin";`, `await import('@/lib/supabase/admin')`, `from "../supabase/admin"`]) {
-    expect(IMPORTS_ADMIN.test(line)).toBe(true);
+test("the admin module stays server-only", () => {
+  expect(readFileSync(ADMIN_MODULE, "utf8")).toMatch(/^import "server-only";$/m);
+});
+
+test("the check and the globs catch what they must", () => {
+  for (const line of [
+    `import { createAdminSupabase } from "@/lib/supabase/admin";`,
+    `await import('@/lib/supabase/admin')`,
+    `from "../supabase/admin"`,
+    `export { x } from "./admin";`,
+    `require("./admin.js")`,
+    `const key = process.env.SUPABASE_SERVICE_ROLE_KEY;`,
+    `const db = createAdminSupabase();`,
+  ]) {
+    expect(SERVICE_ROLE.test(line), line).toBe(true);
   }
+  expect(SERVICE_ROLE.test(`import { AdminPanel } from "./admin-panel";`)).toBe(false);
   expect(matchesGlob("src/app/(public)/d/[token]/page.tsx", "src/app/(public)/d/**")).toBe(true);
   expect(matchesGlob("src/app/public/d/x.ts", "src/app/(public)/d/**")).toBe(false);
-  expect(matchesGlob("src/lib/vault/server.ts", "src/lib/vault/**")).toBe(true);
-  expect(ALLOWED.some((g) => matchesGlob("src/lib/actions/vault.ts", g))).toBe(false); // the vault's actions reach Storage through src/lib/vault
+  expect(ALLOWED.some((g) => matchesGlob("src/lib/vault/files.ts", g))).toBe(false); // browser code: never the service role
+  expect(ALLOWED.some((g) => matchesGlob("src/lib/actions/vault.ts", g))).toBe(false); // the vault's actions reach Storage through server.ts
 });

@@ -48,18 +48,25 @@ export function VaultOpenDialog({ item, onClose }: { item: VaultItem; onClose: (
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [value, setValue] = useState<string | null>(null);
   const [codeRound, setCodeRound] = useState(0); // a new code form each time the server asks for a code
+  const [failures, setFailures] = useState(0);
   const verb = item.kind === "document" ? "Open" : "Reveal";
 
   useEffect(() => {
     if (!dialog.current?.open) dialog.current?.showModal();
   }, []);
+  // After a failure focus goes to the first field in error, else to the reason (the chosen one, or the first): the form it shows on may
+  // have just replaced the code form, whose focused button is gone. The reason is a radio group described by its error (aria-invalid does
+  // not apply to radios).
   useEffect(() => {
-    // the first field in error; the reason is a radio group, described by its error (aria-invalid does not apply to radios)
-    if (Object.keys(fieldErrors).length > 0) dialog.current?.querySelector<HTMLElement>(fieldErrors.reason ? 'input[name="reason"]' : '[aria-invalid="true"]')?.focus();
-  }, [fieldErrors]);
+    if (failures === 0) return;
+    const root = dialog.current;
+    const field = Object.keys(fieldErrors).length > 0 && !fieldErrors.reason ? root?.querySelector<HTMLElement>('[aria-invalid="true"]') : null;
+    (field ?? root?.querySelector<HTMLElement>('input[name="reason"]:checked') ?? root?.querySelector<HTMLElement>('input[name="reason"]'))?.focus();
+  }, [failures]); // eslint-disable-line react-hooks/exhaustive-deps -- runs once per failure, after its fields have rendered
 
   // A failure goes back to the reason form, where its message shows.
   function stop(message: string | null, fields: Record<string, string> = {}) {
+    setFailures((n) => n + 1);
     setStep("reason");
     setError(message);
     setFieldErrors(fields);

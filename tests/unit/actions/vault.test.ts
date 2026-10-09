@@ -184,9 +184,16 @@ test("an Other reason without text is a field error", async () => {
     fieldErrors: { reason_text: "Say why you are opening it" },
   });
   expect(fake.calls).toEqual([]);
-  // the database's REASON refusal (a text that holds a number, say) reads the same
+  // the database's REASON refusal with no text reads the same
   fake.ok("rpc.vault_open", { ok: false, code: "REASON" });
-  expect(await openVaultItem({ kind: "value", id: 9, reason: "other", reason_text: "lender asked" })).toMatchObject({ ok: false, fieldErrors: { reason_text: "Say why you are opening it" } });
+  expect(await openVaultItem({ kind: "value", id: 9, reason: "review", reason_text: "" })).toMatchObject({ ok: false, fieldErrors: { reason_text: "Say why you are opening it" } });
+});
+
+test("a reason text the database refuses (it holds a number) asks to leave numbers out, without repeating it", async () => {
+  fake.ok("rpc.vault_open", { ok: false, code: "REASON" });
+  const result = await openVaultItem({ kind: "value", id: 9, reason: "other", reason_text: "SSN 123-45-6789" });
+  expect(result).toEqual({ ok: false, error: "Check the highlighted fields.", fieldErrors: { reason_text: "Leave numbers such as an SSN out of the reason." } });
+  expect(JSON.stringify(result)).not.toContain("6789");
 });
 
 test.each([

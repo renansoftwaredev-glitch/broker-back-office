@@ -46,17 +46,25 @@ export async function deleteUserByEmail(email: string) {
   }
 }
 
-// Deletes the clients with exactly this name; their contacts, notes and settings go with them (on delete cascade). Their vault files are
-// removed from Storage first: a deleted row does not delete its object.
+// Deletes the clients with exactly this name; their contacts, notes and settings go with them (on delete cascade). A deleted vault row
+// does not delete its object in Storage, so the clients' files are found first and removed once the rows are gone: a delete that a legal
+// hold refuses (55000) leaves them in place.
 export async function deleteClientsNamed(name: string) {
   const admin = adminClient();
   const files = must(await admin.from("vault_documents").select("storage_path, clients!inner(name)").eq("clients.name", name), "find the vault files");
+  const { error } = await admin.from("clients").delete().eq("name", name);
+  if (error) throw error;
   if (files.length > 0) {
     const { error: storageError } = await admin.storage.from("vault").remove(files.map((f) => f.storage_path));
     if (storageError) throw storageError;
   }
-  const { error } = await admin.from("clients").delete().eq("name", name);
+}
+
+// A vault object as stored: its sealed bytes.
+export async function vaultObject(path: string): Promise<Uint8Array> {
+  const { data, error } = await adminClient().storage.from("vault").download(path);
   if (error) throw error;
+  return new Uint8Array(await data.arrayBuffer());
 }
 
 // Deletes the opportunities with exactly this name, as another team member could while a board is open.

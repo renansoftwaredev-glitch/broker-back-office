@@ -61,14 +61,26 @@ export async function stepUp(page: Page, { totpSecret }: Credentials) {
   await dialog.getByRole("button", { name: /^Verify/ }).click();
 }
 
+// Runs SQL on the LOCAL database with the Supabase CLI (never a linked one) and returns the rows: for what no API role may read or change,
+// such as auth.mfa_amr_claims or private.vault_secrets. Only for SQL a spec writes itself; a write needs `returning`, or the CLI prints
+// a command tag instead of rows.
+export function localQuery<T>(sql: string): T[] {
+  const out = execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json", sql], {
+    encoding: "utf8",
+    stdio: "pipe",
+  });
+  return JSON.parse(out) as T[];
+}
+
 // Makes the signed-in member's last TOTP verify 10 minutes old, as if they had signed in long ago, so the vault asks for a step-up.
 // Auth keeps when each session last verified (auth.mfa_amr_claims.updated_at) and copies it into every access token it issues: so the
-// claim is moved back (with the CLI's local query, never a linked database), and the session cookie is marked expired, so that the next
+// claim is moved back (localQuery), and the session cookie is marked expired, so that the next
 // page load gets a new token from it. Call it after loginWithMfa, then load a page.
 export async function ageMfa(page: Page, email: string) {
   if (!/^e2e-[a-z0-9-]+@example\.com$/.test(email)) throw new Error("ageMfa takes an e2e member's email");
-  const sql = `update auth.mfa_amr_claims c set updated_at = now() - interval '10 minutes' from auth.sessions s join auth.users u on u.id = s.user_id where c.session_id = s.id and c.authentication_method = 'totp' and u.email = '${email}'`;
-  execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", sql], { encoding: "utf8", stdio: "pipe" });
+  localQuery(
+    `update auth.mfa_amr_claims c set updated_at = now() - interval '10 minutes' from auth.sessions s join auth.users u on u.id = s.user_id where c.session_id = s.id and c.authentication_method = 'totp' and u.email = '${email}' returning c.id`,
+  );
 
   // @supabase/ssr keeps the session as "base64-" + base64url(JSON), cut into cookies <name>.0, <name>.1, ... of 3180 characters.
   const context = page.context();
