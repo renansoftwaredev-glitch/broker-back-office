@@ -7,7 +7,9 @@ import prices from "./software-prices.json";
 // lower, annual monthly figure in integer cents. `basis` is the research file's code for the figure:
 //   V  read on the vendor's own pricing page          VS  search excerpt of the vendor's domain
 //   D  derived from vendor figures (see derived_from)   T   third-party figure          NP  not published
-//   unverified  the file marks V, but a caveat in the file means the figure is not safe to show (the row's `note` says which)
+//   unverified  the file marks V, but a caveat in the file leaves doubt (the row's `note` says which); when in doubt, it is not
+//               a proposal source (ruling PG6)
+// `price_kind` is "from" when the research file words the figure "from" or "about" (a starting price), else "exact".
 
 export const CATALOG_BASES = ["V", "VS", "D", "T", "NP", "unverified"] as const;
 export type CatalogBasis = (typeof CATALOG_BASES)[number];
@@ -20,6 +22,7 @@ export const catalogRowSchema = z.strictObject({
   category: z.string().min(1),
   plan: z.string().min(1),
   price_cents: z.number().int().nonnegative().nullable(),
+  price_kind: z.enum(["exact", "from"]),
   unit: z.string().min(1),
   fit: z.enum(["replace", "connect", "connect_partial", "stays"]),
   modules: z.array(z.enum(MODULE_KEYS)),
@@ -38,13 +41,16 @@ export const CATALOG_CHECKED = "2026-10-08";
 export const catalogRow = (id: string): CatalogRow | undefined => CATALOG.find((row) => row.id === id);
 
 // Ruling PG5(a): only a figure read on the vendor's own page may back a number a prospect sees. A D row qualifies only when it
-// names the basis of every input it derives from and all are V; in this catalog that is the research row's own code for the list
-// price and the vendor-stated percentage. VS, T, NP and unverified never qualify.
+// names the basis of every input it derives from and all are V (the research row's own code for each figure it uses). VS, T, NP
+// and unverified never qualify. No catalog row is D today: Thryv's derivation rests on a reading the file does not state (PG6).
 export const isProposalSource = (row: CatalogRow): boolean =>
   row.basis === "V" || (row.basis === "D" && row.derived_from !== undefined && row.derived_from.length > 0 && row.derived_from.every((b) => b === "V"));
 
 // The catalog price a new tool line starts with, or null when the editor must ask for the prospect's own figure. Never a quote.
 export const prefillCents = (row: CatalogRow): number | null => (isProposalSource(row) ? row.price_cents : null);
+
+// The caption a price carries on a proposal, beside the vendor and the check date.
+export const priceLabel = (row: CatalogRow): string => (row.price_kind === "from" ? "Starting list price" : "List price");
 
 // Prices change; past 90 days the catalog is stale [assumption, spec §3].
 export const catalogStale = (today: string): boolean => daysBetween(CATALOG_CHECKED, today) > 90;
