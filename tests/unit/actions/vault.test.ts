@@ -1,0 +1,240 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { fromBase64, generateDataKey, seal, toBase64, unseal, unwrapKey, wrapKey } from "@/lib/vault/crypto";
+import { documentContext, valueContext } from "@/lib/vault/files";
+
+// The vault's server actions (Funding Task 8) against the fake database, with a fake Storage behind the service-role client and a KEK made
+// here (never .env.local). The crypto is real: what the fake database receives is checked by opening it again.
+vi.mock("server-only", () => ({}));
+vi.mock("@/lib/supabase/server", async () => {
+  const { fake } = await import("./fake-supabase");
+  return { createServerSupabase: async () => fake.client() };
+});
+const storage = vi.hoisted(() => ({ calls: [] as unknown[][], exists: true }));
+vi.mock("@/lib/supabase/admin", () => ({
+  createAdminSupabase: () => ({
+    storage: {
+      from: (bucket: string) => ({
+        createSignedUploadUrl: async (path: string) => {
+          storage.calls.push(["upload", bucket, path]);
+          return { data: { signedUrl: `http://storage.test/upload/${path}?token=up`, path, token: "up" }, error: null };
+        },
+        createSignedUrl: async (path: string, seconds: number) => {
+          storage.calls.push(["download", bucket, path, seconds]);
+          return { data: { signedUrl: `http://storage.test/${path}?token=down` }, error: null };
+        },
+        exists: async (path: string) => {
+          storage.calls.push(["exists", bucket, path]);
+          return { data: storage.exists, error: null };
+        },
+      }),
+    },
+  }),
+}));
+
+import { beginVaultUpload, finishVaultUpload, openVaultItem, saveVaultValue } from "@/lib/actions/vault";
+import { kek } from "@/lib/vault/server";
+import { fake } from "./fake-supabase";
+
+const KEK = generateDataKey();
+const PATH = "7/0b6f7c1e-3a52-4d6e-9c1a-2f4b5d6e7f80";
+const failure = (code: string) => ({ code, message: `raw database text for ${code}` });
+// bytea arrives at PostgREST as "\x" and hex
+const bytes = (hex: unknown) => Uint8Array.from(Buffer.from(String(hex).replace(/^\\x/, ""), "hex"));
+const payload = (key: string) => fake.one(key).payload as Record<string, unknown>;
+const review = { reason: "review", reason_text: "" } as const;
+
+beforeEach(() => {
+  fake.reset();
+  storage.calls = [];
+  storage.exists = true;
+  process.env.VAULT_KEK_V1 = toBase64(KEK);
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+// ---------------------------------------------------------------- the KEK
+
+test("a wrong-length KEK fails without printing it", async () => {
+  const short = toBase64(generateDataKey().subarray(0, 16));
+  for (const value of [short, "", "not base64 at all!", undefined]) {
+    if (value === undefined) delete process.env.VAULT_KEK_V1;
+    else process.env.VAULT_KEK_V1 = value;
+    expect(() => kek()).toThrow(new Error("VAULT_KEK_V1 is missing or not 32 bytes"));
+  }
+  process.env.VAULT_KEK_V1 = short;
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  await expect(saveVaultValue({ client_id: 7, contact_id: 3, kind: "ssn", value: "123-45-6789" })).rejects.toThrow("VAULT_KEK_V1 is missing or not 32 bytes");
+  expect(JSON.stringify(log.mock.calls)).not.toContain(short);
+  expect(fake.calls.filter((c) => c.key.startsWith("rpc."))).toEqual([]);
+});
+
+test("the KEK comes from an allow-list by version, never from an environment variable named by the stored value", () => {
+  expect(kek("v1").key).toEqual(KEK);
+  process.env.VAULT_KEK_V2 = toBase64(generateDataKey());
+  for (const version of ["v2", "VAULT_KEK_V1", "../v1", "__proto__", "constructor", "toString"]) {
+    expect(() => kek(version)).toThrow("Unknown vault key version");
+  }
+  delete process.env.VAULT_KEK_V2;
+});
+
+// ---------------------------------------------------------------- uploads
+
+test("beginVaultUpload accepts text/plain only for a dispute letter", async () => {
+  const letter = { client_id: 7, contact_id: 3, opportunity_id: null, mime: "text/plain", size: 120 };
+  expect(await beginVaultUpload({ ...letter, class: "bank_statement" })).toMatchObject({ ok: false, fieldErrors: { mime: "Plain text is only for dispute letters" } });
+  expect(fake.calls).toEqual([]);
+
+  fake.ok("rpc.vault_document_begin", [{ id: 41, storage_path: PATH, file_name: "dispute-letter-1.txt" }]);
+  const result = await beginVaultUpload({ ...letter, class: "dispute_letter" });
+  expect(result).toEqual({ ok: true, data: { id: 41, path: PATH, uploadToken: "up", key: expect.any(String) } });
+  expect(payload("rpc.vault_document_begin")).toMatchObject({ p_client_id: 7, p_contact_id: 3, p_opportunity_id: null, p_class: "dispute_letter", p_mime: "text/plain", p_size: 120, p_kek_version: "v1" });
+});
+
+test("beginVaultUpload wraps a fresh data key with the KEK and returns the key with Storage's upload token", async () => {
+  fake.ok("rpc.vault_document_begin", [{ id: 41, storage_path: PATH, file_name: "bank-statement-1.pdf" }]);
+  const result = await beginVaultUpload({ client_id: 7, contact_id: null, opportunity_id: 12, class: "bank_statement", mime: "application/pdf", size: 2048 });
+  if (!result.ok) throw new Error(result.error);
+  const wrapped = bytes(payload("rpc.vault_document_begin").p_wrapped_key);
+  expect(await unwrapKey(KEK, wrapped)).toEqual(fromBase64(result.data.key)); // the wrapped key the database keeps opens to the key the browser gets
+  expect(storage.calls).toEqual([["upload", "vault", PATH]]);
+});
+
+test("beginVaultUpload refuses a type off the list, an empty file and one over 25 MB before any call", async () => {
+  const upload = { client_id: 7, contact_id: 3, opportunity_id: null, class: "identity" as const };
+  expect(await beginVaultUpload({ ...upload, mime: "text/html", size: 10 })).toMatchObject({ ok: false, fieldErrors: { mime: "Upload a PDF, JPEG, PNG or HEIC file" } });
+  expect(await beginVaultUpload({ ...upload, mime: "image/png", size: 0 })).toMatchObject({ ok: false, fieldErrors: { size: "This file is empty" } });
+  expect(await beginVaultUpload({ ...upload, mime: "image/png", size: 25 * 1024 * 1024 + 1 })).toMatchObject({ ok: false, fieldErrors: { size: "Files can be at most 25 MB" } });
+  expect(fake.calls).toEqual([]);
+});
+
+test("a path the database returns outside the client is refused before any Storage call", async () => {
+  fake.ok("rpc.vault_document_begin", [{ id: 41, storage_path: "8/0b6f7c1e-3a52-4d6e-9c1a-2f4b5d6e7f80", file_name: "identity-1.pdf" }]);
+  await expect(beginVaultUpload({ client_id: 7, contact_id: 3, opportunity_id: null, class: "identity", mime: "application/pdf", size: 10 })).rejects.toThrow("Vault path outside the client");
+  expect(storage.calls).toEqual([]);
+});
+
+test("finishVaultUpload refuses unless the object is in Storage", async () => {
+  fake.ok("vault_documents.select", { client_id: 7, storage_path: PATH });
+  storage.exists = false;
+  expect(await finishVaultUpload({ id: 41 })).toEqual({ ok: false, error: "The file did not arrive. Upload it again." });
+  expect(fake.all("rpc.vault_document_complete")).toEqual([]);
+
+  storage.exists = true;
+  expect(await finishVaultUpload({ id: 41 })).toEqual({ ok: true, data: { id: 41 } });
+  expect(payload("rpc.vault_document_complete")).toEqual({ p_document_id: 41 });
+  expect(storage.calls).toEqual([["exists", "vault", PATH], ["exists", "vault", PATH]]);
+});
+
+// ---------------------------------------------------------------- values
+
+test("saveVaultValue sends ciphertext and the last four only", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  expect(await saveVaultValue({ client_id: 7, contact_id: 3, kind: "ssn", value: "123-45-6789" })).toEqual({ ok: true, data: { last4: "6789" } });
+  const args = payload("rpc.vault_value_set");
+  expect(JSON.stringify(args)).not.toContain("123456789");
+  expect(JSON.stringify(args)).not.toContain("123-45-6789");
+  expect(args).toMatchObject({ p_client_id: 7, p_contact_id: 3, p_kind: "ssn", p_last4: "6789", p_kek_version: "v1" });
+  // the ciphertext is the value sealed under its row's context (FR19): it opens there and nowhere else
+  const dataKey = await unwrapKey(KEK, bytes(args.p_wrapped_key));
+  const sealed = bytes(args.p_ciphertext);
+  expect(new TextDecoder().decode(await unseal(dataKey, sealed, valueContext(7, 3, "ssn")))).toBe("123456789");
+  await expect(unseal(dataKey, sealed, valueContext(7, 4, "ssn"))).rejects.toThrow("cannot decrypt");
+  await expect(unseal(dataKey, sealed, valueContext(7, 3, "itin"))).rejects.toThrow("cannot decrypt");
+  expect(log).not.toHaveBeenCalled();
+});
+
+test("an invalid value is a field error that does not repeat it", async () => {
+  const result = await saveVaultValue({ client_id: 7, contact_id: 3, kind: "ssn", value: "12-345" });
+  expect(result).toEqual({ ok: false, error: "Check the highlighted fields.", fieldErrors: { value: "Enter the 9 digits of the SSN" } });
+  expect(JSON.stringify(result)).not.toContain("12-345");
+  expect(fake.calls).toEqual([]);
+});
+
+test("replacing a stored value without the vault power gets the vault message; a held value the legal-hold message", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  fake.fail("rpc.vault_value_set", failure("CR007"));
+  expect(await saveVaultValue({ client_id: 7, contact_id: 3, kind: "ssn", value: "123456789" })).toEqual({
+    ok: false,
+    error: "Only owners, admins and staff with vault access can replace a stored value.",
+  });
+  fake.fail("rpc.vault_value_set", failure("55000"));
+  expect(await saveVaultValue({ client_id: 7, contact_id: 3, kind: "ssn", value: "123456789" })).toEqual({ ok: false, error: "This item is under legal hold." });
+  fake.fail("rpc.vault_value_set", failure("XX000"));
+  const other = await saveVaultValue({ client_id: 7, contact_id: 3, kind: "ssn", value: "123456789" });
+  expect(other).toEqual({ ok: false, error: "Could not save the number. Please try again." });
+  expect(JSON.stringify([log.mock.calls, other])).not.toContain("123456789");
+});
+
+// ---------------------------------------------------------------- opening
+
+test("a step-up refusal asks for the code and returns no key", async () => {
+  fake.ok("rpc.vault_open", { ok: false, code: "STEP_UP" });
+  const result = await openVaultItem({ kind: "document", id: 41, ...review });
+  expect(result).toEqual({ ok: true, data: { stepUp: true } });
+  expect(payload("rpc.vault_open")).toEqual({ p_kind: "document", p_id: 41, p_reason: "review", p_reason_text: "" });
+  expect(storage.calls).toEqual([]);
+  expect(fake.all("vault_documents.select")).toEqual([]);
+});
+
+test("an Other reason without text is a field error", async () => {
+  expect(await openVaultItem({ kind: "value", id: 9, reason: "other", reason_text: "   " })).toEqual({
+    ok: false,
+    error: "Check the highlighted fields.",
+    fieldErrors: { reason_text: "Say why you are opening it" },
+  });
+  expect(fake.calls).toEqual([]);
+  // the database's REASON refusal (a text that holds a number, say) reads the same
+  fake.ok("rpc.vault_open", { ok: false, code: "REASON" });
+  expect(await openVaultItem({ kind: "value", id: 9, reason: "other", reason_text: "lender asked" })).toMatchObject({ ok: false, fieldErrors: { reason_text: "Say why you are opening it" } });
+});
+
+test.each([
+  ["NO_ACCESS", "You cannot open this item."],
+  ["DISPOSED", "This item was disposed of under the retention schedule."],
+  ["SOMETHING_NEW", "Could not open this item. Please try again."],
+])("the %s refusal reads in plain words", async (code, message) => {
+  fake.ok("rpc.vault_open", { ok: false, code });
+  expect(await openVaultItem({ kind: "document", id: 41, ...review })).toEqual({ ok: false, error: message });
+  expect(storage.calls).toEqual([]);
+});
+
+test("an open the database refuses outright shows a plain message, never its text", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  fake.fail("rpc.vault_open", failure("XX000"));
+  expect(await openVaultItem({ kind: "document", id: 41, ...review })).toEqual({ ok: false, error: "Could not open this item. Please try again." });
+});
+
+test("an opened document returns a 60-second signed URL, its data key, its file name and the class it was sealed under", async () => {
+  const dataKey = generateDataKey();
+  fake.ok("rpc.vault_open", { ok: true, storage_path: PATH, wrapped_key: toBase64(await wrapKey(KEK, dataKey)), kek_version: "v1", class: "bank_statement" });
+  fake.ok("vault_documents.select", { client_id: 7, file_name: "bank-statement-1.pdf" });
+  const result = await openVaultItem({ kind: "document", id: 41, ...review });
+  expect(result).toEqual({ ok: true, data: { url: `http://storage.test/${PATH}?token=down`, key: toBase64(dataKey), file_name: "bank-statement-1.pdf", class: "bank_statement" } });
+  expect(storage.calls).toEqual([["download", "vault", PATH, 60]]);
+});
+
+test("an opened value is unsealed on the server under the context the database returns, and under another row's context it does not open", async () => {
+  const dataKey = generateDataKey();
+  const ciphertext = toBase64(await seal(dataKey, new TextEncoder().encode("123456789"), valueContext(7, 3, "ssn")));
+  const opened = { ok: true, ciphertext, wrapped_key: toBase64(await wrapKey(KEK, dataKey)), kek_version: "v1", client_id: 7, contact_id: 3, kind: "ssn" };
+  fake.ok("rpc.vault_open", opened);
+  expect(await openVaultItem({ kind: "value", id: 9, ...review })).toEqual({ ok: true, data: { value: "123456789" } });
+
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  fake.ok("rpc.vault_open", { ...opened, contact_id: 4 }); // another contact's row
+  const moved = await openVaultItem({ kind: "value", id: 9, ...review });
+  expect(moved).toEqual({ ok: false, error: "Could not open this item. Please try again." });
+  expect(JSON.stringify([log.mock.calls, moved])).not.toContain("123456789");
+  // a document blob carries its row too: the browser unseals with documentContext(id, class) from the database
+  const blob = await seal(dataKey, new Uint8Array([1, 2, 3]), documentContext(41, "bank_statement"));
+  await expect(unseal(dataKey, blob, documentContext(42, "bank_statement"))).rejects.toThrow("cannot decrypt");
+});
+
+test("a KEK version off the allow-list does not open", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const dataKey = generateDataKey();
+  fake.ok("rpc.vault_open", { ok: true, storage_path: PATH, wrapped_key: toBase64(await wrapKey(KEK, dataKey)), kek_version: "v9", class: "identity" });
+  await expect(openVaultItem({ kind: "document", id: 41, ...review })).rejects.toThrow("Unknown vault key version");
+  expect(storage.calls).toEqual([]);
+});

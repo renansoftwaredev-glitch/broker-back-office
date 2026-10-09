@@ -46,9 +46,16 @@ export async function deleteUserByEmail(email: string) {
   }
 }
 
-// Deletes the clients with exactly this name; their contacts, notes and settings go with them (on delete cascade).
+// Deletes the clients with exactly this name; their contacts, notes and settings go with them (on delete cascade). Their vault files are
+// removed from Storage first: a deleted row does not delete its object.
 export async function deleteClientsNamed(name: string) {
-  const { error } = await adminClient().from("clients").delete().eq("name", name);
+  const admin = adminClient();
+  const files = must(await admin.from("vault_documents").select("storage_path, clients!inner(name)").eq("clients.name", name), "find the vault files");
+  if (files.length > 0) {
+    const { error: storageError } = await admin.storage.from("vault").remove(files.map((f) => f.storage_path));
+    if (storageError) throw storageError;
+  }
+  const { error } = await admin.from("clients").delete().eq("name", name);
   if (error) throw error;
 }
 

@@ -3,15 +3,18 @@ import { AppLink } from "@/components/app-link";
 import { ChecklistButton } from "@/components/checklist-button";
 import { TaskForm } from "@/components/contact-forms";
 import { Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
+import { VaultPanel } from "@/components/funding/vault-panel";
 import { MoveStageForm } from "@/components/move-stage-form";
 import { EditOpportunity } from "@/components/opportunity-form";
 import { ProposalSection } from "@/components/proposal-section";
 import { StatusBadge } from "@/components/status-badge";
 import { checklistOf } from "@/lib/checklists";
-import { canManageBilling, getClient, getMemberRoles, getUserId, one, parseId, row, rows } from "@/lib/data/load";
+import { canManageBilling, getClient, getClientPowers, getMemberRoles, getUserId, one, parseId, row, rows } from "@/lib/data/load";
+import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { contactName, formatDateTime, formatMoney } from "@/lib/format";
 import { createServerSupabase } from "@/lib/supabase/server";
+import type { VaultClass } from "@/lib/vault/files";
 
 export const metadata = { title: "Opportunity" };
 
@@ -25,7 +28,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const mine = { client_id: clientId };
 
   // Independent queries, one round trip's worth; row-level security limits all of them to this agency's clients.
-  const [client, userId, roles, dealResult, stageRows, defs, taskRows, history, proposalResult] = await Promise.all([
+  const [client, userId, roles, dealResult, stageRows, defs, taskRows, history, proposalResult, vaultDocs] = await Promise.all([
     getClient(clientId),
     getUserId(),
     getMemberRoles(),
@@ -40,8 +43,13 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     supabase.from("activities").select("id, type, body, created_at").match({ ...mine, opportunity_id: id }).order("created_at", { ascending: false }).limit(HISTORY_LIMIT),
     // Owners and admins only: row-level security gives anyone else no row (spec §3).
     supabase.from("proposals").select("id, link_expires_at, link_revoked_at, visit_count, proposal_versions(version, sent_at, valid_until)").match({ ...mine, opportunity_id: id }).maybeSingle(),
+    supabase.from("vault_documents").select("id, class, file_name, status, received_on, uploaded_by, retain_until").match({ ...mine, opportunity_id: id }).order("id"),
   ]);
   const deal = row(dealResult, "load the opportunity") ?? notFound();
+  // The vault belongs to the funding and credit-repair packs; see the contact page.
+  const vault = client.pack_key === "funding" || client.pack_key === "credit-repair";
+  const [powers, team] = vault ? await Promise.all([getClientPowers(clientId), getClientTeam(clientId)]) : [null, []];
+  const emails = new Map(team.map((m) => [m.userId, m.email]));
   const stages = rows(stageRows, "load the stages").filter((s) => s.pipeline_id === deal.pipeline_id);
   const stageNames = new Map(stages.map((s) => [s.id, s.name]));
   const contact = one(deal.contacts);
@@ -89,6 +97,22 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
           {fieldDefs.length > 0 && (
             <Section id="fields" title="Custom fields">
               <CustomFields defs={fieldDefs} values={custom} />
+            </Section>
+          )}
+
+          {vault && (
+            <Section id="documents" title="Documents">
+              <VaultPanel
+                clientId={clientId}
+                contactId={deal.contact_id}
+                opportunityId={id}
+                canOpen={!!powers?.vault}
+                documents={rows(vaultDocs, "load the documents").map((d) => ({
+                  ...d,
+                  class: d.class as VaultClass,
+                  uploaded_by: d.uploaded_by === null ? "Client link" : (emails.get(d.uploaded_by) ?? "Former team member"),
+                }))}
+              />
             </Section>
           )}
         </div>

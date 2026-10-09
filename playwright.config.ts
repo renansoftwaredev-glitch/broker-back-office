@@ -11,6 +11,8 @@ try {
 // The secret of POST /api/worker for this run: the app gets it through webServer.env, the specs read it from process.env. Workers load
 // this file again, but they inherit the runner's environment, so the `??=` keeps the one the runner made.
 process.env.WORKER_SECRET ??= randomBytes(24).toString("hex");
+// The vault's key-encryption key for this run (FC7), the same way: no test reads it from .env.local.
+process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64");
 
 export default defineConfig({
   testDir: "tests/e2e",
@@ -27,7 +29,7 @@ export default defineConfig({
     // that was started earlier keeps its own environment (it could send a test token to the real GHL). With port 3000 taken, the run
     // stops with an error that says so: stop that server first.
     reuseExistingServer: false,
-    env: { GHL_BASE_URL: GHL_MOCK_URL, WORKER_SECRET: process.env.WORKER_SECRET },
+    env: { GHL_BASE_URL: GHL_MOCK_URL, WORKER_SECRET: process.env.WORKER_SECRET, VAULT_KEK_V1: process.env.VAULT_KEK_V1 },
     timeout: 120_000,
   },
 });

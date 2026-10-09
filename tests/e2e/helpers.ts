@@ -52,6 +52,38 @@ export async function loginWithMfa(page: Page, { email, password, totpSecret }: 
   await expect(page).toHaveURL(/\/hq$/);
 }
 
+// The vault's step-up (Funding Task 8): in the open dialog, a fresh code from the authenticator. It waits for the next 30-second TOTP
+// period first, so the code is never the one the member signed in with (a code is not to be used twice).
+export async function stepUp(page: Page, { totpSecret }: Credentials) {
+  await page.waitForTimeout(30_000 - (Date.now() % 30_000) + 500);
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("6-digit code").fill(totp(totpSecret).generate());
+  await dialog.getByRole("button", { name: /^Verify/ }).click();
+}
+
+// Makes the signed-in member's last TOTP verify 10 minutes old, as if they had signed in long ago, so the vault asks for a step-up.
+// Auth keeps when each session last verified (auth.mfa_amr_claims.updated_at) and copies it into every access token it issues: so the
+// claim is moved back (with the CLI's local query, never a linked database), and the session cookie is marked expired, so that the next
+// page load gets a new token from it. Call it after loginWithMfa, then load a page.
+export async function ageMfa(page: Page, email: string) {
+  if (!/^e2e-[a-z0-9-]+@example\.com$/.test(email)) throw new Error("ageMfa takes an e2e member's email");
+  const sql = `update auth.mfa_amr_claims c set updated_at = now() - interval '10 minutes' from auth.sessions s join auth.users u on u.id = s.user_id where c.session_id = s.id and c.authentication_method = 'totp' and u.email = '${email}'`;
+  execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", sql], { encoding: "utf8", stdio: "pipe" });
+
+  // @supabase/ssr keeps the session as "base64-" + base64url(JSON), cut into cookies <name>.0, <name>.1, ... of 3180 characters.
+  const context = page.context();
+  const cookie = /^sb-[^.]+-auth-token(\.\d+)?$/;
+  const parts = (await context.cookies()).filter((c) => cookie.test(c.name)).sort((a, b) => Number(a.name.split(".")[1] ?? 0) - Number(b.name.split(".")[1] ?? 0));
+  if (parts.length === 0) throw new Error("No session cookie: sign in first");
+  const name = parts[0]!.name.split(".")[0]!;
+  const stored = JSON.parse(Buffer.from(parts.map((c) => c.value).join("").replace(/^base64-/, ""), "base64url").toString("utf8")) as { expires_at: number };
+  stored.expires_at = Math.floor(Date.now() / 1000) - 60;
+  const chunks = `base64-${Buffer.from(JSON.stringify(stored)).toString("base64url")}`.match(/.{1,3180}/g)!;
+  const { domain, path, expires, sameSite } = parts[0]!;
+  await context.clearCookies({ name: cookie });
+  await context.addCookies(chunks.map((value, i) => ({ name: chunks.length > 1 ? `${name}.${i}` : name, value, domain, path, expires, sameSite })));
+}
+
 // The disclosure with this summary, opened. Forms in the settings screens start closed; their summaries are unique on a page.
 export async function expand(page: Page, title: string): Promise<Locator> {
   const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

@@ -4,13 +4,16 @@ import { ConsentForm, NoteForm, TaskForm } from "@/components/contact-forms";
 import { Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { DeleteContactButton } from "@/components/delete-contact-button";
 import { EditContact } from "@/components/edit-contact";
+import { VaultPanel } from "@/components/funding/vault-panel";
 import { OpportunityForm, type StageGroup } from "@/components/opportunity-form";
 import { StatusBadge } from "@/components/status-badge";
 import { consentsInForce } from "@/lib/consents";
-import { getClient, getUserId, parseId, row, rows } from "@/lib/data/load";
+import { getClient, getClientPowers, getUserId, parseId, row, rows } from "@/lib/data/load";
+import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { contactName, formatDateTime, formatMoney, formatPhone } from "@/lib/format";
 import { createServerSupabase } from "@/lib/supabase/server";
+import type { ValueKind, VaultClass } from "@/lib/vault/files";
 
 export const metadata = { title: "Contact" };
 
@@ -25,7 +28,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   const mine = { client_id: clientId };
 
   // One round trip's worth of independent queries; row-level security limits all of them to this agency's clients.
-  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs] = await Promise.all([
+  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues] = await Promise.all([
     getClient(clientId),
     getUserId(),
     supabase.from("contacts").select("*").match({ ...mine, id: contactId }).maybeSingle(),
@@ -37,8 +40,15 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     supabase.from("pipelines").select("id, name").match(mine).order("position").order("id"),
     supabase.from("pipeline_stages").select("id, name, kind, pipeline_id").match(mine).order("position").order("id"),
     supabase.from("field_definitions").select("key, label, type, options, required").match({ ...mine, object: "opportunity" }).order("position"),
+    supabase.from("vault_documents").select("id, class, file_name, status, received_on, uploaded_by, retain_until").match({ ...mine, contact_id: contactId }).order("id"),
+    supabase.from("vault_values").select("id, kind, last4, received_on, retain_until, disposed_at").match({ ...mine, contact_id: contactId }).order("id"),
   ]);
   const contact = row(contactResult, "load the contact") ?? notFound();
+  // The vault belongs to the funding and credit-repair packs (spec 2026-10-09 section 6). Who uploaded each file shows as an email, from
+  // the client's team.
+  const vault = client.pack_key === "funding" || client.pack_key === "credit-repair";
+  const [powers, team] = vault ? await Promise.all([getClientPowers(clientId), getClientTeam(clientId)]) : [null, []];
+  const emails = new Map(team.map((m) => [m.userId, m.email]));
   const when = (iso: string) => formatDateTime(iso, client.timezone);
   const name = contactName(contact);
 
@@ -144,6 +154,23 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
               <ConsentForm contactId={contactId} />
             </Collapsible>
           </Section>
+
+          {vault && (
+            <Section id="documents" title="Documents">
+              <VaultPanel
+                clientId={clientId}
+                contactId={contactId}
+                opportunityId={null}
+                canOpen={!!powers?.vault}
+                documents={rows(vaultDocs, "load the documents").map((d) => ({
+                  ...d,
+                  class: d.class as VaultClass,
+                  uploaded_by: d.uploaded_by === null ? "Client link" : (emails.get(d.uploaded_by) ?? "Former team member"),
+                }))}
+                values={rows(vaultValues, "load the stored numbers").map((v) => ({ ...v, kind: v.kind as ValueKind, disposed: v.disposed_at !== null }))}
+              />
+            </Section>
+          )}
         </div>
 
         <div className="flex min-w-0 flex-col gap-6">

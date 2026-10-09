@@ -1,0 +1,193 @@
+"use server";
+
+import { z } from "zod";
+import { LINK_MAX_FILE_BYTES } from "@/lib/funding/thresholds";
+import { fromBase64, seal, toBase64, unseal, VaultCryptoError } from "@/lib/vault/crypto";
+import { normalizeVaultValue, UPLOAD_TYPES, VALUE_KINDS, valueContext, VAULT_CLASSES, type ValueKind, type VaultClass } from "@/lib/vault/files";
+import { newWrappedKey, objectExists, openDataKey, signedDownload, signedUpload } from "@/lib/vault/server";
+import { attempt, begin, dbFailure, fail, idOnly, invalid, recordId } from "./common";
+import type { ActionResult } from "./result";
+
+// The vault's server actions (Funding Task 8, spec §6). The database checks the caller and logs every open (vault_open, Task 7); these
+// add the KEK and Storage. A document is sealed in the browser with the data key issued here and goes straight to Storage; a value is
+// sealed here. Every seal is bound to its row (ruling FR19): a document by documentContext(id, class), a value by valueContext(client,
+// contact, kind), built from what the database returns. No value, key or plain text reaches a log or an error message.
+
+// bytea as PostgREST takes it
+const bytea = (bytes: Uint8Array) => `\\x${Buffer.from(bytes).toString("hex")}`;
+
+// CR007 from a vault function means the vault power is missing (staff without the vault grant); the generic owners-and-admins text
+// would send them to the wrong person.
+const VAULT_POWER = "Only owners, admins and staff with vault access can do this.";
+function vaultFailure(error: { code?: string; message?: string }, what: string, cr007 = VAULT_POWER) {
+  return error.code === "CR007" ? fail(cr007) : dbFailure(error, what);
+}
+
+const CANNOT_OPEN = "Could not open this item. Please try again.";
+const SAY_WHY = "Say why you are opening it";
+const MB = LINK_MAX_FILE_BYTES / (1024 * 1024);
+
+// ---------------------------------------------------------------- uploads
+
+const uploadSchema = z
+  .object({
+    client_id: recordId(),
+    contact_id: recordId().nullable(),
+    opportunity_id: recordId().nullable(),
+    class: z.enum(VAULT_CLASSES, { error: "Choose what kind of document this is" }),
+    // the type the browser read from the file's first bytes (sniffType), never the file's name or the browser's guess
+    mime: z.enum([...(Object.keys(UPLOAD_TYPES) as (keyof typeof UPLOAD_TYPES)[]), "text/plain"], { error: "Upload a PDF, JPEG, PNG or HEIC file" }),
+    size: z.int({ error: "Choose a file" }).min(1, "This file is empty").max(LINK_MAX_FILE_BYTES, `Files can be at most ${MB} MB`),
+  })
+  // FC49: a dispute letter is plain text (checked with isPlainText in the browser); nothing else is
+  .refine((v) => v.mime !== "text/plain" || v.class === "dispute_letter", { path: ["mime"], message: "Plain text is only for dispute letters" });
+
+// Starts an upload: the document's row (pending) with its data key wrapped by the KEK, then a signed upload URL for its path. Returns
+// the data key, which the browser seals the file with (under documentContext(id, class)) before it uploads it.
+export async function beginVaultUpload(input: {
+  client_id: number;
+  contact_id: number | null;
+  opportunity_id: number | null;
+  class: VaultClass;
+  mime: string;
+  size: number;
+}): Promise<ActionResult<{ id: number; path: string; uploadToken: string; key: string }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(uploadSchema, input);
+    const { dataKey, wrapped, version } = await newWrappedKey();
+    const { data: rows, error } = await supabase.rpc("vault_document_begin", {
+      p_client_id: data.client_id,
+      p_contact_id: data.contact_id as number, // the generated type cannot say a bigint argument may be null
+      p_opportunity_id: data.opportunity_id as number,
+      p_class: data.class,
+      p_mime: data.mime,
+      p_size: data.size,
+      p_wrapped_key: bytea(wrapped),
+      p_kek_version: version,
+    });
+    if (error) throw vaultFailure(error, "start the upload");
+    const row = rows?.[0];
+    if (!row) throw fail("Could not start the upload. Please try again.");
+    const { path, uploadToken } = await signedUpload(data.client_id, row.storage_path);
+    return { ok: true, data: { id: row.id, path, uploadToken, key: toBase64(dataKey) } };
+  });
+}
+
+// Marks an upload stored once its object is in Storage.
+export async function finishVaultUpload(input: { id: number }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(idOnly, input);
+    const { data: doc, error } = await supabase.from("vault_documents").select("client_id, storage_path").eq("id", data.id).eq("status", "pending").maybeSingle();
+    if (error) throw vaultFailure(error, "finish the upload");
+    if (!doc) throw fail("This upload was not found. Upload the file again.");
+    if (!(await objectExists(doc.client_id, doc.storage_path))) throw fail("The file did not arrive. Upload it again.");
+    const { error: completeError } = await supabase.rpc("vault_document_complete", { p_document_id: data.id });
+    if (completeError) throw vaultFailure(completeError, "finish the upload");
+    return { ok: true, data: { id: data.id } };
+  });
+}
+
+// ---------------------------------------------------------------- values
+
+const VALUE_HINTS: Record<ValueKind, string> = {
+  ssn: "Enter the 9 digits of the SSN",
+  itin: "Enter the 9 digits of the ITIN (it starts with 9)",
+  ein: "Enter the 9 digits of the EIN",
+  dob: "Enter a past date as YYYY-MM-DD",
+  account_number: "Enter the account number: 4 to 17 digits",
+};
+
+const valueSchema = z.object({
+  client_id: recordId(),
+  contact_id: recordId().nullable(),
+  kind: z.enum(VALUE_KINDS, { error: "Choose what kind of number this is" }),
+  value: z.string({ error: "Enter the number" }).max(40, "Use 40 characters or fewer"),
+});
+
+// Saves a number, sealed here: the database gets the ciphertext, the wrapped key and the last four digits (the year of a date of birth).
+// Replacing a stored one needs the vault power (FR20, CR007); a held one cannot change (55000).
+export async function saveVaultValue(input: { client_id: number; contact_id: number | null; kind: ValueKind; value: string }): Promise<ActionResult<{ last4: string }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(valueSchema, input);
+    const normal = normalizeVaultValue(data.kind, data.value);
+    if (!normal) throw invalid({ value: VALUE_HINTS[data.kind] });
+    const { dataKey, wrapped, version } = await newWrappedKey();
+    const ciphertext = await seal(dataKey, new TextEncoder().encode(normal.value), valueContext(data.client_id, data.contact_id, data.kind));
+    const { error } = await supabase.rpc("vault_value_set", {
+      p_client_id: data.client_id,
+      p_contact_id: data.contact_id as number, // null: the broker's own value
+      p_kind: data.kind,
+      p_last4: normal.last4,
+      p_ciphertext: bytea(ciphertext),
+      p_wrapped_key: bytea(wrapped),
+      p_kek_version: version,
+    });
+    if (error) throw vaultFailure(error, "save the number", "Only owners, admins and staff with vault access can replace a stored value.");
+    return { ok: true, data: { last4: normal.last4 } };
+  });
+}
+
+// ---------------------------------------------------------------- opening
+
+const openSchema = z
+  .object({
+    kind: z.enum(["document", "value"], { error: "Not a vault item" }),
+    id: recordId(),
+    reason: z.enum(["review", "submission", "client_request", "other"], { error: "Choose why you are opening it" }),
+    reason_text: z.string().trim().max(200, "Use 200 characters or fewer"),
+  })
+  .refine((v) => v.reason !== "other" || v.reason_text !== "", { path: ["reason_text"], message: SAY_WHY });
+
+// What vault_open returns (Task 7): a refusal, or the item's sealed parts and the fields it was sealed under.
+type Opened =
+  | { ok: false; code: string }
+  | { ok: true; storage_path: string; wrapped_key: string; kek_version: string; class: VaultClass }
+  | { ok: true; ciphertext: string; wrapped_key: string; kek_version: string; client_id: number; contact_id: number | null; kind: ValueKind };
+
+const REFUSALS: Record<string, string> = {
+  NO_ACCESS: "You cannot open this item.",
+  DISPOSED: "This item was disposed of under the retention schedule.",
+};
+
+type OpenResult = { url: string; key: string; file_name: string; class: VaultClass } | { value: string } | { stepUp: true };
+
+// Opens a document (a signed URL and its data key; the browser fetches and unseals it) or a value (unsealed here). The database refuses
+// without the vault power, a reason or MFA verified in the last 5 minutes, and logs the attempt first. STEP_UP asks the browser for a
+// fresh code, after which it calls this again.
+export async function openVaultItem(input: {
+  kind: "document" | "value";
+  id: number;
+  reason: "review" | "submission" | "client_request" | "other";
+  reason_text: string;
+}): Promise<ActionResult<OpenResult>> {
+  return attempt<OpenResult>(async () => {
+    const { data, supabase } = await begin(openSchema, input);
+    const { data: result, error } = await supabase.rpc("vault_open", { p_kind: data.kind, p_id: data.id, p_reason: data.reason, p_reason_text: data.reason_text });
+    if (error) throw vaultFailure(error, "open this item");
+    const opened = result as Opened;
+    if (!opened.ok) {
+      if (opened.code === "STEP_UP") return { ok: true, data: { stepUp: true } };
+      if (opened.code === "REASON") throw invalid({ reason_text: SAY_WHY });
+      throw fail(REFUSALS[opened.code] ?? CANNOT_OPEN);
+    }
+
+    try {
+      const dataKey = await openDataKey(fromBase64(opened.wrapped_key), opened.kek_version);
+      if ("ciphertext" in opened) {
+        const plain = await unseal(dataKey, fromBase64(opened.ciphertext), valueContext(opened.client_id, opened.contact_id, opened.kind));
+        return { ok: true, data: { value: new TextDecoder().decode(plain) } };
+      }
+      // the file name and the client are on the row, which the caller can read now that the database let them open it
+      const { data: doc, error: docError } = await supabase.from("vault_documents").select("client_id, file_name").eq("id", data.id).maybeSingle();
+      if (docError) throw vaultFailure(docError, "open this item");
+      if (!doc) throw fail(REFUSALS.NO_ACCESS!);
+      const url = await signedDownload(doc.client_id, opened.storage_path);
+      return { ok: true, data: { url, key: toBase64(dataKey), file_name: doc.file_name, class: opened.class } };
+    } catch (caught) {
+      // a wrapped key or value that does not open: tampered with, moved to another row, or the wrong KEK
+      if (!(caught instanceof VaultCryptoError)) throw caught;
+      console.error("vault item did not decrypt", { kind: data.kind, id: data.id });
+      throw fail(CANNOT_OPEN);
+    }
+  });
+}

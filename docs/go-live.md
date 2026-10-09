@@ -136,6 +136,7 @@ Environment variables (Production), from `.env.example`:
 | `SUPABASE_SERVICE_ROLE_KEY` | The service role key. Server only; never a `NEXT_PUBLIC_` variable |
 | `WORKER_SECRET` | A long random value (for example `openssl rand -hex 32`); the same value as the Vault secret `worker_secret` |
 | `GHL_BASE_URL` | **Not set.** Empty means GoHighLevel itself; the tests point it at a mock |
+| `VAULT_KEK_V1` | Vercel → Settings → Environment Variables: `VAULT_KEK_V1`, 32 random bytes in base64 (for example `openssl rand -base64 32`), Production only; keep a copy offline; losing it loses every vault item. Never a `NEXT_PUBLIC_` variable |
 
 `/api/worker` declares `maxDuration = 60`; the Vercel plan must allow a 60-second function. Check: `curl -X POST https://<app>/api/worker -H "Authorization: Bearer <WORKER_SECRET>"` answers `{"processed":0}` (no jobs yet), and without the header it answers 401.
 
