@@ -1,0 +1,67 @@
+// Every fixed string of the /d/ document link page (Funding Tasks 3 and 12), apart from templates.ts so that the page's client code
+// imports no module that holds the claims check's word lists (claims.ts, sensitive.ts, modules.ts): this file imports only the
+// import-free thresholds.ts. templates.ts re-exports it, and templates.test.ts runs claimProblems over every string.
+import { LINK_MAX_FILE_BYTES, LINK_MAX_FILES } from "./thresholds";
+
+const MB = LINK_MAX_FILE_BYTES / (1024 * 1024);
+
+// Every fixed string the /d/ page shows; it shows no other (FC32). Any failure, including a Storage or network error, shows one of these,
+// never the error's own text. The h1 is `heading`, a space, then the business name.
+export const LINK_COPY = {
+  heading: "Documents for",
+  needed: "What we need",
+  authorizations: "Your authorizations",
+  offers: "Your offers",
+  statusNeeded: "Needed",
+  statusReceived: "Received",
+  statusAccepted: "Accepted",
+  replace: "Please replace this file:",
+  uploadLabel: "Choose a file",
+  uploadHelp: `PDF, JPG, PNG or HEIC, up to ${MB} MB each. A file you upload is not shown here again.`,
+  uploadButton: "Upload",
+  uploading: "Uploading…",
+  uploadType: "This file type is not accepted. Choose a PDF, JPG, PNG or HEIC file.",
+  uploadSize: `This file is larger than ${MB} MB. Choose a smaller file.`,
+  uploadLimit: `This link has reached its limit of ${LINK_MAX_FILES} files. Please contact us for a new link.`,
+  uploadFailed: "The upload did not finish. Please try again.",
+  network: "The page could not reach us. Check your connection and try again.",
+  authorizationLead: "Read each box. Tick it only if you agree.",
+  applicationLead: "Check these figures before you agree:",
+  notConditional: "Agreeing is not a condition of purchase.",
+  offerDisclosureLead: "Read this offer's disclosure before its figures:",
+  chooseOffer: "I choose this offer",
+  declineOffer: "Not for me",
+  lenderAcceptance: "Acceptance itself happens with the lender",
+  unavailable: "This link has expired or was turned off. Ask the person who sent it for a new one.",
+  // Task 12: the page's metadata (its link preview), its 404 and error pages, and the upload and authorization steps
+  title: "Documents",
+  description: "Your document checklist.",
+  notActive: "Link not active",
+  loadFailed: "This page could not be loaded. Try again in a minute.",
+  tryAgain: "Try again",
+  uploadHelpLetter: "A letter may also be a plain text file.",
+  uploadTypeLetter: "This file type is not accepted. Choose a PDF, JPG, PNG or HEIC file, or a plain text letter.",
+  uploadMissing: "Choose a file first.",
+  uploadEmpty: "This file is empty. Choose another file.",
+  uploaded: "We received your file.",
+  agree: "I agree",
+  confirm: "Confirm",
+  tickFirst: "Tick the box if you agree.",
+  agreed: "You agreed to this.",
+  agreeFailed: "Your answer was not saved. Please try again.",
+  cannotAgree: "This box cannot be completed on this page. Ask the person who sent you this link.",
+  // what an authorization covers, in words, before the tick (FR27)
+  scopeDataClasses: "Documents and information shared",
+  scopeLenderClasses: "Kinds of lender",
+  scopePull: "Credit check",
+  pullSoft: "Soft pull",
+  pullHard: "Hard pull",
+  scopeProduct: "Product",
+  scopeIssuer: "Issuer",
+  scopeReports: "Credit reports shared",
+  yes: "Yes",
+  no: "No",
+  figureMonthlyRevenue: "Monthly revenue you stated",
+  figureAnnualIncome: "Annual income you stated",
+  figureMonthlyDebt: "Monthly debt payments you stated",
+} as const;

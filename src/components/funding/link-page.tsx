@@ -2,7 +2,7 @@
 
 import { type FormEvent, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { LINK_COPY } from "@/lib/funding/templates";
+import { LINK_COPY } from "@/lib/funding/link-copy";
 import { LINK_MAX_FILE_BYTES } from "@/lib/funding/thresholds";
 import { fromBase64, seal } from "@/lib/vault/crypto";
 import { documentContext, isPlainText, sniffType, type VaultClass } from "@/lib/vault/files";

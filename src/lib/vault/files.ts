@@ -1,4 +1,4 @@
-import { ITIN } from "@/lib/funding/sensitive";
+import { ITIN } from "@/lib/funding/itin";
 import { daysBetween } from "@/lib/time";
 
 // Vault lists and checks, pure, so the browser and the server use the same ones.

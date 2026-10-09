@@ -3,6 +3,7 @@
 // take it out first, with a warning, so a batch never stops on one. The two checks must agree: the case table in
 // supabase/tests/sensitive_guard.test.sql runs through this file (tests/unit/funding/sensitive.test.ts) and through
 // private.sensitive_kind (pgTAP).
+import { ITIN } from "./itin";
 
 /** A dashed or spaced SSN or ITIN. Nine bare digits are matched only after an SSN label (LABELLED_SSN_PATTERN). */
 export const SSN_PATTERN = /(?<![\d-])\d{3}[- ]\d{2}[- ]\d{4}(?![\d-])/g;
@@ -24,8 +25,6 @@ export const SENSITIVE_REMOVED = "A sensitive number was removed; store it in th
 //   UnionPay and JCB 16-19) and passes Luhn. One number in ten passes Luhn by chance; the network lengths spare most order numbers,
 //   ids, dates and phone pairs that do.
 // The SQL side has the same rules.
-/** An ITIN's nine digits (ruling FR9). The vault's ITIN check (src/lib/vault/files.ts) uses this same rule. */
-export const ITIN = /^9\d\d(?:5\d|6[0-5]|7\d|8[0-8]|9[0-2]|9[4-9])\d{4}$/;
 const SSA_SSN = /^(?!000|666|9)\d{3}(?!00)\d{2}(?!0000)\d{4}$/;
 const issued = (digits: string) => SSA_SSN.test(digits) || ITIN.test(digits);
 const CARD_NUMBER =

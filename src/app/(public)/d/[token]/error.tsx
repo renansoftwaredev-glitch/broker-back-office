@@ -1,6 +1,6 @@
 "use client";
 
-import { LINK_COPY } from "@/lib/funding/templates";
+import { LINK_COPY } from "@/lib/funding/link-copy";
 
 // Shown when the document link cannot load (the database or the network failed), in the link's own words: the public error page speaks
 // of a proposal. It never shows the link, the token or the error's text, which are for the server log.

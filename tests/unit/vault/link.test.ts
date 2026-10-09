@@ -1,3 +1,5 @@
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, test, vi } from "vitest";
@@ -10,6 +12,7 @@ const admin = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => admin.client }));
 
 import { POST as authorize } from "@/app/(public)/d/[token]/authorizations/route";
+import { POST as beginUpload } from "@/app/(public)/d/[token]/files/route";
 import { LinkPage } from "@/components/funding/link-page";
 import type { Database } from "@/lib/database.types";
 import { claimProblems } from "@/lib/funding/claims";
@@ -213,10 +216,11 @@ test("the page copy passes the claims check: no tool name, no promise", () => {
 
 // ---------------------------------------------------------------- the authorization route
 
+// A POST as a browser sends it, with the body's length declared.
+const posted = (route: string, body: string, headers: Record<string, string> = {}) =>
+  new Request(`http://localhost:3000/d/${TOKEN}${route}`, { method: "POST", body, headers: { "content-length": String(Buffer.byteLength(body)), ...headers } });
 const tick = (body: unknown, headers: Record<string, string> = {}) =>
-  authorize(new Request(`http://localhost:3000/d/${TOKEN}/authorizations`, { method: "POST", body: JSON.stringify(body), headers }), {
-    params: Promise.resolve({ token: TOKEN }),
-  });
+  authorize(posted("/authorizations", JSON.stringify(body), headers), { params: Promise.resolve({ token: TOKEN }) });
 
 test("a tick records the authorization with the token's hash, the first forwarded IP and the user agent; the answer is never stored", async () => {
   fake.ok("document_links.select", LIVE);
@@ -255,4 +259,76 @@ test("a refusal from the database is Not found too, and its text is never sent o
   expect(response.status).toBe(404);
   expect(JSON.stringify(await response.json())).not.toContain("request not found");
   expect(JSON.stringify(log.mock.calls)).not.toContain(TOKEN);
+});
+
+test("a body with no declared length, or over 4096 bytes, is Not found before anything is read or looked up", async () => {
+  fake.ok("document_links.select", LIVE);
+  const routes = [
+    { call: authorize, route: "/authorizations", body: { requestId: 24, accepted: true } },
+    { call: beginUpload, route: "/files", body: { requestId: 21, mime: "application/pdf", size: 100 } },
+  ];
+  for (const { call, route, body } of routes) {
+    const text = JSON.stringify(body);
+    const chunked = new Request(`http://localhost:3000/d/${TOKEN}${route}`, { method: "POST", body: text }); // no content-length
+    const big = JSON.stringify({ ...body, padding: "x".repeat(5000) });
+    for (const request of [
+      chunked,
+      posted(route, big),
+      posted(route, text, { "content-length": "4097" }),
+      posted(route, text, { "content-length": "100000" }),
+      posted(route, text, { "content-length": "12abc" }),
+      posted(route, text, { "content-length": "-1" }),
+    ]) {
+      const response = await call(request, { params: Promise.resolve({ token: TOKEN }) });
+      expect(response.status, `${route} ${request.headers.get("content-length")}`).toBe(404);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(await response.json()).toEqual({ error: "Not found" });
+    }
+  }
+  expect(fake.calls).toEqual([]); // not even the token was looked up
+
+  // 4096 bytes is still read: the token is looked up (this one is dead, so Not found)
+  fake.ok("document_links.select", null);
+  const atLimit = posted("/authorizations", JSON.stringify({ requestId: 24, accepted: true }), { "content-length": "4096" });
+  expect((await authorize(atLimit, { params: Promise.resolve({ token: TOKEN }) })).status).toBe(404);
+  expect(fake.calls).toHaveLength(1);
+});
+
+// ---------------------------------------------------------------- what the page's script carries
+
+// The value imports of a file inside src (types are erased), followed to every file they reach. Packages are not followed: none of
+// them holds this app's word lists.
+function reached(entry: string): Set<string> {
+  const seen = new Set<string>();
+  const visit = (file: string) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const source = readFileSync(file, "utf8");
+    const specs = [
+      ...source.matchAll(/^(?:import|export)\s+(?!type\s)(?:[^;"'`]*?\sfrom\s+)?["']([^"']+)["']/gm),
+      ...source.matchAll(/import\(\s*["']([^"']+)["']\s*\)/g),
+    ].map((m) => m[1]!);
+    for (const spec of specs) {
+      const base = spec.startsWith("@/") ? join("src", spec.slice(2)) : spec.startsWith(".") ? join(dirname(file), spec) : null;
+      if (!base) continue;
+      const found = [base, `${base}.ts`, `${base}.tsx`, join(base, "index.ts"), join(base, "index.tsx")].find((f) => existsSync(f) && statSync(f).isFile());
+      if (!found) throw new Error(`${file} imports ${spec}, which the guard cannot find`);
+      visit(found.replaceAll("\\", "/"));
+    }
+  };
+  visit(entry);
+  return seen;
+}
+const WORD_LISTS = ["src/lib/funding/claims.ts", "src/lib/funding/sensitive.ts", "src/lib/proposals/modules.ts"];
+
+test("the link page's browser code reaches none of the modules that hold the tool and module word lists", () => {
+  for (const entry of ["src/components/funding/link-page.tsx", "src/app/(public)/d/[token]/error.tsx"]) {
+    const files = reached(entry);
+    expect([...files].filter((f) => WORD_LISTS.includes(f)), entry).toEqual([]);
+    expect(files.has("src/lib/funding/link-copy.ts"), entry).toBe(true); // the walk follows "@/" imports
+  }
+  expect([...reached("src/components/funding/link-page.tsx")]).toEqual(expect.arrayContaining(["src/lib/vault/files.ts", "src/lib/funding/itin.ts"]));
+  // the guard itself: it does find them from the files that use them, through re-exports and relative paths
+  expect([...reached("src/lib/funding/templates.ts")]).toEqual(expect.arrayContaining(["src/lib/funding/claims.ts", "src/lib/proposals/modules.ts"]));
+  expect([...reached("src/lib/funding/sensitive.ts")]).toContain("src/lib/funding/itin.ts");
 });

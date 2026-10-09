@@ -221,6 +221,8 @@ test.describe.serial("proposals", () => {
       expect(response.status()).toBe(200);
       expect(response.headers()["x-robots-tag"]).toBe("noindex, nofollow");
       expect(response.headers()["referrer-policy"]).toBe("no-referrer");
+      expect(response.headers()["content-security-policy"]).toBe("frame-ancestors 'none'"); // never framed
+      expect(response.headers()["x-frame-options"]).toBe("DENY");
       test.info().annotations.push({ type: "cache-control", description: response.headers()["cache-control"] ?? "" }); // record what arrived
       expect(response.headers()["cache-control"]).toMatch(/no-store/); // dev cannot send "private" (F5); the unit test and go-live cover it
       await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex, nofollow");

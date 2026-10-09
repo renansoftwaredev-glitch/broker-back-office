@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import { LinkPage } from "@/components/funding/link-page";
-import { LINK_COPY } from "@/lib/funding/templates";
+import { LINK_COPY } from "@/lib/funding/link-copy";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { linkView, resolveDocumentLink } from "@/lib/vault/link";

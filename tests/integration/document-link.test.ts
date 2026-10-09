@@ -53,8 +53,11 @@ async function makeLink(change: { expires_at?: string; revoked_at?: string } = {
 const request = (kind: "document" | "authorization", values: Omit<TablesInsert<"document_requests">, "client_id" | "link_id" | "kind">) =>
   admin.from("document_requests").insert({ client_id: clientId, link_id: link.id, kind, ...values }).select("id").single();
 
-const post = (path: string, body: unknown) =>
-  new Request(`http://localhost:3000${path}`, { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body), headers: { "user-agent": "Integration" } });
+// A POST as a browser sends it: the body's length declared (the routes refuse a body without one).
+const post = (path: string, body: unknown) => {
+  const text = typeof body === "string" ? body : JSON.stringify(body);
+  return new Request(`http://localhost:3000${path}`, { method: "POST", body: text, headers: { "user-agent": "Integration", "content-length": String(Buffer.byteLength(text)) } });
+};
 const begin = (token: string, body: unknown) => beginRoute(post(`/d/${token}/files`, body), { params: Promise.resolve({ token }) });
 const complete = (token: string, id: string | number) =>
   completeRoute(post(`/d/${token}/files/${id}`, {}), { params: Promise.resolve({ token, documentId: String(id) }) });

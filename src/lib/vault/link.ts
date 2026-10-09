@@ -2,7 +2,8 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
 import type { AuthKind } from "@/lib/funding/authorizations";
-import { LINK_COPY } from "@/lib/funding/templates";
+import { LINK_COPY } from "@/lib/funding/link-copy";
+import { LINK_MAX_BODY_BYTES } from "@/lib/funding/thresholds";
 import { formatMoney } from "@/lib/format";
 import { isLinkToken, tokenHash } from "@/lib/proposals/token";
 import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
@@ -151,6 +152,13 @@ export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" |
 // Every answer of the link's routes: JSON that no cache keeps.
 export const linkReply = (body: object, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 export const linkNotFound = () => linkReply({ error: "Not found" }, 404);
+
+// Whether a route's body may be read: its declared length is at most LINK_MAX_BODY_BYTES. A body with no length (chunked) is refused too,
+// so nothing reads more than that before the token is even looked up. The server holds a body to its declared length.
+export function smallBody(request: Request): boolean {
+  const length = request.headers.get("content-length");
+  return length !== null && /^[0-9]{1,5}$/.test(length) && Number(length) <= LINK_MAX_BODY_BYTES;
+}
 
 // Runs one of the link's routes: the token first (a dead or malformed one is Not found, the same for every case), then `run` with the
 // link and the client's scopedDb. A failure `run` does not answer itself (the database or Storage unreachable) gets a retry message the

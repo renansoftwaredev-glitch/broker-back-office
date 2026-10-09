@@ -1,10 +1,9 @@
 // What a funding or credit-repair client reads: the message templates and every fixed string of the /d/ document link page. Each one
-// passes claimProblems (templates.test.ts) and names only the business. Kept free of server-only imports: the link page's client
-// component imports LINK_COPY, so this file takes the Supabase type only from common.ts, and `fail` from the import-free result.ts.
+// passes claimProblems (templates.test.ts) and names only the business. Kept free of server-only imports: it takes the Supabase type only
+// from common.ts, and `fail` from the import-free result.ts.
 import type { Supabase } from "@/lib/actions/common";
 import { fail } from "@/lib/actions/result";
 import { type ClaimContext, claimProblems } from "./claims";
-import { LINK_MAX_FILE_BYTES, LINK_MAX_FILES } from "./thresholds";
 
 // What a message is about. The engine's send gate lets a status-only client's texts through only for these four (spec §11 rule 14).
 export type ContentClass = "status" | "document" | "stip" | "appointment";
@@ -67,68 +66,9 @@ export const messageProblems = (key: TemplateKey, values: Record<string, string>
   return [...new Set(texts.flatMap((text) => claimProblems(text, ctx)))];
 };
 
-const MB = LINK_MAX_FILE_BYTES / (1024 * 1024);
-
-// Every fixed string the /d/ page shows; it shows no other (FC32). Any failure, including a Storage or network error, shows one of these,
-// never the error's own text. The h1 is `heading`, a space, then the business name.
-export const LINK_COPY = {
-  heading: "Documents for",
-  needed: "What we need",
-  authorizations: "Your authorizations",
-  offers: "Your offers",
-  statusNeeded: "Needed",
-  statusReceived: "Received",
-  statusAccepted: "Accepted",
-  replace: "Please replace this file:",
-  uploadLabel: "Choose a file",
-  uploadHelp: `PDF, JPG, PNG or HEIC, up to ${MB} MB each. A file you upload is not shown here again.`,
-  uploadButton: "Upload",
-  uploading: "Uploading…",
-  uploadType: "This file type is not accepted. Choose a PDF, JPG, PNG or HEIC file.",
-  uploadSize: `This file is larger than ${MB} MB. Choose a smaller file.`,
-  uploadLimit: `This link has reached its limit of ${LINK_MAX_FILES} files. Please contact us for a new link.`,
-  uploadFailed: "The upload did not finish. Please try again.",
-  network: "The page could not reach us. Check your connection and try again.",
-  authorizationLead: "Read each box. Tick it only if you agree.",
-  applicationLead: "Check these figures before you agree:",
-  notConditional: "Agreeing is not a condition of purchase.",
-  offerDisclosureLead: "Read this offer's disclosure before its figures:",
-  chooseOffer: "I choose this offer",
-  declineOffer: "Not for me",
-  lenderAcceptance: "Acceptance itself happens with the lender",
-  unavailable: "This link has expired or was turned off. Ask the person who sent it for a new one.",
-  // Task 12: the page's metadata (its link preview), its 404 and error pages, and the upload and authorization steps
-  title: "Documents",
-  description: "Your document checklist.",
-  notActive: "Link not active",
-  loadFailed: "This page could not be loaded. Try again in a minute.",
-  tryAgain: "Try again",
-  uploadHelpLetter: "A letter may also be a plain text file.",
-  uploadTypeLetter: "This file type is not accepted. Choose a PDF, JPG, PNG or HEIC file, or a plain text letter.",
-  uploadMissing: "Choose a file first.",
-  uploadEmpty: "This file is empty. Choose another file.",
-  uploaded: "We received your file.",
-  agree: "I agree",
-  confirm: "Confirm",
-  tickFirst: "Tick the box if you agree.",
-  agreed: "You agreed to this.",
-  agreeFailed: "Your answer was not saved. Please try again.",
-  cannotAgree: "This box cannot be completed on this page. Ask the person who sent you this link.",
-  // what an authorization covers, in words, before the tick (FR27)
-  scopeDataClasses: "Documents and information shared",
-  scopeLenderClasses: "Kinds of lender",
-  scopePull: "Credit check",
-  pullSoft: "Soft pull",
-  pullHard: "Hard pull",
-  scopeProduct: "Product",
-  scopeIssuer: "Issuer",
-  scopeReports: "Credit reports shared",
-  yes: "Yes",
-  no: "No",
-  figureMonthlyRevenue: "Monthly revenue you stated",
-  figureAnnualIncome: "Annual income you stated",
-  figureMonthlyDebt: "Monthly debt payments you stated",
-} as const;
+// The /d/ page's strings live in link-copy.ts, which imports nothing that holds the claims check's word lists, so the page's own script
+// does not carry them; they are re-exported here for the server code and the claims test.
+export { LINK_COPY } from "./link-copy";
 
 // The seam (spec §2): until the automation engine ships, a client message is a dated task, and a person sends it from their own email or
 // phone; the deal's link panel shows the body with a Copy button. Only the subject is filled, so the caller need not hold the link (its

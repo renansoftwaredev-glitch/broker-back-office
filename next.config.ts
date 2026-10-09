@@ -1,11 +1,14 @@
 import type { NextConfig } from "next";
 
-// A private link is never indexed, never passed on as a referrer, never kept by a shared cache. `next dev` sets its own
-// `Cache-Control: no-store` on every page, so only a production build sends this one (F5; docs/go-live.md §6 checks it).
+// A private link is never indexed, never passed on as a referrer, never kept by a shared cache, and never shown inside another site's
+// frame (a framed consent box could be ticked by a click meant for something else). `next dev` sets its own `Cache-Control: no-store` on
+// every page, so only a production build sends this one (F5; docs/go-live.md §6 checks it).
 const PRIVATE_LINK = [
   { key: "X-Robots-Tag", value: "noindex, nofollow" },
   { key: "Referrer-Policy", value: "no-referrer" },
   { key: "Cache-Control", value: "private, no-store" },
+  { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+  { key: "X-Frame-Options", value: "DENY" },
 ];
 
 const nextConfig: NextConfig = {

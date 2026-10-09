@@ -1,4 +1,4 @@
-import { LINK_COPY } from "@/lib/funding/templates";
+import { LINK_COPY } from "@/lib/funding/link-copy";
 import { tokenHash } from "@/lib/proposals/token";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { linkNotFound, linkReply, linkRoute } from "@/lib/vault/link";

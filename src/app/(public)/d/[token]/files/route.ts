@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { LINK_COPY } from "@/lib/funding/templates";
+import { LINK_COPY } from "@/lib/funding/link-copy";
 import { LINK_MAX_FILE_BYTES } from "@/lib/funding/thresholds";
 import { tokenHash } from "@/lib/proposals/token";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { toBase64 } from "@/lib/vault/crypto";
 import { UPLOAD_TYPES } from "@/lib/vault/files";
-import { linkNotFound, linkReply, linkRoute } from "@/lib/vault/link";
+import { linkNotFound, linkReply, linkRoute, smallBody } from "@/lib/vault/link";
 import { newWrappedKey, signedUpload } from "@/lib/vault/server";
 
 const begin = z.object({ requestId: z.int().positive(), mime: z.string().max(100), size: z.int() });
@@ -18,6 +18,7 @@ const bytea = (bytes: Uint8Array) => `\\x${Buffer.from(bytes).toString("hex")}`;
 // under documentContext(documentId, class) and PUTs it straight to that URL. A refused size, type or limit is answered in the page's
 // words (400); anything else is Not found.
 export async function POST(request: Request, { params }: RouteContext<"/d/[token]/files">) {
+  if (!smallBody(request)) return linkNotFound(); // before anything is read or looked up
   const { token } = await params;
   return linkRoute(createAdminSupabase(), token, "start an upload", async (link, db) => {
     const input = begin.safeParse(await request.json().catch(() => null));

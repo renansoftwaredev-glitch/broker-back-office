@@ -1,4 +1,4 @@
-import { LINK_COPY } from "@/lib/funding/templates";
+import { LINK_COPY } from "@/lib/funding/link-copy";
 
 // Every dead link reads the same (unknown, turned off or expired), so the page tells nobody which it was, or whose.
 export default function DocumentLinkNotFound() {

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { tokenHash } from "@/lib/proposals/token";
 import { createAdminSupabase } from "@/lib/supabase/admin";
-import { describeScope, linkNotFound, linkReply, linkRoute } from "@/lib/vault/link";
+import { describeScope, linkNotFound, linkReply, linkRoute, smallBody } from "@/lib/vault/link";
 
 const tick = z.object({ requestId: z.int().positive(), accepted: z.literal(true) });
 
@@ -9,6 +9,7 @@ const tick = z.object({ requestId: z.int().positive(), accepted: z.literal(true)
 // x-forwarded-for entry, which the host sets) and user agent. A box the page cannot say in full shows no tick (FR27), so a tick sent for
 // one anyway is refused here too. Every refusal is Not found.
 export async function POST(request: Request, { params }: RouteContext<"/d/[token]/authorizations">) {
+  if (!smallBody(request)) return linkNotFound(); // before anything is read or looked up
   const { token } = await params;
   return linkRoute(createAdminSupabase(), token, "record an authorization", async (link, db) => {
     const input = tick.safeParse(await request.json().catch(() => null));

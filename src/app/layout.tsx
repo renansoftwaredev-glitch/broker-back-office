@@ -21,7 +21,7 @@ const petrona = Petrona({
 
 export const metadata: Metadata = {
   title: { default: "Trifecta", template: "%s · Trifecta" },
-  description: "Client and contact management for an AI agency team.",
+  description: "Client and contact management for your team.",
 };
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {

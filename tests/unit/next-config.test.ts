@@ -6,9 +6,11 @@ const PRIVATE = [
   { key: "X-Robots-Tag", value: "noindex, nofollow" },
   { key: "Referrer-Policy", value: "no-referrer" },
   { key: "Cache-Control", value: "private, no-store" },
+  { key: "Content-Security-Policy", value: "frame-ancestors 'none'" }, // no framing: no clickjacked consent
+  { key: "X-Frame-Options", value: "DENY" }, // the same, for browsers that predate frame-ancestors
 ];
 
-test("the /p/ and /d/ routes send the three privacy headers, no x-powered-by, and dev logs no server-function arguments", async () => {
+test("the /p/ and /d/ routes send the privacy and no-framing headers, no x-powered-by, and dev logs no server-function arguments", async () => {
   expect(await nextConfig.headers!()).toEqual([
     { source: "/p/:token", headers: PRIVATE },
     { source: "/d/:path*", headers: PRIVATE }, // the document link page and its routes (Funding Task 12)

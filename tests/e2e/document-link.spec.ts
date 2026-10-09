@@ -1,4 +1,3 @@
-import { basename } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContextOptions, expect, type Page, test } from "@playwright/test";
 import { claimProblems } from "../../src/lib/funding/claims";
@@ -27,9 +26,21 @@ async function axe(page: Page) {
 }
 
 // Tool names anywhere in the HTML, head included (rule 12), by the claims check's own rules for them. `next dev` also writes the server's
-// stack for a 404 into the page (React's dev-only debug info), and that path holds this checkout's folder name ("AI CRM Platform"); a
-// production build sends no stack, so only that folder name is taken out first.
-const toolWords = (html: string) => claimProblems(html.replaceAll(basename(process.cwd()), "")).filter((problem) => problem.includes("names a tool"));
+// stack for a 404 into the page (React's dev-only debug info), and its file paths hold this checkout's folder ("…\AI CRM Platform\…");
+// a production build sends no stack. So only the checkout's full path is taken out first, as written raw and JSON-escaped once or twice.
+const CHECKOUT = [process.cwd()];
+CHECKOUT.push(JSON.stringify(CHECKOUT[0]!).slice(1, -1), JSON.stringify(JSON.stringify(CHECKOUT[0]!).slice(1, -1)).slice(1, -1));
+const toolWords = (html: string) =>
+  claimProblems(CHECKOUT.reduce((text, path) => text.replaceAll(path, ""), html)).filter((problem) => problem.includes("names a tool"));
+// The headers of a private link: not indexed, no referrer, not kept, never framed.
+function privateHeaders(headers: Record<string, string>) {
+  expect(headers["x-robots-tag"]).toBe("noindex, nofollow");
+  expect(headers["referrer-policy"]).toBe("no-referrer");
+  expect(headers["cache-control"]).toMatch(/no-store/); // dev cannot send "private" (F5); the unit test and go-live cover it
+  expect(headers["content-security-policy"]).toBe("frame-ancestors 'none'");
+  expect(headers["x-frame-options"]).toBe("DENY");
+  expect(headers["x-powered-by"]).toBeUndefined();
+}
 
 async function open(browser: { newContext: (options?: BrowserContextOptions) => Promise<{ newPage: () => Promise<Page> }> }, options?: BrowserContextOptions) {
   return (await browser.newContext(options)).newPage();
@@ -54,11 +65,7 @@ test.describe.serial("the document link", () => {
     const page = await open(browser);
     const response = (await page.goto(`/d/${seeded.token}`))!;
     expect(response.status()).toBe(200);
-    const headers = response.headers();
-    expect(headers["x-robots-tag"]).toBe("noindex, nofollow");
-    expect(headers["referrer-policy"]).toBe("no-referrer");
-    expect(headers["cache-control"]).toMatch(/no-store/); // dev cannot send "private" (F5); the unit test and go-live cover it
-    expect(headers["x-powered-by"]).toBeUndefined();
+    privateHeaders(response.headers());
     await expect(page).toHaveTitle(TITLE);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(TITLE);
     await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
@@ -184,7 +191,7 @@ test.describe.serial("the document link", () => {
     for (const token of [dead.token, "abc", "Doc_link_fixture_token".padEnd(43, "0")]) {
       const response = (await page.goto(`/d/${token}`))!;
       expect(response.status(), token).toBe(404);
-      expect(response.headers()["x-robots-tag"]).toBe("noindex, nofollow");
+      privateHeaders(response.headers());
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(LINK_COPY.notActive);
       await expect(page.locator("main")).toHaveText(`${LINK_COPY.notActive}${LINK_COPY.unavailable}`); // the same page for every dead link
       await expect(page).toHaveTitle("Documents");

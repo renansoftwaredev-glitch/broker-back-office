@@ -27,6 +27,8 @@ export const LINK_MAX_FILE_BYTES = 25 * 1024 * 1024;
 export const LINK_MAX_FILES = 50;
 // A link asks for at most 50 items (documents, stips, authorizations) [A]; document_requests.position checks the same number.
 export const LINK_MAX_ITEMS = 50;
+// A document link route takes a JSON body of at most 4096 bytes [A]: its largest, a request id, a file type and a size, is under 100.
+export const LINK_MAX_BODY_BYTES = 4096;
 // A vault download's signed URL lives 60 seconds [A] (spec §6 "Encryption").
 export const VAULT_URL_SECONDS = 60;
 // A new tradeline is expected on the business credit file 90 days after approval, shown as a "vendor-reported estimate"
