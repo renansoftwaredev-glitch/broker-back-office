@@ -129,7 +129,7 @@ select is(
               when c.relname in ('client_billing', 'agency_offer', 'proposals') then 'authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,'
               else 'authenticated:DELETE,authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,'
             end || 'service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'),
-  0::bigint, 'grant matrix: service_role full, authenticated read-only on tenancy and system tables (sync_jobs may also insert), anon nothing');
+  0::bigint, 'grant matrix: service_role full; authenticated read-only on tenancy and system tables, select and insert on sync_jobs and proposal_versions, select, insert and update on client_billing, agency_offer and proposals; anon nothing');
 select is(
   (select has_schema_privilege('anon', 'private', 'usage') or has_schema_privilege('authenticated', 'private', 'usage')),
   false, 'private schema is closed to API roles');
