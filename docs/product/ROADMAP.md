@@ -41,6 +41,14 @@ Order from 2026-10-08 (Renan): design pass (1c), then Agency HQ (1d), then the P
 | — | Onboarding Phase 2: self-serve client intake link (public form, own security design) | Later |
 | — | HIPAA "healthcare cell" (separate infrastructure) before dental, med spa, chiro/PT | Later |
 
+## Flagships (Renan 2026-10-09: "solve a problem better than others, solve problems nobody knew existed, solve a problem everyone knows about but is hard")
+
+1. **Money left on the table scan** (problem nobody knew existed) — on day one with a new client, scan their own data (GHL import, CSV, field-service connector) and show leaks in dollars from their records: estimates never followed up and their value, lapsed maintenance plans, unreturned after-hours calls, customers gone 18+ months, duplicate and dead contacts, texting contacts with no consent on file, overlapping software. Facts from their own data only. Owner: audit tool (2c); also the sales-call opener and a recurring monthly check.
+2. **Marketing-to-revenue tracking** (hard, known problem) — follow every lead from call or form to booked job to paid invoice, so owners see which source and which ad actually pays. Owner: reporting (#6), built on CallRail, ads, field-service and QuickBooks connectors from #4.
+3. **AI receptionist that fixes GHL's top complaints** (better than others) — recognizes returning callers (GHL ideas board 290 votes), sends a summary after every call (138), sounds human (310). Owner: #3; headline feature.
+4. **Fast funding flow** (better than others) — application to funded speed is the funding pack's headline metric: no document chasing, lender fit with reasons, offers side by side. Owner: F.
+5. **Proposals that close** (better than others) — receipts on every number, prospect what-if sliders, promise becomes the client dashboard. Owner: #2 (building).
+
 ## GHL parity (2026-10-09)
 
 `docs/product/GHL-PARITY.md` (295 rows) was approved in full by Renan on 2026-10-09: every TAKE row is in scope for the sub-project it names, every SKIP stays skipped with its reason. Each TAKE row carries a "same or better" acceptance test and an ease-of-use line that the owning spec must copy.
