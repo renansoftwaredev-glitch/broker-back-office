@@ -17,14 +17,16 @@ const BADGE = {
 
 // The client's GHL connection: its status, and the form that checks a token with GHL and saves it.
 // The token is never shown again once saved (the page does not even read it), so every save and every test needs it typed.
+// `readOnly` (staff): the status and the location ID as text, with no form.
 export function GhlConnection({
-  clientId, locationId, status, checkedAt,
+  clientId, locationId, status, checkedAt, readOnly,
 }: {
   clientId: number;
   locationId: string;
   status: "connected" | "invalid" | null;
   /** When the connection was last checked, already formatted. */
   checkedAt: string | null;
+  readOnly: boolean;
 }) {
   const router = useRouter();
   const uid = useId();
@@ -74,23 +76,33 @@ export function GhlConnection({
         </span>
         {checkedAt && <span className="ml-2 text-sm text-muted-foreground">Last checked {checkedAt}</span>}
       </p>
-      {status === "invalid" && <p className="text-sm">GHL rejected the saved token, so syncing stopped. Enter a new token to connect again, then start a new sync.</p>}
-      <p className="text-sm text-muted-foreground">
-        Paste a Private Integration Token for this client&apos;s GHL sub-account. It is stored encrypted and is never shown again, so to change the
-        location ID, enter the token again. Changing the location starts the sync from scratch, and a location can belong to one client only.
-      </p>
-      <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
-        <TextField label="Location ID (required)" id={location} autoComplete="off" defaultValue={locationId} error={fieldErrors.locationId} />
-        <TextField label="Private integration token (required)" id={token} type="password" autoComplete="off" spellCheck={false} error={fieldErrors.token} />
-        <FormError id={`${uid}-error`} message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
-        <p role="status" className="text-sm">{notice}</p>
-        <div className="flex gap-2">
-          <Button type="submit" disabled={busy}>Save connection</Button>
-          <Button type="button" variant="outline" disabled={busy} onClick={(event) => void connect(event.currentTarget.form!, true)}>
-            Test connection
-          </Button>
-        </div>
-      </form>
+      {readOnly && locationId && <p>Location ID: <span className="break-all">{locationId}</span></p>}
+      {status === "invalid" && (
+        <p className="text-sm">
+          GHL rejected the saved token, so syncing stopped.{" "}
+          {readOnly ? "An owner or admin needs to enter a new token." : "Enter a new token to connect again, then start a new sync."}
+        </p>
+      )}
+      {!readOnly && (
+        <>
+          <p className="text-sm text-muted-foreground">
+            Paste a Private Integration Token for this client&apos;s GHL sub-account. It is stored encrypted and is never shown again, so to change the
+            location ID, enter the token again. Changing the location starts the sync from scratch, and a location can belong to one client only.
+          </p>
+          <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+            <TextField label="Location ID (required)" id={location} autoComplete="off" defaultValue={locationId} error={fieldErrors.locationId} />
+            <TextField label="Private integration token (required)" id={token} type="password" autoComplete="off" spellCheck={false} error={fieldErrors.token} />
+            <FormError id={`${uid}-error`} message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
+            <p role="status" className="text-sm">{notice}</p>
+            <div className="flex gap-2">
+              <Button type="submit" disabled={busy}>Save connection</Button>
+              <Button type="button" variant="outline" disabled={busy} onClick={(event) => void connect(event.currentTarget.form!, true)}>
+                Test connection
+              </Button>
+            </div>
+          </form>
+        </>
+      )}
     </section>
   );
 }

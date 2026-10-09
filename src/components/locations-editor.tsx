@@ -68,7 +68,8 @@ function LocationForm({ clientId, clientTimeZone, timeZones, location }: Zones &
   );
 }
 
-export function LocationsEditor({ clientId, locations, ...zones }: Zones & { clientId: number; locations: LocationRow[] }) {
+// `readOnly` (staff): the locations as text, with no edit or add forms.
+export function LocationsEditor({ clientId, locations, readOnly, ...zones }: Zones & { clientId: number; locations: LocationRow[]; readOnly: boolean }) {
   return (
     <section aria-labelledby="locations-heading" className="card flex min-w-0 flex-col gap-3 p-5">
       <h2 id="locations-heading" className="section-title">Locations</h2>
@@ -86,16 +87,20 @@ export function LocationsEditor({ clientId, locations, ...zones }: Zones & { cli
                   ["Time zone", location.timezone ?? `${zones.clientTimeZone} (the client's)`],
                 ]}
               />
-              <Collapsible flat title={`Edit ${location.name}`}>
-                <LocationForm clientId={clientId} location={location} {...zones} />
-              </Collapsible>
+              {!readOnly && (
+                <Collapsible flat title={`Edit ${location.name}`}>
+                  <LocationForm clientId={clientId} location={location} {...zones} />
+                </Collapsible>
+              )}
             </li>
           ))}
         </ul>
       )}
-      <Collapsible flat title="Add location">
-        <LocationForm clientId={clientId} {...zones} />
-      </Collapsible>
+      {!readOnly && (
+        <Collapsible flat title="Add location">
+          <LocationForm clientId={clientId} {...zones} />
+        </Collapsible>
+      )}
     </section>
   );
 }

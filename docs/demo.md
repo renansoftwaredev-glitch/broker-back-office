@@ -23,13 +23,13 @@ Needs the local Supabase (`npx supabase start`) and `.env.local` (see the README
 
 Both stop before touching anything unless the two checks above pass (they need `npx supabase start` to be running). A refusal names the host or says to start local Supabase; it never prints a key.
 
-To sign in, run `npm run dev` and open http://localhost:3000/login. The demo owner is `demo-owner@trifecta.test`. The password and the authenticator (TOTP) link are in **`.demo/login.md`**, which the seed writes and git ignores. The seed prints only that file's path, never the password. Add the link to an authenticator app, then use its 6-digit code after the password.
+To sign in, run `npm run dev` and open http://localhost:3000/login. The demo owner is `demo-owner@trifecta.test`; the demo staff member is `demo-staff@trifecta.test` (see "The team" below). Their passwords and authenticator (TOTP) links are in **`.demo/login.md`**, which the seed writes and git ignores. The seed prints only that file's path, never the password. Add the link to an authenticator app, then use its 6-digit code after the password.
 
 Every date is computed from the moment you run the seed, in each client's own time zone, so a reset always looks fresh: leads this week, deals won this month, tasks due today, tasks overdue by a few days, billing dates around today. Run `npm run demo:reset` before a demo if the data has gone stale.
 
 A "Demo data" badge sits in the top bar when the page shows demo data: on a client's pages when that client's agency is flagged `agencies.is_demo`, and on HQ, All clients, My tasks and Industry packs only when every client in the list is a demo client. Only the service role can set that flag (the demo seed does); members cannot.
 
-**Never add real users to the demo agency, and never put real clients in it.** The demo owner is the only member. Anyone else who reaches the agency sees the sample data as if it were real, and a person who belongs to both a demo and a real agency sees pages (HQ, All clients, My tasks) that mix the two, with no badge. Add real team members to the real agency only (`npm run add-member` skips the demo agency).
+**Never add real users to the demo agency, and never put real clients in it.** The demo owner and the fictional demo staff member are the only members. Anyone else who reaches the agency sees the sample data as if it were real, and a person who belongs to both a demo and a real agency sees pages (HQ, All clients, My tasks) that mix the two, with no badge. Add real team members to the real agency only (`npm run add-member` skips the demo agency).
 
 The demo agency can stay in your local database while you work: `npm run test:e2e` and `npm run add-member` ignore agencies with `is_demo`.
 
@@ -54,3 +54,12 @@ All five have 24 to 30 contacts (some created this week by hand, some imported e
 | Trifecta (Demo) | AI agency, Chicago | **The agency's own pipeline.** 26 contacts (prospects and the owners of the four demo clients), 29 deals: every open stage of Sales (Sourced to Contract out) and of Onboarding (Paid to Soft launch), won and lost deals, and the other four demo clients again (Hartley & Cole in Build, the three live ones as Live, with a renewal and support tickets for two of them). Stage checklists added to three deals as the "add checklist" button does. Proposal, pricing and A2P fields. No billing record: HQ shows "No billing record" and no flags. |
 
 On the Agency HQ page this adds up to one client with a payment problem, one renewal in the next 30 days, three clients needing attention, a monthly recurring revenue tile (sample fees), new leads this week and deals won this month.
+
+## The team
+
+Two fictional people, both re-created with a new password and authenticator on every seed or reset:
+
+| Login | Role | Shows |
+| --- | --- | --- |
+| `demo-owner@trifecta.test` | Owner | Everything: every client, settings, billing, Plans and prices, Team and Audit log. The Team page lists both people; the Audit log has the staff member's invite under Team and the custom build's settings under Settings. |
+| `demo-staff@trifecta.test` | Staff | The app as staff see it: only Northside Heating & Air and Summit Roofing (never the Trifecta client, ruling TR3), settings shown read-only, no billing, no Team or Audit log. Added through the same database call as the Team page's Invite member (`add_agency_member`), invited by the owner. |

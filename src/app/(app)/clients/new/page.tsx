@@ -1,10 +1,13 @@
+import { notFound } from "next/navigation";
 import { NewClientForm } from "@/components/new-client-form";
-import { rows } from "@/lib/data/load";
+import { canManageBilling, getMemberRoles, rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "New client" };
 
 export default async function NewClientPage() {
+  // Only owners and admins create clients (the database refuses anyone else); staff get a 404, as the link is not shown to them.
+  if (!canManageBilling(await getMemberRoles())) notFound();
   const supabase = await createServerSupabase();
   // Highest version first, so the first row seen for a key is its latest version.
   const all = rows(await supabase.from("packs").select("key, version, name").order("version", { ascending: false }), "load the packs");

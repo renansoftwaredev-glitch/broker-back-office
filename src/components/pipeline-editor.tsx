@@ -15,8 +15,11 @@ export type PipelineRow = { id: number; key: string; name: string };
 export type StageRow = { id: number; key: string; name: string; kind: string };
 
 // A pipeline pack rule: at least one open stage, exactly one won stage, at least one lost stage. A new stage can be open or
-// lost, and won only while there is no won stage. Its key comes from its name.
-export function PipelineEditor({ clientId, pipeline, stages }: { clientId: number; pipeline: PipelineRow; stages: StageRow[] }) {
+// lost, and won only while there is no won stage. Its key comes from its name. `readOnly` (staff): the pipeline and its stages as text,
+// with no rename, move, delete or add controls.
+export function PipelineEditor({
+  clientId, pipeline, stages, readOnly,
+}: { clientId: number; pipeline: PipelineRow; stages: StageRow[]; readOnly: boolean }) {
   const title = useRef<HTMLHeadingElement>(null);
   const { move, error, announcement } = useReorder(`stage-${pipeline.id}`, stages, (ids) =>
     reorderStages({ client_id: clientId, pipeline_id: pipeline.id, ids }),
@@ -28,13 +31,15 @@ export function PipelineEditor({ clientId, pipeline, stages }: { clientId: numbe
       <h2 ref={title} id={heading} tabIndex={-1} className="section-title rounded-sm">
         {pipeline.name}
       </h2>
-      <Collapsible flat title={`Rename pipeline ${pipeline.name}`}>
-        <NameForm
-          submitLabel="Save name"
-          initial={pipeline.name}
-          save={(name) => upsertPipeline({ client_id: clientId, key: pipeline.key, name })}
-        />
-      </Collapsible>
+      {!readOnly && (
+        <Collapsible flat title={`Rename pipeline ${pipeline.name}`}>
+          <NameForm
+            submitLabel="Save name"
+            initial={pipeline.name}
+            save={(name) => upsertPipeline({ client_id: clientId, key: pipeline.key, name })}
+          />
+        </Collapsible>
+      )}
       <p role="status" className="sr-only">{announcement}</p>
       <FormError id={`${heading}-error`} message={error} />
       {stages.length === 0 ? (
@@ -47,33 +52,39 @@ export function PipelineEditor({ clientId, pipeline, stages }: { clientId: numbe
                 <h3 className="font-medium break-words">{stage.name}</h3>
                 <p className="text-sm text-muted-foreground">{stageKindLabel(stage.kind)}, fixed once the stage is created</p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <MoveButtons prefix={`stage-${pipeline.id}`} id={stage.id} name={stage.name} index={index} count={stages.length} onMove={move} />
-                <DeleteStageButton stageId={stage.id} name={stage.name} onDeleted={() => title.current?.focus()} />
-              </div>
-              <div className="basis-full">
-                <Collapsible flat title={`Rename ${stage.name}`}>
-                  <NameForm
-                    submitLabel="Save name"
-                    initial={stage.name}
-                    save={(name) => upsertStage({ client_id: clientId, pipeline_id: pipeline.id, key: stage.key, name, kind: stage.kind as StageKind })}
-                  />
-                </Collapsible>
-              </div>
+              {!readOnly && (
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <MoveButtons prefix={`stage-${pipeline.id}`} id={stage.id} name={stage.name} index={index} count={stages.length} onMove={move} />
+                    <DeleteStageButton stageId={stage.id} name={stage.name} onDeleted={() => title.current?.focus()} />
+                  </div>
+                  <div className="basis-full">
+                    <Collapsible flat title={`Rename ${stage.name}`}>
+                      <NameForm
+                        submitLabel="Save name"
+                        initial={stage.name}
+                        save={(name) => upsertStage({ client_id: clientId, pipeline_id: pipeline.id, key: stage.key, name, kind: stage.kind as StageKind })}
+                      />
+                    </Collapsible>
+                  </div>
+                </>
+              )}
             </li>
           ))}
         </ol>
       )}
-      <Collapsible flat title={`Add stage to ${pipeline.name}`}>
-        <NameForm
-          submitLabel="Add stage"
-          kinds={kinds}
-          clear
-          save={(name, kind) =>
-            upsertStage({ client_id: clientId, pipeline_id: pipeline.id, key: keyFromName(name, stages.map((s) => s.key)), name, kind: kind as StageKind })
-          }
-        />
-      </Collapsible>
+      {!readOnly && (
+        <Collapsible flat title={`Add stage to ${pipeline.name}`}>
+          <NameForm
+            submitLabel="Add stage"
+            kinds={kinds}
+            clear
+            save={(name, kind) =>
+              upsertStage({ client_id: clientId, pipeline_id: pipeline.id, key: keyFromName(name, stages.map((s) => s.key)), name, kind: kind as StageKind })
+            }
+          />
+        </Collapsible>
+      )}
     </section>
   );
 }

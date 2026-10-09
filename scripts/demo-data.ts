@@ -854,6 +854,10 @@ function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, pac
   };
 }
 
+/** A fictional staff member of the demo workspace, assigned to two demo clients (by `key`), to show the app as staff see it. Never the
+ *  ai-agency client: staff do not see the agency's own pipeline unless an owner assigns it (ruling TR3). */
+export const DEMO_STAFF = { email: "demo-staff@trifecta.test", clientKeys: ["northside", "summit"] } as const;
+
 /** The demo workspace's clients with all their sample records. `packs` are the merged packs (loadAllPacks()); `now` fixes every date. */
 export function generateDemo({ seed, now, packs }: { seed: number; now: Date; packs: PackDefinition[] }): DemoClient[] {
   return SPECS.map((spec, index) => buildClient(spec, index, seed, now, packs));

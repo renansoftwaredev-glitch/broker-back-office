@@ -9,6 +9,8 @@ export default async function SettingsLayout({ children, params }: LayoutProps<"
     <div className="flex flex-col gap-6">
       <h1 className="page-title">Settings</h1>
       <SettingsSections clientId={clientId} billing={billing} />
+      {/* The same check makes each settings page read-only (A21); Sync stays usable by staff (spec §8.1). */}
+      {!billing && <p className="meta">You can view these settings and start or cancel a GHL sync. Only owners and admins can change them.</p>}
       {children}
     </div>
   );

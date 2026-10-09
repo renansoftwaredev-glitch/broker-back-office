@@ -1,5 +1,5 @@
 import { FieldsEditor } from "@/components/fields-editor";
-import { parseId, rows } from "@/lib/data/load";
+import { canManageBilling, getClient, getMemberRoles, parseId, rows } from "@/lib/data/load";
 import { toFieldDefs } from "@/lib/fields/form";
 import { OBJECTS } from "@/lib/settings/labels";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -9,15 +9,13 @@ export const metadata = { title: "Field settings" };
 export default async function FieldsSettingsPage({ params }: PageProps<"/clients/[clientId]/settings/fields">) {
   const clientId = parseId((await params).clientId);
   const supabase = await createServerSupabase();
-  const defs = rows(
-    await supabase
-      .from("field_definitions")
-      .select("id, object, key, label, type, options, required")
-      .eq("client_id", clientId)
-      .order("position")
-      .order("id"),
-    "load the custom fields",
-  );
+  const [client, roles, defRows] = await Promise.all([
+    getClient(clientId),
+    getMemberRoles(),
+    supabase.from("field_definitions").select("id, object, key, label, type, options, required").eq("client_id", clientId).order("position").order("id"),
+  ]);
+  const readOnly = !canManageBilling(roles, client.agency_id); // staff: the database refuses their settings writes
+  const defs = rows(defRows, "load the custom fields");
   // toFieldDefs keeps only the strings of the options; the id and object travel alongside.
   const fields = defs.map((def) => ({ ...toFieldDefs([def])[0]!, id: def.id, object: def.object }));
   return (
@@ -32,6 +30,7 @@ export default async function FieldsSettingsPage({ params }: PageProps<"/clients
           object={object}
           title={`${label} fields`}
           fields={fields.filter((field) => field.object === object)}
+          readOnly={readOnly}
         />
       ))}
     </div>

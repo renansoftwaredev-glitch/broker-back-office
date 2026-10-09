@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2, Check, ChevronsUpDown, Gauge, LayoutDashboard, ListChecks, type LucideIcon, Package, Settings, SquareKanban, Tags, Users } from "lucide-react";
+import { Building2, Check, ChevronsUpDown, Gauge, LayoutDashboard, ListChecks, type LucideIcon, Package, ScrollText, Settings, SquareKanban, Tags, UserCog, Users } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -12,7 +12,7 @@ import { clientIdIn, currentClient, monogram, type SidebarClient } from "@/lib/s
 
 // The ink sidebar. `rail` is the always-present sidebar: it is an icon rail from 768 to 1279 px (labels stay for screen readers, a tooltip
 // names each icon) and full width from 1280 px. Without `rail` it is full width at any size (the sheet that opens below 768 px).
-// `offer`: the user is an owner or admin somewhere, so Plans and prices is in the Agency group.
+// `offer`: the user is an owner or admin somewhere, so Plans and prices, Team and Audit log are in the Agency group.
 export function AppSidebar({ clients, offer }: { clients: SidebarClient[]; offer: boolean }) {
   return (
     <aside className="sticky top-0 hidden h-dvh w-18 shrink-0 border-r border-sidebar-border bg-sidebar md:block xl:w-64">
@@ -64,7 +64,13 @@ export function SidebarContent({ clients, rail, offer }: { clients: SidebarClien
     { href: "/clients", label: "All clients", icon: Building2, current: mark("/clients") },
     { href: "/tasks", label: "My tasks", icon: ListChecks, current: mark("/tasks") },
     { href: "/packs", label: "Industry packs", icon: Package, current: mark("/packs", true) },
-    ...(offer ? [{ href: "/agency/offer", label: "Plans and prices", icon: Tags, current: mark("/agency/offer") }] : []),
+    ...(offer
+      ? [
+          { href: "/agency/offer", label: "Plans and prices", icon: Tags, current: mark("/agency/offer") },
+          { href: "/agency/team", label: "Team", icon: UserCog, current: mark("/agency/team") },
+          { href: "/agency/audit", label: "Audit log", icon: ScrollText, current: mark("/agency/audit") },
+        ]
+      : []),
   ];
   return (
     <div ref={root} className="flex h-full min-h-0 flex-col gap-4 bg-sidebar px-3 py-4 text-sidebar-foreground [--ring:var(--sidebar-ring)]">

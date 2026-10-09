@@ -8,8 +8,11 @@ import { useReorder } from "@/components/use-reorder";
 import { reorderFields } from "@/lib/actions/settings";
 import { type FieldObject, fieldTypeLabel } from "@/lib/settings/labels";
 
-// One object's custom fields (contact, company or opportunity), in the order its forms show them.
-export function FieldsEditor({ clientId, object, title, fields }: { clientId: number; object: FieldObject; title: string; fields: FieldRow[] }) {
+// One object's custom fields (contact, company or opportunity), in the order its forms show them. `readOnly` (staff): the fields as text,
+// with no controls.
+export function FieldsEditor({
+  clientId, object, title, fields, readOnly,
+}: { clientId: number; object: FieldObject; title: string; fields: FieldRow[]; readOnly: boolean }) {
   const { move, error, announcement } = useReorder(`field-${object}`, fields.map((f) => ({ id: f.id, name: f.label })), (ids) =>
     reorderFields({ client_id: clientId, object, ids }),
   );
@@ -33,19 +36,25 @@ export function FieldsEditor({ clientId, object, title, fields }: { clientId: nu
                 </p>
                 {field.options.length > 0 && <p className="text-sm break-words">Options: {field.options.join(", ")}</p>}
               </div>
-              <MoveButtons prefix={`field-${object}`} id={field.id} name={field.label} index={index} count={fields.length} onMove={move} />
-              <div className="basis-full">
-                <Collapsible flat title={`Edit ${field.label}`}>
-                  <FieldForm clientId={clientId} object={object} takenKeys={takenKeys} field={field} />
-                </Collapsible>
-              </div>
+              {!readOnly && (
+                <>
+                  <MoveButtons prefix={`field-${object}`} id={field.id} name={field.label} index={index} count={fields.length} onMove={move} />
+                  <div className="basis-full">
+                    <Collapsible flat title={`Edit ${field.label}`}>
+                      <FieldForm clientId={clientId} object={object} takenKeys={takenKeys} field={field} />
+                    </Collapsible>
+                  </div>
+                </>
+              )}
             </li>
           ))}
         </ul>
       )}
-      <Collapsible flat title={`Add ${object} field`}>
-        <FieldForm clientId={clientId} object={object} takenKeys={takenKeys} />
-      </Collapsible>
+      {!readOnly && (
+        <Collapsible flat title={`Add ${object} field`}>
+          <FieldForm clientId={clientId} object={object} takenKeys={takenKeys} />
+        </Collapsible>
+      )}
     </section>
   );
 }

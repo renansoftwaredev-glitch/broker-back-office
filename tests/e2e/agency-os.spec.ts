@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
-import { createMember, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedChecklistDeals } from "./users";
+import { assignClients, createMember, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedChecklistDeals } from "./users";
 
 const memberEmail = "e2e-agency-os@example.com"; // this spec's own owner, with its own TOTP factor
 const staffEmail = "e2e-agency-os-staff@example.com"; // a staff member of the same agency, with a TOTP factor of their own
@@ -16,7 +16,7 @@ test.describe.serial("agency os", () => {
     script("seed-packs");
     const { password } = await createMember(memberEmail);
     member = { email: memberEmail, password, totpSecret: await enrollTotp(memberEmail, password) };
-    const { password: staffPassword } = await createMember(staffEmail, "staff"); // joins the agency the owner just made or found
+    const { password: staffPassword } = await createMember(staffEmail, { role: "staff" }); // joins the agency the owner just made or found; assigned below
     staff = { email: staffEmail, password: staffPassword, totpSecret: await enrollTotp(staffEmail, staffPassword) };
   });
   test.afterAll(async () => {
@@ -133,6 +133,7 @@ test.describe.serial("agency os", () => {
   });
 
   test("staff sees no Billing tab and gets a 404 at its address", async ({ page }) => {
+    await assignClients(staffEmail, [clientId]); // this spec's own ai-agency client, so the staff member can open its Settings (ruling TR6)
     await page.context().clearCookies();
     await loginWithMfa(page, staff);
     await page.goto(`/clients/${clientId}/settings/locations`);

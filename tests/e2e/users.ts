@@ -6,6 +6,7 @@ import type { Database, Json } from "../../src/lib/database.types";
 import type { ProposalContent } from "../../src/lib/proposals/build";
 import { newLinkToken } from "../../src/lib/proposals/token";
 import { findUserByEmail, isLocalUrl } from "../../scripts/shared";
+import type { Role } from "../../src/lib/team/users";
 import { addDays, localDate, localPeriod, wallClockToIso } from "../../src/lib/time";
 
 const need = (name: string) => {
@@ -172,15 +173,42 @@ export async function seedChecklistDeals(clientId: number): Promise<{ live: numb
   return { live: await deal("delivery", "live", "Checklist live", true), sourced: await deal("sales", "sourced", "Checklist sourced", false) };
 }
 
-// The user (recreated with a fresh random password) as an admin or staff member of this agency. The agency must already exist.
-export async function addMemberToAgency(email: string, agencyId: number, role: "admin" | "staff"): Promise<{ email: string; password: string }> {
+// Writes a membership the way the app does: add_agency_member, the database call of the one invite path, with the clients a staff member
+// reaches (staff with none reach no client at all). No actor: like the add-member script, so the team rules for an inviter do not apply.
+async function addMembership(agencyId: number, userId: string, role: Role, clientIds: number[] = []) {
+  const { error } = await adminClient().rpc("add_agency_member", {
+    p_agency_id: agencyId,
+    p_user_id: userId,
+    p_role: role,
+    p_client_ids: clientIds,
+    p_actor: null as unknown as string, // the generated type cannot say a uuid argument may be null
+  });
+  if (error) throw error;
+}
+
+// Assigns an existing staff member to clients created after their membership (each client's own agency), as the Team page's "Assign
+// clients" would. Clients already assigned stay as they are. Never assign e2e staff to an ai-agency client of shared data (ruling TR3);
+// a spec may assign its own staff to an ai-agency client it created itself (ruling TR6).
+export async function assignClients(email: string, clientIds: number[]): Promise<void> {
+  const admin = adminClient();
+  const user = await findUserByEmail(admin, email);
+  if (!user) throw new Error(`No user ${email} to assign`);
+  const clients = must(await admin.from("clients").select("id, agency_id").in("id", clientIds), "find the clients");
+  if (clients.length !== new Set(clientIds).size) throw new Error(`Not every client of ${clientIds.join(", ")} exists`);
+  const rows = clients.map((c) => ({ agency_id: c.agency_id, client_id: c.id, user_id: user.id }));
+  const { error } = await admin.from("client_assignments").upsert(rows, { onConflict: "client_id,user_id", ignoreDuplicates: true });
+  if (error) throw error;
+}
+
+// The user (recreated with a fresh random password) as an admin or staff member of this agency, staff with the given clients of it. The
+// agency must already exist.
+export async function addMemberToAgency(email: string, agencyId: number, role: "admin" | "staff", clientIds: number[] = []): Promise<{ email: string; password: string }> {
   const admin = adminClient();
   await deleteUserByEmail(email);
   const password = randomPassword();
   const { data: created, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
   if (error) throw error;
-  const { error: memberError } = await admin.from("agency_members").insert({ agency_id: agencyId, user_id: created.user.id, role });
-  if (memberError) throw memberError;
+  await addMembership(agencyId, created.user.id, role, clientIds);
   return { email, password };
 }
 
@@ -279,11 +307,15 @@ export async function deleteAgency(id: number) {
   if (error) throw error;
 }
 
-// Recreates the user with a fresh random password and makes them a member of the single agency, an owner unless `role` says otherwise
-// (the agency is created only if none exists, so scripts/add-member.ts keeps working against this database). A demo agency made by
-// `npm run demo:seed` (is_demo) is not "the agency" here, so the demo can stay in the local database while the suite runs.
-// `createdAgencyId` is the agency's id when this call created it, so whoever started the run can remove it again.
-export async function createMember(email: string, role: "owner" | "admin" | "staff" = "owner"): Promise<{ email: string; password: string; createdAgencyId: number | null }> {
+// Recreates the user with a fresh random password and makes them a member of the single agency, an owner unless `role` says otherwise,
+// staff with `clientIds` (clients of that agency; none: the staff member reaches no client). The agency is created only if none exists, so
+// scripts/add-member.ts keeps working against this database. A demo agency made by `npm run demo:seed` (is_demo) is not "the agency"
+// here, so the demo can stay in the local database while the suite runs. `createdAgencyId` is the agency's id when this call created it,
+// so whoever started the run can remove it again.
+export async function createMember(
+  email: string,
+  { role = "owner", clientIds = [] }: { role?: Role; clientIds?: number[] } = {},
+): Promise<{ email: string; password: string; createdAgencyId: number | null }> {
   const admin = adminClient();
   await deleteUserByEmail(email);
   const password = randomPassword();
@@ -300,22 +332,20 @@ export async function createMember(email: string, role: "owner" | "admin" | "sta
     if (insertError) throw insertError;
     agencyId = createdAgencyId = agency.id;
   }
-  const { error: memberError } = await admin.from("agency_members").insert({ agency_id: agencyId, user_id: created.user.id, role });
-  if (memberError) throw memberError;
+  await addMembership(agencyId, created.user.id, role, clientIds);
   return { email, password, createdAgencyId };
 }
 
-// Makes an existing user (with their TOTP factor) a staff member of the single ordinary agency too, for a person who reaches both a demo
-// and a real agency. Removing the user removes the membership.
-export async function addToSingleAgency(email: string) {
+// Makes an existing user (with their TOTP factor) a staff member of the single ordinary agency too, assigned to `clientIds` of it, for a
+// person who reaches both a demo and a real agency. Removing the user removes the membership.
+export async function addToSingleAgency(email: string, clientIds: number[]) {
   const admin = adminClient();
   const user = await findUserByEmail(admin, email);
   if (!user) throw new Error(`No user ${email} to add`);
   const { data: agencies, error } = await admin.from("agencies").select("id").eq("is_demo", false).limit(2);
   if (error) throw error;
   if (agencies.length !== 1) throw new Error("The e2e suite expects a single agency.");
-  const { error: memberError } = await admin.from("agency_members").insert({ agency_id: agencies[0]!.id, user_id: user.id, role: "staff" });
-  if (memberError) throw memberError;
+  await addMembership(agencies[0]!.id, user.id, "staff", clientIds);
 }
 
 // A client made straight in the database, as if another person had created it in another session. Goes into the single agency
@@ -341,19 +371,18 @@ export async function deleteStaleEmptyAgency() {
   if (error) throw error;
 }
 
-// A second agency in which the existing user is staff, with one client, "HQ Delta" (UTC), that has an active billing record ($123.00 a month,
-// term ending in 10 days) which the user must never see. Names the agency, so global setup removes it after a crashed run; otherwise
-// remove it with deleteAgency(agencyId). Returns the agency's and the client's ids.
+// A second agency in which the existing user is staff assigned to its one client, "HQ Delta" (UTC), that has an active billing record
+// ($123.00 a month, term ending in 10 days) which the user must never see. Names the agency, so global setup removes it after a crashed run;
+// otherwise remove it with deleteAgency(agencyId). Returns the agency's and the client's ids.
 export async function seedAgencyWhereStaff(email: string): Promise<{ agencyId: number; clientId: number }> {
   const admin = adminClient();
   const user = await findUserByEmail(admin, email);
   if (!user) throw new Error(`No user ${email} to make staff`);
   const { data: agency, error } = await admin.from("agencies").insert({ name: STAFF_AGENCY }).select("id").single();
   if (error) throw error;
-  const { error: memberError } = await admin.from("agency_members").insert({ agency_id: agency.id, user_id: user.id, role: "staff" });
-  if (memberError) throw memberError;
   const { data: client, error: clientError } = await admin.from("clients").insert({ agency_id: agency.id, name: "HQ Delta", timezone: "UTC" }).select("id").single();
   if (clientError) throw clientError;
+  await addMembership(agency.id, user.id, "staff", [client.id]);
   const today = localDate(new Date(), "UTC");
   const { error: billingError } = await admin
     .from("client_billing")

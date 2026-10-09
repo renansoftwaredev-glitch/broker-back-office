@@ -3,8 +3,8 @@
 // LOCAL ONLY: it stops, before touching anything, unless NEXT_PUBLIC_SUPABASE_URL is localhost, 127.0.0.1 or [::1].
 // Needs NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY and SUPABASE_SERVICE_ROLE_KEY (environment or .env.local).
 //
-// The demo owner (demo-owner@trifecta.test) gets a fresh random password and an authenticator (TOTP) factor on every run; both are written
-// to .demo/login.md (git-ignored). Only the path of that file is printed.
+// The demo owner (demo-owner@trifecta.test) and the demo staff member (DEMO_STAFF, assigned to two clients) get a fresh random password and
+// an authenticator (TOTP) factor on every run; both logins are written to .demo/login.md (git-ignored). Only the path of that file is printed.
 // Each client is made through the same database function as the new-client form (create_client_with_pack, called as the signed-in demo
 // owner, so row-level security applies); the sample records are then written with the service role, dated from now in the client's time zone.
 import { execFileSync } from "node:child_process";
@@ -16,7 +16,7 @@ import { Secret, TOTP } from "otpauth";
 import type { Database, Json } from "@/lib/database.types";
 import { type FieldDefinition, validateCustom } from "@/lib/fields/validate";
 import { loadAllPacks } from "@/lib/packs/load";
-import { type DemoClient, generateDemo } from "./demo-data";
+import { DEMO_STAFF, type DemoClient, generateDemo } from "./demo-data";
 import { findUserByEmail, localServiceClient } from "./shared";
 
 const OWNER_EMAIL = "demo-owner@trifecta.test";
@@ -48,20 +48,20 @@ function inOrder(rows: { id: number }[], count: number, what: string): number[] 
   return rows.map((row) => row.id);
 }
 
-// ---------------------------------------------------------------- the demo owner
+// ---------------------------------------------------------------- the demo users
 
-type Owner = { userId: string; password: string; totpUri: string; session: Db };
+type DemoUser = { email: string; userId: string; password: string; totpUri: string; session: Db };
 
-// A fresh demo owner: confirmed, random password, one TOTP factor, and a session at aal2 (the same steps as the e2e helper enrollTotp).
-async function createOwner(db: Db): Promise<Owner> {
+// A fresh demo user: confirmed, random password, one TOTP factor, and a session at aal2 (the same steps as the e2e helper enrollTotp).
+async function createDemoUser(db: Db, email: string): Promise<DemoUser> {
   const password = randomBytes(18).toString("base64url");
-  const { data: created, error } = await db.auth.admin.createUser({ email: OWNER_EMAIL, password, email_confirm: true });
+  const { data: created, error } = await db.auth.admin.createUser({ email, password, email_confirm: true });
   if (error) throw error;
 
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   if (!key) throw new Error("Missing NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY");
   const session: Db = createClient<Database>(process.env.NEXT_PUBLIC_SUPABASE_URL!, key, { auth: { autoRefreshToken: false, persistSession: false } });
-  const signIn = await session.auth.signInWithPassword({ email: OWNER_EMAIL, password });
+  const signIn = await session.auth.signInWithPassword({ email, password });
   if (signIn.error) throw signIn.error;
   const { data: factor, error: enrollError } = await session.auth.mfa.enroll({ factorType: "totp" });
   if (enrollError) throw enrollError;
@@ -70,10 +70,10 @@ async function createOwner(db: Db): Promise<Owner> {
   const code = new TOTP({ secret: Secret.fromBase32(factor.totp.secret) }).generate();
   const verify = await session.auth.mfa.verify({ factorId: factor.id, challengeId: challenge.id, code });
   if (verify.error) throw verify.error;
-  return { userId: created.user.id, password, totpUri: factor.totp.uri, session };
+  return { email, userId: created.user.id, password, totpUri: factor.totp.uri, session };
 }
 
-function writeLogin(owner: Owner): string {
+function writeLogin(owner: DemoUser, staff: DemoUser): string {
   const file = resolve(LOGIN_FILE);
   mkdirSync(resolve(".demo"), { recursive: true, mode: 0o700 });
   rmSync(file, { force: true }); // the mode below applies when a file is created, so a file from an earlier run must go first
@@ -86,12 +86,21 @@ function writeLogin(owner: Owner): string {
       "",
       "Start the app with `npm run dev`, then sign in at http://localhost:3000/login.",
       "",
-      `- Email: ${OWNER_EMAIL}`,
-      `- Password: ${owner.password}`,
-      "- Authenticator: after the password the app asks for a 6-digit code. Add this link to an authenticator app (scan it as a QR code, or paste it where the app takes a setup link):",
-      "",
-      `      ${owner.totpUri}`,
-      "",
+      ...(
+        [
+          ["Owner", owner],
+          ["Staff (sees two clients only; settings are read-only)", staff],
+        ] as const
+      ).flatMap(([title, user]) => [
+        `## ${title}`,
+        "",
+        `- Email: ${user.email}`,
+        `- Password: ${user.password}`,
+        "- Authenticator: after the password the app asks for a 6-digit code. Add this link to an authenticator app (scan it as a QR code, or paste it where the app takes a setup link):",
+        "",
+        `      ${user.totpUri}`,
+        "",
+      ]),
     ].join("\n"),
     { mode: 0o600 }, // owner only (the file holds the password)
   );
@@ -102,7 +111,7 @@ function writeLogin(owner: Owner): string {
 
 type Counts = Record<"contacts" | "deals" | "tasks" | "notes" | "stageChanges" | "consents", number>;
 
-async function seedClient(db: Db, owner: Owner, agencyId: number, plan: DemoClient): Promise<Counts> {
+async function seedClient(db: Db, owner: DemoUser, agencyId: number, plan: DemoClient): Promise<Counts & { clientId: number }> {
   // The client, its first location and its pack: the call the new-client form makes.
   const clientId = must(
     await owner.session.rpc("create_client_with_pack", {
@@ -291,7 +300,7 @@ async function seedClient(db: Db, owner: Owner, agencyId: number, plan: DemoClie
     );
   }
 
-  return { contacts: plan.contacts.length, deals: plan.deals.length, tasks: plan.tasks.length, notes: notes.length, stageChanges: moves.length, consents: plan.consents.length };
+  return { clientId, contacts: plan.contacts.length, deals: plan.deals.length, tasks: plan.tasks.length, notes: notes.length, stageChanges: moves.length, consents: plan.consents.length };
 }
 
 // ---------------------------------------------------------------- main
@@ -311,10 +320,12 @@ async function main() {
     if (deleteError) throw deleteError;
     console.log(`Deleted ${existing.length} demo workspace(s).`);
   }
-  const leftover = await findUserByEmail(db, OWNER_EMAIL); // a new password and authenticator on every run
-  if (leftover) {
-    const { error: userError } = await db.auth.admin.deleteUser(leftover.id);
-    if (userError) throw userError;
+  for (const email of [OWNER_EMAIL, DEMO_STAFF.email]) {
+    const leftover = await findUserByEmail(db, email); // a new password and authenticator on every run
+    if (leftover) {
+      const { error: userError } = await db.auth.admin.deleteUser(leftover.id);
+      if (userError) throw userError;
+    }
   }
 
   // Packs first: create_client_with_pack needs them in the database.
@@ -324,19 +335,30 @@ async function main() {
     throw new Error(`Could not seed the packs:\n${(e as { stderr?: string }).stderr ?? (e instanceof Error ? e.message : String(e))}`);
   }
 
-  const owner = await createOwner(db);
+  const owner = await createDemoUser(db, OWNER_EMAIL);
   const agency = must(await db.from("agencies").insert({ name: AGENCY_NAME, is_demo: true }).select("id").single(), "create the demo agency");
   must(await db.from("agency_members").insert({ agency_id: agency.id, user_id: owner.userId, role: "owner" }).select("id").single(), "add the demo owner");
 
   const plans = generateDemo({ seed: 2026, now: new Date(), packs: loadAllPacks() });
   const total: Counts = { contacts: 0, deals: 0, tasks: 0, notes: 0, stageChanges: 0, consents: 0 };
+  const clientIds = new Map<string, number>();
   for (const plan of plans) {
     const counts = await seedClient(db, owner, agency.id, plan);
+    clientIds.set(plan.key, counts.clientId);
     for (const key of Object.keys(total) as (keyof Counts)[]) total[key] += counts[key];
     console.log(`${plan.name}: ${counts.contacts} contacts, ${counts.deals} deals, ${counts.tasks} tasks, ${counts.notes} notes, ${counts.stageChanges} stage changes, ${counts.consents} consents`);
   }
   console.log(`Demo workspace "${AGENCY_NAME}": ${plans.length} clients, ${total.contacts} contacts, ${total.deals} deals, ${total.tasks} tasks, ${total.notes} notes, ${total.stageChanges} stage changes, ${total.consents} consents`);
-  console.log(`Sign-in details: ${writeLogin(owner)}`);
+
+  // The staff member joins the way the Team page adds one (add_agency_member, invited by the owner), with their two clients.
+  const staff = await createDemoUser(db, DEMO_STAFF.email);
+  const staffClients = DEMO_STAFF.clientKeys.map((key) => clientIds.get(key) ?? missing(`the client ${key}`));
+  must(
+    await db.rpc("add_agency_member", { p_agency_id: agency.id, p_user_id: staff.userId, p_role: "staff", p_client_ids: staffClients, p_actor: owner.userId }),
+    "add the demo staff member",
+  );
+  console.log(`Demo staff member ${DEMO_STAFF.email}: ${DEMO_STAFF.clientKeys.length} clients`);
+  console.log(`Sign-in details: ${writeLogin(owner, staff)}`);
 }
 
 main().catch((e) => {

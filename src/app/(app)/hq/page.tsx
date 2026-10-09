@@ -38,7 +38,12 @@ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
           </p>
         </div>
         {count === 0 ? (
-          <EmptyState icon={Building2} title="No clients yet">Clients you can reach show here with their numbers and flags.</EmptyState>
+          money ? (
+            <EmptyState icon={Building2} title="No clients yet">Clients you can reach show here with their numbers and flags.</EmptyState>
+          ) : (
+            // Staff (owner or admin of no agency) see only assigned clients, and sign-in lands here (A22).
+            <EmptyState icon={Building2} title="No clients are assigned to you yet">Ask an owner or admin.</EmptyState>
+          )
         ) : shown.length === 0 ? (
           <EmptyState icon={Building2} title="No clients to show">No client matches this view.</EmptyState>
         ) : (

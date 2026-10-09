@@ -7,6 +7,7 @@ import { draft, live, offer, roiPack } from "../fixtures/proposal";
 import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
 import {
   addMemberToAgency,
+  assignClients,
   createMemberInEmptyAgency,
   createPackClient,
   deleteAgency,
@@ -296,6 +297,7 @@ test.describe.serial("proposals", () => {
 
     test.beforeAll(async () => {
       clientId = await createPackClient(owner, "E2E Proposal Editor", "ai-agency");
+      await assignClients(staffEmail, [clientId]); // so the staff checks test the role, not a missing assignment (rulings TR6, A20)
       dealId = await seedDeal(clientId, {
         name: "Hartley HVAC replacement",
         stageKey: "discovery_held",

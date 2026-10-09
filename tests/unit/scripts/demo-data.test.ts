@@ -4,7 +4,7 @@ import { type FieldDefinition, validateCustom } from "@/lib/fields/validate";
 import { clientFlags, type FlagInput } from "@/lib/hq/flags";
 import { loadAllPacks } from "@/lib/packs/load";
 import { addDays, daysBetween, localDate, localPeriod } from "@/lib/time";
-import { type DemoClient, generateDemo } from "../../../scripts/demo-data";
+import { DEMO_STAFF, type DemoClient, generateDemo } from "../../../scripts/demo-data";
 
 const packs = loadAllPacks();
 const DAY = 86_400_000;
@@ -111,6 +111,16 @@ describe("the plan", () => {
     const trifecta = client(clients, "trifecta");
     expect(trifecta.deals.length).toBeGreaterThan(20);
     for (const deal of trifecta.deals) expect(deal.name, deal.name).toContain("(Demo)");
+  });
+
+  test("the demo staff member is assigned to two demo clients and never to the ai-agency client", () => {
+    expect(DEMO_STAFF.email).toBe("demo-staff@trifecta.test");
+    expect(new Set(DEMO_STAFF.clientKeys).size).toBe(2);
+    for (const key of DEMO_STAFF.clientKeys) {
+      const assigned = clients.find((c) => c.key === key);
+      expect(assigned, key).toBeDefined();
+      expect(assigned!.packKey).not.toBe("ai-agency"); // staff do not see the agency's own pipeline by default (ruling TR3)
+    }
   });
 
   test("clients are made with the loaded pack's version", () => {

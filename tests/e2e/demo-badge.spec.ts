@@ -22,9 +22,10 @@ test.describe.serial("demo data badge", () => {
     demoClientId = created.clientId;
     demo = { email: demoEmail, password: created.password, totpSecret: await enrollTotp(demoEmail, created.password) };
 
-    const member = await createMember(plainEmail, "staff"); // the single ordinary agency; the demo agency above is ignored
-    plain = { email: plainEmail, password: member.password, totpSecret: await enrollTotp(plainEmail, member.password) };
     plainClientId = await createClientAsAdmin(PLAIN_CLIENT); // the badge is read from the client list, so the control needs a client to read
+    // staff of the single ordinary agency (the demo agency above is ignored), assigned to the control client so they can read it
+    const member = await createMember(plainEmail, { role: "staff", clientIds: [plainClientId] });
+    plain = { email: plainEmail, password: member.password, totpSecret: await enrollTotp(plainEmail, member.password) };
   });
   test.afterAll(async () => {
     await deleteClientsNamed(PLAIN_CLIENT);
@@ -49,7 +50,7 @@ test.describe.serial("demo data badge", () => {
 
   // The badge must never sit over real data. A person who reaches both agencies sees it only on the demo client's pages, not on HQ, which lists both.
   test("a user of a demo and an ordinary agency sees the badge only on the demo client's pages", async ({ page }) => {
-    await addToSingleAgency(demoEmail);
+    await addToSingleAgency(demoEmail, [plainClientId]);
     await loginWithMfa(page, demo);
     await expect(page.getByRole("link", { name: PLAIN_CLIENT }).first()).toBeVisible(); // HQ lists both clients
     await expect(badge(page)).toHaveCount(0);

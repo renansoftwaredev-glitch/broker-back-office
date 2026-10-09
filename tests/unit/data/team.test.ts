@@ -8,8 +8,10 @@ vi.mock("@/lib/supabase/server", async () => {
 });
 const service = vi.hoisted(() => ({ admin: null as unknown }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => service.admin }));
+// The signed-in user comes from the session's claims, which the fake client does not have.
+vi.mock("@/lib/data/load", async (load) => ({ ...(await load<typeof import("@/lib/data/load")>()), getUserId: async () => "99999999-9999-9999-9999-999999999999" }));
 
-import { getClientTeam } from "@/lib/data/team";
+import { getAgencyTeam, getClientTeam } from "@/lib/data/team";
 import { fake } from "../actions/fake-supabase";
 import { fakeAdmin } from "../team/fake-admin";
 
@@ -58,5 +60,40 @@ test("a failed read stops before the service role reads any email", async () => 
   vi.spyOn(console, "error").mockImplementation(() => {});
   fake.fail("agency_members.select", { code: "XX000", message: "boom" });
   await expect(getClientTeam(7)).rejects.toThrow();
+  expect(admin.calls).toHaveLength(0);
+});
+
+// ---------------------------------------------------------------- getAgencyTeam (A24: the Team and Audit log pages)
+
+test("getAgencyTeam lists every member of the administered agency with email, role, client ids and confirmed", async () => {
+  admin.users.find((u) => u.id === UNASSIGNED)!.email_confirmed_at = null; // invited, never accepted
+  fake.okOnce("agency_members.select", [{ agency_id: 3, role: "admin" }, { agency_id: 8, role: "staff" }]); // the caller's memberships
+  fake.okOnce("agency_members.select", [
+    { id: 24, user_id: UNASSIGNED, role: "staff" },
+    { id: 23, user_id: ASSIGNED, role: "staff" },
+    { id: 22, user_id: ADMIN, role: "admin" },
+    { id: 21, user_id: OWNER, role: "owner" },
+  ]);
+  fake.ok("client_assignments.select", [
+    { user_id: ASSIGNED, client_id: 9 },
+    { user_id: ASSIGNED, client_id: 7 },
+  ]);
+  expect(await getAgencyTeam()).toEqual({
+    agencyId: 3,
+    members: [
+      { memberId: 21, userId: OWNER, email: "person0@example.com", role: "owner", clientIds: [], confirmed: true },
+      { memberId: 22, userId: ADMIN, email: "person1@example.com", role: "admin", clientIds: [], confirmed: true },
+      { memberId: 23, userId: ASSIGNED, email: "person2@example.com", role: "staff", clientIds: [7, 9], confirmed: true },
+      { memberId: 24, userId: UNASSIGNED, email: "person3@example.com", role: "staff", clientIds: [], confirmed: false },
+    ],
+  });
+  // read through row-level security, scoped to the agency the caller administers (not the one where they are staff)
+  expect(fake.all("agency_members.select")[1]!.filters).toContainEqual(["eq", "agency_id", 3]);
+  expect(fake.one("client_assignments.select").filters).toContainEqual(["eq", "agency_id", 3]);
+});
+
+test("getAgencyTeam refuses a staff caller before the service role reads any email", async () => {
+  fake.okOnce("agency_members.select", [{ agency_id: 3, role: "staff" }]);
+  await expect(getAgencyTeam()).rejects.toThrow();
   expect(admin.calls).toHaveLength(0);
 });

@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
-import { addMemberToAgency, createMemberInEmptyAgency, deleteAgency, deleteUserByEmail, enrollTotp, seedAgencyWhereStaff, seedHqClients, setMonthlyFee } from "./users";
+import { addMemberToAgency, assignClients, createMemberInEmptyAgency, deleteAgency, deleteUserByEmail, enrollTotp, seedAgencyWhereStaff, seedHqClients, setMonthlyFee } from "./users";
 
 const ownerEmail = "e2e-hq-owner@example.com"; // this spec's own owner, in an agency of their own, with their own TOTP factor
 const staffEmail = "e2e-hq-staff@example.com"; // a staff member of that agency, with a TOTP factor of their own
@@ -27,6 +27,7 @@ test.describe.serial("agency hq", () => {
     const { password } = await addMemberToAgency(staffEmail, agencyId, "staff");
     staff = { email: staffEmail, password, totpSecret: await enrollTotp(staffEmail, password) };
     seeded = await seedHqClients(agencyId);
+    await assignClients(staffEmail, [seeded.alpha, seeded.beta, seeded.gamma]); // staff reach only the clients assigned to them
   });
   test.afterAll(async () => {
     await deleteAgency(agencyId);
@@ -146,7 +147,7 @@ test.describe.serial("agency hq, owner of one agency and staff of another", () =
     ownAgency = created.agencyId;
     mixed = { email: mixedEmail, password: created.password, totpSecret: await enrollTotp(mixedEmail, created.password) };
     own = await seedHqClients(ownAgency);
-    otherAgency = (await seedAgencyWhereStaff(mixedEmail)).agencyId; // "HQ Delta"
+    otherAgency = (await seedAgencyWhereStaff(mixedEmail)).agencyId; // "HQ Delta", assigned
   });
   test.afterAll(async () => {
     await deleteAgency(otherAgency);

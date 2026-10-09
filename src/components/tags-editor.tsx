@@ -43,8 +43,8 @@ function AddTag({ clientId, tags }: { clientId: number; tags: string[] }) {
 }
 
 // The tags a client's contacts can be tagged from (the "Tags this client uses" hint on the contact forms).
-// Removing a tag here stops offering it. Contacts that already carry the tag keep it.
-export function TagsEditor({ clientId, tags }: { clientId: number; tags: string[] }) {
+// Removing a tag here stops offering it. Contacts that already carry the tag keep it. `readOnly` (staff): the list only.
+export function TagsEditor({ clientId, tags, readOnly }: { clientId: number; tags: string[]; readOnly: boolean }) {
   const router = useRouter();
   const title = useRef<HTMLHeadingElement>(null);
   const [announcement, setAnnouncement] = useState("");
@@ -63,9 +63,11 @@ export function TagsEditor({ clientId, tags }: { clientId: number; tags: string[
       <h2 ref={title} id="tags-heading" tabIndex={-1} className="section-title rounded-sm">
         Tag options
       </h2>
-      <p className="text-sm text-muted-foreground">
-        Removing a tag from this list only stops offering it. It does not remove it from contacts that already have it.
-      </p>
+      {!readOnly && (
+        <p className="text-sm text-muted-foreground">
+          Removing a tag from this list only stops offering it. It does not remove it from contacts that already have it.
+        </p>
+      )}
       <p role="status" className="sr-only">{announcement}</p>
       <FormError id="tags-error" message={error} />
       {tags.length === 0 ? (
@@ -74,17 +76,21 @@ export function TagsEditor({ clientId, tags }: { clientId: number; tags: string[
         <ul aria-label="Tag options" className="flex flex-wrap gap-2">
           {tags.map((tag) => (
             <li key={tag} className="flex items-center gap-2 rounded-md border bg-muted py-1 pl-3 pr-1">
-              <span className="break-all">{tag}</span>
-              <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Remove tag ${tag}`} onClick={() => remove(tag)}>
-                Remove
-              </Button>
+              <span className={readOnly ? "break-all pr-2" : "break-all"}>{tag}</span>
+              {!readOnly && (
+                <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Remove tag ${tag}`} onClick={() => remove(tag)}>
+                  Remove
+                </Button>
+              )}
             </li>
           ))}
         </ul>
       )}
-      <Collapsible flat title="Add tag">
-        <AddTag clientId={clientId} tags={tags} />
-      </Collapsible>
+      {!readOnly && (
+        <Collapsible flat title="Add tag">
+          <AddTag clientId={clientId} tags={tags} />
+        </Collapsible>
+      )}
     </section>
   );
 }

@@ -21,17 +21,24 @@ export async function findUserByEmail(db: Admin, email: string): Promise<User | 
   }
 }
 
-// The email of each of the given users that has one. Same page-by-page scan as findUserByEmail; it stops once every id is found.
-export async function emailsById(db: Admin, ids: string[]): Promise<Map<string, string>> {
+// Each of the given users that exists, by id. Same page-by-page scan as findUserByEmail; it stops once every id is found.
+export async function usersById(db: Admin, ids: string[]): Promise<Map<string, User>> {
   const wanted = new Set(ids);
-  const emails = new Map<string, string>();
-  if (wanted.size === 0) return emails;
+  const found = new Map<string, User>();
+  if (wanted.size === 0) return found;
   for (let page = 1; ; page++) {
     const { data, error } = await db.auth.admin.listUsers({ page, perPage: 1000 });
     if (error) throw error;
-    for (const user of data.users) if (wanted.has(user.id) && user.email) emails.set(user.id, user.email);
-    if (emails.size === wanted.size || data.users.length < 1000) return emails;
+    for (const user of data.users) if (wanted.has(user.id)) found.set(user.id, user);
+    if (found.size === wanted.size || data.users.length < 1000) return found;
   }
+}
+
+// The email of each of the given users that has one.
+export async function emailsById(db: Admin, ids: string[]): Promise<Map<string, string>> {
+  const emails = new Map<string, string>();
+  for (const [id, user] of await usersById(db, ids)) if (user.email) emails.set(id, user.email);
+  return emails;
 }
 
 /** What a failed step of an invite throws: the error's code (SQLSTATE or Auth code) and its message, nothing else. */
