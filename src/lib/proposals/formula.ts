@@ -25,6 +25,12 @@ export type Formula = { source: string; names: string[]; root: FormulaNode };
 
 type Token = { kind: "number" | "name" | "op" | "(" | ")" | "end"; text: string; pos: number };
 
+// Printable ASCII is quoted as written. Anything else (controls, zero-width and non-breaking spaces, line separators, any
+// non-ASCII character) is shown as its code point, so an invisible character in pack data can be seen in the error.
+function describeChar(code: number): string {
+  return code > 0x20 && code < 0x7f ? JSON.stringify(String.fromCodePoint(code)) : `U+${code.toString(16).toUpperCase().padStart(4, "0")}`;
+}
+
 function tokenize(source: string): Token[] {
   // Groups: whitespace (space, tab, CR, LF only), number, name, operator, parenthesis.
   const piece = /([ \t\r\n]+)|(\d+(?:\.\d+)?)|([a-z][a-z0-9_]*)|([-+*/])|([()])/y;
@@ -33,7 +39,7 @@ function tokenize(source: string): Token[] {
   while (at < source.length) {
     piece.lastIndex = at;
     const m = piece.exec(source);
-    if (!m) throw new FormulaError(`Unexpected character ${JSON.stringify(String.fromCodePoint(source.codePointAt(at)!))} at position ${at}`);
+    if (!m) throw new FormulaError(`Unexpected character ${describeChar(source.codePointAt(at)!)} at position ${at}`);
     if (!m[1]) {
       if (tokens.length >= MAX_TOKENS) throw new FormulaError(`Formula has too many tokens (the limit is ${MAX_TOKENS})`);
       tokens.push({ kind: m[2] ? "number" : m[3] ? "name" : m[4] ? "op" : (m[5] as "(" | ")"), text: m[0], pos: at });
@@ -137,7 +143,7 @@ export function evaluateFormula(formula: Formula, values: Readonly<Record<string
   // Missing inputs come first, in first-use order, so the caller is told what to fill in before any arithmetic can fail.
   const known = new Map<string, number>();
   for (const key of formula.names) {
-    const v = Object.hasOwn(values, key) ? values[key] : undefined;
+    const v = values != null && Object.hasOwn(values, key) ? values[key] : undefined;
     if (typeof v !== "number" || !Number.isFinite(v)) return { ok: false, reason: "missing", key };
     known.set(key, v);
   }
