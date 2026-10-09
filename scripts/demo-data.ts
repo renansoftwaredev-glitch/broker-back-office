@@ -75,6 +75,7 @@ export type DemoClient = {
   key: string;
   name: string;
   packKey: string;
+  packVersion: number; // the loaded pack's version (1)
   timezone: string;
   location: { name: string; address: string; phone: string };
   customBuild: CustomBuild | null;
@@ -419,7 +420,7 @@ const FLAVORS: Record<string, Flavor> = {
       "A competitor quoted a cheaper voice-only plan. Send the booking comparison.",
       "Renewal conversation is due; send the results summary first.",
     ],
-    tasks: ["Send the business breakdown", "Book the proposal call", "Chase the e-signature", "Check the A2P registration status", "Review the soft launch call recordings", "Send the monthly results summary", "Follow up on the intake form"],
+    tasks: ["Send the business breakdown", "Book the proposal call", "Chase the e-signature", "Check the A2P registration status", "Walk the client through the soft launch checklist", "Send the monthly results summary", "Follow up on the intake form"],
     contactCustom: ({ r }) => ({
       buying_role: pick(r, ["Economic buyer", "Economic buyer", "Champion", "User"]),
       time_zone: pick(r, ["America/Chicago", "America/New_York", "America/Denver", "America/Los_Angeles"]),
@@ -646,20 +647,20 @@ const SPECS: Spec[] = [
     // Starter 1,500 + 12 x 497 = 7,464; Growth 2,500 + 12 x 1,497 = 20,464; Complete 5,000 + 12 x 2,997 = 40,964); a renewal is 12 months
     // of the retainer (35,964 and 17,964). The four demo clients appear again in Onboarding, Renewals and Support under their own names.
     deals: [
-      ["sales", "sourced", 7464, "Bayfield Heating & Cooling: Starter plan", { who: "bayfield" }], ["sales", "sourced", 7464, "Ironwood Plumbing: Starter plan", { who: "ironwood" }],
-      ["sales", "contacted", 20464, "Summerlin Roofing: Growth plan", { who: "summerlin" }], ["sales", "contacted", 20464, "Larkspur Family Law: Growth plan", { who: "larkspur" }],
-      ["sales", "replied", 20464, "Redcliff Mechanical: Growth plan", { who: "redcliff" }], ["sales", "demo_done", 7464, "Tideway Plumbing & Drain: Starter plan", { who: "tideway" }],
-      ["sales", "discovery_held", 20464, "Prairie Gate Roofing: Growth plan", { who: "prairie" }], ["sales", "breakdown_delivered", 20464, "Kestrel Air Systems: Growth plan", { who: "kestrel" }],
-      ["sales", "proposal_sent", 40964, "Halvorsen & Pike Injury Law: Complete plan", { who: "halvorsen" }], ["sales", "contract_out", 20464, "Copperline Plumbing: Growth plan", { who: "copperline" }],
-      ["sales", "won", 20464, "Lone Pine Air & Heat: Growth plan", { who: "lonepine" }], ["sales", "won", 7464, "Westbrook Roofing: Starter plan", { who: "westbrook" }],
-      ["sales", "lost", 20464, "Hollis Estate Law: Growth plan", { who: "hollis" }],
-      ["delivery", "paid", 20464, "Lone Pine Air & Heat: onboarding", { who: "lonepine" }], ["delivery", "intake_sent", 7464, "Westbrook Roofing: onboarding", { who: "westbrook" }],
-      ["delivery", "intake_complete", 7464, "Ashgrove Plumbing: onboarding", { who: "ashgrove" }], ["delivery", "compliance_submitted", 20464, "Fairview Climate Control: onboarding", { who: "fairview" }],
-      ["delivery", "build", 20464, "Hartley & Cole Law (Demo): onboarding", { who: "hartley" }], ["delivery", "internal_test", 20464, "Marlow Heating & Air: onboarding", { who: "marlow" }],
-      ["delivery", "client_test", 7464, "Dunmore Roofing: onboarding", { who: "dunmore" }], ["delivery", "soft_launch", 7464, "Pinecrest Plumbing: onboarding", { who: "pinecrest" }],
+      ["sales", "sourced", 7464, "Bayfield Heating & Cooling (Demo): Starter plan", { who: "bayfield" }], ["sales", "sourced", 7464, "Ironwood Plumbing (Demo): Starter plan", { who: "ironwood" }],
+      ["sales", "contacted", 20464, "Summerlin Roofing (Demo): Growth plan", { who: "summerlin" }], ["sales", "contacted", 20464, "Larkspur Family Law (Demo): Growth plan", { who: "larkspur" }],
+      ["sales", "replied", 20464, "Redcliff Mechanical (Demo): Growth plan", { who: "redcliff" }], ["sales", "demo_done", 7464, "Tideway Plumbing & Drain (Demo): Starter plan", { who: "tideway" }],
+      ["sales", "discovery_held", 20464, "Prairie Gate Roofing (Demo): Growth plan", { who: "prairie" }], ["sales", "breakdown_delivered", 20464, "Kestrel Air Systems (Demo): Growth plan", { who: "kestrel" }],
+      ["sales", "proposal_sent", 40964, "Halvorsen & Pike Injury Law (Demo): Complete plan", { who: "halvorsen" }], ["sales", "contract_out", 20464, "Copperline Plumbing (Demo): Growth plan", { who: "copperline" }],
+      ["sales", "won", 20464, "Lone Pine Air & Heat (Demo): Growth plan", { who: "lonepine" }], ["sales", "won", 7464, "Westbrook Roofing (Demo): Starter plan", { who: "westbrook" }],
+      ["sales", "lost", 20464, "Hollis Estate Law (Demo): Growth plan", { who: "hollis" }],
+      ["delivery", "paid", 20464, "Lone Pine Air & Heat (Demo): onboarding", { who: "lonepine" }], ["delivery", "intake_sent", 7464, "Westbrook Roofing (Demo): onboarding", { who: "westbrook" }],
+      ["delivery", "intake_complete", 7464, "Ashgrove Plumbing (Demo): onboarding", { who: "ashgrove" }], ["delivery", "compliance_submitted", 20464, "Fairview Climate Control (Demo): onboarding", { who: "fairview" }],
+      ["delivery", "build", 20464, "Hartley & Cole Law (Demo): onboarding", { who: "hartley" }], ["delivery", "internal_test", 20464, "Marlow Heating & Air (Demo): onboarding", { who: "marlow" }],
+      ["delivery", "client_test", 7464, "Dunmore Roofing (Demo): onboarding", { who: "dunmore" }], ["delivery", "soft_launch", 7464, "Pinecrest Plumbing (Demo): onboarding", { who: "pinecrest" }],
       ["delivery", "live", 20464, "Northside Heating & Air (Demo): onboarding", { who: "northside", lastMonth: true }],
       ["delivery", "live", 7464, "Clearflow Plumbing (Demo): onboarding", { who: "clearflow", lastMonth: true }],
-      ["delivery", "live", 40964, "Summit Roofing (Demo): onboarding", { who: "summit", lastMonth: true }], ["delivery", "stalled", 20464, "Orchard Lane Law: onboarding", { who: "orchard" }],
+      ["delivery", "live", 40964, "Summit Roofing (Demo): onboarding", { who: "summit", lastMonth: true }], ["delivery", "stalled", 20464, "Orchard Lane Law (Demo): onboarding", { who: "orchard" }],
       ["renewals", "upcoming", 35964, "Summit Roofing (Demo): renewal", { who: "summit" }], ["renewals", "renewal_sent", 17964, "Northside Heating & Air (Demo): renewal", { who: "northside" }],
       ["support", "triaged", 0, "Summit Roofing (Demo): add storm-season greeting", { who: "summit" }], ["support", "in_progress", 0, "Northside Heating & Air (Demo): update after-hours greeting", { who: "northside" }],
     ],
@@ -826,20 +827,21 @@ function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, pac
   const consents: DemoConsent[] = [];
   contacts.forEach((contact, i) => {
     const capturedAt = iso(Math.min(now, Date.parse(contact.createdAt) + 5 * 60_000));
-    if (contact.phone && chance(r, 0.65)) consents.push({ contact: i, channel: "sms", status: "granted", source: pick(r, ["Web form", "Phone call", "Text opt-in"]), evidence: "Opt-in recorded when the contact came in.", capturedAt });
-    if (contact.email && chance(r, 0.5)) consents.push({ contact: i, channel: "email", status: "granted", source: "Web form", evidence: "Ticked the email updates box.", capturedAt });
+    if (contact.phone && chance(r, 0.65)) consents.push({ contact: i, channel: "sms", status: "granted", source: pick(r, ["Verbal, on the phone", "Signed paper form", "Entered by staff"]), evidence: "Consent noted by staff when the contact came in.", capturedAt });
+    if (contact.email && chance(r, 0.5)) consents.push({ contact: i, channel: "email", status: "granted", source: "Entered by staff", evidence: "Agreed to email updates; noted by staff.", capturedAt });
   });
   const optedOut = contacts.findIndex((c, i) => c.phone && consents.some((x) => x.contact === i && x.channel === "sms"));
   if (optedOut >= 0) {
     const contact = contacts[optedOut]!;
     if (!contact.tags.includes("do_not_contact")) contact.tags.push("do_not_contact");
-    consents.push({ contact: optedOut, channel: "sms", status: "revoked", source: "Reply STOP", evidence: "Replied STOP to a text.", capturedAt: iso(lerp(Date.parse(contact.createdAt), now, 0.8)) });
+    consents.push({ contact: optedOut, channel: "sms", status: "revoked", source: "Entered by staff", evidence: "Asked not to be texted; noted by staff.", capturedAt: iso(lerp(Date.parse(contact.createdAt), now, 0.8)) });
   }
 
   return {
     key: spec.key,
     name: spec.name,
     packKey: spec.pack,
+    packVersion: pack.version,
     timezone: spec.timeZone,
     location: { name: spec.office.name, address: spec.office.address, phone: phoneIn(r, spec.office.area) },
     customBuild: spec.customBuild ?? null,

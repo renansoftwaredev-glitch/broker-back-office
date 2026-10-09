@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { AppSidebar } from "@/components/app-sidebar";
 import { TopBar } from "@/components/top-bar";
 import { getClients, getPackNames } from "@/lib/data/load";
-import { inDemoAgency, toSidebarClients } from "@/lib/shell";
+import { toSidebarClients } from "@/lib/shell";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 // Defense in depth for full page loads: the proxy is only an optimistic gate. RLS (which also needs aal2) is the real control.
@@ -17,7 +17,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const [clients, packs] = await Promise.all([getClients(), getPackNames()]);
   if (clients.error || packs.error) console.error("could not load the sidebar", { code: (clients.error ?? packs.error)?.code });
   const sidebarClients = toSidebarClients(clients.error ? [] : (clients.data ?? []), packs.error ? [] : (packs.data ?? []));
-  const demo = !clients.error && inDemoAgency(clients.data ?? []);
 
   return (
     <>
@@ -30,7 +29,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <div className="flex flex-1">
         <AppSidebar clients={sidebarClients} />
         <div className="flex min-w-0 flex-1 flex-col">
-          <TopBar email={data.claims.email ?? "Account"} clients={sidebarClients} demo={demo} />
+          <TopBar email={data.claims.email ?? "Account"} clients={sidebarClients} />
           <main id="main" tabIndex={-1} className="flex-1 px-4 pt-7 pb-10 outline-none md:px-8">
             {children}
           </main>

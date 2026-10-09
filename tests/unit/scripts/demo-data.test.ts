@@ -107,6 +107,20 @@ describe("the plan", () => {
     }
   });
 
+  test("every business or deal name in the Trifecta account is marked (Demo), so no invented business passes for a real one", () => {
+    const trifecta = client(clients, "trifecta");
+    expect(trifecta.deals.length).toBeGreaterThan(20);
+    for (const deal of trifecta.deals) expect(deal.name, deal.name).toContain("(Demo)");
+  });
+
+  test("clients are made with the loaded pack's version", () => {
+    for (const c of clients) expect(c.packVersion).toBe(packs.find((p) => p.key === c.packKey)!.version);
+  });
+
+  test("consent records name no channel the app does not have (no replies, forms or recordings)", () => {
+    for (const c of clients) for (const x of c.consents) expect(`${x.source} ${x.evidence}`).not.toMatch(/stop|web form|opt-in|recording/i);
+  });
+
   test("Summit Roofing has a custom build on top of its pack: one pipeline, three fields, two tags", () => {
     const summit = client(clients, "summit");
     const build = summit.customBuild!;

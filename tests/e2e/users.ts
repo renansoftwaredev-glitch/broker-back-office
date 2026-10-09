@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { Secret, TOTP } from "otpauth";
 import type { Database } from "../../src/lib/database.types";
-import { findUserByEmail } from "../../scripts/shared";
+import { findUserByEmail, isLocalUrl } from "../../scripts/shared";
 import { addDays, localDate, localPeriod, wallClockToIso } from "../../src/lib/time";
 
 const need = (name: string) => {
@@ -15,8 +15,8 @@ const need = (name: string) => {
 // These helpers create and delete users, so they only ever talk to a local Supabase.
 function localSupabaseUrl() {
   const url = need("NEXT_PUBLIC_SUPABASE_URL");
-  const host = new URL(url).hostname;
-  if (host !== "127.0.0.1" && host !== "localhost") {
+  if (!isLocalUrl(url)) {
+    const host = URL.canParse(url) ? new URL(url).host : "an address that is not a URL";
     throw new Error(`Refusing to run e2e helpers against ${host}: they create and delete users. Point .env.local at the local Supabase.`);
   }
   return url;
@@ -301,6 +301,19 @@ export async function createMember(email: string, role: "owner" | "admin" | "sta
   const { error: memberError } = await admin.from("agency_members").insert({ agency_id: agencyId, user_id: created.user.id, role });
   if (memberError) throw memberError;
   return { email, password, createdAgencyId };
+}
+
+// Makes an existing user (with their TOTP factor) a staff member of the single ordinary agency too, for a person who reaches both a demo
+// and a real agency. Removing the user removes the membership.
+export async function addToSingleAgency(email: string) {
+  const admin = adminClient();
+  const user = await findUserByEmail(admin, email);
+  if (!user) throw new Error(`No user ${email} to add`);
+  const { data: agencies, error } = await admin.from("agencies").select("id").eq("is_demo", false).limit(2);
+  if (error) throw error;
+  if (agencies.length !== 1) throw new Error("The e2e suite expects a single agency.");
+  const { error: memberError } = await admin.from("agency_members").insert({ agency_id: agencies[0]!.id, user_id: user.id, role: "staff" });
+  if (memberError) throw memberError;
 }
 
 // A client made straight in the database, as if another person had created it in another session. Goes into the single agency

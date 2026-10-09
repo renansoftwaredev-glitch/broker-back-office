@@ -9,7 +9,7 @@
 // owner, so row-level security applies); the sample records are then written with the service role, dated from now in the client's time zone.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { Secret, TOTP } from "otpauth";
@@ -75,7 +75,8 @@ async function createOwner(db: Db): Promise<Owner> {
 
 function writeLogin(owner: Owner): string {
   const file = resolve(LOGIN_FILE);
-  mkdirSync(resolve(".demo"), { recursive: true });
+  mkdirSync(resolve(".demo"), { recursive: true, mode: 0o700 });
+  rmSync(file, { force: true }); // the mode below applies when a file is created, so a file from an earlier run must go first
   writeFileSync(
     file,
     [
@@ -92,6 +93,7 @@ function writeLogin(owner: Owner): string {
       `      ${owner.totpUri}`,
       "",
     ].join("\n"),
+    { mode: 0o600 }, // owner only (the file holds the password)
   );
   return file;
 }
@@ -109,7 +111,7 @@ async function seedClient(db: Db, owner: Owner, agencyId: number, plan: DemoClie
       p_timezone: plan.timezone,
       p_location: plan.location,
       p_pack_key: plan.packKey,
-      p_pack_version: 1,
+      p_pack_version: plan.packVersion,
     }),
     `create ${plan.name}`,
   );

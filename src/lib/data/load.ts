@@ -59,7 +59,7 @@ export const canManageBilling = (roles: MemberRole[], agencyId?: number): boolea
 // The clients the user can see, by name. One query per request, shared by the app shell's sidebar and the client list. The raw result is
 // returned so that each caller decides what a failure means: the list shows the error page, the sidebar goes on with no clients.
 // `agencies(is_demo)` rides along (a to-one embed, filtered by the agencies select policy) so the shell can label a demo workspace
-// without a query of its own; see inDemoAgency in src/lib/shell.ts.
+// without a query of its own; see toSidebarClients and showDemoBadge in src/lib/shell.ts.
 export const getClients = cache(async () => {
   const supabase = await createServerSupabase();
   return supabase.from("clients").select("id, name, timezone, pack_key, pack_version, status, agencies(is_demo)").order("name");
