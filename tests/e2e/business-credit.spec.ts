@@ -114,13 +114,27 @@ test.describe.serial("business credit tradelines", () => {
     const verify = await expand(page, "Record a verified report for Quill");
     await verify.getByLabel("Bureau").selectOption({ label: "Experian" });
     await verify.getByLabel("Date seen on the file").fill("2026-10-02");
-    await verify.getByRole("button", { name: "Record as verified" }).click(); // "No saved report" is the default
-    await expect(quill.getByRole("list", { name: "Verified on file" }).getByRole("listitem")).toHaveText(["Experian, seen Oct 2, 2026 (no report saved)"]);
+    await verify.getByRole("button", { name: "Record as verified" }).click(); // "No saved report" is the default: then say where (FR34)
+    await expect(verify.getByText("Choose the report you saw it on, or say where you saw it")).toBeVisible();
+    await expect(verify.getByLabel("Where you saw it")).toBeFocused();
+    await verify.getByLabel("Where you saw it").fill("Experian business report, pulled by staff");
+    await verify.getByRole("button", { name: "Record as verified" }).click();
+    const quillVerified = quill.getByRole("list", { name: "Verified on file" }).getByRole("listitem");
+    await expect(quillVerified).toHaveText(["Experian, seen Oct 2, 2026: Experian business report, pulled by staff"]);
 
     await expect(tasks.getByText(/Tier 2 opens after/)).toHaveCount(0);
     await tasks.getByRole("button", { name: "Add the 1 task for this stage" }).click();
     await expect(tasks.getByRole("status")).toHaveText("Added 1 task.");
     await expect(tasks.getByText("Apply for tier 2 accounts")).toBeVisible();
     await axe(page);
+
+    // FR35: an owner removes a verified report; Tier 2 closes again
+    const remove = await expand(page, "Remove the Experian report for Quill");
+    await expect(remove).toContainText("The removal is recorded in the audit log.");
+    await remove.getByRole("button", { name: "Remove for good" }).click();
+    await expect(tradelines.getByRole("status").filter({ hasText: "Removed the Experian report for Quill." })).toBeVisible();
+    await expect(quillVerified).toHaveText(["Not seen on a bureau file yet"]);
+    await expect(tasks.getByText("Tier 2 opens after 2 verified tradelines (1 so far)", { exact: true })).toBeVisible();
+    await expect(tasks.getByRole("button", { name: /for this stage$/ })).toHaveCount(0);
   });
 });

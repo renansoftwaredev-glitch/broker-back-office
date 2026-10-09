@@ -90,7 +90,7 @@ insert into document_requests (client_id, link_id, kind, position, title, class)
   select client_id, id, 'document', 1, 'Bank statements', 'bank_statement' from document_links;
 -- business credit: a tradeline per deal (not approved, so no file-check task), and a verified report of it
 insert into tradelines (client_id, opportunity_id, vendor, type) select client_id, id, 'Uline', 'net_terms' from opportunities;
-insert into tradeline_reports (client_id, tradeline_id, bureau, seen_on) select client_id, id, 'dnb', current_date from tradelines;
+insert into tradeline_reports (client_id, tradeline_id, bureau, seen_on, source_note) select client_id, id, 'dnb', current_date, 'D&B file' from tradelines;
 
 create temp table fx as
 select
@@ -347,6 +347,7 @@ select is(
                                  'vault_documents', 'vault_values', 'vault_access_log', 'authorizations') then 'SELECT'
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests') then 'INSERT,SELECT,UPDATE'
+              when c.relname = 'tradeline_reports' then 'DELETE,INSERT,SELECT'
               else 'DELETE,INSERT,SELECT,UPDATE'
             end),
   0::bigint, 'every table has exactly the policy verbs it is meant to allow');

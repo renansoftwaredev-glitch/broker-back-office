@@ -99,7 +99,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
           ? supabase
               .from("tradelines")
               .select(
-                "id, vendor, type, applied_on, approved_on, limit_cents, terms, fee_cents, renewal_on, due_on, paid_on, claimed_bureaus, claim_source, tradeline_reports(bureau, seen_on, vault_document_id)",
+                "id, vendor, type, applied_on, approved_on, limit_cents, terms, fee_cents, renewal_on, due_on, paid_on, claimed_bureaus, claim_source, tradeline_reports(id, bureau, seen_on, vault_document_id, source_note)",
               )
               .match({ ...mine, opportunity_id: id })
               .order("id")
@@ -122,9 +122,11 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     type: t.type as TradelineType,
     claimed_bureaus: t.claimed_bureaus as Bureau[],
     reports: tradeline_reports.map((r) => ({
+      id: r.id,
       bureau: r.bureau as Bureau,
       seen_on: r.seen_on,
       document: r.vault_document_id === null ? null : (fileNames.get(r.vault_document_id) ?? "a saved report"),
+      note: r.source_note,
     })),
   }));
   const fieldDefs = toFieldDefs(rows(defs, "load the custom fields"));
@@ -181,6 +183,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                 today={localDate(new Date(), client.timezone)}
                 tradelines={tradelines}
                 creditReports={documents.filter((d) => d.class === "credit_report" && d.status === "stored").map(({ id, file_name }) => ({ id, file_name }))}
+                canRemove={!!powers?.admin}
               />
             </Section>
           )}

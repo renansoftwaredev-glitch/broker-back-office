@@ -787,14 +787,14 @@ isOneToOne: false
                   ]
                 },"tradeline_reports": {
                   Row: {
-                    "bureau": string,"client_id": number,"created_at": string,"id": number,"seen_on": string,"tradeline_id": number,"updated_at": string,"vault_document_id": number | null
+                    "bureau": string,"client_id": number,"created_at": string,"id": number,"seen_on": string,"source_note": string | null,"tradeline_id": number,"updated_at": string,"vault_document_id": number | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "bureau": string,"client_id": number,"created_at"?: string,"id"?: never,"seen_on": string,"tradeline_id": number,"updated_at"?: string,"vault_document_id"?: number | null
+                    "bureau": string,"client_id": number,"created_at"?: string,"id"?: never,"seen_on": string,"source_note"?: string | null,"tradeline_id": number,"updated_at"?: string,"vault_document_id"?: number | null
                   }
                   Update: {
-                    "bureau"?: string,"client_id"?: number,"created_at"?: string,"id"?: never,"seen_on"?: string,"tradeline_id"?: number,"updated_at"?: string,"vault_document_id"?: number | null
+                    "bureau"?: string,"client_id"?: number,"created_at"?: string,"id"?: never,"seen_on"?: string,"source_note"?: string | null,"tradeline_id"?: number,"updated_at"?: string,"vault_document_id"?: number | null
                   }
                   Relationships: [
                     {

@@ -2,15 +2,16 @@
 
 import { z } from "zod";
 import { one } from "@/lib/data/load";
-import { BUREAU_LABELS, BUREAUS, type Bureau, TRADELINE_TYPES, type TradelineType } from "@/lib/funding/tradelines";
+import { BUREAU_LABELS, BUREAUS, type Bureau, TRADELINE_TYPES, TRADELINE_WORDS, type TradelineType } from "@/lib/funding/tradelines";
 import { MAX_VALUE_CENTS, toCents } from "@/lib/money";
 import { localDate } from "@/lib/time";
-import { attempt, begin, dbFailure, fail, invalid, recordId, requiredText, writtenId } from "./common";
+import { attempt, begin, dbFailure, fail, invalid, recordId, requiredText, type Supabase, writtenId } from "./common";
 import type { ActionResult } from "./result";
 
 // Tradelines on a business credit deal (Funding Task 14, spec §4.3). The vendor's claim and the verified reports are separate writes to
 // separate tables; nothing here turns a claim into a verification. The database adds the file-check task when a tradeline is approved
-// and closes it on the first verified report (tradeline_check_task, tradeline_report_closes_check).
+// and closes it on the first verified report (tradeline_check_task, tradeline_report_closes_check). A verified report names its source
+// (FR34); only owners and admins remove a tradeline or a report, and the database records each removal (FR35).
 
 // The text of each form field, as typed. Money is in dollars here and in cents in the database.
 export type TradelineInput = {
@@ -111,24 +112,34 @@ export async function saveTradeline(input: TradelineInput): Promise<ActionResult
   });
 }
 
-const reportSchema = z.object({
-  tradeline_id: recordId(),
-  bureau: z.enum(BUREAUS, { error: "Choose D&B, Experian or Equifax" }),
-  seen_on: z.string().trim().refine(isDay, "Use a date"),
-  vault_document_id: recordId().nullable(),
-});
+const reportSchema = z
+  .object({
+    tradeline_id: recordId(),
+    bureau: z.enum(BUREAUS, { error: "Choose D&B, Experian or Equifax" }),
+    seen_on: z.string().trim().refine(isDay, "Use a date"),
+    vault_document_id: recordId().nullable(),
+    source_note: optional(200),
+  })
+  // FR34: the report it was seen on, or where it was seen
+  .refine((r) => r.vault_document_id !== null || r.source_note !== null, { path: ["source_note"], error: TRADELINE_WORDS.sourceMissing });
 
 // Records that the tradeline was seen on a bureau's file: the bureau, the date it was seen (today or earlier, in the client's time zone)
-// and, when saved, the credit report it was seen on (a stored credit report of the same client). One row per bureau.
+// and its source: the credit report it was seen on (a stored credit report of the same deal), or a note saying where. One row per bureau;
+// a report is never edited (removed and recorded again).
 export async function recordTradelineReport(input: {
   tradeline_id: number;
   bureau: "dnb" | "experian" | "equifax";
   seen_on: string;
   vault_document_id: number | null;
+  source_note: string;
 }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(reportSchema, input);
-    const { data: tradeline, error } = await supabase.from("tradelines").select("id, client_id, clients(timezone)").eq("id", data.tradeline_id).maybeSingle();
+    const { data: tradeline, error } = await supabase
+      .from("tradelines")
+      .select("id, client_id, opportunity_id, clients(timezone)")
+      .eq("id", data.tradeline_id)
+      .maybeSingle();
     if (error) throw dbFailure(error, "read the tradeline");
     const client = one(tradeline?.clients);
     if (!tradeline || !client) throw fail("Tradeline not found.");
@@ -139,6 +150,7 @@ export async function recordTradelineReport(input: {
         .from("vault_documents")
         .select("id")
         .eq("client_id", tradeline.client_id)
+        .eq("opportunity_id", tradeline.opportunity_id)
         .eq("id", data.vault_document_id)
         .eq("class", "credit_report")
         .eq("status", "stored")
@@ -149,9 +161,44 @@ export async function recordTradelineReport(input: {
 
     const { data: rows, error: writeError } = await supabase
       .from("tradeline_reports")
-      .insert({ client_id: tradeline.client_id, tradeline_id: tradeline.id, bureau: data.bureau, seen_on: data.seen_on, vault_document_id: data.vault_document_id })
+      .insert({
+        client_id: tradeline.client_id,
+        tradeline_id: tradeline.id,
+        bureau: data.bureau,
+        seen_on: data.seen_on,
+        vault_document_id: data.vault_document_id,
+        source_note: data.source_note,
+      })
       .select("id");
     if (writeError?.code === "23505") throw fail(`${BUREAU_LABELS[data.bureau]} is already verified for this tradeline.`);
     return writtenId(rows, writeError, "record the verified report", "Tradeline not found.");
+  });
+}
+
+// ---------------------------------------------------------------- removing (FR35)
+
+const removeSchema = z.object({ client_id: recordId(), id: recordId() });
+
+// Owners and admins only (the database's delete policy says the same); the removal trigger writes the audit row. A tradeline's verified
+// reports go with it; when a tradeline's last report goes, its file-check task opens again.
+async function remove(supabase: Supabase, table: "tradelines" | "tradeline_reports", clientId: number, id: number, onlyAdmins: string) {
+  const { data: powers, error } = await supabase.rpc("client_powers", { p_client_id: clientId });
+  if (error) throw dbFailure(error, "check your role");
+  if (!powers?.[0]?.admin) throw fail(onlyAdmins);
+  const { data: rows, error: deleteError } = await supabase.from(table).delete().match({ client_id: clientId, id }).select("id");
+  return writtenId(rows, deleteError, "remove it", "Not found.");
+}
+
+export async function removeTradeline(input: { client_id: number; id: number }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(removeSchema, input);
+    return remove(supabase, "tradelines", data.client_id, data.id, TRADELINE_WORDS.onlyAdminsTradeline);
+  });
+}
+
+export async function removeTradelineReport(input: { client_id: number; id: number }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(removeSchema, input);
+    return remove(supabase, "tradeline_reports", data.client_id, data.id, TRADELINE_WORDS.onlyAdminsReport);
   });
 }

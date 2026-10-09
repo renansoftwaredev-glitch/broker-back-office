@@ -83,7 +83,7 @@ insert into document_requests (client_id, link_id, kind, position, title, class)
   select client_id, id, 'document', 1, 'Bank statements', 'bank_statement' from document_links;
 -- business credit: a tradeline per deal (not approved, so no file-check task), and a verified report of it
 insert into tradelines (client_id, opportunity_id, vendor, type) select client_id, id, 'Uline', 'net_terms' from opportunities;
-insert into tradeline_reports (client_id, tradeline_id, bureau, seen_on) select client_id, id, 'dnb', current_date from tradelines;
+insert into tradeline_reports (client_id, tradeline_id, bureau, seen_on, source_note) select client_id, id, 'dnb', current_date, 'D&B file' from tradelines;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',

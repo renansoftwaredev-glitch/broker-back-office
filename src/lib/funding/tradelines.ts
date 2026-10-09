@@ -24,18 +24,33 @@ export const TRADELINE_TYPE_LABELS: Record<TradelineType, string> = {
 export const BUSINESS_CREDIT = "business_credit";
 export const TIER2_STAGE = "tier_2";
 
-// The staff copy of the tradelines panel.
+// The staff copy of the tradelines panel and its actions (the claims test reads every entry).
 export const TRADELINE_WORDS = {
   intro: "What a vendor says it reports and what you saw on a bureau file stay apart. Only a file you saw counts as verified.",
   claimed: "Claimed by the vendor",
   vendorSays: "Vendor says",
   noClaim: "The vendor has not said",
   claimSource: "Source of the claim",
+  claimHint: "A vendor's claim is not counted. Record a bureau as verified only once you see the tradeline on its file.",
   verified: "Verified on file",
   notSeen: "Not seen on a bureau file yet",
-  noReport: "no report saved",
   expected: "Expected to appear by",
+  approvedHint: `Adds a task to check the bureau files ${TRADELINE_EXPECTED_DAYS} days later.`,
   none: "No tradelines yet.",
+  record: "Record as verified",
+  // FR34: a verified report names its source
+  sourceLabel: "Where you saw it",
+  sourceHint: "For example: Experian business report, pulled by staff",
+  sourceMissing: "Choose the report you saw it on, or say where you saw it",
+  noDocument: "No credit report is saved on this deal yet. Upload it under Documents to link it here, or say where you saw it.",
+  // FR35: owners and admins remove, and the removal is audited
+  remove: (what: string) => `Remove ${what}`,
+  removeReport: "This cannot be undone. The removal is recorded in the audit log.",
+  removeTradeline: "Its verified reports go with it. This cannot be undone. The removal is recorded in the audit log.",
+  removeButton: "Remove for good",
+  removed: (what: string) => `Removed ${what}.`,
+  onlyAdminsTradeline: "Only owners and admins can remove a tradeline.",
+  onlyAdminsReport: "Only owners and admins can remove a verified report.",
 };
 
 // "Expected to appear by" is the approval plus TRADELINE_EXPECTED_DAYS, labelled as an estimate (Nav: 1 to 3 billing cycles, BC §2.3, 3P).

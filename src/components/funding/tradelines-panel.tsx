@@ -6,9 +6,9 @@ import { Collapsible } from "@/components/collapsible";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
-import { recordTradelineReport, saveTradeline } from "@/lib/actions/tradelines";
+import type { ActionResult } from "@/lib/actions/result";
+import { recordTradelineReport, removeTradeline, removeTradelineReport, saveTradeline } from "@/lib/actions/tradelines";
 import { formatMoney } from "@/lib/format";
-import { TRADELINE_EXPECTED_DAYS } from "@/lib/funding/thresholds";
 import {
   BUREAU_LABELS, BUREAUS, type Bureau, EXPECTED_NOTE, expectedBy, TRADELINE_TYPE_LABELS, TRADELINE_TYPES, TRADELINE_WORDS as W, type TradelineType,
 } from "@/lib/funding/tradelines";
@@ -27,7 +27,8 @@ export type TradelineRow = {
   paid_on: string | null;
   claimed_bureaus: Bureau[];
   claim_source: string | null;
-  reports: { bureau: Bureau; seen_on: string; document: string | null }[]; // document: the report's file name, null when none was saved
+  // document: the file name of the report it was seen on; note: where it was seen, when no report is saved (FR34)
+  reports: { id: number; bureau: Bureau; seen_on: string; document: string | null; note: string | null }[];
 };
 type CreditReport = { id: number; file_name: string };
 
@@ -39,20 +40,25 @@ const box = "size-4 shrink-0 accent-primary";
 
 // Tradelines on a business credit deal (Funding Task 14, spec §4.3). Each shows two lists that never merge: the bureaus the vendor says it
 // reports to, and the bureaus it was seen on (verified on file, with the date and the report). Only the second counts. An approved
-// tradeline shows when it is expected on the file: approval + 90 days, a vendor-reported estimate.
+// tradeline shows when it is expected on the file: approval + 90 days, a vendor-reported estimate. Owners and admins (canRemove) remove a
+// tradeline or a verified report, after a confirm step; the database records each removal (FR35).
 export function TradelinesPanel({
   clientId,
   opportunityId,
   today,
   tradelines,
   creditReports,
+  canRemove,
 }: {
   clientId: number;
   opportunityId: number;
   today: string; // the client's local date: the default "date seen"
   tradelines: TradelineRow[];
   creditReports: CreditReport[]; // the deal's stored credit reports, to say which one a bureau was seen on
+  canRemove: boolean;
 }) {
+  // a removed item leaves the page, so its result is said here
+  const [status, setStatus] = useState("");
   return (
     <div className="flex flex-col gap-4">
       <p className="meta">{W.intro}</p>
@@ -60,9 +66,21 @@ export function TradelinesPanel({
         <p className="meta">{W.none}</p>
       ) : (
         tradelines.map((tradeline) => (
-          <TradelineItem key={tradeline.id} clientId={clientId} opportunityId={opportunityId} today={today} tradeline={tradeline} creditReports={creditReports} />
+          <TradelineItem
+            key={tradeline.id}
+            clientId={clientId}
+            opportunityId={opportunityId}
+            today={today}
+            tradeline={tradeline}
+            creditReports={creditReports}
+            canRemove={canRemove}
+            onRemoved={setStatus}
+          />
         ))
       )}
+      <p role="status" className="min-h-5 text-sm">
+        {status}
+      </p>
       <Collapsible flat title="Add a tradeline">
         <TradelineForm clientId={clientId} opportunityId={opportunityId} tradeline={null} />
       </Collapsible>
@@ -70,12 +88,14 @@ export function TradelinesPanel({
   );
 }
 
-function TradelineItem({ clientId, opportunityId, today, tradeline: t, creditReports }: {
+function TradelineItem({ clientId, opportunityId, today, tradeline: t, creditReports, canRemove, onRemoved }: {
   clientId: number;
   opportunityId: number;
   today: string;
   tradeline: TradelineRow;
   creditReports: CreditReport[];
+  canRemove: boolean;
+  onRemoved: (status: string) => void;
 }) {
   const id = `tl-${t.id}`;
   const facts: [string, string | null][] = [
@@ -90,6 +110,7 @@ function TradelineItem({ clientId, opportunityId, today, tradeline: t, creditRep
   ];
   const shown = facts.filter((fact): fact is [string, string] => !!fact[1]);
   const open = BUREAUS.filter((bureau) => !t.reports.some((r) => r.bureau === bureau));
+  const reports = BUREAUS.flatMap((bureau) => t.reports.filter((r) => r.bureau === bureau));
 
   return (
     <article aria-labelledby={`${id}-name`} className="flex flex-col gap-3 rounded-md border p-4">
@@ -137,9 +158,9 @@ function TradelineItem({ clientId, opportunityId, today, tradeline: t, creditRep
             {t.reports.length === 0 ? (
               <li className="text-muted-foreground">{W.notSeen}</li>
             ) : (
-              BUREAUS.flatMap((bureau) => t.reports.filter((r) => r.bureau === bureau)).map((r) => (
+              reports.map((r) => (
                 <li key={r.bureau} className="break-words">
-                  {`${BUREAU_LABELS[r.bureau]}, seen ${day(r.seen_on)}${r.document ? `, on ${r.document}` : ` (${W.noReport})`}`}
+                  {`${BUREAU_LABELS[r.bureau]}, seen ${day(r.seen_on)}${r.document ? `, on ${r.document}` : r.note ? `: ${r.note}` : ""}`}
                 </li>
               ))
             )}
@@ -155,6 +176,30 @@ function TradelineItem({ clientId, opportunityId, today, tradeline: t, creditRep
       <Collapsible flat title={`Edit ${t.vendor}`}>
         <TradelineForm clientId={clientId} opportunityId={opportunityId} tradeline={t} />
       </Collapsible>
+      {canRemove && (
+        <>
+          {reports.map((r) => {
+            const what = `the ${BUREAU_LABELS[r.bureau]} report for ${t.vendor}`;
+            return (
+              <RemoveControl
+                key={r.id}
+                id={`${id}-report-${r.id}-remove`}
+                title={W.remove(what)}
+                text={W.removeReport}
+                run={() => removeTradelineReport({ client_id: clientId, id: r.id })}
+                onRemoved={() => onRemoved(W.removed(what))}
+              />
+            );
+          })}
+          <RemoveControl
+            id={`${id}-remove`}
+            title={W.remove(t.vendor)}
+            text={W.removeTradeline}
+            run={() => removeTradeline({ client_id: clientId, id: t.id })}
+            onRemoved={() => onRemoved(W.removed(t.vendor))}
+          />
+        </>
+      )}
     </article>
   );
 }
@@ -213,7 +258,7 @@ function TradelineForm({ clientId, opportunityId, tradeline: t }: { clientId: nu
       </SelectField>
       <div className="grid gap-3 sm:grid-cols-2">
         <TextField label="Applied on" type="date" {...field("applied_on")} defaultValue={t?.applied_on ?? ""} />
-        <TextField label="Approved on" type="date" {...field("approved_on")} defaultValue={t?.approved_on ?? ""} hint={`Adds a task to check the bureau files ${TRADELINE_EXPECTED_DAYS} days later.`} />
+        <TextField label="Approved on" type="date" {...field("approved_on")} defaultValue={t?.approved_on ?? ""} hint={W.approvedHint} />
         <TextField label="Credit limit" inputMode="decimal" {...field("limit")} defaultValue={dollars(t?.limit_cents ?? null)} hint="In dollars, for example 5000" />
         <TextField label="Terms" {...field("terms")} defaultValue={t?.terms ?? ""} maxLength={200} hint="For example: Net 30" />
         <TextField label="Fee" inputMode="decimal" {...field("fee")} defaultValue={dollars(t?.fee_cents ?? null)} hint="In dollars; leave blank if none" />
@@ -224,7 +269,7 @@ function TradelineForm({ clientId, opportunityId, tradeline: t }: { clientId: nu
       <fieldset className="flex flex-col gap-2" aria-describedby={claimError ? `${p}claimed-error` : `${p}claimed-hint`}>
         <legend className="text-sm font-medium">Bureaus the vendor says it reports to</legend>
         <p id={`${p}claimed-hint`} className="text-sm text-muted-foreground">
-          A vendor&apos;s claim is not counted. Record a bureau as verified only once you see the tradeline on its file.
+          {W.claimHint}
         </p>
         <div className="flex flex-wrap gap-x-5 gap-y-2">
           {BUREAUS.map((bureau) => (
@@ -265,7 +310,13 @@ function ReportForm({ tradelineId, bureaus, today, creditReports }: { tradelineI
     const bureau = String(data.get(`${p}bureau`) ?? "") as Bureau;
     setStatus("");
     const saved = await submit(() =>
-      recordTradelineReport({ tradeline_id: tradelineId, bureau, seen_on: String(data.get(`${p}seen_on`) ?? ""), vault_document_id: document ? Number(document) : null }),
+      recordTradelineReport({
+        tradeline_id: tradelineId,
+        bureau,
+        seen_on: String(data.get(`${p}seen_on`) ?? ""),
+        vault_document_id: document ? Number(document) : null,
+        source_note: String(data.get(`${p}source_note`) ?? ""),
+      }),
     );
     if (!saved) return;
     setStatus(`Recorded ${BUREAU_LABELS[bureau] ?? "the bureau"} as verified.`);
@@ -289,7 +340,7 @@ function ReportForm({ tradelineId, bureaus, today, creditReports }: { tradelineI
         id={`${p}document`}
         defaultValue=""
         error={fieldErrors.vault_document_id ?? null}
-        hint={creditReports.length === 0 ? "No credit report is saved on this deal yet. Upload it under Documents to link it here." : undefined}
+        hint={creditReports.length === 0 ? W.noDocument : undefined}
       >
         <option value="">No saved report</option>
         {creditReports.map((report) => (
@@ -298,15 +349,51 @@ function ReportForm({ tradelineId, bureaus, today, creditReports }: { tradelineI
           </option>
         ))}
       </SelectField>
+      <TextField label={W.sourceLabel} id={`${p}source_note`} maxLength={200} hint={W.sourceHint} error={fieldErrors.source_note ?? null} />
       <FormError id={`${p}error`} message={error} />
       <p role="status" className="min-h-5 text-sm">
         {status}
       </p>
       <div>
         <Button type="submit" disabled={busy}>
-          Record as verified
+          {W.record}
         </Button>
       </div>
     </form>
+  );
+}
+
+// ---------------------------------------------------------------- removing (FR35)
+
+// A disclosure that says what removing means, then removes for good. The page refreshes without the item, so the panel says the result.
+function RemoveControl({ id, title, text, run, onRemoved }: {
+  id: string;
+  title: string;
+  text: string;
+  run: () => Promise<ActionResult<{ id: number }>>;
+  onRemoved: () => void;
+}) {
+  const router = useRouter();
+  const { busy, error, submit } = useSubmit();
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!(await submit(run))) return;
+    onRemoved();
+    router.refresh();
+  }
+
+  return (
+    <Collapsible flat title={title}>
+      <form method="post" onSubmit={onSubmit} className="flex flex-col gap-2">
+        <p className="text-sm">{text}</p>
+        <div>
+          <Button type="submit" variant="outline" disabled={busy}>
+            {W.removeButton}
+          </Button>
+        </div>
+        <FormError id={`${id}-error`} message={error} />
+      </form>
+    </Collapsible>
   );
 }
