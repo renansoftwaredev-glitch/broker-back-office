@@ -98,11 +98,12 @@ test("a section with no data keeps its h2 and shows one line (F15)", () => {
 });
 
 test("options show grouped priced lines, bold subtotals, the totals per month and for 12 months, live within (PG17) and Price valid if signing by (PG1)", () => {
-  for (const text of ["Option A: Growth", "Your new platform", "<strong>$1,497.00</strong>", "Total per location, per month", "Per location for 12 months", "$17,964.00", "$5,964.00", "Live within 7 days of signing (by Oct 16, 2026 if you sign today)", "Price valid if signing by Nov 8, 2026"])
+  for (const text of ["Option A: Growth", "Your new platform", "<strong>$1,497.00</strong>", "Total per location, per month", "Per location for 12 months", "$17,964.00", "$5,964.00", "Live within 7 days of signing (by Oct 16, 2026 if signed on Oct 9, 2026)", "Price valid if signing by Nov 8, 2026"])
     expect(html, text).toContain(text);
   expect(html).not.toContain("Live by");
+  expect(html).not.toContain("if you sign today"); // PG17b: the date is the send day's, true on any later read
   const oneDay = render(contentOf({ offer: { ...offer, terms: { ...offer.terms, onboarding_days: 1 } } }));
-  expect(oneDay).toContain("Live within 1 day of signing (by Oct 10, 2026 if you sign today)");
+  expect(oneDay).toContain("Live within 1 day of signing (by Oct 10, 2026 if signed on Oct 9, 2026)");
   expect(html).not.toContain("Estimate follow-up"); // its module is planned: hidden
   for (const text of ["Option B: Starter", "Option A: Growth, per location, per month", 'scope="rowgroup"', "Every lead in one place: what", "Every lead in one place: why", "Setup per location", "$2,500.00", "Annual prepay"])
     expect(html, text).toContain(text);
@@ -110,6 +111,14 @@ test("options show grouped priced lines, bold subtotals, the totals per month an
   // F22a: the agency's own prices carry no label.
   const options = html.slice(html.indexOf('id="options"'), html.indexOf('id="guarantee"'));
   for (const word of ["Your figure", "Computed", "Assumption", "Source "]) expect(options, word).not.toContain(word);
+});
+
+test("a frozen snapshot from before PG17, with no live_within_days, still renders its Live by date", () => {
+  const older = structuredClone(content);
+  for (const o of [older.options!.a, older.options!.b]) delete o.live_within_days;
+  const markup = render(older);
+  expect(count(markup, "Live by Oct 16, 2026")).toBe(2);
+  expect(markup).not.toMatch(/undefined|Live within/);
 });
 
 test("a free line reads Included, and more than one location shows the figures for all of them", () => {

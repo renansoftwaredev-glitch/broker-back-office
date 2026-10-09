@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { MODULE_KEYS, MODULES } from "@/lib/proposals/modules";
+import { MODULE_KEYS, MODULES, TEXT_BACK_MESSAGE } from "@/lib/proposals/modules";
 import { centsToText, DEFAULT_OFFER, MAX_PRICE_CENTS, offerFormSchema, offerReady, offerSchema, toOfferForm, usdExact, type OfferFormValues } from "@/lib/proposals/offer";
 
 type FormPlan = OfferFormValues["plans"]["starter"];
@@ -14,7 +14,6 @@ const form: OfferFormValues = { plans: {
 const withGrowth = (groups: FormPlan["groups"], monthly = "1497") => ({ ...form, plans: { ...form.plans, growth: plan("Growth", monthly, "2500", groups) } });
 const issues = (values: OfferFormValues) => { const r = offerFormSchema.safeParse(values); return r.success ? [] : r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`); };
 const planned = MODULE_KEYS.find((k) => MODULES[k].status === "planned")!; // stays valid when more modules go live
-const TEXT_BACK_MESSAGE = "Missed-call text-back is on hold until counsel confirms it.";
 
 test("the form becomes cents, basis points and whole numbers", () => {
   const r = offerFormSchema.safeParse(form);

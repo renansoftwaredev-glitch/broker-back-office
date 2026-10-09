@@ -175,7 +175,12 @@ export function ProposalView({
     return (
       <div key={o.key}>
         <Sub className={H3}>{`${o.label}: ${o.name}`}</Sub>
-        <p className="mt-1">{`Live within ${o.live_within_days} ${o.live_within_days === 1 ? "day" : "days"} of signing (by ${day(o.live_by)} if you sign today)`}</p>
+        {/* PG17b: the date counts from the send day, so it says so. A snapshot frozen before PG17 has no day count and keeps "Live by". */}
+        <p className="mt-1">
+          {typeof o.live_within_days === "number"
+            ? `Live within ${o.live_within_days} ${o.live_within_days === 1 ? "day" : "days"} of signing (by ${day(o.live_by)} if signed on ${day(c.date)})`
+            : `Live by ${day(o.live_by)}`}
+        </p>
         {o.live_by_note && <p className={SMALL}>{o.live_by_note}</p>}
         <p>{`Price valid if signing by ${day(validUntil)}`}</p>
         <table className={TABLE}>

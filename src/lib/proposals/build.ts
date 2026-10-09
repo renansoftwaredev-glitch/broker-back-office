@@ -58,7 +58,7 @@ const TEST_KIND = "test calls we placed";
 
 export type ModuleStatus = { key: ModuleKey; name: string; status: "live" | "planned"; delivered_on: "trifecta" | "managed_stack" | null; roadmap: string };
 // PG17: live within `live_within_days` of signing, which holds for any signing day; `live_by` is the send day plus those days, the date for
-// a prospect who signs on the day it was sent.
+// a prospect who signs on the day it was sent (PG17b). Optional because a frozen snapshot sent before PG17 has only `live_by`.
 export type PlanOption = {
   key: PlanKey;
   label: "Option A" | "Option B";
@@ -67,7 +67,7 @@ export type PlanOption = {
   term: string;
   groups: OptionGroup[];
   prices: OptionPrices;
-  live_within_days: number;
+  live_within_days?: number;
   live_by: string;
   live_by_note: string | null;
 };
