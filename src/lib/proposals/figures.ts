@@ -45,6 +45,13 @@ export const showValue = (l: Pick<Labelled, "value" | "unit">): string =>
 // Headline ranges round down to the nearest $100 (spec §5).
 export const floorTo100 = (cents: number): number => Math.floor(cents / 10_000) * 10_000;
 
+// The rounding rules (plan: Rounding), shared with the what-if (Task 13) so the same figures always give the same cents.
+// Money rounds once to whole dollars, hours to one decimal; `+ 0` turns -0 into 0.
+export const dollarsToCents = (dollars: number): number => Math.round(dollars) * 100 + 0;
+export const roundHours = (hours: number): number => Math.round(hours * 10) / 10 + 0;
+// Hours × an hourly wage in cents, in integers (tenths of an hour × cents), rounded once to whole dollars.
+export const hoursCost = (hours: number, wageCents: number): number => Math.round((Math.round(hours * 10) * wageCents) / 1000) * 100 + 0;
+
 const computed = (value: number, unit: Unit, formula: string): Labelled => ({ value, unit, kind: "computed", formula });
 
 // `basis` is the effective basis: "business" once the prospect gave the figure (PG8), so estimateRestsOnAssumption reads these.
@@ -119,8 +126,7 @@ export function computeEstimate(est: RoiEstimate, roi: RoiBlock, inputs: Map<str
     }
     const result = evaluateFormula(formula, values);
     if (!result.ok) return fail(result.reason, result.reason === "missing" ? result.key : "");
-    // Rounded once (plan: Rounding): money to whole dollars, hours to one decimal. `+ 0` turns -0 into 0.
-    const value = est.section === "money" ? Math.round(result.value) * 100 + 0 : Math.round(result.value * 10) / 10 + 0;
+    const value = est.section === "money" ? dollarsToCents(result.value) : roundHours(result.value);
     if (!Number.isSafeInteger(est.section === "money" ? value : Math.round(value * 10))) return fail("overflow");
     cases[c] = computed(value, est.section === "money" ? "money" : "hours", renderFormula(formula, (key) => showValue(at(key)!)));
   }
@@ -167,8 +173,8 @@ export function sumRange(items: Range[], formula: string): Range | null {
   return { conservative: computed(sum("conservative"), unit, formula), base: computed(sum("base"), unit, formula) };
 }
 
-// PG3: dollars appear only when the wage is shown (cost ÷ hours would reveal it), and only when there is a wage (F12). PG5b: a wage
-// that is still our assumption gives dollars only when the estimate is switched on (`shown`), and the result is then an assumption.
+// PG3: dollars appear only when the wage is shown (cost ÷ hours would reveal it), and only when there is a wage (F12). PG5b: when the
+// hours or the wage are still our assumption, dollars appear only once the estimate is switched on (`shown`), labelled as an assumption.
 export function timeGivenBack(
   est: Estimate,
   wage: ResolvedInput,
@@ -177,16 +183,14 @@ export function timeGivenBack(
   shown: boolean,
 ): { hours: Range; cost: Range | null; wage: Range | null; capped: boolean; assumption: boolean } {
   const cap = (l: Labelled): Labelled =>
-    staffHours === null ? l : computed(Math.min(l.value, staffHours), "hours", `the lower of ${showValue(l)} and the ${showValue({ value: staffHours, unit: "hours" })} your team gave`);
+    staffHours === null ? l : computed(roundHours(Math.min(l.value, staffHours)), "hours", `the lower of ${showValue(l)} and the ${showValue({ value: roundHours(staffHours), unit: "hours" })} your team gave`);
   const hours = { conservative: cap(est.conservative), base: cap(est.base) };
   const capped = staffHours !== null && (est.conservative.value > staffHours || est.base.value > staffHours);
   const hasWage = wage.conservative !== null && wage.base !== null;
-  const wageAssumed = wage.basis === "assumption";
-  if (!showWage || !hasWage || (wageAssumed && !shown)) return { hours, cost: null, wage: null, capped, assumption: est.assumption };
-  // Integer maths: tenths of an hour × cents, rounded once to whole dollars.
-  const cost = (c: "conservative" | "base"): Labelled =>
-    computed(Math.round((Math.round(hours[c].value * 10) * wage[c]!.value) / 1000) * 100, "money", `${showValue(hours[c])} × ${usd(wage[c]!.value)}`);
-  return { hours, cost: { conservative: cost("conservative"), base: cost("base") }, wage: { conservative: wage.conservative!, base: wage.base! }, capped, assumption: est.assumption || wageAssumed };
+  const assumption = est.assumption || wage.basis === "assumption";
+  if (!showWage || !hasWage || (assumption && !shown)) return { hours, cost: null, wage: null, capped, assumption: est.assumption };
+  const cost = (c: "conservative" | "base"): Labelled => computed(hoursCost(hours[c].value, wage[c]!.value), "money", `${showValue(hours[c])} × ${usd(wage[c]!.value)}`);
+  return { hours, cost: { conservative: cost("conservative"), base: cost("base") }, wage: { conservative: wage.conservative!, base: wage.base! }, capped, assumption };
 }
 
 export type SoftwareStatus = "replaced" | "planned" | "connect" | "stays";
@@ -212,8 +216,13 @@ export function softwareSection(
     const name = row ? row.tool : t.name;
     const plan = row ? row.plan : t.plan;
     const named = plan ? `${name} (${plan})` : name;
-    // Catalog prices multiply by the quantity only when priced per user or seat (Task 2); a typed figure is per unit (F13).
-    const qty = row && !row.per_user ? 1 : t.quantity;
+    // A catalog row's quantity counts users or seats, so it must be 1 unless the row is priced per user (Task 2). A typed figure is per
+    // unit and the quantity multiplies it (F13).
+    if (row && !row.per_user && t.quantity > 1) {
+      errors.push(`${named}: this tool is priced per account, not per user. Set the quantity to 1.`);
+      continue;
+    }
+    const qty = t.quantity;
 
     let price: number;
     let cost: Labelled;
@@ -264,7 +273,7 @@ export function softwareSection(
     const replaced = status === "replaced";
     rows.push({
       tool: name,
-      plan: qty > 1 ? `${plan}, ${qty} × ${usd(price)}` : plan,
+      plan: qty > 1 ? [plan, `${qty} × ${usd(price)}`].filter(Boolean).join(", ") : plan,
       cost,
       price_label: t.monthly === null && row ? priceLabel(row) : null,
       status,

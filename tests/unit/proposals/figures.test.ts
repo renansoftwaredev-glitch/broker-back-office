@@ -3,19 +3,23 @@ import { loadAllPacks } from "@/lib/packs/load";
 import type { RoiBlock } from "@/lib/packs/schema";
 import { CATALOG } from "@/lib/proposals/catalog";
 import type { DraftTool, OwnFigure } from "@/lib/proposals/draft";
+import { evaluateFormula, parseFormula } from "@/lib/proposals/formula";
 import { MODULE_KEYS, MODULES, type ModuleKey, type ModuleRegistry } from "@/lib/proposals/modules";
 import { usdExact, type OfferPlan } from "@/lib/proposals/offer";
 import {
   afterTrifecta,
   citations,
   computeEstimate,
+  dollarsToCents,
   estimateShown,
   floorTo100,
+  hoursCost,
   labelWord,
   optionPrices,
   pct,
   planGroups,
   resolveInputs,
+  roundHours,
   showValue,
   softwareSection,
   sumRange,
@@ -98,6 +102,26 @@ test("a result too large to compute is labelled and never counted (PG4)", () => 
   expect(run("tiny", { count_a: `1${"0".repeat(15)}`, price: "1000000" }, "e", tiny("count_a * price"))).toEqual({ ok: false, reason: "overflow", why });
 });
 
+test("units is null when the unit input is not used, or is zero", () => {
+  const unused = run("tiny", { count_a: "5", count_b: "2" }, "e", tiny("count_a * count_b")); // price left blank
+  expect(unused.ok && [unused.estimate.conservative.value, unused.estimate.units]).toEqual([1_000, null]);
+  const zero = run("tiny", { count_a: "5", price: "0" }, "e", tiny("count_a * price"));
+  expect(zero.ok && [zero.estimate.base.value, zero.estimate.units]).toEqual([0, null]);
+  // A blank unit input that the formula uses leaves the estimate out, so no ratio is ever NaN.
+  expect(run("tiny", { count_a: "5" }, "e", tiny("count_a * price"))).toMatchObject({ ok: false, reason: "missing" });
+});
+
+test("the shared rounding gives the same cents for the same figures (Task 13 reuses it)", () => {
+  const roi = roiOf("hvac");
+  const r = run("hvac", { inbound_calls_per_month: "500" }, "missed_calls_recovered");
+  if (!r.ok) throw new Error(r.why);
+  const sent = Object.fromEntries(r.estimate.factors.map((f) => [f.key, f.base.unit === "money" ? f.base.value / 100 : f.base.value]));
+  const again = evaluateFormula(parseFormula(est(roi, "missed_calls_recovered").formula), sent);
+  expect(again.ok && dollarsToCents(again.value)).toBe(r.estimate.base.value);
+  expect([dollarsToCents(937.5), dollarsToCents(-0.4), roundHours(20.05), roundHours(-0.04)]).toEqual([93_800, 0, 20.1, 0]);
+  expect([hoursCost(30, 3_125), hoursCost(20.1, 2_500), hoursCost(0.1, 5)]).toEqual([93_800, 50_300, 0]);
+});
+
 test("an estimate on an assumption is hidden unless shown; the business's own figures unlock it (PG5b, PG8)", () => {
   const partly = run("hvac", { inbound_calls_per_month: "500" }, "missed_calls_recovered");
   if (!partly.ok) throw new Error(partly.why);
@@ -155,6 +179,15 @@ test("hours are capped at the staff hours the business gave, and the wage stays 
   const uncapped = timeGivenBack(estimate, wage, null, false, true);
   expect([uncapped.hours.base.value, uncapped.capped]).toEqual([40, false]);
   expect(timeGivenBack(estimate, wage, 50, false, true).capped).toBe(false);
+  const odd = timeGivenBack(estimate, wage, 30.25, true, true); // the team's hours, shown and costed at one decimal
+  expect([odd.hours.base.value, odd.hours.base.formula, odd.cost!.base.value]).toEqual([30.3, "the lower of 40 h and the 30.3 h your team gave", hoursCost(30.3, 3_125)]);
+});
+
+test("an estimate on an assumption gives no cost while it is not shown, even with the business's wage (PG5b)", () => {
+  const assumed = hvacTime({ cost_per_hour: "31.25" }); // hours still the pack's assumption
+  expect(timeGivenBack(assumed.estimate, assumed.wage, null, true, false)).toMatchObject({ cost: null, wage: null, assumption: true });
+  const own = hvacTime({ office_hours_saved_per_month: "30", cost_per_hour: "31.25" }); // nothing rests on an assumption
+  expect(timeGivenBack(own.estimate, own.wage, null, true, false)).toMatchObject({ cost: { base: { value: 93_800 } }, assumption: false });
 });
 
 test("an assumed wage gives a dollar figure only when the estimate is shown, labelled Assumption (PG5b)", () => {
@@ -201,7 +234,7 @@ test("planned tools add nothing to what you stop paying", () => {
 
 test("T and NP rows and rows with no price need the business's figure; so do prices not read on the vendor page (PG5a)", () => {
   const errors = softwareSection(
-    [tool("podium-core", { name: "Podium", plan: "Core" }), tool("highlevel-voice-ai-usage"), tool("ringcentral-ringex-core"), tool(null, { name: "Ledger" }), tool("hubspot-sales-hub-professional", { monthly: "lots" }), tool("no-such-tool")],
+    [tool("podium-core", { name: "Podium", plan: "Core" }), tool("highlevel-voice-ai-usage"), tool("ringcentral-ringex-core"), tool(null, { name: "Ledger" }), tool("hubspot-sales-hub-professional", { monthly: "lots" }), tool("no-such-tool"), tool("ruby-receptionists-50-min", { quantity: 2 }), tool("podium-pro", { quantity: 2, monthly: "599" })],
     CATALOG, MODULES, citations().cite,
   ).errors;
   expect(errors).toEqual([
@@ -211,17 +244,20 @@ test("T and NP rows and rows with no price need the business's figure; so do pri
     "Enter what they pay for Ledger.",
     "Enter what they pay for HubSpot (Sales Hub Professional) as an amount like 350 or 349.99.",
     'The price catalog has no tool "no-such-tool". Type it in instead.',
+    "Ruby Receptionists (50 min): this tool is priced per account, not per user. Set the quantity to 1.",
+    "Podium (Pro): this tool is priced per account, not per user. Set the quantity to 1.",
   ]);
 });
 
 test("a catalog price × quantity is computed from its source; an edited cost is the business's figure", () => {
   const { cite, list } = citations();
-  const s = softwareSection([tool("quo-business", { quantity: 3 }), tool("quo-business", { quantity: 3, monthly: "25" }), tool("ruby-receptionists-50-min", { quantity: 2 }), tool("hubspot-sales-hub-professional")], CATALOG, MODULES, cite);
+  const s = softwareSection([tool("quo-business", { quantity: 3 }), tool("quo-business", { quantity: 3, monthly: "25" }), tool("ruby-receptionists-50-min"), tool("hubspot-sales-hub-professional"), tool(null, { name: "Old CRM", quantity: 3, monthly: "25" })], CATALOG, MODULES, cite);
   expect(s.rows[0]).toMatchObject({ tool: "Quo", plan: "Business, 3 × $23", cost: { value: 6_900, kind: "computed", formula: "3 × $23", source: 1 }, price_label: "List price (billed annually)" });
   expect(s.rows[1]).toMatchObject({ plan: "Business, 3 × $25", cost: { value: 7_500, kind: "business" }, price_label: null });
-  // Not priced per user, so the quantity does not multiply it.
   expect(s.rows[2]).toMatchObject({ plan: "50 min", cost: { value: 25_000, kind: "sourced", source: 2 }, price_label: "List price" });
   expect(s.rows[3]!.cost).toEqual({ value: 9_000, unit: "money", kind: "sourced", source: 3 });
+  // A tool typed by hand: its figure is per unit, so the quantity multiplies it; a blank plan has no leading comma.
+  expect(s.rows[4]).toMatchObject({ tool: "Old CRM", plan: "3 × $25", cost: { value: 7_500, kind: "business" } });
   expect(list[0]).toEqual({ name: "Quo pricing page", url: "https://www.quo.com/pricing", date: "2026-10-08", kind: "vendor pricing page" });
   // D rows say how the figure was made (Task 2).
   softwareSection([tool("highlevel-unlimited")], CATALOG, MODULES, cite);
