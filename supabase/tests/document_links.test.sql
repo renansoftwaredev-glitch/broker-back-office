@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(182);
+select plan(207);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -113,7 +113,7 @@ $f$;
 do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
 
 select isnt_empty($$select document_link_create(a, ca, deal, sha256('tok'::bytea), now() + interval '14 days',
-  '[{"kind":"document","title":"Bank statements","class":"bank_statement"},{"kind":"authorization","authorization_kind":"data_sharing","scope":{"lender_classes":["mca"]}}]',
+  '[{"kind":"document","title":"Bank statements","class":"bank_statement"},{"kind":"authorization","authorization_kind":"data_sharing","scope":{"lender_classes":["Banks"]}}]',
   now() + interval '2 days') from fx$$, 'staff create a link');
 select is((select title from tasks order by id desc limit 1), 'Documents still missing: 1 of 1', 'creating a link adds the reminder task');
 select is((select row(t.assignee_user_id, t.contact_id = fx.ca, t.opportunity_id = fx.deal, t.due_at = now() + interval '2 days')::text
@@ -241,7 +241,7 @@ select lives_ok($$select document_link_create(a, ca, deal, sha256('good-scopes':
   jsonb_build_array(
     jsonb_build_object('kind', 'authorization', 'authorization_kind', 'share_summary', 'scope', jsonb_build_object('target_client_id', a, 'target_name', 'A', 'reports', true)),
     '{"kind": "authorization", "authorization_kind": "credit_pull", "scope": {"pull_type": "soft"}}'::jsonb,
-    '{"kind": "authorization", "authorization_kind": "data_sharing", "scope": {"lender_ids": [7, 8], "lender_classes": ["mca"], "data_classes": ["bank_statement"]}}'::jsonb,
+    '{"kind": "authorization", "authorization_kind": "data_sharing", "scope": {"lender_ids": [7, 8], "lender_classes": ["Banks"], "data_classes": ["Bank statements"]}}'::jsonb,
     '{"kind": "authorization", "authorization_kind": "application", "scope": {"lender_ids": [7], "product": "Term loan", "issuer": "First Bank", "attested": {"monthly_revenue_stated": 4000000}}}'::jsonb),
   null) from fx$$, 'well-formed values of every key pass');
 select throws_ok($$select document_link_create(a, ca, null, sha256('x22'::bytea), now() + interval '14 days',
@@ -249,7 +249,7 @@ select throws_ok($$select document_link_create(a, ca, null, sha256('x22'::bytea)
   '22023', null, 'a document item takes no scope');
 select throws_ok($$select document_link_create(a, ca, null, sha256('x23'::bytea), now() + interval '14 days',
   (select jsonb_build_array(jsonb_build_object('kind', 'authorization', 'authorization_kind', 'data_sharing',
-                                               'scope', jsonb_build_object('lender_classes', '["mca"]'::jsonb, 'lender_ids', jsonb_agg(100000000 + n))))
+                                               'scope', jsonb_build_object('lender_classes', '["Banks"]'::jsonb, 'lender_ids', jsonb_agg(100000000 + n))))
    from generate_series(1, 600) n), null) from fx$$,
   '23514', null, 'a request scope is at most 6000 bytes');
 select throws_ok($$insert into document_links (client_id, contact_id, token_hash, expires_at, created_by, created_at)
@@ -271,6 +271,12 @@ select throws_ok(pg_temp.bad_scope('data_sharing', '{"data_classes": ["Bank stat
 select throws_ok(pg_temp.bad_scope('data_sharing', '{"lender_classes": []}'), '22023', null, 'an empty list of lenders names no one');
 select throws_ok(pg_temp.bad_scope('application', '{"product": "Term loan"}'), '23514', null, 'an application names who receives it');
 select throws_ok(pg_temp.bad_scope('application', '{"issuer": " ", "product": "Term loan"}'), '22023', null, 'an issuer is not blank');
+-- fix round 1, FR29: the product is one of the funding pack's, and no issuer names a merchant cash advance or revenue-based financing
+select throws_ok(pg_temp.bad_scope('application', '{"issuer": "First Bank", "product": "Merchant cash advance"}'), '22023', null,
+  'a product off the funding pack''s list is refused (FR29)');
+select throws_ok(pg_temp.bad_scope('application', '{"issuer": "Fast MCA Funding", "product": "Term loan"}'), '22023', null,
+  'an issuer that names a merchant cash advance is refused (rule 8)');
+select lives_ok(pg_temp.bad_scope('application', '{"issuer": "First Bank", "product": "Term loan"}'), 'a listed product with a plain issuer passes');
 
 -- the link's columns: only its expiry changes, and it is turned off once
 select lives_ok($$update document_links set expires_at = now() + interval '7 days' where token_hash = sha256('tok'::bytea)$$,
@@ -354,8 +360,8 @@ select is((select string_agg(l.action || ':' || coalesce(l.user_id::text, 'link'
            where l.item_kind = 'document' and l.item_id = (select vault_document_id from document_requests where id = (select bank from lx))),
   'upload:link', 'the upload is logged once, with no user');
 
--- ---------------------------------------------------------------- staff S review the upload
-do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+-- ---------------------------------------------------------------- owner M reviews the upload (FR32: only those who can open the file)
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
 select throws_ok($$select document_request_review(bank, 'replace', '  ') from lx$$, '22023', null, 'asking for a replacement needs a reason');
 select throws_ok($$select document_request_review(bank, 'replace', 'SSN 123-45-6789 is unreadable') from lx$$, 'CR020', null,
   'a reason holds no sensitive number');
@@ -365,12 +371,17 @@ select throws_ok($$select document_request_review(ds, 'accepted', null) from lx$
 select lives_ok($$select document_request_review(bank, 'replace', ' Page 2 is missing ') from lx$$, 'staff ask the client to replace a file');
 select is((select row(status, reason)::text from document_requests where id = (select bank from lx)), '(replace,"Page 2 is missing")',
   'the request asks for a replacement, with the reason');
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+select throws_ok($$select document_request_review(bank, 'accepted', null) from lx$$, 'CR007', null,
+  'staff without the vault grant do not review a file they cannot open (FR32)');
+select throws_ok($$update document_requests set status = 'accepted', reason = null where id = (select bank from lx)$$, 'CR007', null,
+  'nor change its review directly');
 do $$ begin perform pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2'); end $$;
 select throws_ok($$select document_request_review(bank, 'accepted', null) from lx$$, '42501', null, 'another agency cannot review the request');
 
 -- ruling FR27: what the client is asked is frozen; members change only a received file's review
 do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
-select throws_ok($$update document_requests set scope = '{"lender_classes": ["mca", "term"]}' where id = (select ds from lx)$$, '42501', null,
+select throws_ok($$update document_requests set scope = '{"lender_classes": ["Banks", "Card issuers"]}' where id = (select ds from lx)$$, '42501', null,
   'members cannot change a request''s scope');
 select throws_ok($$update document_requests set text_id = (select id from authorization_texts where kind = 'data_sharing' and version = 1)
   where id = (select ds from lx)$$, '42501', null, 'members cannot change the text version shown');
@@ -430,10 +441,16 @@ select isnt_empty($$select b.* from fx, lx, link_document_begin(a, h1, bank, 'im
   'a file asked to be replaced takes a new upload');
 select is((select d.file_name from vault_documents d where d.id = (select vault_document_id from document_requests where id = (select bank from lx))),
   'bank-statement-2.png', 'the request now points at the new upload, named as the next file of its class');
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select throws_ok($$select document_request_review(bank, 'accepted', null) from lx$$, '22023', null,
+  'a file still uploading is not accepted (fix round 1, M2)');
+reset role;
+set local request.jwt.claims = '';
+set local role service_role;
 select lives_ok($$select link_document_complete(a, h1, (select vault_document_id from document_requests where id = bank)) from fx, lx$$,
   'the replacement completes');
-do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
-select lives_ok($$select document_request_review(bank, 'accepted', null) from lx$$, 'staff accept the replacement');
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select lives_ok($$select document_request_review(bank, 'accepted', null) from lx$$, 'the owner accepts the replacement');
 select is((select row(status, reason)::text from document_requests where id = (select bank from lx)), '(accepted,)', 'accepted, and the reason is cleared');
 
 -- ---------------------------------------------------------------- authorizations through the link (service role)
@@ -453,7 +470,7 @@ select is((select row(a.status, a.kind, a.text_id = fx.ds2, a.text_sha256 = t.bo
   '(granted,data_sharing,t,t,t,t,203.0.113.7,Mozilla/5.0,,t)',
   'the grant records the text version shown and its hash, the contact and deal, the IP, the user agent and the time');
 select is((select scope from authorizations where kind = 'data_sharing'),
-  '{"lender_classes": ["mca"], "signer": {"name": "Ana Lopez", "email": "ana@example.com", "phone": "+15555550100"}}'::jsonb,
+  '{"lender_classes": ["Banks"], "signer": {"name": "Ana Lopez", "email": "ana@example.com", "phone": "+15555550100"}}'::jsonb,
   'its scope is the request''s, plus the signer''s name, email and phone');
 select is((select row(r.status, r.authorization_id = a.id)::text from document_requests r, authorizations a
            where r.id = (select ds from lx) and a.kind = 'data_sharing'),
@@ -575,7 +592,7 @@ select throws_ok($$update opportunities set custom = custom || '{"monthly_debt_s
 -- the largest signer on a scope near its cap still fits an authorization (fix round 2, item 4)
 select lives_ok($$select document_link_create(a, ce, null, sha256('tok8'::bytea), now() + interval '14 days',
   (select jsonb_build_array(jsonb_build_object('kind', 'authorization', 'authorization_kind', 'data_sharing',
-                                               'scope', jsonb_build_object('lender_classes', '["mca"]'::jsonb, 'lender_ids', jsonb_agg(100000000 + n))))
+                                               'scope', jsonb_build_object('lender_classes', '["Banks"]'::jsonb, 'lender_ids', jsonb_agg(100000000 + n))))
    from generate_series(1, 541) n), null) from fx$$, 'a link for Eve with a scope near the cap');
 reset role;
 select ok((select octet_length(r.scope::text) between 5900 and 6000 from document_requests r join document_links l on l.id = r.link_id
@@ -596,6 +613,73 @@ do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); 
 delete from contacts where id = (select cd from fx);
 reset role;
 select is((select count(*) from document_links where token_hash = sha256('tok7'::bytea)), 0::bigint, 'a deleted contact''s links go with it');
+
+-- ---------------------------------------------------------------- fix round 1, FR30: the reminder's title stays true
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+select lives_ok($$select document_link_create(a, ca, deal, sha256('tok9'::bytea), now() + interval '14 days',
+  '[{"kind":"document","title":"Lease","class":"business_document"},{"kind":"document","title":"Voided check","class":"business_document"}]',
+  now() + interval '2 days') from fx$$, 'a link asks for two documents');
+reset role;
+create temp table rx as
+select (select id from document_links where token_hash = sha256('tok9'::bytea)) as link9,
+       (select r.id from document_requests r join document_links l on l.id = r.link_id where l.token_hash = sha256('tok9'::bytea) and r.position = 1) as lease,
+       (select r.id from document_requests r join document_links l on l.id = r.link_id where l.token_hash = sha256('tok9'::bytea) and r.position = 2) as check9;
+grant select on rx to authenticated, service_role;
+-- the link's reminder: title, then whether it is done
+create function pg_temp.reminder9() returns text language sql as $f$
+  select t.title || ':' || (t.done_at is not null) from public.tasks t join public.document_links l on l.reminder_task_id = t.id
+  where l.token_hash = sha256('tok9'::bytea)
+$f$;
+-- the client uploads one file of the link (service role, as the /d/ page does)
+create function pg_temp.upload9(p_request bigint) returns void language plpgsql as $f$
+begin
+  perform b.* from public.link_document_begin((select a from fx), sha256('tok9'::bytea), p_request, 'application/pdf', 1000, '\x00'::bytea, 'v1') b;
+  perform public.link_document_complete((select a from fx), sha256('tok9'::bytea),
+                                        (select vault_document_id from public.document_requests where id = p_request));
+end $f$;
+grant execute on function pg_temp.upload9(bigint) to service_role;
+select is(pg_temp.reminder9(), 'Documents still missing: 2 of 2:false', 'the link points at its reminder, open');
+set local request.jwt.claims = '';
+set local role service_role;
+do $$ begin perform pg_temp.upload9((select lease from rx)); end $$;
+reset role;
+select is(pg_temp.reminder9(), 'Documents still missing: 1 of 2:false', 'one file in: 1 of 2, still open');
+set local role service_role;
+do $$ begin perform pg_temp.upload9((select check9 from rx)); end $$;
+reset role;
+select is(pg_temp.reminder9(), 'Documents still missing: 0 of 2:true', 'both files in: 0 of 2, done');
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select lives_ok($$select document_request_review(lease, 'replace', 'Page 3 is cut off') from rx$$, 'the owner sends the lease back');
+reset role;
+select is(pg_temp.reminder9(), 'Documents still missing: 1 of 2:false', 'one sent back: 1 of 2, reopened');
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select lives_ok($$select document_request_review(lease, 'accepted', null) from rx$$, 'the owner accepts the lease after all');
+reset role;
+select is(pg_temp.reminder9(), 'Documents still missing: 0 of 2:true', 'accepted: done again');
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select lives_ok($$update document_requests set status = 'replace', reason = 'Blurry' where id = (select check9 from rx)$$,
+  'a member changes a status directly');
+reset role;
+select is(pg_temp.reminder9(), 'Documents still missing: 1 of 2:false', 'a direct change keeps the title true too');
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+select throws_ok($$update document_links set reminder_task_id = (select min(t.id) from tasks t, fx where t.client_id = fx.a
+                                                                   and t.id <> (select reminder_task_id from document_links where id = (select link9 from rx)))
+                   where id = (select link9 from rx)$$, '42501', null, 'a link''s reminder cannot be pointed at another task');
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select lives_ok($$delete from tasks where id = (select reminder_task_id from document_links where id = (select link9 from rx))$$,
+  'a member deletes the reminder');
+reset role;
+select is((select reminder_task_id from document_links where id = (select link9 from rx)), null::bigint, 'the link then points at no task');
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select lives_ok($$select document_request_review(check9, 'accepted', null) from rx$$, 'reviews still work without a reminder');
+-- a contact whose link has a reminder can still be deleted: the cascades take the link, its requests and the task
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+select lives_ok($$select document_link_create(a, cb, null, sha256('tok10'::bytea), now() + interval '14 days',
+  '[{"kind":"document","title":"Photo ID","class":"identity"}]', null) from fx$$, 'a link for Ben with a reminder');
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select lives_ok($$delete from contacts where id = (select cb from fx)$$, 'the owner deletes Ben');
+reset role;
+select is((select count(*) from document_links where token_hash = sha256('tok10'::bytea)), 0::bigint, 'and his link goes with him');
 
 -- ---------------------------------------------------------------- dead links: the 51st upload, expired, turned off
 reset role;
@@ -661,6 +745,15 @@ select is((select array_agg(has_function_privilege(r, 'public.authorization_scop
            from unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, true, true], 'the scope allow-list is readable by members and the service role, whose writes its check runs for');
 select is(public.authorization_scope_keys('application'), array['attested', 'issuer', 'lender_ids', 'product'], 'the application allow-list');
+-- fix round 1
+select is((select array_agg(has_function_privilege(r, 'public.funding_product_options()', 'execute') order by r)
+           from unnest(array['anon', 'authenticated', 'service_role']) r),
+  array[false, true, true], 'the funding product list is readable by members and the service role (FR29)');
+select ok((select p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig @> array['search_path=""']
+                  and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')
+                  and not has_function_privilege('service_role', p.oid, 'execute')
+           from pg_proc p where p.oid = 'private.document_link_reminder_sync()'::regprocedure),
+  'the reminder sync is a postgres-owned definer that no API role may call (FR30)');
 -- Task 13
 select is(public.authorization_scope_keys('share_summary'), array['reports', 'target_client_id', 'target_name'],
   'share_summary may name the receiving business (FR28)');

@@ -252,6 +252,7 @@ test.describe.serial("the document link", () => {
       `Hi Robin, ${CLIENT} still needs 2 of 2 documents for your file.\n\nYou can upload them here: ${madeUrl}`,
     );
     await expect(documents.getByRole("button", { name: "Copy message" })).toBeVisible();
+    await expect(staff.getByRole("region", { name: "Tasks" })).toContainText("Documents still missing: 2 of 2");
     await axe(staff);
     const stored = localQuery<{ hashed: boolean; days: number }>(
       `select l.token_hash = sha256(convert_to('${madeUrl.split("/d/")[1]}', 'UTF8')) as hashed, round(extract(epoch from l.expires_at - l.created_at) / 86400)::int as days from public.document_links l join public.clients c on c.id = l.client_id where c.name = '${CLIENT}' order by l.id desc limit 1`,
@@ -295,11 +296,15 @@ test.describe.serial("the document link", () => {
     await client.context().close();
   });
 
-  test("the reminder task reads Documents still missing: 2 of 2", async () => {
+  test("the reminder task stays true: one file accepted and one sent back reads Documents still missing: 1 of 2, and it is open (FR30)", async () => {
     await dealPage();
-    await expect(staff!.getByRole("region", { name: "Tasks" })).toContainText("Documents still missing: 2 of 2");
-    const tasks = localQuery<{ n: number }>(`select count(*)::int as n from public.tasks where opportunity_id = ${seeded.dealId} and title like 'Documents still missing%'`);
-    expect(tasks).toEqual([{ n: 1 }]); // one reminder, the database function's
+    const tasks = staff!.getByRole("region", { name: "Tasks" });
+    await expect(tasks).toContainText("Documents still missing: 1 of 2");
+    await expect(tasks.getByRole("button", { name: "Mark done: Documents still missing: 1 of 2" })).toBeVisible(); // open
+    const rows = localQuery<{ title: string; open: boolean }>(
+      `select title, done_at is null as open from public.tasks where opportunity_id = ${seeded.dealId} and title like 'Documents still missing%'`,
+    );
+    expect(rows).toEqual([{ title: "Documents still missing: 1 of 2", open: true }]); // one reminder, the link's
   });
 
   test("staff turn the link off for good, and record the client's revocation; Revoke shows only while the authorization is in force", async ({ browser }) => {
@@ -314,7 +319,7 @@ test.describe.serial("the document link", () => {
     await client.context().close();
 
     // the data-sharing box the client agreed to in the second test
-    const given = documents.getByRole("listitem").filter({ hasText: AUTH_KIND_LABELS.data_sharing });
+    const given = documents.getByRole("list", { name: "Authorizations given" }).getByRole("listitem").filter({ hasText: AUTH_KIND_LABELS.data_sharing });
     await expect(given).toContainText("In force");
     await given.locator("summary", { hasText: "Revoke" }).click();
     await given.getByLabel(`Note on revoking ${AUTH_KIND_LABELS.data_sharing} (optional)`).fill("Client asked by phone");
@@ -326,6 +331,26 @@ test.describe.serial("the document link", () => {
       `select a.status, a.note from public.authorizations a join public.clients c on c.id = a.client_id where c.name = '${CLIENT}' and a.kind = 'data_sharing' order by a.id`,
     );
     expect(rows).toEqual([{ status: "granted", note: null }, { status: "revoked", note: "Client asked by phone" }]);
+
+    // I3: a grant given on no deal (a link made without one) shows on the deal page too, and on the contact page with every other grant
+    localQuery(
+      `insert into public.authorizations (client_id, contact_id, kind, text_id, text_sha256, status, scope) select t.client_id, ${seeded.contactId}, 'texts', t.id, t.body_sha256, 'granted', '{}' from public.authorization_texts t join public.clients c on c.id = t.client_id where c.name = '${CLIENT}' and t.kind = 'texts' order by t.version desc limit 1 returning id`,
+    );
+    const onDeal = (await dealPage()).getByRole("list", { name: "Authorizations given" }).getByRole("listitem").filter({ hasText: AUTH_KIND_LABELS.texts });
+    await expect(onDeal).toContainText("In force");
+    await expect(onDeal.locator("summary", { hasText: "Revoke" })).toHaveCount(1);
+    await staff!.goto(`/clients/${clientId}/contacts/${seeded.contactId}`);
+    await hydrated(staff!);
+    const list = staff!.getByRole("region", { name: "Authorizations given" }).getByRole("listitem");
+    await expect(list.filter({ hasText: AUTH_KIND_LABELS.data_sharing })).toContainText("No longer in force");
+    await expect(list.filter({ hasText: AUTH_KIND_LABELS.data_sharing }).locator("summary", { hasText: "Revoke" })).toHaveCount(0);
+    const texts = list.filter({ hasText: AUTH_KIND_LABELS.texts });
+    await expect(texts).toContainText("In force");
+    await texts.locator("summary", { hasText: "Revoke" }).click();
+    await texts.getByRole("button", { name: "Record the revocation" }).click();
+    await expect(texts).toContainText("No longer in force");
+    await expect(texts.locator("summary", { hasText: "Revoke" })).toHaveCount(0);
+    await axe(staff!);
   });
 });
 

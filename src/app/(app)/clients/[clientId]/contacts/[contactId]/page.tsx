@@ -4,11 +4,13 @@ import { ConsentForm, NoteForm, TaskForm } from "@/components/contact-forms";
 import { Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { DeleteContactButton } from "@/components/delete-contact-button";
 import { EditContact } from "@/components/edit-contact";
+import { AuthorizationsGiven } from "@/components/funding/link-panel";
 import { VaultPanel } from "@/components/funding/vault-panel";
 import { OpportunityForm, type StageGroup } from "@/components/opportunity-form";
 import { StatusBadge } from "@/components/status-badge";
 import { consentsInForce } from "@/lib/consents";
 import { getClient, getClientPowers, getUserId, parseId, row, rows } from "@/lib/data/load";
+import { givenGrants } from "@/lib/funding/authorizations";
 import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { contactName, formatDateTime, formatMoney, formatPhone } from "@/lib/format";
@@ -47,7 +49,14 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   // The vault belongs to the funding and credit-repair packs (spec 2026-10-09 section 6). Who uploaded each file shows as an email, from
   // the client's team.
   const vault = client.pack_key === "funding" || client.pack_key === "credit-repair";
-  const [powers, team] = vault ? await Promise.all([getClientPowers(clientId), getClientTeam(clientId)]) : [null, []];
+  // Every authorization the contact gave, so each can be revoked while in force, whatever deal it was given on (FR25)
+  const [powers, team, authorizations] = vault
+    ? await Promise.all([
+        getClientPowers(clientId),
+        getClientTeam(clientId),
+        supabase.from("authorizations").select("id, contact_id, opportunity_id, kind, status, revokes_id, captured_at").match({ ...mine, contact_id: contactId }),
+      ])
+    : [null, [], null];
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const when = (iso: string) => formatDateTime(iso, client.timezone);
   const name = contactName(contact);
@@ -168,6 +177,14 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
                   uploaded_by: d.uploaded_by === null ? "Client link" : (emails.get(d.uploaded_by) ?? "Former team member"),
                 }))}
                 values={rows(vaultValues, "load the stored numbers").map((v) => ({ ...v, kind: v.kind as ValueKind, disposed: v.disposed_at !== null }))}
+              />
+            </Section>
+          )}
+
+          {vault && authorizations && (
+            <Section id="authorizations" title="Authorizations given">
+              <AuthorizationsGiven
+                grants={givenGrants(rows(authorizations, "load the authorizations")).map((grant) => ({ ...grant, given: formatDateTime(grant.captured_at, client.timezone) }))}
               />
             </Section>
           )}

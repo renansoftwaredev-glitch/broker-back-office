@@ -8,7 +8,7 @@ import { control, FormError, SelectField, TextField } from "@/components/text-fi
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { createDocumentLink, reviewDocumentRequest, revokeAuthorization, turnOffDocumentLink } from "@/lib/actions/links";
-import { AUTH_KIND_LABELS, AUTH_KINDS, type AuthKind, DATA_CLASS_WORDS, LENDER_CLASS_WORDS } from "@/lib/funding/authorizations";
+import { AUTH_KIND_LABELS, AUTH_KINDS, type AuthKind, DATA_CLASS_WORDS, FUNDING_PRODUCTS, LENDER_CLASS_WORDS } from "@/lib/funding/authorizations";
 import { renderTemplate } from "@/lib/funding/templates";
 import { LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
 import { toCents } from "@/lib/money";
@@ -41,6 +41,8 @@ export function LinkPanel(props: {
   publishedKinds: AuthKind[];
   targets: { id: number; name: string }[];
   figures: Partial<Record<Figure, number>>;
+  product: string | null; // the deal's product field, to preset the application's product (FR29)
+  canReview: boolean; // FR32: owners, admins and staff with the vault grant, who can open the files
   links: LinkRow[];
   grants: GrantRow[];
 }) {
@@ -54,7 +56,7 @@ export function LinkPanel(props: {
       ) : (
         <ul className="flex flex-col gap-3">
           {props.links.map((link) => (
-            <LinkItem key={link.id} link={link} />
+            <LinkItem key={link.id} link={link} canReview={props.canReview} />
           ))}
         </ul>
       )}
@@ -68,17 +70,22 @@ export function LinkPanel(props: {
 
       <div className="flex flex-col gap-3 border-t pt-4">
         <h3 className="font-medium">Authorizations given</h3>
-        {props.grants.length === 0 ? (
-          <p className="meta">None yet.</p>
-        ) : (
-          <ul className="flex flex-col gap-2">
-            {props.grants.map((grant) => (
-              <GrantItem key={grant.id} grant={grant} />
-            ))}
-          </ul>
-        )}
+        <AuthorizationsGiven grants={props.grants} />
       </div>
     </div>
+  );
+}
+
+// The authorizations a client gave, newest first, each in force or not; Revoke only while in force (FR25). On a deal, its own and those
+// given on no deal; on the contact page, all of them, so every grant can be revoked somewhere.
+export function AuthorizationsGiven({ grants }: { grants: GrantRow[] }) {
+  if (grants.length === 0) return <p className="meta">None yet.</p>;
+  return (
+    <ul className="flex flex-col gap-2" aria-label="Authorizations given">
+      {grants.map((grant) => (
+        <GrantItem key={grant.id} grant={grant} />
+      ))}
+    </ul>
   );
 }
 
@@ -152,6 +159,7 @@ function RequestForm({
   publishedKinds,
   targets,
   figures,
+  product,
   onMade,
 }: {
   clientId: number;
@@ -161,6 +169,7 @@ function RequestForm({
   publishedKinds: AuthKind[];
   targets: { id: number; name: string }[];
   figures: Partial<Record<Figure, number>>;
+  product: string | null;
   onMade: (made: { path: string; documents: number }) => void;
 }) {
   const router = useRouter();
@@ -280,7 +289,7 @@ function RequestForm({
             </label>
             {kinds.includes(kind) && (
               <div className="ml-6 flex flex-col gap-3">
-                <ScopeFields kind={kind} targets={targets} figures={figures} errorFor={(field) => kindError(kind, field)} />
+                <ScopeFields kind={kind} targets={targets} figures={figures} product={product} errorFor={(field) => kindError(kind, field)} />
                 <FormError id={`link-${kind}-error`} message={kindLevelError(kind)} />
               </div>
             )}
@@ -306,11 +315,13 @@ function ScopeFields({
   kind,
   targets,
   figures,
+  product,
   errorFor,
 }: {
   kind: AuthKind;
   targets: { id: number; name: string }[];
   figures: Partial<Record<Figure, number>>;
+  product: string | null;
   errorFor: (field: string) => string | null;
 }) {
   switch (kind) {
@@ -338,7 +349,21 @@ function ScopeFields({
       return (
         <>
           <TextField label="Who receives the application" id="link_issuer" maxLength={120} hint="The lender or card issuer, as the client knows it." error={errorFor("issuer")} />
-          <TextField label="Product" id="link_product" maxLength={120} hint="In plain words, for example Term loan." error={errorFor("product")} />
+          <SelectField
+            label="Product"
+            id="link_product"
+            defaultValue={FUNDING_PRODUCTS.some((p) => p === product) ? (product ?? "") : ""}
+            error={errorFor("product")}
+          >
+            <option value="" disabled>
+              Choose a product
+            </option>
+            {FUNDING_PRODUCTS.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </SelectField>
           <p className="meta">Figures the client confirms (optional, in dollars). They come from the deal; once agreed, they are locked.</p>
           {FIGURES.map(([key, label]) => (
             <TextField key={key} label={label} id={`link_${key}`} inputMode="decimal" defaultValue={dollarsOf(figures[key])} error={errorFor(`attested.${key}`)} />
@@ -387,7 +412,7 @@ function Choices({ legend, name, words, error }: { legend: string; name: string;
 
 // ---------------------------------------------------------------- a link and what came back
 
-function LinkItem({ link }: { link: LinkRow }) {
+function LinkItem({ link, canReview }: { link: LinkRow; canReview: boolean }) {
   const router = useRouter();
   const { busy, error, submit } = useSubmit();
   const [status, setStatus] = useState("");
@@ -410,7 +435,7 @@ function LinkItem({ link }: { link: LinkRow }) {
       {documents.length > 0 && (
         <ul className="flex flex-col gap-2" aria-label="Documents asked for">
           {documents.map((request) => (
-            <RequestItem key={request.id} request={request} />
+            <RequestItem key={request.id} request={request} canReview={canReview} />
           ))}
         </ul>
       )}
@@ -444,7 +469,7 @@ function LinkItem({ link }: { link: LinkRow }) {
   );
 }
 
-function RequestItem({ request }: { request: LinkRequestRow }) {
+function RequestItem({ request, canReview }: { request: LinkRequestRow; canReview: boolean }) {
   const router = useRouter();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [status, setStatus] = useState("");
@@ -466,16 +491,18 @@ function RequestItem({ request }: { request: LinkRequestRow }) {
         <span>{STATUS[request.status] ?? request.status}</span>
       </div>
       {request.status === "replace" && request.reason && <p className="meta break-words">Reason given: {request.reason}</p>}
-      <div className="flex flex-wrap items-start gap-3">
-        {(request.status === "received" || request.status === "replace") && (
-          <form method="post" onSubmit={onAccept}>
-            <Button type="submit" variant="outline" size="sm" disabled={busy} aria-label={`Accept ${title}`}>
-              Accept
-            </Button>
-          </form>
-        )}
-      </div>
-      {(request.status === "received" || request.status === "accepted") && (
+      {/* M2: only a received file is accepted; FR32: only by those who can open it */}
+      {canReview && request.status === "received" && (
+        <form method="post" onSubmit={onAccept}>
+          <Button type="submit" variant="outline" size="sm" disabled={busy} aria-label={`Accept ${title}`}>
+            Accept
+          </Button>
+        </form>
+      )}
+      {!canReview && ["received", "accepted", "replace"].includes(request.status) && (
+        <p className="meta">Ask someone with vault access to review it.</p>
+      )}
+      {canReview && (request.status === "received" || request.status === "accepted") && (
         <Collapsible flat title="Please replace">
           <ReplaceForm id={request.id} title={title} formRef={formRef} busy={busy} fieldError={fieldErrors.reason ?? null} submit={submit} onDone={() => reviewed("Sent back with your reason.")} />
         </Collapsible>

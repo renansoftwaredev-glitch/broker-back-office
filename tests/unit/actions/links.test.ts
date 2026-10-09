@@ -1,13 +1,28 @@
+import { readFileSync } from "node:fs";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
 vi.mock("@/lib/supabase/server", async () => {
   const { fake } = await import("./fake-supabase");
   return { createServerSupabase: async () => fake.client() };
 });
 
+import { type LinkRow, LinkPanel } from "@/components/funding/link-panel";
 import { createDocumentLink, reviewDocumentRequest, revokeAuthorization, turnOffDocumentLink } from "@/lib/actions/links";
-import { AUTH_KINDS, AUTH_SCOPE_KEYS, AUTH_SCOPE_REQUIRED, DATA_CLASS_WORDS, inForce, LENDER_CLASS_WORDS } from "@/lib/funding/authorizations";
+import {
+  AUTH_KINDS,
+  AUTH_SCOPE_KEYS,
+  AUTH_SCOPE_REQUIRED,
+  DATA_CLASS_WORDS,
+  FUNDING_PRODUCTS,
+  givenGrants,
+  inForce,
+  LENDER_CLASS_WORDS,
+  RULE_8,
+} from "@/lib/funding/authorizations";
 import { claimProblems } from "@/lib/funding/claims";
 import { LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
 import { isLinkToken, tokenHash } from "@/lib/proposals/token";
@@ -178,7 +193,7 @@ test("the TypeScript allow-list types every key: a key outside it, or a missing 
 
 test("FR28: the summary names the receiving business by its own name, read from the database", async () => {
   expect(await link({ authorizations: [summary({ reports: true })] })).toMatchObject({ ok: true });
-  expect(fake.one("clients.select").filters).toContainEqual(["eq", "id", 9]);
+  expect(fake.one("clients.select").filters).toEqual(expect.arrayContaining([["eq", "id", 9], ["eq", "pack_key", "funding"]])); // M3
   expect(fake.one("rpc.document_link_create").payload).toMatchObject({
     p_items: expect.arrayContaining([{ kind: "authorization", authorization_kind: "share_summary", scope: { target_client_id: 9, target_name: "Trifecta Funding", reports: true } }]),
   });
@@ -204,13 +219,19 @@ test("an authorization whose text is not published yet is named before any write
 
 test("database refusals show plain words, never the database text", async () => {
   fake.fail("rpc.document_link_create", { code: "22023", message: "the deal is not the contact's" });
-  expect(await link()).toEqual({ ok: false, error: "The link could not be made. Check that the deal is this contact's, then try again." });
+  expect(await link()).toEqual({ ok: false, error: "The link could not be made. Check the deal, the contact and each authorization's details, then try again." });
   fake.fail("rpc.document_link_create", { code: "CR020", message: "sensitive" });
   expect(await link()).toEqual({ ok: false, error: "Sensitive number: store it in the vault" });
   fake.fail("rpc.document_request_review", { code: "22023", message: "accept a received file, or ask to replace it with a reason" });
   expect(await reviewDocumentRequest({ id: 3, status: "accepted", reason: "" })).toEqual({
     ok: false,
-    error: "Only a file the client has uploaded can be accepted or sent back.",
+    error: "Only a file the client has finished uploading can be accepted or sent back.",
+  });
+  // FR32: only those who can open the file review it
+  fake.fail("rpc.document_request_review", { code: "CR007", message: "only someone who can open the file reviews it" });
+  expect(await reviewDocumentRequest({ id: 3, status: "accepted", reason: "" })).toEqual({
+    ok: false,
+    error: "Only owners, admins and staff with vault access can review files.",
   });
 });
 
@@ -308,3 +329,96 @@ test("the stage checklist's Collect items become the requests offered, condition
     { title: "SBA deal: SBA Forms 1919 and 413 and the lender's list", class: "business_document", checked: false },
   ]);
 });
+
+// ---------------------------------------------------------------- fix round 1
+
+test("FR29: the products are the funding pack's product options, and none is a merchant cash advance or revenue-based (rule 8)", () => {
+  const pack = JSON.parse(readFileSync("packs/overlays/funding.json", "utf8")) as { fields: { object: string; key: string; options?: string[] }[] };
+  expect([...FUNDING_PRODUCTS]).toEqual(pack.fields.find((f) => f.object === "opportunity" && f.key === "product")!.options);
+  for (const product of FUNDING_PRODUCTS) expect(product).not.toMatch(RULE_8);
+});
+
+test("FR29: a product off the list, or an issuer naming MCA, merchant cash or revenue-based financing, is refused before any call; chase passes", async () => {
+  const application = (issuer: string, product: string) => [{ kind: "application" as const, scope: { issuer, product } }];
+  expect(await link({ authorizations: application("First Street Bank", "Merchant cash advance") })).toEqual(
+    invalidOnly({ "authorizations.0.scope.product": "Choose the product from the list" }),
+  );
+  for (const issuer of ["Fast MCA Funding", "Merchant Cash Partners", "Revenue-based Capital", "revenue based lenders"]) {
+    expect(await link({ authorizations: application(issuer, "Term loan") }), issuer).toEqual(
+      invalidOnly({ "authorizations.0.scope.issuer": "This pack does not place merchant cash advances or revenue-based financing" }),
+    );
+  }
+  expect(fake.calls).toEqual([]);
+  expect(await link({ authorizations: application("chase", "Business credit card") })).toMatchObject({ ok: true });
+});
+
+test("FR31: no kind of lender or of data names a merchant cash advance or revenue-based financing", () => {
+  for (const words of [...LENDER_CLASS_WORDS, ...DATA_CLASS_WORDS]) expect(words).not.toMatch(RULE_8);
+});
+
+test("M6: every key of a fully filled scope is on its kind's allow-list, and the action takes it", async () => {
+  const full: Record<string, Record<string, unknown>> = {
+    data_sharing: { lender_classes: ["Banks and SBA lenders"], data_classes: ["Bank statements", "Tax returns"] },
+    credit_pull: { pull_type: "soft" },
+    application: {
+      issuer: "First Street Bank",
+      product: "Term loan",
+      attested: { monthly_revenue_stated: 4500000, annual_income_stated: 9000000, monthly_debt_stated: 125050 },
+    },
+    share_summary: summary({ reports: true }).scope,
+  };
+  for (const kind of AUTH_KINDS) {
+    const scope = full[kind] ?? {};
+    for (const key of Object.keys(scope)) expect(AUTH_SCOPE_KEYS[kind], `${kind}.${key}`).toContain(key);
+    expect(await link({ authorizations: [{ kind, scope }] }), kind).toMatchObject({ ok: true });
+  }
+});
+
+test("I3: a deal lists its own grants and those given on no deal; the contact lists them all; each in force or not (FR25)", () => {
+  const row = (id: number, opportunity_id: number | null, at: string, extra: object = {}) => ({
+    id, contact_id: 5, opportunity_id, kind: "data_sharing", status: "granted", revokes_id: null, captured_at: at, ...extra,
+  });
+  const all = [
+    row(1, 21, "2026-10-01T10:00:00+00:00"),
+    row(2, null, "2026-10-02T10:00:00+00:00", { kind: "texts" }),
+    row(3, 22, "2026-10-03T10:00:00+00:00", { kind: "fee_terms" }),
+    row(4, 21, "2026-10-04T10:00:00+00:00", { status: "revoked", revokes_id: 1 }),
+  ];
+  expect(givenGrants(all, 21)).toEqual([
+    { id: 2, kind: "texts", captured_at: "2026-10-02T10:00:00+00:00", inForce: true },
+    { id: 1, kind: "data_sharing", captured_at: "2026-10-01T10:00:00+00:00", inForce: false },
+  ]);
+  expect(givenGrants(all).map((g) => [g.id, g.inForce])).toEqual([[3, true], [2, true], [1, false]]);
+});
+
+test("FR32 and M2: Accept only for a received file, and only for those who can open it; the others are told who can", () => {
+  const links: LinkRow[] = [
+    {
+      id: 1,
+      made: "Oct 9, 2026",
+      expires: "Oct 23, 2026",
+      state: "active",
+      requests: [
+        { id: 11, kind: "document", title: "Lease", status: "received", reason: null },
+        { id: 12, kind: "document", title: "Voided check", status: "replace", reason: "Blurry" },
+        { id: 13, kind: "document", title: "Photo ID", status: "accepted", reason: null },
+        { id: 14, kind: "document", title: "Tax return", status: "needed", reason: null },
+      ],
+    },
+  ];
+  const panel = (canReview: boolean) =>
+    renderToStaticMarkup(
+      createElement(LinkPanel, {
+        clientId: 7, contactId: 5, opportunityId: 21, business: "Trifecta Funding", firstName: "Robin", checklist: [], publishedKinds: [],
+        targets: [], figures: {}, product: null, canReview, links, grants: [],
+      }),
+    );
+  const reviewer = panel(true);
+  expect(reviewer.match(/aria-label="Accept [^"]+"/g)).toEqual(['aria-label="Accept Lease"']);
+  expect(reviewer.match(/Please replace/g)).toHaveLength(2); // the received lease and the accepted ID
+  expect(reviewer).not.toContain("Ask someone with vault access");
+  const staff = panel(false);
+  expect(staff).not.toMatch(/aria-label="Accept |Please replace/);
+  expect(staff.match(/Ask someone with vault access to review it\./g)).toHaveLength(3); // received, sent back, accepted; not the one still needed
+});
+

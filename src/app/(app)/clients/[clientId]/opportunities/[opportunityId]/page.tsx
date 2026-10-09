@@ -10,7 +10,7 @@ import { EditOpportunity } from "@/components/opportunity-form";
 import { ProposalSection } from "@/components/proposal-section";
 import { StatusBadge } from "@/components/status-badge";
 import { checklistOf } from "@/lib/checklists";
-import { type AuthKind, inForce } from "@/lib/funding/authorizations";
+import { type AuthKind, givenGrants } from "@/lib/funding/authorizations";
 import { canManageBilling, getClient, getClientPowers, getMemberRoles, getUserId, one, parseId, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
@@ -22,8 +22,8 @@ import type { VaultClass } from "@/lib/vault/files";
 export const metadata = { title: "Opportunity" };
 
 // The document link (Task 13): the deal's links and what they asked for, the kinds with a published text, the funding clients a summary
-// can go to (share_summary), and the grants given on this deal, newest first, each in force or not by ruling FR25 over all the contact's
-// authorizations (a revocation on another deal withdraws this deal's grants too).
+// can go to (share_summary), and the grants given on this deal or on none, newest first, each in force or not by ruling FR25 over all the
+// contact's authorizations (a revocation on another deal withdraws this deal's grants too).
 async function linkData(supabase: Supabase, clientId: number, dealId: number, contactId: number | null) {
   const mine = { client_id: clientId };
   const [links, texts, targets, all] = await Promise.all([
@@ -51,10 +51,7 @@ async function linkData(supabase: Supabase, clientId: number, dealId: number, co
     })),
     kinds: [...new Set(rows(texts, "load the authorization texts").map((t) => t.kind as AuthKind))],
     targets: rows(targets, "load the clients"),
-    grants: all
-      .filter((a) => a.status === "granted" && a.opportunity_id === dealId)
-      .sort((a, b) => Date.parse(b.captured_at) - Date.parse(a.captured_at))
-      .map((a) => ({ id: a.id, kind: a.kind as AuthKind, captured_at: a.captured_at, inForce: inForce(a, all) })),
+    grants: givenGrants(all, dealId),
   };
 }
 
@@ -153,6 +150,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                 checklist={checklist.map((item) => item.title)}
                 publishedKinds={link.kinds}
                 targets={link.targets}
+                product={typeof custom.product === "string" ? custom.product : null}
+                canReview={!!powers?.vault}
                 figures={Object.fromEntries(
                   (["monthly_revenue_stated", "annual_income_stated", "monthly_debt_stated"] as const).flatMap((key) =>
                     Number.isSafeInteger(custom[key]) ? [[key, custom[key] as number]] : [],

@@ -365,14 +365,14 @@ isOneToOne: false
                   ]
                 },"document_links": {
                   Row: {
-                    "client_id": number,"contact_id": number,"created_at": string,"created_by": string | null,"expires_at": string,"id": number,"opportunity_id": number | null,"revoked_at": string | null,"token_hash": string,"updated_at": string,"uploads": number
+                    "client_id": number,"contact_id": number,"created_at": string,"created_by": string | null,"expires_at": string,"id": number,"opportunity_id": number | null,"reminder_task_id": number | null,"revoked_at": string | null,"token_hash": string,"updated_at": string,"uploads": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"contact_id": number,"created_at"?: string,"created_by"?: string | null,"expires_at": string,"id"?: never,"opportunity_id"?: number | null,"revoked_at"?: string | null,"token_hash": string,"updated_at"?: string,"uploads"?: number
+                    "client_id": number,"contact_id": number,"created_at"?: string,"created_by"?: string | null,"expires_at": string,"id"?: never,"opportunity_id"?: number | null,"reminder_task_id"?: number | null,"revoked_at"?: string | null,"token_hash": string,"updated_at"?: string,"uploads"?: number
                   }
                   Update: {
-                    "client_id"?: number,"contact_id"?: number,"created_at"?: string,"created_by"?: string | null,"expires_at"?: string,"id"?: never,"opportunity_id"?: number | null,"revoked_at"?: string | null,"token_hash"?: string,"updated_at"?: string,"uploads"?: number
+                    "client_id"?: number,"contact_id"?: number,"created_at"?: string,"created_by"?: string | null,"expires_at"?: string,"id"?: never,"opportunity_id"?: number | null,"reminder_task_id"?: number | null,"revoked_at"?: string | null,"token_hash"?: string,"updated_at"?: string,"uploads"?: number
                   }
                   Relationships: [
                     {
@@ -392,6 +392,12 @@ isOneToOne: false
       columns: ["client_id","opportunity_id"]
 isOneToOne: false
       referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "document_links_reminder_task_fkey"
+      columns: ["client_id","reminder_task_id"]
+isOneToOne: false
+      referencedRelation: "tasks"
       referencedColumns: ["client_id","id"]
     }
                   ]
@@ -942,6 +948,9 @@ isOneToOne: false
                            },
 "find_shared_contact":
 { Args: { "p_client_id": number,"p_email"?: string,"p_exclude": number,"p_phone"?: string }; Returns: number
+                           },
+"funding_product_options":
+{ Args: Record<PropertyKey, never>; Returns: (string)[]
                            },
 "ghl_connection_save":
 { Args: { "p_actor"?: string,"p_client_id": number,"p_location_id": string,"p_token": string }; Returns: undefined

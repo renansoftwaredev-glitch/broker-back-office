@@ -55,16 +55,14 @@ export const AUTH_SCOPE_REQUIRED: Readonly<Record<AuthKind, readonly string[]>> 
 };
 
 // The kinds of lender and of shared data staff choose from. The /d/ page shows a scope's values as stored, so they are plain words,
-// never codes such as "mca" (Task 12). The package check (Task 23) matches a lender's class against these words.
-export const LENDER_CLASS_WORDS = [
-  "Banks and SBA lenders",
-  "Term loan lenders",
-  "Equipment finance lenders",
-  "Merchant cash advance providers",
-  "Card issuers",
-  "Personal loan lenders",
-] as const;
+// never codes (Task 12). The package check (Task 23) matches a lender's class against these words. Ruling FR31: no merchant cash advance
+// provider; Trifecta neither places those products nor shares a client's data with their providers (rule 8).
+export const LENDER_CLASS_WORDS = ["Banks and SBA lenders", "Term loan lenders", "Equipment finance lenders", "Card issuers", "Personal loan lenders"] as const;
 export const DATA_CLASS_WORDS = ["Application", "Bank statements", "Tax returns", "Business documents", "ID documents", "Credit reports"] as const;
+
+// FR29: the funding pack's product options (packs/overlays/funding.json, opportunity field "product"), and rule 8's scan
+export const FUNDING_PRODUCTS = ["Line of credit", "Term loan", "Business credit card", "SBA", "Equipment", "Personal loan", "0% card", "Consolidation loan"] as const;
+export const RULE_8 = /\bMCA\b|merchant cash|revenue[- ]based/i;
 
 export type AuthorizationRow = { id: number; contact_id: number | null; kind: string; status: string; revokes_id: number | null; captured_at: string };
 
@@ -79,3 +77,13 @@ export const inForce = (grant: AuthorizationRow, rows: AuthorizationRow[]): bool
       r.status === "revoked" &&
       (r.revokes_id === grant.id || (r.contact_id === grant.contact_id && r.kind === grant.kind && Date.parse(r.captured_at) > Date.parse(grant.captured_at))),
   );
+
+export type GivenGrant = { id: number; kind: AuthKind; captured_at: string; inForce: boolean };
+
+// The grants to list, newest first, each in force or not (FR25) over all of the contact's rows. On a deal (dealId): its own grants and
+// those given on no deal, so that every grant can be revoked somewhere; on the contact page: all of them.
+export const givenGrants = (all: (AuthorizationRow & { opportunity_id: number | null })[], dealId?: number): GivenGrant[] =>
+  all
+    .filter((a) => a.status === "granted" && (dealId === undefined || a.opportunity_id === dealId || a.opportunity_id === null))
+    .sort((a, b) => Date.parse(b.captured_at) - Date.parse(a.captured_at))
+    .map((a) => ({ id: a.id, kind: a.kind as AuthKind, captured_at: a.captured_at, inForce: inForce(a, all) }));

@@ -19,7 +19,7 @@ import { POST as authorizeRoute } from "@/app/(public)/d/[token]/authorizations/
 import { POST as completeRoute } from "@/app/(public)/d/[token]/files/[documentId]/route";
 import { POST as beginRoute } from "@/app/(public)/d/[token]/files/route";
 import { openVaultItem } from "@/lib/actions/vault";
-import { AUTH_KINDS, AUTH_SCOPE_KEYS, AUTH_SCOPE_REQUIRED } from "@/lib/funding/authorizations";
+import { AUTH_KINDS, AUTH_SCOPE_KEYS, AUTH_SCOPE_REQUIRED, FUNDING_PRODUCTS } from "@/lib/funding/authorizations";
 import { LINK_COPY } from "@/lib/funding/templates";
 import { newLinkToken } from "@/lib/proposals/token";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -234,4 +234,9 @@ test("the scope keys a box may hold, and the recipient it must name, are the dat
     expect([...keys].sort(), kind).toEqual([...AUTH_SCOPE_KEYS[kind]].sort());
     expect([...required].sort(), kind).toEqual([...AUTH_SCOPE_REQUIRED[kind]].sort());
   }
+});
+
+// Fix round 1, FR29: the application's product list in the action is the database's.
+test("the funding products the action offers are the database's list", async () => {
+  expect(ok(await admin.rpc("funding_product_options"), "read the product list")).toEqual([...FUNDING_PRODUCTS]);
 });

@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { AUTH_KIND_LABELS, type AuthKind, DATA_CLASS_WORDS, inForce, LENDER_CLASS_WORDS } from "@/lib/funding/authorizations";
+import { AUTH_KIND_LABELS, type AuthKind, DATA_CLASS_WORDS, FUNDING_PRODUCTS, inForce, LENDER_CLASS_WORDS, RULE_8 } from "@/lib/funding/authorizations";
 import { claimProblems } from "@/lib/funding/claims";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS, LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
 import { MAX_VALUE_CENTS } from "@/lib/money";
@@ -33,15 +33,6 @@ const scope = <S extends z.ZodRawShape>(shape: S) =>
   z.strictObject(shape, {
     error: (issue) => (issue.code === "unrecognized_keys" ? "This authorization does not take that detail." : "Enter this authorization's details."),
   });
-// A value the client reads as written: plain words, never a code such as "mca" or "term_loan".
-const plainWords = (missing: string) =>
-  z
-    .string({ error: missing })
-    .trim()
-    .min(1, missing)
-    .max(120, "Use 120 characters or fewer")
-    .refine((value) => !value.includes("_") && !/^[a-z0-9]+$/.test(value), "Use plain words, as the client reads them (for example, Term loan)")
-    .superRefine(claims);
 const chosen = <T extends readonly [string, ...string[]]>(words: T, missing: string) =>
   z
     .array(z.enum(words, { error: "Choose from the list" }), { error: missing })
@@ -61,8 +52,15 @@ const SCOPES = {
   }),
   credit_pull: scope({ pull_type: z.enum(["soft", "hard"], { error: "Choose a soft or a hard pull" }) }),
   application: scope({
-    issuer: plainWords("Enter who receives the application"),
-    product: plainWords("Enter the product applied for"),
+    // FR29: the client reads the issuer as typed; rule 8 keeps merchant cash advances and revenue-based financing out
+    issuer: z
+      .string({ error: "Enter who receives the application" })
+      .trim()
+      .min(1, "Enter who receives the application")
+      .max(120, "Use 120 characters or fewer")
+      .refine((value) => !RULE_8.test(value), "This pack does not place merchant cash advances or revenue-based financing")
+      .superRefine(claims),
+    product: z.enum(FUNDING_PRODUCTS, { error: "Choose the product from the list" }),
     attested: scope({ monthly_revenue_stated: cents.optional(), annual_income_stated: cents.optional(), monthly_debt_stated: cents.optional() })
       .refine((figures) => Object.keys(figures).length > 0, "Enter at least one figure, or leave them all blank")
       .optional(),
@@ -143,7 +141,12 @@ export async function createDocumentLink(input: {
     }
     for (const [i, item] of data.authorizations.entries()) {
       if (item.kind !== "share_summary") continue;
-      const { data: target, error } = await supabase.from("clients").select("name").eq("id", item.scope.target_client_id).maybeSingle();
+      const { data: target, error } = await supabase
+        .from("clients")
+        .select("name")
+        .eq("id", item.scope.target_client_id)
+        .eq("pack_key", "funding")
+        .maybeSingle();
       if (error) throw dbFailure(error, "check the business that receives the summary");
       const field = `authorizations.${i}.scope.target_client_id`;
       if (!target) throw invalid({ [field]: "Choose a business you work with." });
@@ -164,8 +167,7 @@ export async function createDocumentLink(input: {
       ],
       p_due_at: new Date(now + DOCS_REMINDER_DAYS * DAY_MS).toISOString(),
     });
-    // after the checks above, 22023 means the deal is not the contact's (or a text was withdrawn meanwhile, which cannot happen today)
-    if (error?.code === "22023") throw fail("The link could not be made. Check that the deal is this contact's, then try again.");
+    if (error?.code === "22023") throw fail("The link could not be made. Check the deal, the contact and each authorization's details, then try again.");
     if (error) throw dbFailure(error, "make the link");
     return { ok: true, data: { link: documentLinkPath(token) } };
   });
@@ -200,7 +202,9 @@ export async function reviewDocumentRequest(input: { id: number; status: "accept
   return attempt(async () => {
     const { data, supabase } = await begin(reviewSchema, input);
     const { error } = await supabase.rpc("document_request_review", { p_request_id: data.id, p_status: data.status, p_reason: data.reason });
-    if (error?.code === "22023") throw fail("Only a file the client has uploaded can be accepted or sent back.");
+    if (error?.code === "22023") throw fail("Only a file the client has finished uploading can be accepted or sent back.");
+    // FR32: only owners, admins and staff with the vault grant review a file, as they can open it
+    if (error?.code === "CR007") throw fail("Only owners, admins and staff with vault access can review files.");
     if (error) throw dbFailure(error, "save the review");
     return { ok: true, data: { id: data.id } };
   });
