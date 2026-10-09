@@ -2,7 +2,7 @@ import Image from "next/image";
 import type { CSSProperties, ReactNode } from "react";
 import { NO_GUARANTEE_YET, NO_SOFTWARE, NO_TIME, PLANNED_HEADING, PROOF_TITLE, SECTION_TITLES, type PlanOption, type ProposalContent } from "@/lib/proposals/build";
 import { labelWord, pct, showValue, usd, type Estimate, type Labelled, type Range } from "@/lib/proposals/figures";
-import { usdExact } from "@/lib/proposals/offer";
+import { type PlanKey, usdExact } from "@/lib/proposals/offer";
 import "./proposal-view.css";
 
 // The proposal a prospect reads (spec §4–§7; PG14 and PG18: mock B): the public page at /p/<token>, and the editor's preview and sent
@@ -46,9 +46,10 @@ const liveText = (o: PlanOption, sent: string): string =>
     ? `Live within ${o.live_within_days} ${o.live_within_days === 1 ? "day" : "days"} of signing (by ${day(o.live_by)} if signed on ${day(sent)})`
     : `Live by ${day(o.live_by)}`;
 
-// The Recommended badge (PG18): the plan the offer marks, else Option A. Never a guess from the prices.
-export const recommendedOption = (options: NonNullable<ProposalContent["options"]>): "a" | "b" =>
-  options.recommended !== undefined && options.recommended === options.b.key && options.b.key !== options.a.key ? "b" : "a";
+// The Recommended badge (PG18, PG20): with no plan marked, Option A; a marked plan, on its option; a marked plan this proposal does not
+// show, no badge. Never a guess from the prices.
+export const recommendedOption = (recommended: PlanKey | undefined, a: PlanKey, b: PlanKey): "a" | "b" | null =>
+  recommended === undefined || recommended === a ? "a" : recommended === b ? "b" : null;
 
 // One plan as an option card (PG1, PG17, PG18): the proposal's "Your options" section, and the preview beside each plan on Plans and prices.
 // `sent` is the send day, `heading` the level of the card's title.
@@ -389,7 +390,7 @@ export function ProposalView({
       </li>
     );
   });
-  const rec = options && recommendedOption(options);
+  const rec = options && recommendedOption(options.recommended, options.a.key, options.b.key);
 
   return (
     <article className="pv-view">

@@ -58,6 +58,12 @@ test.describe.serial("proposals", () => {
     await expect(growth).toContainText(OFFER_HELP.optionA);
     await expect(page.getByRole("group", { name: "Approved answers" })).toContainText(OFFER_HELP.faq);
     const growthPreview = page.getByRole("region", { name: "Preview: Growth on a proposal" });
+    // A plan's line check as shown, and the polite copy that screen readers hear once typing stops.
+    const check = (plan: Locator) => plan.locator('p[aria-hidden="true"]').filter({ hasText: /^Lines add up to / });
+    const spoken = (plan: Locator) => plan.locator('p[aria-live="polite"]');
+    // With no plan marked, a proposal badges Option A, so the Growth and Complete previews show it and Starter's does not (PG20).
+    await expect(page.getByText("Recommended", { exact: true })).toHaveCount(2);
+    await expect(page.getByRole("region", { name: "Preview: Starter on a proposal" }).getByText("Recommended", { exact: true })).toHaveCount(0);
     await expect(growthPreview.getByRole("heading", { level: 3, name: "Option A: Growth" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Preview: Starter on a proposal" }).getByRole("heading", { level: 3, name: "Option B: Starter" })).toBeVisible();
     const fillLine = async (plan: Locator, group: string, title: string, price: string) => {
@@ -73,8 +79,11 @@ test.describe.serial("proposals", () => {
     await growth.getByLabel("Monthly fee per location ($)").fill("1497");
     await growth.getByLabel("Setup fee per location ($)").fill("2500");
     await fillLine(growth, "Your new platform", "Every lead in one place", "1000");
-    // The check and the preview follow each keystroke.
-    await expect(growth.getByText("Lines add up to $1,000.00 of $1,497.00 a month. $497.00 still to place.")).toBeVisible();
+    // The check and the preview follow each keystroke; the spoken copy waits until typing stops (about 800 ms).
+    const short = "Lines add up to $1,000.00 of $1,497.00 a month. $497.00 still to place.";
+    expect(await spoken(growth).textContent()).not.toBe(short);
+    await expect(check(growth)).toHaveText(short);
+    await expect(spoken(growth)).toHaveText(short);
     await expect(growthPreview.getByRole("rowheader", { name: /^Every lead in one place/ })).toBeVisible();
     await expect(growthPreview.getByRole("rowgroup").filter({ hasText: "Your new platform" })).toContainText("$1,000.00");
     await expect(growthPreview).toContainText("Setup per location: $2,500.00");
@@ -87,7 +96,7 @@ test.describe.serial("proposals", () => {
     await page.getByRole("button", { name: "Save plans and prices" }).click();
     await expect(growth.getByText("The line prices add up to $1,000.00; the monthly fee is $1,497.00. Make them equal.")).toBeVisible();
     await growth.getByLabel("Monthly price per location ($)").first().fill("1497");
-    await expect(growth.getByText("Lines add up to $1,497.00 of $1,497.00 a month. They match.")).toBeVisible();
+    await expect(check(growth)).toHaveText("Lines add up to $1,497.00 of $1,497.00 a month. They match.");
     await page.getByRole("button", { name: "Save plans and prices" }).click();
     await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
     await page.reload();
@@ -101,7 +110,7 @@ test.describe.serial("proposals", () => {
 
     // Adding a row moves focus into it; removing one updates the total and moves focus to the next row, or to "Add a line" (PG12).
     await hydrated(page);
-    const total = growth.getByText(/^Lines add up to /);
+    const total = check(growth);
     await growth.getByRole("button", { name: "Add a line" }).first().click();
     await expect(growth.getByLabel("Module").nth(2)).toBeFocused(); // the saved line, the blank line, then the new one
     await growth.getByLabel("Monthly price per location ($)").nth(1).fill("3");
@@ -132,12 +141,20 @@ test.describe.serial("proposals", () => {
     await expect(growth.getByRole("button", { name: "Add a group" })).toBeFocused();
     await expect(growth.getByLabel("Group title")).toHaveCount(2);
 
-    // "Recommend no plan" clears the mark and hands focus back to the plan's choice (not saved here).
+    // Unticking the box clears the mark (not saved here): with none marked, both Option A previews carry the badge, Starter's none.
     await hydrated(page);
-    await starter.getByRole("button", { name: "Recommend no plan" }).click();
-    await expect(starter.getByLabel("Recommend this plan on proposals")).toBeFocused();
+    await starter.getByLabel("Recommend this plan on proposals").uncheck();
+    await expect(page.getByText("Recommended", { exact: true })).toHaveCount(2);
+    await expect(page.getByRole("region", { name: "Preview: Starter on a proposal" }).getByText("Recommended", { exact: true })).toHaveCount(0);
+    // A box per plan, in reading order: with Starter marked, Tab from Growth's Name reaches Growth's box, and Space moves the mark there.
+    await starter.getByLabel("Recommend this plan on proposals").check();
+    await growth.getByLabel("Name", { exact: true }).focus();
+    await page.keyboard.press("Tab");
+    await expect(growth.getByLabel("Recommend this plan on proposals")).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(growth.getByLabel("Recommend this plan on proposals")).toBeChecked();
     await expect(starter.getByLabel("Recommend this plan on proposals")).not.toBeChecked();
-    await expect(page.getByText("Recommended", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Recommended", { exact: true })).toHaveCount(1);
     await starter.getByLabel("Recommend this plan on proposals").check();
     const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(violations.map((v) => v.id)).toEqual([]);
@@ -170,7 +187,7 @@ test.describe.serial("proposals", () => {
     await expect(page.getByRole("button", { name: "Save plans and prices" })).toHaveCount(0);
     await expect(page.getByRole("group", { name: "Starter" }).getByLabel("Recommend this plan on proposals")).toBeDisabled();
     await expect(page.getByRole("region", { name: "Preview: Starter on a proposal" }).getByText("Recommended", { exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Recommend no plan" })).toHaveCount(0);
+    await expect(page.getByRole("group", { name: "Starter" }).getByLabel("Recommend this plan on proposals")).toBeChecked();
   });
 
   test("staff: no Plans and prices item and a 404 at /agency/offer", async ({ page }) => {

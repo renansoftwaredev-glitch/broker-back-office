@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { PROPOSAL_PRINT_CSS, ProposalView } from "@/components/proposal-view";
+import { PROPOSAL_PRINT_CSS, ProposalView, recommendedOption } from "@/components/proposal-view";
 import { buildProposal, NO_SOFTWARE, NO_TIME, PLANNED_HEADING, PROOF_TITLE, SECTION_TITLES, type BuildInput, type ProposalContent } from "@/lib/proposals/build";
 import { CATALOG } from "@/lib/proposals/catalog";
 import type { DraftTool } from "@/lib/proposals/draft";
@@ -165,7 +165,7 @@ test("options show grouped priced lines, bold subtotals, the totals per month an
   for (const word of ["Your figure", "Computed", "Assumption", "Source "]) expect(options, word).not.toContain(word);
 });
 
-test("options are cards with one Recommended badge: the offer's marked plan, else Option A, never picked by price", () => {
+test("options are cards with at most one Recommended badge: the marked plan when shown, none when the marked plan is not shown, Option A when none is marked (PG20), never picked by price", () => {
   const badges = (markup: string) =>
     [...markup.matchAll(new RegExp(`<div class="pv-plan pv-rec"><h3[^>]*>([^<]*)</h3><p class="pv-badge">Recommended</p>`, "g"))].map((m) => m[1]);
   expect(count(html, "Recommended")).toBe(1);
@@ -175,8 +175,15 @@ test("options are cards with one Recommended badge: the offer's marked plan, els
   const marked = (key: "starter" | "growth" | "complete") => render({ ...content, options: { ...content.options!, recommended: key } });
   expect(badges(marked("starter"))).toEqual(["Option B: Starter"]);
   expect(badges(marked("growth"))).toEqual(["Option A: Growth"]);
-  expect(badges(marked("complete"))).toEqual(["Option A: Growth"]); // a mark on neither option: the first
+  expect(badges(marked("complete"))).toEqual([]); // marked, but neither option: no badge (PG20)
   for (const markup of [marked("starter"), cheaperFirst]) expect(count(markup, "Recommended")).toBe(1);
+});
+
+test("recommendedOption (PG20): none marked is Option A, a marked plan is its option when shown, and no option when it is not shown", () => {
+  expect(recommendedOption(undefined, "growth", "starter")).toBe("a");
+  expect(recommendedOption("growth", "growth", "starter")).toBe("a");
+  expect(recommendedOption("starter", "growth", "starter")).toBe("b");
+  expect(recommendedOption("complete", "growth", "starter")).toBeNull();
 });
 
 test("the Accept page prints last and never shows on screen: a box per option, signature, name and date lines, next steps", () => {

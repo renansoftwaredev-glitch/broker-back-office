@@ -350,6 +350,7 @@ test.describe.serial("client settings and packs", () => {
     // Fields by where they live, each type in words.
     const fields = region("Fields");
     for (const group of ["On each contact", "On each company", "On each deal"]) await expect(fields.getByRole("heading", { level: 3, name: group })).toBeVisible();
+    await expect(fields).toContainText(PACK_HELP.company); // company fields come with the setup, but no screen shows their values
     await expect(fields.getByRole("listitem").filter({ hasText: /^Industry/ })).toContainText("Dropdown: HVAC, Plumbing, Roofing, Law firm, Other");
     await expect(fields.getByRole("listitem").filter({ hasText: /^Average job value/ })).toContainText("Money");
 

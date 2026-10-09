@@ -40,6 +40,8 @@ const fields = [
   { key: "services", label: "Services", type: "multi-select" },
   { key: "loyalty_member", label: "Loyalty member", type: "boolean" },
   { key: "visit_count", label: "Visits", type: "number" },
+  { key: "average_job", label: "Average job", type: "money" },
+  { key: "referral_note", label: "Referral note", type: "text" },
 ] as const;
 const sentence = (...all: Parameters<typeof segmentSentence>[0]["all"]) => segmentSentence({ all }, fields);
 
@@ -59,6 +61,26 @@ test("a saved list is one sentence that says what contacts_in_segment matches", 
   expect(sentence({ field: "source", op: "neq", value: "Yelp" })).toBe("Contacts whose Source is filled in and is not Yelp");
   expect(sentence({ field: "custom.visit_count", op: "gte", value: 2 }, { field: "email", op: "is_empty" })).toBe("Contacts whose Visits is at least 2 and Email is empty");
   expect(sentence()).toBe("Every contact");
+});
+
+test("a money field's value reads in dollars: the filter holds cents, as contacts store them", () => {
+  expect(sentence({ field: "custom.average_job", op: "eq", value: 35_000 })).toBe("Contacts whose Average job is $350.00");
+  expect(sentence({ field: "custom.average_job", op: "gte", value: 120_050 })).toBe("Contacts whose Average job is at least $1,200.50");
+});
+
+test("created_at compared to a value has no exact sentence (a timestamp, not a day), so it falls back to the raw summary", () => {
+  for (const op of ["eq", "neq", "gte", "lte"] as const) expect(sentence({ field: "created_at", op, value: "2026-01-01" }), op).toBeNull();
+  expect(sentence({ field: "created_at", op: "older_than_days", value: 30 })).toBe("Contacts whose Date added is more than 30 days ago");
+});
+
+test("at least and at most are worded only for numbers, money and dates; on text they compare letters, so they fall back", () => {
+  for (const op of ["gte", "lte"] as const) {
+    expect(sentence({ field: "custom.referral_note", op, value: "m" }), op).toBeNull();
+    expect(sentence({ field: "email", op, value: "m" }), op).toBeNull();
+    expect(sentence({ field: "source", op, value: "m" }), op).toBeNull();
+  }
+  expect(sentence({ field: "custom.membership_renewal_date", op: "lte", value: "2026-12-31" })).toBe("Contacts whose Plan renewal date is at most 2026-12-31");
+  expect(sentence({ field: "custom.visit_count", op: "lte", value: 3 })).toBe("Contacts whose Visits is at most 3");
 });
 
 test("a filter with no exact sentence gives null, so the page shows the raw summary", () => {

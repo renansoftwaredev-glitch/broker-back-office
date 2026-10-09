@@ -2,9 +2,9 @@
 
 import { Lock } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type ChangeEvent, type FormEvent, type ReactNode, useId, useState } from "react";
+import { type ChangeEvent, type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 import { flushSync } from "react-dom";
-import { OptionCard } from "@/components/proposal-view";
+import { OptionCard, recommendedOption } from "@/components/proposal-view";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
@@ -127,11 +127,16 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
     },
   });
 
-  // Clears the recommendation, then hands focus to the plan's radio, as the button goes away.
-  function recommendNone(focus: string) {
-    flushSync(() => edit((d) => { d.recommended = ""; }));
-    document.getElementById(focus)?.focus();
-  }
+  // Each plan's line check is shown at once; screen readers hear it from a polite copy that follows about 800 ms after typing stops, so
+  // they are not read every keystroke.
+  const checks = PLAN_KEYS.map((key) => lineCheck(form.plans[key]));
+  const checksText = checks.join("\n");
+  const [spoken, setSpoken] = useState(checksText);
+  useEffect(() => {
+    const timer = setTimeout(() => setSpoken(checksText), 800);
+    return () => clearTimeout(timer);
+  }, [checksText]);
+  const spokenChecks = spoken.split("\n");
   // What every preview shares: the discount (0 when it does not read as 0 to 50%), the onboarding days and the price-valid date.
   const typedDiscount = toCents(form.annual_discount);
   const discountBp = typedDiscount !== null && typedDiscount >= 0 && typedDiscount <= 5000 ? typedDiscount : 0;
@@ -162,36 +167,29 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
       <p id="recommended-hint" className="meta max-w-3xl">{`Recommended badge: ${OFFER_HELP.recommended}`}</p>
       {fieldErrors.recommended && <p className="max-w-3xl text-sm text-destructive">{fieldErrors.recommended}</p>}
       <fieldset disabled={readOnly} className="flex min-w-0 flex-col gap-6">
-        {PLAN_KEYS.map((key) => {
+        {PLAN_KEYS.map((key, i) => {
           const plan = form.plans[key];
           const at = `plans.${key}`;
           const label = key === "starter" ? "Option B" : "Option A";
-          const recommended = form.recommended === key;
+          // The badge as a proposal shows it (PG20): Starter is always Option B, and Growth or Complete is Option A when it is shown.
+          const marked = (form.recommended || undefined) as PlanKey | undefined;
+          const badge = recommendedOption(marked, key === "starter" ? "growth" : key, "starter") === (key === "starter" ? "b" : "a");
           return (
             // The plan, with its option card beside it from 1280 px (under it below).
             <div key={key} className="grid min-w-0 items-start gap-6 xl:grid-cols-[minmax(0,48rem)_minmax(20rem,26rem)]">
               <Section legend={PLAN_NAMES[key]} hint={key === "starter" ? OFFER_HELP.starter : OFFER_HELP.optionA} wide>
                 <TextField label="Name" autoComplete="off" {...field(`${at}.name`, plan.name, (d, v) => { d.plans[key].name = v; })} />
-                <div className="flex flex-wrap items-center gap-3">
-                  <label className="flex min-h-6 items-center gap-2 text-sm font-medium">
-                    <input
-                      id={`${at}.recommended`}
-                      type="radio"
-                      name="recommended"
-                      value={key}
-                      checked={recommended}
-                      aria-describedby="recommended-hint"
-                      onChange={() => edit((d) => { d.recommended = key; })}
-                      className="size-4 accent-primary"
-                    />
-                    Recommend this plan on proposals
-                  </label>
-                  {recommended && !readOnly && (
-                    <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => recommendNone(`${at}.recommended`)}>
-                      Recommend no plan
-                    </Button>
-                  )}
-                </div>
+                <label className="flex min-h-6 w-fit items-center gap-2 text-sm font-medium">
+                  <input
+                    id={`${at}.recommended`}
+                    type="checkbox"
+                    checked={form.recommended === key}
+                    aria-describedby="recommended-hint"
+                    onChange={(e) => edit((d) => { d.recommended = e.target.checked ? key : ""; })}
+                    className="size-4 accent-primary"
+                  />
+                  Recommend this plan on proposals
+                </label>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="flex min-w-0 flex-col gap-1.5">
                     <TextField
@@ -201,7 +199,8 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
                       hint={MONEY_HINT}
                       {...field(`${at}.monthly`, plan.monthly, (d, v) => { d.plans[key].monthly = v; })}
                     />
-                    <p aria-live="polite" className="text-sm font-medium tabular-nums">{lineCheck(plan)}</p>
+                    <p aria-hidden="true" className="text-sm font-medium tabular-nums">{checks[i]}</p>
+                    <p aria-live="polite" className="sr-only">{spokenChecks[i]}</p>
                   </div>
                   <TextField
                     label="Setup fee per location ($)"
@@ -325,12 +324,12 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
               </Section>
               <section aria-labelledby={`${at}.preview`} className="flex min-w-0 flex-col gap-2 xl:sticky xl:top-4">
                 <h2 id={`${at}.preview`} className="text-sm font-medium">{`Preview: ${plan.name.trim() || PLAN_NAMES[key]} on a proposal`}</h2>
-                <p className="meta">{`As ${label}, for one location, as if sent today.`}</p>
+                <p className="meta">{`As ${label}, for one location, as if sent today (the date in UTC).`}</p>
                 <div className="light pv-view pv-solo">
                   <OptionCard
                     option={planOption(previewPlan(plan), key, label, { locations: 1, discountBp, onboardingDays, today }, MODULES)}
                     discountBp={discountBp}
-                    recommended={recommended}
+                    recommended={badge}
                     locations={1}
                     sent={today}
                     validUntil={validUntil}

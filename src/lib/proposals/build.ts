@@ -90,8 +90,8 @@ export type ProposalContent = {
   software: { rows: SoftwareRow[]; today: Labelled; stop: Labelled; stays: Labelled; after: { option: "Option A" | "Option B"; after: Labelled; sentence: string }[] } | null;
   time: { key: string; label: string; estimate: Range; cap: Labelled | null; hours: Range; cost: Range | null; wage: Range | null; capped: boolean; planned: boolean } | null;
   proof: { demo_url: string | null; test: { date: string; placed: Labelled; answered: Labelled; unanswered: Labelled; recording_url: string | null } | null } | null;
-  // `recommended`: the plan the offer marks as recommended (PG18), which the view badges; with none, the view badges Option A. Absent
-  // from snapshots sent before the offer had the mark.
+  // `recommended`: the plan the offer marks as recommended (PG18, PG20), written even when it is neither option, so the view tells "marked,
+  // not shown" (no badge) from "none" (Option A). Absent from snapshots sent before the mark: they keep Option A (PG15).
   options: { a: PlanOption; b: PlanOption; annual_discount_bp: number; recommended?: PlanKey } | null;
   guarantee: { metrics: string[]; refund: string | null; not_promised: string } | null;
   next_steps: { text: string[]; actions: Action[] };

@@ -101,6 +101,7 @@ export function PackFields({ fields }: Pick<PackDefinition, "fields">) {
         return (
           <div key={object} className="flex min-w-0 flex-col gap-1">
             <h3 className="font-medium">{title}</h3>
+            {object === "company" && help(PACK_HELP.company)}
             <ul className="flex flex-col divide-y text-sm">
               {inObject.map((field) => (
                 <li key={field.key} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-2">

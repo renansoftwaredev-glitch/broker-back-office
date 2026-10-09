@@ -437,7 +437,7 @@ test("the snapshot carries the plan the offer recommends (PG18), and none when t
   expect(content().options).not.toHaveProperty("recommended");
   const mark = (key: "starter" | "growth" | "complete") => ({ ...offer, plans: { ...offer.plans, [key]: { ...offer.plans[key], recommended: true as const } } });
   expect(content({ offer: mark("starter") }).options!.recommended).toBe("starter");
-  expect(content({ offer: mark("complete") }).options!.recommended).toBe("complete"); // the view badges Option A when it shows neither
+  expect(content({ offer: mark("complete") }).options!.recommended).toBe("complete"); // written although neither option is Complete: the view then shows no badge (PG20)
 });
 
 test("planOption is the option the send builds, so the Plans and prices preview shows the same card", () => {

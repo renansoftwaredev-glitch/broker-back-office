@@ -34,8 +34,8 @@ export const OFFER_HELP = {
   groupExample: 'For example "Your new platform".',
   lineExample: 'For example "Every lead in one place".',
   recommended:
-    "Recommend one plan below, and a proposal that shows it puts the Recommended badge on it. With no plan recommended, or one the proposal does not show, the badge goes on Option A.",
-  annual: "Each option card shows the annual prepay price per location: 12 months of the monthly fee, less this percent. 16.67 is two months free.",
+    "Recommend one plan below, and a proposal that shows it puts the Recommended badge on it; a proposal that does not show it has no badge. With no plan recommended, the badge goes on Option A.",
+  annual: "Each option card shows the annual prepay price per location: 12 months of the monthly fee, less this percent. 16.67 is about two months free.",
   guarantee: "The proposal's Guarantee section promises each of these only once the service it measures is live: calls answered needs the AI receptionist, texts in time needs texting.",
   counsel: 'Counsel reviews the guarantee and the "What we do not promise" text before the first send.',
   terms:
