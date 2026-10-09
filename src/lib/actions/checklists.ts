@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { CHECKLIST_CONFLICT, checklistOf, checklistTasks } from "@/lib/checklists";
 import { one } from "@/lib/data/load";
+import { BUSINESS_CREDIT, TIER2_STAGE, tier2Lock, verifiedCount } from "@/lib/funding/tradelines";
 import { attempt, begin, dbFailure, fail, recordId } from "./common";
 import type { ActionResult } from "./result";
 
@@ -27,13 +28,24 @@ export async function addStageChecklist(opportunityId: number, stageId: number):
 
     const { data: stage, error: stageError } = await supabase
       .from("pipeline_stages")
-      .select("checklist")
+      .select("checklist, key, pipelines(key)")
       .eq("client_id", deal.client_id)
       .eq("id", deal.stage_id)
       .maybeSingle();
     if (stageError) throw dbFailure(stageError, "read the stage checklist");
     const items = checklistOf(stage?.checklist);
     if (items.length === 0) throw fail("This stage has no checklist.");
+    // Funding Task 14: a business credit deal's Tier 2 checklist opens once TIER2_MIN_VERIFIED of its tradelines are verified on file
+    if (stage?.key === TIER2_STAGE && one(stage.pipelines)?.key === BUSINESS_CREDIT) {
+      const { data: tradelines, error: tradelineError } = await supabase
+        .from("tradelines")
+        .select("id, tradeline_reports(id)")
+        .eq("client_id", deal.client_id)
+        .eq("opportunity_id", deal.id);
+      if (tradelineError) throw dbFailure(tradelineError, "read the tradelines");
+      const locked = tier2Lock(verifiedCount(tradelines ?? []));
+      if (locked) throw fail(locked);
+    }
 
     let tasks;
     try {

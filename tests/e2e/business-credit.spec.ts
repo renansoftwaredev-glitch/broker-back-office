@@ -1,0 +1,126 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page, test } from "@playwright/test";
+import { type Credentials, expand, hydrated, loginWithMfa } from "./helpers";
+import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDeal } from "./users";
+
+// Business credit building (Funding Task 14, spec §4.3). This spec's own owner (with a TOTP factor of their own) joins the suite's single
+// agency, with a funding client whose business credit deal sits at the Tier 2 stage. What a vendor says it reports and what was seen on a
+// bureau file show in separate lists; the Tier 2 checklist stays closed until 2 tradelines are verified on file (TIER2_MIN_VERIFIED).
+// No step sets a legal hold or gives an authorization.
+const ownerEmail = "e2e-business-credit-owner@example.com";
+const CLIENT = "E2E Business Credit";
+const PDF = Buffer.from("%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n");
+let owner: Credentials;
+let clientId = 0;
+let dealId = 0;
+
+async function axe(page: Page) {
+  const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  expect(violations.map((v) => v.id)).toEqual([]);
+}
+
+async function openDeal(page: Page) {
+  await page.goto(`/clients/${clientId}/opportunities/${dealId}`);
+  await hydrated(page);
+  return { tradelines: page.getByRole("region", { name: "Tradelines" }), tasks: page.getByRole("region", { name: "Tasks" }) };
+}
+
+test.describe.serial("business credit tradelines", () => {
+  test.beforeAll(async () => {
+    await deleteClientsNamed(CLIENT); // left by an interrupted run
+    const made = await createMember(ownerEmail, { role: "owner" });
+    owner = { email: ownerEmail, password: made.password, totpSecret: await enrollTotp(ownerEmail, made.password) };
+    clientId = await createPackClient(owner, CLIENT, "funding");
+    dealId = await seedDeal(clientId, {
+      name: "Credit build",
+      pipelineKey: "business_credit",
+      stageKey: "tier_2",
+      custom: {},
+      company: "Credit Bakery",
+      contactFirst: "Robin",
+      contactLast: "Credit",
+      ownerEmail,
+    });
+  });
+  test.afterAll(async () => {
+    await deleteClientsNamed(CLIENT); // its vault file too
+    await deleteUserByEmail(ownerEmail);
+  });
+
+  test("claimed and verified bureaus show in separate lists, with the vendor-reported estimate", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    const { tradelines, tasks } = await openDeal(page);
+    await expect(tasks.getByText("Tier 2 opens after 2 verified tradelines (0 so far)", { exact: true })).toBeVisible();
+    await expect(tasks.getByRole("button", { name: /for this stage$/ })).toHaveCount(0);
+    await expect(tradelines.getByText("No tradelines yet.")).toBeVisible();
+
+    const add = await expand(page, "Add a tradeline");
+    await add.getByLabel("Vendor").fill("Uline");
+    await add.getByLabel("Type").selectOption({ label: "Net terms (vendor account)" });
+    await add.getByLabel("Approved on").fill("2026-09-01");
+    await add.getByLabel("Credit limit").fill("5000");
+    await add.getByRole("checkbox", { name: "D&B" }).check();
+    await add.getByRole("checkbox", { name: "Experian" }).check();
+    await add.getByLabel("Where the claim came from").fill("Vendor's website");
+    await add.getByRole("button", { name: "Add tradeline" }).click();
+
+    const uline = tradelines.getByRole("article", { name: "Uline" });
+    const claimed = uline.getByRole("list", { name: "Claimed by the vendor" }).getByRole("listitem");
+    const verified = uline.getByRole("list", { name: "Verified on file" }).getByRole("listitem");
+    await expect(claimed).toHaveText(["Vendor says: D&B", "Vendor says: Experian"]);
+    await expect(uline.getByText("Source of the claim: Vendor's website")).toBeVisible();
+    await expect(verified).toHaveText(["Not seen on a bureau file yet"]);
+    await expect(uline.getByText("Expected to appear by Nov 30, 2026 (vendor-reported estimate)", { exact: true })).toBeVisible();
+    await expect(uline.getByText("$5,000.00")).toBeVisible();
+    const check = tasks.getByRole("listitem").filter({ hasText: "Check the business credit files for Uline" });
+    await expect(check).toContainText("Due Nov 30, 2026");
+
+    // the credit report it is seen on goes to the vault first
+    const documents = page.getByRole("region", { name: "Documents" });
+    await documents.getByText("Upload a document", { exact: true }).click();
+    await documents.getByLabel("Document type").selectOption({ label: "Credit report" });
+    await documents.getByLabel("File", { exact: true }).setInputFiles({ name: "Dun report.pdf", mimeType: "application/pdf", buffer: PDF });
+    await documents.getByRole("button", { name: "Upload" }).click();
+    await expect(documents.getByRole("status").filter({ hasText: "File saved to the vault." })).toBeVisible();
+
+    const verify = await expand(page, "Record a verified report for Uline");
+    await verify.getByLabel("Bureau").selectOption({ label: "D&B" });
+    await verify.getByLabel("Date seen on the file").fill("2026-10-01");
+    await verify.getByLabel("Report it was seen on").selectOption({ label: "credit-report-1.pdf" });
+    await verify.getByRole("button", { name: "Record as verified" }).click();
+
+    await expect(verified).toHaveText(["D&B, seen Oct 1, 2026, on credit-report-1.pdf"]);
+    await expect(claimed).toHaveText(["Vendor says: D&B", "Vendor says: Experian"]); // the claim is never merged into the verified list
+    await expect(check).toContainText("Done"); // the first verified report closes the file check
+    await expect(tasks.getByText("Tier 2 opens after 2 verified tradelines (1 so far)", { exact: true })).toBeVisible();
+    await expect(tasks.getByRole("button", { name: /for this stage$/ })).toHaveCount(0);
+    await page.reload();
+    await hydrated(page);
+    await expect(verified).toHaveText(["D&B, seen Oct 1, 2026, on credit-report-1.pdf"]);
+    await axe(page);
+  });
+
+  test("the Tier 2 checklist appears after the second verified tradeline", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    const { tradelines, tasks } = await openDeal(page);
+    const add = await expand(page, "Add a tradeline");
+    await add.getByLabel("Vendor").fill("Quill");
+    await add.getByRole("button", { name: "Add tradeline" }).click();
+    const quill = tradelines.getByRole("article", { name: "Quill" });
+    await expect(quill.getByRole("list", { name: "Claimed by the vendor" }).getByRole("listitem")).toHaveText(["The vendor has not said"]);
+    await expect(quill.getByText(/Expected to appear by/)).toHaveCount(0); // not approved yet
+    await expect(tasks.getByText("Tier 2 opens after 2 verified tradelines (1 so far)", { exact: true })).toBeVisible();
+
+    const verify = await expand(page, "Record a verified report for Quill");
+    await verify.getByLabel("Bureau").selectOption({ label: "Experian" });
+    await verify.getByLabel("Date seen on the file").fill("2026-10-02");
+    await verify.getByRole("button", { name: "Record as verified" }).click(); // "No saved report" is the default
+    await expect(quill.getByRole("list", { name: "Verified on file" }).getByRole("listitem")).toHaveText(["Experian, seen Oct 2, 2026 (no report saved)"]);
+
+    await expect(tasks.getByText(/Tier 2 opens after/)).toHaveCount(0);
+    await tasks.getByRole("button", { name: "Add the 1 task for this stage" }).click();
+    await expect(tasks.getByRole("status")).toHaveText("Added 1 task.");
+    await expect(tasks.getByText("Apply for tier 2 accounts")).toBeVisible();
+    await axe(page);
+  });
+});

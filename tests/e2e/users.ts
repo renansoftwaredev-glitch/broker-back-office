@@ -496,15 +496,17 @@ export async function createPackClient(member: { email: string; password: string
   return clientId;
 }
 
-// A deal in the client's `sales` pipeline at `stageKey`, with its own company and contact, owned by `ownerEmail`. Returns its id.
+// A deal in the client's `sales` pipeline (or `pipelineKey`) at `stageKey`, with its own company and contact, owned by `ownerEmail`.
+// Returns its id.
 export async function seedDeal(
   clientId: number,
-  deal: { name: string; stageKey: string; custom: Record<string, Json>; company: string; contactFirst: string; contactLast: string; ownerEmail: string },
+  deal: { name: string; stageKey: string; custom: Record<string, Json>; company: string; contactFirst: string; contactLast: string; ownerEmail: string; pipelineKey?: string },
 ): Promise<number> {
   const admin = adminClient();
   const owner = await findUserByEmail(admin, deal.ownerEmail);
   if (!owner) throw new Error(`No user ${deal.ownerEmail} to own the deal`);
-  const pipeline = must(await admin.from("pipelines").select("id").match({ client_id: clientId, key: "sales" }).single(), "find the sales pipeline");
+  const pipelineKey = deal.pipelineKey ?? "sales";
+  const pipeline = must(await admin.from("pipelines").select("id").match({ client_id: clientId, key: pipelineKey }).single(), `find the ${pipelineKey} pipeline`);
   const stage = must(await admin.from("pipeline_stages").select("id").match({ pipeline_id: pipeline.id, key: deal.stageKey }).single(), `find stage ${deal.stageKey}`);
   const company = must(await admin.from("companies").insert({ client_id: clientId, name: deal.company }).select("id").single(), "make the company");
   const contact = must(

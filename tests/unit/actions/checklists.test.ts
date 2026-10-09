@@ -120,3 +120,23 @@ test("a failed read of the deal or the stage is a plain message and writes nothi
   expect(await addStageChecklist(21, 40)).toEqual({ ok: false, error: "Could not read the stage checklist. Please try again." });
   expect(fake.all("tasks.upsert")).toHaveLength(0);
 });
+
+// Funding Task 14: the Tier 2 checklist of a business credit deal opens once TIER2_MIN_VERIFIED of its tradelines are verified on file.
+test("the Tier 2 checklist of a business credit deal is refused until 2 of its tradelines are verified on file", async () => {
+  fake.ok("pipeline_stages.select", { checklist, key: "tier_2", pipelines: { key: "business_credit" } });
+  fake.ok("tradelines.select", [{ id: 1, tradeline_reports: [{ id: 9 }] }, { id: 2, tradeline_reports: [] }]);
+  expect(await addStageChecklist(21, 40)).toEqual({ ok: false, error: "Tier 2 opens after 2 verified tradelines (1 so far)" });
+  expect(fake.one("tradelines.select").filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "opportunity_id", 21]]));
+  expect(fake.all("tasks.upsert")).toHaveLength(0);
+
+  fake.ok("tradelines.select", [{ id: 1, tradeline_reports: [{ id: 9 }, { id: 10 }] }, { id: 2, tradeline_reports: [{ id: 11 }] }]);
+  expect(await addStageChecklist(21, 40)).toEqual({ ok: true, data: { added: 2 } });
+});
+
+test("other stages, and a stage named tier_2 in another pipeline, need no verified tradelines", async () => {
+  for (const stage of [{ key: "starter_tradelines", pipelines: { key: "business_credit" } }, { key: "tier_2", pipelines: { key: "sales" } }]) {
+    fake.ok("pipeline_stages.select", { checklist, ...stage });
+    expect(await addStageChecklist(21, 40)).toEqual({ ok: true, data: { added: 2 } });
+  }
+  expect(fake.all("tradelines.select")).toHaveLength(0);
+});

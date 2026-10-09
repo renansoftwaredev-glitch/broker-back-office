@@ -785,6 +785,70 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
+                },"tradeline_reports": {
+                  Row: {
+                    "bureau": string,"client_id": number,"created_at": string,"id": number,"seen_on": string,"tradeline_id": number,"updated_at": string,"vault_document_id": number | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "bureau": string,"client_id": number,"created_at"?: string,"id"?: never,"seen_on": string,"tradeline_id": number,"updated_at"?: string,"vault_document_id"?: number | null
+                  }
+                  Update: {
+                    "bureau"?: string,"client_id"?: number,"created_at"?: string,"id"?: never,"seen_on"?: string,"tradeline_id"?: number,"updated_at"?: string,"vault_document_id"?: number | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "tradeline_reports_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "tradeline_reports_client_id_tradeline_id_fkey"
+      columns: ["client_id","tradeline_id"]
+isOneToOne: false
+      referencedRelation: "tradelines"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "tradeline_reports_client_id_vault_document_id_fkey"
+      columns: ["client_id","vault_document_id"]
+isOneToOne: false
+      referencedRelation: "vault_documents"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"tradelines": {
+                  Row: {
+                    "applied_on": string | null,"approved_on": string | null,"check_task_id": number | null,"claim_source": string | null,"claimed_bureaus": (string)[],"client_id": number,"created_at": string,"due_on": string | null,"fee_cents": number | null,"id": number,"limit_cents": number | null,"opportunity_id": number,"paid_on": string | null,"renewal_on": string | null,"terms": string | null,"type": string,"updated_at": string,"vendor": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "applied_on"?: string | null,"approved_on"?: string | null,"check_task_id"?: number | null,"claim_source"?: string | null,"claimed_bureaus"?: (string)[],"client_id": number,"created_at"?: string,"due_on"?: string | null,"fee_cents"?: number | null,"id"?: never,"limit_cents"?: number | null,"opportunity_id": number,"paid_on"?: string | null,"renewal_on"?: string | null,"terms"?: string | null,"type": string,"updated_at"?: string,"vendor": string
+                  }
+                  Update: {
+                    "applied_on"?: string | null,"approved_on"?: string | null,"check_task_id"?: number | null,"claim_source"?: string | null,"claimed_bureaus"?: (string)[],"client_id"?: number,"created_at"?: string,"due_on"?: string | null,"fee_cents"?: number | null,"id"?: never,"limit_cents"?: number | null,"opportunity_id"?: number,"paid_on"?: string | null,"renewal_on"?: string | null,"terms"?: string | null,"type"?: string,"updated_at"?: string,"vendor"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "tradelines_client_id_check_task_id_fkey"
+      columns: ["client_id","check_task_id"]
+isOneToOne: false
+      referencedRelation: "tasks"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "tradelines_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "tradelines_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"vault_access_log": {
                   Row: {
                     "action": string,"client_id": number,"created_at": string,"id": number,"item_id": number,"item_kind": string,"reason": string | null,"reason_text": string | null,"refusal": string | null,"updated_at": string,"user_id": string | null

@@ -4,6 +4,7 @@ import { ChecklistButton } from "@/components/checklist-button";
 import { TaskForm } from "@/components/contact-forms";
 import { Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { LinkPanel } from "@/components/funding/link-panel";
+import { type TradelineRow, TradelinesPanel } from "@/components/funding/tradelines-panel";
 import { VaultPanel } from "@/components/funding/vault-panel";
 import { MoveStageForm } from "@/components/move-stage-form";
 import { EditOpportunity } from "@/components/opportunity-form";
@@ -11,12 +12,14 @@ import { ProposalSection } from "@/components/proposal-section";
 import { StatusBadge } from "@/components/status-badge";
 import { checklistOf } from "@/lib/checklists";
 import { type AuthKind, givenGrants } from "@/lib/funding/authorizations";
+import { BUSINESS_CREDIT, type Bureau, TIER2_STAGE, tier2Lock, type TradelineType, verifiedCount } from "@/lib/funding/tradelines";
 import { canManageBilling, getClient, getClientPowers, getMemberRoles, getUserId, one, parseId, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { contactName, formatDateTime, formatMoney } from "@/lib/format";
 import type { Supabase } from "@/lib/actions/common";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { localDate } from "@/lib/time";
 import type { VaultClass } from "@/lib/vault/files";
 
 export const metadata = { title: "Opportunity" };
@@ -71,10 +74,10 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     getMemberRoles(),
     supabase
       .from("opportunities")
-      .select("id, name, value_cents, status, closed_at, created_at, custom, pipeline_id, stage_id, contact_id, pipelines(name), contacts(first_name, last_name, email, phone)")
+      .select("id, name, value_cents, status, closed_at, created_at, custom, pipeline_id, stage_id, contact_id, pipelines(name, key), contacts(first_name, last_name, email, phone)")
       .match({ ...mine, id })
       .maybeSingle(),
-    supabase.from("pipeline_stages").select("id, name, pipeline_id, checklist").match(mine).order("position").order("id"),
+    supabase.from("pipeline_stages").select("id, name, key, pipeline_id, checklist").match(mine).order("position").order("id"),
     supabase.from("field_definitions").select("key, label, type, options, required").match({ ...mine, object: "opportunity" }).order("position"),
     supabase.from("tasks").select("id, title, due_at, done_at").match({ ...mine, opportunity_id: id }).order("due_at", { nullsFirst: false }),
     supabase.from("activities").select("id, type, body, created_at").match({ ...mine, opportunity_id: id }).order("created_at", { ascending: false }).limit(HISTORY_LIMIT),
@@ -85,14 +88,45 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const deal = row(dealResult, "load the opportunity") ?? notFound();
   // The vault belongs to the funding and credit-repair packs; see the contact page.
   const vault = client.pack_key === "funding" || client.pack_key === "credit-repair";
-  const [powers, team, link] = vault
-    ? await Promise.all([getClientPowers(clientId), getClientTeam(clientId), linkData(supabase, clientId, id, deal.contact_id)])
-    : [null, [], null];
+  // Tradelines live on the funding pack's business credit deals (Task 14)
+  const businessCredit = client.pack_key === "funding" && one(deal.pipelines)?.key === BUSINESS_CREDIT;
+  const [powers, team, link, tradelineRows] = vault
+    ? await Promise.all([
+        getClientPowers(clientId),
+        getClientTeam(clientId),
+        linkData(supabase, clientId, id, deal.contact_id),
+        businessCredit
+          ? supabase
+              .from("tradelines")
+              .select(
+                "id, vendor, type, applied_on, approved_on, limit_cents, terms, fee_cents, renewal_on, due_on, paid_on, claimed_bureaus, claim_source, tradeline_reports(bureau, seen_on, vault_document_id)",
+              )
+              .match({ ...mine, opportunity_id: id })
+              .order("id")
+              .then((result) => rows(result, "load the tradelines"))
+          : [],
+      ])
+    : [null, [], null, []];
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const stages = rows(stageRows, "load the stages").filter((s) => s.pipeline_id === deal.pipeline_id);
   const stageNames = new Map(stages.map((s) => [s.id, s.name]));
   const contact = one(deal.contacts);
-  const checklist = checklistOf(stages.find((s) => s.id === deal.stage_id)?.checklist);
+  const stage = stages.find((s) => s.id === deal.stage_id);
+  const checklist = checklistOf(stage?.checklist);
+  // The Tier 2 checklist stays closed until TIER2_MIN_VERIFIED of the deal's tradelines are verified on file (spec §4.3)
+  const tierLock = businessCredit && stage?.key === TIER2_STAGE ? tier2Lock(verifiedCount(tradelineRows)) : null;
+  const documents = rows(vaultDocs, "load the documents");
+  const fileNames = new Map(documents.map((d) => [d.id, d.file_name]));
+  const tradelines: TradelineRow[] = tradelineRows.map(({ tradeline_reports, ...t }) => ({
+    ...t,
+    type: t.type as TradelineType,
+    claimed_bureaus: t.claimed_bureaus as Bureau[],
+    reports: tradeline_reports.map((r) => ({
+      bureau: r.bureau as Bureau,
+      seen_on: r.seen_on,
+      document: r.vault_document_id === null ? null : (fileNames.get(r.vault_document_id) ?? "a saved report"),
+    })),
+  }));
   const fieldDefs = toFieldDefs(rows(defs, "load the custom fields"));
   const custom = typeof deal.custom === "object" && !Array.isArray(deal.custom) ? deal.custom : {};
   const when = (iso: string) => formatDateTime(iso, client.timezone);
@@ -139,6 +173,18 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
             </Section>
           )}
 
+          {businessCredit && (
+            <Section id="tradelines" title="Tradelines">
+              <TradelinesPanel
+                clientId={clientId}
+                opportunityId={id}
+                today={localDate(new Date(), client.timezone)}
+                tradelines={tradelines}
+                creditReports={documents.filter((d) => d.class === "credit_report" && d.status === "stored").map(({ id, file_name }) => ({ id, file_name }))}
+              />
+            </Section>
+          )}
+
           {vault && link && (
             <Section id="documents" title="Documents">
               <LinkPanel
@@ -171,7 +217,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                 contactId={deal.contact_id}
                 opportunityId={id}
                 canOpen={!!powers?.vault}
-                documents={rows(vaultDocs, "load the documents").map((d) => ({
+                documents={documents.map((d) => ({
                   ...d,
                   class: d.class as VaultClass,
                   uploaded_by: d.uploaded_by === null ? "Client link" : (emails.get(d.uploaded_by) ?? "Former team member"),
@@ -183,7 +229,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
 
         <div className="flex min-w-0 flex-col gap-6">
           <Section id="tasks" title="Tasks">
-            {checklist.length > 0 && <ChecklistButton key={deal.stage_id} opportunityId={id} stageId={deal.stage_id} count={checklist.length} />}
+            {checklist.length > 0 &&
+              (tierLock ? <p className="meta">{tierLock}</p> : <ChecklistButton key={deal.stage_id} opportunityId={id} stageId={deal.stage_id} count={checklist.length} />)}
             <TaskList tasks={rows(taskRows, "load the tasks")} timeZone={client.timezone} empty="No tasks for this opportunity." />
             <Collapsible flat title="New task">
               <TaskForm clientId={clientId} contactId={deal.contact_id} opportunityId={id} timeZone={client.timezone} userId={userId} />
