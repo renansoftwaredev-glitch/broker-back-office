@@ -1,23 +1,27 @@
 import type { ProposalContent } from "./build";
-import { dollarsToCents, hoursCost, roundHours, showValue, type Labelled, type Unit } from "./figures";
+import { dollarsToCents, hoursCost, roundHours, showValue, type Labelled, type Unit } from "./figure";
 import { evaluateFormula, parseFormula, type Formula } from "./formula";
 
-// PG2a: the what-if on the public page. Pure and browser-safe. The model is built on the server from the snapshot, which never holds a
-// hidden wage (PG3), so neither can the model. The browser recomputes with the same evaluator and the same rounding as the send (PG4:
-// once, at the end), and nothing here saves or requests anything. Values are in display units: money in dollars, shares as fractions,
-// counts and hours as plain numbers. Results are in cents and hours.
+// PG2a: the what-if on the public page. Pure and browser-safe, and it imports nothing that bundles the price catalog. The model is built on
+// the server from the snapshot, which never holds a hidden wage (PG3), so neither can the model. The browser recomputes with the same
+// evaluator and the same rounding as the send (PG4: once, at the end), and nothing here saves or requests anything. PG15: the "sent"
+// figures are the snapshot's own frozen values, never recomputed. Values are in display units: money in dollars, shares as fractions,
+// counts and hours as plain numbers. Results and sent figures are in cents and hours.
 
 type Cases<T> = { conservative: T; base: T };
 const CASES = ["conservative", "base"] as const;
 const both = <T>(f: (c: "conservative" | "base") => T): Cases<T> => ({ conservative: f("conservative"), base: f("base") });
+const frozen = (r: Cases<Labelled>): Cases<number> => both((c) => r[c].value);
 
 export type WhatIfInput = { key: string; label: string; unit: Unit; sent: number; min: number; max: number; step: number };
-export type WhatIfEstimate = { key: string; need: string; counted: boolean; expression: string; values: Cases<Record<string, number>> };
-// `counted` is false when the time estimate's module is planned, so its what-if is marked "(not counted)" as the money ones are.
+export type WhatIfEstimate = { key: string; need: string; counted: boolean; expression: string; values: Cases<Record<string, number>>; sent: Cases<number> };
+// `total` is the sent monthly total. `time.counted` is false when the time estimate's module is planned, so its what-if is marked
+// "(not counted)" as the money ones are; `time.sent` holds the sent (capped) hours and their cost, null when the wage is not shown.
 export type WhatIfModel = {
   inputs: WhatIfInput[];
   estimates: WhatIfEstimate[];
-  time: { key: string; values: Cases<number>; cap: number | null; wage: Cases<number> | null; counted: boolean } | null;
+  total: Cases<number> | null;
+  time: { key: string; values: Cases<number>; cap: number | null; wage: Cases<number> | null; counted: boolean; sent: { hours: Cases<number>; cost: Cases<number> | null } } | null;
 };
 export type WhatIfResult = {
   estimates: { key: string; need: string; counted: boolean; conservative: number; base: number }[];
@@ -36,6 +40,7 @@ export function whatIfModel(content: ProposalContent): WhatIfModel | null {
     counted,
     expression: e.expression,
     values: both((c) => Object.fromEntries(e.factors.map((f) => [f.key, plain(f[c])]))),
+    sent: frozen(e),
   }));
 
   const inputs: WhatIfInput[] = [];
@@ -45,19 +50,25 @@ export function whatIfModel(content: ProposalContent): WhatIfModel | null {
     if (!used) continue;
     const share = used.unit === "share";
     const max = share ? 1 : Math.max(10, Math.ceil(3 * used.sent));
-    inputs.push({ key, ...used, min: 0, max, step: share ? 0.01 : max >= 100 ? 1 : 0.1 });
+    const step = share ? 0.01 : max >= 100 ? 1 : 0.1;
+    // The range is anchored on the sent value (in hundredths), so a sent value between steps ($349.99 on a $1 step) is still one of
+    // the slider's own values and the slider starts exactly on it. Values on the grid keep min 0.
+    const min = (Math.round(used.sent * 100) % Math.round(step * 100)) / 100;
+    inputs.push({ key, ...used, min, max, step });
   }
   if (inputs.length === 0) return null;
 
   return {
     inputs,
     estimates,
+    total: money.total && frozen(money.total),
     time: time && {
       key: time.key,
       values: both((c) => time.estimate[c].value),
       cap: time.cap?.value ?? null,
       wage: time.wage && both((c) => time.wage![c].value / 100),
       counted: !time.planned,
+      sent: { hours: frozen(time.hours), cost: time.cost && frozen(time.cost) },
     },
   };
 }
@@ -107,9 +118,9 @@ export function recompute(model: WhatIfModel, changed: Readonly<Record<string, n
   return { estimates, total, time };
 }
 
-// One line per figure of `current` that differs from `baseline` (the sent figures), each labelled "Your what-if" beside what was sent.
+// One line per figure of `current` that differs from the sent (frozen) figure, each labelled "Your what-if" beside what was sent.
 // Both cases show as one value when they agree, as the page does. A figure that could not be computed says so (PG4).
-export function whatIfLines(model: WhatIfModel, baseline: WhatIfResult, current: WhatIfResult): string[] {
+export function whatIfLines(model: WhatIfModel, current: WhatIfResult): string[] {
   const range = (r: Cases<number>, unit: "money" | "hours") =>
     r.conservative === r.base ? showValue({ value: r.base, unit }) : `${showValue({ value: r.conservative, unit })} to ${showValue({ value: r.base, unit })}`;
   const line = (name: string, now: Cases<number> | null | undefined, sent: Cases<number>, unit: "money" | "hours") =>
@@ -119,11 +130,11 @@ export function whatIfLines(model: WhatIfModel, baseline: WhatIfResult, current:
         ? `${name}: Your what-if ${range(now, unit)}, sent ${range(sent, unit)}`
         : null;
   const counted = (yes: boolean) => (yes ? "" : " (not counted)");
-  const timeCounted = counted(model.time?.counted ?? true);
+  const t = model.time;
   return [
-    ...baseline.estimates.map((b) => line(`${b.need}${counted(b.counted)}`, current.estimates.find((e) => e.key === b.key), b, "money")),
-    baseline.total && line("Monthly total", current.total, baseline.total, "money"),
-    baseline.time && line(`Hours given back${timeCounted}`, current.time?.hours, baseline.time.hours, "hours"),
-    baseline.time?.cost && line(`Time value${timeCounted}`, current.time?.cost, baseline.time.cost, "money"),
+    ...model.estimates.map((e) => line(`${e.need}${counted(e.counted)}`, current.estimates.find((r) => r.key === e.key), e.sent, "money")),
+    model.total && line("Monthly total", current.total, model.total, "money"),
+    t && line(`Hours given back${counted(t.counted)}`, current.time?.hours, t.sent.hours, "hours"),
+    t?.sent.cost && line(`Time value${counted(t.counted)}`, current.time?.cost, t.sent.cost, "money"),
   ].filter((l): l is string => typeof l === "string");
 }

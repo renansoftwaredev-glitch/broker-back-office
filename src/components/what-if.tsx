@@ -1,11 +1,12 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { showValue } from "@/lib/proposals/figures";
+import { showValue } from "@/lib/proposals/figure";
 import { recompute, whatIfLines, type WhatIfInput, type WhatIfModel } from "@/lib/proposals/what-if";
 
 // PG2a: the prospect's what-if, at the end of the money section on the public page only, hidden in print. Its state lives here alone:
-// no server action, request, storage, cookie or route param, so a reload or a print shows only the sent figures.
+// no server action, request, storage, cookie or route param, so a reload or a print shows only the sent figures. PG15: each line's
+// "sent" figure is the snapshot's frozen value, and no line shows while nothing has moved.
 
 const SMALL = "text-[0.8125rem] text-muted-foreground";
 // The results follow the sliders once they rest, so the polite live region speaks once per change, not once per step.
@@ -18,9 +19,8 @@ const spoken = (i: WhatIfInput, v: number): string => (i.unit === "hours" ? `${s
 export function WhatIf({ model }: { model: WhatIfModel }) {
   const [changed, setChanged] = useState<Record<string, number>>({});
   const [settled, setSettled] = useState<Record<string, number>>({});
-  const [baseline] = useState(() => recompute(model, {}));
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const lines = whatIfLines(model, baseline, recompute(model, settled));
+  const lines = Object.keys(settled).length === 0 ? [] : whatIfLines(model, recompute(model, settled));
 
   const update = (next: Record<string, number>, wait: number) => {
     setChanged(next);
@@ -34,8 +34,8 @@ export function WhatIf({ model }: { model: WhatIfModel }) {
       <h3 id="what-if-title" className="font-heading text-base font-semibold">
         Try your own numbers
       </h3>
-      <p className="mt-1">Move a slider to see what changes with your own numbers. Nothing you try here is saved, and the figures above stay as sent.</p>
-      <p className={`mt-1 ${SMALL}`}>Each what-if is Computed: an estimate from your figures, with the same formulas as the figures above.</p>
+      <p className="mt-1">Move a slider to see what changes with your own numbers. Nothing you try here is saved, and the figures on this page stay as sent.</p>
+      <p className={`mt-1 ${SMALL}`}>Each what-if is labelled Computed: an estimate from your figures, with the same formulas as the sent figures.</p>
       <div className="mt-4 grid gap-4">
         {model.inputs.map((i) => {
           const moved = Object.hasOwn(changed, i.key);

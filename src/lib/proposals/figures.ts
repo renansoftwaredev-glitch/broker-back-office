@@ -1,6 +1,7 @@
 import { estimateRestsOnAssumption, type RoiBlock, type RoiEstimate, type RoiInput } from "@/lib/packs/schema";
 import { BASIS_WORDS, prefillCents, priceLabel, type CatalogRow } from "./catalog";
 import { parseFigure, type DraftTool, type OwnFigure } from "./draft";
+import { dollarsToCents, hoursCost, pct, roundHours, showValue, usd } from "./figure";
 import { evaluateFormula, parseFormula, renderFormula, type Evaluation } from "./formula";
 import { isLive, type ModuleKey, type ModuleRegistry } from "./modules";
 import type { OfferPlan } from "./offer";
@@ -32,25 +33,10 @@ export function citations(): { cite: Cite; list: SourceRef[] } {
 export const labelWord = (l: Labelled): string =>
   l.kind === "business" ? "Your figure" : l.kind === "sourced" ? `Source ${l.source}` : l.kind === "assumption" ? "Assumption" : "Computed";
 
-const wholeUsd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 0, maximumFractionDigits: 0 });
-const centsUsd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
-const upTo2 = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
-const upTo1 = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
-
-// "$1,496" when whole, "$4,969.80" otherwise, "-$397" below zero.
-export const usd = (cents: number): string => (cents % 100 === 0 ? wholeUsd : centsUsd).format(cents / 100);
-export const pct = (share: number): string => `${+(share * 100).toFixed(2)}%`;
-export const showValue = (l: Pick<Labelled, "value" | "unit">): string =>
-  l.unit === "money" ? usd(l.value) : l.unit === "share" ? pct(l.value) : l.unit === "hours" ? `${upTo1.format(l.value)} h` : upTo2.format(l.value);
+// usd, pct, showValue and the rounding rules live in ./figure (no catalog, offer or draft imports) for the public what-if.
+export { dollarsToCents, hoursCost, pct, roundHours, showValue, usd };
 // Headline ranges round down to the nearest $100 (spec §5).
 export const floorTo100 = (cents: number): number => Math.floor(cents / 10_000) * 10_000;
-
-// The rounding rules (plan: Rounding), shared with the what-if (Task 13) so the same figures always give the same cents.
-// Money rounds once to whole dollars, hours to one decimal; `+ 0` turns -0 into 0.
-export const dollarsToCents = (dollars: number): number => Math.round(dollars) * 100 + 0;
-export const roundHours = (hours: number): number => Math.round(hours * 10) / 10 + 0;
-// Hours × an hourly wage in cents, in integers (tenths of an hour × cents), rounded once to whole dollars.
-export const hoursCost = (hours: number, wageCents: number): number => Math.round((Math.round(hours * 10) * wageCents) / 1000) * 100 + 0;
 
 const computed = (value: number, unit: Unit, formula: string): Labelled => ({ value, unit, kind: "computed", formula });
 

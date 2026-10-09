@@ -1,9 +1,12 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { buildProposal, type BuildInput } from "@/lib/proposals/build";
+import { loadAllPacks } from "@/lib/packs/load";
+import { buildProposal, type BuildInput, type ProposalContent } from "@/lib/proposals/build";
 import { CATALOG } from "@/lib/proposals/catalog";
+import type { RoiPack } from "@/lib/proposals/draft";
+import { MODULE_KEYS, MODULES } from "@/lib/proposals/modules";
 import { recompute, whatIfLines, whatIfModel, type WhatIfModel, type WhatIfResult } from "@/lib/proposals/what-if";
-import { draft, live, offer, roiPack } from "../../fixtures/proposal";
+import { draft, live, offer, own, roiPack } from "../../fixtures/proposal";
 
 // Task 6's fixture: HVAC, 500 calls typed, the CRM and AI receptionist live, every estimate switched on.
 const input = (over: Partial<BuildInput> = {}): BuildInput =>
@@ -18,11 +21,48 @@ test("the model offers the pack's what-if inputs that the shown figures use, wit
     { key: "value_of_a_recovered_job", label: "Value of a recovered job", unit: "money", sent: 350, min: 0, max: 1050, step: 1 },
     { key: "office_hours_saved_per_month", label: "Office hours saved per month", unit: "hours", sent: 40, min: 0, max: 120, step: 1 }]));
 
+test("a sent value off the step grid anchors its range, so the slider starts exactly on it", () => {
+  const typed = whatIfModel(buildProposal(input({ draft: { ...draft, figures: own({ inbound_calls_per_month: "500", value_of_a_recovered_job: "349.99" }) } })).content!)!;
+  expect(typed.inputs[1]).toEqual({ key: "value_of_a_recovered_job", label: "Value of a recovered job", unit: "money", sent: 349.99, min: 0.99, max: 1050, step: 1 });
+});
+
 test("with nothing changed, recompute reproduces the sent figures", () => {
   const r = recompute(model, {});
   expect(missed(r)).toMatchObject({ conservative: 149_600, base: 718_200 });
   expect(r.total).toEqual({ conservative: content.money.total!.conservative.value, base: content.money.total!.base.value });
   expect(r.time).toEqual({ hours: { conservative: 20, base: 40 }, cost: { conservative: 40_000, base: 100_000 } });
+});
+
+// PG15: the panel shows the frozen figures as "sent"; this proves the browser's math equals the send's, so an unmoved slider changes
+// nothing. Every pack with an ROI block, every estimate switched on, every business figure typed; counted and planned modules; capped and uncapped hours;
+// and each pack's first estimate once more as a one-time estimate (no pack has one yet).
+const cases = (r: { conservative: { value: number }; base: { value: number } }) => ({ conservative: r.conservative.value, base: r.base.value });
+const TYPED = { count: "100", money: "300", share: "40", hours: "100" } as const;
+test("with nothing changed, the browser's math reproduces every sent figure of every pack", () => {
+  const packs = loadAllPacks().filter((p) => p.roi).map((p) => roiPack(p.key)); // the ten industry packs and ai-agency
+  expect(packs.length).toBeGreaterThanOrEqual(10);
+  const seen = { counted: 0, planned: 0, one_time: 0, capped: 0, cost: 0 };
+  for (const pack of packs) {
+    const oneTime: RoiPack = { ...pack, roi: { ...pack.roi, estimates: pack.roi.estimates.map((e, i) => (i === 0 ? { ...e, period: "one_time" as const } : e)) } };
+    const figures = own(Object.fromEntries(pack.roi.inputs.filter((i) => i.basis === "business").map((i) => [i.key, TYPED[i.unit]])));
+    const show_estimates = Object.fromEntries(pack.roi.estimates.map((e) => [e.key, true]));
+    for (const p of [pack, oneTime])
+      for (const modules of [live(...MODULE_KEYS), live("crm", "ai_agents"), MODULES])
+        for (const staff_hours of ["", "5"]) {
+          const c: ProposalContent = buildProposal(input({ pack: p, modules, draft: { ...draft, pack_key: p.key, figures, show_estimates, staff_hours } })).content!;
+          const r = recompute(whatIfModel(c)!, {});
+          const sent = [...c.money.counted, ...c.money.planned, ...c.money.one_time];
+          expect(r.estimates.map((e) => [e.key, e.conservative, e.base])).toEqual(sent.map((e) => [e.key, e.conservative.value, e.base.value]));
+          expect(r.total).toEqual(c.money.total && cases(c.money.total));
+          expect(r.time).toEqual(c.time && { hours: cases(c.time.hours), cost: c.time.cost && cases(c.time.cost) });
+          seen.counted += c.money.counted.length;
+          seen.planned += c.money.planned.length;
+          seen.one_time += c.money.one_time.length;
+          seen.capped += c.time?.capped ? 1 : 0;
+          seen.cost += c.time?.cost ? 1 : 0;
+        }
+  }
+  for (const n of Object.values(seen)) expect(n).toBeGreaterThan(0);
 });
 
 test("750 calls move the missed-call estimate and the total, in both cases", () => {
@@ -73,27 +113,51 @@ test("planned time is marked not counted, so its what-if says so", () => {
   expect(planned.estimates.map((e) => [e.key, e.counted])).toEqual([["missed_calls_recovered", false], ["unsold_estimate_follow_up", false], ["membership_renewals", false]]);
 });
 
-test("only changed figures get a Your what-if line beside the sent one; one value when both cases agree; no dollars without the wage", () => {
-  const baseline = recompute(model, {});
-  const lines = (m: WhatIfModel, changed: Record<string, number>) => whatIfLines(m, recompute(m, {}), recompute(m, changed));
-  expect(whatIfLines(model, baseline, baseline)).toEqual([]);
-  expect(lines(model, { inbound_calls_per_month: 750, office_hours_saved_per_month: 10 })).toEqual([
+// PG15: "sent" is always the frozen snapshot, never recomputed.
+test("Your what-if lines stand beside the frozen sent figures; one value when both cases agree; no dollars without the wage", () => {
+  const lines = (m: WhatIfModel, changed: Record<string, number>) => whatIfLines(m, recompute(m, changed));
+  const moved = { inbound_calls_per_month: 750, office_hours_saved_per_month: 10 };
+  expect(lines(model, {})).toEqual([]);
+  expect(lines(model, moved)).toEqual([
     "Calls nobody answers (mid-job, nights, summer): Your what-if $2,244 to $10,773, sent $1,496 to $7,182",
     "Monthly total: Your what-if $2,244 to $10,773, sent $1,496 to $7,182",
     "Hours given back: Your what-if 10 h, sent 20 h to 40 h",
     "Time value: Your what-if $200 to $250, sent $400 to $1,000",
   ]);
+  // The capped hours and their cost, as sent.
+  const capped = whatIfModel(buildProposal(input({ draft: { ...draft, staff_hours: "30" } })).content!)!;
+  expect(lines(capped, { office_hours_saved_per_month: 10 })).toEqual(["Hours given back: Your what-if 10 h, sent 20 h to 30 h", "Time value: Your what-if $200 to $250, sent $400 to $750"]);
+  // A snapshot whose frozen figures differ from today's math (an older rounding) still shows what was sent.
+  const older = structuredClone(content);
+  older.money.counted[0]!.base.value = 718_100;
+  older.money.total!.base.value = 718_100;
+  older.time!.hours.base.value = 39.5;
+  older.time!.cost!.base.value = 98_800;
+  expect(lines(whatIfModel(older)!, moved)).toEqual([
+    "Calls nobody answers (mid-job, nights, summer): Your what-if $2,244 to $10,773, sent $1,496 to $7,181",
+    "Monthly total: Your what-if $2,244 to $10,773, sent $1,496 to $7,181",
+    "Hours given back: Your what-if 10 h, sent 20 h to 39.5 h",
+    "Time value: Your what-if $200 to $250, sent $400 to $988",
+  ]);
   const planned = whatIfModel(buildProposal(input({ modules: live("crm"), draft: { ...draft, show_wage: false } })).content!)!;
-  expect(lines(planned, { inbound_calls_per_month: 750, office_hours_saved_per_month: 10 })).toEqual([
+  expect(lines(planned, moved)).toEqual([
     "Calls nobody answers (mid-job, nights, summer) (not counted): Your what-if $2,244 to $10,773, sent $1,496 to $7,182",
     "Hours given back (not counted): Your what-if 10 h, sent 20 h to 40 h",
   ]);
   const broken = { ...model, estimates: model.estimates.map((e) => (e.key === "missed_calls_recovered" ? { ...e, expression: `${e.expression} / 0` } : e)) };
-  expect(whatIfLines(broken, baseline, recompute(broken, {}))).toEqual([
+  expect(whatIfLines(broken, recompute(broken, {}))).toEqual([
     "Calls nobody answers (mid-job, nights, summer): Your what-if could not be computed, sent $1,496 to $7,182",
     "Monthly total: Your what-if could not be computed, sent $1,496 to $7,182",
   ]);
 });
 
-test("the slider code saves nothing and never reads the link", () =>
-  expect(readFileSync("src/components/what-if.tsx", "utf8")).not.toMatch(/useParams|fetch\(|localStorage|sessionStorage|document\.cookie|@\/lib\/actions|"use server"|dark:/));
+// The public page's client code: nothing saved, the link never read, and nothing that pulls the price catalog, the offer or the draft
+// schema into the /p/ bundle (from build, types only).
+test("the what-if code saves nothing, never reads the link and keeps the catalog out of the public bundle", () => {
+  for (const file of ["src/components/what-if.tsx", "src/lib/proposals/what-if.ts"]) {
+    const source = readFileSync(file, "utf8");
+    expect(source).not.toMatch(/useParams|fetch\(|localStorage|sessionStorage|document\.cookie|@\/lib\/actions|"use server"|dark:/);
+    expect(source).not.toMatch(/from\s+["'][^"']*(?:\/figures|catalog|offer|draft)["']/);
+    expect(source).not.toMatch(/^import (?!type )[^;]*from\s+["'][^"']*\/build["']/m);
+  }
+});
