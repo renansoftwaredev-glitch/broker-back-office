@@ -15,6 +15,7 @@
 - Core Tasks 16–18 must be complete. This plan changes their outputs: `src/lib/sync/import.ts` (16), the worker and `pg_cron` (17), `tests/e2e/mock-ghl.ts` (18), and it uses `npm run test:int` with `tests/integration/*.test.ts` (ruling 3).
 - **Design pass dependency (spec §5.7, §11 step 0).** The design pass (DESIGN-DIRECTION §9 steps 1–3: tokens, Petrona, restyled Button/Badge/Tabs/Table/Card/Input/Sidebar, client-switcher `DropdownMenu`, `Command`) is a separate piece of work, not in this plan. Run it before or alongside Tasks 19–22 (database work), so UI Tasks 23, 24, 26, 27, 29, 31, 33, 34, 36, 38 and 39 are built in the final style. The ledger requires telling Renan when design work starts. If it has not landed when a UI task starts, that task adds only the unstyled shadcn component it needs (`npx shadcn@latest add command|checkbox|popover|table`), restyles nothing, and uses native `<dialog>` as `src/components/delete-contact-button.tsx` does. Pieces the spec names as design-pass-dependent (sticky header with `aria-sort`, 52 px rows, "Showing 1–25 of 1,284", stage column count and total, Lost badge with reason, destructive button, full-strength focus rings) are built here with whatever components exist and restyled later.
 - **Optional spec items are dropped** (spec §4 allows it): plain-English filter sentence, sort by custom field, "Not duplicates", Merge in the bulk bar, "Two-factor set up" column, deal-import closed-date column, native GHL lost-reason mapping.
+- **Team & roles runs first (ledger ruling, Renan 2026-10-09).** Tasks 19, 20 and 24 run in that order as one branch from `main` after the Proposal Generator merges, before the funding pack; the other parity tasks run later. Their text below already carries the Team & roles pre-flight (`.superpowers/sdd/2026-10-08-ghl-parity-pack/team-roles-preflight.md`, amendments A1–A27) and rulings TR1–TR5 (`progress.md`); each amendment is cited where it applies.
 
 ## Global Constraints
 
@@ -25,6 +26,7 @@ From the parity spec (verbatim):
 - Definer RPCs: "`security definer`, in `public` (so PostgREST exposes them), with `set search_path = ''`. Their first statement checks the caller through the `private` helpers: client access, role and aal2. They revoke execute from `public` and `anon` (ruling 12) and grant it to `authenticated`."
 - Readers "stay `security invoker`, so RLS applies as the caller. They also filter `deleted_at is null` and `client_id` themselves, because a definer function or the service role may call them".
 - "Errors are told apart by SQLSTATE, never by message text (Task 7 pattern). New codes start at `CR004` (§9)." Messages are exactly the §9 table.
+  - **Numbering (rulings PF1, TR1):** `CR004` already ships as the GHL "sync job queued or running" code, so every §9 code shifts up by one: parity uses `CR005`–`CR015` (owner/admin-only is `CR007`, last owner `CR011`, owner role `CR012`; Task 20 holds the full list in `CODE_MESSAGES`). Tasks 19, 20 and 24 are written with the shifted codes; text after Task 24 still uses §9's numbers, and its dispatch applies the same shift.
 - "**Rows about contacts hold ids and counts, never contact field values.**"
 - "Service-role code bypasses RLS: the worker, the purge, the team invite and the export's owner-email lookup. Each filters `client_id` (`scopedDb`) and `deleted_at` itself (§5.6) and runs only after an access check made with the user's JWT."
 - "No contact data in URLs or logs. Search and unsaved contact filters travel in POST bodies (ruling 30). Deal filter parameters are ids and enums. Export file names hold ids. Database errors are logged by code only (existing `dbFailure`)."
@@ -44,12 +46,12 @@ From the ledger (binding):
 - Client-table policies use `client_id = any (array(select private.<helper>()))` (ruling 8), never a per-row helper call.
 - Custom values: merge provided keys, validate the merged result, never re-convert stored values (rulings 22, 23). Phones: `normalizePhone` with `isValid()` (ruling 21). Actor and `created_by` come from the session, never from input (ruling 20).
 - Board moves commit only on an explicit action (ruling 33). Dragging always has a non-drag alternative (WCAG 2.5.7).
-- After every migration run `npm run gen:types`. A task that adds a client table adds one fixture row per client (A, B, C) to `supabase/tests/access.test.sql`; its fixture guard fails otherwise.
+- After every migration run `npm run gen:types`. A task that adds a table updates both pgTAP guard files in the same commit (PF4(b); TR2 keeps the fixtures in both): one fixture row in `supabase/tests/rls.test.sql` (its "member with MFA sees rows in every public table" check), its policy verbs in the `rls.test.sql` verb `case` and its grant line in the `schema.test.sql` grant-matrix `case` when they differ from the default, and, for a client table, one fixture row per client (A, B, C) in `supabase/tests/access.test.sql` (its fixture guard fails otherwise) plus its name in `pg_temp.admin_only()` when assigned staff cannot read it.
 - Stage only the task's files (`git add <paths>`), never `git add -A` or `git add .`. Write regex escapes with Write/Edit, not Bash heredocs.
 
 ## Review Focus
 
-1. **Staff member with zero client assignments** (every invited staff member starts this way, and every demoted admin may): sees an empty client list with "No clients are assigned to you yet. Ask an owner or admin.", reaches no row anywhere, and Ctrl K "All my clients" returns nothing; no error page. Tests: Task 19 `staff with no assignment sees no row in any client table`; Task 24 e2e `staff with no assignment sees the empty state`; Task 27 `staff with no assignment finds nothing in All my clients`.
+1. **Staff member with zero client assignments** (every invited staff member starts this way, and every demoted admin may): lands on `/hq` after sign-in and sees "No clients are assigned to you yet. Ask an owner or admin." there and on `/clients`, reaches no row anywhere, and Ctrl K "All my clients" returns nothing; no error page. Tests: Task 19 `staff with no assignment sees no row in any client table`; Task 24 e2e `staff with no assignment sees the empty state` (on `/hq` and `/clients`, A22); Task 27 `staff with no assignment finds nothing in All my clients`.
 2. **"Select all matching" over a very large set under the 8 s statement timeout**: a 100,000-target run is created and each 500-item step finishes; 100,001 targets are refused with `CR012` before anything is written. Tests: Task 32 `bulk_runs_scale.test.sql` (`100,000-target run is created and stepped under an 8 s statement timeout`, `100,001 targets raise CR012`).
 3. **Trashed contacts reaching GHL**: a trashed contact, and its deals, tasks and notes, are never sent, even when they are already mapped; a GHL contact mapped to a trashed contact is skipped with "In the Trifecta trash; restore it to import changes". Tests: Task 22 integration `trashed contact, its deal, task and note never reach GHL`, unit `import skips a GHL contact mapped to a trashed contact`.
 4. **Merging two contacts that are both linked to GHL**: the survivor keeps its link, the merged contact's GHL id goes to `ghl_left` and the audit row, the next export creates nothing and never writes to the merged GHL id. Tests: Task 37 `both contacts linked to GHL: survivor keeps its link, merged link goes to ghl_left`; Task 38 integration `after merging two GHL-linked contacts the export makes no create call and never writes the merged GHL id`.
@@ -81,7 +83,7 @@ From the ledger (binding):
 | 38 | Duplicates and merge screens (7.8 UI) | 11 | UI (Playwright) + logic + integration |
 | 39 | Deal CSV import (7.11) | 12 | DB + logic + integration + UI |
 
-Order: 19→20→21→22→23→24, then 25–29 (spec allows steps 4–6 in parallel once 21 is in), 30→31, 32→33→34, 35→36, 37→38 (35–38 may run in parallel with each other's pairs), 39 last.
+Order: Team & roles first, 19→20→24 (pulled forward, see "Before Task 19"); later 21→22→23, then 25–29 (spec allows steps 4–6 in parallel once 21 is in), 30→31, 32→33→34, 35→36, 37→38 (35–38 may run in parallel with each other's pairs), 39 last.
 
 ## Build-time checks (controller, spec §12)
 
@@ -99,8 +101,8 @@ supabase/tests/{access,audit_team,trash,segments_v2,search_records,opportunity_f
                 bulk_runs,bulk_runs_scale,bulk_deals,export_begin,merge_contacts,import_opportunities}.test.sql
 src/lib/actions/{trash,team,search,deals,views,bulk,merge}.ts        new server actions
 src/lib/actions/{common,contacts,segments,opportunities,settings,import,ghl,clients}.ts   changed
-src/lib/data/team.ts                 getClientTeam (server-only)
-src/lib/team/users.ts                findUserByEmail (moved from scripts/shared.ts), emailsById
+src/lib/data/team.ts                 getClientTeam, getAgencyTeam (server-only; with actions/team.ts, the only Team & roles files that import @/lib/supabase/admin)
+src/lib/team/users.ts                Role, findUserByEmail (moved from scripts/shared.ts), emailsById, inviteToAgency (takes the admin client as a parameter)
 src/lib/audit/diff.ts                settings before/after → field changes
 src/lib/segments/schema.ts           filter v2 (zod)
 src/lib/contacts/{list-params,list-query,merge}.ts
@@ -115,7 +117,8 @@ src/app/(app)/clients/[clientId]/export/route.ts
 src/components/{contacts-tabs,trash-contact-button,erase-contacts-dialog,team-table,invite-member-form,client-checklist,
   contact-filter-builder,column-chooser,command-palette,deal-filter-bar,deal-list,saved-views,lost-reason-dialog,
   move-pipeline-dialog,bulk-bar,bulk-run-dialog,deal-bulk-bar,export-dialog,merge-review,undo-merge-button}.tsx
-tests/integration/{session,trash-sync,contact-list,search,deal-paging,bulk-runs,bulk-deals,export,merge-export,deal-import}.test.ts
+tests/unit/team/{fake-admin.ts,invite.test.ts}
+tests/integration/{invite,session,trash-sync,contact-list,search,deal-paging,bulk-runs,bulk-deals,export,merge-export,deal-import}.test.ts
 tests/e2e/{trash,team,contact-list,search,deal-filters,lost-reason,bulk-contacts,bulk-deals,export,merge,deal-import}.spec.ts
 ```
 
@@ -123,127 +126,249 @@ tests/e2e/{trash,team,contact-list,search,deal-filters,lost-reason,bulk-contacts
 
 ### Task 19: Client assignments and access helpers
 
-**Type:** DB (pgTAP). **Spec:** §5.1, §6.1 `client_assignments`, §6.2 `clients` and settings tables, §6.3 helpers, §8.2 item 1, §7.9 AC 1–3, 6, 8.
+**Type:** DB (pgTAP), plus the deal-value cap in TypeScript. **Spec:** §5.1, §6.1 `client_assignments`, §6.2 `clients` and settings tables, §6.3 helpers, §8.2 item 1, §7.9 AC 1–3, 6, 8. **Pre-flight:** A1–A10; rulings PF1, PF4(a)(b), PF15, PF18, TR1–TR3. AC 8 holds except for the agency's own `ai-agency` client (TR3): owners assign staff to it explicitly.
 
 **Files:**
-- Create: migration `client_assignments`, `supabase/tests/access.test.sql`
-- Modify: `supabase/tests/rls.test.sql` (staff S gets an assignment to A, so its existing assertions hold), `supabase/tests/apply_pack.test.sql` (callers of `create_client_with_pack` are admins)
+- Create: `supabase/migrations/<stamp>_client_assignments.sql` (`npx supabase migration new client_assignments`), `supabase/tests/access.test.sql`
+- Modify (guards, same commit; A3, A4, A5):
+  - `supabase/tests/rls.test.sql`: after the fixtures (`:63`) a superuser `client_assignments` row S `4444…` → A (TR2: this file keeps its fixtures and per-table checks, so S's existing checks hold and the funding plan's "S staff `4444…` (assigned to A)" is true); verb `case` `:309`: `client_assignments` joins the `'SELECT'` list; helper guard `:280-293`: the signature list and the name list gain `private.admin_agency_ids()`, `private.is_agency_admin(bigint)`, `private.require_client_access(bigint)`, `private.require_client_admin(bigint)` (22 expected privileges, count `7` → `11`), plus the new assertion in Step 1; `select plan(65)` → `plan(66)`.
+  - `supabase/tests/schema.test.sql:126`: `client_assignments` joins the `'authenticated:SELECT,'` list.
+- Modify (staff actors that reach nothing once access needs an assignment; A6). Each adds superuser `client_assignments` rows next to its `agency_members` fixture:
+  - `supabase/tests/import_contacts.test.sql` (M `1111…`, staff → its agency-1 clients), `move_opportunity.test.sql` (M → its client), `search_contacts.test.sql` (M → A), `segments.test.sql` (M → A; M3 `3333…`, staff in both agencies → its client in each).
+  - `supabase/tests/apply_pack.test.sql`: actor M becomes `'owner'` (`:27`; the header at `:17` now says an owner applies packs); add `staff cannot apply a pack: settings write refused` (staff assigned to the client gets `42501`).
+  - `supabase/tests/agency_hq_summary.test.sql`: S → A, B and T; `:161` keeps `array['A', 'B', 'T']`.
+  - `supabase/tests/client_billing.test.sql`, `proposals.test.sql`, `proposal_functions.test.sql`: S → the client its refusals use, so each refusal tests the role, not missing access.
+- Modify (carries; A9): `src/lib/money.ts`, `src/lib/actions/opportunities.ts:13`, `tests/unit/actions/opportunities.test.ts`, `docs/go-live.md` (§1 step 2, after the duplicate-location query), `src/lib/database.types.ts` (`npm run gen:types`)
 
 **Interfaces:**
-- Produces (SQL, all `stable security definer set search_path = ''`, execute revoked from `public, anon`, granted to `authenticated`):
-  - Table `client_assignments` exactly as spec §6.1, plus unique `(agency_id, id)` on `clients`. Grants: `select` to `authenticated`; policy select `client_id = any (array(select private.accessible_client_ids()))`.
-  - `private.accessible_client_ids() returns setof bigint` (changed): clients of the caller's agencies where the caller is owner/admin, or has a `client_assignments` row; aal2 only.
-  - `private.has_client_access(p_client_id bigint) returns boolean` (changed): `p_client_id in (select private.accessible_client_ids())`.
-  - `private.admin_client_ids() returns setof bigint` (already created by Agency OS Task 1, migration `20261008173921_client_billing.sql`: use `create or replace function`, same meaning), `private.admin_agency_ids() returns setof bigint`, `private.is_agency_admin(p_agency_id bigint) returns boolean`; `private.is_client_admin(bigint)` is redefined as `p_client_id in (select private.admin_client_ids())`.
-  - `private.require_client_access(p_client_id bigint) returns void` — raises `42501` 'client not found' unless accessible. `private.require_client_admin(p_client_id bigint) returns void` — `42501` when not accessible, `CR006` when accessible but not owner/admin. Every later definer RPC calls one of these first.
-  - `private.backfill_client_assignments() returns int` — inserts `(agency, client, staff)` for every staff member × every client of their agency, `on conflict do nothing`, returns rows inserted. The migration calls it once. Execute revoked from everyone (tests call it as superuser).
-  - Policies: `clients_insert` with check `(select private.is_agency_admin(agency_id))`; `clients_update` using `id = any (array(select private.admin_client_ids()))` with check `(select private.is_agency_admin(agency_id))`. Insert/update/delete on `field_definitions`, `pipelines`, `pipeline_stages`, `locations` use `client_id = any (array(select private.admin_client_ids()))`; their select stays.
+- Consumes (current `main`): `private.agency_ids_with_role(p_roles text[])` (`20261009024521_proposal_tables.sql:15`); `private.admin_client_ids()` (`20261008173921_client_billing.sql:8`); `private.accessible_client_ids()`, `private.is_client_admin(bigint)` (`20261007212353_rls_hardening.sql:13,24`); `private.has_client_access(bigint)` (`20261007211123_rls.sql:17`); policies `clients_insert` (`20261007211123_rls.sql:76`), `clients_update` (`20261007212353_rls_hardening.sql:65`) and the settings tables' `<table>_insert|_update|_delete` (loop at `20261007212353_rls_hardening.sql:90-97`); `public.create_client_with_pack(bigint, text, text, jsonb, text, int)`, security invoker (`20261007220747_apply_pack.sql:81`).
+- Produces (SQL). Every function has `set search_path = ''`, revokes execute from `public, anon, authenticated` and grants only what is listed. Changed functions use `create or replace` on the bases above; changed policies are dropped and re-created.
+  - Table `public.client_assignments` (spec §6.1, A4): `id bigint generated always as identity primary key`, `agency_id bigint not null`, `client_id bigint not null`, `user_id uuid not null`, `created_at`, `updated_at` and the `set_updated_at` trigger; `constraint client_assignments_client_user_key unique (client_id, user_id)` (target of the funding plan's `client_grants` foreign key); FK `(agency_id, client_id)` → `clients (agency_id, id)` on delete cascade; FK `(agency_id, user_id)` → `agency_members (agency_id, user_id)` on delete cascade; indexes `(user_id, client_id)`, `(agency_id, client_id)`, `(agency_id, user_id)`. On `clients`: `constraint clients_agency_id_id_key unique (agency_id, id)`. RLS on; `revoke all on public.client_assignments from anon, authenticated, service_role; grant select on public.client_assignments to authenticated; grant select, insert, update, delete on public.client_assignments to service_role`. Policy `client_assignments_select` for select to authenticated using `client_id = any (array(select private.accessible_client_ids()))`; no write policy (Task 20's definer functions write it).
+  - `private.client_ids_of(p_user uuid) returns setof bigint` (PF15, A2): `stable security definer`; the clients of agencies where `p_user` is owner or admin, plus clients with a `client_assignments` row for `p_user`; no aal check. **No grant**: granted, it would let any member list another user's clients.
+  - `private.accessible_client_ids()` (changed): `client_ids_of(auth.uid())` when the JWT `aal` is `aal2`, else no rows. `private.has_client_access(p_client_id bigint) returns boolean` (changed): `p_client_id in (select private.accessible_client_ids())`. Grants unchanged.
+  - `private.admin_agency_ids() returns setof bigint` = `select * from private.agency_ids_with_role(array['owner', 'admin'])` (A2: one implementation of the rule). `private.is_agency_admin(p_agency_id bigint) returns boolean` = `p_agency_id in (select private.admin_agency_ids())`. Both `stable security definer`, granted to `authenticated`.
+  - `private.admin_client_ids()` (changed, same meaning: the clients of `admin_agency_ids()`; the proposal policies at `20261009024521_proposal_tables.sql:99-144` rely on it); `private.is_client_admin(p_client_id bigint)` (changed): `p_client_id in (select private.admin_client_ids())`. Grants unchanged.
+  - `private.require_client_access(p_client_id bigint) returns void`: `stable security definer`; raises `42501` 'client not found' unless accessible. `private.require_client_admin(p_client_id bigint) returns void`: `42501` when not accessible, **`CR007`** when accessible but not owner/admin (A1, TR1). Both granted to `authenticated`. Every later definer RPC calls one of them first.
+  - `private.backfill_client_assignments() returns int` (PF18, A8, TR3): `volatile`, revoked from everyone including `service_role`; inserts `(agency_id, client_id, user_id)` for every staff member × every client of their agency **except clients whose `pack_key = 'ai-agency'`** (AF8: Trifecta's own client holds fees), `on conflict (client_id, user_id) do nothing`; returns the rows inserted. The migration calls it once.
+  - Trigger `clients_timezone_check` `before insert or update of timezone on public.clients`, function `private.check_client_timezone()` (no grant): raises `22023` unless `new.timezone in (select name from pg_catalog.pg_timezone_names)` (A9: an invalid zone fails `agency_hq_summary`, and `/hq` is the sign-in landing page).
+  - `alter table public.opportunities add constraint opportunities_value_cents_cap check (value_cents <= 100000000000)` ($1,000,000,000.00; A9: larger sums overflow `agency_hq_summary`). Nothing clamps: a clamped value is an invented number.
+  - Policies: `clients_insert` with check `(select private.is_agency_admin(agency_id))`; `clients_update` using `id = any (array(select private.admin_client_ids()))` with check `(select private.is_agency_admin(agency_id))`. Insert, update and delete on `field_definitions`, `pipelines`, `pipeline_stages`, `locations` use `client_id = any (array(select private.admin_client_ids()))` (update keeps a `with check`, `rls.test.sql:319-321`); their select policies stay.
+- Produces (TS, A9): `export const MAX_VALUE_CENTS = 100_000_000_000` in `src/lib/money.ts`; `value_cents` at `src/lib/actions/opportunities.ts:13` gains `.max(MAX_VALUE_CENTS, "Enter $1,000,000,000.00 or less")`. The GHL import (`src/lib/sync/import-records.ts:53`) is unchanged: an over-cap deal fails as one logged record.
 
-- [ ] **Step 1: Write failing pgTAP tests** in `supabase/tests/access.test.sql`. Fixtures: agency 1 with clients A and B, agency 2 with client C; owner M, admin D, staff SA (assigned A), staff S2 (assigned A), staff S0 (no assignment), outsider O; one row per client table per client. Test helpers (temp functions): `pg_temp.as(user uuid, aal text)` sets role and claims; `pg_temp.leaks(client bigint) returns text[]` — names of tables (from `information_schema.columns where table_schema = 'public' and column_name = 'client_id'`, not a hand list) in which the current role sees ≥1 row of `client`; `pg_temp.hidden(client bigint) returns text[]` — tables where it sees none; `pg_temp.admin_only() returns text[]` = `{audit_log, contact_merges}` ∩ existing tables.
+- [ ] **Step 1: Write the failing tests.** `supabase/tests/access.test.sql` opens with `begin;`, `select plan(n);` and the guard block copied from `rls.test.sql:9-14`. Fixtures (superuser): agency 1 with clients A and B, agency 2 with client C; owner M, admin D, staff SA (assigned A), staff S2 (assigned A), staff S0 (no assignment), outsider O; one row in every client table for each client; a pack `testpack` version 1 inserted by this file (as `apply_pack.test.sql` does). Ids go in temp table `fx` (`grant select on fx to authenticated`); `:X` below stands for `(select x from fx)`. Temp helpers: `pg_temp.as(p_user uuid, p_aal text)` sets the claims and `role authenticated`; `pg_temp.leaks(p_client bigint) returns text[]`: the tables (every `public` table with a `client_id` column, read from `information_schema.columns`, not a hand list, plus `clients` by `id`) where the current role sees ≥1 row of `p_client`; `pg_temp.hidden(p_client bigint) returns text[]`: the tables of that list where it sees none; `pg_temp.admin_only() returns text[]` = `{audit_log, client_billing, contact_merges, proposal_versions, proposals}` ∩ existing tables (A7); `pg_temp.tables_without_fixture() returns text[]`: the tables of that list missing a row for A, B or C as superuser (A10); `pg_temp.helpers_agree() returns boolean`. The `private` schema is closed to API roles (`schema.test.sql:133-135`), so `private.*` calls run as superuser with the actor's claims set.
 
 ```sql
+-- superuser, first block after the fixtures (a fresh state, PF18): delete from client_assignments; add client T to agency 1 with pack_key 'ai-agency'
+select is(private.backfill_client_assignments(), 6, 'backfill inserts one row per staff member and client of their agency');
+select set_eq($$select user_id, client_id from client_assignments$$,
+  $$values (:SA, :A), (:SA, :B), (:S2, :A), (:S2, :B), (:S0, :A), (:S0, :B)$$, 'backfill pairs are staff × their own agency''s clients');
+select is((select count(*) from client_assignments where client_id = :T), 0::bigint, 'backfill does not assign staff to an ai-agency client');
+select is(private.backfill_client_assignments(), 0, 'backfill is idempotent');
+-- superuser: delete client T and every assignment; re-insert SA → A and S2 → A
 select is(pg_temp.tables_without_fixture(), '{}'::text[], 'every client table has a fixture row for A, B and C');
 -- as SA, aal2
 select is(pg_temp.leaks(:B), '{}'::text[], 'staff on A sees nothing of B in any client table');
 select is(pg_temp.hidden(:A), pg_temp.admin_only(), 'staff on A sees every client table of A except admin-only ones');
--- as S0, aal2  (Review Focus 1)
+-- as S0, aal2 (Review Focus 1)
 select is(pg_temp.leaks(:A) || pg_temp.leaks(:B), '{}'::text[], 'staff with no assignment sees no row in any client table');
 select is((select count(*) from clients), 0::bigint, 'staff with no assignment sees no client');
--- as M and as D, aal2
+-- as M, then as D, aal2
 select is(pg_temp.hidden(:A) || pg_temp.hidden(:B), '{}'::text[], 'owner/admin read both clients without assignments');
 select is(pg_temp.leaks(:C), '{}'::text[], 'owner of agency 1 sees nothing of agency 2');
--- as M, aal1; as O, aal2
+-- as M at aal1; as O at aal2
 select is(pg_temp.leaks(:A), '{}'::text[], 'aal1 member reaches no client');
 select is(pg_temp.leaks(:A), '{}'::text[], 'outsider reaches no client');
--- as superuser: delete SA's assignment; as SA
+-- superuser: delete SA's assignment; then as SA
 select is(pg_temp.leaks(:A), '{}'::text[], 'removing an assignment cuts access on the next query');
+-- superuser: re-insert SA → A
 select ok(pg_temp.helpers_agree(), 'has_client_access(id) equals id in accessible_client_ids() for every user and client');
-select throws_ok($$insert into client_assignments (agency_id, client_id, user_id) values (:agency1, :C, :SA)$$, '23503', null, 'cannot assign a member to another agency''s client');
--- superuser: delete S2's agency_members row (a second assigned staff member)
+select throws_ok($$insert into client_assignments (agency_id, client_id, user_id) values (:agency1, :C, :SA)$$, '23503', null,
+  'cannot assign a member to another agency''s client');   -- superuser (as SA it would raise 42501)
+-- superuser: delete S2's agency_members row
 select is((select count(*) from client_assignments where user_id = :S2), 0::bigint, 'removing a member removes their assignments');
--- settings writes (as SA): insert field_definitions -> 42501; update pipelines -> 0 rows; as D -> 1 row
-select throws_ok($$select create_client_with_pack(:agency1, 'X', 'UTC', '{"name":"L"}', 'hvac', 1)$$, '42501', null, 'staff cannot create a client');
-select ok((select create_client_with_pack(...)) is not null, 'admin creates a client and sees it');
-select is(private.backfill_client_assignments(), 2, 'backfill assigns S0 to A and B, not C');
-select is(private.backfill_client_assignments(), 0, 'backfill is idempotent');
+-- as SA
+select throws_ok($$insert into field_definitions (client_id, object, key, label, type) values (:A, 'contact', 'k2', 'K2', 'text')$$, '42501', null, 'staff cannot add a field');
+select is_empty($$update pipelines set name = 'x' where client_id = :A returning id$$, 'staff cannot rename a pipeline');
+select is_empty($$update clients set name = 'x' where id = :A returning id$$, 'staff cannot edit client details');
+select throws_ok($$select create_client_with_pack(:agency1, 'X', 'UTC', '{"name":"L"}', 'testpack', 1)$$, '42501', null, 'staff cannot create a client');
+-- as D
+select isnt_empty($$update pipelines set name = 'x' where client_id = :A returning id$$, 'an admin renames a pipeline');
+select ok((select create_client_with_pack(:agency1, 'X', 'UTC', '{"name":"L"}', 'testpack', 1)) is not null, 'admin creates a client and sees it');
+-- superuser with SA's claims (A1, TR1)
+select throws_ok($$select private.require_client_admin(:A)$$, 'CR007', null, 'staff on A is refused as not owner or admin');
+select throws_ok($$select private.require_client_admin(:B)$$, '42501', null, 'staff cannot reach B');
+select lives_ok($$select private.require_client_access(:A)$$, 'assigned staff passes require_client_access');
+-- superuser with D's claims, then S0's
+select lives_ok($$select private.require_client_admin(:A)$$, 'an admin passes require_client_admin');
+select throws_ok($$select private.require_client_access(:A)$$, '42501', null, 'unassigned staff fails require_client_access');
+-- as D (A9)
+select throws_ok($$select create_client_with_pack(:agency1, 'Z', 'Mars/Olympus', '{"name":"L"}', 'testpack', 1)$$, '22023', null, 'an invalid time zone is refused on create');
+select throws_ok($$update clients set timezone = 'Nowhere/City' where id = :A$$, '22023', null, 'an invalid time zone is refused on update');
+select lives_ok($$update clients set timezone = 'America/Chicago' where id = :A$$, 'America/Chicago passes');
+select lives_ok($$update clients set timezone = 'UTC' where id = :A$$, 'UTC passes');
+select throws_ok($$update opportunities set value_cents = 100000000001 where client_id = :A$$, '23514', null, 'a deal value above $1,000,000,000.00 is refused');
+select lives_ok($$update opportunities set value_cents = 100000000000 where client_id = :A$$, 'a deal value of exactly $1,000,000,000.00 passes');
 ```
 
-- [ ] **Step 2:** Run `npx supabase db reset && npm run test:db`; expected FAIL (table and helpers missing).
-- [ ] **Step 3:** Write the migration. Run `npx supabase db advisors`; fix every security warning. Run `npm run gen:types`.
-- [ ] **Step 4:** Run `npm run test:db`; expected PASS for all files.
-- [ ] **Step 5:** Commit `feat(db): per-client staff assignments and admin-only settings`.
+`supabase/tests/rls.test.sql` gains, after the helper guard (A3):
+
+```sql
+select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
+           from unnest(array['private.backfill_client_assignments()', 'private.client_ids_of(uuid)']) f, unnest(array['anon', 'authenticated']) r),
+  array[false, false, false, false], 'client_ids_of and backfill_client_assignments are executable by neither anon nor authenticated');
+```
+
+Vitest, `tests/unit/actions/opportunities.test.ts` (A9):
+
+```ts
+test("a deal value above MAX_VALUE_CENTS is a field error", ...) // value_cents 100_000_000_001 → fieldErrors.value_cents "Enter $1,000,000,000.00 or less"; no opportunities.insert call
+```
+
+- [ ] **Step 2: Run** `npx supabase db reset && npm run test:db` and `npm test -- tests/unit/actions/opportunities.test.ts`. Expected: FAIL (`access.test.sql`: relation "client_assignments" does not exist; the unit test gets no field error).
+- [ ] **Step 3: Implement.** `npx supabase migration new client_assignments`, then write the migration as the Interfaces say; update the pgTAP files listed under Files; add `MAX_VALUE_CENTS` and the `.max`. In `docs/go-live.md` §1 step 2, after the duplicate-location query, add this migration's pre-check (both queries must return no rows before `db push`; otherwise fix those rows by hand first):
+
+```sql
+select id, timezone from public.clients where timezone not in (select name from pg_timezone_names);
+select id, client_id, value_cents from public.opportunities where value_cents > 100000000000;
+```
+
+  Run `npx supabase db advisors` and fix every security warning; `npm run gen:types`.
+- [ ] **Step 4: Run** `npx supabase db reset && npm run test:db && npm test && npm run typecheck && npm run lint`. Expected: PASS for every pgTAP file (the A6 files included) and every Vitest file.
+- [ ] **Step 5: Commit** `git add supabase/migrations/*_client_assignments.sql supabase/tests/access.test.sql supabase/tests/rls.test.sql supabase/tests/schema.test.sql supabase/tests/import_contacts.test.sql supabase/tests/move_opportunity.test.sql supabase/tests/search_contacts.test.sql supabase/tests/segments.test.sql supabase/tests/apply_pack.test.sql supabase/tests/agency_hq_summary.test.sql supabase/tests/client_billing.test.sql supabase/tests/proposals.test.sql supabase/tests/proposal_functions.test.sql src/lib/money.ts src/lib/actions/opportunities.ts tests/unit/actions/opportunities.test.ts docs/go-live.md src/lib/database.types.ts`, then `git commit -m "feat(db): per-client staff assignments, admin-only settings, time-zone and deal-value checks"`.
 
 ---
 
 ### Task 20: Audit log, settings trigger, team functions and role plumbing
 
-**Type:** DB (pgTAP) + logic (Vitest). **Spec:** §5.5, §6.1 `audit_log`, §6.3 team rows and `ghl_connection_save`, §7.9 (roles, team rules, `checkTeam`, client creation), §9 codes.
+**Type:** DB (pgTAP) + logic (Vitest + integration). **Spec:** §5.5, §6.1 `audit_log`, §6.3 team rows and `ghl_connection_save`, §7.9 (roles, team rules, `checkTeam`, client creation), §9 codes. **Pre-flight:** A11–A18; rulings PF1, PF2, PF5, PF6 (base corrected by A15), PF7, PF19, PF27, PF28, PF29, TR1, TR5. If review loops, the seam is the database (migration, `audit_team.test.sql`) versus the TypeScript.
 
 **Files:**
-- Create: migration `audit_log`, `supabase/tests/audit_team.test.sql`, `src/lib/data/team.ts`, `src/lib/team/users.ts`, `tests/unit/actions/team-check.test.ts`, `tests/unit/data/team.test.ts`
-- Modify: `src/lib/actions/common.ts`, `src/lib/actions/clients.ts`, `src/lib/actions/ghl.ts`, `src/lib/data/load.ts`, `scripts/add-member.ts`, `scripts/shared.ts` (re-export `findUserByEmail`), `supabase/tests/access.test.sql` (audit_log fixtures), `supabase/tests/sync_infra.test.sql` (4-arg `ghl_connection_save`), `tests/unit/actions/{ghl,clients,contacts,opportunities,tasks}.test.ts`, `tests/unit/scripts/add-member.test.ts`
+- Create: `supabase/migrations/<stamp>_audit_log.sql` (`npx supabase migration new audit_log`), `supabase/tests/audit_team.test.sql`, `src/lib/team/users.ts`, `src/lib/data/team.ts`, `tests/unit/team/fake-admin.ts`, `tests/unit/team/invite.test.ts`, `tests/unit/actions/team-check.test.ts`, `tests/unit/data/team.test.ts`, `tests/integration/invite.test.ts`
+- Modify:
+  - `src/lib/actions/common.ts` (`dbFailure` `:37-45`, `teamErrors`/`checkTeam` `:124-145`, new exports), `src/lib/actions/clients.ts:25`, `src/lib/actions/ghl.ts` (`saveGhlConnection`; the rpc at `:70`), `src/lib/data/load.ts:43-57`, `scripts/add-member.ts`, `scripts/shared.ts:95-104` (re-exports `findUserByEmail` from `@/lib/team/users`)
+  - Guards (A12): `supabase/tests/rls.test.sql` (one `audit_log` fixture row for client A; verb `case` `:309`: `audit_log` joins the `'SELECT'` list), `supabase/tests/schema.test.sql:119-132` (grant matrix: the `|| 'service_role:…'` suffix at `:131` moves into each branch, so each branch returns the whole expected string; new first branch `when c.relname = 'audit_log' then 'authenticated:SELECT,service_role:SELECT'`; the description at `:132` names it), `supabase/tests/access.test.sql` (`audit_log` fixture rows for A, B and C)
+  - `ghl_connection_save` callers (A15): `supabase/tests/sync_infra.test.sql:57` (signature `public.ghl_connection_save(bigint,text,text,uuid)`), `tests/unit/actions/ghl.test.ts:56` (payload gains `p_actor`)
+  - Unit tests: `tests/unit/actions/{clients,contacts,opportunities,tasks}.test.ts` (`checkTeam` now also reads `client_assignments`; `companies.ts` passes no people, so its test is unchanged), `tests/unit/actions/billing.test.ts` (`getAgencyRole`, beside the `getMemberRoles` test at `:174`), `tests/unit/scripts/add-member.test.ts` (PF28)
+  - Re-run, no edit expected (3-argument calls resolve through `p_actor default null` once the old signature is dropped): `supabase/tests/ghl_location.test.sql`, `tests/integration/db.ts:66`, `tests/integration/worker.test.ts:475`, `docs/go-live.md:77`
 
 **Interfaces:**
-- Consumes: Task 19 helpers.
-- Produces (SQL):
-  - Table `audit_log` as spec §6.1. Grants: `select` only; policy `agency_id = any (array(select private.admin_agency_ids()))`.
-  - `private.audit(p_agency_id bigint, p_client_id bigint, p_action text, p_object_type text, p_object_id text, p_before jsonb, p_after jsonb, p_actor uuid) returns void` (not granted to any API role; definer functions and triggers call it).
-  - Action names (fixed for the whole plan): `member.invited`, `member.role_changed`, `member.assignments_changed`, `member.removed`, `settings.<table>.<insert|update|delete>`, `client.created`, `client.updated`, `client.deleted`, `ghl.connection_saved`, `contacts.trashed`, `contacts.restored`, `contacts.erased`, `contacts.purged`, `contacts.merged`, `contacts.unmerged`, `export.contacts`, `export.opportunities`, `bulk.started`, `bulk.finished`.
-  - `private.audit_settings()` trigger, `after insert or update or delete for each row` on `field_definitions`, `pipelines`, `pipeline_stages`, `locations`, `clients`; actor `auth.uid()` (null = system); before/after = `to_jsonb(old/new)`. Skips no-op updates (`to_jsonb(old) - 'updated_at' = to_jsonb(new) - 'updated_at'`) everywhere; on the four settings tables it also skips rows whose client has `created_at = now()` and rows whose client row is gone (§5.5). `clients` rows themselves are always audited (`client.created`, `client.updated`, `client.deleted`).
-  - `public.set_member_role(p_member_id bigint, p_role text, p_client_ids bigint[] default '{}') returns void`; to owner/admin deletes the member's assignments, to staff sets them to `p_client_ids`.
-  - `public.set_client_assignments(p_member_id bigint, p_client_ids bigint[]) returns void` — replaces the set; on an owner/admin raises `22023` (they reach every client).
-  - `public.remove_member(p_member_id bigint) returns void`.
-  - Team rules in all three: caller must be owner/admin of the member's agency (`CR006`); anything that gives, changes or removes the owner role needs an owner caller (`CR011`); leaving zero owners raises `CR010`. Each writes its `member.*` audit row (ids and roles only).
-  - `public.add_agency_member(p_agency_id bigint, p_user_id uuid, p_role text, p_client_ids bigint[], p_actor uuid) returns bigint` — `service_role` only; membership + assignments + `member.invited` in one transaction.
-  - `public.ghl_connection_save(p_client_id bigint, p_location_id text, p_token text, p_actor uuid) returns void` replaces the 3-arg version (drop it); also writes `ghl.connection_saved` with `after = {"ghl_location_id": ...}` and never the token.
+- Consumes: Task 19 (`private.require_client_access(bigint)`, `private.require_client_admin(bigint)` raising `CR007`, `private.admin_agency_ids()`, `private.is_agency_admin(bigint)`, `private.admin_client_ids()`, `client_assignments` and its `client_assignments_client_user_key`); `getMemberRoles()` and `canManageBilling(roles, agencyId?)` (`src/lib/data/load.ts:48,56`); `findUserByEmail` (`scripts/shared.ts:96`); the latest `ghl_connection_save` body (`20261008113723_ghl_connection_save_for_update.sql:18`).
+- Produces (SQL). Every function has `set search_path = ''` and revokes execute from `public, anon`, and from `authenticated` where it says "service_role only" or "no grant".
+  - Table `public.audit_log` (spec §6.1, A12): `id bigint generated always as identity primary key`, `agency_id bigint not null` (FK agencies, on delete cascade), `client_id bigint` (no FK), `actor_user_id uuid` (no FK; null = system), `action text not null`, `object_type text`, `object_id text`, `before jsonb`, `after jsonb`, `created_at`, `updated_at` and the `set_updated_at` trigger; `check (char_length(action) <= 100 and action ~ '^[a-z_]+(\.[a-z_]+)+$')`; indexes `(agency_id, created_at desc)`, `(client_id, created_at desc)`, `(actor_user_id)`, `(object_type, object_id)`. RLS on; `revoke all on public.audit_log from anon, authenticated, service_role; grant select on public.audit_log to authenticated, service_role` (append-only for every API role, PF4); policy `audit_log_select` for select to authenticated using `agency_id = any (array(select private.admin_agency_ids()))`.
+  - Action names are a naming rule, not a list (A12): `<area>.<verb>`, lower case, which the check enforces. This plan writes `member.invited`, `member.role_changed`, `member.assignments_changed`, `member.removed`, `settings.<table>.<insert|update|delete>`, `client.created`, `client.updated`, `client.deleted`, `ghl.connection_saved`, `contacts.trashed`, `contacts.restored`, `contacts.erased`, `contacts.purged`, `contacts.merged`, `contacts.unmerged`, `export.contacts`, `export.opportunities`, `bulk.started`, `bulk.finished`; the funding plan adds `grant.*`, `lender.*` and `money.*`.
+  - `private.audit(p_agency_id bigint, p_client_id bigint, p_action text, p_object_type text, p_object_id text, p_before jsonb, p_after jsonb, p_actor uuid) returns void`: inserts one row; no grant (definer functions and triggers call it).
+  - `private.audit_settings()` trigger function: `security definer` (PF19), no grant; `after insert or update or delete for each row` on `field_definitions`, `pipelines`, `pipeline_stages`, `locations`, `clients`. Action `settings.<table>.<insert|update|delete>` or `client.created|updated|deleted`; actor `auth.uid()` (null = system); before/after `to_jsonb(old)`/`to_jsonb(new)`. It writes nothing for: a no-op update (`to_jsonb(old) - 'updated_at' = to_jsonb(new) - 'updated_at'`); a row whose agency no longer exists (PF2: agency deletes cascade, in pgTAP fixtures, `Fixture.cleanup` at `tests/integration/db.ts:50`, e2e `deleteAgency` and `npm run demo:reset`); a settings row whose client has `created_at = now()` or no longer exists (§5.5); a `clients` update whose `old.created_at = now()` (PF5: `apply_pack`'s update inside `create_client_with_pack`).
+  - Team functions, `security definer`, granted to `authenticated`; the first statements check aal2 and lock the member's `agencies` row `for update` before counting owners (PF27):
+    - `public.set_member_role(p_member_id bigint, p_role text, p_client_ids bigint[] default '{}') returns void`: to owner or admin deletes the member's assignments; to staff makes them equal `p_client_ids`.
+    - `public.set_client_assignments(p_member_id bigint, p_client_ids bigint[]) returns void`: makes the member's set equal `p_client_ids`; `22023` on an owner or admin (they reach every client).
+    - `public.remove_member(p_member_id bigint) returns void`.
+    - Rules in all three (A11): caller not owner or admin of the member's agency → `CR007`; giving, changing or removing the owner role without being an owner → `CR012`; leaving zero owners → `CR011`. Assignment changes touch only the difference (A13): delete the client ids that leave the set, insert the new ones `on conflict (client_id, user_id) do nothing`; never delete all and re-insert (the funding plan's `client_grants` cascade from these rows). Each writes its `member.*` row (ids, roles and client ids only).
+  - `public.add_agency_member(p_agency_id bigint, p_user_id uuid, p_role text, p_client_ids bigint[], p_actor uuid) returns bigint` (A14): `security definer`, `service_role` only. When `p_actor` is not null: `CR007` unless `p_actor` is owner or admin of `p_agency_id`; `CR012` when `p_role = 'owner'` and `p_actor` is not an owner. `22023` when `p_role` is owner or admin and `p_client_ids` is not empty. Membership, assignments and `member.invited` (actor `p_actor`) in one transaction; `23505` when already a member; a client of another agency raises `23503` and nothing is kept. Returns the new `agency_members.id`.
+  - `public.ghl_connection_save(p_client_id bigint, p_location_id text, p_token text, p_actor uuid default null) returns void` (A15): `drop function public.ghl_connection_save(bigint, text, text)` first (`create or replace` cannot add a parameter, and a second overload would make 3-argument calls ambiguous), then rebuild from `20261008113723_ghl_connection_save_for_update.sql` (client row lock, `CR003`, unique location `23505`, `sync_map` clear, `CR004`) plus a `ghl.connection_saved` row with `after = {"ghl_location_id": ...}` and actor `p_actor`, never the token. `service_role` only, as before.
 - Produces (TS):
-  - `common.ts`: `ADMIN_ONLY = "Only owners and admins can do this."`; `CODE_MESSAGES: Record<string, string>` holding the exact §9 messages for `CR004`–`CR014`, which `dbFailure` uses; `requireClientAdmin(supabase: Supabase, userId: string, clientId: number): Promise<void>` and `requireAgencyAdmin(supabase: Supabase, userId: string): Promise<{ agencyId: number }>` (RLS read of the caller's own `agency_members.role`; single agency, as `createClientWithPack`; throw `fail(ADMIN_ONLY)`); `checkTeam`/`teamErrors` accept only owners/admins of the agency or staff with a `client_assignments` row for the client; error text `"Not a team member for this client"`.
-  - `src/lib/team/users.ts` (no `server-only`, so tests and scripts import it): `type Role = "owner" | "admin" | "staff"`; `type TeamMember = { userId: string; email: string; role: Role }`; `findUserByEmail(db, email)` (moved here, `scripts/shared.ts` re-exports it); `emailsById(db: SupabaseClient<Database>, ids: string[]): Promise<Map<string, string>>`.
-  - `src/lib/data/team.ts` (`server-only`): `getClientTeam(clientId: number): Promise<TeamMember[]>` — owners, admins and staff assigned to the client, read through RLS, emails through the service role after that read succeeded.
-  - `load.ts`: `getAgencyRole = cache(async (): Promise<Role | null>)`.
-  - `createClientWithPack`: `42501` → `"Only owners and admins can create clients."`.
-  - `saveGhlConnection`: `requireClientAdmin` before any GHL call; passes `p_actor: userId`.
-  - `scripts/add-member.ts <email> <role> [--clients 3,4]` calls `add_agency_member` (`p_actor` null).
+  - `src/lib/actions/common.ts`:
+    - `export const ADMIN_ONLY = "Only owners and admins can do this."`
+    - `export const CODE_MESSAGES: Record<string, string>`: spec §9 shifted up by one (A11, TR1), exactly `CR005` "Choose a lost reason. This pipeline requires one."; `CR006` "That lost reason is not in this client's list."; `CR007` "Only owners and admins can do this."; `CR008` "Choose 2 to 10 contacts of this client that are not in the trash."; `CR009` "The merged contact would have more than 50 tags. Remove some tags first."; `CR010` "This merge can no longer be undone. It was already undone, a contact was deleted permanently, or the kept contact is in the trash."; `CR011` "The agency needs at least one owner."; `CR012` "Only an owner can give, change or remove the owner role."; `CR013` "Select 100,000 records or fewer."; `CR014` "Exports are limited to 100,000 rows. Narrow the filter or export in parts."; `CR015` "This bulk action has already finished or was cancelled." `CR004` is not in the map: it stays the GHL code handled at `ghl.ts:79`.
+    - `dbFailure` returns `fail(CODE_MESSAGES[error.code])` for a code in the map, before its existing branches.
+    - `requireClientAdmin(supabase: Supabase, userId: string, clientId: number): Promise<void>`: RLS reads of the client's `agency_id` and the caller's role in that agency; not owner or admin, or no row → `throw fail(ADMIN_ONLY)`.
+    - `requireAgencyAdmin(supabase: Supabase, userId: string): Promise<{ agencyId: number }>` (A16): RLS read of the caller's `agency_members` rows, keeping the owner and admin ones: none → `fail(ADMIN_ONLY)`; more than one → `fail("Your account administers more than one agency, which is not supported yet.")`; one → `{ agencyId }`. A user who owns one agency and is staff in another (`hq.spec.ts:137-160`) gets their own agency.
+    - `teamErrors`/`checkTeam`: a person passes when owner or admin of the client's agency, or staff with a `client_assignments` row for the client; otherwise field error `"Not a team member for this client"`.
+  - `src/lib/team/users.ts` (no `server-only`: scripts and tests import it; it takes the admin client as a parameter and never imports `@/lib/supabase/admin`):
+    - `export type Role = "owner" | "admin" | "staff"`; `export const ROLES: readonly Role[] = ["owner", "admin", "staff"]`; `export type TeamMember = { userId: string; email: string; role: Role }`.
+    - `findUserByEmail(db: SupabaseClient<Database>, email: string): Promise<User | undefined>` (moved unchanged from `scripts/shared.ts:95-104`).
+    - `emailsById(db: SupabaseClient<Database>, ids: string[]): Promise<Map<string, string>>`.
+    - `inviteToAgency(admin: SupabaseClient<Database>, input: { agencyId: number; email: string; role: Role; clientIds: number[]; actor: string | null }): Promise<{ memberId: number | null; emailSent: boolean; emailError: string | null }>` (A17, TR5; used by `scripts/add-member.ts` with actor null and by Task 24's `inviteMember`):
+      1. `findUserByEmail`; none → `admin.auth.admin.createUser({ email })` (no password, unconfirmed, sends nothing); `created = true`.
+      2. `admin.rpc("add_agency_member", { p_agency_id, p_user_id, p_role, p_client_ids, p_actor })`. On an error other than `23505`: when `created`, `admin.auth.admin.deleteUser(id)` (if that fails, log `{ code, userId }`, never the email), then throw the `{ code, message }` error. `23505` (already a member) goes on to step 3 with `memberId: null`.
+      3. Account not confirmed (`email_confirmed_at` null: new, or invited earlier and never accepted) → `admin.auth.admin.inviteUserByEmail(email)` with no options (ruling 50, PF7). An error keeps the membership and returns `emailSent: false, emailError: <the Auth error code>`. A confirmed account gets no email.
+      The membership lands before any email, so a failure never leaves an invited user without a membership, and running the same invite again finishes a half-done one. If this Auth version refuses to re-invite an existing unconfirmed account (the unit tests cannot show it; `tests/integration/invite.test.ts`, `auth.spec.ts:90` and `team.spec.ts` can), stop and report: the fallback order (invite first, delete the new account when the membership fails) is a controller decision.
+  - `src/lib/data/team.ts` (`import "server-only"`): `getClientTeam(clientId: number): Promise<TeamMember[]>`: owners, admins and staff assigned to the client, read through RLS; emails through `emailsById(createAdminSupabase(), ids)` after that read succeeded.
+  - `src/lib/data/load.ts` (A16): `MemberRole = { agency_id: number; role: Role }` with `Role` from `@/lib/team/users` (one role type); `getAgencyRole = cache(async (agencyId?: number): Promise<Role | null>)` built on `getMemberRoles()`: with an id, the role in that agency; without, the strongest across memberships (owner > admin > staff); none → `null`. Per-client UI passes the client's `agency_id`.
+  - `createClientWithPack` (`clients.ts:25`): `42501` → "Only owners and admins can create clients."
+  - `saveGhlConnection` (`ghl.ts`): `requireClientAdmin` before any GHL call; the rpc at `:70` passes `p_actor: userId`.
+  - `scripts/add-member.ts <email> <owner|admin|staff> [--clients 3,4]`: `--clients` takes comma-separated positive integer ids (anything else → the usage error, exit 1); for the single non-demo agency (`:25`, unchanged) calls `inviteToAgency(db, { agencyId, email, role, clientIds, actor: null })`; prints the outcome (added or already a member; invite sent, not needed, or failed with its code plus "Run the same command again to resend.") and exits 1 when the email failed or the address was already a confirmed member.
+  - `tests/unit/team/fake-admin.ts`: `fakeAdmin()` returns `{ client, calls }`: a fake service-role client whose `auth.admin.listUsers`, `createUser`, `deleteUser`, `inviteUserByEmail` and `rpc` are `vi.fn`s with programmable results; `calls` records each call's name and arguments in order. Task 24's action tests reuse it.
 
-- [ ] **Step 1: Write failing tests.** pgTAP (`audit_team.test.sql`; fixture clients get `created_at = now() - interval '1 day'`, because one pgTAP transaction makes `now()` constant):
+- [ ] **Step 1: Write the failing tests.** pgTAP `supabase/tests/audit_team.test.sql`: the guard block; fixtures as `access.test.sql`, with fixture clients at `created_at = now() - interval '1 day'` (one pgTAP transaction makes `now()` constant); `:memberX` = the `agency_members.id` of X; `pg_temp.new_audit_rows(p_sql text) returns int` runs the statement and counts the `audit_log` rows it added; `pg_temp.assigned(p_user uuid) returns bigint[]`.
 
 ```sql
-select throws_ok($$insert into audit_log (agency_id, action) values (:agency1, 'x')$$, '42501', null, 'nobody can write audit_log');   -- as M; also update, delete
+-- as M: insert, update and delete on audit_log; then the same as service_role
+select throws_ok($$insert into audit_log (agency_id, action) values (:agency1, 'x.y')$$, '42501', null, 'nobody can write audit_log');
+select throws_ok($$insert into audit_log (agency_id, action) values (:agency1, 'Not An Action')$$, '23514', null, 'action names follow area.verb');   -- superuser
 select is((select count(*) from audit_log), 0::bigint, 'staff read no audit_log rows');                                              -- as SA
 -- as D: update pipelines set name = 'Renamed' where id = :pA
 select is((select action || '|' || (before->>'name') || '|' || (after->>'name') || '|' || actor_user_id from audit_log order by id desc limit 1),
   'settings.pipelines.update|Sales|Renamed|' || :D, 'settings update is audited with before, after and actor');
 select is(pg_temp.new_audit_rows($$update pipelines set name = name where id = :pA$$), 0, 'no-op update writes no audit row');
-select is(pg_temp.new_audit_rows($$select create_client_with_pack(:agency1, 'N', 'UTC', '{"name":"L"}', 'hvac', 1)$$), 1, 'creating a client with a pack writes only client.created');
-select is(pg_temp.new_audit_rows($$delete from clients where id = :B$$), 1, 'client delete writes one client.deleted, no cascaded rows');
-select throws_ok($$select set_member_role(:memberSA, 'owner')$$, 'CR011', null, 'an admin cannot make someone an owner');            -- as D
-select throws_ok($$select set_member_role(:memberM, 'staff')$$, 'CR010', null, 'the last owner cannot be demoted');                  -- as M
-select throws_ok($$select remove_member(:memberM)$$, 'CR010', null, 'the last owner cannot be removed');
-select throws_ok($$select set_member_role(:memberS0, 'admin')$$, 'CR006', null, 'staff cannot manage the team');                     -- as SA
-select is(pg_temp.assigned(:SA), array[:B], 'set_client_assignments replaces the set');                                              -- then audit member.assignments_changed
+select is(pg_temp.new_audit_rows($$select create_client_with_pack(:agency1, 'N', 'UTC', '{"name":"L"}', 'testpack', 1)$$), 1, 'creating a client with a pack writes only client.created');
+select throws_ok($$select set_member_role(:memberSA, 'owner')$$, 'CR012', null, 'an admin cannot make someone an owner');            -- as D
+select throws_ok($$select set_member_role(:memberM, 'staff')$$, 'CR011', null, 'the last owner cannot be demoted');                  -- as M
+select throws_ok($$select remove_member(:memberM)$$, 'CR011', null, 'the last owner cannot be removed');
+select throws_ok($$select set_member_role(:memberS0, 'admin')$$, 'CR007', null, 'staff cannot manage the team');                     -- as SA
+-- as D: select set_client_assignments(:memberSA, array[:A, :B])
+select is((select id from client_assignments where user_id = :SA and client_id = :A), :saA, 'an unchanged assignment keeps its row');   -- :saA = the fixture row's id (A13)
+-- as D: select set_client_assignments(:memberSA, array[:B])
+select is(pg_temp.assigned(:SA), array[:B], 'set_client_assignments replaces the set');                                              -- one member.assignments_changed row per call
 select throws_ok($$select set_client_assignments(:memberD, array[:A])$$, '22023', null, 'admins are not assigned');
 select throws_ok($$select add_agency_member(:agency1, :O, 'staff', '{}', :M)$$, '42501', null, 'authenticated cannot call add_agency_member');
--- as service_role: add_agency_member(...) -> membership, assignments, member.invited with actor :M
+-- as service_role (A14)
+select throws_ok($$select add_agency_member(:agency1, :O, 'owner', '{}', :D)$$, 'CR012', null, 'an admin actor cannot add an owner');
+select throws_ok($$select add_agency_member(:agency1, :O, 'staff', '{}', :SA)$$, 'CR007', null, 'a staff actor cannot add a member');
+select throws_ok($$select add_agency_member(:agency1, :O, 'admin', array[:A], :M)$$, '22023', null, 'owners and admins get no client list');
+select throws_ok($$select add_agency_member(:agency1, :O, 'staff', array[:C], :M)$$, '23503', null, 'a client of another agency rolls back the membership');
+select is((select count(*) from agency_members where user_id = :O), 0::bigint, 'nothing is kept after the rollback');
+select ok((select add_agency_member(:agency1, :O, 'staff', array[:A], :M)) > 0, 'an owner adds staff with a client');               -- then: membership, assignment to A, member.invited with actor :M
+select throws_ok($$select add_agency_member(:agency1, :O, 'staff', '{}', null)$$, '23505', null, 'an existing member is refused with 23505');
+-- as service_role: select ghl_connection_save(:A, 'loc-a', 'tok-secret', :D)
 select ok((select after::text from audit_log where action = 'ghl.connection_saved') !~ 'tok-secret', 'ghl.connection_saved never holds the token');
+select is((select actor_user_id from audit_log where action = 'ghl.connection_saved'), :D, 'ghl.connection_saved records p_actor');
+select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
+           from unnest(array['private.audit(bigint,bigint,text,text,text,jsonb,jsonb,uuid)', 'private.audit_settings()']) f, unnest(array['anon', 'authenticated', 'service_role']) r),
+  array[false, false, false, false, false, false], 'the audit functions are executable by no API role');
+-- as D, after every test that uses B
+select is(pg_temp.new_audit_rows($$delete from clients where id = :B$$), 1, 'client delete writes one client.deleted, no cascaded rows');
+-- superuser, last (PF2)
+select lives_ok($$delete from agencies where id = :agency2$$, 'deleting an agency raises nothing');
+select is((select count(*) from audit_log where agency_id = :agency2), 0::bigint, 'and leaves no audit row for it');
 ```
 
-Vitest:
+Vitest and integration:
 
 ```ts
-test("checkTeam rejects a staff member not assigned to the client", ...) // fieldErrors { owner_user_id: "Not a team member for this client" }
+// tests/unit/actions/team-check.test.ts
+test("checkTeam rejects a staff member not assigned to the client", ...)   // fieldErrors { owner_user_id: "Not a team member for this client" }
 test("checkTeam accepts an admin without an assignment", ...)
-test.each(Object.entries(CODE_MESSAGES))("dbFailure maps %s to its §9 message", ...)
+test("CODE_MESSAGES holds CR005 to CR015 and not CR004", ...)               // Object.keys(CODE_MESSAGES).sort() equals the eleven codes
+test.each(Object.entries(CODE_MESSAGES))("dbFailure maps %s to its message", ...)
+test("requireClientAdmin refuses staff with ADMIN_ONLY", ...)
+test("requireAgencyAdmin refuses a staff-only caller with ADMIN_ONLY", ...)
+test("requireAgencyAdmin returns the agency that an owner of one and staff of another administers", ...)   // rows [{1, owner}, {2, staff}] → { agencyId: 1 }
+test("requireAgencyAdmin refuses an admin of two agencies", ...)           // "Your account administers more than one agency, which is not supported yet."
+// tests/unit/actions/clients.test.ts, ghl.test.ts, billing.test.ts
 test("createClientWithPack shows 'Only owners and admins can create clients.' on 42501", ...)
-test("saveGhlConnection refuses staff before calling GHL", ...) // error ADMIN_ONLY; fetchFn not called
-test("saveGhlConnection passes p_actor = session user", ...)
+test("saveGhlConnection refuses staff before calling GHL", ...)            // error ADMIN_ONLY; fetchFn not called
+test("saveGhlConnection passes p_actor = session user", ...)               // payload { p_client_id: 7, p_location_id: "loc123", p_token: TOKEN, p_actor: "user-1" }
+test("getAgencyRole(id) is the role in that agency, getAgencyRole() the strongest, and null without a membership", ...)
+// tests/unit/data/team.test.ts (vi.mock("server-only", () => ({})), PF29)
 test("getClientTeam lists owners, admins and assigned staff only", ...)
-test("add-member passes --clients to add_agency_member", ...)
+// tests/unit/team/invite.test.ts (fakeAdmin)
+test("inviteToAgency creates the account without an email, adds the member, then sends the invite", ...) // calls in order: listUsers, createUser({ email }), rpc add_agency_member { p_agency_id: 1, p_user_id: "new", p_role: "staff", p_client_ids: [3, 4], p_actor: "admin-1" }, inviteUserByEmail with [email] only → { memberId: 9, emailSent: true, emailError: null }
+test("a failed add_agency_member deletes the account this call created", ...)    // rpc 23503 → deleteUser("new"); throws { code: "23503" }; no inviteUserByEmail
+test("a failed add_agency_member keeps an account that existed before", ...)     // existing unconfirmed user; rpc 23503 → no deleteUser
+test("an account that never accepted gets the invite again", ...)                // existing, email_confirmed_at null; rpc 23505 → inviteUserByEmail; memberId null
+test("a second invite after a failed email adds no second membership and re-sends", ...) // first inviteUserByEmail fails; second run: rpc 23505, inviteUserByEmail again; createUser called once in total
+test("a confirmed account is added without an email", ...)                       // emailSent false; no inviteUserByEmail
+test("a failed email keeps the member and returns its code", ...)                // inviteUserByEmail { code: "over_email_send_rate_limit" } → { memberId: 9, emailSent: false, emailError: "over_email_send_rate_limit" }; no deleteUser
+// tests/unit/scripts/add-member.test.ts: one more row in its spawn test.each table (PF28)
+[["a@example.com", "staff", "--clients", "3,x"], "Usage:"],
+// tests/integration/invite.test.ts (local Auth and database, A18)
+test("inviteToAgency creates the user, the membership and the audit row, and a forced membership failure leaves no user", ...) // a second address with a client id of another agency → throws 23503; findUserByEmail(that address) is undefined
 ```
 
-- [ ] **Step 2:** Run `npm run test:db && npm test`; expected FAIL.
-- [ ] **Step 3:** Write the migration and the TS changes. `npm run gen:types`.
-- [ ] **Step 4:** Run `npm run test:db && npm test && npm run typecheck && npm run lint`; expected PASS.
-- [ ] **Step 5:** Commit `feat: audit log, team role rules and client-scoped team checks`.
+- [ ] **Step 2: Run** `npx supabase db reset && npm run test:db`, `npm test`, `npm run test:int -- tests/integration/invite.test.ts`. Expected: FAIL (`audit_team.test.sql`: relation "audit_log" does not exist; Vitest and integration: cannot resolve `@/lib/team/users`).
+- [ ] **Step 3: Implement.** `npx supabase migration new audit_log`, then the migration and the TypeScript as the Interfaces say; `npm run gen:types`.
+- [ ] **Step 4: Run** `npx supabase db reset && npm run test:db && npm test && npm run test:int && npm run typecheck && npm run lint`. Expected: PASS for every pgTAP file (the unchanged `ghl_location.test.sql` included), every Vitest file and every integration file (`worker.test.ts:475` with its 3-argument call).
+- [ ] **Step 5: Commit** `git add supabase/migrations/*_audit_log.sql supabase/tests/audit_team.test.sql supabase/tests/rls.test.sql supabase/tests/schema.test.sql supabase/tests/access.test.sql supabase/tests/sync_infra.test.sql src/lib/actions/common.ts src/lib/actions/clients.ts src/lib/actions/ghl.ts src/lib/data/load.ts src/lib/data/team.ts src/lib/team/users.ts src/lib/database.types.ts scripts/add-member.ts scripts/shared.ts tests/unit/team/fake-admin.ts tests/unit/team/invite.test.ts tests/unit/actions/team-check.test.ts tests/unit/data/team.test.ts tests/unit/actions/ghl.test.ts tests/unit/actions/clients.test.ts tests/unit/actions/contacts.test.ts tests/unit/actions/opportunities.test.ts tests/unit/actions/tasks.test.ts tests/unit/actions/billing.test.ts tests/unit/scripts/add-member.test.ts tests/integration/invite.test.ts`, then `git commit -m "feat: audit log, team role rules, one invite path and client-scoped team checks"`.
 
 ---
 
@@ -253,7 +378,7 @@ test("add-member passes --clients to add_agency_member", ...)
 
 **Files:**
 - Create: migration `trash`, `supabase/tests/trash.test.sql`
-- Modify: `supabase/tests/import_contacts.test.sql`, `supabase/tests/find_shared_contact.test.sql`, and every pgTAP file that deletes contacts as `authenticated` (grep `delete from contacts` after `set local role authenticated`; move to `erase_contacts`)
+- Modify: `supabase/tests/import_contacts.test.sql`, `supabase/tests/find_shared_contact.test.sql`, and every pgTAP file that deletes contacts as `authenticated` (grep `delete from contacts` after `set local role authenticated`; move to `erase_contacts`); `src/app/(app)/agency/audit/page.tsx` (Audit log area Contacts → `contacts.%`, Task 24 A27)
 
 **Interfaces:**
 - Consumes: `private.require_client_access`, `private.require_client_admin` (19); `private.audit` (20).
@@ -353,11 +478,11 @@ test("trashed contact, its deal, task and note never reach GHL", async () => {
 - Delete: `src/components/delete-contact-button.tsx`
 
 **Interfaces:**
-- Consumes: Task 21 RPCs; `getClientTeam`, `getAgencyRole` (20).
+- Consumes: Task 21 RPCs; `getClientTeam`, `getAgencyRole(agencyId?: number)` (20; pass the client's `agency_id`).
 - Produces:
   - `trashContacts(clientId: number, ids: number[]): Promise<ActionResult<{ trashed: number }>>`, `restoreContacts(clientId: number, ids: number[]): Promise<ActionResult<{ restored: number; skippedMerged: number }>>`, `eraseContacts(clientId: number, ids: number[], withDeals: boolean): Promise<ActionResult<{ contacts: number; deals: number; ghlLeft: string[] }>>` (ids 1–500 each).
   - `BoardCard.contactInTrash: boolean` (a deal with `contact_id` whose embed came back null); card and deal page show "Contact in trash".
-  - Contacts tabs: All, Trash (Task 38 adds Duplicates). Trash page: 50 per page (`?page=`), columns name, email, phone, deleted by (team email), deleted on, "Deleted permanently after <date>", "Merged into <name>"; Restore (members); Delete permanently (owners/admins only, `getAgencyRole`).
+  - Contacts tabs: All, Trash (Task 38 adds Duplicates). Trash page: 50 per page (`?page=`), columns name, email, phone, deleted by (team email), deleted on, "Deleted permanently after <date>", "Merged into <name>"; Restore (members); Delete permanently (owners/admins only, `getAgencyRole(client.agency_id)`).
   - Erase dialog: names the contact, lists its deals, checkbox "Also delete these N deals" off by default with the hint from §7.10, the "Trifecta never deletes in GHL…" sentence with the GHL id when mapped.
 
 - [ ] **Step 1: Write failing tests:**
@@ -379,37 +504,67 @@ test("restoreContacts reports skipped merged contacts", ...)
 
 ### Task 24: Team and Audit log screens, role-aware UI
 
-**Type:** UI (Playwright) + logic (Vitest). **Spec:** §7.9 Team screen, Audit log, AC 6–7; §8.1 (staff Settings read-only, no client creation).
+**Type:** UI (Playwright) + logic (Vitest). **Spec:** §7.9 Team screen, Audit log, AC 6–7; §8.1 (staff Settings read-only, no client creation). **Pre-flight:** A19–A27; rulings PF7, TR4 (access is per client; per-deal scoping is not in these tasks), TR5. Runs after Task 20 and after the Proposal Generator's branded invite template is in `supabase/templates/` (`waitForTokenLink` parses that email).
 
 **Files:**
 - Create: `src/app/(app)/agency/team/page.tsx`, `src/app/(app)/agency/audit/page.tsx`, `src/lib/actions/team.ts`, `src/components/{team-table,invite-member-form,client-checklist}.tsx`, `src/lib/audit/diff.ts`, `tests/unit/actions/team.test.ts`, `tests/unit/audit/diff.test.ts`, `tests/e2e/team.spec.ts`
-- Modify: `src/app/(app)/layout.tsx` (Team and Audit log links for owners/admins), `src/app/(app)/clients/page.tsx` (no "New client" for staff; empty state), `src/app/(app)/clients/new/page.tsx` (404 for staff), settings pages and editors (read-only for staff), `tests/e2e/users.ts` (`createMember(email, { role = "owner", clientIds = [] } = {})` through `add_agency_member`)
+- Modify:
+  - `src/lib/data/team.ts`, `tests/unit/data/team.test.ts` (A24)
+  - Nav (A23): `src/components/app-sidebar.tsx:15,67`: the Agency group gains Team (`/agency/team`) and Audit log (`/agency/audit`) after Plans and prices, behind the existing `offer` prop (owner or admin somewhere, computed at `src/app/(app)/layout.tsx:18`). The prop keeps its name (the funding plan's Tasks 17 and 29 edit the same group); its comment at `:15` lists the three items. `TopBar`'s mobile nav reuses `SidebarContent`, so it needs no change; `tests/unit/app-layout.test.ts` checks only the prop and stays as it is.
+  - Clients and landing: `src/app/(app)/clients/page.tsx:17-22` (no "New client" link for staff; staff empty state), `src/app/(app)/clients/new/page.tsx` (`notFound()` for staff), `src/app/(app)/hq/page.tsx:41` (staff empty state, A22)
+  - Read-only settings (A21): `src/app/(app)/clients/[clientId]/settings/{fields,pipelines,locations,tags,ghl}/page.tsx` and the editors they render: `src/components/fields-editor.tsx`, `pipeline-editor.tsx` (with `name-form.tsx` and `delete-stage-button.tsx`), `locations-editor.tsx`, `tags-editor.tsx`, `ghl-connection.tsx`. `settings/sync` is not changed.
+  - E2E helpers and specs (A20): `tests/e2e/users.ts` (`:176`, `:286`, `:310`, `:347`), `tests/e2e/agency-os.spec.ts:19`, `tests/e2e/hq.spec.ts:27,149`, `tests/e2e/demo-badge.spec.ts:25,52`, `tests/e2e/proposals.spec.ts:38`
+  - Demo (A26; `docs/demo.md` "The rule"): `scripts/demo-data.ts`, `scripts/seed-demo.ts`, `tests/unit/scripts/demo-data.test.ts`, `docs/demo.md`
 
 **Interfaces:**
-- Consumes: team RPCs, `add_agency_member`, `requireAgencyAdmin`, `Role`, `findUserByEmail`, `emailsById`, `getAgencyRole` (20).
+- Consumes (Task 20): `inviteToAgency`, `Role`, `ROLES`, `TeamMember`, `emailsById` (`src/lib/team/users.ts`); `requireAgencyAdmin`, `ADMIN_ONLY`, `CODE_MESSAGES` through `dbFailure` (`common.ts`); `getAgencyRole`, `getMemberRoles`, `canManageBilling` (`load.ts`); `getClientTeam` (`src/lib/data/team.ts`); `set_member_role`, `set_client_assignments`, `remove_member`, `add_agency_member`; `fakeAdmin()` (`tests/unit/team/fake-admin.ts`). Task 19: admin-only `clients_insert`/`clients_update` and settings write policies.
 - Produces:
-  - `inviteMember(input: { email: string; role: Role; clientIds: number[] }): Promise<ActionResult<{ memberId: number; emailSent: boolean }>>` — `requireAgencyAdmin`, then `auth.admin.inviteUserByEmail(email, { redirectTo: <SITE_URL>/auth/confirm })` (ruling 27) or, for an existing account, no email; then `add_agency_member(..., p_actor = userId)`.
-  - `changeMemberRole(input: { memberId: number; role: Role; clientIds?: number[] })`, `setAssignments(input: { memberId: number; clientIds: number[] })`, `removeMember(memberId: number)` — all `ActionResult<{ memberId: number }>`.
-  - `auditDiff(before: Json | null, after: Json | null): { field: string; from: string; to: string }[]` (ignores `id`, `client_id`, `created_at`, `updated_at`).
-  - Audit log URL params (ids, enums, dates only): `member`, `client`, `area` (`team` → `member.%`; `settings` → `settings.%`, `client.%`, `ghl.%`; `contacts` → `contacts.%`; `exports` → `export.%`; `bulk` → `bulk.%`), `from`, `to` (`YYYY-MM-DD`), `page`; 50 per page, newest first.
-  - Empty clients list for staff: "No clients are assigned to you yet. Ask an owner or admin."
+  - `src/lib/actions/team.ts` (`"use server"`). Of the Team & roles files, only this one and `src/lib/data/team.ts` import `@/lib/supabase/admin` (A24; the funding plan's ruling 54 lists them); pages read through them.
+    - `inviteMember(input: { email: string; role: Role; clientIds: number[] }): Promise<ActionResult<{ memberId: number | null; emailSent: boolean }>>` (A19): `requireAgencyAdmin`, then `inviteToAgency(createAdminSupabase(), { agencyId, email, role, clientIds: role === "staff" ? clientIds : [], actor: userId })`; no `redirectTo` (ruling 50, PF7); a thrown database error goes through `dbFailure` (`CR007`, `CR012`, `23505`, …). When `emailError` is set, the member stays and the action returns `{ ok: false, error }`: `over_email_send_rate_limit` → "Too many invite emails were sent. Try again in an hour."; `email_address_not_authorized` → "The mail sender cannot reach this address. Set up custom SMTP (docs/go-live.md)."; any other code → "The invite email did not go out. Invite again to resend."
+    - `changeMemberRole(input: { memberId: number; role: Role; clientIds?: number[] })`, `setAssignments(input: { memberId: number; clientIds: number[] })`, `removeMember(memberId: number)`, each `Promise<ActionResult<{ memberId: number }>>`, calling the Task 20 RPCs with the session's client.
+  - `src/lib/data/team.ts` gains `getAgencyTeam(): Promise<{ agencyId: number; members: { memberId: number; userId: string; email: string; role: Role; clientIds: number[]; confirmed: boolean }[] }>` (A24): the agency from `requireAgencyAdmin`; members and assignments read through RLS; emails and `confirmed` (`email_confirmed_at` set) through the service role after that read. It returns `agencyId` so the pages list that agency's clients only (a member of two agencies sees both agencies' clients in `getClients()`).
+  - Team page `/agency/team` (A25): `notFound()` unless `getAgencyRole()` is owner or admin. Heading "Team"; `TeamTable` lists email, role and assigned clients ("All clients" for owners and admins); the button "Invite member" opens `InviteMemberForm`: email, a role select that lists Owner only when the caller is an owner, and `ClientChecklist` (the agency's clients) shown for Staff only. A member who never accepted shows "Invite sent" and an "Invite again" button that re-submits `inviteMember` with their email, role and clients. Change role (moving to Staff asks for clients), Assign clients and Remove use the other three actions. Every form has `method="post"`; Esc closes each dialog and returns focus to its button.
+  - `auditDiff(before: Json | null, after: Json | null): { field: string; from: string; to: string }[]` in `src/lib/audit/diff.ts` (ignores `id`, `client_id`, `created_at`, `updated_at`).
+  - Audit log page `/agency/audit`: `notFound()` unless `getAgencyRole()` is owner or admin; reads `audit_log` through RLS. URL params (ids, enums and dates only): `member` (user id), `client` (id), `area` (A27: `all`, the default, every action; `team` → `member.%`; `settings` → `settings.%`, `client.%`, `ghl.%`), `from`, `to` (`YYYY-MM-DD`), `page`; 50 per page, newest first. A row shows time, actor (email from `getAgencyTeam()`; "System" for a null actor; "Former member" for a user no longer on the team), action and object; a `settings.*` row expands to `auditDiff` lines "field: old → new". Tasks 21, 35 and 32 add the areas Contacts (`contacts.%`), Exports (`export.%`) and Bulk (`bulk.%`) when their rows exist; the "All" default keeps the funding plan's `grant.`, `lender.` and `money.` rows visible.
+  - Staff with no client (not owner or admin of any agency: `!canManageBilling(await getMemberRoles())`) see `<EmptyState icon={Building2} title="No clients are assigned to you yet">Ask an owner or admin.</EmptyState>` on `/clients` and on `/hq`, where sign-in lands (A22); owners and admins keep today's empty states. `/clients/new` is `notFound()` and the "New client" link is hidden for the same condition.
+  - Read-only settings (A21): each editor takes `readOnly: boolean` and then shows values as text with no inputs or buttons; each of the five pages passes `readOnly = !canManageBilling(await getMemberRoles(), client.agency_id)` (the settings layout's existing check, `settings/layout.tsx:7`; both reads are cached per request). Settings → Sync stays usable by assigned staff (§8.1: start or cancel GHL sync jobs).
+  - `tests/e2e/users.ts` (A20): `createMember(email: string, { role = "owner", clientIds = [] }: { role?: Role; clientIds?: number[] } = {}): Promise<{ email: string; password: string; createdAgencyId: number | null }>` (`:286`); `addMemberToAgency(email: string, agencyId: number, role: "admin" | "staff", clientIds: number[] = [])` (`:176`); `addToSingleAgency(email: string, clientIds: number[])` (`:310`); `seedAgencyWhereStaff(email)` (`:347`) assigns its client "HQ Delta"; all write the membership through `rpc("add_agency_member", { …, p_actor: null })`. New `assignClients(email: string, clientIds: number[]): Promise<void>`: service-role insert into `client_assignments` (agency from each client, `on conflict do nothing`), for specs whose client is created after the member. Never assign e2e staff to an `ai-agency` client.
+  - Specs (A20): `agency-os.spec.ts:19` → `createMember(staffEmail, { role: "staff" })`, then `assignClients(staffEmail, [<the spec's client>])` once that client exists, before the staff steps (`:135` loads its Settings to prove there is no Billing tab). `hq.spec.ts:27`: after `seedHqClients`, `assignClients(staffEmail, [alpha, beta, gamma])`, so the staff tiles at `:88` are unchanged; `hq.spec.ts:149` keeps "Delta is reachable as staff" through `seedAgencyWhereStaff`. `demo-badge.spec.ts`: create `PLAIN_CLIENT` first, then `createMember(plainEmail, { role: "staff", clientIds: [plainClientId] })` (`:25`) and `addToSingleAgency(demoEmail, [plainClientId])` (`:52`). `proposals.spec.ts:38`: `assignClients(staffEmail, [<the spec's client>])` once it exists, so the staff checks test the role.
+  - Demo (A26): `scripts/demo-data.ts` adds a fictional staff member `demo-staff@trifecta.test` assigned to two demo clients, never the `ai-agency` client; `scripts/seed-demo.ts` deletes and re-creates them on every run as it does the demo owner (`:6-22`), with the membership through `add_agency_member`; `docs/demo.md` lists the login.
 
-- [ ] **Step 1: Write failing tests:**
+- [ ] **Step 1: Write the failing tests:**
 
 ```ts
+// tests/unit/audit/diff.test.ts
 test("auditDiff lists changed fields only", () => expect(auditDiff({ name: "A", position: 1, updated_at: "x" }, { name: "B", position: 1, updated_at: "y" })).toEqual([{ field: "name", from: "A", to: "B" }]));
-test("inviteMember refuses a staff caller before the admin API is called", ...)
-test("inviteMember adds an existing account without sending an email", ...) // emailSent false
-test("inviteMember invites with redirectTo <SITE_URL>/auth/confirm", ...)
-test("changeMemberRole shows the CR011 and CR010 messages", ...)
+// tests/unit/actions/team.test.ts (fake-supabase for the session; fakeAdmin behind a vi.mock of @/lib/supabase/admin)
+test("inviteMember refuses a staff caller before the admin API is called", ...)   // error ADMIN_ONLY; fakeAdmin calls empty
+test("inviteMember adds an existing account without sending an email", ...)      // { ok: true, data: { memberId: 9, emailSent: false } }
+test("inviteMember sends no redirectTo", ...)                                     // inviteUserByEmail called with [email] only
+test("inviteMember sends no client ids for owners and admins", ...)               // rpc add_agency_member p_client_ids []
+test("inviteMember reports a failed email and keeps the member", ...)             // over_email_send_rate_limit → error "Too many invite emails were sent. Try again in an hour."; no deleteUser
+test.each([
+  ["email_address_not_authorized", "The mail sender cannot reach this address. Set up custom SMTP (docs/go-live.md)."],
+  ["unexpected_failure", "The invite email did not go out. Invite again to resend."],
+])("inviteMember maps the Auth error %s", ...)
+test("changeMemberRole shows the CR012 and CR011 messages", ...)
+// tests/unit/data/team.test.ts
+test("getAgencyTeam lists every member of the administered agency with email, role, client ids and confirmed", ...)
+// tests/unit/scripts/demo-data.test.ts
+test("the demo staff member is assigned to two demo clients and never to the ai-agency client", ...)
 ```
 
-`tests/e2e/team.spec.ts`: own admin member; staff `e2e-team-staff@…` and `e2e-team-zero@…` created with `createMember(..., { role: "staff" })`; admin creates clients "E2E Team A" and "E2E Team B" → Team → assigns staff to A only → staff signs in (own TOTP) → sees only "E2E Team A", no "New client", Settings → Fields has no edit controls → zero-assignment staff signs in and sees the empty state (`staff with no assignment sees the empty state`, Review Focus 1) → admin opens Audit log, Area = Team → rows for the assignment change; a Settings row expands to "name: old → new".
+`tests/e2e/team.spec.ts` (`test.describe.serial`; own admin member, `createMember(adminEmail, { role: "admin" })`, with TOTP):
+1. Admin → Team: heading "Team", button "Invite member"; the role select has no Owner option.
+2. Admin creates clients "E2E Team A" and "E2E Team B" (New client form) and renames a pipeline of "E2E Team A" in Settings.
+3. Admin invites `e2e-team-staff@example.com` as Staff with "E2E Team A" checked → the row shows "Invite sent" → `clearMail`, "Invite again" → `waitForTokenLink` reads the second email → staff sets a password and enrolls TOTP → lands on `/hq` → `/clients` shows only "E2E Team A" and no "New client" → Settings → Fields shows no edit controls; Settings → Sync shows the control that starts a sync.
+4. `e2e-team-zero@example.com` (`createMember(..., { role: "staff" })`, TOTP) signs in → `/hq` and `/clients` both show "No clients are assigned to you yet" and "Ask an owner or admin." (`staff with no assignment sees the empty state`, Review Focus 1).
+5. Admin → Audit log, Area = Team → `member.invited` rows for step 3; Area = Settings → the pipeline rename expands to "name: <old> → <new>".
 
-- [ ] **Step 2:** Run `npm test -- team audit && npm run test:e2e -- team`; expected FAIL.
-- [ ] **Step 3:** Implement pages, actions, nav and the read-only settings.
-- [ ] **Step 4:** Run the same; PASS. Re-run the existing e2e suite (`npm run test:e2e`) to confirm Tasks 11–18 specs still pass with owner members.
-- [ ] **Step 5:** Commit `feat(ui): team management, client assignment and audit log`.
+- [ ] **Step 2: Run** `npm test -- tests/unit/actions/team.test.ts tests/unit/audit/diff.test.ts tests/unit/data/team.test.ts tests/unit/scripts/demo-data.test.ts` and `npx playwright test tests/e2e/team.spec.ts`. Expected: FAIL (modules and pages missing).
+- [ ] **Step 3: Implement** the actions, `getAgencyTeam`, pages, nav, empty states, read-only settings, the e2e helper and spec changes, and the demo staff member.
+- [ ] **Step 4: Run** the same, then `npm run typecheck && npm run lint && npm test`, `npm run test:e2e` (the whole suite: the A20 specs, `auth.spec.ts:90` through `add-member` and the branded invite template, `team.spec.ts`) and `npm run demo:reset`. Expected: PASS; record the pass counts per suite and that `npm run demo:reset` finished.
+- [ ] **Step 5: Commit** `git add "src/app/(app)/agency/team/page.tsx" "src/app/(app)/agency/audit/page.tsx" src/lib/actions/team.ts src/lib/data/team.ts src/lib/audit/diff.ts src/components/team-table.tsx src/components/invite-member-form.tsx src/components/client-checklist.tsx src/components/app-sidebar.tsx "src/app/(app)/clients/page.tsx" "src/app/(app)/clients/new/page.tsx" "src/app/(app)/hq/page.tsx" "src/app/(app)/clients/[clientId]/settings/fields/page.tsx" "src/app/(app)/clients/[clientId]/settings/pipelines/page.tsx" "src/app/(app)/clients/[clientId]/settings/locations/page.tsx" "src/app/(app)/clients/[clientId]/settings/tags/page.tsx" "src/app/(app)/clients/[clientId]/settings/ghl/page.tsx" src/components/fields-editor.tsx src/components/pipeline-editor.tsx src/components/name-form.tsx src/components/delete-stage-button.tsx src/components/locations-editor.tsx src/components/tags-editor.tsx src/components/ghl-connection.tsx tests/unit/actions/team.test.ts tests/unit/audit/diff.test.ts tests/unit/data/team.test.ts tests/e2e/team.spec.ts tests/e2e/users.ts tests/e2e/agency-os.spec.ts tests/e2e/hq.spec.ts tests/e2e/demo-badge.spec.ts tests/e2e/proposals.spec.ts scripts/demo-data.ts scripts/seed-demo.ts tests/unit/scripts/demo-data.test.ts docs/demo.md`, then `git commit -m "feat(ui): team management with one invite path, client assignment, audit log and read-only settings for staff"`.
 
 ---
 
@@ -729,7 +884,7 @@ test("moveOpportunity maps CR004 and CR005 to their §9 messages", ...)
 
 **Files:**
 - Create: migration `bulk_runs`, `supabase/tests/bulk_runs.test.sql`, `supabase/tests/bulk_runs_scale.test.sql`
-- Modify: `supabase/tests/access.test.sql` (fixtures for both tables)
+- Modify: `supabase/tests/access.test.sql` (fixtures for both tables), `src/app/(app)/agency/audit/page.tsx` (Audit log area Bulk → `bulk.%`, Task 24 A27)
 
 **Interfaces:**
 - Consumes: `contacts_in_segment` 3-arg (25); `private.trash_contact_ids` (21); `require_client_*` (19); `private.audit` (20).
@@ -854,7 +1009,7 @@ test("120 matching deals with page size 50 give a run of 120", ...) // listQuery
 
 **Files:**
 - Create: `src/lib/csv/write.ts`, `src/lib/export/columns.ts`, `src/lib/export/stream.ts`, `src/app/(app)/clients/[clientId]/export/route.ts`, migration `export_begin`, `supabase/tests/export_begin.test.sql`, `tests/unit/csv/write.test.ts`, `tests/unit/export/columns.test.ts`, `tests/integration/export.test.ts`
-- Modify: `src/lib/contacts/prepare-import.ts` (apply `unescapeFormula` to every text value, tag and string custom value), `tests/unit/contacts/prepare-import.test.ts`
+- Modify: `src/lib/contacts/prepare-import.ts` (apply `unescapeFormula` to every text value, tag and string custom value), `tests/unit/contacts/prepare-import.test.ts`, `src/app/(app)/agency/audit/page.tsx` (Audit log area Exports → `export.%`, Task 24 A27)
 
 **Interfaces:**
 - Consumes: `buildContactListQuery` (26); `opportunities_matching`, `DealFilter` (28); `Selection` (33, `src/lib/bulk/label.ts`); `emailsById` (20); `consentsInForce` (`src/lib/consents.ts`); `private.require_client_admin` (19).
@@ -907,7 +1062,7 @@ test("staff get 403 and no body", ...)
 - Modify: contact list, deal list and `src/components/bulk-bar.tsx` (an "Export" button for owners and admins only)
 
 **Interfaces:**
-- Consumes: route and column lists (35); `Selection` (33); `getAgencyRole` (20).
+- Consumes: route and column lists (35); `Selection` (33); `getAgencyRole(agencyId?: number)` (20; pass the client's `agency_id`).
 - Produces: dialog with column checkboxes (visible columns preselected; custom fields and consent columns listed); submits a native `<form method="post" action="/clients/<id>/export">` with hidden inputs, so the browser downloads the file and nothing goes in the URL.
 
 - [ ] **Step 1: Write the failing e2e test** (own admin member and a staff member): admin → contact list → Export → visible columns preselected → Download → `download.suggestedFilename()` matches `contacts-<id>-\d{4}-\d{2}-\d{2}.csv`, file starts with the BOM → Audit log shows the export row; `page.request.get(exportUrl)` → 405; `page.request.post(exportUrl, { headers: { Origin: "https://evil.example" } })` → 403; staff: no Export button, and `page.request.post` with a valid origin → 403 with an empty body.
@@ -973,7 +1128,7 @@ select is(pg_temp.merges_after_purge(), 0, 'merge rows older than 30 days are pu
 - Modify: `src/components/contacts-tabs.tsx` (Duplicates), trash page ("Undo merge" on merged rows), contact timeline (merge activity text and "Undo merge" for admins), `src/lib/format.ts`
 
 **Interfaces:**
-- Consumes: Task 37 RPCs; `runExportBatch`, `createSyncStore`, `FakeGhl` (core); `getAgencyRole` (20).
+- Consumes: Task 37 RPCs; `runExportBatch`, `createSyncStore`, `FakeGhl` (core); `getAgencyRole(agencyId?: number)` (20; pass the client's `agency_id`).
 - Produces:
   - `type MergeContact = Pick<Tables<"contacts">, "id" | "first_name" | "last_name" | "email" | "phone" | "source" | "owner_user_id" | "location_id" | "company_id" | "tags" | "custom" | "created_at"> & { ghlId: string | null }`.
   - `mergeDefaults(contacts: MergeContact[], survivorId?: number): { survivorId: number; conflicts: { field: string; options: { contactId: number; value: string }[] }[]; choices: Record<string, number> }` — survivor = the only GHL-linked contact, else the oldest (`created_at`, then id); a conflict is two or more different non-empty values; default choice = the survivor's value when it has one.
