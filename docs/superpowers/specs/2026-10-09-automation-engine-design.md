@@ -507,3 +507,7 @@ Renan chose every connector group and "any others that businesses will need". Af
 - E9 business systems: QuickBooks Online (connect, paid-invoice sync; Intuit questionnaire), Jobber, Housecall Pro (MAX plan; partner OAuth).
 - E10 others: Retell or Vapi AI voice, Resend or Postmark, Google Ads API reporting, Clio Manage, ServiceTitan, Xero, DocuSign / Dropbox Sign / PandaDoc, Telnyx, Google Drive (`drive.file`), Cal.com.
 Every connector task verifies its API facts against the provider's official docs first; nothing marked † or unverified in the research is built on until checked.
+
+## Rule (Renan, 2026-10-09): every connector must be useful
+
+"Make sure the connectors we add are useful in some way with our software, it's not just there to connect and do nothing." Every connector ships with at least one concrete use wired end to end — an engine trigger, an engine action, a shipped workflow template, a number on a screen (HQ, client dashboard, monthly report) or a Proposal Generator feature — plus an integration or e2e test proving that use against the provider's sandbox or a mock. A connector whose only effect is "connected" is cut or folded into one that has a use (for example Telnyx becomes a provider option on the SMS action).
