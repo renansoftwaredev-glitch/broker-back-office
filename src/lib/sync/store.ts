@@ -75,11 +75,11 @@ export interface SyncStore {
 }
 
 // A database error carries its message, which can quote the row it failed on (an email address): only the code is kept.
-// CR020 (a Social Security or card number the import did not take out) is that one record's problem: a RecordError fails the record
-// and the run goes on; any other error fails the batch.
+// CR020 (a Social Security or card number the import did not take out) and CR021 (a change to figures the client attested, Funding
+// Task 10) are that one record's problem: a RecordError fails the record and the run goes on; any other error fails the batch.
 const failed = (what: string, error: { code?: string }) => {
   const message = `Could not ${what} (database error ${error.code ?? "unknown"})`;
-  return error.code === "CR020" ? new RecordError(message) : new Error(message);
+  return error.code === "CR020" || error.code === "CR021" ? new RecordError(message) : new Error(message);
 };
 
 // The id of the row an insert returned.

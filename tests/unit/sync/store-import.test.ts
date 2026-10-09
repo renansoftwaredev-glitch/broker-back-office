@@ -86,6 +86,12 @@ test("a CR020 refusal is a RecordError, which fails one record; other database e
   await expect(store.insertTask({ contact_id: 5, title: "x", due_at: null, done_at: null })).rejects.not.toBeInstanceOf(RecordError);
 });
 
+test("a CR021 refusal (attested figures) is a RecordError too", async () => {
+  const { fake, store } = setup();
+  fake.fail("opportunities.insert", { code: "CR021", message: "attested" });
+  await expect(store.insertOpportunity({ pipeline_id: 1, stage_id: 1, name: "x" })).rejects.toBeInstanceOf(RecordError);
+});
+
 test("recordConsent adds a row unless the newest one of that contact, channel and purpose already has the status", async () => {
   const { fake, store } = setup();
   const consent = { contact_id: 5, channel: "sms", purpose: "marketing", status: "revoked", source: "ghl_import" } as const;

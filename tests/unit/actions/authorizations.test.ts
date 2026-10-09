@@ -18,7 +18,14 @@ const input = { client_id: 7, kind: "data_sharing" as const, title: "Sharing wit
 beforeEach(() => {
   fake.reset();
   fake.user = { id: M };
+  fake.ok("clients.select", { pack_key: "funding" });
   fake.ok("authorization_texts.insert", { version: 2 });
+});
+
+test("a client on no funding or credit-repair pack is refused before any write (FR7)", async () => {
+  fake.ok("clients.select", { pack_key: "hvac" });
+  expect(await publishAuthorizationText(input)).toEqual({ ok: false, error: "Authorization texts are for clients on the funding or credit-repair packs." });
+  expect(fake.all("authorization_texts.insert")).toEqual([]);
 });
 
 test("an owner publishes a text: the stored hash is the SHA-256 of its UTF-8 text, in the owner's own name", async () => {

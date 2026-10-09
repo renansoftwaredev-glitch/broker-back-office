@@ -186,11 +186,11 @@ isOneToOne: true
       referencedRelation: "authorizations"
       referencedColumns: ["client_id","id"]
     },{
-      foreignKeyName: "authorizations_client_id_text_id_fkey"
-      columns: ["client_id","text_id"]
+      foreignKeyName: "authorizations_text_fkey"
+      columns: ["client_id","text_id","kind","text_sha256"]
 isOneToOne: false
       referencedRelation: "authorization_texts"
-      referencedColumns: ["client_id","id"]
+      referencedColumns: ["client_id","id","kind","body_sha256"]
     }
                   ]
                 },"client_assignments": {

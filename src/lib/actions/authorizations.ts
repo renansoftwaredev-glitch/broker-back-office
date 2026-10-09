@@ -2,7 +2,7 @@
 
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { AUTH_KINDS } from "@/lib/funding/authorizations";
+import { AUTH_KINDS, isFundingPack } from "@/lib/funding/authorizations";
 import { claimProblems } from "@/lib/funding/claims";
 import { attempt, begin, dbFailure, fail, recordId, requiredText } from "./common";
 import type { ActionResult } from "./result";
@@ -29,10 +29,14 @@ const publishSchema = z
     if (problem) ctx.addIssue({ code: "custom", path: ["body"], message: problem });
   });
 
-// Publishes the next version of one kind of authorization text for a client; returns its version number.
+// Publishes the next version of one kind of authorization text for a client; returns its version number. Funding and credit-repair
+// clients only (ruling FR7; the database refuses the rest too). A client the caller cannot see goes on to the insert, which refuses it.
 export async function publishAuthorizationText(input: z.input<typeof publishSchema>): Promise<ActionResult<{ version: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(publishSchema, input);
+    const { data: client, error: clientError } = await supabase.from("clients").select("pack_key").eq("id", data.client_id).maybeSingle();
+    if (clientError) throw dbFailure(clientError, "check the client");
+    if (client && !isFundingPack(client.pack_key)) throw fail("Authorization texts are for clients on the funding or credit-repair packs.");
     const { data: text, error } = await supabase
       .from("authorization_texts")
       .insert({
