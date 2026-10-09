@@ -1,0 +1,360 @@
+import { expect, test } from "vitest";
+import { loadAllPacks } from "@/lib/packs/load";
+import { CATALOG, CATALOG_CHECKED } from "@/lib/proposals/catalog";
+import type { DraftTool, OwnFigure, ProposalDraft, RoiPack } from "@/lib/proposals/draft";
+import { MODULE_KEYS, MODULES, TEXT_BACK, type ModuleKey, type ModuleRegistry } from "@/lib/proposals/modules";
+import { DEFAULT_OFFER, offerFormSchema, offerSchema, type OfferFormValues } from "@/lib/proposals/offer";
+import { buildProposal, factsCheck, NOT_PROMISED, readProposalView, TEXTING_WAIT, type BuildInput, type ProposalContent } from "@/lib/proposals/build";
+
+const roiPack = (key: string): RoiPack => {
+  const p = loadAllPacks().find((x) => x.key === key)!;
+  return { key: p.key, name: p.name, version: p.version, roi: p.roi! };
+};
+const pack = roiPack("hvac");
+const appointment = roiPack("appointment"); // its job value and wage are blank business figures
+const live = (...keys: ModuleKey[]): ModuleRegistry =>
+  Object.fromEntries(MODULE_KEYS.map((k) => [k, { ...MODULES[k], ...(keys.includes(k) ? { status: "live", delivered_on: "trifecta", evidence: "src/x" } : {}) }])) as ModuleRegistry;
+// PG8: the draft stores each typed figure as the business's own.
+const own = (typed: Record<string, string>): Record<string, OwnFigure> => Object.fromEntries(Object.entries(typed).map(([k, value]) => [k, { value, basis: "business" }]));
+
+type FormPlan = OfferFormValues["plans"]["starter"];
+const line = (title: string, monthly: string, module = "crm") => ({ module, title, what: `${title}: what`, why: `${title}: why`, monthly });
+const plan = (name: string, monthly = "", setup = "", groups: FormPlan["groups"] = []): FormPlan => ({ name, monthly, setup, usage: "", term: "", groups });
+const form: OfferFormValues = { plans: {
+    starter: plan("Starter", "497", "497", [{ title: "Your new platform", lines: [line("Every lead in one place", "497")] }]),
+    growth: plan("Growth", "1497", "2500", [{ title: "Your new platform", lines: [line("Every lead in one place", "1497")] }, { title: "Follow-up", lines: [line("Estimate follow-up", "0", "campaigns")] }]),
+    complete: plan("Complete") },
+  annual_discount: "16.67", answer_rate: "98", text_share: "95", text_seconds: "60", pilot_days: "14", onboarding_days: "7", validity_days: "30",
+  booking_url: "https://cal.example.com/renan", reply_email: "renan@example.com", demo_url: "", faq: [] };
+const offer = offerFormSchema.parse(form);
+
+// PG5b: every HVAC estimate rests on an assumption, so the fixture switches them on; the PG5b tests below switch them off.
+const showAll = { missed_calls_recovered: true, unsold_estimate_follow_up: true, membership_renewals: true, staff_hours_saved: true };
+// No typed job value, so the totals are the kit's checked $1,496 and $7,182 (FACT-CHECK row 101; F1).
+const draft: ProposalDraft = {
+  prepared_for: { person: "Pat Hartley", business: "Hartley HVAC" },
+  pack_key: "hvac",
+  locations: 1,
+  figures: own({ inbound_calls_per_month: "500" }),
+  show_estimates: showAll,
+  staff_hours: "",
+  gross_margin: "",
+  show_wage: true,
+  tools: [],
+  option_a: "growth",
+  include_options: true,
+  note: "",
+  missed_call_test: { date: "", placed: "", answered: "", recording_url: "" },
+};
+const hubspot: DraftTool = { catalog_id: "hubspot-sales-hub-professional", name: "", plan: "", quantity: 1, monthly: null, modules: [] };
+const input = (over: Partial<BuildInput> = {}): BuildInput =>
+  ({ number: 12, draft, pack, offer, agencyName: "Trifecta", catalog: CATALOG, modules: live("crm", "ai_agents"), today: "2026-10-09", ...over });
+const build = (over: Partial<BuildInput> = {}) => buildProposal(input(over));
+const content = (over: Partial<BuildInput> = {}) => build(over).content!;
+const withDraft = (over: Partial<ProposalDraft>) => content({ draft: { ...draft, ...over } });
+
+// Every raw text leaf, one by one (TEXT_BACK.test is never run on JSON.stringify output).
+const leaves = (node: unknown): string[] =>
+  typeof node === "string" ? [node] : node !== null && typeof node === "object" ? Object.values(node).flatMap(leaves) : [];
+const TEXT_BACK_MESSAGE = "Missed-call text-back is on hold until counsel confirms it.";
+
+test("a full proposal: numbered sources, both options, the reply action with only a number in the subject", () => {
+  const { content: c, blockers } = build();
+  expect(blockers).toEqual([]);
+  expect([c!.mode, c!.options!.a.name, c!.options!.b.name]).toEqual(["proposal", "Growth", "Starter"]);
+  expect(c!.next_steps.actions).toEqual([
+    { kind: "book_call", label: "Book a call", url: "https://cal.example.com/renan" },
+    { kind: "reply", label: "Reply to accept", mailto: "mailto:renan@example.com?subject=Proposal%20P-12%3A%20I'd%20like%20to%20go%20ahead" }]);
+  expect(new Set(c!.sources.map((s) => `${s.name}|${s.url}`)).size).toBe(c!.sources.length);
+  expect(c!.next_steps.text).toEqual(["Onboarding: live within 7 days of the kickoff call.", "Pilot: 14 days, then you decide whether to continue."]);
+  expect([c!.prepared_for, c!.prepared_by, c!.date, c!.locations, c!.number, c!.v]).toEqual([{ person: "Pat Hartley", business: "Hartley HVAC" }, "Trifecta", "2026-10-09", 1, 12, 1]);
+});
+
+test("sources are cited in reading order, once per link, and only for figures that are shown", () => {
+  const c = content();
+  expect(c.sources.map((s) => s.name)).toEqual(["Invoca 2026 (vendor)", "HomeAdvisor cost guide (vendor, lead marketplace)", "Vendor quoted in Contracting Business, Sept 2026 (vendor-biased)", expect.stringMatching(/^HomeAdvisor \(vendor, lead marketplace\)/)]);
+  expect(new Set(c.sources.map((s) => s.url)).size).toBe(c.sources.length);
+  expect(c.needs.map((n) => n.source)).toEqual([1, 2, 3, null]); // the hours row's evidence is ours: "Assumption", never a source
+  const factor = (key: string) => c.money.counted[0]!.factors.find((f) => f.key === key)!.base;
+  expect(factor("leads_that_convert_when_answered")).toMatchObject({ kind: "sourced", source: 1 }); // same Invoca page as the need: one source
+  expect(factor("value_of_a_recovered_job")).toMatchObject({ kind: "sourced", source: 4 });
+  // A breakdown with every estimate switched off cites only the evidence under "What you need and why".
+  const off = withDraft({ show_estimates: {}, include_options: false });
+  expect(off.sources.map((s) => s.name)).toEqual(["Invoca 2026 (vendor)", "HomeAdvisor cost guide (vendor, lead marketplace)", "Vendor quoted in Contracting Business, Sept 2026 (vendor-biased)"]);
+});
+
+test('planned estimates count nothing: they sit under "When these ship" and the headline is empty', () => {
+  const c = content({ modules: MODULES });
+  expect(c.money.counted).toEqual([]);
+  expect(c.money.planned.map((e) => e.key)).toEqual(["missed_calls_recovered", "unsold_estimate_follow_up", "membership_renewals"]);
+  expect([c.money.total, c.headline.money, c.headline.hours]).toEqual([null, null, null]);
+  expect(c.time!.planned).toBe(true);
+  expect(c.needs[0]).toMatchObject({ module: "AI receptionist", status: "Coming with the AI receptionist (#3)" });
+});
+
+test("with ai_agents live the counted total is the sum and the headline rounds down to $100", () => {
+  const c = content();
+  expect(c.money.counted.map((e) => e.key)).toEqual(["missed_calls_recovered"]);
+  expect([c.money.total!.conservative.value, c.money.total!.base.value]).toEqual([149_600, 718_200]);
+  expect([c.headline.money!.conservative.value, c.headline.money!.base.value]).toEqual([140_000, 710_000]); // F1
+  expect(c.headline.money!.base.formula).toBe("Section 2 monthly total, rounded down to $100");
+  expect([c.headline.hours!.conservative.value, c.headline.hours!.base.value, c.headline.hours!.base.formula]).toEqual([20, 40, "Section 4, rounded down to whole hours"]);
+  expect(c.needs[0]).toMatchObject({ need: "Calls nobody answers (mid-job, nights, summer)", module: "AI receptionist", status: "Live", why: "52% of home-services callers reach a person" });
+});
+
+test("estimates on an assumption stay hidden until switched on; when shown they and their totals read Assumption (PG5b)", () => {
+  const off = withDraft({ show_estimates: {} });
+  expect([off.money.counted, off.money.planned, off.money.total, off.headline.money, off.headline.hours, off.time]).toEqual([[], [], null, null, null, null]);
+  expect(off.needs).toHaveLength(4); // the needs stay
+  expect(off.proposal_targets).toEqual({ money: [], money_total_base_cents: null, hours_base: null });
+  const on = content();
+  expect(on.money.counted[0]!.conservative).toEqual({ value: 149_600, unit: "money", kind: "assumption", formula: "500 × 14% × 38% × 50% × 45% × $250" });
+  expect(on.money.counted[0]!.units!.base.kind).toBe("assumption");
+  expect([on.money.total!.base.kind, on.headline.money!.base.kind]).toEqual(["assumption", "assumption"]);
+});
+
+test("the prospect's own figures unlock an estimate without the switch, and it reads Computed (PG8)", () => {
+  const c = withDraft({ show_estimates: {}, figures: own({ inbound_calls_per_month: "500", share_of_calls_not_reaching_a_person: "20", share_of_calls_that_are_leads: "40", unanswered_callers_who_go_elsewhere: "50" }) });
+  expect(c.money.counted.map((e) => [e.key, e.base.kind, e.assumption])).toEqual([["missed_calls_recovered", "computed", false]]);
+  expect(c.money.total!.base).toMatchObject({ kind: "computed", formula: expect.stringMatching(/^\$[\d,]+$/) });
+});
+
+test("guarantee metrics and plan lines on planned modules are left out", () => {
+  const { content: c, warnings } = build();
+  expect(c!.guarantee!.metrics).toEqual(["At least 98% of calls that reach our line are answered, by the AI or by a person it transfers to."]);
+  expect(c!.guarantee!.refund).toMatch(/^If we miss it in a calendar month/);
+  expect(c!.options!.a.groups.flatMap((g) => g.lines.map((l) => l.title))).toEqual(["Every lead in one place"]);
+  expect(warnings).toContain('Option A line "Estimate follow-up" is hidden until Reminders, follow-up and review campaigns is live.');
+  expect(content({ modules: MODULES }).guarantee).toMatchObject({ metrics: [], refund: null, not_promised: NOT_PROMISED });
+});
+
+test("options: grouped priced lines with subtotals, the 12-month price, and Live by the send day plus onboarding days", () => {
+  const { a, b, annual_discount_bp } = content().options!;
+  expect(a.groups).toEqual([{ title: "Your new platform", subtotal_cents: 149_700, lines: [expect.objectContaining({ title: "Every lead in one place", monthly_cents: 149_700 })] }]); // "Follow-up" emptied, so dropped
+  expect([a.prices.monthly_per_location, a.prices.twelve_months_per_location, b.prices.twelve_months_per_location]).toEqual([149_700, 1_796_400, 596_400]);
+  expect([a.live_by, b.live_by, a.live_by_note]).toEqual(["2026-10-16", "2026-10-16", null]); // 2026-10-09 + 7 onboarding days
+  expect([a.key, a.label, b.key, b.label, annual_discount_bp]).toEqual(["growth", "Option A", "starter", "Option B", 1667]);
+});
+
+test("a priced line on a module that is not live blocks the send", () => {
+  // The stored offer (offerSchema does not check the registry): Growth 1497 = crm line 997 + campaigns line 500.
+  const stored = offerSchema.parse({ ...offer, plans: { ...offer.plans, growth: { ...offer.plans.growth, groups: [{ title: "Your new platform", lines: [
+    { module: "crm", title: "Every lead in one place", what: "w", why: "y", monthly_cents: 99_700 }, { module: "campaigns", title: "Estimate follow-up", what: "w", why: "y", monthly_cents: 50_000 }] }] } } });
+  const { blockers, content: c } = build({ offer: stored });
+  expect(blockers).toEqual(["Option A: the lines shown add up to $997, not the $1,497 monthly fee. Fix the line prices on Plans and prices."]);
+  expect(c!.options!.a.groups[0]!.subtotal_cents).toBe(99_700);
+});
+
+test("breakdown only: sections 1–4 and 7, no prices, and the next step reads 'Book a call to go through your options'", () => {
+  const c = withDraft({ include_options: false, tools: [hubspot] });
+  expect([c.mode, c.options, c.guarantee, c.money.break_even]).toEqual(["breakdown", null, null, null]);
+  expect(c.next_steps.actions).toEqual([{ kind: "book_call", label: "Book a call to go through your options", url: "https://cal.example.com/renan" }]);
+  expect(c.software!.after).toEqual([]);
+  expect(c.software!.rows[0]).toMatchObject({ tool: "HubSpot", status: "replaced" });
+  expect(c.headline.software).toMatchObject({ value: 9_000, kind: "computed" });
+  expect(JSON.stringify(c)).not.toMatch(/49700|149700|250000/);
+});
+
+test("software after each option in proposal mode; no tools, no section", () => {
+  const c = withDraft({ tools: [hubspot] });
+  expect(c.software!.after.map((x) => [x.option, x.after.value, x.sentence])).toEqual([["Option A", 149_700, "Costs $1,407 a month more than your tools today"], ["Option B", 49_700, "Costs $407 a month more than your tools today"]]);
+  expect([content().software, content().headline.software]).toEqual([null, null]);
+});
+
+test("a breakdown sends with no prices set (PG0, F7)", () => {
+  const noPrices = { ...DEFAULT_OFFER, terms: { ...DEFAULT_OFFER.terms, booking_url: "https://cal.example.com/renan" } };
+  expect(build({ offer: noPrices, draft: { ...draft, include_options: false } }).blockers).toEqual([]);
+  expect(build({ offer: noPrices }).blockers[0]).toBe("Set your plan prices first");
+  expect(build({ offer: null, draft: { ...draft, include_options: false } }).blockers).toEqual(["Set the booking link on Plans and prices first."]);
+});
+
+test("break-even: 'At your $350 per job, 1.4 jobs a month cover Option B ($497 a month).'", () => {
+  expect(withDraft({ figures: own({ inbound_calls_per_month: "500", value_of_a_recovered_job: "350" }) }).money.break_even!.text)
+    .toBe("At your $350 per job, 1.4 jobs a month cover Option B ($497 a month).");
+  const benchmark = content().money.break_even!;
+  expect(benchmark.text).toBe("At the benchmark $350 per job, 1.4 jobs a month cover Option B ($497 a month).");
+  expect(benchmark.jobs).toEqual({ value: 1.4, unit: "count", kind: "computed", formula: "$497 ÷ $350", source: 4 }); // the benchmark's source
+  expect(withDraft({ figures: own({ inbound_calls_per_month: "500", value_of_a_recovered_job: "497" }) }).money.break_even!.text)
+    .toBe("At your $497 per job, 1 job a month covers Option B ($497 a month).");
+});
+
+test("blank business figures: hours without a wage, and no break-even without a job value (F12)", () => {
+  const { content: c, warnings } = build({ pack: appointment, draft: { ...draft, pack_key: "appointment", figures: own({ office_hours_saved_per_month: "30" }) } });
+  expect([c!.money.break_even, c!.time!.cost, c!.time!.wage]).toEqual([null, null, null]);
+  expect(warnings).toEqual(expect.arrayContaining(["Break-even needs Value per new client.", '"Time given back" shows hours only: enter Hourly wage.']));
+  expect(warnings).toContain('"Calls nobody answers, worst at lunch" is left out: enter Inbound calls per month.'); // a dropped estimate
+});
+
+test("a break-even on our assumed job value is left out, as a blank one is (PG5)", () => {
+  const { content: c, warnings } = build({ pack: roiPack("plumbing"), draft: { ...draft, pack_key: "plumbing", figures: own({ inbound_calls_per_month: "300" }) } });
+  expect(c!.money.break_even).toBeNull();
+  expect(warnings).toContain("Break-even needs Value of a recovered job.");
+});
+
+test("with the inbox live, onboarding and Live by say that texting waits for carrier approval (F22b)", () => {
+  const c = content({ modules: live("crm", "ai_agents", "inbox") });
+  expect(c.next_steps.text[0]).toBe(`Onboarding: live within 7 days of the kickoff call. ${TEXTING_WAIT}`);
+  expect(c.options!.a.live_by_note).toBe(TEXTING_WAIT);
+  expect(c.guarantee!.metrics[1]).toBe("At least 95% of web-form text replies go out within 60 seconds.");
+  expect(c.guarantee!.refund).toMatch(/^If we miss either in a calendar month/);
+});
+
+test("blockers come in order: business name, links, figures, software, text-back", () => {
+  const podium: DraftTool = { catalog_id: "podium-core", name: "", plan: "", quantity: 1, monthly: null, modules: [] };
+  const noReply = { ...offer, terms: { ...offer.terms, reply_email: "" } };
+  const { blockers, figureErrors } = build({ offer: noReply, draft: { ...draft, prepared_for: { person: "", business: "  " }, figures: own({ inbound_calls_per_month: "lots" }), tools: [podium], note: "We text back every caller" } });
+  expect(blockers).toEqual([
+    "Enter the business name.",
+    "Set the booking link and reply email on Plans and prices first.",
+    "Fix the highlighted figures.",
+    "Enter what they pay for Podium (Core): the catalog has no published price.",
+    TEXT_BACK_MESSAGE,
+  ]);
+  expect(figureErrors).toEqual({ inbound_calls_per_month: "Enter a number, 0 or more" });
+});
+
+test("blockers: no industry, no prices and a missing booking link", () => {
+  const r = build({ pack: null });
+  expect([r.content, r.blockers[0]]).toEqual([null, "Choose an industry with an ROI block."]);
+  expect(build({ offer: null }).blockers).toEqual(["Set your plan prices first", "Set the booking link and reply email on Plans and prices first."]);
+  expect(build({ offer: { ...offer, terms: { ...offer.terms, booking_url: "" } } }).blockers).toEqual(["Set the booking link and reply email on Plans and prices first."]);
+});
+
+test("text-back anywhere in the content blocks the send, even in a tool typed by hand (F18)", () => {
+  const typed: DraftTool = { catalog_id: null, name: "TextBack Pro", plan: "", quantity: 1, monthly: "20", modules: [] };
+  expect(build({ draft: { ...draft, tools: [typed] } }).blockers).toEqual([TEXT_BACK_MESSAGE]);
+  expect(build({ draft: { ...draft, note: "We text the caller back" } }).blockers).toEqual([TEXT_BACK_MESSAGE]);
+});
+
+test("staff hours and gross margin that do not parse are highlighted", () => {
+  const { figureErrors, blockers } = build({ draft: { ...draft, staff_hours: "lots", gross_margin: "120" } });
+  expect(figureErrors).toEqual({ staff_hours: "Enter a number, 0 or more", gross_margin: "Use a percent from 0 to 100" });
+  expect(blockers).toEqual(["Fix the highlighted figures."]);
+});
+
+test("proof appears only when filled, and its numbers are labelled", () => {
+  expect(content().proof).toBeNull();
+  const filled = { ...draft, missed_call_test: { date: "2026-10-07", placed: "10", answered: "4", recording_url: "https://example.com/rec.mp3" } };
+  const withDemo = { ...offer, terms: { ...offer.terms, demo_url: "https://demo.example.com" } };
+  const c = content({ draft: filled, offer: withDemo });
+  const n = c.sources.findIndex((s) => s.name === "Our missed-call test") + 1;
+  expect(c.sources[n - 1]).toEqual({ name: "Our missed-call test", url: "https://example.com/rec.mp3", date: "2026-10-07", kind: "test calls we placed" });
+  expect(c.proof).toEqual({ demo_url: "https://demo.example.com", test: { date: "2026-10-07", recording_url: "https://example.com/rec.mp3",
+    placed: { value: 10, unit: "count", kind: "sourced", source: n }, answered: { value: 4, unit: "count", kind: "sourced", source: n },
+    unanswered: { value: 0.6, unit: "share", kind: "computed", formula: "(10 − 4) ÷ 10" } } });
+  expect(factsCheck(c)).toEqual([]);
+  expect(content({ offer: withDemo }).proof).toEqual({ demo_url: "https://demo.example.com", test: null });
+  expect(content({ draft: { ...filled, missed_call_test: { ...filled.missed_call_test, recording_url: "" } } }).proof!.test!.recording_url).toBeNull();
+});
+
+test("a missed-call test dated after today is refused", () => {
+  const r = build({ draft: { ...draft, missed_call_test: { date: "2026-10-10", placed: "10", answered: "4", recording_url: "" } } });
+  expect(r.figureErrors).toEqual({ "missed_call_test.date": "The test date cannot be after today." });
+  expect(r.blockers).toEqual(["Fix the highlighted figures."]);
+  expect(r.content!.proof).toBeNull();
+  expect(build({ draft: { ...draft, missed_call_test: { date: "2026-10-09", placed: "10", answered: "4", recording_url: "" } } }).content!.proof!.test).not.toBeNull(); // today is fine
+});
+
+test("proposal_targets hold the counted base case for the reporting project, and nothing planned", () => {
+  expect(content().proposal_targets).toEqual({ money: [{ key: "missed_calls_recovered", need: "Calls nobody answers (mid-job, nights, summer)", base_cents: 718_200 }], money_total_base_cents: 718_200, hours_base: 40 });
+  expect(content({ modules: MODULES }).proposal_targets).toEqual({ money: [], money_total_base_cents: null, hours_base: null });
+});
+
+test("the what-if keys and the time section carry what Task 13 recomputes", () => {
+  const c = withDraft({ staff_hours: "30" });
+  expect(c.what_if_keys).toEqual(["inbound_calls_per_month", "value_of_a_recovered_job", "office_hours_saved_per_month"]);
+  expect(c.time).toMatchObject({ key: "office_hours_saved_per_month", label: "Office hours saved per month", estimate: { conservative: { value: 20 }, base: { value: 40 } }, cap: { value: 30, unit: "hours", kind: "business" }, capped: true });
+  expect(c.time!.hours.base).toMatchObject({ value: 30, formula: "the lower of 40 h and the 30 h your team gave" });
+});
+
+test("time is labelled from its input, never Computed when uncapped, and dollars follow the wage and the switch (PG3, PG5b)", () => {
+  const assumed = content().time!;
+  expect([assumed.estimate.base.kind, assumed.hours.base.kind, assumed.cost!.base.kind, assumed.wage!.base.kind]).toEqual(["assumption", "assumption", "assumption", "assumption"]);
+  expect([assumed.cost!.conservative.value, assumed.cost!.base.value, assumed.capped, assumed.cap]).toEqual([40_000, 100_000, false, null]); // 20 h × $20, 40 h × $25
+  const hours = own({ inbound_calls_per_month: "500", office_hours_saved_per_month: "30" });
+  const ownHours = withDraft({ figures: hours, show_estimates: {} }).time!;
+  expect([ownHours.estimate.base, ownHours.hours.base.kind, ownHours.cost]).toEqual([{ value: 30, unit: "hours", kind: "business" }, "business", null]); // an assumed wage needs the switch
+  expect(withDraft({ figures: hours, show_estimates: { staff_hours_saved: true } }).time!.cost).toMatchObject({ conservative: { value: 60_000, kind: "assumption" }, base: { value: 75_000, kind: "assumption" } });
+  const wage = withDraft({ figures: own({ office_hours_saved_per_month: "30", cost_per_hour: "31.25" }), show_estimates: {} }).time!;
+  expect(wage.cost!.base).toEqual({ value: 93_800, unit: "money", kind: "computed", formula: "30 h × $31.25" });
+});
+
+test("a hidden wage never enters the snapshot", () => {
+  const { content: c, warnings } = build({ draft: { ...draft, figures: own({ inbound_calls_per_month: "500", cost_per_hour: "31.25" }), show_wage: false } });
+  const json = JSON.stringify(c);
+  expect(json).not.toContain("3125");
+  expect(json).not.toContain("31.25");
+  expect([c!.time!.cost, c!.time!.wage]).toEqual([null, null]);
+  expect(warnings.filter((w) => w.includes("Hourly wage"))).toEqual([]); // hidden on purpose, so no warning
+});
+
+test("the gross-profit row appears only with the business's margin, in whole dollars", () => {
+  expect(content().money.gross_profit).toBeNull();
+  const half = withDraft({ gross_margin: "50" }).money.gross_profit!;
+  expect([half.conservative.value, half.base.value, half.conservative.formula, half.base.formula]).toEqual([74_800, 359_100, "$1,496 × 50%", "$7,182 × 50%"]);
+  const third = withDraft({ gross_margin: "33.3" }).money.gross_profit!;
+  expect([third.conservative.value, third.base.value]).toEqual([49_800, 239_200]); // Math.round per case (F1)
+  expect(withDraft({ gross_margin: "50", show_estimates: {} }).money.gross_profit).toBeNull(); // no total, no row
+});
+
+test("text-back appears nowhere in the content", () => {
+  for (const c of [content(), content({ modules: live("crm", "ai_agents", "inbox") })]) expect(leaves(c).filter((s) => TEXT_BACK.test(s))).toEqual([]);
+});
+
+test("the snapshot holds the module statuses, pack version and catalog date, and never the pack's AI scripts", () => {
+  const c = content({ pack: { ...pack, extensions: { ai_scripts: ["Text back missed calls"] } } as RoiPack });
+  expect(c.modules.map((m) => m.key)).toEqual([...MODULE_KEYS]);
+  expect(c.modules[0]).toEqual({ key: "crm", name: "CRM and pipelines", status: "live", delivered_on: "trifecta", roadmap: "the core CRM (#1)" });
+  expect(c.modules.find((m) => m.key === "inbox")).toEqual({ key: "inbox", name: "Conversations inbox and texting", status: "planned", delivered_on: null, roadmap: "the conversations inbox (#3)" });
+  expect([c.pack, c.catalog_checked]).toEqual([{ key: "hvac", name: "HVAC", version: 1 }, CATALOG_CHECKED]);
+  expect(JSON.stringify(c)).not.toMatch(/ai_scripts|evidence/);
+  expect(build({ pack: { ...pack, extensions: { ai_scripts: ["Text back missed calls"] } } as RoiPack }).blockers).toEqual([]);
+});
+
+test("the note is trimmed or null", () => {
+  expect(content().note).toBeNull();
+  expect(withDraft({ note: "  See you Tuesday.  " }).note).toBe("See you Tuesday.");
+});
+
+test("a catalog checked more than 90 days ago warns", () => {
+  expect(build({ today: "2027-01-07" }).warnings).toContain("Catalog prices were checked on 2026-10-08, more than 90 days ago. Re-check the vendor pages before sending.");
+  expect(build({ today: "2027-01-06" }).warnings.filter((w) => w.startsWith("Catalog"))).toEqual([]);
+});
+
+test("factsCheck passes a built proposal", () => {
+  expect(factsCheck(content())).toEqual([]);
+  expect(factsCheck(withDraft({ include_options: false, tools: [hubspot], gross_margin: "50" }))).toEqual([]);
+  expect(factsCheck(content({ modules: MODULES }))).toEqual([]);
+});
+
+test("factsCheck fails on one unlabelled number", () => {
+  const c = structuredClone(content());
+  (c.money.planned[0] as unknown as Record<string, unknown>).extra = 5;
+  expect(factsCheck(c)).toEqual(["money.planned.0.extra: a number has no label"]);
+});
+
+test("factsCheck fails on a sourced number without a listed source, a computed number without a formula, and an estimate missing a case", () => {
+  const c: ProposalContent = structuredClone(content());
+  const factor = c.money.counted[0]!.factors.find((f) => f.key === "leads_that_convert_when_answered")!;
+  delete factor.conservative.source;
+  factor.base.source = 99;
+  delete c.money.break_even!.jobs.formula;
+  delete (c.money.planned[0] as unknown as Record<string, unknown>).base;
+  (c.headline.hours!.base as unknown as Record<string, unknown>).kind = "guess";
+  c.needs[0]!.source = 0;
+  expect(factsCheck(c)).toEqual([
+    "headline.hours.base: unknown label kind",
+    "needs.0.source: Source 0 is not in the Sources list",
+    "money.counted.0.factors.4.conservative: a sourced number has no source",
+    "money.counted.0.factors.4.base: Source 99 is not in the Sources list",
+    "money.break_even.jobs: a computed number has no formula",
+    "money.planned.0: an estimate needs a conservative and a base value",
+  ]);
+});
+
+test("readProposalView accepts only version-1 content with a date", () => {
+  const c = content();
+  expect(readProposalView({ content: c, valid_until: "2026-11-08" })).toEqual({ content: c, valid_until: "2026-11-08" });
+  for (const bad of [null, "x", 5, [], {}, { content: c }, { content: { ...c, v: 2 }, valid_until: "2026-11-08" }, { content: null, valid_until: "2026-11-08" }, { content: c, valid_until: "Nov 8" }, { content: c, valid_until: 20261108 }])
+    expect(readProposalView(bad)).toBeNull();
+});
