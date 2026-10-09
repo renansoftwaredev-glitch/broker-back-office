@@ -13,6 +13,7 @@ const zeroEmail = "e2e-team-zero@example.com";
 const CLIENT_A = "E2E Team A";
 const CLIENT_B = "E2E Team B";
 const LOCATION = `e2eTeam${Date.now()}`; // run-stamped: a GHL location belongs to one client only
+const TOKEN = "e2e-fake-token-0123456789";
 let admin: Credentials;
 let zero: Credentials;
 let mock: MockGhl;
@@ -53,6 +54,9 @@ test.describe.serial("team and audit log", () => {
     // An admin cannot change or remove the owner; the row says why instead of offering it.
     await expect(memberRow(page, "e2e-owner@example.com")).toContainText("Only an owner can change or remove an owner.");
     await expect(memberRow(page, "e2e-owner@example.com").getByRole("button")).toHaveCount(0);
+    // Nobody changes their own role or removes themselves here (TR8).
+    await expect(memberRow(page, adminEmail)).toContainText("This is you. Another owner or admin can change your role.");
+    await expect(memberRow(page, adminEmail).getByRole("button")).toHaveCount(0);
     await axe(page);
 
     const open = page.getByRole("button", { name: "Invite member" });
@@ -94,7 +98,7 @@ test.describe.serial("team and audit log", () => {
     await page.goto(`/clients/${clientA}/settings/ghl`);
     await hydrated(page);
     await page.getByLabel("Location ID (required)").fill(LOCATION);
-    await page.getByLabel("Private integration token (required)").fill("e2e-fake-token-0123456789");
+    await page.getByLabel("Private integration token (required)").fill(TOKEN);
     await page.getByRole("button", { name: "Save connection" }).click();
     await expect(page.getByRole("status").filter({ hasText: "Connected to E2E Mock Location" })).toBeVisible();
     await page.waitForLoadState("networkidle"); // the save ends with a refresh; let it finish before the page closes
@@ -181,6 +185,7 @@ test.describe.serial("team and audit log", () => {
     await expect(page).toHaveURL(/area=team/);
     const invited = log.getByRole("row").filter({ hasText: "member.invited" }).filter({ hasText: staffEmail });
     await expect(invited).toHaveCount(1); // inviting again sent an email and wrote nothing
+    await expect(invited).toContainText("Invited a member"); // the action in words, its code beside it
     await expect(invited).toContainText(adminEmail); // who invited
     await expect(log.getByRole("row").filter({ hasText: "settings." })).toHaveCount(0);
 
@@ -193,6 +198,12 @@ test.describe.serial("team and audit log", () => {
     await expect(renamed).toContainText(adminEmail);
     await renamed.getByText("Show changes").click();
     await expect(renamed).toContainText("name: Service and install → Service and repair");
+    // The GHL save lists the location it connected, never the token.
+    const connected = log.getByRole("row").filter({ hasText: "ghl.connection_saved" });
+    await expect(connected).toHaveCount(1);
+    await connected.getByText("Show changes").click();
+    await expect(connected).toContainText(`ghl_location_id: (empty) → ${LOCATION}`);
+    expect(await page.content()).not.toContain(TOKEN);
     await expect(log.getByRole("row").filter({ hasText: "member." })).toHaveCount(0);
     await axe(page);
   });
@@ -214,7 +225,12 @@ test.describe.serial("team and audit log", () => {
     const changeRole = row.getByRole("button", { name: `Change role of ${zeroEmail}` });
     await changeRole.click();
     const change = page.getByRole("dialog", { name: `Change the role of ${zeroEmail}` });
-    await expect(change.getByLabel("New role").locator("option")).toHaveText(["Admin"]); // not the current role, and no Owner for an admin
+    const newRole = change.getByLabel("New role");
+    await expect(newRole.locator("option")).toHaveText(["Choose a role", "Admin"]); // not the current role, and no Owner for an admin
+    await expect(newRole).toHaveValue(""); // nothing is chosen for them
+    await change.getByRole("button", { name: "Change role" }).click();
+    await expect(change.getByRole("alert")).toHaveText("Choose a role");
+    await newRole.selectOption("admin");
     await change.getByRole("button", { name: "Change role" }).click();
     await expect(page.getByRole("status").filter({ hasText: `Role of ${zeroEmail} changed to Admin.` })).toBeVisible();
     await expect(row).toContainText("All clients");

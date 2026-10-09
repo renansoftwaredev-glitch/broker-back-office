@@ -9,7 +9,7 @@ import { FormError, SelectField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { changeMemberRole, inviteMember, removeMember, setAssignments } from "@/lib/actions/team";
-import { ROLES, type Role } from "@/lib/team/users";
+import { ROLES, type Role } from "@/lib/team/roles";
 
 export type MemberRow = { memberId: number; email: string; role: Role; clientIds: number[]; confirmed: boolean };
 type Done = (message: string) => void;
@@ -58,35 +58,37 @@ function Actions({ busy, label, onCancel, destructive = false }: { busy: boolean
   );
 }
 
-// A new role, never the current one (the database refuses an unchanged role, TR7). Owner only for owners. Moving to staff asks for the
-// clients they keep seeing; moving to owner or admin clears them.
-function RoleForm({ member, clients, canGiveOwner, onDone, onCancel }: { member: MemberRow; clients: ClientOption[]; canGiveOwner: boolean; onDone: Done; onCancel: () => void }) {
+// A new role, never the current one (the database refuses an unchanged role, TR7). Owner only for owners. Nothing is chosen at first, so
+// no role (least of all Owner) is given by pressing the button once; the action answers "Choose a role". Moving to staff asks for the
+// clients they keep seeing; moving to owner or admin clears them. Exported for its test.
+export function RoleForm({
+  member, clients, canGiveOwner, onDone, onCancel,
+}: { member: MemberRow; clients: ClientOption[]; canGiveOwner: boolean; onDone: Done; onCancel: () => void }) {
   const uid = useId();
   const options = ROLES.filter((role) => role !== member.role && (role !== "owner" || canGiveOwner));
-  const [role, setRole] = useState<Role>(options[0]!);
-  const { formRef, busy, error, submit } = useSubmit();
+  const [role, setRole] = useState<Role | "">("");
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const clientIds = new FormData(event.currentTarget).getAll("clientIds").map(Number);
-    const saved = await submit(() => changeMemberRole({ memberId: member.memberId, role, ...(role === "staff" ? { clientIds } : {}) }));
-    if (saved) onDone(`Role of ${member.email} changed to ${ROLE_LABELS[role]}.`);
+    // "" goes to the action as it is: its role check refuses it with "Choose a role".
+    const saved = await submit(() => changeMemberRole({ memberId: member.memberId, role: role as Role, ...(role === "staff" ? { clientIds } : {}) }));
+    if (saved && role) onDone(`Role of ${member.email} changed to ${ROLE_LABELS[role]}.`);
   }
 
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
       <p className="text-sm">Now: {ROLE_LABELS[member.role]}.</p>
-      <SelectField label="New role" id={`${uid}-role`} value={role} onChange={(event) => setRole(event.target.value as Role)}>
+      <SelectField label="New role" id={`${uid}-role`} value={role} onChange={(event) => setRole(event.target.value as Role | "")} error={fieldErrors.role}>
+        <option value="">Choose a role</option>
         {options.map((value) => (
           <option key={value} value={value}>{ROLE_LABELS[value]}</option>
         ))}
       </SelectField>
-      {role === "staff" ? (
-        <ClientChecklist id={`${uid}-clients`} clients={clients} />
-      ) : (
-        <p className="text-sm text-muted-foreground">Owners and admins see every client.</p>
-      )}
-      <FormError id={`${uid}-error`} message={error} />
+      {role === "staff" && <ClientChecklist id={`${uid}-clients`} clients={clients} />}
+      {(role === "owner" || role === "admin") && <p className="text-sm text-muted-foreground">Owners and admins see every client.</p>}
+      <FormError id={`${uid}-error`} message={error && !fieldErrors.role ? error : null} />
       <Actions busy={busy} label="Change role" onCancel={onCancel} />
     </form>
   );
@@ -152,9 +154,11 @@ function InviteAgain({ member, onDone }: { member: MemberRow; onDone: Done }) {
 }
 
 // The agency's members (spec §7.9): email, role, the clients they can see, whether they accepted their invite, and what the caller may
-// change. Owner rows an admin cannot touch (CR012), and the last owner (CR011), say why instead of offering a control the database
-// refuses. Every change is announced in the status line above the table.
-export function TeamTable({ members, clients, canGiveOwner }: { members: MemberRow[]; clients: ClientOption[]; canGiveOwner: boolean }) {
+// change. The caller's own row (`selfMemberId`, ruling TR8), owner rows an admin cannot touch (CR012) and the last owner (CR011) say why
+// instead of offering a control. Every change is announced in the status line above the table.
+export function TeamTable({
+  members, clients, canGiveOwner, selfMemberId,
+}: { members: MemberRow[]; clients: ClientOption[]; canGiveOwner: boolean; selfMemberId: number | null }) {
   const router = useRouter();
   const statusRef = useRef<HTMLParagraphElement>(null);
   const [status, setStatus] = useState("");
@@ -197,7 +201,14 @@ export function TeamTable({ members, clients, canGiveOwner }: { members: MemberR
           <tbody>
             {members.map((member) => {
               const isOwner = member.role === "owner";
-              const locked = isOwner && !canGiveOwner ? "Only an owner can change or remove an owner." : isOwner && owners === 1 ? "The agency needs at least one owner." : null;
+              const locked =
+                member.memberId === selfMemberId
+                  ? "This is you. Another owner or admin can change your role."
+                  : isOwner && !canGiveOwner
+                    ? "Only an owner can change or remove an owner."
+                    : isOwner && owners === 1
+                      ? "The agency needs at least one owner."
+                      : null;
               const assigned = member.clientIds.map((id) => clientName.get(id)).filter(Boolean).join(", ");
               const { Icon, text } = member.confirmed ? { Icon: CircleCheck, text: "Active" } : { Icon: Mail, text: "Invite sent" };
               return (

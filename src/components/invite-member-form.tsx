@@ -1,18 +1,19 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { type FormEvent, useId, useState } from "react";
 import { ClientChecklist, type ClientOption } from "@/components/client-checklist";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { inviteMember } from "@/lib/actions/team";
-import type { Role } from "@/lib/team/users";
+import type { Role } from "@/lib/team/roles";
 
 export const ROLE_LABELS: Record<Role, string> = { owner: "Owner", admin: "Admin", staff: "Staff" };
 
 // What an invite did, in words: memberId null means the address was already on the team (an invite again).
 export function inviteMessage(email: string, { memberId, emailSent }: { memberId: number | null; emailSent: boolean }) {
-  if (memberId !== null) return emailSent ? `Invite sent to ${email}.` : `${email} already had an account and was added. They can sign in now.`;
+  if (memberId !== null) return emailSent ? `Invite sent to ${email}.` : `${email} was added. Tell them they can sign in with their existing password.`;
   return emailSent ? `Invite sent again to ${email}.` : `${email} is already on the team.`;
 }
 
@@ -26,6 +27,7 @@ export function InviteMemberForm({
   onInvited: (message: string) => void;
   onCancel: () => void;
 }) {
+  const router = useRouter();
   const uid = useId();
   const [role, setRole] = useState<Role>("staff");
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
@@ -37,6 +39,7 @@ export function InviteMemberForm({
     const clientIds = data.getAll("clientIds").map(Number);
     const invited = await submit(() => inviteMember({ email, role, clientIds: role === "staff" ? clientIds : [] }));
     if (invited) onInvited(inviteMessage(email.trim(), invited));
+    else router.refresh(); // a failed invite email keeps the member, so the table behind the dialog has a new row
   }
 
   const clientError = Object.entries(fieldErrors).find(([field]) => field.startsWith("clientIds"))?.[1];

@@ -1,4 +1,4 @@
-import { ScrollText } from "lucide-react";
+import { Building2, ScrollText } from "lucide-react";
 import { notFound } from "next/navigation";
 import { z } from "zod";
 import { AppLink } from "@/components/app-link";
@@ -6,7 +6,8 @@ import { EmptyState } from "@/components/empty-state";
 import { SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { auditDiff } from "@/lib/audit/diff";
-import { getAgencyRole, rows } from "@/lib/data/load";
+import { auditLabel, SETTINGS_ACTION } from "@/lib/audit/labels";
+import { getMemberRoles, rows } from "@/lib/data/load";
 import { getAgencyTeam } from "@/lib/data/team";
 import { formatDateTime } from "@/lib/format";
 import { positiveInt } from "@/lib/ids";
@@ -29,11 +30,20 @@ const day = (text: string) => {
 const userId = (text: string) => (z.guid().safeParse(text).success ? text : null);
 
 // What changed on the agency's team and in its clients' settings, newest first, 50 to a page (spec §7.9). Owners and admins only; the
-// database shows them their own agency's rows and nobody else any. The filters live in the address: ids, an area and dates only. Days
-// are UTC days, and times are shown in UTC.
+// database shows them their own agency's rows and nobody else any. Someone who owns or administers more than one agency is told so instead
+// (not supported yet). The filters live in the address: ids, an area and dates only. Days are UTC days, and times are shown in UTC.
 export default async function AuditLogPage({ searchParams }: PageProps<"/agency/audit">) {
-  const role = await getAgencyRole();
-  if (role !== "owner" && role !== "admin") notFound();
+  const administered = (await getMemberRoles()).filter((m) => m.role === "owner" || m.role === "admin");
+  if (administered.length === 0) notFound();
+  if (administered.length > 1)
+    return (
+      <div className="flex flex-col gap-6">
+        <h1 className="page-title">Audit log</h1>
+        <EmptyState icon={Building2} title="Your account manages more than one agency">
+          This page works for one agency at a time, which is not available yet for your account.
+        </EmptyState>
+      </div>
+    );
   const query = await searchParams;
   const member = userId(param(query.member));
   const client = positiveInt(param(query.client));
@@ -51,7 +61,7 @@ export default async function AuditLogPage({ searchParams }: PageProps<"/agency/
   if (member) entries = entries.eq("actor_user_id", member);
   if (client) entries = entries.eq("client_id", client);
   if (area === "team") entries = entries.like("action", "member.%");
-  if (area === "settings") entries = entries.filter("action", "match", "^(settings|client|ghl)\\.");
+  if (area === "settings") entries = entries.filter("action", "match", SETTINGS_ACTION.source);
   if (from) entries = entries.gte("created_at", `${from}T00:00:00Z`);
   if (to) entries = entries.lt("created_at", `${addDays(to, 1)}T00:00:00Z`);
   const [entryRows, clientRows] = await Promise.all([
@@ -104,8 +114,8 @@ export default async function AuditLogPage({ searchParams }: PageProps<"/agency/
             <option key={value} value={value}>{label}</option>
           ))}
         </SelectField>
-        <TextField label="From" id="from" type="date" defaultValue={from ?? ""} />
-        <TextField label="To" id="to" type="date" defaultValue={to ?? ""} />
+        <TextField label="From (UTC)" id="from" type="date" defaultValue={from ?? ""} />
+        <TextField label="To (UTC)" id="to" type="date" defaultValue={to ?? ""} />
         <Button type="submit" variant="secondary">Apply</Button>
         {filtered && <AppLink href="/agency/audit" className="self-center text-sm">Clear filters</AppLink>}
       </form>
@@ -127,12 +137,16 @@ export default async function AuditLogPage({ searchParams }: PageProps<"/agency/
             </thead>
             <tbody>
               {found.slice(0, PER_PAGE).map((entry) => {
-                const changes = entry.action.startsWith("settings.") ? auditDiff(entry.before, entry.after) : [];
+                // Settings-area rows only: a team row's before and after hold ids, which the Who and About columns already name.
+                const changes = SETTINGS_ACTION.test(entry.action) ? auditDiff(entry.before, entry.after) : [];
                 return (
                   <tr key={entry.id}>
                     <td className="whitespace-nowrap">{formatDateTime(entry.created_at, "UTC")}</td>
                     <td className="[overflow-wrap:anywhere]">{who(entry.actor_user_id)}</td>
-                    <td><code className="text-xs">{entry.action}</code></td>
+                    <td>
+                      <span className="block">{auditLabel(entry.action)}</span>
+                      <code className="text-xs text-muted-foreground">{entry.action}</code>
+                    </td>
                     <td className="[overflow-wrap:anywhere]">{entry.client_id === null ? "None" : (clientNames.get(entry.client_id) ?? "Deleted client")}</td>
                     <td className="[overflow-wrap:anywhere]">{object(entry)}</td>
                     <td>

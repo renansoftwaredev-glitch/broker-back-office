@@ -2,10 +2,9 @@
 // takes the service-role client as a parameter; this file never creates one (src/lib/supabase/admin.ts is server-only).
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
+import type { Role } from "./roles";
 
-export type Role = "owner" | "admin" | "staff";
-/** Strongest first. */
-export const ROLES: readonly Role[] = ["owner", "admin", "staff"];
+export { ROLES, type Role } from "./roles";
 export type TeamMember = { userId: string; email: string; role: Role };
 
 type Admin = SupabaseClient<Database>;

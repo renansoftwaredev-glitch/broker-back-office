@@ -1,23 +1,33 @@
+import { Building2 } from "lucide-react";
 import { notFound } from "next/navigation";
+import { EmptyState } from "@/components/empty-state";
 import { TeamTable } from "@/components/team-table";
-import { getAgencyRole, rows } from "@/lib/data/load";
+import { getMemberRoles, getUserId, rows } from "@/lib/data/load";
 import { getAgencyTeam } from "@/lib/data/team";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Team" };
 
-// Who is on the agency's team and which clients each person sees (spec §7.9). Owners and admins only; anyone else gets a 404. The
-// database enforces every team rule; the table offers only what it allows.
+// Who is on the agency's team and which clients each person sees (spec §7.9). Owners and admins only; anyone else gets a 404. Someone who
+// owns or administers more than one agency is told so instead (not supported yet). The database enforces every team rule; the table
+// offers only what it allows.
 export default async function TeamPage() {
-  const role = await getAgencyRole();
-  if (role !== "owner" && role !== "admin") notFound();
-  const { agencyId, members } = await getAgencyTeam();
+  const administered = (await getMemberRoles()).filter((m) => m.role === "owner" || m.role === "admin");
+  if (administered.length === 0) notFound();
+  if (administered.length > 1)
+    return (
+      <div className="flex flex-col gap-6">
+        <h1 className="page-title">Team</h1>
+        <EmptyState icon={Building2} title="Your account manages more than one agency">
+          This page works for one agency at a time, which is not available yet for your account.
+        </EmptyState>
+      </div>
+    );
+
+  const [{ agencyId, members }, userId] = await Promise.all([getAgencyTeam(), getUserId()]);
   const supabase = await createServerSupabase();
   // That agency's clients only: a member of two agencies sees both agencies' clients in the client list.
-  const [clients, roleHere] = await Promise.all([
-    supabase.from("clients").select("id, name").eq("agency_id", agencyId).order("name"),
-    getAgencyRole(agencyId),
-  ]);
+  const clients = rows(await supabase.from("clients").select("id, name").eq("agency_id", agencyId).order("name"), "load the clients");
   const count = members.length;
   return (
     <div className="flex flex-col gap-6">
@@ -28,7 +38,12 @@ export default async function TeamPage() {
           to them.
         </p>
       </div>
-      <TeamTable members={members} clients={rows(clients, "load the clients")} canGiveOwner={roleHere === "owner"} />
+      <TeamTable
+        members={members}
+        clients={clients}
+        canGiveOwner={administered[0]!.role === "owner"}
+        selfMemberId={members.find((m) => m.userId === userId)?.memberId ?? null}
+      />
     </div>
   );
 }

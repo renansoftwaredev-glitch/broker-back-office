@@ -124,6 +124,11 @@ test("changeMemberRole sends clients for staff only, and an unchanged role reads
   expect(admin.calls).toEqual([]); // the service role is never used
 });
 
+test("changeMemberRole with no role chosen asks for one and calls nothing", async () => {
+  expect(await changeMemberRole({ memberId: 5, role: "" as "staff" })).toEqual({ ok: false, error: "Check the highlighted fields.", fieldErrors: { role: "Choose a role" } });
+  expect(fake.calls).toEqual([]);
+});
+
 test("setAssignments and removeMember call their database functions and map refusals", async () => {
   expect(await setAssignments({ memberId: 5, clientIds: [3, 4] })).toEqual({ ok: true, data: { memberId: 5 } });
   expect(fake.one("rpc.set_client_assignments").payload).toEqual({ p_member_id: 5, p_client_ids: [3, 4] });

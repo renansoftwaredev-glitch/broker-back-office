@@ -1,0 +1,103 @@
+import { isValidElement, type ReactNode } from "react";
+import { beforeEach, expect, test, vi } from "vitest";
+
+const state = vi.hoisted(() => ({
+  roles: [] as { agency_id: number; role: string }[],
+  team: vi.fn(),
+}));
+vi.mock("server-only", () => ({}));
+vi.mock("@/lib/supabase/server", async () => {
+  const { fake } = await import("../actions/fake-supabase");
+  return { createServerSupabase: async () => fake.client() };
+});
+vi.mock("@/lib/data/load", async (load) => ({
+  ...(await load<typeof import("@/lib/data/load")>()),
+  getMemberRoles: async () => state.roles,
+  getUserId: async () => ME,
+}));
+vi.mock("@/lib/data/team", () => ({ getAgencyTeam: state.team }));
+
+import AuditLogPage from "@/app/(app)/agency/audit/page";
+import TeamPage from "@/app/(app)/agency/team/page";
+import { EmptyState } from "@/components/empty-state";
+import { TeamTable } from "@/components/team-table";
+import { fake } from "../actions/fake-supabase";
+
+const ME = "11111111-1111-1111-1111-111111111111";
+const OTHER = "22222222-2222-2222-2222-222222222222";
+
+// The pages are async server components: awaiting one gives its tree, read here without rendering the client parts.
+const text = (node: ReactNode): string =>
+  Array.isArray(node) ? node.map(text).join("") : typeof node === "string" || typeof node === "number" ? String(node) : isValidElement<{ children?: ReactNode }>(node) ? text(node.props.children) : "";
+function find(node: ReactNode, type: unknown): { props: Record<string, unknown> } | undefined {
+  if (Array.isArray(node)) return node.map((child) => find(child, type)).find(Boolean);
+  if (!isValidElement<Record<string, unknown>>(node)) return undefined;
+  return node.type === type ? node : find(node.props.children as ReactNode, type);
+}
+const audit = (query: Record<string, string> = {}) => AuditLogPage({ searchParams: Promise.resolve(query) } as Parameters<typeof AuditLogPage>[0]);
+
+beforeEach(() => {
+  fake.reset();
+  state.roles = [{ agency_id: 3, role: "admin" }];
+  state.team.mockReset();
+  state.team.mockResolvedValue({
+    agencyId: 3,
+    members: [
+      { memberId: 21, userId: OTHER, email: "owner@example.com", role: "owner", clientIds: [], confirmed: true },
+      { memberId: 22, userId: ME, email: "me@example.com", role: "admin", clientIds: [], confirmed: true },
+    ],
+  });
+  fake.ok("clients.select", [{ id: 7, name: "Acme" }]);
+});
+
+test("an owner or admin of more than one agency gets a plain notice on both pages, and the team is never read", async () => {
+  state.roles = [
+    { agency_id: 3, role: "admin" },
+    { agency_id: 4, role: "owner" },
+    { agency_id: 5, role: "staff" },
+  ];
+  for (const page of [await TeamPage(), await audit()]) {
+    expect(find(page, EmptyState)?.props.title).toBe("Your account manages more than one agency");
+    expect(text(page)).toContain("This page works for one agency at a time");
+  }
+  expect(state.team).not.toHaveBeenCalled();
+  expect(fake.calls).toEqual([]);
+});
+
+test("staff of any number of agencies get a 404 on both pages", async () => {
+  state.roles = [
+    { agency_id: 3, role: "staff" },
+    { agency_id: 4, role: "staff" },
+  ];
+  await expect(TeamPage()).rejects.toThrow();
+  await expect(audit()).rejects.toThrow();
+  expect(state.team).not.toHaveBeenCalled();
+});
+
+test("the Team page passes the caller's own member id and, for an admin, no Owner role (TR8)", async () => {
+  const table = find(await TeamPage(), TeamTable);
+  expect(table?.props.selfMemberId).toBe(22);
+  expect(table?.props.canGiveOwner).toBe(false);
+  state.roles = [{ agency_id: 3, role: "owner" }];
+  expect(find(await TeamPage(), TeamTable)?.props.canGiveOwner).toBe(true);
+});
+
+test("the Audit log names each action in words with its code, and lists the changes of every Settings-area row (the token is checked end to end in team.spec.ts)", async () => {
+  const row = (id: number, action: string, before: unknown, after: unknown) => ({
+    id, created_at: "2026-10-09T12:00:00Z", actor_user_id: ME, client_id: 7, action, object_type: "x", object_id: String(id), before, after,
+  });
+  fake.ok("audit_log.select", [
+    row(1, "ghl.connection_saved", { ghl_location_id: "loc-old" }, { ghl_location_id: "loc-new" }),
+    row(2, "client.updated", { id: 7, name: "Acme", tag_options: ["a"], updated_at: "x" }, { id: 7, name: "Acme", tag_options: ["a", "b"], updated_at: "y" }),
+    row(3, "settings.pipelines.update", { name: "Sales" }, { name: "Sales 2" }),
+    row(4, "member.invited", null, { user_id: OTHER, role: "staff", client_ids: [7] }),
+  ]);
+  const page = text(await audit());
+  for (const words of ["Saved the GHL connection", "Changed a client", "Changed a pipeline", "Invited a member"]) expect(page).toContain(words);
+  for (const code of ["ghl.connection_saved", "client.updated", "settings.pipelines.update", "member.invited"]) expect(page).toContain(code);
+  expect(page).toContain("ghl_location_id: loc-old → loc-new");
+  expect(page).toContain('tag_options: ["a"] → ["a","b"]');
+  expect(page).toContain("name: Sales → Sales 2");
+  expect(page).not.toContain("role:"); // a team row is not expanded
+  expect(state.team).toHaveBeenCalledOnce();
+});
