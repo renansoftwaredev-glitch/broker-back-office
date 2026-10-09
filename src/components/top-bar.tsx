@@ -6,18 +6,23 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { SidebarContent } from "@/components/app-sidebar";
 import { SignOutButton } from "@/components/sign-out-button";
+import { StatusBadge } from "@/components/status-badge";
 import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { setTheme } from "@/lib/actions/theme";
-import { clientIdIn, monogram, type SidebarClient } from "@/lib/shell";
+import { clientIdIn, monogram, showDemoBadge, type SidebarClient } from "@/lib/shell";
 
+// The neutral "Demo data" badge says in words that the page shows the demo workspace, so nobody takes the sample data for real
+// (showDemoBadge: the current client's agency on a client page; on HQ and the other agency pages, only when every listed client is demo).
 export function TopBar({ email, clients }: { email: string; clients: SidebarClient[] }) {
+  const demo = showDemoBadge(usePathname(), clients);
   return (
     <header className="flex h-16 shrink-0 items-center gap-3 border-b bg-card px-4 text-card-foreground md:px-8">
       <MobileNav clients={clients} />
       <SearchEntry />
-      <div className="ml-auto shrink-0">
+      <div className="ml-auto flex shrink-0 items-center gap-2">
+        {demo && <StatusBadge status="Demo data" />}
         <UserMenu email={email} />
       </div>
     </header>

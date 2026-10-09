@@ -16,7 +16,9 @@
     "gen:types": "supabase gen types typescript --local > src/lib/database.types.ts",
     "seed:packs": "tsx scripts/seed-packs.ts",
     "add-member": "tsx scripts/add-member.ts",
-    "reset-mfa": "tsx scripts/reset-mfa.ts"
+    "reset-mfa": "tsx scripts/reset-mfa.ts",
+    "demo:seed": "tsx scripts/seed-demo.ts",
+    "demo:reset": "tsx scripts/seed-demo.ts reset"
   },
   "dependencies": {
     "@base-ui/react": "1.8.0",

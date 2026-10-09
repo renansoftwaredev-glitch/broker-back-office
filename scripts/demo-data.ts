@@ -1,0 +1,860 @@
+// Sample data for the demo workspace (npm run demo:seed, scripts/seed-demo.ts), as pure functions of a seed and "now".
+// The same seed, packs and instant always give the same plan; nothing here reads the clock, the environment or the database.
+//
+// EVERYTHING BELOW IS SAMPLE DATA. The people are made up; emails are @example.com; phone numbers are in the reserved fictional range
+// 555-0100 to 555-0199 (libphonenumber still calls them valid, so the app's phone check accepts them: tests/unit/scripts/demo-data.test.ts).
+// Prices and values are labelled where they are chosen. Every date is computed from `now` in the client's own time zone, so a reset
+// always looks fresh: new leads this week, deals won this month, tasks due today, tasks overdue by days, billing dates around today.
+import { checklistTasks } from "@/lib/checklists";
+import type { PackDefinition } from "@/lib/packs/schema";
+import { addDays, localDate, localPeriod, wallClockToIso } from "@/lib/time";
+
+// ---------------------------------------------------------------- the plan
+
+export type DemoContact = {
+  firstName: string;
+  lastName: string;
+  email: string | null;
+  phone: string | null; // E.164, 555-0100 to 555-0199
+  source: string | null;
+  tags: string[];
+  custom: Record<string, unknown>; // in the form a person types it (money in dollars); the seed converts it with the client's field definitions
+  createdAt: string;
+  importedAt: string | null; // set when an import "created" the contact, so it is not a new lead
+  mine: boolean; // owned by the demo owner
+};
+
+export type DemoDeal = {
+  name: string;
+  pipeline: string; // pipeline key
+  stage: string; // stage key
+  status: "open" | "won" | "lost";
+  valueCents: number;
+  contact: number; // index into contacts
+  createdAt: string;
+  updatedAt: string;
+  closedAt: string | null;
+  custom: Record<string, unknown>;
+  mine: boolean;
+  moves: { from: string; to: string; at: string }[]; // stage_change history, oldest first
+};
+
+export type DemoTask = {
+  title: string;
+  dueAt: string;
+  doneAt: string | null;
+  contact: number | null;
+  deal: number | null; // index into deals
+  checklist: { pipeline: string; stage: string; item: number } | null;
+};
+
+export type DemoNote = { text: string; at: string; contact: number; deal: number | null };
+
+export type DemoConsent = { contact: number; channel: "sms" | "email"; status: "granted" | "revoked"; source: string; evidence: string; capturedAt: string };
+
+// All amounts are SAMPLE figures; dates are "YYYY-MM-DD" in the client's time zone.
+export type DemoBilling = {
+  monthlyFeeCents: number;
+  setupFeeCents: number;
+  termMonths: number;
+  startedOn: string;
+  wentLiveOn: string | null;
+  termEndsOn: string;
+  status: "active" | "past_due";
+  notes: string | null;
+};
+
+// What "we build your CRM around you" adds on top of a pack: a pipeline, fields and tags that belong to this client alone.
+export type CustomBuild = {
+  pipelines: { key: string; name: string; stages: { key: string; name: string; kind: "open" | "won" | "lost" }[] }[];
+  fields: { object: "contact" | "opportunity"; key: string; label: string; type: "text" | "dropdown" | "money"; options?: string[] }[];
+  tags: string[];
+};
+
+export type DemoClient = {
+  key: string;
+  name: string;
+  packKey: string;
+  packVersion: number; // the loaded pack's version (1)
+  timezone: string;
+  location: { name: string; address: string; phone: string };
+  customBuild: CustomBuild | null;
+  contacts: DemoContact[];
+  deals: DemoDeal[];
+  tasks: DemoTask[];
+  notes: DemoNote[];
+  consents: DemoConsent[];
+  billing: DemoBilling | null;
+};
+
+// ---------------------------------------------------------------- random numbers and time
+
+type Rng = () => number;
+
+// mulberry32: small, fast, and the same sequence for the same seed on every machine.
+function rng(seed: number): Rng {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const fail = (message: string): never => {
+  throw new Error(message);
+};
+const int = (r: Rng, lo: number, hi: number) => lo + Math.floor(r() * (hi - lo + 1));
+const pick = <T>(r: Rng, items: readonly T[]): T => items[Math.floor(r() * items.length)] ?? fail("pick from an empty list");
+const chance = (r: Rng, p: number) => r() < p;
+function shuffle<T>(r: Rng, items: readonly T[]): T[] {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(r() * (i + 1));
+    [out[i], out[j]] = [out[j]!, out[i]!];
+  }
+  return out;
+}
+const subset = <T>(r: Rng, items: readonly T[], lo: number, hi: number): T[] => shuffle(r, items).slice(0, int(r, lo, hi));
+
+const HOUR = 3_600_000;
+const DAY = 86_400_000;
+const iso = (ms: number) => new Date(ms).toISOString();
+// A time between a and b (milliseconds), `f` of the way from a to b, to the second and never outside [a, b].
+const lerp = (a: number, b: number, f: number) => Math.min(b, Math.max(a, Math.round((a + (b - a) * f) / 1000) * 1000));
+
+type Clock = {
+  timeZone: string;
+  now: number;
+  today: string; // the client's local date
+  weekStart: number;
+  monthStart: number;
+  dayEnd: number;
+  ago: (days: number) => string; // the local date `days` days ago
+  at: (date: string, time: string) => number; // a wall-clock time on a local date, in milliseconds
+};
+
+function clockFor(nowDate: Date, timeZone: string): Clock {
+  const today = localDate(nowDate, timeZone);
+  return {
+    timeZone,
+    now: nowDate.getTime(),
+    today,
+    weekStart: Date.parse(localPeriod("week", nowDate, timeZone).start),
+    monthStart: Date.parse(localPeriod("month", nowDate, timeZone).start),
+    dayEnd: Date.parse(localPeriod("day", nowDate, timeZone).end),
+    ago: (days) => addDays(today, -days),
+    at: (date, time) => Date.parse(wallClockToIso(`${date}T${time}`, timeZone) ?? fail(`No such time: ${date} ${time} in ${timeZone}`)),
+  };
+}
+
+// The date with exactly `n` Monday-to-Friday days after it and up to `date` (the HQ "Onboarding slow" rule counts them the same way).
+function businessDaysBefore(date: string, n: number): string {
+  let cursor = date;
+  for (let counted = 0; ; cursor = addDays(cursor, -1)) {
+    const weekday = new Date(`${cursor}T00:00:00Z`).getUTCDay();
+    if (weekday !== 0 && weekday !== 6) counted++;
+    if (counted === n) return addDays(cursor, -1);
+  }
+}
+
+// ---------------------------------------------------------------- names, phones, places (all made up)
+
+const FIRST = [
+  "Marcus", "Elena", "Dwayne", "Priya", "Tomas", "Hannah", "Gareth", "Imani", "Luis", "Sophie", "Kofi", "Margaret", "Andre", "Yuki", "Brooke",
+  "Hector", "Naomi", "Carter", "Leila", "Owen", "Renata", "Dmitri", "Alicia", "Jerome", "Ingrid", "Paolo", "Tasha", "Nolan", "Mei", "Fiona",
+  "Calvin", "Adaeze", "Rory", "Vanessa", "Isaac", "Louisa", "Terrence", "Anika", "Wesley", "Odessa", "Felix", "Marisol", "Grant", "Esther",
+  "Cyrus", "Daphne", "Raul", "Beatrix", "Malcolm", "Joanna", "Stefan", "Noor", "Everett", "Colette", "Anton", "Bianca", "Dashiell", "Mireille",
+];
+const LAST = [
+  "Okafor", "Lindqvist", "Brandt", "Castellano", "Nakamura", "Whitfield", "Abernathy", "Delgado", "Fontaine", "Gallagher", "Haddad", "Ivanov",
+  "Jankowski", "Kowalczyk", "Larkin", "Montague", "Navarro", "Oyelaran", "Pemberton", "Quintero", "Rasmussen", "Sandoval", "Thackeray",
+  "Underhill", "Vasquez", "Winslow", "Yamamoto", "Zielinski", "Ashworth", "Bellamy", "Cardenas", "Donnelly", "Eriksen", "Farrow", "Gutierrez",
+  "Hollander", "Iverson", "Jessup", "Kimura", "Lovett", "Marchetti", "Nwosu", "Ostrander", "Prescott", "Rinaldi", "Sutherland", "Tran", "Ulrich",
+  "Verhoeven", "Wexler", "Yoder", "Zamora", "Ballard", "Crenshaw", "Dunleavy", "Espinoza", "Fairbanks", "Gillespie", "Halloran",
+];
+const STREETS = [
+  "Alder Lane", "Birch Court", "Cedar Ridge Road", "Maple Hollow Drive", "Willow Bend", "Prairie View Road", "Juniper Street", "Elm Park Avenue",
+  "Sycamore Way", "Harbor Light Drive", "Orchard Row", "Stonegate Circle",
+];
+const address = (r: Rng) => `${int(r, 100, 9800)} ${pick(r, STREETS)}`;
+
+// 555-0100 to 555-0199 under a real area code: +1 AAA 555 01xx.
+const phoneIn = (r: Rng, area: string) => `+1${area}5550${int(r, 100, 199)}`;
+const slug = (text: string) => text.toLowerCase().replace(/[^a-z]+/g, "-").replace(/^-|-$/g, "");
+
+// ---------------------------------------------------------------- what each pack's clients look like
+
+type Ctx = { r: Rng; clock: Clock };
+type DealInfo = { pipeline: string; stage: string; status: "open" | "won" | "lost"; label: string; dollars: number };
+
+type Flavor = {
+  sources: string[]; // lead sources (the packs hold no list of their own); repeated entries weigh more
+  repeatTags: string[]; // tags an older contact may carry
+  leadTag: string; // tag of a contact that came in this week
+  sourceTags?: Record<string, string[]>;
+  stageTags: Record<string, string>; // "pipeline/stage" -> tag the deal's contact gets
+  notes: string[];
+  tasks: string[];
+  contactCustom: (c: Ctx) => Record<string, unknown>;
+  dealCustom: (c: Ctx, d: DealInfo) => Record<string, unknown>;
+};
+
+const CARRIERS = ["Prairie State Mutual", "Great Plains Casualty", "Front Range Insurance", "Mesa Mutual", "Other"]; // made-up insurers
+const reached = (stage: string, ...from: string[]) => from.includes(stage);
+
+const FLAVORS: Record<string, Flavor> = {
+  hvac: {
+    sources: ["Google Ads", "Google Ads", "Google Business Profile", "Google Business Profile", "Referral", "Referral", "Website form", "Yelp", "Facebook", "Repeat customer"],
+    repeatTags: ["repeat_customer", "referral", "maintenance_member", "review_requested", "reviewed", "replacement_candidate"],
+    leadTag: "new_lead",
+    stageTags: { "sales/estimate_presented": "estimate_sent", "sales/options_presented": "estimate_sent", "sales/financing_pending": "financing_applicant", "memberships/enrolled": "maintenance_member" },
+    notes: [
+      "Left a voicemail about the estimate. Try again after 4 pm.",
+      "Prefers a text before the technician arrives. Dog in the backyard.",
+      "Unit is about 14 years old and short-cycling. A replacement quote is likely.",
+      "Asked about the maintenance plan. Send the one-page comparison.",
+      "Spouse makes the decision. Booked a call for Thursday evening.",
+      "Financing link sent. Wants to see the monthly payment before deciding.",
+      "Happy with the tune-up. Ask for a Google review next week.",
+    ],
+    tasks: ["Call back about the replacement estimate", "Confirm the diagnostic window", "Send the financing link", "Follow up on the options presented", "Offer the maintenance plan", "Ask for a Google review", "Check the equipment warranty date"],
+    contactCustom: ({ r, clock }) => ({
+      property_type: pick(r, ["Single-family", "Single-family", "Single-family", "Townhome", "Condo", "Multi-family"]),
+      owner_or_renter: pick(r, ["Owner", "Owner", "Owner", "Renter"]),
+      ...(chance(r, 0.7) && {
+        equipment_type: subset(r, ["AC", "Furnace", "Heat pump", "Boiler", "Mini-split"], 1, 2),
+        equipment_brand: pick(r, ["Carrier", "Trane", "Lennox", "Goodman", "Rheem", "Other"]),
+        equipment_install_year: int(r, 2006, 2022),
+        fuel_type: pick(r, ["Gas", "Gas", "Electric", "Propane"]),
+        home_sq_ft: int(r, 900, 3400),
+      }),
+      ...(chance(r, 0.4) && { last_service_date: clock.ago(int(r, 20, 400)) }),
+    }),
+    dealCustom: ({ r, clock }, d) => ({
+      service_address: address(r),
+      emergency: d.stage === "new_lead" && chance(r, 0.4),
+      ...(["sales", "unsold_estimates", "financing"].includes(d.pipeline) && !reached(d.stage, "new_lead", "diagnostic_booked", "diagnostic_complete") && {
+        estimate_sent_date: clock.ago(int(r, 1, 14)),
+        financing_status: d.stage === "financing_pending" ? "Applied" : pick(r, ["Not offered", "Not offered", "Approved"]),
+      }),
+      ...(d.status === "lost" && { lost_reason: pick(r, ["Price", "Went with competitor", "Timing"]) }),
+    }),
+  },
+
+  plumbing: {
+    sources: ["Google Local Services", "Google Local Services", "Google Business Profile", "Google Business Profile", "Referral", "Referral", "Website form", "Facebook", "Repeat customer", "Truck signage"],
+    repeatTags: ["repeat_customer", "referral", "maintenance_member", "review_requested", "reviewed", "water_heater_candidate"],
+    leadTag: "new_lead",
+    stageTags: { "sales/new_call": "emergency_call", "large_ticket/estimate_requested": "large_ticket_estimate", "large_ticket/options_presented": "large_ticket_estimate", "memberships/enrolled": "maintenance_member" },
+    notes: [
+      "Shut-off is in the basement, north wall. Told the plumber to bring a pipe cutter.",
+      "Slow drain in the kitchen again. Last cleared eight months ago.",
+      "Water heater is 11 years old, tank type. Offered tankless options.",
+      "Landlord approved the repair by email. The bill goes to the property manager.",
+      "Camera inspection shows roots at the sewer lateral. Quote to follow.",
+      "Wants a written estimate before the repipe is scheduled.",
+      "Asked about the annual inspection plan after the last visit.",
+    ],
+    tasks: ["Call back about the water heater estimate", "Confirm the arrival window", "Send the camera inspection photos", "Follow up on the repipe options", "Offer the annual inspection plan", "Ask for a Google review", "Schedule the permit inspection"],
+    contactCustom: ({ r, clock }) => ({
+      property_type: pick(r, ["Single-family", "Single-family", "Townhome", "Condo", "Multi-family"]),
+      owner_or_renter: pick(r, ["Owner", "Owner", "Owner", "Renter"]),
+      ...(chance(r, 0.7) && {
+        water_heater_type: pick(r, ["Tank", "Tank", "Tankless", "Hybrid"]),
+        water_heater_install_year: int(r, 2008, 2023),
+        pipe_material: pick(r, ["Copper", "PEX", "Galvanized", "Cast iron"]),
+        sewer_type: pick(r, ["Municipal", "Municipal", "Septic"]),
+        shut_off_location: pick(r, ["Basement, north wall", "Utility closet", "Garage, left of the water heater", "Crawl space entrance"]),
+      }),
+      ...(chance(r, 0.4) && { last_service_date: clock.ago(int(r, 20, 400)) }),
+    }),
+    dealCustom: ({ r, clock }, d) => ({
+      service_address: address(r),
+      ...(d.pipeline === "sales" && { emergency_type: pick(r, ["Leak", "Clog", "No hot water", "Sewer backup"]) }),
+      ...(d.pipeline === "large_ticket" && {
+        estimate_sent_date: clock.ago(int(r, 1, 14)),
+        camera_inspection_done: !reached(d.stage, "estimate_requested"),
+        financing_status: d.stage === "financing" ? "Applied" : "Not offered",
+      }),
+      ...(d.status === "lost" && { lost_reason: pick(r, ["Price", "Went with competitor", "No response"]) }),
+    }),
+  },
+
+  roofing: {
+    sources: ["Storm canvassing", "Storm canvassing", "Google Ads", "Google Business Profile", "Referral", "Referral", "Website form", "Facebook", "Adjuster referral", "Yard sign"],
+    repeatTags: ["repeat_customer", "referral", "review_requested", "reviewed", "warranty_registered", "referral_given"],
+    leadTag: "new_lead",
+    sourceTags: { "Storm canvassing": ["storm_lead"] },
+    stageTags: {
+      "sales/proposal_sent": "estimate_sent",
+      "insurance_claim/storm_lead": "storm_lead",
+      "insurance_claim/claim_filed": "insurance_claim",
+      "insurance_claim/supplement_submitted": "insurance_claim",
+      "insurance_supplements/supplement_needed": "supplement_in_progress",
+      "insurance_supplements/adjuster_reviewing": "supplement_in_progress",
+      "insurance_supplements/approved": "supplement_approved",
+      "sales/signed": "retail_job",
+    },
+    notes: [
+      "Hail on the west slope, about 30 squares. Photos are in the shared folder.",
+      "Adjuster meeting is booked. Remind the homeowner the day before.",
+      "Carrier sent the scope. The ridge vent and drip edge are missing, so they go in the supplement.",
+      "Homeowner asked about shingle colors. Sample board dropped off Tuesday.",
+      "Waiting on the deductible check before ordering material.",
+      "Roof is 19 years old. Retail job, not a claim. Quote sent.",
+      "A neighbor referred them after the March job. Mention the referral thank-you.",
+    ],
+    tasks: ["Confirm the adjuster meeting", "Send the claim authorization form", "Upload inspection photos and measurements", "Follow up on the proposal", "Check the supplement status with the carrier", "Schedule the production walk-through", "Ask for a review after install"],
+    contactCustom: ({ r }) => ({
+      property_type: pick(r, ["Single-family", "Single-family", "Single-family", "Townhome", "Commercial"]),
+      owner_or_renter: "Owner",
+      ...(chance(r, 0.5) && { carrier: pick(r, CARRIERS) }),
+    }),
+    dealCustom: ({ r, clock }, d) => {
+      const claim = d.pipeline === "insurance_claim" || d.pipeline === "insurance_supplements";
+      return {
+        service_address: address(r),
+        job_type: claim ? "Insurance" : d.pipeline === "sales" ? "Retail" : pick(r, ["Retail", "Insurance"]),
+        roof_type: pick(r, ["Architectural shingle", "Architectural shingle", "Asphalt 3-tab", "Metal", "Tile"]),
+        squares: int(r, 18, 46),
+        ...(claim && {
+          damage_type: subset(r, ["Hail", "Wind", "Leak"], 1, 2),
+          date_of_loss: clock.ago(int(r, 20, 120)),
+          insurance_carrier: pick(r, CARRIERS.slice(0, 4)),
+          claim_number: `PS-${int(r, 100000, 999999)}`,
+          deductible_amount: pick(r, [1000, 1500, 2500]),
+          ...(!reached(d.stage, "storm_lead", "free_inspection", "damage_found") && { adjuster_contact: "Pat Rivera, pat.rivera@example.com", adjuster_meeting_date: clock.ago(int(r, -5, 20)) }),
+          ...(reached(d.stage, "supplement_submitted", "contract_signed") && { supplement_amount: int(r, 12, 55) * 100 }),
+        }),
+        ...(d.pipeline === "insurance_supplements" && {
+          supplement_claim_number: `SUP-${int(r, 10000, 99999)}`,
+          ...(d.status === "won" && { approved_supplement_amount: Math.round(d.dollars * (0.8 + r() * 0.2)) }),
+        }),
+        ...(d.pipeline === "sales" && !reached(d.stage, "new_lead", "inspection_booked") && { estimate_sent_date: clock.ago(int(r, 1, 14)) }),
+        ...(d.status === "lost" && { lost_reason: pick(r, ["Price", "Went with competitor", "No response"]) }),
+      };
+    },
+  },
+
+  "law-firm": {
+    sources: ["Google Business Profile", "Google Business Profile", "Website form", "Website form", "Attorney referral", "Past client", "Past client", "Facebook", "Bar association directory"],
+    repeatTags: ["prospective_client", "qualified", "long_term_nurture", "review_requested", "referral_partner"],
+    leadTag: "new_lead",
+    stageTags: {
+      "intake/intake_screening": "prospective_client",
+      "intake/conflict_check": "conflict_pending",
+      "intake/consult_scheduled": "qualified",
+      "intake/engagement_sent": "qualified",
+      "intake/lost": "declined_referred_out",
+      "nurture/nurturing": "long_term_nurture",
+      "past_client/review_requested": "review_requested",
+      "past_client/referral_received": "past_client",
+      "referral_partner/active_referrer": "referral_partner",
+    },
+    notes: [
+      "Intake call done. Possible conflict with a prior matter; sent to the attorney for review.",
+      "Prefers email only. Do not leave voicemails.",
+      "Consultation went well. Fee agreement sent; wants a few days to decide.",
+      "Statute of limitations date entered. The attorney asked for a reminder 90 days out.",
+      "Referred by a past client. Send the thank-you note after the consult.",
+      "Not ready to retain yet. Moved to long-term nurture; check back in 60 days.",
+      "Documents received. Waiting on the signed engagement letter.",
+    ],
+    tasks: ["Run the conflict check", "Send the fee agreement", "Confirm the consultation time", "Collect the intake documents", "Follow up on the engagement letter", "Ask for a review", "Check the statute of limitations date"],
+    contactCustom: ({ r }) => {
+      const qualified = chance(r, 0.8);
+      return {
+        qualified,
+        communication_preference: subset(r, ["Phone", "Text", "Email"], 1, 2),
+        disclaimer_acknowledged: chance(r, 0.9),
+        ...(!qualified && { disqualification_reason: pick(r, ["Not a fit", "Outside service area", "Not ready"]) }),
+      };
+    },
+    dealCustom: ({ r, clock }, d) => {
+      const area = pick(r, ["Personal injury", "Family", "Family", "Estate planning", "Estate planning", "Immigration"]);
+      const cases: Record<string, string[]> = {
+        "Personal injury": ["Rear-end collision", "Slip and fall", "Dog bite"],
+        Family: ["Uncontested divorce", "Custody modification", "Prenuptial agreement"],
+        "Estate planning": ["Will and trust package", "Power of attorney", "Probate"],
+        Immigration: ["Family petition", "Work visa renewal"],
+      };
+      const incident = clock.ago(int(r, 30, 150));
+      return {
+        practice_area: area,
+        case_type: pick(r, cases[area] ?? ["Consultation"]),
+        jurisdiction: "New York State",
+        fee_type: area === "Personal injury" ? "Contingency" : pick(r, ["Flat fee", "Flat fee", "Hourly", "Hybrid"]),
+        conflict_status: reached(d.stage, "new_inquiry", "contact_attempted", "contacted") ? "Not started" : d.stage === "conflict_check" ? "Pending" : "Cleared",
+        ...(area === "Personal injury" && { incident_date: incident, statute_of_limitations_date: addDays(incident, 365 * 3) }),
+        ...(reached(d.stage, "consult_scheduled") && { consult_date: addDays(clock.today, int(r, 1, 6)) }),
+        ...(reached(d.stage, "consult_held", "engagement_sent", "engagement_signed") && { consult_date: clock.ago(int(r, 2, 20)) }),
+        ...(reached(d.stage, "engagement_sent", "engagement_signed") && { retainer_amount: d.dollars }),
+        ...(d.pipeline === "intake" && d.status === "lost" && { lost_reason: pick(r, ["Not ready", "Chose another provider", "Price"]) }),
+        ...(d.pipeline === "referral_partner" && { referral_partner: "Referral partner (sample)" }),
+      };
+    },
+  },
+
+  "ai-agency": {
+    sources: ["Cold email", "Cold email", "Referral", "Referral", "Website form", "LinkedIn", "Webinar", "Partner", "Cold call"],
+    repeatTags: ["lead", "referral", "inbound"],
+    leadTag: "lead",
+    sourceTags: {
+      "Cold email": ["cold_email", "outbound_prospect"],
+      "Cold call": ["cold_call", "outbound_prospect"],
+      Referral: ["referral"],
+      "Website form": ["inbound"],
+      Webinar: ["webinar_attendee"],
+      Partner: ["partner"],
+    },
+    stageTags: { "delivery/paid": "client", "delivery/live": "client", "renewals/upcoming": "client", "sales/contacted": "prospect", "sales/proposal_sent": "prospect", "sales/contract_out": "prospect" },
+    notes: [
+      "Demo went well. Wants last month's missed-call numbers before the proposal.",
+      "Owner answers the phones himself after 5 pm. The gap is evenings and weekends.",
+      "Asked how the AI handles emergencies. Walked through the gas-smell rule.",
+      "Waiting on the A2P brand registration. Texting stays off until it is approved.",
+      "Intake form returned. Business hours and service area confirmed.",
+      "A competitor quoted a cheaper voice-only plan. Send the booking comparison.",
+      "Renewal conversation is due; send the results summary first.",
+    ],
+    tasks: ["Send the business breakdown", "Book the proposal call", "Chase the e-signature", "Check the A2P registration status", "Walk the client through the soft launch checklist", "Send the monthly results summary", "Follow up on the intake form"],
+    contactCustom: ({ r }) => ({
+      buying_role: pick(r, ["Economic buyer", "Economic buyer", "Champion", "User"]),
+      time_zone: pick(r, ["America/Chicago", "America/New_York", "America/Denver", "America/Los_Angeles"]),
+      referral_source: pick(r, ["Industry peer", "Existing client", "Supplier rep", "Local association"]),
+      lead_source_detail: pick(r, ["Opened the first email twice", "Replied to the second touch", "Asked for a demo on the webinar chat"]),
+    }),
+    dealCustom: ({ r, clock }, d) => {
+      if (d.pipeline === "support") return {};
+      const tier = d.dollars < 10_000 ? [1500, 497] : d.dollars > 30_000 ? [5000, 2997] : [2500, 1497]; // SAMPLE tiers: setup and monthly, from docs/offers/starter
+      const industry = /Roof/.test(d.label) ? "Roofing" : /Plumb|Drain/.test(d.label) ? "Plumbing" : /Law|Injury/.test(d.label) ? "Law firm" : "HVAC";
+      const sold = d.pipeline !== "sales" || d.status === "won";
+      return {
+        industry,
+        locations: int(r, 1, 3),
+        monthly_inbound_calls: int(r, 220, 900),
+        average_job_value: { HVAC: 350, Plumbing: 341, Roofing: 9605, "Law firm": 4000 }[industry],
+        pricing_model: "Setup fee + retainer",
+        setup_fee: tier[0],
+        monthly_fee: tier[1],
+        term_months: 12,
+        ...(reached(d.stage, "demo_done", "discovery_held") && { call_outcome: pick(r, ["Interested", "Needs follow-up"]) }),
+        ...(reached(d.stage, "proposal_sent", "contract_out") && {
+          proposal_status: d.stage === "contract_out" ? "Viewed" : "Sent",
+          proposal_url: `https://example.com/proposals/${slug(d.label)}`,
+        }),
+        ...(sold && {
+          proposal_status: "Accepted",
+          contract_signed_date: clock.ago(int(r, 3, 60)),
+          monthly_recurring_revenue: tier[1],
+          deposit_paid: true,
+          a2p_status: d.stage === "live" || d.stage === "soft_launch" ? "Approved" : pick(r, ["Not started", "Submitted"]),
+        }),
+        ...(d.pipeline === "delivery" && { health: d.stage === "stalled" ? "At risk" : pick(r, ["Healthy", "Healthy", "Watch"]) }),
+        ...(d.stage === "live" && { go_live_date: clock.ago(int(r, 20, 190)) }),
+        ...(d.stage === "soft_launch" && { go_live_date: addDays(clock.today, int(r, 2, 9)) }),
+        ...(d.pipeline === "renewals" && { renewal_date: addDays(clock.today, d.stage === "upcoming" ? 20 : 45) }),
+        ...(d.status === "lost" && { lost_reason: pick(r, ["Price", "Timing", "No budget"]) }),
+      };
+    },
+  },
+};
+
+// ---------------------------------------------------------------- the clients
+
+// pipeline, stage, value in dollars, label, and optionally `who` (deals with the same `who` share one contact) and `lastMonth` (a won deal
+// closed before this month). Every value is SAMPLE data, picked near the pack's own ROI inputs (average ticket, replacement system, plan price).
+type Row = readonly [pipeline: string, stage: string, dollars: number, label: string, opts?: { who?: string; lastMonth?: boolean }];
+
+type Spec = {
+  key: string;
+  name: string;
+  pack: keyof typeof FLAVORS;
+  timeZone: string;
+  office: { name: string; address: string; area: string };
+  areas: string[]; // area codes of the contacts' phones
+  counts: { fresh: number; recent: number; old: number; imported: number }; // imported: how many of the old contacts came in by import
+  maxOverdue: number; // the oldest overdue task is this many days overdue (HQ flags "Overdue work" above 3)
+  deals: Row[];
+  customBuild?: CustomBuild;
+  billing: (today: string) => DemoBilling | null;
+};
+
+// SAMPLE fees: the sales kit's own tiers (docs/offers/starter), not real contracts. Starter $497 + $1,500, Growth $1,497 + $2,500,
+// Complete $2,997 + $5,000.
+const TIERS = { starter: [49_700, 150_000], growth: [149_700, 250_000], complete: [299_700, 500_000] } as const;
+const billing = (tier: keyof typeof TIERS, status: DemoBilling["status"], startedOn: string, wentLiveOn: string | null, termEndsOn: string, notes: string | null = null): DemoBilling => ({
+  monthlyFeeCents: TIERS[tier][0],
+  setupFeeCents: TIERS[tier][1],
+  termMonths: 12,
+  startedOn,
+  wentLiveOn,
+  termEndsOn,
+  status,
+  notes,
+});
+
+// What this client has that its pack does not: a pipeline for insurance supplements, three fields and two tags. (The roofing pack
+// already has claim_number, insurance_carrier and supplement_amount on a deal, so these use their own keys.)
+const SUPPLEMENTS: CustomBuild = {
+  pipelines: [
+    {
+      key: "insurance_supplements",
+      name: "Insurance supplements",
+      stages: [
+        { key: "supplement_needed", name: "Supplement needed", kind: "open" },
+        { key: "photos_sent", name: "Photos and measurements sent", kind: "open" },
+        { key: "adjuster_reviewing", name: "Adjuster reviewing", kind: "open" },
+        { key: "approved", name: "Approved", kind: "won" },
+        { key: "denied", name: "Denied", kind: "lost" },
+      ],
+    },
+  ],
+  fields: [
+    { object: "opportunity", key: "supplement_claim_number", label: "Supplement claim number", type: "text" },
+    { object: "contact", key: "carrier", label: "Carrier", type: "dropdown", options: CARRIERS },
+    { object: "opportunity", key: "approved_supplement_amount", label: "Approved supplement amount", type: "money" },
+  ],
+  tags: ["supplement_in_progress", "supplement_approved"],
+};
+
+const SPECS: Spec[] = [
+  {
+    key: "northside",
+    name: "Northside Heating & Air (Demo)",
+    pack: "hvac",
+    timeZone: "America/Chicago",
+    office: { name: "Main office", address: "2200 Industrial Park Road", area: "312" },
+    areas: ["312", "773", "708"],
+    counts: { fresh: 7, recent: 9, old: 12, imported: 6 },
+    maxOverdue: 3,
+    // Healthy and live: active, live for 188 days, term ends in 165 days.
+    billing: (today) => billing("growth", "active", addDays(today, -200), addDays(today, -188), addDays(today, 165)),
+    deals: [
+      ["sales", "new_lead", 350, "AC not cooling"], ["sales", "new_lead", 350, "No heat call"],
+      ["sales", "diagnostic_booked", 425, "Furnace diagnostic"], ["sales", "diagnostic_booked", 380, "Heat pump diagnostic"],
+      ["sales", "diagnostic_complete", 1450, "Compressor repair"], ["sales", "diagnostic_complete", 6800, "Furnace replacement quote"],
+      ["sales", "estimate_presented", 980, "AC repair estimate"], ["sales", "estimate_presented", 7400, "Full system replacement"],
+      ["sales", "options_presented", 8900, "Good, better, best replacement"], ["sales", "options_presented", 10200, "Heat pump upgrade"],
+      ["sales", "financing_pending", 9600, "Replacement, financed"], ["sales", "financing_pending", 11800, "Furnace and AC, financed"],
+      ["sales", "sold", 7500, "AC replacement"], ["sales", "sold", 6950, "Furnace replacement"], ["sales", "sold", 5400, "Ductless mini-split"],
+      ["sales", "sold", 9800, "Heat pump install", { lastMonth: true }],
+      ["sales", "lost", 8200, "Replacement, price"], ["sales", "lost", 640, "Repair, went elsewhere"],
+      ["delivery", "scheduled", 6950, "Install: furnace replacement"], ["delivery", "in_progress", 5400, "Install: ductless mini-split"],
+      ["memberships", "offered", 199, "Maintenance plan offer"], ["memberships", "enrolled", 262.5, "Annual maintenance plan"],
+      ["memberships", "enrolled", 249, "Annual maintenance plan"], ["memberships", "renewal_due", 199, "Plan renewal"],
+      ["memberships", "renewed", 262.5, "Plan renewal"], ["memberships", "lapsed", 175, "Plan lapsed"],
+      ["unsold_estimates", "follow_up_3d", 7800, "Replacement estimate"], ["unsold_estimates", "nurture_30_90d", 8600, "Replacement estimate"],
+    ],
+  },
+  {
+    key: "clearflow",
+    name: "Clearflow Plumbing (Demo)",
+    pack: "plumbing",
+    timeZone: "America/Chicago",
+    office: { name: "Shop", address: "815 Rail Yard Court", area: "773" },
+    areas: ["773", "312", "630"],
+    counts: { fresh: 5, recent: 8, old: 11, imported: 5 },
+    maxOverdue: 6,
+    // Past due: live for 125 days, card declined, a task 6 days overdue as well.
+    billing: (today) => billing("starter", "past_due", addDays(today, -140), addDays(today, -125), addDays(today, 225), "Card declined twice; retry scheduled. (Sample note.)"),
+    deals: [
+      ["sales", "new_call", 280, "Leak under the sink"], ["sales", "new_call", 390, "No hot water"],
+      ["sales", "dispatched", 340, "Clogged main drain"], ["sales", "dispatched", 215, "Toilet repair"],
+      ["sales", "on_site", 480, "Water heater leak"],
+      ["sales", "repair_approved", 341, "Faucet and supply lines"], ["sales", "repair_approved", 465, "Garbage disposal replacement"], ["sales", "repair_approved", 289, "Hose bib repair"],
+      ["sales", "lost", 260, "Drain cleaning, went elsewhere"],
+      ["large_ticket", "estimate_requested", 2800, "Water heater replacement"], ["large_ticket", "camera_inspection", 3900, "Sewer line replacement"],
+      ["large_ticket", "options_presented", 4000, "Repipe with PEX"], ["large_ticket", "financing", 3600, "Tankless conversion"],
+      ["large_ticket", "sold", 2500, "Water heater swap"], ["large_ticket", "sold", 3200, "Sewer spot repair", { lastMonth: true }], ["large_ticket", "lost", 4200, "Repipe, price"],
+      ["delivery", "permit", 4000, "Repipe install"], ["delivery", "scheduled", 2500, "Install: water heater swap"], ["delivery", "invoiced", 3200, "Invoice: sewer spot repair"],
+      ["memberships", "offered", 175, "Annual inspection plan offer"], ["memberships", "enrolled", 199, "Annual inspection plan"], ["memberships", "enrolled", 262.5, "Annual inspection plan"],
+      ["memberships", "renewal_due", 199, "Plan renewal"], ["memberships", "renewed", 175, "Plan renewal"],
+    ],
+  },
+  {
+    key: "summit",
+    name: "Summit Roofing (Demo)",
+    pack: "roofing",
+    timeZone: "America/Denver",
+    office: { name: "Main office", address: "47 Foothill Commerce Drive", area: "303" },
+    areas: ["303", "720", "970"],
+    counts: { fresh: 8, recent: 10, old: 12, imported: 6 },
+    maxOverdue: 3,
+    // Renewal due: the 12-month term ends in 20 days.
+    billing: (today) => billing("complete", "active", addDays(today, -345), addDays(today, -335), addDays(today, 20)),
+    customBuild: SUPPLEMENTS,
+    deals: [
+      ["sales", "new_lead", 9605, "Roof replacement"], ["sales", "new_lead", 7200, "Garage re-roof"],
+      ["sales", "inspection_booked", 9605, "Inspection: shingle roof"], ["sales", "inspected", 11800, "Inspected: full replacement"],
+      ["sales", "proposal_sent", 10400, "Proposal: architectural shingle"], ["sales", "follow_up", 14200, "Proposal: metal roof"],
+      ["sales", "signed", 9605, "Retail roof replacement"], ["sales", "signed", 8300, "Retail re-roof", { lastMonth: true }], ["sales", "lost", 12100, "Proposal, price"],
+      ["insurance_claim", "storm_lead", 0, "Storm lead"], ["insurance_claim", "free_inspection", 0, "Free inspection booked"], ["insurance_claim", "damage_found", 9605, "Hail damage found"],
+      ["insurance_claim", "claim_filed", 9605, "Claim filed"], ["insurance_claim", "adjuster_meeting", 10200, "Adjuster meeting set"], ["insurance_claim", "scope_received", 8900, "Scope received"],
+      ["insurance_claim", "supplement_submitted", 11300, "Supplement submitted"], ["insurance_claim", "contract_signed", 9605, "Insurance contract signed"], ["insurance_claim", "contract_signed", 12400, "Insurance contract signed"],
+      ["insurance_claim", "claim_denied", 9605, "Claim denied"],
+      ["delivery", "deposit_collected", 9605, "Production: deposit collected"], ["delivery", "material_ordered", 8300, "Production: material ordered"],
+      ["delivery", "production_scheduled", 12400, "Production scheduled"], ["delivery", "installed", 9605, "Installed, final inspection pending"], ["delivery", "invoiced", 8300, "Invoice: depreciation release"],
+      // SAMPLE amounts: the extra supplements pipeline (no pack basis; roughly 10-40% of a $9,605 roof).
+      ["insurance_supplements", "supplement_needed", 2400, "Ridge vent and drip edge"], ["insurance_supplements", "supplement_needed", 1850, "Code upgrade: ice and water shield"],
+      ["insurance_supplements", "photos_sent", 3200, "Decking replacement"], ["insurance_supplements", "adjuster_reviewing", 2750, "Gutter and flashing"],
+      ["insurance_supplements", "adjuster_reviewing", 4100, "Second layer tear-off"], ["insurance_supplements", "approved", 3600, "Decking replacement"],
+      ["insurance_supplements", "approved", 2100, "Ridge vent and drip edge"], ["insurance_supplements", "denied", 5200, "Interior water damage"],
+    ],
+  },
+  {
+    key: "hartley",
+    name: "Hartley & Cole Law (Demo)",
+    pack: "law-firm",
+    timeZone: "America/New_York",
+    office: { name: "Midtown office", address: "310 Meridian Plaza, Suite 1200", area: "212" },
+    areas: ["212", "646", "718"],
+    counts: { fresh: 5, recent: 9, old: 10, imported: 4 },
+    maxOverdue: 2,
+    // Onboarding slow: started 15 business days ago and not live yet.
+    billing: (today) => {
+      const started = businessDaysBefore(today, 15);
+      return billing("growth", "active", started, null, addDays(started, 365), "Onboarding: intake forms in, compliance step pending. (Sample note.)");
+    },
+    deals: [
+      // SAMPLE fees, near the law pack's ROI input (fee per retained client $3,000 to $5,000).
+      ["intake", "new_inquiry", 3500, "Divorce inquiry"], ["intake", "contact_attempted", 4800, "Car accident inquiry"],
+      ["intake", "contacted", 2200, "Estate planning inquiry"], ["intake", "intake_screening", 3800, "Custody modification"],
+      ["intake", "conflict_check", 4800, "Slip and fall"], ["intake", "conflict_cleared", 3000, "Prenuptial agreement"],
+      ["intake", "consult_scheduled", 2800, "Will and trust package"], ["intake", "consult_held", 4200, "Uncontested divorce"],
+      ["intake", "engagement_sent", 3500, "Custody agreement"],
+      ["intake", "engagement_signed", 3000, "Will and trust package"], ["intake", "engagement_signed", 4800, "Rear-end collision"], ["intake", "engagement_signed", 2500, "Power of attorney and will", { lastMonth: true }],
+      ["intake", "lost", 3500, "Divorce, chose another firm"], ["intake", "lost", 4000, "Custody, not ready"],
+      ["nurture", "nurturing", 3200, "Estate planning, revisit in spring"], ["nurture", "nurturing", 3800, "Family matter, not ready"], ["nurture", "ready_to_talk", 2900, "Prenuptial agreement"],
+      ["past_client", "review_requested", 0, "Review request"], ["past_client", "referral_asked", 0, "Referral ask"], ["past_client", "referral_received", 3600, "Referral from a past client"],
+      ["referral_partner", "partner_identified", 0, "Referral partner: estate accountant"], ["referral_partner", "active_referrer", 0, "Referral partner: mediator"],
+    ],
+  },
+  {
+    key: "trifecta",
+    name: "Trifecta (Demo)",
+    pack: "ai-agency",
+    timeZone: "America/Chicago",
+    office: { name: "Studio", address: "1 Harbor Light Drive", area: "312" },
+    areas: ["312", "214", "720", "646"],
+    counts: { fresh: 6, recent: 8, old: 12, imported: 8 },
+    maxOverdue: 3,
+    billing: () => null, // the agency's own CRM is not a billed client
+    // Deal values are first-year contract value: setup fee plus 12 months of the retainer (SAMPLE tiers from docs/offers/starter:
+    // Starter 1,500 + 12 x 497 = 7,464; Growth 2,500 + 12 x 1,497 = 20,464; Complete 5,000 + 12 x 2,997 = 40,964); a renewal is 12 months
+    // of the retainer (35,964 and 17,964). The four demo clients appear again in Onboarding, Renewals and Support under their own names.
+    deals: [
+      ["sales", "sourced", 7464, "Bayfield Heating & Cooling (Demo): Starter plan", { who: "bayfield" }], ["sales", "sourced", 7464, "Ironwood Plumbing (Demo): Starter plan", { who: "ironwood" }],
+      ["sales", "contacted", 20464, "Summerlin Roofing (Demo): Growth plan", { who: "summerlin" }], ["sales", "contacted", 20464, "Larkspur Family Law (Demo): Growth plan", { who: "larkspur" }],
+      ["sales", "replied", 20464, "Redcliff Mechanical (Demo): Growth plan", { who: "redcliff" }], ["sales", "demo_done", 7464, "Tideway Plumbing & Drain (Demo): Starter plan", { who: "tideway" }],
+      ["sales", "discovery_held", 20464, "Prairie Gate Roofing (Demo): Growth plan", { who: "prairie" }], ["sales", "breakdown_delivered", 20464, "Kestrel Air Systems (Demo): Growth plan", { who: "kestrel" }],
+      ["sales", "proposal_sent", 40964, "Halvorsen & Pike Injury Law (Demo): Complete plan", { who: "halvorsen" }], ["sales", "contract_out", 20464, "Copperline Plumbing (Demo): Growth plan", { who: "copperline" }],
+      ["sales", "won", 20464, "Lone Pine Air & Heat (Demo): Growth plan", { who: "lonepine" }], ["sales", "won", 7464, "Westbrook Roofing (Demo): Starter plan", { who: "westbrook" }],
+      ["sales", "lost", 20464, "Hollis Estate Law (Demo): Growth plan", { who: "hollis" }],
+      ["delivery", "paid", 20464, "Lone Pine Air & Heat (Demo): onboarding", { who: "lonepine" }], ["delivery", "intake_sent", 7464, "Westbrook Roofing (Demo): onboarding", { who: "westbrook" }],
+      ["delivery", "intake_complete", 7464, "Ashgrove Plumbing (Demo): onboarding", { who: "ashgrove" }], ["delivery", "compliance_submitted", 20464, "Fairview Climate Control (Demo): onboarding", { who: "fairview" }],
+      ["delivery", "build", 20464, "Hartley & Cole Law (Demo): onboarding", { who: "hartley" }], ["delivery", "internal_test", 20464, "Marlow Heating & Air (Demo): onboarding", { who: "marlow" }],
+      ["delivery", "client_test", 7464, "Dunmore Roofing (Demo): onboarding", { who: "dunmore" }], ["delivery", "soft_launch", 7464, "Pinecrest Plumbing (Demo): onboarding", { who: "pinecrest" }],
+      ["delivery", "live", 20464, "Northside Heating & Air (Demo): onboarding", { who: "northside", lastMonth: true }],
+      ["delivery", "live", 7464, "Clearflow Plumbing (Demo): onboarding", { who: "clearflow", lastMonth: true }],
+      ["delivery", "live", 40964, "Summit Roofing (Demo): onboarding", { who: "summit", lastMonth: true }], ["delivery", "stalled", 20464, "Orchard Lane Law (Demo): onboarding", { who: "orchard" }],
+      ["renewals", "upcoming", 35964, "Summit Roofing (Demo): renewal", { who: "summit" }], ["renewals", "renewal_sent", 17964, "Northside Heating & Air (Demo): renewal", { who: "northside" }],
+      ["support", "triaged", 0, "Summit Roofing (Demo): add storm-season greeting", { who: "summit" }], ["support", "in_progress", 0, "Northside Heating & Air (Demo): update after-hours greeting", { who: "northside" }],
+    ],
+  },
+];
+
+// ---------------------------------------------------------------- building one client
+
+type Stage = { key: string; kind: "open" | "won" | "lost" };
+
+function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, packs: PackDefinition[]): DemoClient {
+  const pack = packs.find((p) => p.key === spec.pack) ?? fail(`No pack ${spec.pack}`);
+  const flavor = FLAVORS[spec.pack] ?? fail(`No flavor for ${spec.pack}`);
+  const r = rng(seed + index * 7919);
+  const clock = clockFor(nowDate, spec.timeZone);
+  const ctx: Ctx = { r, clock };
+  const { now } = clock;
+
+  const pipelines = new Map<string, Stage[]>();
+  for (const p of [...pack.pipelines, ...(spec.customBuild?.pipelines ?? [])]) pipelines.set(p.key, p.stages);
+  const stagesOf = (pipeline: string) => pipelines.get(pipeline) ?? fail(`${spec.key}: no pipeline ${pipeline}`);
+  const kindOf = (pipeline: string, stage: string) => stagesOf(pipeline).find((s) => s.key === stage)?.kind ?? fail(`${spec.key}: no stage ${pipeline}/${stage}`);
+
+  // ---- contacts: old (the oldest `imported` of them came in by import), recent, and this week's new leads
+  const { fresh, recent, old, imported } = spec.counts;
+  const taken = new Set<string>();
+  const people: { first: string; last: string }[] = [];
+  while (people.length < fresh + recent + old) {
+    const person = { first: pick(r, FIRST), last: pick(r, LAST) };
+    if (!taken.has(`${person.first} ${person.last}`)) {
+      taken.add(`${person.first} ${person.last}`);
+      people.push(person);
+    }
+  }
+  const phones = new Set<string>();
+  const distinctSources = shuffle(r, [...new Set(flavor.sources)]);
+  const contacts: DemoContact[] = people.map((person, i) => {
+    const group = i < old ? "old" : i < old + recent ? "recent" : "fresh";
+    const createdMs =
+      group === "fresh" ? lerp(clock.weekStart, now, 0.03 + 0.94 * r()) : now - (group === "old" ? int(r, 35, 150) : int(r, 8, 34)) * DAY - int(r, 0, 23) * HOUR;
+    const source = group === "fresh" && i - old - recent < distinctSources.length ? distinctSources[i - old - recent]! : pick(r, flavor.sources);
+    let phone: string | null = null;
+    if (group === "fresh" || chance(r, 0.9)) {
+      do phone = phoneIn(r, pick(r, spec.areas));
+      while (phones.has(phone));
+      phones.add(phone);
+    }
+    const tags = new Set<string>(group === "fresh" ? [flavor.leadTag] : subset(r, flavor.repeatTags, 0, 2));
+    for (const tag of flavor.sourceTags?.[source] ?? []) tags.add(tag);
+    return {
+      firstName: person.first,
+      lastName: person.last,
+      email: phone === null || chance(r, 0.92) ? `${person.first}.${person.last}@example.com`.toLowerCase() : null,
+      phone,
+      source,
+      tags: [...tags],
+      custom: flavor.contactCustom(ctx),
+      createdAt: iso(createdMs),
+      importedAt: group === "old" && i < imported ? iso(createdMs) : null,
+      mine: chance(r, 0.6),
+    };
+  });
+  const freshIds = contacts.flatMap((_, i) => (i >= old + recent ? [i] : []));
+  const olderIds = shuffle(r, contacts.flatMap((_, i) => (i < old + recent ? [i] : [])));
+  const oldIds = olderIds.filter((i) => i < old);
+  const firstPipeline = pack.pipelines[0]?.key ?? fail("no pipeline");
+  const earlyStages = new Set((stagesOf(firstPipeline).filter((s) => s.kind === "open").slice(0, 2)).map((s) => `${firstPipeline}/${s.key}`));
+  const contactFor = new Map<string, number>(); // `who` -> contact
+  const used = { fresh: 0, older: 0, old: 0 };
+
+  // ---- deals
+  const deals: DemoDeal[] = spec.deals.map(([pipeline, stage, dollars, label, opts]) => {
+    const kind = kindOf(pipeline, stage);
+    const early = earlyStages.has(`${pipeline}/${stage}`);
+    const lastMonth = kind === "won" && opts?.lastMonth === true;
+    let contact = opts?.who === undefined ? undefined : contactFor.get(opts.who);
+    if (contact === undefined) {
+      contact = early ? freshIds[used.fresh++ % freshIds.length]! : lastMonth ? oldIds[used.old++ % oldIds.length]! : olderIds[used.older++ % olderIds.length]!;
+      if (opts?.who !== undefined) contactFor.set(opts.who, contact);
+    }
+    const person = contacts[contact]!;
+    const contactMs = Date.parse(person.createdAt);
+
+    let createdMs: number;
+    let closedMs: number | null = null;
+    if (kind === "open") {
+      createdMs = early && contactMs >= clock.weekStart ? lerp(contactMs, now, 0.05 + 0.45 * r()) : lerp(Math.max(contactMs, now - 30 * DAY), now - 2 * HOUR, r());
+    } else {
+      if (kind === "won") {
+        closedMs = lastMonth
+          ? lerp(Math.max(contactMs + DAY, clock.monthStart - 25 * DAY), clock.monthStart - DAY, r())
+          : lerp(Math.max(clock.monthStart, contactMs + HOUR), now, 0.05 + 0.9 * r());
+      } else {
+        closedMs = lerp(contactMs + DAY, now - HOUR, 0.4 + 0.55 * r());
+      }
+      createdMs = lerp(contactMs, closedMs, 0.1 + 0.5 * r());
+    }
+    const endMs = closedMs ?? now;
+
+    // stage_change history: the last three hops of the path from the pipeline's first stage to this one
+    const open = stagesOf(pipeline).filter((s) => s.kind === "open").map((s) => s.key);
+    const path = kind === "open" ? open.slice(0, open.indexOf(stage) + 1) : [...(kind === "won" ? open : open.slice(0, int(r, 1, open.length))), stage];
+    const hops = path.length - 1;
+    const moves = Array.from({ length: hops }, (_, i) => ({ from: path[i]!, to: path[i + 1]!, at: iso(lerp(createdMs, endMs, (i + 1) / (hops + 1))) })).slice(-3);
+
+    const info: DealInfo = { pipeline, stage, status: kind, label, dollars };
+    const tag = flavor.stageTags[`${pipeline}/${stage}`];
+    if (tag !== undefined && !person.tags.includes(tag)) person.tags.push(tag);
+    return {
+      name: opts?.who === undefined ? `${label}: ${person.lastName}` : label,
+      pipeline,
+      stage,
+      status: kind,
+      valueCents: Math.round(dollars * 100),
+      contact,
+      createdAt: iso(createdMs),
+      updatedAt: iso(closedMs ?? (moves.length ? Date.parse(moves[moves.length - 1]!.at) : createdMs)),
+      closedAt: closedMs === null ? null : iso(closedMs),
+      custom: flavor.dealCustom(ctx, info),
+      mine: chance(r, 0.6),
+      moves,
+    };
+  });
+
+  // ---- tasks (all for the demo owner): due today, overdue by days, upcoming, done
+  const tasks: DemoTask[] = [];
+  const dealOf = (contact: number) => deals.findIndex((d) => d.contact === contact && d.status === "open");
+  const task = (dueMs: number, doneMs: number | null, checklist: DemoTask["checklist"] = null, title?: string, link?: { contact: number; deal: number | null }) => {
+    const contact = link?.contact ?? pick(r, [...freshIds, ...olderIds]);
+    const deal = link ? link.deal : chance(r, 0.6) ? dealOf(contact) : -1;
+    tasks.push({ title: title ?? pick(r, flavor.tasks), dueAt: iso(dueMs), doneAt: doneMs === null ? null : iso(doneMs), contact, deal: deal !== null && deal >= 0 ? deal : null, checklist });
+  };
+  const times = ["09:00", "10:30", "13:00", "15:30"];
+  for (let i = 0; i < 4; i++) task(lerp(now, clock.dayEnd - 1000, (i + 1) / 5), null); // due today: between now and the end of the local day
+  for (let i = 0; i < 4; i++) task(clock.at(clock.ago(i === 0 ? spec.maxOverdue : int(r, 1, spec.maxOverdue)), pick(r, times)), null); // overdue by 1 to maxOverdue days
+  for (let i = 0; i < 6; i++) task(clock.at(addDays(clock.today, int(r, 1, 7)), pick(r, times)), null);
+  for (let i = 0; i < 6; i++) {
+    const dueMs = clock.at(clock.ago(int(r, 1, 10)), pick(r, times));
+    task(dueMs, Math.min(now, dueMs + int(r, 1, 20) * HOUR));
+  }
+  // stage checklists (the stages that have one in the pack): the first open deal at each of the first three such stages gets its checklist
+  // tasks, as the "add checklist" button does
+  const listed = new Set<string>();
+  deals.forEach((deal, dealIndex) => {
+    const key = `${deal.pipeline}/${deal.stage}`;
+    const items = pack.checklists?.[deal.pipeline]?.[deal.stage];
+    if (!items || deal.status !== "open" || listed.has(key) || listed.size >= 3) return;
+    listed.add(key);
+    for (const t of checklistTasks(items, nowDate, spec.timeZone)) {
+      task(Date.parse(t.due_at), null, { pipeline: deal.pipeline, stage: deal.stage, item: t.checklist_item }, t.title, { contact: deal.contact, deal: dealIndex });
+    }
+  });
+
+  // ---- timeline notes: on about half the deals and a third of the contacts without one
+  const notes: DemoNote[] = [];
+  deals.forEach((deal, dealIndex) => {
+    if (chance(r, 0.6)) notes.push({ text: pick(r, flavor.notes), at: iso(lerp(Date.parse(deal.createdAt), deal.closedAt ? Date.parse(deal.closedAt) : now, 0.2 + 0.7 * r())), contact: deal.contact, deal: dealIndex });
+  });
+  contacts.forEach((contact, i) => {
+    if (!deals.some((d) => d.contact === i) && chance(r, 0.35)) notes.push({ text: pick(r, flavor.notes), at: iso(lerp(Date.parse(contact.createdAt), now, 0.2 + 0.7 * r())), contact: i, deal: null });
+  });
+
+  // ---- consents: marketing opt-ins captured when the contact came in; one contact opted out (history: granted, then revoked)
+  const consents: DemoConsent[] = [];
+  contacts.forEach((contact, i) => {
+    const capturedAt = iso(Math.min(now, Date.parse(contact.createdAt) + 5 * 60_000));
+    if (contact.phone && chance(r, 0.65)) consents.push({ contact: i, channel: "sms", status: "granted", source: pick(r, ["Verbal, on the phone", "Signed paper form", "Entered by staff"]), evidence: "Consent noted by staff when the contact came in.", capturedAt });
+    if (contact.email && chance(r, 0.5)) consents.push({ contact: i, channel: "email", status: "granted", source: "Entered by staff", evidence: "Agreed to email updates; noted by staff.", capturedAt });
+  });
+  const optedOut = contacts.findIndex((c, i) => c.phone && consents.some((x) => x.contact === i && x.channel === "sms"));
+  if (optedOut >= 0) {
+    const contact = contacts[optedOut]!;
+    if (!contact.tags.includes("do_not_contact")) contact.tags.push("do_not_contact");
+    consents.push({ contact: optedOut, channel: "sms", status: "revoked", source: "Entered by staff", evidence: "Asked not to be texted; noted by staff.", capturedAt: iso(lerp(Date.parse(contact.createdAt), now, 0.8)) });
+  }
+
+  return {
+    key: spec.key,
+    name: spec.name,
+    packKey: spec.pack,
+    packVersion: pack.version,
+    timezone: spec.timeZone,
+    location: { name: spec.office.name, address: spec.office.address, phone: phoneIn(r, spec.office.area) },
+    customBuild: spec.customBuild ?? null,
+    contacts,
+    deals,
+    tasks,
+    notes,
+    consents,
+    billing: spec.billing(clock.today),
+  };
+}
+
+/** The demo workspace's clients with all their sample records. `packs` are the merged packs (loadAllPacks()); `now` fixes every date. */
+export function generateDemo({ seed, now, packs }: { seed: number; now: Date; packs: PackDefinition[] }): DemoClient[] {
+  return SPECS.map((spec, index) => buildClient(spec, index, seed, now, packs));
+}

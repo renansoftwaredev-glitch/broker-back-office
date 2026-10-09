@@ -1,9 +1,18 @@
 import { cityOf } from "@/lib/time";
 
-// What the app shell (sidebar, top bar) needs to know about a client. `pack` reads "HVAC pack v1".
-export type SidebarClient = { id: number; name: string; city: string; pack: string | null };
+// What the app shell (sidebar, top bar) needs to know about a client. `pack` reads "HVAC pack v1". `demo`: the client's agency is the
+// demo workspace (agencies.is_demo).
+export type SidebarClient = { id: number; name: string; city: string; pack: string | null; demo: boolean };
 
-type ClientRow = { id: number; name: string; timezone: string; pack_key: string | null; pack_version: number | null };
+// `agencies` is the `agencies(is_demo)` embed of the client list read (src/lib/data/load.ts): an object, or a list in the generated types.
+type ClientRow = {
+  id: number;
+  name: string;
+  timezone: string;
+  pack_key: string | null;
+  pack_version: number | null;
+  agencies?: { is_demo: boolean } | { is_demo: boolean }[] | null;
+};
 
 // `packs` lists the newest version of a key first, so the first name seen for a key is the current one.
 export function toSidebarClients(clients: ClientRow[], packs: { key: string; name: string }[]): SidebarClient[] {
@@ -14,6 +23,7 @@ export function toSidebarClients(clients: ClientRow[], packs: { key: string; nam
     name: client.name,
     city: cityOf(client.timezone),
     pack: client.pack_key ? `${names.get(client.pack_key) ?? client.pack_key} pack${client.pack_version ? ` v${client.pack_version}` : ""}` : null,
+    demo: [client.agencies ?? []].flat().some((agency) => agency.is_demo),
   }));
 }
 
@@ -28,6 +38,16 @@ export function clientIdIn(pathname: string): number | undefined {
 export function currentClient(pathname: string, clients: SidebarClient[]): SidebarClient | undefined {
   const id = clientIdIn(pathname);
   return id === undefined ? undefined : clients.find((client) => client.id === id);
+}
+
+// Whether the top bar shows the "Demo data" badge. On a client's page it follows that client's own agency. On the agency-level pages (HQ,
+// All clients, My tasks, Packs) the page lists every client the user can reach, so the badge shows only when all of them are demo clients:
+// a user who reaches both a demo and a real agency (which the demo guide forbids) never sees real data under the badge or demo data
+// pretending to be real. A client page whose client is not in the list yet (made in another tab) shows no badge. An agency with no
+// clients has no row to carry the flag, which is fine: the demo seed always makes clients.
+export function showDemoBadge(pathname: string, clients: SidebarClient[]): boolean {
+  if (clientIdIn(pathname) !== undefined) return currentClient(pathname, clients)?.demo === true;
+  return clients.length > 0 && clients.every((client) => client.demo);
 }
 
 // The initials of the first two words of a name.

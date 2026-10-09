@@ -1,9 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { clientIdIn, currentClient, monogram, type SidebarClient, toSidebarClients } from "@/lib/shell";
+import { describe, expect, it, test } from "vitest";
+import { clientIdIn, currentClient, monogram, showDemoBadge, type SidebarClient, toSidebarClients } from "@/lib/shell";
 
 const clients: SidebarClient[] = [
-  { id: 4, name: "Smith Heating", city: "Chicago", pack: "HVAC pack v1" },
-  { id: 12, name: "Acme", city: "New York", pack: null },
+  { id: 4, name: "Smith Heating", city: "Chicago", pack: "HVAC pack v1", demo: false },
+  { id: 12, name: "Acme", city: "New York", pack: null, demo: false },
 ];
 
 describe("toSidebarClients", () => {
@@ -15,11 +15,17 @@ describe("toSidebarClients", () => {
   const row = { id: 1, name: "A", timezone: "America/Chicago", pack_key: "hvac" as string | null, pack_version: 2 as number | null };
 
   it("names the city from the time zone and the pack from the newest version's name", () => {
-    expect(toSidebarClients([row], packs)).toEqual([{ id: 1, name: "A", city: "Chicago", pack: "HVAC pack v2" }]);
+    expect(toSidebarClients([row], packs)).toEqual([{ id: 1, name: "A", city: "Chicago", pack: "HVAC pack v2", demo: false }]);
   });
   it("has no pack for a client without one, and falls back to the key for a pack that is not listed", () => {
     expect(toSidebarClients([{ ...row, pack_key: null, pack_version: null }], packs)[0]!.pack).toBeNull();
     expect(toSidebarClients([{ ...row, pack_key: "roofing", pack_version: 1 }], packs)[0]!.pack).toBe("roofing pack v1");
+  });
+  it("marks a client of a demo agency, whether the embed arrives as an object or a list", () => {
+    expect(toSidebarClients([{ ...row, agencies: { is_demo: true } }], packs)[0]!.demo).toBe(true);
+    expect(toSidebarClients([{ ...row, agencies: [{ is_demo: true }] }], packs)[0]!.demo).toBe(true);
+    expect(toSidebarClients([{ ...row, agencies: { is_demo: false } }], packs)[0]!.demo).toBe(false);
+    expect(toSidebarClients([{ ...row, agencies: null }, row], packs).map((c) => c.demo)).toEqual([false, false]);
   });
 });
 
@@ -51,5 +57,31 @@ describe("monogram", () => {
     expect(monogram("acme")).toBe("A");
     expect(monogram("  E2E   Design 123 Smith")).toBe("ED");
     expect(monogram("")).toBe("");
+  });
+});
+
+describe("showDemoBadge", () => {
+  const demo = (id: number): SidebarClient => ({ id, name: `Demo ${id}`, city: "Chicago", pack: null, demo: true });
+  const real = (id: number): SidebarClient => ({ id, name: `Real ${id}`, city: "Chicago", pack: null, demo: false });
+
+  test("on a client's page it follows that client's agency", () => {
+    expect(showDemoBadge("/clients/1/contacts", [demo(1)])).toBe(true);
+    expect(showDemoBadge("/clients/1", [real(1)])).toBe(false);
+  });
+  test("on an agency-level page it shows only when every listed client is a demo client", () => {
+    for (const path of ["/hq", "/clients", "/tasks", "/packs"]) {
+      expect(showDemoBadge(path, [demo(1), demo(2)]), path).toBe(true);
+      expect(showDemoBadge(path, [real(1), real(2)]), path).toBe(false);
+    }
+  });
+  test("a user who reaches both a demo and a real client sees the badge only under the demo client", () => {
+    const mixed = [demo(1), real(2)];
+    expect(showDemoBadge("/clients/1/pipelines", mixed)).toBe(true);
+    expect(showDemoBadge("/clients/2/pipelines", mixed)).toBe(false);
+    for (const path of ["/hq", "/clients", "/tasks", "/packs"]) expect(showDemoBadge(path, mixed), path).toBe(false);
+  });
+  test("shows nothing with no clients, or on a client page whose client is not listed", () => {
+    expect(showDemoBadge("/hq", [])).toBe(false);
+    expect(showDemoBadge("/clients/99", [demo(1)])).toBe(false);
   });
 });

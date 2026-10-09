@@ -57,14 +57,14 @@ isOneToOne: false
                   ]
                 },"agencies": {
                   Row: {
-                    "created_at": string,"id": number,"name": string,"updated_at": string
+                    "created_at": string,"id": number,"is_demo": boolean,"name": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"id"?: never,"name": string,"updated_at"?: string
+                    "created_at"?: string,"id"?: never,"is_demo"?: boolean,"name": string,"updated_at"?: string
                   }
                   Update: {
-                    "created_at"?: string,"id"?: never,"name"?: string,"updated_at"?: string
+                    "created_at"?: string,"id"?: never,"is_demo"?: boolean,"name"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     

@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Tables, TablesUpdate } from "@/lib/database.types";
+import { isLocalUrl } from "../../scripts/shared";
 
 const need = (name: string) => {
   const value = process.env[name];
@@ -13,8 +14,10 @@ const need = (name: string) => {
 // The tests create and delete rows and read tokens, so they only ever talk to a local Supabase.
 export function localAdmin(): SupabaseClient<Database> {
   const url = need("NEXT_PUBLIC_SUPABASE_URL");
-  const host = new URL(url).hostname;
-  if (host !== "127.0.0.1" && host !== "localhost") throw new Error(`Refusing to run integration tests against ${host}: point .env.local at the local Supabase.`);
+  if (!isLocalUrl(url)) {
+    const host = URL.canParse(url) ? new URL(url).host : "an address that is not a URL";
+    throw new Error(`Refusing to run integration tests against ${host}: point .env.local at the local Supabase.`);
+  }
   return createClient<Database>(url, need("SUPABASE_SERVICE_ROLE_KEY"), { auth: { autoRefreshToken: false, persistSession: false } });
 }
 

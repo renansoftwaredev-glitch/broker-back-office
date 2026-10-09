@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(24);
+select plan(25);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -95,6 +95,9 @@ select lives_ok(
   $$insert into agencies (name, updated_at) values ('old', '2000-01-01')$$, 'insert with old updated_at');
 update agencies set name = 'new' where name = 'old';
 select ok((select updated_at > '2000-01-01' from agencies where name = 'new'), 'updated_at is maintained by trigger');
+
+-- The demo flag defaults to false (only the demo script sets it)
+select is((select is_demo from agencies where name = 'new'), false, 'a new agency is not a demo');
 
 -- Catalog guards over every public table
 select is(
