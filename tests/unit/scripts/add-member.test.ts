@@ -13,6 +13,8 @@ test.each([
   [["a@example.com", "staff", "extra"], "Usage:"],
   [["not-an-email", "staff"], "not a valid email"],
   [["a@example.com", "superuser"], "Role must be one of: owner, admin, staff"],
+  [["a@example.com", "staff", "--clients", "3,x"], "Usage:"],
+  [["a@example.com", "staff", "--clients", "0"], "Usage:"],
 ])("add-member %j exits 1 with a clear message", (args, message) => {
   const result = run(...args);
   expect(result.status).toBe(1);

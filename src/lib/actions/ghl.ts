@@ -5,7 +5,7 @@ import { createGhlClient } from "@/lib/ghl/client";
 import { GhlAuthError, GhlRateLimitError, GhlRequestError } from "@/lib/ghl/types";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { attempt, begin, dbFailure, fail, idOnly, recordId, writtenId } from "./common";
+import { attempt, begin, dbFailure, fail, idOnly, recordId, requireClientAdmin, writtenId } from "./common";
 import type { ActionResult } from "./result";
 
 // Connecting a client to GHL and queueing, or cancelling, sync jobs (spec section 7).
@@ -50,13 +50,11 @@ export async function saveGhlConnection(
   input: { locationId: string; token: string },
 ): Promise<ActionResult<{ locationName: string }>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(connectSchema, { ...input, clientId });
+    const { data, supabase, userId } = await begin(connectSchema, { ...input, clientId });
 
-    // Through the member's own client, so row-level security decides: another agency's client, or a session
-    // without MFA, is not found.
-    const { data: client, error } = await supabase.from("clients").select("id").eq("id", data.clientId).maybeSingle();
-    if (error) throw dbFailure(error, "check the client");
-    if (!client) throw fail("Client not found");
+    // The GHL connection is client settings: owners and admins only (spec §8.1). Checked through the member's own client, so
+    // row-level security decides; another agency's client, or a session without MFA, is refused the same way.
+    await requireClientAdmin(supabase, userId, data.clientId);
 
     let location;
     try {
@@ -71,6 +69,7 @@ export async function saveGhlConnection(
       p_client_id: data.clientId,
       p_location_id: data.locationId,
       p_token: data.token,
+      p_actor: userId, // the audit row's actor (ghl.connection_saved, never the token)
     });
     if (saveError?.code === "CR003") throw fail("Client not found");
     // One GHL location belongs to one client (ruling 47): a unique index refuses a location another client is connected to.

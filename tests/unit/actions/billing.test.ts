@@ -11,7 +11,7 @@ vi.mock("@/lib/supabase/server", async () => {
 });
 
 import { saveClientBilling } from "@/lib/actions/billing";
-import { canManageBilling, getMemberRoles, type MemberRole } from "@/lib/data/load";
+import { canManageBilling, getAgencyRole, getMemberRoles, type MemberRole } from "@/lib/data/load";
 import { fake } from "./fake-supabase";
 
 const form = { client_id: 7, monthly_fee: "497", setup_fee: "1500.00", term_months: "3", started_on: "2026-10-01", went_live_on: "", term_ends_on: "2027-01-01", billing_status: "active", notes: " " };
@@ -175,6 +175,18 @@ test("getMemberRoles reads the signed-in user's own memberships and drops a role
   expect(await getMemberRoles()).toEqual(roles([1, "owner"], [3, "staff"]));
   const call = fake.one("agency_members.select");
   expect(call.filters).toEqual(expect.arrayContaining([["eq", "user_id", "user-1"]]));
+});
+
+test("getAgencyRole(id) is the role in that agency, getAgencyRole() the strongest, and null without a membership", async () => {
+  fake.ok("agency_members.select", [{ agency_id: 1, role: "staff" }, { agency_id: 2, role: "admin" }]);
+  expect(await getAgencyRole(1)).toBe("staff");
+  expect(await getAgencyRole(2)).toBe("admin");
+  expect(await getAgencyRole(3)).toBeNull();
+  expect(await getAgencyRole()).toBe("admin");
+  fake.ok("agency_members.select", [{ agency_id: 1, role: "admin" }, { agency_id: 2, role: "owner" }, { agency_id: 3, role: "staff" }]);
+  expect(await getAgencyRole()).toBe("owner");
+  fake.ok("agency_members.select", []);
+  expect(await getAgencyRole()).toBeNull();
 });
 
 test("a failed read of the memberships goes to the error page", async () => {

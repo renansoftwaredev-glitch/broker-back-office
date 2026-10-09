@@ -92,13 +92,5 @@ export function localServiceClient(): SupabaseClient<Database> {
   return client;
 }
 
-// ponytail: scans all users page by page (the admin API has no get-by-email); fine for a small team.
-export async function findUserByEmail(db: SupabaseClient<Database>, email: string) {
-  const wanted = email.toLowerCase();
-  for (let page = 1; ; page++) {
-    const { data, error } = await db.auth.admin.listUsers({ page, perPage: 1000 });
-    if (error) throw error;
-    const hit = data.users.find((u) => u.email?.toLowerCase() === wanted);
-    if (hit || data.users.length < 1000) return hit;
-  }
-}
+// Moved to the team module, which the Team page shares; re-exported for the scripts and the e2e helpers.
+export { findUserByEmail } from "@/lib/team/users";

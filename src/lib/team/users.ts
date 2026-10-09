@@ -1,0 +1,93 @@
+// Team members and the one invite path (TR5). No "server-only": the admin scripts and the tests import this file too. Every function
+// takes the service-role client as a parameter; this file never creates one (src/lib/supabase/admin.ts is server-only).
+import type { SupabaseClient, User } from "@supabase/supabase-js";
+import type { Database } from "@/lib/database.types";
+
+export type Role = "owner" | "admin" | "staff";
+/** Strongest first. */
+export const ROLES: readonly Role[] = ["owner", "admin", "staff"];
+export type TeamMember = { userId: string; email: string; role: Role };
+
+type Admin = SupabaseClient<Database>;
+
+// ponytail: scans all users page by page (the admin API has no get-by-email); fine for a small team.
+export async function findUserByEmail(db: Admin, email: string): Promise<User | undefined> {
+  const wanted = email.toLowerCase();
+  for (let page = 1; ; page++) {
+    const { data, error } = await db.auth.admin.listUsers({ page, perPage: 1000 });
+    if (error) throw error;
+    const hit = data.users.find((u) => u.email?.toLowerCase() === wanted);
+    if (hit || data.users.length < 1000) return hit;
+  }
+}
+
+// The email of each of the given users that has one. Same page-by-page scan as findUserByEmail; it stops once every id is found.
+export async function emailsById(db: Admin, ids: string[]): Promise<Map<string, string>> {
+  const wanted = new Set(ids);
+  const emails = new Map<string, string>();
+  if (wanted.size === 0) return emails;
+  for (let page = 1; ; page++) {
+    const { data, error } = await db.auth.admin.listUsers({ page, perPage: 1000 });
+    if (error) throw error;
+    for (const user of data.users) if (wanted.has(user.id) && user.email) emails.set(user.id, user.email);
+    if (emails.size === wanted.size || data.users.length < 1000) return emails;
+  }
+}
+
+/** What a failed step of an invite throws: the error's code (SQLSTATE or Auth code) and its message, nothing else. */
+export class InviteError extends Error {
+  constructor(
+    readonly code: string | undefined,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export type InviteInput = { agencyId: number; email: string; role: Role; clientIds: number[]; actor: string | null };
+export type InviteOutcome = { memberId: number | null; emailSent: boolean; emailError: string | null };
+
+// Adds a member to an agency and sends the invite email, in an order that never leaves an invited user without a membership:
+//   1. the account: found by email, or created without a password or confirmation (Auth sends nothing for that);
+//   2. the membership, its client assignments and member.invited, in one database call (add_agency_member, which also applies the
+//      team rules to `actor`). If that fails, an account this call created is deleted again, so no orphan account and no email remain.
+//      "Already a member" (23505) goes on: a member who never accepted is invited again;
+//   3. the invite email, only to an account that has not confirmed (new, or invited earlier and never accepted). A failed email keeps
+//      the membership and is returned as its Auth code; running the same invite again resends it. No redirectTo: the invite template
+//      builds the link from the Site URL (ruling 50).
+// memberId is null when the address was already a member of the agency.
+export async function inviteToAgency(admin: Admin, input: InviteInput): Promise<InviteOutcome> {
+  let user = await findUserByEmail(admin, input.email);
+  let created = false;
+  if (!user) {
+    const { data, error } = await admin.auth.admin.createUser({ email: input.email });
+    if (error) throw new InviteError(error.code, error.message);
+    user = data.user;
+    created = true;
+  }
+
+  const { data: memberId, error } = await admin.rpc("add_agency_member", {
+    p_agency_id: input.agencyId,
+    p_user_id: user.id,
+    p_role: input.role,
+    p_client_ids: input.clientIds,
+    p_actor: input.actor as string, // null is the add-member script; the generated type cannot say a uuid argument may be null
+  });
+  if (error && error.code !== "23505") {
+    if (created) {
+      const { error: deleteError } = await admin.auth.admin.deleteUser(user.id);
+      // The id and the code only: the email address stays out of the logs.
+      if (deleteError) console.error("could not delete the account of a failed invite", { code: deleteError.code, userId: user.id });
+    }
+    throw new InviteError(error.code, error.message);
+  }
+
+  let emailSent = false;
+  let emailError: string | null = null;
+  if (!user.email_confirmed_at) {
+    const { error: inviteError } = await admin.auth.admin.inviteUserByEmail(input.email);
+    if (inviteError) emailError = inviteError.code ?? "unknown";
+    else emailSent = true;
+  }
+  return { memberId: error ? null : memberId, emailSent, emailError };
+}

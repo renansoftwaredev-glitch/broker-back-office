@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(35);
+select plan(36);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -16,7 +16,8 @@ end $$;
 -- Per-client access (GHL parity Task 19): staff reach only the clients they are assigned to; owners and admins reach every
 -- client of their agency; settings and client details are written by owners and admins only.
 -- Fixtures (superuser; rolled back at the end). Agency 1 has clients A and B, agency 2 has client C.
--- M  = owner of agency 1   D = admin of agency 1   SA, S2 = staff of agency 1 (assigned to A)   S0 = staff of agency 1 (no assignment)
+-- M  = owner of agency 1   D = admin of agency 1   SA = staff of agency 1 (assigned to A)   S2 = staff (assigned to A and B)
+-- S0 = staff of agency 1 (no assignment)
 -- M2 = owner of agency 2   O = outsider, member of no agency
 -- Every client table gets one row per client, so each leak or hidden check below is a real control.
 insert into auth.users (id) values
@@ -65,6 +66,7 @@ insert into client_billing (client_id) select id from clients;
 insert into proposals (client_id, opportunity_id) select client_id, id from opportunities;
 insert into proposal_versions (proposal_id, client_id, version, content, valid_until)
   select id, client_id, 1, '{"v":1}', current_date from proposals;
+insert into audit_log (agency_id, client_id, action) select agency_id, id, 'client.updated' from clients;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',
@@ -169,14 +171,15 @@ select is(
   'backfill does not assign staff to an ai-agency client');
 select is(private.backfill_client_assignments(), 0, 'backfill is idempotent');
 
--- The assignments the rest of this file uses: SA and S2 on A. D on B and M2 on C need no assignment to read (owners and admins
--- reach every client of their agency); their rows are the client_assignments fixtures for B and C.
+-- The assignments the rest of this file uses: SA on A, S2 on A and B. M2 on C needs no assignment to read (an owner reaches every
+-- client of the agency); the row is the client_assignments fixture for C. D (admin) holds no assignment, so the owner/admin checks
+-- below cover both A and B without one.
 delete from clients where name = 'T';
 delete from client_assignments;
 insert into client_assignments (agency_id, client_id, user_id)
   select agency1, a, sa from fx
   union all select agency1, a, s2 from fx
-  union all select agency1, b, d from fx
+  union all select agency1, b, s2 from fx
   union all select agency2, c, m2 from fx;
 
 select is(pg_temp.tables_without_fixture(), '{}'::text[], 'every client table has a fixture row for A, B and C');
@@ -279,6 +282,8 @@ select throws_ok(
 select throws_ok($$update clients set timezone = 'Nowhere/City' where id = (select a from fx)$$, '22023', null, 'an invalid time zone is refused on update');
 select lives_ok($$update clients set timezone = 'America/Chicago' where id = (select a from fx)$$, 'America/Chicago passes');
 select lives_ok($$update clients set timezone = 'UTC' where id = (select a from fx)$$, 'UTC passes');
+-- 'Factory' is in pg_timezone_names but is no place's zone (and Intl does not list it)
+select throws_ok($$update clients set timezone = 'Factory' where id = (select a from fx)$$, '22023', null, 'the Factory zone is refused');
 select throws_ok(
   $$update opportunities set value_cents = 100000000001 where client_id = (select a from fx)$$,
   '23514', null, 'a deal value above $1,000,000,000.00 is refused');

@@ -22,7 +22,8 @@ const createClientSchema = z.object({
 // Plain messages only: the database error text is never passed on to the user.
 function describeError(error: { code?: string; message?: string }): string {
   if (error.message === "pack not found") return "That pack does not exist.";
-  if (error.code === "42501") return "You cannot create clients in this agency. Sign in again with MFA and retry.";
+  // The clients insert policy is owner/admin-only (with MFA): staff, or a session without MFA, land here.
+  if (error.code === "42501") return "Only owners and admins can create clients.";
   if (error.code === "23514") return "Use international format for the phone number, for example +14155550123.";
   console.error("create_client_with_pack failed", error);
   return "Could not create the client. Please try again.";

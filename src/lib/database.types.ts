@@ -109,6 +109,26 @@ isOneToOne: true
       referencedColumns: ["id"]
     }
                   ]
+                },"audit_log": {
+                  Row: {
+                    "action": string,"actor_user_id": string | null,"after": Json | null,"agency_id": number,"before": Json | null,"client_id": number | null,"created_at": string,"id": number,"object_id": string | null,"object_type": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "action": string,"actor_user_id"?: string | null,"after"?: Json | null,"agency_id": number,"before"?: Json | null,"client_id"?: number | null,"created_at"?: string,"id"?: never,"object_id"?: string | null,"object_type"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "action"?: string,"actor_user_id"?: string | null,"after"?: Json | null,"agency_id"?: number,"before"?: Json | null,"client_id"?: number | null,"created_at"?: string,"id"?: never,"object_id"?: string | null,"object_type"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "audit_log_agency_id_fkey"
+      columns: ["agency_id"]
+isOneToOne: false
+      referencedRelation: "agencies"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"client_assignments": {
                   Row: {
                     "agency_id": number,"client_id": number,"created_at": string,"id": number,"updated_at": string,"user_id": string
@@ -599,7 +619,10 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
-            "agency_hq_summary":
+            "add_agency_member":
+{ Args: { "p_actor": string,"p_agency_id": number,"p_client_ids": (number)[],"p_role": string,"p_user_id": string }; Returns: number
+                           },
+"agency_hq_summary":
 { Args: Record<PropertyKey, never>; Returns: {
               "billing_status": string,"client_id": number,"client_since": string,"last_lead_on": string,"last_sync_status": string,"leads_7d": number,"leads_week": number,"monthly_fee_cents": number,"name": string,"oldest_overdue_on": string,"open_value_cents": number,"overdue_tasks": number,"pack_key": string,"pack_version": number,"started_on": string,"term_ends_on": string,"timezone": string,"today": string,"went_live_on": string,"won_month_cents": number
             }[]
@@ -663,7 +686,7 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_email"?: string,"p_exclude": number,"p_phone"?: string }; Returns: number
                            },
 "ghl_connection_save":
-{ Args: { "p_client_id": number,"p_location_id": string,"p_token": string }; Returns: undefined
+{ Args: { "p_actor"?: string,"p_client_id": number,"p_location_id": string,"p_token": string }; Returns: undefined
                            },
 "ghl_requests_add":
 { Args: { "p_client_id": number,"p_count": number }; Returns: number
@@ -685,10 +708,19 @@ isOneToOne: false
 "proposal_view":
 { Args: { "p_record": boolean,"p_token": string }; Returns: Json
                            },
+"remove_member":
+{ Args: { "p_member_id": number }; Returns: undefined
+                           },
 "search_contacts":
 { Args: { "p_client_id": number,"p_page": number,"p_q": string,"p_tag": string }; Returns: {
               "email": string,"first_name": string,"id": number,"last_name": string,"phone": string,"source": string,"tags": (string)[]
             }[]
+                           },
+"set_client_assignments":
+{ Args: { "p_client_ids": (number)[],"p_member_id": number }; Returns: undefined
+                           },
+"set_member_role":
+{ Args: { "p_client_ids"?: (number)[],"p_member_id": number,"p_role": string }; Returns: undefined
                            }
           }
           Enums: {

@@ -116,12 +116,17 @@ test("fails when signed out", async () => {
 
 test.each([
   [{ code: "P0001", message: "pack not found" }, "That pack does not exist."],
-  [{ code: "42501", message: 'new row violates row-level security policy for table "clients"' }, /cannot create clients/],
   [{ code: "23514", message: 'violates check constraint "locations_phone_check"' }, /international format/],
 ])("maps database error %j to a plain message", async (dbError, expected) => {
   supabase.rpcResult = { data: null, error: dbError };
   const result = await createClientWithPack(valid);
   expect(result).toMatchObject({ ok: false, error: expected });
+});
+
+test("createClientWithPack shows 'Only owners and admins can create clients.' on 42501", async () => {
+  // staff, or a session without MFA: the clients insert policy is owner/admin-only (Task 19)
+  supabase.rpcResult = { data: null, error: { code: "42501", message: 'new row violates row-level security policy for table "clients"' } };
+  expect(await createClientWithPack(valid)).toEqual({ ok: false, error: "Only owners and admins can create clients." });
 });
 
 test("an unknown database error does not leak its text", async () => {

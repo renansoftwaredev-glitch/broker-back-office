@@ -54,7 +54,7 @@ select is(
   3::bigint, 'connection, token and claim functions are security definer with an empty search_path');
 select is(
   (select array_agg(has_function_privilege(r.role, f.sig, 'execute') order by f.sig, r.role)
-   from (values ('public.claim_sync_job()'), ('public.ghl_connection_save(bigint,text,text)'), ('public.ghl_token_read(bigint)')) f (sig)
+   from (values ('public.claim_sync_job()'), ('public.ghl_connection_save(bigint,text,text,uuid)'), ('public.ghl_token_read(bigint)')) f (sig)
    cross join (values ('anon'), ('authenticated'), ('service_role')) r (role)),
   array[false, false, true, false, false, true, false, false, true],
   'only service_role can execute the connection, token and claim functions');

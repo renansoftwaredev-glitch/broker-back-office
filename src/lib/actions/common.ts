@@ -33,8 +33,27 @@ export async function attempt<T>(run: () => Promise<ActionResult<T>>): Promise<A
   }
 }
 
+export const ADMIN_ONLY = "Only owners and admins can do this.";
+
+// The parity error codes and their messages (spec §9, every code shifted up by one: CR004 already ships as the GHL "sync job queued or
+// running" code, handled in ghl.ts). The database raises the code; the message shown is always this one, never the database's text.
+export const CODE_MESSAGES: Record<string, string> = {
+  CR005: "Choose a lost reason. This pipeline requires one.",
+  CR006: "That lost reason is not in this client's list.",
+  CR007: ADMIN_ONLY,
+  CR008: "Choose 2 to 10 contacts of this client that are not in the trash.",
+  CR009: "The merged contact would have more than 50 tags. Remove some tags first.",
+  CR010: "This merge can no longer be undone. It was already undone, a contact was deleted permanently, or the kept contact is in the trash.",
+  CR011: "The agency needs at least one owner.",
+  CR012: "Only an owner can give, change or remove the owner role.",
+  CR013: "Select 100,000 records or fewer.",
+  CR014: "Exports are limited to 100,000 rows. Narrow the filter or export in parts.",
+  CR015: "This bulk action has already finished or was cancelled.",
+};
+
 // Plain messages only: the database error text is never passed on to the user.
 export function dbFailure(error: DbError, what: string): ActionError {
+  if (error.code && Object.hasOwn(CODE_MESSAGES, error.code)) return fail(CODE_MESSAGES[error.code]!);
   if (error.code === "42501") return fail("You do not have access to this client. Sign in again with MFA and retry.");
   if (error.code === "23503") return fail("A linked record does not exist for this client.");
   if (error.code === "23505") return fail("That already exists.");
@@ -120,28 +139,63 @@ export const timeZone = z.string().refine((tz) => timeZones.has(tz), "Choose a v
 
 // ---------------------------------------------------------------- checks that need the database
 
-// Owners and assignees must belong to the agency that owns the client (a client's team is its agency's members).
+// Owners and assignees must be able to reach the client (spec §7.9): an owner or admin of the client's agency, or staff assigned to
+// the client.
 async function teamErrors(supabase: Supabase, userId: string, clientId: number, people: Record<string, string | null | undefined>) {
-  // The caller needs no lookup: a write by someone outside the agency is refused by row-level security anyway.
+  // The caller needs no lookup: a write by someone who cannot reach the client is refused by row-level security anyway.
   const others = Object.entries(people).filter((entry): entry is [string, string] => !!entry[1] && entry[1] !== userId);
   if (others.length === 0) return {};
   const { data: client, error } = await supabase.from("clients").select("agency_id").eq("id", clientId).maybeSingle();
   if (error) throw dbFailure(error, "check the agency team");
   if (!client) throw fail("Client not found.");
-  const { data: members, error: membersError } = await supabase
-    .from("agency_members")
-    .select("user_id")
-    .eq("agency_id", client.agency_id)
-    .in("user_id", others.map(([, user]) => user));
-  if (membersError) throw dbFailure(membersError, "check the agency team");
-  const onTeam = new Set((members ?? []).map((m) => m.user_id));
-  return Object.fromEntries(others.filter(([, user]) => !onTeam.has(user)).map(([field]) => [field, "Not a team member"]));
+  const ids = others.map(([, user]) => user);
+  const [members, assigned] = await Promise.all([
+    supabase.from("agency_members").select("user_id, role").eq("agency_id", client.agency_id).in("user_id", ids),
+    supabase.from("client_assignments").select("user_id").eq("client_id", clientId).in("user_id", ids),
+  ]);
+  if (members.error) throw dbFailure(members.error, "check the agency team");
+  if (assigned.error) throw dbFailure(assigned.error, "check the agency team");
+  const assignedIds = new Set((assigned.data ?? []).map((a) => a.user_id));
+  const onTeam = new Set(
+    (members.data ?? []).filter((m) => m.role === "owner" || m.role === "admin" || assignedIds.has(m.user_id)).map((m) => m.user_id),
+  );
+  return Object.fromEntries(others.filter(([, user]) => !onTeam.has(user)).map(([field]) => [field, "Not a team member for this client"]));
 }
 
 // Throws a field-error response for every person in `people` who is not a team member.
 export async function checkTeam(supabase: Supabase, userId: string, clientId: number, people: Record<string, string | null | undefined>) {
   const errors = await teamErrors(supabase, userId, clientId, people);
   if (Object.keys(errors).length > 0) throw invalid(errors);
+}
+
+const isAdminRole = (role: string | undefined) => role === "owner" || role === "admin";
+
+// Ends the action with ADMIN_ONLY unless the caller owns or administers the client's agency. Both reads go through row-level security,
+// so a client the caller cannot see (or a session without MFA) is refused the same way. The database enforces the same rule; this
+// check stops an action before it calls anything else (GHL, the service role).
+export async function requireClientAdmin(supabase: Supabase, userId: string, clientId: number): Promise<void> {
+  const { data: client, error } = await supabase.from("clients").select("agency_id").eq("id", clientId).maybeSingle();
+  if (error) throw dbFailure(error, "check your role");
+  if (!client) throw fail(ADMIN_ONLY);
+  const { data: member, error: memberError } = await supabase
+    .from("agency_members")
+    .select("role")
+    .eq("agency_id", client.agency_id)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (memberError) throw dbFailure(memberError, "check your role");
+  if (!isAdminRole(member?.role)) throw fail(ADMIN_ONLY);
+}
+
+// The agency the caller owns or administers, for agency-level actions (the Team page). Staff memberships elsewhere do not count, so a
+// user who owns one agency and is staff in another gets their own agency.
+export async function requireAgencyAdmin(supabase: Supabase, userId: string): Promise<{ agencyId: number }> {
+  const { data, error } = await supabase.from("agency_members").select("agency_id, role").eq("user_id", userId);
+  if (error) throw dbFailure(error, "check your role");
+  const administered = (data ?? []).filter((m) => isAdminRole(m.role));
+  if (administered.length === 0) throw fail(ADMIN_ONLY);
+  if (administered.length > 1) throw fail("Your account administers more than one agency, which is not supported yet.");
+  return { agencyId: administered[0]!.agency_id };
 }
 
 const RECORDS = {

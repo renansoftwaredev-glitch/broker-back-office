@@ -2,6 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { positiveInt } from "@/lib/ids";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { ROLES, type Role } from "@/lib/team/users";
 
 // A route id ("12") as a number; anything else is a 404.
 export const parseId = (raw: string): number => positiveInt(raw) ?? notFound();
@@ -40,8 +41,8 @@ export const getClient = cache(async (clientId: number) => {
   return client ?? notFound();
 });
 
-export type MemberRole = { agency_id: number; role: "owner" | "admin" | "staff" };
-const isMemberRole = (row: { agency_id: number; role: string }): row is MemberRole => row.role === "owner" || row.role === "admin" || row.role === "staff";
+export type MemberRole = { agency_id: number; role: Role };
+const isMemberRole = (row: { agency_id: number; role: string }): row is MemberRole => (ROLES as readonly string[]).includes(row.role);
 
 // The signed-in user's role in each agency they belong to, through the RLS client. One query per request. A role this code does not know
 // is left out, so it grants nothing.
@@ -55,6 +56,13 @@ export const getMemberRoles = cache(async (): Promise<MemberRole[]> => {
 // only decides what to show.
 export const canManageBilling = (roles: MemberRole[], agencyId?: number): boolean =>
   roles.some((member) => (member.role === "owner" || member.role === "admin") && (agencyId === undefined || member.agency_id === agencyId));
+
+// The signed-in user's role in the given agency (per-client UI passes the client's agency_id), or without one the strongest role across
+// their memberships; null when there is none. Decides what to show only: the database enforces the roles.
+export const getAgencyRole = cache(async (agencyId?: number): Promise<Role | null> => {
+  const roles = (await getMemberRoles()).filter((member) => agencyId === undefined || member.agency_id === agencyId);
+  return ROLES.find((role) => roles.some((member) => member.role === role)) ?? null;
+});
 
 // The clients the user can see, by name. One query per request, shared by the app shell's sidebar and the client list. The raw result is
 // returned so that each caller decides what a failure means: the list shows the error page, the sidebar goes on with no clients.

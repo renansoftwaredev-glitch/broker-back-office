@@ -54,10 +54,11 @@ test("an assignee outside the agency team is refused; a colleague is accepted", 
   fake.ok("clients.select", { agency_id: 3 });
   fake.ok("agency_members.select", []);
   const refused = await createTask({ client_id: 7, title: "x", assignee_user_id: STRANGER });
-  expect(refused).toEqual({ ok: false, error: "Check the highlighted fields.", fieldErrors: { assignee_user_id: "Not a team member" } });
+  expect(refused).toEqual({ ok: false, error: "Check the highlighted fields.", fieldErrors: { assignee_user_id: "Not a team member for this client" } });
   expect(fake.all("tasks.insert")).toHaveLength(0);
 
-  fake.ok("agency_members.select", [{ user_id: COLLEAGUE }]);
+  fake.ok("agency_members.select", [{ user_id: COLLEAGUE, role: "staff" }]);
+  fake.ok("client_assignments.select", [{ user_id: COLLEAGUE }]); // staff need an assignment to the client
   expect(await createTask({ client_id: 7, title: "x", assignee_user_id: COLLEAGUE })).toEqual({ ok: true, data: { id: 31 } });
 });
 

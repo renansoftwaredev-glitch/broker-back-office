@@ -63,6 +63,8 @@ insert into proposals (client_id, opportunity_id) select client_id, id from oppo
 insert into proposal_versions (proposal_id, client_id, version, content, valid_until) select id, client_id, 1, '{"v":1}', current_date from proposals;
 -- S is staff and reaches only the clients assigned to it: A
 insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'A';
+-- written by definer functions and triggers only (the clients inserts above already wrote client.created rows; this one is explicit)
+insert into audit_log (agency_id, client_id, action) select agency_id, id, 'client.updated' from clients where name = 'A';
 
 create temp table fx as
 select
@@ -313,7 +315,7 @@ select is(
      and (select coalesce(string_agg(distinct p.cmd, ',' order by p.cmd), '')
           from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname)
          <> case
-              when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments') then 'SELECT'
+              when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'audit_log') then 'SELECT'
               when c.relname in ('sync_jobs', 'proposal_versions') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals') then 'INSERT,SELECT,UPDATE'
               else 'DELETE,INSERT,SELECT,UPDATE'

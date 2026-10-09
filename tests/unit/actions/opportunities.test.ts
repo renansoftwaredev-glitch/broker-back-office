@@ -83,7 +83,7 @@ test("an owner outside the agency team is refused", async () => {
   fake.ok("clients.select", { agency_id: 3 });
   fake.ok("agency_members.select", []);
   const result = await createOpportunity({ ...base, owner_user_id: STRANGER });
-  expect(result).toMatchObject({ ok: false, fieldErrors: { owner_user_id: "Not a team member" } });
+  expect(result).toMatchObject({ ok: false, fieldErrors: { owner_user_id: "Not a team member for this client" } });
   expect(fake.all("opportunities.insert")).toHaveLength(0);
 });
 
@@ -142,7 +142,7 @@ test("update validates the owner like create", async () => {
   fake.ok("agency_members.select", []);
   expect(await updateOpportunity({ client_id: 7, id: 21, owner_user_id: STRANGER })).toMatchObject({
     ok: false,
-    fieldErrors: { owner_user_id: "Not a team member" },
+    fieldErrors: { owner_user_id: "Not a team member for this client" },
   });
   expect(fake.all("opportunities.update")).toHaveLength(0);
 });

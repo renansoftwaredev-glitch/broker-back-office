@@ -111,21 +111,23 @@ test("bad phone, email and ids are field errors, found before anything touches t
 
 test("an owner who is not on the client's agency team is refused", async () => {
   fake.ok("clients.select", { agency_id: 3 });
-  fake.ok("agency_members.select", [{ user_id: COLLEAGUE }]);
+  fake.ok("agency_members.select", [{ user_id: COLLEAGUE, role: "staff" }]);
   const result = await createContact({ client_id: 7, first_name: "Ann", owner_user_id: STRANGER });
-  expect(result).toEqual({ ok: false, error: "Check the highlighted fields.", fieldErrors: { owner_user_id: "Not a team member" } });
+  expect(result).toEqual({ ok: false, error: "Check the highlighted fields.", fieldErrors: { owner_user_id: "Not a team member for this client" } });
   expect(fake.all("contacts.insert")).toHaveLength(0);
 });
 
-test("an owner on the team is accepted; the lookup is scoped to the client's agency", async () => {
+test("an owner on the team is accepted; the lookup is scoped to the client's agency and the client", async () => {
   fake.ok("clients.select", { agency_id: 3 });
-  fake.ok("agency_members.select", [{ user_id: COLLEAGUE }]);
+  fake.ok("agency_members.select", [{ user_id: COLLEAGUE, role: "staff" }]);
+  fake.ok("client_assignments.select", [{ user_id: COLLEAGUE }]);
   const result = await createContact({ client_id: 7, first_name: "Ann", owner_user_id: COLLEAGUE });
   expect(result).toEqual({ ok: true, data: { id: 5 } });
   expect(fake.one("clients.select").filters).toContainEqual(["eq", "id", 7]);
   expect(fake.one("agency_members.select").filters).toEqual(
     expect.arrayContaining([["eq", "agency_id", 3], ["in", "user_id", [COLLEAGUE]]]),
   );
+  expect(fake.one("client_assignments.select").filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["in", "user_id", [COLLEAGUE]]]));
   expect(fake.one("contacts.insert").payload).toMatchObject({ owner_user_id: COLLEAGUE });
 });
 
@@ -133,6 +135,7 @@ test("owning a contact yourself needs no team lookup", async () => {
   await createContact({ client_id: 7, first_name: "Ann", owner_user_id: ME });
   expect(fake.all("clients.select")).toHaveLength(0);
   expect(fake.all("agency_members.select")).toHaveLength(0);
+  expect(fake.all("client_assignments.select")).toHaveLength(0);
   expect(fake.one("contacts.insert").payload).toMatchObject({ owner_user_id: ME });
 });
 
@@ -239,7 +242,7 @@ test("an owner outside the team is refused on update too", async () => {
   fake.ok("clients.select", { agency_id: 3 });
   fake.ok("agency_members.select", []);
   const result = await updateContact({ client_id: 7, id: 5, owner_user_id: STRANGER });
-  expect(result).toMatchObject({ ok: false, fieldErrors: { owner_user_id: "Not a team member" } });
+  expect(result).toMatchObject({ ok: false, fieldErrors: { owner_user_id: "Not a team member for this client" } });
   expect(fake.all("contacts.update")).toHaveLength(0);
 });
 

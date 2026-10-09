@@ -31,7 +31,8 @@ beforeEach(() => {
   adminFake.reset();
   mocks.getLocation.mockReset().mockResolvedValue({ id: "loc123", name: "Acme HVAC" });
   mocks.createGhlClient.mockReset().mockReturnValue({ getLocation: mocks.getLocation });
-  fake.ok("clients.select", { id: 7 });
+  fake.ok("clients.select", { agency_id: 3 });
+  fake.ok("agency_members.select", { role: "admin" });
   adminFake.ok("rpc.ghl_connection_save", null);
 });
 
@@ -45,15 +46,29 @@ test("saves the connection: checks the caller's access, checks the token with GH
   const result = await connect();
   expect(result).toEqual({ ok: true, data: { locationName: "Acme HVAC" } });
 
-  // the caller's own client (row-level security) is used for the access check, and for nothing else
-  expect(fake.calls.map((c) => c.key)).toEqual(["clients.select"]);
+  // the caller's own client (row-level security) is used for the owner/admin check, and for nothing else
+  expect(fake.calls.map((c) => c.key)).toEqual(["clients.select", "agency_members.select"]);
   expect(fake.one("clients.select").filters).toContainEqual(["eq", "id", 7]);
+  expect(fake.one("agency_members.select").filters).toEqual(expect.arrayContaining([["eq", "agency_id", 3], ["eq", "user_id", "user-1"]]));
 
   // GHL is asked with the token and location from the form; the base URL is the client's own default (GHL_BASE_URL)
   expect(mocks.createGhlClient).toHaveBeenCalledWith({ token: TOKEN, locationId: "loc123" });
   // the service role makes one call, which writes the Vault secret and the connection row in one transaction
   expect(adminFake.calls.map((c) => c.key)).toEqual(["rpc.ghl_connection_save"]);
-  expect(adminFake.one("rpc.ghl_connection_save").payload).toEqual({ p_client_id: 7, p_location_id: "loc123", p_token: TOKEN });
+  expect(adminFake.one("rpc.ghl_connection_save").payload).toEqual({ p_client_id: 7, p_location_id: "loc123", p_token: TOKEN, p_actor: "user-1" });
+});
+
+test("saveGhlConnection passes p_actor = session user", async () => {
+  fake.user = { id: "owner-9" };
+  await connect();
+  expect(adminFake.one("rpc.ghl_connection_save").payload).toMatchObject({ p_actor: "owner-9" });
+});
+
+test("saveGhlConnection refuses staff before calling GHL", async () => {
+  fake.ok("agency_members.select", { role: "staff" });
+  expect(await connect()).toEqual({ ok: false, error: "Only owners and admins can do this." });
+  expect(mocks.createGhlClient).not.toHaveBeenCalled();
+  expect(adminFake.calls).toHaveLength(0);
 });
 
 test("the token is stored in Vault only: not in the connection row, the result or the logs", async () => {
@@ -64,9 +79,9 @@ test("the token is stored in Vault only: not in the connection row, the result o
   for (const spy of logs) expect(spy).not.toHaveBeenCalled();
 });
 
-test("a client the caller cannot see is 'Client not found' and GHL is never called", async () => {
+test("a client the caller cannot see is refused like staff, and GHL is never called", async () => {
   fake.ok("clients.select", null);
-  expect(await connect()).toEqual({ ok: false, error: "Client not found" });
+  expect(await connect()).toEqual({ ok: false, error: "Only owners and admins can do this." });
   expect(mocks.createGhlClient).not.toHaveBeenCalled();
   expect(adminFake.calls).toHaveLength(0);
 });
