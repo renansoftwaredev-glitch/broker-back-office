@@ -4,7 +4,7 @@ import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data
 export default async function SettingsLayout({ children, params }: LayoutProps<"/clients/[clientId]/settings">) {
   const clientId = parseId((await params).clientId);
   const [roles, client] = await Promise.all([getMemberRoles(), getClient(clientId)]);
-  const billing = canManageBilling(roles, client.agency_id);
+  const billing = canManageBilling(roles, client.agency_id); // owners and admins: the Access and Billing tabs
   return (
     <div className="flex flex-col gap-6">
       <h1 className="page-title">Settings</h1>

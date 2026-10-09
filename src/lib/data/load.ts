@@ -64,6 +64,15 @@ export const getAgencyRole = cache(async (agencyId?: number): Promise<Role | nul
   return ROLES.find((role) => roles.some((member) => member.role === role)) ?? null;
 });
 
+// The signed-in user's powers on one client (Funding Task 1): admin (an owner or admin of its agency), money and vault (an owner or admin,
+// or staff with that grant on the client). All false without MFA or access. One call per client and request. Decides what to show only:
+// the database enforces the same rules.
+export const getClientPowers = cache(async (clientId: number): Promise<{ admin: boolean; money: boolean; vault: boolean }> => {
+  const supabase = await createServerSupabase();
+  const [powers] = rows(await supabase.rpc("client_powers", { p_client_id: clientId }), "load your access to the client");
+  return { admin: !!powers?.admin, money: !!powers?.money, vault: !!powers?.vault };
+});
+
 // The clients the user can see, by name. One query per request, shared by the app shell's sidebar and the client list. The raw result is
 // returned so that each caller decides what a failure means: the list shows the error page, the sidebar goes on with no clients.
 // `agencies(is_demo)` rides along (a to-one embed, filtered by the agencies select policy) so the shell can label a demo workspace

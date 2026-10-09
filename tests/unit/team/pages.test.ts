@@ -107,3 +107,14 @@ test("the Audit log names each action in words with its code, and lists the chan
   expect(page).not.toContain("role:"); // a team row is not expanded
   expect(state.team).toHaveBeenCalledOnce();
 });
+
+test("a grant row names the member and the grant, never the bare user id (Funding Task 1)", async () => {
+  const grant = (id: number, action: string, user: string, before: unknown, after: unknown) => ({
+    id, created_at: "2026-10-09T12:00:00Z", actor_user_id: ME, client_id: 7, action, object_type: "client_grant", object_id: user, before, after,
+  });
+  const GONE = "99999999-9999-9999-9999-999999999999";
+  fake.ok("audit_log.select", [grant(1, "grant.added", OTHER, null, { grant: "vault" }), grant(2, "grant.removed", GONE, { grant: "money" }, null)]);
+  const page = text(await audit());
+  for (const words of ["Gave access", "Removed access", "owner@example.com (vault)", "Former member (money)"]) expect(page).toContain(words);
+  expect(page).not.toContain(GONE);
+});

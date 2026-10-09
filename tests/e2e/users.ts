@@ -200,6 +200,18 @@ export async function assignClients(email: string, clientIds: number[]): Promise
   if (error) throw error;
 }
 
+// Gives an assigned staff member the money or vault grant on a client, as an owner or admin would on its Access settings page (Funding
+// Task 1). The member must already be assigned to the client: a grant needs its assignment (the insert fails otherwise). Grants already
+// held stay as they are.
+export async function grantAccess(clientId: number, email: string, grants: ("money" | "vault")[]): Promise<void> {
+  const admin = adminClient();
+  const user = await findUserByEmail(admin, email);
+  if (!user) throw new Error(`No user ${email} to give access`);
+  const rows = grants.map((kind) => ({ client_id: clientId, user_id: user.id, kind }));
+  const { error } = await admin.from("client_grants").upsert(rows, { onConflict: "client_id,user_id,kind", ignoreDuplicates: true });
+  if (error) throw error;
+}
+
 // The user (recreated with a fresh random password) as an admin or staff member of this agency, staff with the given clients of it. The
 // agency must already exist.
 export async function addMemberToAgency(email: string, agencyId: number, role: "admin" | "staff", clientIds: number[] = []): Promise<{ email: string; password: string }> {

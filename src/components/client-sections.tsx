@@ -21,13 +21,13 @@ export function ClientBreadcrumb({ clientId, name }: { clientId: number; name: s
 // A row of tabs on a hairline, always one line: when the window is too narrow the row scrolls inside itself. The hairline is an inset
 // shadow (the tab's brass underline is painted over it, and nothing hangs outside the row to be clipped), and a tab's focus outline is
 // drawn inside the tab, so the row's own scrolling cannot cut it off. The link to the page being shown is marked as the current page.
-// Billing is the last tab, for owners and admins only (`billing`).
+// Access and Billing are the last tabs, for owners and admins only (`billing`).
 export function SettingsSections({ clientId, billing }: { clientId: number; billing: boolean }) {
   const pathname = usePathname();
   const base = `/clients/${clientId}/settings`;
   return (
     <nav aria-label="Settings pages" className="flex flex-nowrap gap-x-5 overflow-x-auto text-sm shadow-[inset_0_-1px_0_var(--border)]">
-      {["Locations", "Fields", "Pipelines", "Tags", "GHL", "Sync", ...(billing ? ["Billing"] : [])].map((text) => {
+      {["Locations", "Fields", "Pipelines", "Tags", "GHL", "Sync", ...(billing ? ["Access", "Billing"] : [])].map((text) => {
         const href = `${base}/${text.toLowerCase()}`;
         return (
           <Link key={href} href={href} aria-current={pathname === href ? "page" : undefined} className="tab-link shrink-0 rounded-sm whitespace-nowrap focus-visible:-outline-offset-2 aria-[current=page]:font-medium">

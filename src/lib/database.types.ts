@@ -175,6 +175,32 @@ isOneToOne: true
       referencedColumns: ["id"]
     }
                   ]
+                },"client_grants": {
+                  Row: {
+                    "client_id": number,"created_at": string,"created_by": string | null,"id": number,"kind": string,"updated_at": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"kind": string,"updated_at"?: string,"user_id": string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"kind"?: string,"updated_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "client_grants_assignment_fkey"
+      columns: ["client_id","user_id"]
+isOneToOne: false
+      referencedRelation: "client_assignments"
+      referencedColumns: ["client_id","user_id"]
+    },{
+      foreignKeyName: "client_grants_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"clients": {
                   Row: {
                     "agency_id": number,"created_at": string,"id": number,"name": string,"pack_key": string | null,"pack_version": number | null,"status": string,"tag_options": (string)[],"timezone": string,"updated_at": string
@@ -655,6 +681,11 @@ isOneToOne: false
         isOneToOne: false
         isSetofReturn: true
       } },
+"client_powers":
+{ Args: { "p_client_id": number }; Returns: {
+              "admin": boolean,"money": boolean,"vault": boolean
+            }[]
+                           },
 "contacts_in_segment":
 { Args: { "p_client_id": number,"p_filter": Json }; Returns: {
               "client_id": number,
@@ -693,6 +724,9 @@ isOneToOne: false
                            },
 "ghl_token_read":
 { Args: { "p_client_id": number }; Returns: string
+                           },
+"grant_set":
+{ Args: { "p_client_id": number,"p_grant": string,"p_on": boolean,"p_user_id": string }; Returns: undefined
                            },
 "import_contacts":
 { Args: { "p_client_id": number,"p_fill_only"?: boolean,"p_rows": Json }; Returns: {

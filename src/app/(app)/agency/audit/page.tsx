@@ -77,10 +77,13 @@ export default async function AuditLogPage({ searchParams }: PageProps<"/agency/
   const emails = new Map(members.map((m) => [m.userId, m.email]));
   const clientNames = new Map(clients.map((c) => [c.id, c.name]));
   const who = (id: string | null) => (id === null ? "System" : (emails.get(id) ?? "Former member"));
-  // A team row names the member it is about; any other row its table and id.
+  // A team row names the member it is about, a grant row the member and the grant (object_id is their user id); any other row its table
+  // and id.
   const object = (entry: (typeof found)[number]) => {
     const subject = [entry.after, entry.before].find((side) => side && typeof side === "object" && !Array.isArray(side) && typeof side.user_id === "string");
     if (entry.object_type === "agency_members" && subject) return who((subject as { user_id: string }).user_id);
+    const grant = [entry.after, entry.before].find((side) => side && typeof side === "object" && !Array.isArray(side) && typeof side.grant === "string");
+    if (entry.object_type === "client_grant" && entry.object_id && grant) return `${who(entry.object_id)} (${(grant as { grant: string }).grant})`;
     return [entry.object_type?.replaceAll("_", " "), entry.object_id && `#${entry.object_id}`].filter(Boolean).join(" ");
   };
   const filters = { member, client: client && String(client), area: area === "all" ? null : area, from, to };

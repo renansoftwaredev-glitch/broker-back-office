@@ -128,7 +128,7 @@ $$;
 -- the client tables only owners and admins read (assigned staff do not), as far as they exist yet
 create function pg_temp.admin_only() returns text[] language sql as $$
   select coalesce(array_agg(t order by t collate "C"), '{}')
-  from unnest(array['audit_log', 'client_billing', 'contact_merges', 'proposal_versions', 'proposals']) t
+  from unnest(array['audit_log', 'client_billing', 'client_grants', 'contact_merges', 'proposal_versions', 'proposals']) t
   where to_regclass('public.' || t) is not null
 $$;
 
@@ -181,6 +181,11 @@ insert into client_assignments (agency_id, client_id, user_id)
   union all select agency1, a, s2 from fx
   union all select agency1, b, s2 from fx
   union all select agency2, c, m2 from fx;
+-- client_grants rows need their assignment (and go with it), so they come after the assignments above: S2 on A and B, M2 on C
+insert into client_grants (client_id, user_id, kind)
+  select a, s2, 'money' from fx
+  union all select b, s2, 'money' from fx
+  union all select c, m2, 'vault' from fx;
 
 select is(pg_temp.tables_without_fixture(), '{}'::text[], 'every client table has a fixture row for A, B and C');
 

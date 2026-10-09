@@ -16,6 +16,7 @@ end $$;
 -- Fixtures (superuser; rolled back at the end). Two agencies, one client each (A and C),
 -- one row in every public table per client, two packs.
 -- M  = owner of agency 1 (owns client A)   S = staff of agency 1, assigned to A   D = admin of agency 1
+-- G  = staff of agency 1, assigned to A, with the money grant on A (the client_grants fixture; S stays grant-free)
 -- M2 = owner of agency 2 (owns client C)
 -- O  = outsider, member of no agency
 -- Every public table needs a fixture row so the "member sees every table" check is a real positive control.
@@ -24,7 +25,8 @@ insert into auth.users (id) values
   ('22222222-2222-2222-2222-222222222222'),
   ('33333333-3333-3333-3333-333333333333'),
   ('44444444-4444-4444-4444-444444444444'),
-  ('55555555-5555-5555-5555-555555555555');
+  ('55555555-5555-5555-5555-555555555555'),
+  ('66666666-6666-6666-6666-666666666666');
 insert into agencies (name) values ('agency-1'), ('agency-2');
 insert into agency_members (agency_id, user_id, role)
   select a.id, v.u::uuid, v.r
@@ -33,6 +35,7 @@ insert into agency_members (agency_id, user_id, role)
     ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'),
     ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'),
     ('agency-1', '55555555-5555-5555-5555-555555555555', 'admin'),
+    ('agency-1', '66666666-6666-6666-6666-666666666666', 'staff'),
     ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r) on v.n = a.name;
 insert into clients (agency_id, name) select id, case name when 'agency-1' then 'A' else 'C' end from agencies where name in ('agency-1', 'agency-2');
 insert into locations (client_id, name) select id, 'loc' from clients;
@@ -61,8 +64,12 @@ insert into client_billing (client_id) select id from clients;
 insert into agency_offer (agency_id) select id from agencies;
 insert into proposals (client_id, opportunity_id) select client_id, id from opportunities;
 insert into proposal_versions (proposal_id, client_id, version, content, valid_until) select id, client_id, 1, '{"v":1}', current_date from proposals;
--- S is staff and reaches only the clients assigned to it: A
-insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'A';
+-- S and G are staff and reach only the clients assigned to them: A
+insert into client_assignments (agency_id, client_id, user_id)
+  select agency_id, id, u.u::uuid from clients, (values ('44444444-4444-4444-4444-444444444444'), ('66666666-6666-6666-6666-666666666666')) u (u)
+  where name = 'A';
+-- G holds the money grant on A (written by grant_set only; superuser here)
+insert into client_grants (client_id, user_id, kind) select id, '66666666-6666-6666-6666-666666666666', 'money' from clients where name = 'A';
 -- written by definer functions and triggers only (the clients inserts above already wrote client.created rows; this one is explicit)
 insert into audit_log (agency_id, client_id, action) select agency_id, id, 'client.updated' from clients where name = 'A';
 
@@ -139,7 +146,7 @@ select is(
 select is((select count(*) from contacts), 1::bigint, 'member sees only their own agency''s contacts');
 select is(
   (select array[(select count(*) from agencies), (select count(*) from agency_members), (select count(*) from clients)]),
-  array[1, 3, 1]::bigint[], 'member sees only their own agency, its members and its clients');
+  array[1, 4, 1]::bigint[], 'member sees only their own agency, its members (M, S, D, G) and its clients');
 select is((select count(*) from packs), (select packs from fx), 'member with MFA can read all packs');
 
 -- isolation on every client table, not just a sample
@@ -285,17 +292,19 @@ select is(
   (select array_agg(has_function_privilege(r.role, f.sig, 'execute') order by f.sig, r.role)
    from (values ('private.accessible_client_ids()'), ('private.admin_agency_ids()'), ('private.admin_client_ids()'), ('private.agency_ids_with_role(text[])'),
                 ('private.has_client_access(bigint)'), ('private.is_agency_admin(bigint)'), ('private.is_agency_member(bigint)'), ('private.is_any_agency_member()'),
-                ('private.is_client_admin(bigint)'), ('private.require_client_access(bigint)'), ('private.require_client_admin(bigint)')) f (sig)
+                ('private.is_client_admin(bigint)'), ('private.money_client_ids()'), ('private.require_client_access(bigint)'), ('private.require_client_admin(bigint)'),
+                ('private.vault_client_ids()')) f (sig)
    cross join (values ('anon'), ('authenticated')) r (role)),
-  array[false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true],
+  array[false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true],
   'access helpers are executable by authenticated only');
 select is(
   (select count(*) from pg_proc p
    where p.pronamespace = 'private'::regnamespace
      and p.proname in ('accessible_client_ids', 'admin_agency_ids', 'admin_client_ids', 'agency_ids_with_role', 'has_client_access', 'is_agency_admin',
-                       'is_agency_member', 'is_any_agency_member', 'is_client_admin', 'require_client_access', 'require_client_admin')
+                       'is_agency_member', 'is_any_agency_member', 'is_client_admin', 'money_client_ids', 'require_client_access', 'require_client_admin',
+                       'vault_client_ids')
      and p.prosecdef and p.provolatile = 's' and p.proconfig @> array['search_path=""']),
-  11::bigint, 'access helpers are stable security definer with an empty search_path');
+  13::bigint, 'access helpers are stable security definer with an empty search_path');
 -- client_ids_of takes any user id (granted, it would list another member's clients); the backfill writes. Neither is granted.
 select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
            from unnest(array['private.backfill_client_assignments()', 'private.client_ids_of(uuid)']) f, unnest(array['anon', 'authenticated']) r),
@@ -315,7 +324,7 @@ select is(
      and (select coalesce(string_agg(distinct p.cmd, ',' order by p.cmd), '')
           from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname)
          <> case
-              when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'audit_log') then 'SELECT'
+              when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'audit_log', 'client_grants') then 'SELECT'
               when c.relname in ('sync_jobs', 'proposal_versions') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals') then 'INSERT,SELECT,UPDATE'
               else 'DELETE,INSERT,SELECT,UPDATE'
