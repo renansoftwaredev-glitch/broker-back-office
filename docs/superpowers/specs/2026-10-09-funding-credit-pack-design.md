@@ -424,3 +424,9 @@ Bracketed numbers point to the research files' own lists (CD §12, DL §10).
 ## Renan's answers (2026-10-09)
 
 Approved as written, with every recommended default in "Decisions for Renan" (two client accounts; phases F1–F4 before the automation engine; the vault in Trifecta; Dave as staff with money and vault grants; Ashley as a partner limited to assigned deals with grants ending at close or an end date; the 40% split on collected fees; 10% of the disbursed amount, editable, with no automatic fee on SBA, card products or lenders that bar it; Authorize.net for both businesses; GHL texts for status, documents, stips and appointments only; SmartCredit by file import and a partner-API request to ConsumerDirect; the brief's products first; credit repair charged after each service with no monthly plan for now; apply first to programs with no published volume minimum; the threshold defaults as labelled assumptions; the retention periods with counsel confirming).
+
+### Correction (Renan, 2026-10-09, supersedes Decisions 4–6 above)
+
+- **Dave Burgio is Renan's business partner:** he is an **owner** of the funding and credit accounts, with full access (money, vault, settings), not staff with grants.
+- **Ashley is removed entirely.** Trifecta handles every lender submission itself. No partner lane, no partner role, no partner login, no 40% split, no payouts owed to a partner. The client fee and lender commissions are 100% Trifecta's.
+- Everything the spec built around the partner (the `partner` role and its functions, partner grants, split fields, "payouts owed", partner RLS tests) is dropped from scope.
