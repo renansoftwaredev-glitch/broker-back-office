@@ -18,16 +18,16 @@
 
 **Amendments (2026-10-09), folded into the task text so each brief carries them:**
 - **A1 Correction.** Dave Burgio is an **owner** with full access. Ashley is removed: no `partner` role, no partner functions or grants, no partner login, no split fields, no 40% split, no "payouts owed", no partner RLS tests. The client fee and lender commissions are 100% Trifecta's. `package_check` item 1 loses its partner clause; the "Lender side" deal field is dropped; Funding HQ has no partner tiles.
-- **A2 Build order.** "Team & roles" (GHL parity plan Tasks 19, 20 and 24) runs after the Proposal Generator and before F. F consumes, and does not create: `client_assignments`, the changed `private.accessible_client_ids()`, `private.admin_client_ids()`, `private.admin_agency_ids()`, `private.require_client_access(bigint)`, `private.require_client_admin(bigint)` (`CR007` for staff), `audit_log` (actions match `^[a-z_]+(\.[a-z_]+)+$`, at most 100 characters; no fixed list), `private.audit(p_agency_id bigint, p_client_id bigint, p_action text, p_object_type text, p_object_id text, p_before jsonb, p_after jsonb, p_actor uuid)`, `CODE_MESSAGES`, `requireClientAdmin`, `requireAgencyAdmin`, `getAgencyRole(agencyId?: number)`, `getClientTeam`, the Team and Audit log screens, and `createMember(email, { role, clientIds })` in `tests/e2e/users.ts`. The vault and money grants build on those roles. Dave's login is created by Renan on the Team page.
+- **A2 Build order.** "Team & roles" (GHL parity plan Tasks 19, 20 and 24) runs after the Proposal Generator and before F. F consumes, and does not create: `client_assignments`, the changed `private.accessible_client_ids()`, `private.admin_client_ids()`, `private.admin_agency_ids()`, `private.require_client_access(bigint)`, `private.require_client_admin(bigint)` (`CR007` for staff), `audit_log` (actions match `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`, at most 100 characters; no fixed list in the database, but every code the database writes has words in `AUDIT_LABELS` (`src/lib/audit/labels.ts`) and in the `CODES` list of `tests/unit/audit/labels.test.ts`, an exact-key test), `private.audit(p_agency_id bigint, p_client_id bigint, p_action text, p_object_type text, p_object_id text, p_before jsonb, p_after jsonb, p_actor uuid)` (no grant to any role: callable only from definer functions and triggers owned by postgres; only the superuser writes `audit_log` rows by hand in pgTAP; the settings audit skips clients created in the same transaction, so a test that reads those rows back-dates its clients), `CODE_MESSAGES` (its test checks presence, so F adds codes without touching `team-check.test.ts`), `requireClientAdmin`, `requireAgencyAdmin`, `getAgencyRole(agencyId?: number)`, `getClientTeam`, the Team and Audit log screens, and `createMember(email, { role, clientIds })` in `tests/e2e/users.ts`. The vault and money grants build on those roles. Dave's login is created by Renan on the Team page.
 
 ## Before Task 1
 
-- Work on branch `feat/funding-credit-pack`, created from `main` **after** the Proposal Generator (Tasks 1–13) and Team & roles (parity Tasks 19, 20, 24) are merged. The automation engine is **not** built: no task uses `send_gate`, providers, `enrollment_events` or `src/lib/automation/**`.
+- Work on branch `feat/funding-credit`, created from `main` at `094f895`, after the Proposal Generator (Tasks 1–13, merged at `7fc0179`) and Team & roles (parity Tasks 19, 20, 24, merged at `094f895`). Pre-flight: `.superpowers/sdd/2026-10-09-funding-credit-pack/preflight.md` (findings FC1–FC53 are folded into the task text below; rulings FR1–FR7 are the controller's). The automation engine is **not** built: no task uses `send_gate`, providers, `enrollment_events` or `src/lib/automation/**`.
 - **Execution:** subagent-driven. Tasks run strictly in sequence, 1 → 35, one at a time, in one worktree: there is one local database and one e2e port (3000), and most tasks reset the database. Each phase (F1: Tasks 1–15, F2: 16–25, F3: 26–29, F4: 30–34) ends with a full gate in its last task; Task 35 runs the final gate.
 - **Ruling 54.** This plan appends ruling 54, the next free number after 53 (Proposal Generator 52, engine 53). Team & roles appends no numbered ruling (its decisions are PF and TR rulings in the parity ledger, pre-flight F5), so the number stays 54. Tell the parity ledger its next ruling takes the number after it.
 - **Codes.** F uses `CR020`–`CR031` (§ "Error codes" below); parity uses `CR004` (existing: GHL sync job queued or running) and `CR005`–`CR015` (parity rulings PF1 and TR1: §9 of the parity spec shifted up by one). A staff member refused by `private.require_client_admin` gets **`CR007`** ("Only owners and admins can do this."); `42501` means the client is not reachable.
 - Local Supabase must be running. After every migration run `npm run gen:types`. Pack content keeps `version: 1` (ruling 17); a task that changes packs re-seeds with `npx supabase db reset && npm run seed:packs`.
-- `VAULT_KEK_V1` for local work: a local-only key the implementer writes into `.env.local` (never committed) with `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`. `.env.example` gets the empty line `VAULT_KEK_V1=` with a comment (Task 8).
+- `VAULT_KEK_V1` in tests: no test depends on `.env.local` for it, and no agent reads or edits `.env.local`. `playwright.config.ts` sets `process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64")` and passes it in `webServer.env`, as it does for `WORKER_SECRET` (Task 8); integration tests set `process.env.VAULT_KEK_V1 ??= …` at the top of their file; unit tests set it in the test. Only `npm run dev` and `npm run demo:seed` need it in `.env.local`, which Renan adds before Task 35 (For Renan 6). `.env.example` gets the empty line `VAULT_KEK_V1=` with a comment (Task 8).
 
 ## Global Constraints
 
@@ -56,12 +56,26 @@ From the spec (verbatim):
 From the rulings and earlier plans (binding):
 - Create migrations only with `npx supabase migration new <name>`; the plan writes `<stamp>_<name>.sql`. A change to an existing function is a new migration with `create or replace`.
 - Functions use `set search_path = ''` and schema-qualified names. Definer helpers live in `private`, are `stable security definer`, check `aal2`, revoke execute from `public, anon, authenticated` and grant only what they need (rulings 8, 11, 12). User-called definer RPCs live in `public`, start with `private.require_client_access` or `private.require_client_admin`, revoke from `public, anon` and grant to `authenticated`. Service-role functions take `p_client_id` first (so `scopedDb.rpc` can call them), revoke from `public, anon, authenticated` and grant to `service_role`.
+- **Definer or invoker (FC1).** The `private` schema is closed to every API role (`schema.test.sql` "private schema is closed to API roles") and `private.audit` has no grant. So: every trigger function is `private.<name>() returns trigger`, `security definer`, `set search_path = ''`, owned by postgres, execute revoked from `public, anon, authenticated` (the `private.guard_deal_delete` pattern); every service-role function, and every user-called function that writes a table its caller has no write grant on or calls a `private.*` function, is `security definer`. Only functions that touch nothing but tables their caller may already use stay `security invoker` (Task 11's `document_link_create`, `document_request_review`; Task 7's `vault_open_bursts`; Task 28's three). An invoker version passes superuser pgTAP fixtures and fails for `authenticated` in the app.
+- **pgTAP and `private.*` (FC2).** An assertion that calls a `private.*` function directly runs after `reset role` (as the superuser), or the expected value is computed into `fx` before the role switch: `authenticated` has no usage on `private`.
 - Policies use `client_id = any (array(select private.<helper>()))` (ruling 8). Tables start closed; every grant is explicit (rulings 6, 7, 11).
 - Every new public table gets, in its own task: a fixture row in `rls.test.sql`, its policy verbs in the `rls.test.sql` verb `case` and its grant line in the `schema.test.sql` grant-matrix `case` (each only when it differs from the default full set; after Team & roles each branch of that `case` returns the whole expected string, `service_role` part included), fixture rows for clients A, B and C in `access.test.sql`, and, when assigned staff without a grant cannot read it, its name in the hidden-table list `pg_temp.admin_only()` of `access.test.sql` (Team & roles starts it as `{audit_log, client_billing, contact_merges, proposal_versions, proposals}`). Both fixture files stay in use: parity ruling TR2 keeps `rls.test.sql`'s fixtures and per-table checks, and `access.test.sql` holds the A/B/C loop. Every table has `created_at`, `updated_at` and the `set_updated_at` trigger, and every foreign key is covered by an index (`schema.test.sql` guards).
-- Every new pgTAP file opens with `begin;`, then `select plan(n);`, then the exact guard block that `tests/unit/scripts/pgtap-guard.test.ts` checks (copy it from `supabase/tests/rls.test.sql`). Fixture ids go in temp table `fx` with `grant select on fx to authenticated`. Roles switch with `set local request.jwt.claims` and `set local role authenticated`, with the UUIDs of `rls.test.sql`: M owner `1111…`, M2 `2222…` (agency 2), O outsider `3333…`, S staff `4444…` (assigned to A by the `client_assignments` fixture row parity Task 19 adds to `rls.test.sql`; no grants), D admin `5555…`, plus **G** `66666666-6666-6666-6666-666666666666`, staff assigned to A with the `money` and `vault` grants. A fresh-MFA claim is `{"sub": …, "aal": "aal2", "amr": [{"method": "totp", "timestamp": <epoch seconds>}]}`.
+- **Guard lines per F table (FC3).** `rls.test.sql`'s verb `case` (`:317–322`) and `schema.test.sql`'s grant `case` (`:125–134`) compare whole strings. Each table joins the branch with its exact string; a new branch is added where none exists:
+
+| Tables | Policy verbs | Grant string |
+|---|---|---|
+| `client_grants`, `vault_documents`, `vault_values`, `submissions`, `handoffs` | `SELECT` | `authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE` (the `client_assignments` branch) |
+| `vault_access_log` (append-only) | `SELECT` | `authenticated:SELECT,service_role:SELECT` (the `audit_log` form; definers write it) |
+| `authorizations` (append-only) | `SELECT` | `authenticated:SELECT,service_role:INSERT,service_role:SELECT` (new branch) |
+| `authorization_texts` (immutable) | `INSERT,SELECT` | `authenticated:INSERT,authenticated:SELECT,service_role:INSERT,service_role:SELECT` (new branch) |
+| `document_links`, `document_requests`, `offers`, `deal_fees`, `commissions`, `credit_repair_charges` | `INSERT,SELECT,UPDATE` | `authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE` (the `client_billing` branch) |
+| every other F table | `DELETE,INSERT,SELECT,UPDATE` | the default (`else`) string |
+
+- **Fixture rows (FC47).** Superuser inserts fire triggers too: a fixture row is inserted after its parents and with values its table's triggers accept (Task 30's agreements before rounds, items and charges; Task 10's texts before authorizations). Agency tables (no `client_id`) get a row for agency 1 in `rls.test.sql` and join the `rows_of_client` exclusion list at `rls.test.sql:152` (Task 17).
+- Every new pgTAP file opens with `begin;`, then `select plan(n);`, then the exact guard block that `tests/unit/scripts/pgtap-guard.test.ts` checks (copy it from `supabase/tests/rls.test.sql`). Fixture ids go in temp table `fx` with `grant select on fx to authenticated`. Roles switch with `set local request.jwt.claims` and `set local role authenticated`, with the UUIDs of `rls.test.sql`: M owner `1111…`, M2 `2222…` (agency 2), O outsider `3333…`, S staff `4444…` (assigned to A by the `client_assignments` fixture row parity Task 19 adds to `rls.test.sql`; no grants), D admin `5555…`, plus **G** `66666666-6666-6666-6666-666666666666`, staff assigned to A with the `money` and `vault` grants (FC4: Task 1 adds G to `rls.test.sql` as staff of agency 1 assigned to A with one `money` grant, so `rls.test.sql:142` `array[1, 3, 1]` becomes `array[1, 4, 1]`; in `access.test.sql` `6666…` is already S2, staff assigned to A and B, so grant fixtures there use S2 and that file gets no G). A fresh-MFA claim is `{"sub": …, "aal": "aal2", "amr": [{"method": "totp", "timestamp": <epoch seconds>}]}`.
 - Server actions validate with zod (`begin`), take the actor from the session (ruling 20) and map database errors with `dbFailure` (code and message only); F's codes are added to `CODE_MESSAGES`.
-- Service-role code exists only in the files ruling 54 lists, and reaches the database through `scopedDb(admin, clientId)`. Exceptions: `resolveDocumentLink`, which reads one `document_links` row by its unique token hash; and Team & roles' `src/lib/actions/team.ts` and `src/lib/data/team.ts`, which call only `auth.admin.*` and (through `inviteToAgency`) `rpc("add_agency_member")`, both agency-scoped with no `p_client_id`, so `scopedDb` cannot carry them.
-- E2E: each spec has its own members with their own TOTP factors (rulings 29, 32); `hydrated(page)` before the first fill or click; `workers: 1`; a `test.describe.serial` file runs whole, never with `-g`.
+- Service-role code exists only in the files ruling 54 lists, and each new F file reaches the database through `scopedDb(admin, clientId)`. Exceptions (FC6): `resolveDocumentLink`, which reads one `document_links` row by its unique token hash and that link's `clients.name`; `disposeDue`'s `vault_dispose_due(p_limit)`, which lists due items across clients by design (each item is then disposed through `scopedDb`); the existing `src/lib/actions/ghl.ts` (`ghl_connection_save`) and `src/app/api/worker/route.ts`; and Team & roles' `src/lib/actions/team.ts` and `src/lib/data/team.ts`, which call `auth.admin.*` and (through `inviteToAgency` in `src/lib/team/users.ts`, which takes the client as a parameter) `rpc("add_agency_member")` and, since `43ac520`, a read of `agency_members (agency_id)` by `user_id` (`users.ts:103`), all agency-scoped with no `p_client_id`, so `scopedDb` cannot carry them.
+- E2E: each spec has its own members with their own TOTP factors (rulings 29, 32); `hydrated(page)` before the first fill or click; `workers: 1`; a `test.describe.serial` file runs whole, never with `-g`. A spec's funding or credit-repair client comes from `createPackClient(member, name, "funding" | "credit-repair")` (`tests/e2e/users.ts`) unless the test is about the New client form (FC10).
 - Stage only the task's own files (`git add <paths>`), never `git add -A`. Logs carry codes and ids only.
 - Money is integer cents; rates are basis points (`1000` = 10%); dates are `"YYYY-MM-DD"`; times are `timestamptz`.
 - Facts: every number in pack data, the program directory, the state rules and ROI blocks keeps its source and basis from `docs/research/funding/*`. No invented figure: an unstated value is `null` and shows "not stated".
@@ -137,20 +151,22 @@ From the rulings and earlier plans (binding):
 
 ```
 supabase/migrations/<stamp>_{client_grants,sensitive_guard,vault,vault_dispose,authorizations,document_links,tradelines,
-  readiness_inputs,business_calendar,funding_rules,lenders,submissions,funding_money,funding_hq,credit_repair,
-  credit_report_import,handoffs}.sql
+  readiness_inputs,business_calendar,funding_rules,lenders,lender_status,program_submit,submissions,offer_choice,
+  funding_money,funding_hq,credit_repair,credit_report_import,handoffs}.sql
 supabase/tests/{client_grants,sensitive_guard,vault,vault_dispose,authorizations,document_links,tradelines,business_calendar,
   funding_rules,lenders,submissions,funding_money,funding_hq,credit_repair,credit_report_import,handoffs}.test.sql   NEW
 supabase/tests/{rls,schema,access}.test.sql                  guards, every DB task
-src/lib/funding/{thresholds,sensitive,claims,templates,readiness,programs,match,offers,money,hq,clocks}.ts
+src/lib/funding/{thresholds,sensitive,claims,templates,readiness,programs,match,deal-facts,offers,money,hq,clocks,incidents}.ts
 src/lib/funding/program-directory.json                      T19 machine copy of DL §2.2–2.4, §3.1, §3.2
+src/lib/funding/state-rules.json                            T17 machine copy of CD §3.1
+src/lib/audit/labels.ts, tests/unit/audit/labels.test.ts    T1, T7, T21, T26 audit words (FC11)
 src/lib/vault/{crypto,files}.ts                             T6  isomorphic
 src/lib/vault/{server,link,dispose}.ts                      T8, T9, T12  server-only, service role (ruling 54)
 src/lib/actions/{grants,vault,authorizations,links,tradelines,readiness,rules,lenders,programs,submissions,offers,
   money,credit-repair,credit-reports,handoffs}.ts
 src/lib/data/load.ts                                        getClientPowers
 src/components/funding/*.tsx                                deal sections, forms, dialogs, Funding HQ panels
-src/app/(public)/d/[token]/{page,not-found}.tsx, src/app/(public)/d/[token]/{files,files/[documentId],authorizations,offers}/route.ts
+src/app/(public)/d/[token]/{layout,page,not-found}.tsx, src/app/(public)/d/[token]/{files,files/[documentId],authorizations,offers}/route.ts
 src/app/api/vault/dispose/route.ts                          T9
 src/app/(app)/clients/[clientId]/funding/{page,lenders/page,lenders/[lenderId]/page,programs/page,profile/page}.tsx
 src/app/(app)/clients/[clientId]/settings/{access,authorizations,registrations}/page.tsx
@@ -159,8 +175,9 @@ src/app/(print)/layout.tsx, src/app/(print)/clients/[clientId]/letters/[disputeI
 packs/overlays/{funding,credit-repair}.json                 T4, T5
 src/lib/packs/schema.ts, src/lib/proposals/{modules,build,figures}.ts   T3, T5
 src/lib/contacts/prepare-import.ts, src/lib/sync/import-records.ts      T2
-src/lib/hq/{flags,load}.ts, src/components/hq-panels.tsx, src/components/app-sidebar.tsx, src/lib/shell.ts   T29
-src/proxy.ts, next.config.ts, docs/go-live.md, docs/demo.md, scripts/{seed-demo,demo-data}.ts, .env.example
+src/lib/hq/{flags,load,summary}.ts, src/components/hq-panels.tsx, src/components/app-sidebar.tsx, src/lib/shell.ts   T21, T29
+src/app/(app)/layout.tsx, src/components/top-bar.tsx         T17 owner flag for the Incidents link
+src/proxy.ts, next.config.ts, playwright.config.ts, docs/go-live.md, docs/demo.md, scripts/{seed-demo,demo-data}.ts, .env.example
 docs/superpowers/rulings/2026-10-07-core-crm-rulings.md     T8 ruling 54
 tests/unit/funding/*.test.ts, tests/unit/vault/*.test.ts, tests/unit/actions/*.test.ts, tests/unit/admin-client-guard.test.ts
 tests/integration/{vault,document-link,funding-money,calendar}.test.ts
@@ -175,22 +192,24 @@ tests/e2e/{grants,vault,authorizations,document-link,business-credit,rules,lende
 
 **Files:**
 - Create: `supabase/migrations/<stamp>_client_grants.sql`, `supabase/tests/client_grants.test.sql`, `src/lib/actions/grants.ts`, `src/components/funding/grants-form.tsx`, `src/app/(app)/clients/[clientId]/settings/access/page.tsx`, `tests/unit/actions/grants.test.ts`, `tests/e2e/grants.spec.ts`
-- Modify: `supabase/tests/{rls,schema,access}.test.sql`, `src/lib/data/load.ts`, `src/components/client-sections.tsx` (Access tab), `src/app/(app)/clients/[clientId]/settings/layout.tsx`, `tests/e2e/users.ts`, `src/lib/database.types.ts`
+- Modify: `supabase/tests/{rls,schema,access}.test.sql`, `src/lib/data/load.ts`, `src/components/client-sections.tsx` (Access tab), `src/app/(app)/clients/[clientId]/settings/layout.tsx`, `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`, `tests/e2e/design.spec.ts` (`:303` settings tab count), `tests/e2e/users.ts`, `src/lib/database.types.ts`
 
 **Interfaces:**
-- Consumes: `client_assignments` (unique `client_assignments_client_user_key (client_id, user_id)`), `private.admin_client_ids()`, `private.require_client_admin(bigint)` (`CR007` for staff), `private.audit(...)`, `public.set_client_assignments(bigint, bigint[])` (changes only the difference, so grants on unchanged assignments survive), `getClientTeam` (Team & roles).
+- Consumes: `client_assignments` (unique `client_assignments_client_user_key (client_id, user_id)`), `private.admin_client_ids()`, `private.require_client_admin(bigint)` (`CR007` for staff), `private.audit(...)`, `public.set_client_assignments(p_member_id bigint, p_client_ids bigint[])` (changes only the difference, so grants on unchanged assignments survive; a promotion to owner or admin and `remove_member` delete the member's assignment rows, so their grants cascade away), `getClientTeam` (Team & roles).
 - Produces (SQL):
-  - Table `client_grants`: `id`, `client_id` (FK clients, cascade), `user_id uuid not null`, `grant text not null check (grant in ('money', 'vault'))`, `created_by uuid` (FK auth.users, set null), timestamps; unique `(client_id, user_id, grant)`; FK `(client_id, user_id)` → `client_assignments (client_id, user_id)` on delete cascade (a grant needs an assignment and ends with it); index `(user_id, client_id)`, `(created_by)`. Grants: `select` to `authenticated`; policy select `client_id = any (array(select private.admin_client_ids()))`. No write grant: only `grant_set` writes.
+  - Table `client_grants`: `id`, `client_id` (FK clients, cascade), `user_id uuid not null`, `kind text not null check (kind in ('money', 'vault'))` (FC12: `grant` is a reserved word), `created_by uuid` (FK auth.users, set null), timestamps; unique `(client_id, user_id, kind)`; FK `(client_id, user_id)` → `client_assignments (client_id, user_id)` on delete cascade (a grant needs an assignment and ends with it); index `(user_id, client_id)`, `(created_by)`. Grants: `select` to `authenticated`, the `client_assignments` grant string for `service_role` (Global Constraints); policy select `client_id = any (array(select private.admin_client_ids()))`. No write grant for `authenticated`: only `grant_set` writes.
   - `private.money_client_ids() returns setof bigint` and `private.vault_client_ids() returns setof bigint`: `admin_client_ids()` union the clients where the caller holds that grant; aal2 only.
-  - `public.grant_set(p_client_id bigint, p_user_id uuid, p_grant text, p_on boolean) returns void` (definer): `require_client_admin` first; `22023` when `p_user_id` is an owner or admin of the agency; insert `on conflict do nothing` or delete; writes `private.audit(agency, client, 'grant.added' | 'grant.removed', 'client_grant', p_user_id::text, null | {"grant"}, {"grant"} | null, auth.uid())`.
+  - `public.grant_set(p_client_id bigint, p_user_id uuid, p_grant text, p_on boolean) returns void` (definer): `require_client_admin` first; `22023` when `p_user_id` is an owner or admin of the agency; insert `on conflict do nothing` or delete. It writes no audit row itself.
+  - Trigger `audit_client_grants` `after insert or delete` on `client_grants`, function `private.audit_client_grants()` (FC14; the Global Constraints definer form): writes `private.audit(agency, client, 'grant.added' | 'grant.removed', 'client_grant', user_id::text, null | {"grant": kind}, {"grant": kind} | null, auth.uid())` for every row, so a grant that ends with its assignment (assignment change, promotion, member removal) is audited too (spec §3). It skips a row whose client or agency no longer exists (Team & roles PF2/PF5 pattern: a client or agency delete is audited by itself, and an audit row naming a deleted agency would fail the pgTAP guard's `delete from public.agencies`).
   - `public.client_powers(p_client_id bigint) returns table (admin boolean, money boolean, vault boolean)` (definer, stable): the caller's own powers on that client; all false without aal2 or access.
 - Produces (TS):
   - `getClientPowers = cache(async (clientId: number): Promise<{ admin: boolean; money: boolean; vault: boolean }>)` in `src/lib/data/load.ts` (`rpc("client_powers")`).
   - `setClientGrant(input: { client_id: number; user_id: string; grant: "money" | "vault"; on: boolean }): Promise<ActionResult<{ client_id: number }>>` (`"use server"`): `23503` → "Assign this person to the client on the Team page first."; `22023` → "Owners and admins already have this access."; else `dbFailure(error, "change the access")`.
-  - Page `/clients/<id>/settings/access` (title "Access settings"): `notFound()` unless `getClientPowers(id).admin`. Lists `getClientTeam(id)`: owners and admins as "Full access"; each assigned staff member with two checkbox forms "Money" and "Vault" (`<form method="post">`, one submit per change). The settings tab "Access" shows for owners and admins.
-  - `grantAccess(clientId: number, email: string, grants: ("money" | "vault")[]): Promise<void>` in `tests/e2e/users.ts` (service role insert).
+  - Page `/clients/<id>/settings/access` (title "Access settings"): `notFound()` unless `getClientPowers(id).admin`. Lists `getClientTeam(id)`: owners and admins as "Full access"; each assigned staff member with two checkbox forms "Money" and "Vault" (`<form method="post">`, one submit per change). The settings tab "Access" shows for owners and admins, on every client (`SettingsSections`' existing `billing` flag decides it).
+  - `AUDIT_LABELS` gains `"grant.added": "Gave access"`, `"grant.removed": "Removed access"`; `tests/unit/audit/labels.test.ts`' `CODES` gains both codes (FC11).
+  - `grantAccess(clientId: number, email: string, grants: ("money" | "vault")[]): Promise<void>` in `tests/e2e/users.ts` (service-role insert into `client_grants (client_id, user_id, kind)`; the member must already be assigned).
 
-- [ ] **Step 1: Write the failing pgTAP test** `client_grants.test.sql`. Fixtures: agency 1 with clients A and B; M owner, D admin, S and G staff assigned to A, S0 staff with no assignment; agency 2 with M2. G holds `money` and `vault` on A (superuser insert). `fx` also holds `member_s`, S's `agency_members.id`.
+- [ ] **Step 1: Write the failing pgTAP test** `client_grants.test.sql`. Fixtures: agency 1 with clients A and B; M owner, D admin, S and G staff assigned to A, S0 staff with no assignment; agency 2 with M2. G holds `money` and `vault` on A (superuser insert). `fx` also holds `member_s`, S's `agency_members.id`, and `agency1`. The agency delete runs last, before the catalog check.
 
 ```sql
 -- as M, D, G, S on A (aal2)
@@ -210,14 +229,20 @@ select lives_ok($$select set_client_assignments((select member_s from fx), array
 select is((select count(*) from client_grants where user_id = '44444444-4444-4444-4444-444444444444' and client_id = (select a from fx)), 1::bigint, 'changing S''s other assignments keeps S''s grants on A');   -- pre-flight F4: assignment writes change only the difference
 select throws_ok($$select grant_set((select a from fx), '11111111-1111-1111-1111-111111111111', 'vault', true)$$, '22023', null, 'owners need no grant');
 select throws_ok($$select grant_set((select a from fx), (select s0 from fx), 'vault', true)$$, '23503', null, 'a grant needs an assignment');
-select throws_ok($$insert into client_grants (client_id, user_id, grant) select a, '44444444-4444-4444-4444-444444444444', 'vault' from fx$$, '42501', null, 'nobody writes grants directly');
--- superuser deletes S's assignment to A
-select is((select count(*) from client_grants where user_id = '44444444-4444-4444-4444-444444444444'), 0::bigint, 'removing the assignment removes the grants');
+select throws_ok($$insert into client_grants (client_id, user_id, kind) select a, '44444444-4444-4444-4444-444444444444', 'vault' from fx$$, '42501', null, 'nobody writes grants directly');
+-- as D: set_client_assignments(member_s, array[b]) drops S's assignment to A (FC14)
+select is((select count(*) from client_grants where user_id = '44444444-4444-4444-4444-444444444444' and client_id = (select a from fx)), 0::bigint, 'removing the assignment removes the grants');
+select is((select (before ->> 'grant') || ':' || actor_user_id from audit_log where action = 'grant.removed' order by id desc limit 1), 'money:55555555-5555-5555-5555-555555555555', 'a grant that ends with its assignment is audited, with the actor');
+-- superuser, last: G still holds money and vault on A
+select lives_ok($$delete from agencies where id = (select agency1 from fx)$$, 'an agency delete cascades through grant rows without failing on their audit');
 -- catalog
 select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r) from unnest(array['public.grant_set(bigint,uuid,text,boolean)', 'public.client_powers(bigint)']) f, unnest(array['anon', 'authenticated']) r), array[false, true, false, true], 'grant_set and client_powers are for authenticated only');
 ```
 
-- [ ] **Step 2: Extend the guards** (Global Constraints): `client_grants` verbs `SELECT`, grant `authenticated:SELECT,`; hidden-table list gains `client_grants`; the definer-helper lists in `rls.test.sql` (Team & roles left 11 helpers there) gain `money_client_ids()` and `vault_client_ids()`: 26 expected privileges, count `11` → `13`.
+- [ ] **Step 2: Extend the guards** (Global Constraints):
+  - `client_grants` joins the `'SELECT'` verb branch (`rls.test.sql:318`) and the `client_assignments` grant branch (`schema.test.sql:127`); hidden-table list `pg_temp.admin_only()` (`access.test.sql:131`) gains `client_grants`; the definer-helper lists in `rls.test.sql:284–298` (11 helpers) gain `money_client_ids()` and `vault_client_ids()`: 26 expected privileges, count `11` → `13`.
+  - `rls.test.sql` (FC4): G `66666666-6666-6666-6666-666666666666` joins `auth.users` and agency 1 as staff, with a `client_assignments` row on A next to S's (`:65`) and one `client_grants` row `(A, G, 'money')`; `:142` `array[1, 3, 1]` → `array[1, 4, 1]` (and its comment).
+  - `access.test.sql` (FC13): the three `client_grants` fixture rows go **after** the assignments are re-inserted (`:179–183`) and before `tables_without_fixture()` (`:185`): `(A, S2, 'money')`, `(B, S2, 'money')`, `(C, M2, 'vault')` (S2 is `6666…` in this file; M2 holds C's assignment row). Inserted with the other fixtures they would cascade away at `:160`.
 - [ ] **Step 3: Write the failing unit and e2e tests.**
 
 ```ts
@@ -229,12 +254,14 @@ test("a grant other than money or vault is refused before any call", ...)
 // tests/e2e/grants.spec.ts: admin + staff (createMember(..., { role: "staff", clientIds: [clientId] })), each with TOTP
 test("an admin gives a staff member the vault grant, and it stays after a reload", async ({ page }) => { /* Settings → Access → check "Vault" for staff → reload → checked */ });
 test("staff see no Access tab and get a 404 at its address", async ({ page }) => { /* "This page could not be found." */ });
+// tests/unit/audit/labels.test.ts: CODES gains "grant.added", "grant.removed" (each label matches /^[A-Z][a-z]+ [a-zA-Z ]+$/)
+// tests/e2e/design.spec.ts:303: expect(tops).toHaveLength(8) // the design member is an owner, so Access and Billing are among them (FC15)
 ```
 
-- [ ] **Step 4: Run** `npx supabase db reset && npm run test:db`, `npm test -- tests/unit/actions/grants.test.ts`, `npx playwright test tests/e2e/grants.spec.ts`. Expected: FAIL.
+- [ ] **Step 4: Run** `npx supabase db reset && npm run test:db`, `npm test -- tests/unit/actions/grants.test.ts tests/unit/audit/labels.test.ts`, `npx playwright test tests/e2e/grants.spec.ts tests/e2e/design.spec.ts`. Expected: FAIL.
 - [ ] **Step 5: Implement** the Interfaces.
 - [ ] **Step 6: Run** the same, then `npm run gen:types && npm run typecheck && npm run lint`. Expected: PASS.
-- [ ] **Step 7: Commit** `git add supabase/migrations/*_client_grants.sql supabase/tests/client_grants.test.sql supabase/tests/rls.test.sql supabase/tests/schema.test.sql supabase/tests/access.test.sql src/lib/actions/grants.ts src/components/funding/grants-form.tsx "src/app/(app)/clients/[clientId]/settings/access/page.tsx" "src/app/(app)/clients/[clientId]/settings/layout.tsx" src/components/client-sections.tsx src/lib/data/load.ts src/lib/database.types.ts tests/unit/actions/grants.test.ts tests/e2e/grants.spec.ts tests/e2e/users.ts`, then `git commit -m "feat(access): per-client money and vault grants for assigned staff, audited"`.
+- [ ] **Step 7: Commit** `git add supabase/migrations/*_client_grants.sql supabase/tests/client_grants.test.sql supabase/tests/rls.test.sql supabase/tests/schema.test.sql supabase/tests/access.test.sql src/lib/actions/grants.ts src/components/funding/grants-form.tsx "src/app/(app)/clients/[clientId]/settings/access/page.tsx" "src/app/(app)/clients/[clientId]/settings/layout.tsx" src/components/client-sections.tsx src/lib/data/load.ts src/lib/audit/labels.ts src/lib/database.types.ts tests/unit/actions/grants.test.ts tests/unit/audit/labels.test.ts tests/e2e/grants.spec.ts tests/e2e/design.spec.ts tests/e2e/users.ts`, then `git commit -m "feat(access): per-client money and vault grants for assigned staff, audited"`.
 
 ---
 
@@ -242,16 +269,16 @@ test("staff see no Access tab and get a 404 at its address", async ({ page }) =>
 
 **Files:**
 - Create: `src/lib/funding/sensitive.ts`, `tests/unit/funding/sensitive.test.ts`, `supabase/migrations/<stamp>_sensitive_guard.sql`, `supabase/tests/sensitive_guard.test.sql`
-- Modify: `src/lib/contacts/prepare-import.ts`, `src/lib/sync/import-records.ts`, `src/lib/actions/common.ts` (`CODE_MESSAGES.CR020`), `tests/unit/contacts/import-chunk.test.ts`, `tests/unit/sync/import-records.test.ts`, `tests/integration/worker.test.ts`
+- Modify: `src/lib/contacts/prepare-import.ts`, `src/lib/sync/import-records.ts`, `src/lib/actions/common.ts` (`CODE_MESSAGES.CR020`), `tests/unit/contacts/prepare-import.test.ts` (FC16: `prepareImportRows`' own tests live there), `tests/unit/sync/import-records.test.ts`, `tests/integration/worker.test.ts`
 
 **Interfaces:**
 - Consumes: `CODE_MESSAGES` (Team & roles), `prepareImportRows`, `tasksNotesPhase`, `store.logError`.
 - Produces (`sensitive.ts`, pure):
   - `SSN_PATTERN = /(?<![\d-])\d{3}[- ]\d{2}[- ]\d{4}(?![\d-])/g` (dashed or spaced only; nine bare digits are not matched, to spare phones and ids).
-  - `CARD_PATTERN = /(?<![\d+])(?:\d[ -]?){12,18}\d(?!\d)/g`, a hit only when its digits pass Luhn.
+  - `CARD_PATTERN = /(?<![\d+])(?<!\d[ -])(?:\d[ -]?){12,18}\d(?![ -]?\d)/g`, a hit only when its digits pass Luhn. A candidate cannot continue into more digits through one space or dash (FC18), so a longer spaced number (a 22-digit mail tracking number) is not cut into a card-length piece. PostgreSQL's ARE supports the same lookarounds.
   - `luhn(digits: string): boolean`; `findSensitive(text: string): "ssn" | "card" | null`; `stripSensitive(text: string): { text: string; removed: number }` (each hit becomes `[removed]`).
   - `SENSITIVE_REMOVED = "A sensitive number was removed; store it in the vault."`
-- Produces (SQL): `private.luhn(p_digits text) returns boolean` (immutable), `private.sensitive_kind(p_text text) returns text` (the same two patterns, `'ssn' | 'card' | null`), `private.json_strings(p_value jsonb) returns setof text` (every string value, any depth), and trigger function `private.reject_sensitive()` raising `CR020` with message "Sensitive number: store it in the vault" (never the value). Triggers `reject_sensitive` `before insert or update` on: `activities` (`body`), `tasks` (`title`), `contacts`, `companies` and `opportunities` (`custom`). Every client, every pack.
+- Produces (SQL): `private.luhn(p_digits text) returns boolean` (immutable), `private.sensitive_kind(p_text text) returns text` (the same two patterns, `'ssn' | 'card' | null`), `private.json_strings(p_value jsonb) returns setof text` (every string value, any depth), and trigger function `private.reject_sensitive()` raising `CR020` with message "Sensitive number: store it in the vault" (never the value). Triggers `reject_sensitive` `before insert or update of <column>` on: `activities` (`body`), `tasks` (`title`), `contacts`, `companies` and `opportunities` (`custom`); on update the check runs only when `new.<column> is distinct from old.<column>` (FC17: a row that already holds a match, from hosted data or an earlier import, must not refuse an unrelated update such as a tag or owner change). Every client, every pack.
 - Produces (imports):
   - `prepareImportRows`: a custom **text** value with a hit is left out, warning `custom.<key>: a sensitive number was left out; store it in the vault` (names the field only, ruling 49 pattern). Covers CSV and GHL contacts.
   - `tasksNotesPhase`: task titles and note bodies pass `stripSensitive`; when `removed > 0`, `store.logError("task" | "note", ghlId, SENSITIVE_REMOVED)`.
@@ -262,11 +289,12 @@ test("staff see no Access tab and get a 404 at its address", async ({ page }) =>
 // tests/unit/funding/sensitive.test.ts
 test.each(["123-45-6789", "123 45 6789", "SSN 123-45-6789 on file"])("finds the SSN in %j", (t) => expect(findSensitive(t)).toBe("ssn"));
 test.each(["4111 1111 1111 1111", "4111-1111-1111-1111", "4111111111111111"])("finds the card in %j", (t) => expect(findSensitive(t)).toBe("card"));
-test.each(["(312) 555-1234", "+13125551234", "+49 1512 3456789", "EIN 12-3456789", "2026-10-09", "60601-1234", "123456789", "4111 1111 1111 1112", "order 1234-5678"])
+test.each(["(312) 555-1234", "+13125551234", "+49 1512 3456789", "EIN 12-3456789", "2026-10-09", "60601-1234", "123456789", "4111 1111 1111 1112", "order 1234-5678",
+  "9400 1000 0000 0000 0000 00", "tracking 9407 1118 9876 5432 1012 34"])
   ("no false hit on %j", (t) => expect(findSensitive(t)).toBeNull());
 test("stripSensitive replaces every hit and counts them", () =>
   expect(stripSensitive("a 123-45-6789 b 4111 1111 1111 1111")).toEqual({ text: "a [removed] b [removed]", removed: 2 }));
-// tests/unit/contacts/import-chunk.test.ts
+// tests/unit/contacts/prepare-import.test.ts
 test("a custom text value holding an SSN is left out with a warning that names the field only", ...) // warning text has no digits
 // tests/unit/sync/import-records.test.ts
 test("the GHL import removes an SSN from a note and logs it without the value", ...) // inserted text "call [removed]"; logError("note", id, SENSITIVE_REMOVED)
@@ -281,13 +309,17 @@ select throws_ok($$insert into activities (client_id, contact_id, type, body) se
 select throws_ok($$insert into tasks (client_id, contact_id, title) select a, ca, 'card 4111 1111 1111 1111' from fx$$, 'CR020', null, 'a Luhn-valid card number is refused');
 select lives_ok($$insert into activities (client_id, contact_id, type, body) select a, ca, 'note', '{"text": "call (312) 555-1234, EIN 12-3456789, 2026-10-09, 60601-1234"}' from fx$$, 'phones, EINs, dates and ZIP+4 pass');
 select lives_ok($$insert into tasks (client_id, contact_id, title) select a, ca, '4111 1111 1111 1112' from fx$$, 'a number that fails Luhn passes');
+-- superuser: set local session_replication_role = replica; contact ca's custom gets {"k": "ssn 123-45-6789"} (as old data would hold it); reset it; then as M:
+select lives_ok($$update contacts set tags = '{vip}' where id = (select ca from fx)$$, 'a row that already holds a match still takes an unrelated update');
+-- reset role (FC2)
 select is(private.sensitive_kind('123 45 6789'), 'ssn', 'SQL and TypeScript use the same patterns');
+select is(private.sensitive_kind('9400 1000 0000 0000 0000 00'), null, 'a spaced 22-digit tracking number is not cut into a card');
 ```
 
 - [ ] **Step 2: Run** `npm test -- tests/unit/funding/sensitive.test.ts tests/unit/contacts tests/unit/sync`, `npx supabase db reset && npm run test:db`, `npm run test:int -- tests/integration/worker.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement** the Interfaces; add `CR020` to `CODE_MESSAGES`.
 - [ ] **Step 4: Run** the same, then `npm run gen:types && npm run typecheck && npm run lint`. Expected: PASS.
-- [ ] **Step 5: Commit** `git add src/lib/funding/sensitive.ts tests/unit/funding/sensitive.test.ts supabase/migrations/*_sensitive_guard.sql supabase/tests/sensitive_guard.test.sql src/lib/contacts/prepare-import.ts src/lib/sync/import-records.ts src/lib/actions/common.ts tests/unit/contacts/import-chunk.test.ts tests/unit/sync/import-records.test.ts tests/integration/worker.test.ts src/lib/database.types.ts`, then `git commit -m "feat(vault): refuse SSNs and card numbers in normal fields; imports strip them with a warning"`.
+- [ ] **Step 5: Commit** `git add src/lib/funding/sensitive.ts tests/unit/funding/sensitive.test.ts supabase/migrations/*_sensitive_guard.sql supabase/tests/sensitive_guard.test.sql src/lib/contacts/prepare-import.ts src/lib/sync/import-records.ts src/lib/actions/common.ts tests/unit/contacts/prepare-import.test.ts tests/unit/sync/import-records.test.ts tests/integration/worker.test.ts src/lib/database.types.ts`, then `git commit -m "feat(vault): refuse SSNs and card numbers in normal fields; imports strip them with a warning"`.
 
 ---
 
@@ -295,20 +327,21 @@ select is(private.sensitive_kind('123 45 6789'), 'ssn', 'SQL and TypeScript use 
 
 **Files:**
 - Create: `src/lib/funding/claims.ts`, `src/lib/funding/templates.ts`, `src/lib/funding/thresholds.ts`, `tests/unit/funding/claims.test.ts`, `tests/unit/funding/templates.test.ts`
-- Modify: `src/lib/proposals/modules.ts` (export the existing `normalise`)
+- Modify: `src/lib/proposals/modules.ts` (export the existing `normalise`, built on a new exported `fold`)
 
 **Interfaces:**
-- Consumes: `normalise` (`src/lib/proposals/modules.ts`, exported by this task), `Supabase` (`src/lib/actions/common.ts`).
+- Consumes: `normalise`, `fold` (`src/lib/proposals/modules.ts`, exported by this task), `Supabase` (`src/lib/actions/common.ts`).
+- Produces (`modules.ts`): `export const fold = (text: string): string => text.normalize("NFKC").replace(INVISIBLE, "").replace(DASHES, "-")` and `export const normalise = (text: string): string => fold(text).toLowerCase()` (same behaviour as today; `TEXT_BACK` unchanged).
 - Produces (`claims.ts`, pure):
-  - `TOOL_WORDS = ["AI", "artificial intelligence", "Claude", "Anthropic", "GPT", "chatbot", "GoHighLevel", "HighLevel", "Supabase", "Vercel", "CRM"] as const` (rule 12). "AI" matches as a whole word, case-sensitive; the others whole-word, any case; text goes through `normalise` first.
-  - `type ClaimContext = { cardProduct?: boolean; lenderDocument?: boolean; noUpfrontPolicy?: boolean; paidBuilding?: boolean }`.
-  - `claimProblems(text: string, ctx?: ClaimContext): string[]`, one plain message per problem, naming the phrase. Refused (rule 11, CD G9, rule 10, CR §6.4): "guarantee(d)"; "pre-approved"/"preapproved" unless `lenderDocument`; "no upfront fee(s)"/"nothing upfront" unless `noUpfrontPolicy`; "loan" or "line of credit" when `cardProduct`; score promises ("improve/raise/boost/increase your (credit) score") always for credit repair copy and when `paidBuilding`; government affiliation ("government", "federal program", "SBA-approved", "approved by the SBA", "affiliated with the SBA"); "too late to cancel"; "remove accurate"/"delete accurate"; every `TOOL_WORDS` entry.
+  - `TOOL_WORDS = ["AI", "artificial intelligence", "Claude", "Anthropic", "GPT", "chatbot", "GoHighLevel", "HighLevel", "Supabase", "Vercel", "CRM"] as const` (rule 12). "AI" matches as a whole word, case-sensitive, on `fold(text)` (FC20: `normalise` lower-cases); the others whole-word, any case, on `normalise(text)`.
+  - `type ClaimContext = { cardProduct?: boolean; lenderDocument?: boolean; noUpfrontPolicy?: boolean }`.
+  - `claimProblems(text: string, ctx?: ClaimContext): string[]`, one plain message per problem, naming the phrase. Refused (rule 11, CD G9, rule 10, CR §6.4): "guarantee(d)"; "pre-approved"/"preapproved" unless `lenderDocument`; "no upfront fee(s)"/"nothing upfront" unless `noUpfrontPolicy`; "loan" or "line of credit" when `cardProduct`; score promises ("improve/raise/boost/increase your (credit) score") in every context (FC21: no copy F writes may promise a score change, BC §4.5, CR §6.4); government affiliation, as phrases only (FC19: "government program", "government-backed", "government-approved", "government agency", "federal program", "SBA-approved", "approved by the SBA", "affiliated with the SBA", "affiliated with the government"; a bare "government" is not refused, so "government ID" and "government-issued ID" pass); "too late to cancel"; "remove accurate"/"delete accurate"; every `TOOL_WORDS` entry.
 - Produces (`templates.ts`, pure, client-facing copy only):
   - `type ContentClass = "status" | "document" | "stip" | "appointment"` (rule 14: the engine's send gate reads it later).
   - `type TemplateKey = "documents_missing" | "stip_requested" | "offer_ready" | "status_update" | "appointment_reminder"`.
   - `CLIENT_TEMPLATES: Record<TemplateKey, { content_class: ContentClass; subject: string; body: string }>` with placeholders `{business}`, `{first_name}`, `{link}`, `{missing}`, `{total}`, `{stip}`. Subjects, exactly: `Documents still missing: {missing} of {total}`, `{business} needs one more item: {stip}`, `Your offer is ready to review`, `An update on your file`, `Your appointment with {business}`. Bodies are short, plain and name only the business.
   - `renderTemplate(key: TemplateKey, values: Record<string, string>): { subject: string; body: string }` throws `Error("missing placeholder <name>")` rather than send a raw `{link}`.
-  - `LINK_COPY` (every fixed string the `/d/` page shows: headings, the "Please replace" lead-in, upload help, the authorization lead-ins, the offer disclosure lead-in, the expired-link message).
+  - `LINK_COPY` (every fixed string the `/d/` page shows: headings, the "Please replace" lead-in, upload help, the upload and network failure messages, the authorization lead-ins, "Agreeing is not a condition of purchase.", the offer section heading, the offer disclosure lead-in, "I choose this offer", "Not for me", "Acceptance itself happens with the lender", the expired-link message). The page shows no other fixed string (FC32).
   - `queueClientMessage(supabase: Supabase, input: { client_id: number; contact_id: number | null; opportunity_id: number | null; template: TemplateKey; values: Record<string, string>; due_at: string; assignee_user_id: string }): Promise<void>`: the seam. Today it inserts one task titled `Send the client: <subject>`; the deal's link panel shows the body with a Copy button. After the engine ships, this is where a send is queued.
 - Produces (`thresholds.ts`): every TypeScript [A] constant of this plan, each with its basis comment: `STUCK_STAGE_DAYS = 7`, `NO_REPLY_BUSINESS_DAYS = 3`, `PAYOUT_LATE_BUSINESS_DAYS = 5`, `LINK_EXPIRY_DAYS = 14`, `DOCS_REMINDER_DAYS = 2`, `DOCS_COMPLETE_DAYS = 7` (FB §7), `READINESS_REFRESH_DAYS = 30`, `OFFER_EXPIRING_DAYS = 2`, `UPKEEP_CONTACT_DAYS = 30`, `UPKEEP_DUE_DAYS = 30`, `LINK_MAX_FILE_BYTES = 25 * 1024 * 1024`, `LINK_MAX_FILES = 50`, `VAULT_URL_SECONDS = 60`, `TRADELINE_EXPECTED_DAYS = 90` (Nav, BC §2.3, 3P), `TIER2_MIN_VERIFIED = 2` (Nav, BC §2.1 row 8), `DELIVERY_UNKNOWN_TASK_DAYS = 7`, `AGES_OFF_NOTICE_DAYS = 365`, `DEFAULT_FEE_BP = 1000` (FB §8). SQL-enforced values (`VAULT_MFA_SECONDS = 300`, `VAULT_BURST_PER_HOUR = 20`) live in their migrations with the same names in comments.
 
@@ -323,10 +356,11 @@ test("context allows what the facts support", () => {
   expect(claimProblems("No upfront fees", { noUpfrontPolicy: true })).toEqual([]);
   expect(claimProblems("Your new line of credit")).toEqual([]);
   expect(claimProblems("Your new line of credit", { cardProduct: true })).not.toEqual([]);
-  expect(claimProblems("We will raise your score", { paidBuilding: true })).not.toEqual([]);
+  expect(claimProblems("We will raise your score")).not.toEqual([]);
 });
 test.each(["Our AI reviews your file", "Powered by Supabase", "your CRM portal", "our chatbot", "GPT", "HighLevel", "A​I checks it", "ＡＩ"])("tool word in %j is refused", (t) => expect(claimProblems(t)).not.toEqual([]));
-test.each(["said", "maintain", "paid", "Aidan", "SBA 7(a) loan", "Use SmartCredit to download your report"])("no false hit on %j", (t) => expect(claimProblems(t)).toEqual([]));
+test.each(["said", "maintain", "paid", "Aidan", "SBA 7(a) loan", "Use SmartCredit to download your report", "Collect a government ID for every owner", "a copy of my government-issued ID"])
+  ("no false hit on %j", (t) => expect(claimProblems(t)).toEqual([]));
 // tests/unit/funding/templates.test.ts
 test("every client template and every link string passes the claims check", () => {
   for (const t of Object.values(CLIENT_TEMPLATES)) expect([...claimProblems(t.subject), ...claimProblems(t.body)]).toEqual([]);
@@ -457,15 +491,15 @@ test("business credit copy calls D-U-N-S free", () => expect(pack("funding").che
 ### Task 5: Funding ROI block, the `lender_hub` module and `why_basis: business`
 
 **Files:**
-- Modify: `src/lib/packs/schema.ts`, `src/lib/proposals/modules.ts`, `src/lib/proposals/build.ts`, `src/components/proposal-view.tsx`, `packs/overlays/funding.json`, `tests/unit/packs/{schema,content}.test.ts`, `tests/unit/proposals/{modules,build,view}.test.ts`
+- Modify: `src/lib/packs/schema.ts`, `src/lib/proposals/modules.ts`, `src/lib/proposals/build.ts`, `src/components/proposal-view.tsx`, `src/components/proposal-editor.tsx` (`:76`), `packs/overlays/funding.json`, `tests/unit/packs/{schema,content}.test.ts`, `tests/unit/proposals/{modules,build,view}.test.ts`
 
 **Interfaces:**
 - Consumes: `parseFormula`, `estimateRestsOnAssumption`, `whySource`, `buildProposal` (Proposal Generator); the `funding` overlay (Task 4).
 - Produces (`modules.ts`): `MODULE_KEYS` gains `"lender_hub"` (last); `lender_hub: { name: "Lender matching, submissions and commissions", roadmap: "the funding pack (F)", status: "planned", delivered_on: null, evidence: null }`.
 - Produces (`schema.ts`):
-  - `roiEstimateSchema.why_basis` = `z.enum(["V", "assumption", "business"])`. `business`: the evidence is the prospect's own figure; `why_source` must be `"Your figure"`, no `why_url`, no `why_research_basis`, and every input its formula names has basis `business` (issue text: `estimate "<key>": business evidence rests only on the prospect's figures`).
-  - The time-estimate rule (PG3) changes from "a single input name" to: a time estimate's formula names at least one input and never `cost_per_hour` (both already checked); a constant is allowed. The builder already labels any non-single formula as computed (`build.ts` line comment updated: "A formula that is one input name is labelled by that input; anything else stays computed").
-- Produces (`build.ts`, `proposal-view.tsx`): `whySource` unchanged (no citation for `business`); `ProposalContent.needs[]` rows gain `why_business?: true` when `why_basis === "business"`, and `proposal-view.tsx` shows "Your figure" for such a row (instead of "Assumption"). Older stored versions without the key render as before.
+  - `roiEstimateSchema.why_basis` = `z.enum(["V", "assumption", "business"])`. `business`: the evidence is the prospect's own figure; `why_source` must be `"Your figure"`, no `why_url`, no `why_research_basis`, and every input its formula names has basis `business` (issue text: `estimate "<key>": business evidence rests only on the prospect's figures`). In the `.check` this is its own branch, placed before the existing `else if (e.why_source !== "Assumption" && !e.why_research_basis)` rule (`schema.ts:142`), which would otherwise refuse it (FC23).
+  - The time-estimate rule (PG3) changes from "a single input name" (`schema.ts:127–128`) to: a time estimate's formula names at least one input and never `cost_per_hour` (both already checked); a constant is allowed. The builder already labels any non-single formula as computed (`build.ts:189–193`; its comment becomes "A formula that is one input name is labelled by that input; anything else stays computed"). The two existing rows that assert the old rule, "a time formula that is not a single input name" at `tests/unit/packs/schema.test.ts:274` and its message check at `:331`, are removed: `h * 2` is now valid (FC24).
+- Produces (`build.ts`, `proposal-view.tsx`, `proposal-editor.tsx`): `whySource` unchanged (no citation for `business`); `ProposalContent.needs[]` rows gain `why_business?: true` when `why_basis === "business"`, and `proposal-view.tsx` (`:326`) shows "Your figure" in the Why cell for such a row, where a row without a cited source reads "No published figure yet" today (PG16) (FC22). Older stored versions without the key render as before. `proposal-editor.tsx:76` leaves `why_basis "business"` out of the `unverified` list, so staff do not see "Not shown to the prospect: source not verified" on it (FC25).
 - Produces (`funding.json`): `extensions.modules` = `{ "core": ["crm", "inbox", "campaigns", "calendar", "billing", "lender_hub"], "optional": ["ai_agents", "attribution", "website_forms", "integrations"] }` and this `roi` block (unit input `average_fee_per_deal`, label "funded deal"):
 
 | input | label | unit | cons / base | basis | source, url, research basis |
@@ -492,7 +526,7 @@ test("business credit copy calls D-U-N-S free", () => expect(pack("funding").che
 ```ts
 // tests/unit/packs/schema.test.ts
 test("why_basis business needs 'Your figure', no link and business inputs only", ...)   // valid; then with an assumption input → issue "rests only on the prospect's figures"
-test("a time estimate may multiply inputs and a constant, but never names cost_per_hour", ...)
+test("a time estimate may multiply inputs and a constant, but never names cost_per_hour", ...) // and the rows at :274 and :331 are gone
 // tests/unit/proposals/modules.test.ts
 // "the nine module keys..." → "the ten module keys are exactly the ones the packs use"
 // tests/unit/packs/content.test.ts
@@ -506,14 +540,14 @@ test("funding roi: partner_share_kept rests only on business figures, so it is s
 test("the two sourced inputs keep their vendor figures and links", ...) // 0.5/0.5 lender-matching URL; 2/5 decision-intake URL; research_basis "V"
 // tests/unit/proposals/build.test.ts
 test("a business-evidence need reads Your figure and has no source", ...)  // needs row { why_business: true, source: null }
-test("the view shows Your figure for a business-evidence need and Assumption for an old version without the key", ...) // tests/unit/proposals/view.test.ts
+test("the view shows Your figure for a business-evidence need and No published figure yet for an old version without the key", ...) // tests/unit/proposals/view.test.ts
 test("lender_hub estimates are planned until F2 ships: listed, never counted", ...)
 ```
 
 - [ ] **Step 2: Run** `npm test -- tests/unit/packs tests/unit/proposals`. Expected: FAIL.
 - [ ] **Step 3: Implement** the Interfaces.
 - [ ] **Step 4: Run** the same, then `npx supabase db reset && npm run seed:packs && npm run typecheck && npm run lint`. Expected: PASS.
-- [ ] **Step 5: Commit** `git add src/lib/packs/schema.ts src/lib/proposals/modules.ts src/lib/proposals/build.ts src/components/proposal-view.tsx packs/overlays/funding.json tests/unit/packs/schema.test.ts tests/unit/packs/content.test.ts tests/unit/proposals/modules.test.ts tests/unit/proposals/build.test.ts tests/unit/proposals/view.test.ts`, then `git commit -m "feat(packs): funding ROI block on the planned lender hub module; business evidence reads Your figure"`.
+- [ ] **Step 5: Commit** `git add src/lib/packs/schema.ts src/lib/proposals/modules.ts src/lib/proposals/build.ts src/components/proposal-view.tsx src/components/proposal-editor.tsx packs/overlays/funding.json tests/unit/packs/schema.test.ts tests/unit/packs/content.test.ts tests/unit/proposals/modules.test.ts tests/unit/proposals/build.test.ts tests/unit/proposals/view.test.ts`, then `git commit -m "feat(packs): funding ROI block on the planned lender hub module; business evidence reads Your figure"`.
 
 ---
 
@@ -564,24 +598,24 @@ test("vault values normalise and keep only the last four for display", () => {
 
 **Files:**
 - Create: `supabase/migrations/<stamp>_vault.sql`, `supabase/tests/vault.test.sql`
-- Modify: `supabase/tests/{rls,schema,access}.test.sql`, `src/lib/database.types.ts`
+- Modify: `supabase/tests/{rls,schema,access}.test.sql`, `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`, `src/lib/database.types.ts`
 
 **Interfaces:**
 - Consumes: `private.vault_client_ids()`, `private.require_client_access`, `private.audit` (Task 1, Team & roles).
 - Produces (SQL):
   - Bucket: `insert into storage.buckets (id, name, public, file_size_limit) values ('vault', 'vault', false, 26215424)` (25 MiB plus 1 KiB for the IV and tag). No storage policy: only the service role touches objects.
-  - `public.vault_documents`: `id`, `client_id`, `contact_id` (composite FK, set null), `opportunity_id` (composite FK, set null), `class text` (the `VAULT_CLASSES` list), `file_name text`, `mime text` (the four `UPLOAD_TYPES` plus `text/html` for letters), `size_bytes int check (size_bytes between 1 and 26214400)`, `status text check in ('pending', 'stored', 'disposed')`, `source text check in ('staff', 'link', 'import', 'demo')`, `received_on date`, `uploaded_by uuid` (null for the link), `storage_path text unique` (`<client_id>/<uuid>`), `retain_until date`, `legal_hold boolean default false`, `disposed_at timestamptz`, `doc_date date` (the date printed on the document, e.g. a report date), timestamps; unique `(client_id, id)`. Grants: `select` to `authenticated`; select policy `client_id = any (array(select private.accessible_client_ids()))`. Writes only through functions.
+  - `public.vault_documents`: `id`, `client_id`, `contact_id` (composite FK, set null), `opportunity_id` (composite FK, set null), `class text` (the `VAULT_CLASSES` list), `file_name text`, `mime text` (the four `UPLOAD_TYPES` plus `text/plain` for dispute letters, FC49), `size_bytes int check (size_bytes between 1 and 26214400)` (the plain file's size, at most `LINK_MAX_FILE_BYTES`; the bucket limit covers the sealed size, FC28), `status text check in ('pending', 'stored', 'disposed')`, `source text check in ('staff', 'link', 'import', 'demo')`, `received_on date`, `uploaded_by uuid` (null for the link), `storage_path text unique` (`<client_id>/<uuid>`), `retain_until date`, `legal_hold boolean default false`, `disposed_at timestamptz`, `doc_date date` (the date printed on the document, e.g. a report date), timestamps; unique `(client_id, id)`. Grants: `select` to `authenticated`; select policy `client_id = any (array(select private.accessible_client_ids()))`. Writes only through functions.
   - `public.vault_values`: `id`, `client_id`, `contact_id` (null = the broker profile's own value), `kind text` (`VALUE_KINDS`), `last4 text check (char_length(last4) = 4)`, `retain_until`, `legal_hold`, `disposed_at`, `updated_by`, timestamps; unique `(client_id, contact_id, kind)` (nulls not distinct). Same grants and policy.
   - `private.vault_secrets`: `id`, `client_id`, `document_id bigint unique`, `value_id bigint unique`, `wrapped_key bytea not null`, `ciphertext bytea` (values only), `kek_version text not null`, `check (num_nonnulls(document_id, value_id) = 1)`; FKs to both tables on delete cascade. No grant to any API role.
   - `public.vault_access_log`: `id`, `client_id`, `user_id uuid` (null = the link), `item_kind text check in ('document', 'value')`, `item_id bigint`, `action text check in ('view', 'download', 'reveal', 'upload', 'replace', 'dispose', 'failed_attempt', 'legal_hold')`, `reason text check in ('review', 'submission', 'client_request', 'other')`, `reason_text text check (char_length(reason_text) <= 200)`, `refusal text` (`NO_ACCESS`, `STEP_UP`, `REASON`, `DISPOSED`), timestamps. Grants: `select` to `authenticated`, policy select `client_id = any (array(select private.admin_client_ids()))`. No update or delete grant for anyone but the table owner.
   - `private.mfa_fresh() returns boolean` (stable): an `amr` entry with `method = 'totp'` and `timestamp >= extract(epoch from now()) - 300` (`VAULT_MFA_SECONDS`, [A]).
   - `private.vault_retain_until(p_class text, p_basis date) returns date` (immutable): `identity`, `bank_statement`, `tax_return`, `credit_report`, `business_document` → basis + 2 years (Safeguards 314.4(c)(6)); `lender_disclosure`, `funding_confirmation`, `broker_file` → + 4 years (CA 10 CCR 952(d), NY 600.21, TX 86.311; `ponytail:` the Texas "2 years after the final entry" branch only matters for entries more than 2 years after close); `croa_document`, `dispute_letter`, `consent_record` → + 5 years ([A], TSR 310.5, CR §6.4); `lender_agreement`, `broker_kit` → null (set when the agreement ends, Task 18; the broker kit is Trifecta's own file).
-  - Triggers: on `vault_documents` insert, `retain_until = private.vault_retain_until(class, coalesce(<the deal's closed_at date>, received_on))`; on `opportunities` update of `status` to won or lost, recompute `retain_until` for that deal's documents and for `vault_values` of its contact (basis = close date). An open deal's identity documents keep `retain_until` null until it closes.
+  - Triggers (definer trigger functions, FC1: the `opportunities` one is fired by members, who cannot update `vault_documents`): on `vault_documents` insert, `retain_until = private.vault_retain_until(class, coalesce(<the deal's closed_at date>, received_on))`; on `opportunities` update of `status` to won or lost, recompute `retain_until` for that deal's documents and for `vault_values` of its contact (basis = close date). An open deal's identity documents keep `retain_until` null until it closes. (A document with no deal: see ruling FR2.)
   - `public.vault_document_begin(p_client_id bigint, p_contact_id bigint, p_opportunity_id bigint, p_class text, p_mime text, p_size int, p_wrapped_key bytea, p_kek_version text) returns table (id bigint, storage_path text, file_name text)` (definer): `require_client_access`; any member may upload; `file_name` = class slug + count of that class for the deal (or contact) + 1; status `pending`; writes the secret row and an `upload` log row.
-  - `public.vault_document_complete(p_document_id bigint) returns void` (definer): `pending` → `stored`, `received_on = current_date`.
+  - `public.vault_document_complete(p_document_id bigint) returns void` (definer): `require_client_access` on the document's client and the document must be `pending`, else `42501` (FC27: it takes no client id, so the check is on the row it finds); `pending` → `stored`, `received_on = current_date`.
   - `public.vault_value_set(p_client_id bigint, p_contact_id bigint, p_kind text, p_last4 text, p_ciphertext bytea, p_wrapped_key bytea, p_kek_version text) returns bigint` (definer): upsert by `(client_id, contact_id, kind)`; log `upload` or `replace`.
-  - `public.vault_open(p_kind text, p_id bigint, p_reason text, p_reason_text text) returns jsonb` (definer, volatile). It never raises for a refusal, so its log row commits. Order: find the item (none → log `failed_attempt`/`NO_ACCESS`, return `{"ok": false, "code": "NO_ACCESS"}`); the caller's client must be in `vault_client_ids()` (else `NO_ACCESS`); `p_reason` must be one of the four, and `other` needs `p_reason_text` (else `REASON`); `mfa_fresh()` (else `STEP_UP`); a disposed item → `DISPOSED`. Success: insert the log row (`download` for a document, `reveal` for a value) **then** return `{"ok": true, "storage_path", "wrapped_key", "kek_version"}` (document) or `{"ok": true, "ciphertext", "wrapped_key", "kek_version"}` (value), bytea as base64.
-  - `public.vault_legal_hold_set(p_kind text, p_id bigint, p_on boolean) returns void` (definer): owners only (`private.agency_ids_with_role(array['owner'])`), logs `legal_hold`, audits `vault.legal_hold`.
+  - `public.vault_open(p_kind text, p_id bigint, p_reason text, p_reason_text text) returns jsonb` (definer, volatile). It never raises for a refusal, so its log row commits. Order: find the item (none → return `{"ok": false, "code": "NO_ACCESS"}` with no log row: there is no client to log it against, and `vault_access_log.client_id` is required, FC26); the caller's client must be in `vault_client_ids()` (else `NO_ACCESS`); `p_reason` must be one of the four, and `other` needs `p_reason_text` (else `REASON`); `mfa_fresh()` (else `STEP_UP`); a disposed item → `DISPOSED`. Success: insert the log row (`download` for a document, `reveal` for a value) **then** return `{"ok": true, "storage_path", "wrapped_key", "kek_version"}` (document) or `{"ok": true, "ciphertext", "wrapped_key", "kek_version"}` (value), bytea as base64.
+  - `public.vault_legal_hold_set(p_kind text, p_id bigint, p_on boolean) returns void` (definer): owners only (`private.agency_ids_with_role(array['owner'])`), logs `legal_hold`, audits `vault.legal_hold`; `AUDIT_LABELS` and the labels test's `CODES` gain `"vault.legal_hold": "Changed a legal hold"` (FC11).
   - `public.vault_open_bursts(p_client_id bigint) returns table (user_id uuid, hour timestamptz, opens int)` (invoker): per user and clock hour in the last 24 hours, the count of `download` and `reveal` rows above 20 (`VAULT_BURST_PER_HOUR`, [A], CD V5).
 - **Verify first:** in the Supabase Auth docs (MFA, access token claims), confirm that the access token's `amr` holds `{ "method": "totp", "timestamp": <seconds> }` and that a new TOTP verify issues a token with the new timestamp. If the timestamp does not move, replace `mfa_fresh()` with a lookup of `private.vault_step_ups (user_id, verified_at)`, written by the Task 8 step-up action after `mfa.verify` succeeds, and record the choice in the task report.
 
@@ -606,7 +640,7 @@ select is((select vault_open('document', (select doc from fx), 'review', null) -
 select throws_ok($$select * from private.vault_secrets$$, '42501', null, 'no API role can read vault_secrets');
 select throws_ok($$update vault_access_log set reason = 'review'$$, '42501', null, 'the access log cannot be updated or deleted, even by an owner');
 select throws_ok($$insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, storage_path) select a, 'identity', 'x', 'application/pdf', 1, 'stored', 'staff', 'p' from fx$$, '42501', null, 'documents are written only through functions');
--- retention
+-- retention (reset role first: private.* is not reachable as authenticated, FC2)
 select is(private.vault_retain_until('bank_statement', '2026-10-09'), '2028-10-09'::date, 'statements: 2 years after last use');
 select is(private.vault_retain_until('lender_disclosure', '2026-10-09'), '2030-10-09'::date, 'disclosures: 4 years');
 select is(private.vault_retain_until('consent_record', '2026-10-09'), '2031-10-09'::date, 'consents: 5 years');
@@ -617,11 +651,11 @@ select is((select count(*) from vault_open_bursts((select a from fx))), 1::bigin
 select throws_ok($$select vault_legal_hold_set('document', (select doc from fx), true)$$, '42501', null, 'only owners set a legal hold'); -- as D
 ```
 
-- [ ] **Step 2: Extend the guards:** `vault_documents`, `vault_values`, `vault_access_log` verbs `SELECT`, grants `authenticated:SELECT,`; `vault_access_log` joins the hidden-table list; definer-function privilege checks for the new functions.
-- [ ] **Step 3: Run** `npx supabase db reset && npm run test:db`. Expected: FAIL.
-- [ ] **Step 4: Implement** the migration.
+- [ ] **Step 2: Extend the guards:** `vault_documents`, `vault_values`, `vault_access_log` verbs `SELECT`; grant strings from the Global Constraints table (`vault_access_log` is `authenticated:SELECT,service_role:SELECT`); `vault_access_log` joins the hidden-table list; definer-function privilege checks for the new functions; `AUDIT_LABELS` and `tests/unit/audit/labels.test.ts` gain `vault.legal_hold`.
+- [ ] **Step 3: Run** `npx supabase db reset && npm run test:db`, `npm test -- tests/unit/audit/labels.test.ts`. Expected: FAIL.
+- [ ] **Step 4: Implement** the migration and the label.
 - [ ] **Step 5: Run** the same, then `npx supabase db advisors` (fix every security warning) and `npm run gen:types && npm run typecheck`. Expected: PASS.
-- [ ] **Step 6: Commit** `git add supabase/migrations/*_vault.sql supabase/tests/vault.test.sql supabase/tests/rls.test.sql supabase/tests/schema.test.sql supabase/tests/access.test.sql src/lib/database.types.ts`, then `git commit -m "feat(db): vault metadata, private wrapped keys, vault_open with fresh MFA, reason and log-first, retention"`.
+- [ ] **Step 6: Commit** `git add supabase/migrations/*_vault.sql supabase/tests/vault.test.sql supabase/tests/rls.test.sql supabase/tests/schema.test.sql supabase/tests/access.test.sql src/lib/audit/labels.ts tests/unit/audit/labels.test.ts src/lib/database.types.ts`, then `git commit -m "feat(db): vault metadata, private wrapped keys, vault_open with fresh MFA, reason and log-first, retention"`.
 
 ---
 
@@ -629,16 +663,16 @@ select throws_ok($$select vault_legal_hold_set('document', (select doc from fx),
 
 **Files:**
 - Create: `src/lib/vault/server.ts`, `src/lib/actions/vault.ts`, `src/components/funding/{vault-panel,vault-upload,vault-open-dialog,step-up}.tsx`, `tests/unit/admin-client-guard.test.ts`, `tests/unit/actions/vault.test.ts`, `tests/integration/vault.test.ts`, `tests/e2e/vault.spec.ts`
-- Modify: `src/app/(app)/clients/[clientId]/contacts/[contactId]/page.tsx` and `.../opportunities/[opportunityId]/page.tsx` (Documents section), `docs/superpowers/rulings/2026-10-07-core-crm-rulings.md` (ruling 54), `.env.example`, `docs/go-live.md` (§6 Vercel: `VAULT_KEK_V1`), `tests/e2e/helpers.ts` (`stepUp`)
+- Modify: `src/app/(app)/clients/[clientId]/contacts/[contactId]/page.tsx` and `.../opportunities/[opportunityId]/page.tsx` (Documents section), `docs/superpowers/rulings/2026-10-07-core-crm-rulings.md` (ruling 54), `.env.example`, `docs/go-live.md` (§6 Vercel: `VAULT_KEK_V1`), `tests/e2e/helpers.ts` (`stepUp`), `playwright.config.ts` (`process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64")` next to `WORKER_SECRET`, passed in `webServer.env`, FC7)
 
 **Interfaces:**
 - Consumes: Task 6 crypto and files, Task 7 functions, `getClientPowers`, `createAdminSupabase`, `scopedDb`.
 - Produces:
-  - Ruling 54, appended: "Ruling 54 (extends ruling 9): service-role code may live only in the files listed in `tests/unit/admin-client-guard.test.ts`: the files that imported `@/lib/supabase/admin` before F (`src/app/api/worker/route.ts`, `src/lib/actions/ghl.ts`, and Team & roles' `src/lib/actions/team.ts` and `src/lib/data/team.ts`; `src/lib/team/users.ts` takes the client as a parameter and does not import it; if a search when this task starts finds any other file, stop and report), plus `src/lib/vault/**`, `src/app/(public)/d/**` and `src/app/api/vault/**`; each reaches the database through `scopedDb`, except `resolveDocumentLink`, which reads one link by its unique token hash, and the two Team & roles files, which call only `auth.admin.*` and `rpc("add_agency_member")`, agency-scoped calls with no `p_client_id` that `scopedDb` cannot carry; the test fails when any other file imports `@/lib/supabase/admin` — the vault needs Storage signed URLs and the document link has no user (spec 2026-10-09 §7) — cost if wrong: a new service-role file needs its own reviewed line. The engine plan's ruling 53 list (EP Task 10) extends this same test file."
-  - `tests/unit/admin-client-guard.test.ts`: the files importing `@/lib/supabase/admin` match the `ALLOWED` globs. **Cross-plan:** EP Task 10 extends this file instead of creating `tests/unit/automation/admin-client-guard.test.ts`.
+  - Ruling 54, appended: "Ruling 54 (extends ruling 9): service-role code may live only in the files listed in `tests/unit/admin-client-guard.test.ts`: the files that imported `@/lib/supabase/admin` before F (`src/app/api/worker/route.ts`, `src/lib/actions/ghl.ts`, and Team & roles' `src/lib/actions/team.ts` and `src/lib/data/team.ts`; `src/lib/team/users.ts` takes the client as a parameter and does not import it; if a search when this task starts finds any other file, stop and report), plus `src/lib/vault/**`, `src/app/(public)/d/**` and `src/app/api/vault/**`; each new F file reaches the database through `scopedDb`, except `resolveDocumentLink`, which reads one link by its unique token hash and that link's client name, and `disposeDue`'s `vault_dispose_due`, which lists due items across clients (each is then disposed through `scopedDb`); the files from before F keep their calls: the worker's runner, `ghl_connection_save` in `ghl.ts`, and in the two Team & roles files `auth.admin.*`, `rpc("add_agency_member")` and `inviteToAgency`'s read of `agency_members (agency_id)` by `user_id` (`src/lib/team/users.ts:103`, since `43ac520`), agency-scoped calls with no `p_client_id` that `scopedDb` cannot carry; the test fails when any other file imports `@/lib/supabase/admin` — the vault needs Storage signed URLs and the document link has no user (spec 2026-10-09 §7) — cost if wrong: a new service-role file needs its own reviewed line. The engine plan's ruling 53 list (EP Task 10) extends this same test file."
+  - `tests/unit/admin-client-guard.test.ts`: the files importing `@/lib/supabase/admin` match the `ALLOWED` globs, read with `globSync` from `node:fs` and matched with `matchesGlob` from `node:path` (FC29: `minimatch` is only a transitive package here, and the plan adds no dependency). **Cross-plan:** EP Task 10 extends this file instead of creating `tests/unit/automation/admin-client-guard.test.ts`.
   - `src/lib/vault/server.ts` (`import "server-only"`): `kek(): { version: "v1"; key: Uint8Array }` from `VAULT_KEK_V1` (base64, exactly 32 bytes, else `Error("VAULT_KEK_V1 is missing or not 32 bytes")`, never printing the value); `newWrappedKey(): Promise<{ dataKey: Uint8Array; wrapped: Uint8Array; version: string }>`; `signedUpload(clientId: number, path: string): Promise<{ path: string; uploadToken: string }>`; `signedDownload(clientId: number, path: string): Promise<string>` (`VAULT_URL_SECONDS`); `objectExists(clientId: number, path: string): Promise<boolean>`. Paths must start with `<clientId>/`, else throw.
   - `src/lib/actions/vault.ts` (`"use server"`):
-    - `beginVaultUpload(input: { client_id: number; contact_id: number | null; opportunity_id: number | null; class: VaultClass; mime: string; size: number }): Promise<ActionResult<{ id: number; path: string; uploadToken: string; key: string }>>` (`uploadToken` = Storage's signed-upload token; key = base64 data key; size ≤ `LINK_MAX_FILE_BYTES`; mime in `UPLOAD_TYPES`).
+    - `beginVaultUpload(input: { client_id: number; contact_id: number | null; opportunity_id: number | null; class: VaultClass; mime: string; size: number }): Promise<ActionResult<{ id: number; path: string; uploadToken: string; key: string }>>` (`uploadToken` = Storage's signed-upload token; key = base64 data key; size ≤ `LINK_MAX_FILE_BYTES`; mime in `UPLOAD_TYPES`, or `text/plain` for class `dispute_letter` only, FC49).
     - `finishVaultUpload(input: { id: number }): Promise<ActionResult<{ id: number }>>` (refuses unless `objectExists`).
     - `saveVaultValue(input: { client_id: number; contact_id: number | null; kind: ValueKind; value: string }): Promise<ActionResult<{ last4: string }>>` (encrypts on the server; the value never reaches a log or a returned field).
     - `openVaultItem(input: { kind: "document" | "value"; id: number; reason: "review" | "submission" | "client_request" | "other"; reason_text: string }): Promise<ActionResult<{ url: string; key: string; file_name: string } | { value: string } | { stepUp: true }>>`. `STEP_UP` → `{ stepUp: true }`; `NO_ACCESS` → "You cannot open this item."; `REASON` → field error `reason_text` "Say why you are opening it"; `DISPOSED` → "This item was disposed of under the retention schedule."
@@ -652,14 +686,15 @@ select throws_ok($$select vault_legal_hold_set('document', (select doc from fx),
 // tests/unit/admin-client-guard.test.ts
 test("only the ruling 54 files import the service-role client", () => {
   const files = globSync("src/**/*.{ts,tsx}").filter((f) => /from "@\/lib\/supabase\/admin"/.test(readFileSync(f, "utf8")));
-  expect(files.filter((f) => !ALLOWED.some((g) => minimatch(f.replaceAll("\\", "/"), g)))).toEqual([]);
+  expect(files.filter((f) => !ALLOWED.some((g) => matchesGlob(f.replaceAll("\\", "/"), g)))).toEqual([]); // globSync from "node:fs", matchesGlob from "node:path"
 });
 // tests/unit/actions/vault.test.ts (fake-supabase; VAULT_KEK_V1 set in the test)
 test("a step-up refusal asks for the code and returns no key", ...)
 test("an Other reason without text is a field error", ...)
 test("saveVaultValue sends ciphertext and the last four only", ...)   // rpc args contain no "123456789"; returns { last4: "6789" }
 test("a wrong-length KEK fails without printing it", ...)
-// tests/integration/vault.test.ts (local Supabase and Storage; two users made with the admin API, TOTP enrolled)
+test("beginVaultUpload accepts text/plain only for a dispute letter", ...)
+// tests/integration/vault.test.ts (local Supabase and Storage; two users made with the admin API, TOTP enrolled; sets process.env.VAULT_KEK_V1 ??= a random key at the top, FC7)
 test("a staff upload lands encrypted: the stored object is not the file and unseals with the issued key", ...)
 test("the owner opens it after a fresh verify; the object at the signed URL unseals to the original bytes", ...)
 test("a path outside the client is refused before any Storage call", ...)
@@ -672,7 +707,7 @@ test("an owner saves an SSN; the contact shows •••• 6789, and revealing 
 - [ ] **Step 2: Run** `npm test -- tests/unit/admin-client-guard.test.ts tests/unit/actions/vault.test.ts`, `npm run test:int -- tests/integration/vault.test.ts`, `npx playwright test tests/e2e/vault.spec.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement** the Interfaces; add the ruling, the `.env.example` line and the go-live step ("Vercel → Settings → Environment Variables: `VAULT_KEK_V1`, 32 random bytes in base64, Production only; keep a copy offline; losing it loses every vault item").
 - [ ] **Step 4: Run** the same, then `npm run typecheck && npm run lint && npm test`. Expected: PASS.
-- [ ] **Step 5: Commit** `git add src/lib/vault/server.ts src/lib/actions/vault.ts src/components/funding/vault-panel.tsx src/components/funding/vault-upload.tsx src/components/funding/vault-open-dialog.tsx src/components/funding/step-up.tsx "src/app/(app)/clients/[clientId]/contacts/[contactId]/page.tsx" "src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/page.tsx" docs/superpowers/rulings/2026-10-07-core-crm-rulings.md .env.example docs/go-live.md src/lib/actions/common.ts tests/unit/admin-client-guard.test.ts tests/unit/actions/vault.test.ts tests/integration/vault.test.ts tests/e2e/vault.spec.ts tests/e2e/helpers.ts`, then `git commit -m "feat(vault): encrypted uploads straight to Storage, step-up open with a reason, ruling 54"`.
+- [ ] **Step 5: Commit** `git add src/lib/vault/server.ts src/lib/actions/vault.ts src/components/funding/vault-panel.tsx src/components/funding/vault-upload.tsx src/components/funding/vault-open-dialog.tsx src/components/funding/step-up.tsx "src/app/(app)/clients/[clientId]/contacts/[contactId]/page.tsx" "src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/page.tsx" docs/superpowers/rulings/2026-10-07-core-crm-rulings.md .env.example docs/go-live.md playwright.config.ts tests/unit/admin-client-guard.test.ts tests/unit/actions/vault.test.ts tests/integration/vault.test.ts tests/e2e/vault.spec.ts tests/e2e/helpers.ts`, then `git commit -m "feat(vault): encrypted uploads straight to Storage, step-up open with a reason, ruling 54"`.
 
 ---
 
@@ -684,11 +719,11 @@ test("an owner saves an SSN; the contact shows •••• 6789, and revealing 
 
 **Interfaces:**
 - Consumes: `vault_documents`, `vault_values`, `vault_secrets` (Task 7), `bearerMatches`, `failureCode` (`src/lib/sync/worker.ts`), `scopedDb`, `createAdminSupabase`.
-- Produces (SQL, service role only):
-  - `public.vault_dispose_due(p_limit int) returns table (client_id bigint, kind text, id bigint, storage_path text)`: items with `retain_until < current_date`, not on legal hold, not disposed; also `pending` documents older than 1 day.
+- Produces (SQL, service role only, both `security definer` because they touch `private.vault_secrets`, FC1):
+  - `public.vault_dispose_due(p_limit int) returns table (client_id bigint, kind text, id bigint, storage_path text)`: items with `retain_until < current_date`, not on legal hold, not disposed; also `pending` documents older than 1 day. It takes no `p_client_id` (it lists every client's due items), so `disposeDue` calls it with `admin.rpc`, the one unscoped call ruling 54 names.
   - `public.vault_mark_disposed(p_client_id bigint, p_kind text, p_id bigint) returns void`: deletes the secret row, sets `disposed_at = now()` and `status = 'disposed'`, keeps the metadata row, logs `dispose`.
   - `private.call_vault_dispose() returns bigint`: a copy of `private.call_sync_worker` (`20261008053927_worker_cron_trim.sql`) reading Vault `vault_dispose_url` and the existing `worker_secret`; schedule `vault-dispose` at `'23 4 * * *'`.
-- Produces (TS): `disposeDue(admin: SupabaseClient<Database>, limit = 200): Promise<{ disposed: number }>` in `src/lib/vault/dispose.ts`: for each due row, `storage.from("vault").remove([path])` first (a missing object counts as removed), then `scopedDb(admin, clientId).rpc("vault_mark_disposed", …)`. `POST /api/vault/dispose`: the worker route's bearer check (`bearerMatches`, `WORKER_SECRET`), `maxDuration = 60`; `GET` → 405. Proxy excludes `api/vault/dispose`.
+- Produces (TS): `disposeDue(admin: SupabaseClient<Database>, limit = 200): Promise<{ disposed: number }>` in `src/lib/vault/dispose.ts`: `admin.rpc("vault_dispose_due", { p_limit: limit })`, then for each due row, `storage.from("vault").remove([path])` first (a missing object counts as removed), then `scopedDb(admin, clientId).rpc("vault_mark_disposed", …)`. `POST /api/vault/dispose`: the worker route's bearer check (`bearerMatches`, `WORKER_SECRET`), `maxDuration = 60`; `GET` → 405. Proxy excludes `api/vault/dispose`.
 - **Verify first:** confirm in the Supabase Storage docs that objects are deleted through the Storage API (`remove`), not by SQL on `storage.objects`.
 
 - [ ] **Step 1: Write the failing tests.**
@@ -731,10 +766,10 @@ test("the dispose route answers 401 to a wrong bearer and 405 to GET", ...)
   - `public.authorizations`: `id`, `client_id`, `contact_id`, `opportunity_id`, `kind`, `text_id` (composite FK), `text_sha256 bytea`, `status text check in ('granted', 'revoked')`, `revokes_id bigint` (FK self, for a revocation row), `scope jsonb not null default '{}'` (`lender_ids`, `lender_classes`, `data_classes`, `pull_type`, `product`, `issuer`, `attested`, `target_client_id`, `reports`), `ip text`, `user_agent text check (char_length(user_agent) <= 400)`, `captured_at`, `recorded_by uuid` (null = the link), timestamps. Grants: `select` to `authenticated` (accessible clients). Rows come only from `link_authorize` (Task 11) and `authorization_revoke`.
   - `public.authorization_revoke(p_authorization_id bigint, p_note text) returns bigint` (definer): inserts a `revoked` row pointing at it.
   - `private.authorization_in_force(p_client_id bigint, p_contact_id bigint, p_kind text, p_match jsonb) returns bigint` (stable): the newest `granted` row of that kind whose `scope @> p_match` and that no `revoked` row points at; else null. `credit_pull` matches its `pull_type` exactly (a hard-pull authorization does not stand in for a soft one, and the reverse).
-  - Attestation lock (rule 5, CD G7): trigger `lock_attested_figures` before update of `custom` on `opportunities`: when the deal has an in-force `application` authorization with `scope.attested`, any change to `monthly_revenue_stated`, `annual_income_stated` or `monthly_debt_stated` must equal the newest attestation's values, else `CR021`. (A new attestation through the link carries the new figures and updates the deal in the same transaction, Task 11.)
+  - Attestation lock (rule 5, CD G7): trigger `lock_attested_figures` (definer trigger function, FC1: it calls `private.authorization_in_force`) before update of `custom` on `opportunities`: when the deal has an in-force `application` authorization with `scope.attested`, any change to `monthly_revenue_stated`, `annual_income_stated` or `monthly_debt_stated` must equal the newest attestation's values, else `CR021`. (A new attestation through the link carries the new figures and updates the deal in the same transaction, Task 11.)
 - Produces (TS):
-  - `publishAuthorizationText(input: { client_id: number; kind: AuthKind; title: string; body: string; counsel_reviewed_on: string }): Promise<ActionResult<{ version: number }>>`: `claimProblems(title + body)` non-empty → field error `body` with the first problem; owners only (42501 → "Only owners publish authorization texts.").
-  - Page `/clients/<id>/settings/authorizations` (owners and admins read; owners publish): one row per kind with the latest version, its date and "Counsel reviewed on" (or "Not reviewed"), and a form to publish the next version. Published versions are read-only.
+  - `publishAuthorizationText(input: { client_id: number; kind: AuthKind; title: string; body: string; counsel_reviewed_on: string }): Promise<ActionResult<{ version: number }>>`: ``claimProblems(`${title}\n${body}`)`` non-empty → field error `body` with the first problem (FC52: joined with a line break, so the last word of the title and the first of the body are never read as one); owners only (42501 → "Only owners publish authorization texts.").
+  - Page `/clients/<id>/settings/authorizations` (owners and admins read; owners publish): one row per kind with the latest version, its date and "Counsel reviewed on" (or "Not reviewed"), and a form to publish the next version. Published versions are read-only. Which clients show the "Authorizations" tab follows ruling FR7; when the design spec's HVAC client shows it, `tests/e2e/design.spec.ts:303`'s count rises by one in this task.
 
 - [ ] **Step 1: Write the failing tests.**
 
@@ -746,7 +781,7 @@ select throws_ok($$update authorization_texts set body = 'changed'$$, '42501', n
 select throws_ok($$insert into authorization_texts (... body_sha256 = sha256('other'::bytea) ...)$$, '42501', null, 'the stored hash must match the text');
 -- as D (admin)
 select throws_ok($$insert into authorization_texts (...)$$, '42501', null, 'admins do not publish');
--- superuser inserts a granted data_sharing authorization {lender_ids: [7]} and a revocation of another
+-- superuser (reset role, FC2) inserts a granted data_sharing authorization {lender_ids: [7]} and a revocation of another; the next four run as superuser
 select is(private.authorization_in_force((select a from fx), (select ca from fx), 'data_sharing', '{"lender_ids": [7]}'), (select granted from fx), 'a granted authorization naming the lender is in force');
 select is(private.authorization_in_force((select a from fx), (select ca from fx), 'data_sharing', '{"lender_ids": [8]}'), null, 'one for another lender does not count');
 select is(private.authorization_in_force((select a from fx), (select ca from fx), 'credit_pull', '{"pull_type": "soft"}'), null, 'a hard-pull authorization does not stand in for a soft one');
@@ -767,7 +802,7 @@ test("an owner publishes version 1 and then version 2 of the data-sharing text; 
 ```
 
 - [ ] **Step 2: Run** `npx supabase db reset && npm run test:db`, `npm test -- tests/unit/actions/authorizations.test.ts`, `npx playwright test tests/e2e/authorizations.spec.ts`. Expected: FAIL.
-- [ ] **Step 3: Implement** the Interfaces and the guard lines (`authorization_texts` verbs `INSERT,SELECT`, grants `authenticated:INSERT,authenticated:SELECT,`; `authorizations` `SELECT`).
+- [ ] **Step 3: Implement** the Interfaces and the guard lines (`authorization_texts` verbs `INSERT,SELECT`, `authorizations` `SELECT`; both grant strings from the Global Constraints table; fixture texts before fixture authorizations).
 - [ ] **Step 4: Run** the same, then `npm run gen:types && npm run typecheck && npm run lint`. Expected: PASS.
 - [ ] **Step 5: Commit** `git add supabase/migrations/*_authorizations.sql supabase/tests/authorizations.test.sql supabase/tests/rls.test.sql supabase/tests/schema.test.sql supabase/tests/access.test.sql src/lib/actions/authorizations.ts src/components/funding/authorization-text-form.tsx "src/app/(app)/clients/[clientId]/settings/authorizations/page.tsx" src/components/client-sections.tsx src/lib/actions/common.ts src/lib/database.types.ts tests/unit/actions/authorizations.test.ts tests/e2e/authorizations.spec.ts`, then `git commit -m "feat(consent): owner-published authorization texts, append-only authorizations, attested figures locked"`.
 
@@ -786,7 +821,7 @@ test("an owner publishes version 1 and then version 2 of the data-sharing text; 
   - `public.document_requests`: `id`, `client_id`, `link_id` (composite FK, cascade), `kind text check in ('document', 'authorization', 'stip', 'offer')`, `position int`, `title text check (char_length(title) <= 200)`, `class text` (a vault class, for documents and stips), `authorization_kind text`, `text_id bigint` (the text version shown), `scope jsonb`, `status text check in ('needed', 'received', 'accepted', 'replace', 'done')`, `reason text check (char_length(reason) <= 300)`, `received_at`, `vault_document_id`, `authorization_id`, `stip_id`, `offer_id` (FKs added by Tasks 23 for stips and offers), timestamps. Grants and policies: accessible clients, `select, insert, update`.
   - `public.document_link_create(p_client_id bigint, p_contact_id bigint, p_opportunity_id bigint, p_token_hash bytea, p_expires_at timestamptz, p_items jsonb, p_due_at timestamptz) returns bigint` (invoker): inserts the link, one request per item in order (authorizations sorted by the `AUTH_KINDS` order, each pinned to the newest text version of its kind; an authorization kind with no published text raises `22023`), and one task `Documents still missing: <n> of <n>` due `p_due_at` for the caller.
   - `public.document_request_review(p_request_id bigint, p_status text, p_reason text) returns void` (invoker): `accepted`, or `replace` with a reason (required).
-  - Service role (each re-checks that the link belongs to `p_client_id`, is not revoked and has not expired, else raises `22023`):
+  - Service role, each `security definer` (FC1: they write `private.vault_secrets`, `vault_documents`, `authorizations` and `consents` rows the service role is not otherwise trusted to shape), each re-checking that the link belongs to `p_client_id`, is not revoked and has not expired, else raises `22023`:
     - `link_document_begin(p_client_id bigint, p_link_id bigint, p_request_id bigint, p_mime text, p_size int, p_wrapped_key bytea, p_kek_version text) returns table (id bigint, storage_path text)`: the request must be a `document` or `stip` of this link in `needed` or `replace`; increments `uploads` (51st → `22023`); creates a `pending` vault document (`source 'link'`, the request's class, the link's contact and deal).
     - `link_document_complete(p_client_id bigint, p_link_id bigint, p_document_id bigint) returns void`: stored; request `received`, `received_at = now()`; logs `upload` with a null user.
     - `link_authorize(p_client_id bigint, p_link_id bigint, p_request_id bigint, p_ip text, p_user_agent text) returns bigint`: writes a `granted` authorization with the request's text version and hash, scope and contact; for `application` with `scope.attested`, also writes those figures to the deal (the lock trigger accepts them because they equal the new attestation); for `texts`, also inserts a `consents` row (`sms`, `transactional`, `granted`, source `document link`, evidence `authorization #<id>`); marks the request `done`.
@@ -810,7 +845,7 @@ select throws_ok($$select link_authorize(...)$$, '42501', null, 'authenticated c
 ```
 
 - [ ] **Step 2: Run** `npx supabase db reset && npm run test:db`. Expected: FAIL.
-- [ ] **Step 3: Implement** the migration and the guard lines (both tables `INSERT,SELECT,UPDATE`).
+- [ ] **Step 3: Implement** the migration and the guard lines (both tables `INSERT,SELECT,UPDATE`, the `client_billing` grant string).
 - [ ] **Step 4: Run** the same, then `npm run gen:types && npm run typecheck`. Expected: PASS.
 - [ ] **Step 5: Commit** `git add supabase/migrations/*_document_links.sql supabase/tests/document_links.test.sql supabase/tests/rls.test.sql supabase/tests/schema.test.sql supabase/tests/access.test.sql src/lib/database.types.ts`, then `git commit -m "feat(db): document links with requested items and service-role link functions"`.
 
@@ -819,20 +854,21 @@ select throws_ok($$select link_authorize(...)$$, '42501', null, 'authenticated c
 ### Task 12: The `/d/<token>` page and its routes
 
 **Files:**
-- Create: `src/lib/vault/link.ts`, `src/app/(public)/d/[token]/page.tsx`, `src/app/(public)/d/[token]/not-found.tsx`, `src/app/(public)/d/[token]/files/route.ts`, `src/app/(public)/d/[token]/files/[documentId]/route.ts`, `src/app/(public)/d/[token]/authorizations/route.ts`, `src/components/funding/link-page.tsx`, `tests/unit/vault/link.test.ts`, `tests/integration/document-link.test.ts`, `tests/e2e/document-link.spec.ts`
-- Modify: `src/proxy.ts`, `tests/unit/proxy-matcher.test.ts`, `next.config.ts`, `tests/unit/next-config.test.ts`, `tests/e2e/users.ts`
+- Create: `src/lib/vault/link.ts`, `src/app/(public)/d/[token]/layout.tsx`, `src/app/(public)/d/[token]/page.tsx`, `src/app/(public)/d/[token]/not-found.tsx`, `src/app/(public)/d/[token]/files/route.ts`, `src/app/(public)/d/[token]/files/[documentId]/route.ts`, `src/app/(public)/d/[token]/authorizations/route.ts`, `src/components/funding/link-page.tsx`, `tests/unit/vault/link.test.ts`, `tests/integration/document-link.test.ts`, `tests/e2e/document-link.spec.ts`
+- Modify: `src/proxy.ts`, `tests/unit/proxy-matcher.test.ts`, `next.config.ts`, `tests/unit/next-config.test.ts`, `src/lib/funding/templates.ts` (`LINK_COPY` gains the metadata description), `tests/e2e/users.ts`
 
 **Interfaces:**
 - Consumes: `isLinkToken`, `tokenHash`, `newLinkToken` (`src/lib/proposals/token.ts`); `LINK_COPY` (Task 3); Task 6 and 11.
 - Produces (`src/lib/vault/link.ts`, `import "server-only"`):
   - `documentLinkPath(token: string): string` → `/d/<token>`.
-  - `resolveDocumentLink(admin: SupabaseClient<Database>, token: string): Promise<{ linkId: number; clientId: number; contactId: number; opportunityId: number | null; business: string } | null>`: null unless `isLinkToken`, the hash matches, not revoked and not expired. The one unscoped read (ruling 54).
+  - `resolveDocumentLink(admin: SupabaseClient<Database>, token: string): Promise<{ linkId: number; clientId: number; contactId: number; opportunityId: number | null; business: string } | null>`: null unless `isLinkToken`, the hash matches, not revoked and not expired. The one unscoped read (ruling 54): the `document_links` row by its unique token hash, then `clients.name` for that row's `client_id` as `business` (FC33: `clients` has no `client_id` column, so `scopedDb` cannot read it).
   - `linkView(db: ScopedDb, linkId: number): Promise<LinkView>`: `{ business: string; documents: { requestId: number; title: string; status: "needed" | "received" | "accepted" | "replace"; reason: string | null }[]; authorizations: { requestId: number; kind: AuthKind; title: string; body: string; figures: Record<string, number> | null; done: boolean }[]; offers: OfferView[] }` (offers filled by Task 25). No file name, no vault id and no uploaded file ever appears.
 - Produces (routes; each `POST` resolves the token first, then uses `scopedDb(createAdminSupabase(), clientId)`; any failure answers 404 `{ "error": "Not found" }`; bodies are zod-checked; every response sends `Cache-Control: no-store`):
   - `POST /d/[token]/files` `{ requestId, mime, size }` → `{ documentId, path, uploadToken, key }` (mime in `UPLOAD_TYPES`, size ≤ `LINK_MAX_FILE_BYTES`, else 400 with a plain message).
   - `POST /d/[token]/files/[documentId]` → `{ ok: true }` after `objectExists`.
   - `POST /d/[token]/authorizations` `{ requestId, accepted: true }` → `{ ok: true }`, passing the request's IP (`x-forwarded-for` first entry) and user agent.
-- Produces (page): `generateMetadata` → `{ title: "Documents for <business>", robots: { index: false, follow: false } }`; light theme through the `(public)` layout; one h1 "Documents for <business>"; sections "What we need", "Your authorizations" (each a separate unticked checkbox with the exact published text; the texts box adds "Agreeing is not a condition of purchase."; the application box shows the figures to attest), and, from Task 25, "Your offers". Uploads: file input `accept=".pdf,.jpg,.jpeg,.png,.heic"`, `sniffType` and size checked before sealing; the item flips to "Received" with no preview. Expired, turned-off or unknown token → `notFound()` with `LINK_COPY.unavailable`.
+- Produces (metadata, FC31, rule 12): the root layout (`src/app/layout.tsx:22–25`) gives every page the title template `%s · Trifecta` and the description "Client and contact management for an AI agency team.", which a messaging app shows in the link preview. `src/app/(public)/d/[token]/layout.tsx` (renders `children` only) exports `metadata = { title: { absolute: "Documents" }, description: "Your document checklist.", robots: { index: false, follow: false } }`, which also covers the 404; the page's `generateMetadata` returns `{ title: { absolute: "Documents for <business>" } }`. `"Your document checklist."` joins `LINK_COPY`.
+- Produces (page): light theme through the `(public)` layout; one h1 "Documents for <business>"; sections "What we need", "Your authorizations" (each a separate unticked checkbox with the exact published text; the texts box adds "Agreeing is not a condition of purchase."; the application box shows the figures to attest), and, from Task 25, "Your offers". Uploads: file input `accept=".pdf,.jpg,.jpeg,.png,.heic"`, `sniffType` and size checked before sealing; the item flips to "Received" with no preview. Any failure (a refused type or size, a route error, a Storage or network error) shows a `LINK_COPY` string, never the error's own text (FC32: a Storage error names the service). Expired, turned-off or unknown token → `notFound()` with `LINK_COPY.unavailable`.
 - Produces (config): `next.config.ts` gains `poweredByHeader: false` and a `headers()` entry `{ source: "/d/:path*", headers: X-Robots-Tag "noindex, nofollow", Referrer-Policy "no-referrer", Cache-Control "private, no-store" }` beside PG's `/p/:token` entry; the proxy matcher excludes `d/`.
 - Produces (tests): `seedDocumentLink(clientId: number): Promise<{ token: string; dealId: number; contactId: number }>` in `tests/e2e/users.ts` (service role: contact, deal, published `data_sharing` and `texts` texts, a link with "Bank statements" and the two authorizations).
 
@@ -850,17 +886,17 @@ test("a 51st upload and a 26 MB file are refused", ...)
 // tests/e2e/document-link.spec.ts (no login for the client part)
 test("the link page names only the business, sends the privacy headers and scores no axe violation", async ({ browser }) => {
   // response headers x-robots-tag "noindex, nofollow", referrer-policy "no-referrer", cache-control /no-store/, no x-powered-by
-  // body text matches none of TOOL_WORDS; AxeBuilder violations []
+  // the whole HTML (page.content(), <head> included: title, meta description) matches none of TOOL_WORDS and not /agency/i; title is "Documents for <business>"; AxeBuilder violations []
 });
 test("the client uploads a PDF and accepts the data-sharing box; a GIF is refused in the browser", ...)
 test("at 320 px the page has no sideways scroll", ...)
-test("an expired link answers 404 with the one message", ...)
+test("an expired link answers 404 with the one message, and its HTML names no tool either", ...)
 ```
 
 - [ ] **Step 2: Run** `npm test -- tests/unit/proxy-matcher.test.ts tests/unit/next-config.test.ts tests/unit/vault/link.test.ts`, `npm run test:int -- tests/integration/document-link.test.ts`, `npx playwright test tests/e2e/document-link.spec.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement** the Interfaces.
 - [ ] **Step 4: Run** the same, then `npm run typecheck && npm run lint`. Expected: PASS.
-- [ ] **Step 5: Commit** `git add src/lib/vault/link.ts "src/app/(public)/d" src/components/funding/link-page.tsx src/proxy.ts next.config.ts tests/unit/proxy-matcher.test.ts tests/unit/next-config.test.ts tests/unit/vault/link.test.ts tests/integration/document-link.test.ts tests/e2e/document-link.spec.ts tests/e2e/users.ts`, then `git commit -m "feat(link): private /d/ document link with encrypted uploads and authorizations, noindex and no-referrer"`.
+- [ ] **Step 5: Commit** `git add src/lib/vault/link.ts "src/app/(public)/d" src/components/funding/link-page.tsx src/lib/funding/templates.ts src/proxy.ts next.config.ts tests/unit/proxy-matcher.test.ts tests/unit/next-config.test.ts tests/unit/vault/link.test.ts tests/integration/document-link.test.ts tests/e2e/document-link.spec.ts tests/e2e/users.ts`, then `git commit -m "feat(link): private /d/ document link with encrypted uploads and authorizations, noindex and no-referrer"`.
 
 ---
 
@@ -871,11 +907,11 @@ test("an expired link answers 404 with the one message", ...)
 - Modify: the deal page (Documents section), `tests/e2e/document-link.spec.ts`
 
 **Interfaces:**
-- Consumes: `document_link_create`, `document_request_review` (Task 11), `newLinkToken`, `documentLinkPath`, `queueClientMessage`, `renderTemplate`, `LINK_EXPIRY_DAYS`, `DOCS_REMINDER_DAYS`, the deal's stage checklist titles.
+- Consumes: `document_link_create`, `document_request_review` (Task 11), `newLinkToken`, `documentLinkPath`, `renderTemplate`, `claimProblems`, `LINK_EXPIRY_DAYS`, `DOCS_REMINDER_DAYS`, the deal's stage checklist titles. Not `queueClientMessage`: `document_link_create` already inserts the one reminder task (FC34).
 - Produces:
-  - `createDocumentLink(input: { client_id: number; contact_id: number; opportunity_id: number | null; documents: { title: string; class: VaultClass }[]; authorizations: { kind: AuthKind; scope: Record<string, unknown> }[] }): Promise<ActionResult<{ link: string }>>`: expiry now + `LINK_EXPIRY_DAYS`; reminder due now + `DOCS_REMINDER_DAYS`; returns the path once (the token is never stored or logged).
-  - `turnOffDocumentLink(input: { id: number })`, `reviewDocumentRequest(input: { id: number; status: "accepted" | "replace"; reason: string })` (reason required for `replace`).
-  - `LinkPanel` on the deal: "Request documents" (checkboxes prefilled from the stage checklist's "Collect …" items with their vault class, plus authorization kinds), the link with Copy, "Copy message" (the `documents_missing` body), each request with its status and Accept / Please replace (reason), "Turn off link".
+  - `createDocumentLink(input: { client_id: number; contact_id: number; opportunity_id: number | null; documents: { title: string; class: VaultClass }[]; authorizations: { kind: AuthKind; scope: Record<string, unknown> }[] }): Promise<ActionResult<{ link: string }>>`: every document title passes `claimProblems` (field error `documents.<i>.title` with the first problem: the client reads it, FC32); expiry now + `LINK_EXPIRY_DAYS`; reminder due now + `DOCS_REMINDER_DAYS`; returns the path once (the token is never stored or logged).
+  - `turnOffDocumentLink(input: { id: number })`, `reviewDocumentRequest(input: { id: number; status: "accepted" | "replace"; reason: string })` (reason required for `replace`, and it passes `claimProblems`: the client reads it, FC32).
+  - `LinkPanel` on the deal: "Request documents" (checkboxes prefilled from the stage checklist's "Collect …" items, each with a vault-class select prefilled from its title (FC34): "bank statements" → `bank_statement`, "ID" → `identity`, "tax return" → `tax_return`, "credit report" → `credit_report`, anything else → `business_document`; plus authorization kinds), the link with Copy, "Copy message" (the `documents_missing` body), each request with its status and Accept / Please replace (reason), "Turn off link".
 
 - [ ] **Step 1: Write the failing tests.**
 
@@ -884,6 +920,8 @@ test("an expired link answers 404 with the one message", ...)
 test("a new link expires in 14 days and its reminder is due in 2", ...)   // rpc args p_expires_at, p_due_at from a fixed clock
 test("the token is returned once and never sent to the database", ...)   // rpc args contain only the hash
 test("Please replace needs a reason", ...)
+test("a requested title or a replace reason that names a tool or promises approval is a field error, before any call", ...)
+test("only one reminder task is created: the database function's", ...) // no tasks.insert from the action
 // tests/e2e/document-link.spec.ts
 test("staff request documents, the client uploads, staff accept one and ask to replace another; the client sees the reason", ...)
 test("the reminder task reads Documents still missing: 2 of 2", ...)
@@ -1007,7 +1045,7 @@ select is(private.croa_deadline('2026-11-20T05:30:00Z', 'America/Chicago'), '202
 
 **Files:**
 - Create: `supabase/migrations/<stamp>_funding_rules.sql`, `supabase/tests/funding_rules.test.sql`, `src/lib/funding/state-rules.json`, `src/lib/funding/incidents.ts`, `src/lib/actions/rules.ts`, `src/app/(app)/agency/state-rules/page.tsx`, `src/app/(app)/agency/incidents/page.tsx`, `src/app/(app)/clients/[clientId]/settings/registrations/page.tsx`, `tests/unit/funding/rules.test.ts`, `tests/e2e/rules.spec.ts`
-- Modify: `supabase/tests/{rls,schema,access}.test.sql`, `src/components/app-sidebar.tsx` (Agency group: "State rules", "Incidents" for owners and admins), `src/components/client-sections.tsx`, `src/lib/database.types.ts`
+- Modify: `supabase/tests/{rls,schema,access}.test.sql`, `src/components/app-sidebar.tsx` (Agency group: "State rules" for owners and admins behind the existing `offer` flag; "Incidents" for owners only, FC37), `src/components/top-bar.tsx` and `src/app/(app)/layout.tsx` (pass a new `owner` flag, `getMemberRoles().some(role === "owner")`, beside `offer`), `src/components/client-sections.tsx` ("Registrations" tab, per ruling FR7), `tests/e2e/design.spec.ts` (FC35), `src/lib/database.types.ts`
 
 **Interfaces:**
 - Consumes: `private.admin_agency_ids()`, `requireAgencyAdmin` (Team & roles).
@@ -1031,6 +1069,9 @@ test("Florida, California and New York residents each add a 30-day state notice"
 test("an owner loads the state rules from the research and sees CA with $500,000 and its source link", ...)
 test("an owner adds a Missouri broker registration with its bond", ...)
 test("staff see no Incidents item and get a 404 at its address", ...)
+test("an admin sees State rules but no Incidents item", ...)
+// tests/e2e/design.spec.ts: :424 the owner's Agency group has 9 links (State rules and Incidents join); :80 ROUTE_WORDS gains "state-rules" and "incidents"
+//   (the dashboard's link scan at :374-379 reads the sidebar too); when ruling FR7 shows Registrations on the HVAC design client, :303 rises by one
 ```
 
 ```sql
@@ -1039,10 +1080,10 @@ select throws_ok($$insert into state_rules (...) $$, '42501', null, 'staff canno
 select is((select count(*) from security_incidents), 0::bigint, 'admins read no incident; owners only');
 ```
 
-- [ ] **Step 2: Run** `npm test -- tests/unit/funding/rules.test.ts`, `npx supabase db reset && npm run test:db`, `npx playwright test tests/e2e/rules.spec.ts`. Expected: FAIL.
-- [ ] **Step 3: Implement** the Interfaces and the guard lines (`state_rules`, `security_incidents` are agency tables, so `access.test.sql` is not involved; `registrations` is a client table).
+- [ ] **Step 2: Run** `npm test -- tests/unit/funding/rules.test.ts`, `npx supabase db reset && npm run test:db`, `npx playwright test tests/e2e/rules.spec.ts tests/e2e/design.spec.ts`. Expected: FAIL.
+- [ ] **Step 3: Implement** the Interfaces and the guard lines. `state_rules` and `security_incidents` are agency tables (no `client_id`), so `access.test.sql` is not involved, but `rls.test.sql` gives each a fixture row for agency 1 (so "member with MFA sees rows in every public table" stays a real check) and adds both to the exclusion list of "the same check finds the member's own client in every client table" (`rls.test.sql:152`, now `('agencies', 'agency_members', 'packs', 'agency_offer', 'state_rules', 'security_incidents')`, FC36); `registrations` is a client table (default verbs and grants).
 - [ ] **Step 4: Run** the same, then `npm run gen:types && npm run typecheck && npm run lint`. Expected: PASS.
-- [ ] **Step 5: Commit** `git add supabase/migrations/*_funding_rules.sql supabase/tests/funding_rules.test.sql src/lib/funding/state-rules.json src/lib/funding/incidents.ts src/lib/actions/rules.ts "src/app/(app)/agency/state-rules/page.tsx" "src/app/(app)/agency/incidents/page.tsx" "src/app/(app)/clients/[clientId]/settings/registrations/page.tsx" src/components/app-sidebar.tsx src/components/client-sections.tsx supabase/tests/rls.test.sql supabase/tests/schema.test.sql supabase/tests/access.test.sql src/lib/database.types.ts tests/unit/funding/rules.test.ts tests/e2e/rules.spec.ts`, then `git commit -m "feat(rules): state disclosure rules from the research, registrations, owner-only incident register"`.
+- [ ] **Step 5: Commit** `git add supabase/migrations/*_funding_rules.sql supabase/tests/funding_rules.test.sql src/lib/funding/state-rules.json src/lib/funding/incidents.ts src/lib/actions/rules.ts "src/app/(app)/agency/state-rules/page.tsx" "src/app/(app)/agency/incidents/page.tsx" "src/app/(app)/clients/[clientId]/settings/registrations/page.tsx" src/components/app-sidebar.tsx src/components/top-bar.tsx "src/app/(app)/layout.tsx" src/components/client-sections.tsx tests/e2e/design.spec.ts supabase/tests/rls.test.sql supabase/tests/schema.test.sql supabase/tests/access.test.sql src/lib/database.types.ts tests/unit/funding/rules.test.ts tests/e2e/rules.spec.ts`, then `git commit -m "feat(rules): state disclosure rules from the research, registrations, owner-only incident register"`.
 
 ---
 
@@ -1057,10 +1098,10 @@ select is((select count(*) from security_incidents), 0::bigint, 'admins read no 
 - Produces (SQL; every table client-scoped, accessible clients read and write unless noted):
   - `lenders`: `id`, `client_id`, `name`, `class text check in ('mca', 'term', 'equipment', 'bank_sba', 'card_issuer', 'personal')`, `status text check in ('prospect', 'applying', 'active', 'paused', 'offboarded')`, `manager_contact_id`, `backup_contact_id` (composite FKs, set null), `support_desk text`, `channel text check in ('portal', 'email', 'api', 'online_application')`, `portal_url text`, `credentials_location text` (where the login is kept; never a password), `turn_time_hours int`, `turn_time_source text`, `bans_double_funding boolean`, `conduct_notes text`, `next_review_on date`, timestamps; unique `(client_id, name)`, `(client_id, id)`. A check refuses `credentials_location` containing the word "password:" (`ponytail:` a guard against pasting, not a detector).
   - `lender_programs`: `id`, `client_id`, `lender_id` (composite FK), `key text`, `name`, `type text check in ('iso', 'referral', 'marketplace', 'bank_referral')`, `url`, `verified_on date`, `gates jsonb` (`[{kind, value, source, url, verified_on}]`), `products text[]`, `reply_hours int`, `reply_text text`, `reply_source text`, `method text`, `questions jsonb` (`[{key, label, profile_field}]`), `opportunity_id` (the tracker deal, composite FK, set null), timestamps; unique `(client_id, key)`.
-  - `lender_agreements`: `id`, `client_id`, `lender_id`, `program_id`, `vault_document_id`, `signed_on`, `ends_on`, `term_months`, `auto_renew boolean`, `notice_days int`, `renewal_check_days int`, `clawback_days int`, `clawback_returns_after_repayment boolean`, `extra_client_fee_allowed boolean`, `non_circumvention text`, `prospect_protection text`, `exclusivity text`, `insurance_duty text`, `data_security_duty text`, `volume_minimum_cents bigint`, `section_refs jsonb`, `counsel_reviewed_on date`, `status text check in ('active', 'ended')`, timestamps. Every term is nullable: null shows "not stated". Setting `ends_on` sets the agreement's vault document `retain_until = ends_on + 5 years` ([A]).
+  - `lender_agreements`: `id`, `client_id`, `lender_id`, `program_id`, `vault_document_id`, `signed_on`, `ends_on`, `term_months`, `auto_renew boolean`, `notice_days int`, `renewal_check_days int`, `clawback_days int`, `clawback_returns_after_repayment boolean`, `extra_client_fee_allowed boolean`, `non_circumvention text`, `prospect_protection text`, `exclusivity text`, `insurance_duty text`, `data_security_duty text`, `volume_minimum_cents bigint`, `section_refs jsonb`, `counsel_reviewed_on date`, `status text check in ('active', 'ended')`, timestamps. Every term is nullable: null shows "not stated". Setting `ends_on` sets the agreement's vault document `retain_until = ends_on + 5 years` ([A]) through a definer trigger (FC1: members cannot update `vault_documents`).
   - `lender_commission_rules` (money rule: select, insert, update, delete for `private.money_client_ids()` only): `id`, `client_id`, `agreement_id`, `product text`, `position int`, `rate_bp int`, `basis text` (`funded_amount`, `net_disbursed`, `other`), `payout_timing text`, `payout_days int`, `renewal_rate_bp int`, `section_ref text`, timestamps.
   - `lender_criteria`: `id`, `client_id`, `lender_id`, `product text`, `min_score int`, `score_model text`, `min_months int`, `min_monthly_revenue_cents bigint`, `min_avg_deposits_cents bigint`, `max_nsfs_90d int`, `max_negative_days_90d int`, `min_avg_daily_balance_cents bigint`, `max_positions int`, `entity_types text[]`, `bankruptcy_rule text check in ('no_open', 'allowed')`, `excluded_states text[]`, `excluded_industries text[]`, `min_amount_cents`, `max_amount_cents`, `min_term_months`, `max_term_months`, `pull_type text check in ('soft', 'hard')`, `hard_pull_when text`, `required_documents text[]` (vault classes), `max_dti_bp int`, `min_annual_income_cents bigint`, `sources jsonb` (`{ "<criterion>": { "source", "verified_on" } }`; a stated criterion without a source is refused by a check function), timestamps; unique `(client_id, lender_id, product)`.
-  - `broker_profiles`: `id`, `client_id unique`, `legal_name`, `dba`, `entity_type`, `formed_on date`, `address`, `website`, `privacy_policy_url`, `phone`, `email`, `sales_staff int`, `states_served text[]`, `references jsonb`, `insurance_carrier`, `insurance_expires_on date`, timestamps. EIN, owner date of birth and SSN are `vault_values` with `contact_id` null; the broker kit is vault documents of class `broker_kit`.
+  - `broker_profiles`: `id`, `client_id unique`, `legal_name`, `dba`, `entity_type`, `formed_on date`, `address`, `website`, `privacy_policy_url`, `phone`, `email`, `sales_staff int`, `states_served text[]`, `trade_references jsonb` (FC38: `references` is a reserved word), `insurance_carrier`, `insurance_expires_on date`, timestamps. EIN, owner date of birth and SSN are `vault_values` with `contact_id` null; the broker kit is vault documents of class `broker_kit`.
 
 - [ ] **Step 1: Write the failing pgTAP test:**
 
@@ -1075,7 +1116,7 @@ select ok((select retain_until = '2032-12-31' from vault_documents where id = (s
 ```
 
 - [ ] **Step 2: Run** `npx supabase db reset && npm run test:db`. Expected: FAIL.
-- [ ] **Step 3: Implement** the migration and the guard lines (`lender_commission_rules` joins the hidden-table list).
+- [ ] **Step 3: Implement** the migration and the guard lines (default verbs and grant string for all six tables; `lender_commission_rules` joins the hidden-table list).
 - [ ] **Step 4: Run** the same, then `npm run gen:types && npm run typecheck`. Expected: PASS.
 - [ ] **Step 5: Commit** `git add supabase/migrations/*_lenders.sql supabase/tests/lenders.test.sql supabase/tests/rls.test.sql supabase/tests/schema.test.sql supabase/tests/access.test.sql src/lib/database.types.ts`, then `git commit -m "feat(db): lenders, programs, agreements with not-stated terms, money-ruled commission rules, sourced criteria, broker profile"`.
 
@@ -1087,8 +1128,8 @@ select ok((select retain_until = '2032-12-31' from vault_documents where id = (s
 - Create: `src/lib/funding/program-directory.json`, `src/lib/funding/programs.ts`, `tests/unit/funding/programs.test.ts`
 
 **Interfaces:**
-- Consumes: `usd` (`src/lib/proposals/figures.ts`); `claimProblems` (Task 3) in its test.
-- Produces (`program-directory.json`): 19 rows, one per DL §2.2 program a broker can join (all of §2.2 except "OnDeck partner portal", "Lendio", "SmartBiz", "Live Oak referral terms" and "SBA itself"). Each row: `key`, `lender`, `lender_class`, `name`, `type`, `url` (the row's V URL), `verified_on: "2026-10-08"`, `gates` (DL §2.3), `products` (only those DL §2.2/§2.6 or BO §3.2 name, mapped to the pack's product options; an MCA- or revenue-based-only program has `[]`), `reply_hours`/`reply_text`/`reply_source` (Greenbox "1 business day", Fora 4 hours, Celtic Bank about 48 hours, DL §2.4; others null), `method` (DL §3.1), `questions` (Kapitus: owner date of birth → vault `dob`, last 4 SSN digits → vault `ssn`, tax ID → vault `ein`, time in business → `months_in_business`, sales staff → `sales_staff`, current lender relationships → `lender_relationships`, monthly volume → `funded_30d`, anticipated monthly applications → `submissions_30d`, two references → `references`; Ameris broker kit: voided check, W-9, driver's license copy), `criteria` (Fora: 6 months, FICO 570, $240,000 a year, no open bankruptcy; Credibly: 6 months, $20,000 average monthly deposits, 550; each with its DL §3.2 URL). Gates exactly: OnDeck `months_in_business 24`, `monthly_funded_volume_cents 100000000`, `insurance`, `secure_site`; Kapitus Sales Partner `12`, `50000000`, `insurance`, `secure_site`; Forward Financing `6`, `50000000`, `monthly_submissions 100`, `secure_site`.
+- Consumes: `usd` (`src/lib/proposals/figure.ts`, the light module; `figures.ts` re-exports it but imports the price catalog, FC39); `claimProblems` (Task 3) in its test.
+- Produces (`program-directory.json`): 19 rows, one per DL §2.2 program a broker can join (all of §2.2 except "OnDeck partner portal", "Lendio", "SmartBiz", "Live Oak referral terms" and "SBA itself"). Each row: `key`, `lender`, `lender_class`, `name`, `type`, `url` (the row's V URL), `verified_on: "2026-10-08"`, `gates` (DL §2.3), `products` (only those DL §2.2/§2.6 or BO §3.2 name, mapped to the pack's product options; an MCA- or revenue-based-only program has `[]`), `reply_hours`/`reply_text`/`reply_source` (Greenbox "1 business day", Fora 4 hours, Celtic Bank about 48 hours, DL §2.4; others null), `method` (DL §3.1), `questions` (Kapitus: owner date of birth → vault `dob`, last 4 SSN digits → vault `ssn`, tax ID → vault `ein`, time in business → `months_in_business`, sales staff → `sales_staff`, current lender relationships → `lender_relationships`, monthly volume → `funded_30d`, anticipated monthly applications → `submissions_30d`, two references → `trade_references`; Ameris broker kit: voided check, W-9, driver's license copy), `criteria` (Fora: 6 months, FICO 570, $240,000 a year, no open bankruptcy; Credibly: 6 months, $20,000 average monthly deposits, 550; each with its DL §3.2 URL). Gates exactly: OnDeck `months_in_business 24`, `monthly_funded_volume_cents 100000000`, `insurance`, `secure_site`; Kapitus Sales Partner `12`, `50000000`, `insurance`, `secure_site`; Forward Financing `6`, `50000000`, `monthly_submissions 100`, `secure_site`.
 - Produces (`programs.ts`, pure):
   - `type BrokerFigures = { monthsInBusiness: number | null; funded30dCents: number; funded90dCents: number; submissions30d: number; lenderRelationships: number; insured: boolean; secureSite: boolean }`.
   - `brokerFigures(input: { formed_on: string | null; insurance_expires_on: string | null; website: string | null; privacy_policy_url: string | null; funded: { funded_on: string; cents: number }[]; submissions: { submitted_at: string }[]; activeLenders: number }, today: string): BrokerFigures` (computed, never typed).
@@ -1127,7 +1168,7 @@ test("no directory text names a tool or promises anything", ...) // claimProblem
 - Create: `src/lib/funding/match.ts`, `tests/unit/funding/match.test.ts`
 
 **Interfaces:**
-- Consumes: `usd` (`src/lib/proposals/figures.ts`).
+- Consumes: `usd` (`src/lib/proposals/figure.ts`, FC39); `Tables<"lender_criteria">` from `src/lib/database.types.ts` (Task 18) as `Criteria` (FC40).
 - Produces (`match.ts`, pure):
   - `type DealFacts = { product: string | null; amount_cents: number | null; months_in_business: number | null; monthly_revenue_cents: number | null; avg_monthly_deposits_cents: number | null; nsfs_90d: number | null; negative_days_90d: number | null; avg_daily_balance_cents: number | null; positions: number | null; entity_type: string | null; state: string | null; industry: string | null; open_bankruptcy: boolean | null; credit_range: string | null; openSubmissionLenderIds: number[]; declinedLenderIds: number[] }`.
   - `type LenderForMatch = { id: number; name: string; status: "prospect" | "applying" | "active" | "paused" | "offboarded"; hasActiveAgreement: boolean; bans_double_funding: boolean | null; criteria: Criteria[] }` (`Criteria` = the `lender_criteria` row type).
@@ -1160,12 +1201,12 @@ test("a score range below, straddling and above the minimum", ...)
 
 **Files:**
 - Create: `supabase/migrations/<stamp>_lender_status.sql`, `src/lib/actions/lenders.ts`, `src/app/(app)/clients/[clientId]/funding/lenders/page.tsx`, `src/app/(app)/clients/[clientId]/funding/lenders/[lenderId]/page.tsx`, `src/components/funding/{lender-form,agreement-form,commission-rules,criteria-form}.tsx`, `tests/unit/actions/lenders.test.ts`, `tests/e2e/lenders.spec.ts`
-- Modify: `supabase/tests/lenders.test.sql`, `src/components/app-sidebar.tsx` (funding clients: "Lenders"), `src/lib/shell.ts` (`SidebarClient.packKey: string | null`), `tests/e2e/users.ts`, `src/lib/database.types.ts`
+- Modify: `supabase/tests/lenders.test.sql`, `src/components/app-sidebar.tsx` (funding clients: "Lenders"), `src/lib/shell.ts` (`SidebarClient.packKey: string | null`, set by `toSidebarClients` from `pack_key`), `tests/unit/shell.test.ts` (FC42: `:4` and `:64–65` fixtures gain `packKey`, `:18`'s `toEqual` gains `packKey: "hvac"`), `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`, `tests/e2e/users.ts`, `src/lib/database.types.ts`
 
 **Interfaces:**
 - Consumes: the lender tables (Task 18), `private.audit`, `getClientPowers` (Task 1).
 - Produces:
-  - SQL (`<stamp>_lender_status.sql`): `public.lender_set_status(p_lender_id bigint, p_status text) returns void` (definer, `require_client_access`; writes `private.audit(..., 'lender.status_changed', 'lender', id, {status}, {status}, auth.uid())`); `lenders` loses its `status` update path for `authenticated` (a `before update` trigger refuses a status change outside this function with `42501`).
+  - SQL (`<stamp>_lender_status.sql`): `public.lender_set_status(p_lender_id bigint, p_status text) returns void` (definer, `require_client_access`; sets `set_config('trifecta.lender_status', 'on', true)` before its update; writes `private.audit(..., 'lender.status_changed', 'lender', id, {status}, {status}, auth.uid())`); `lenders` loses its `status` update path for `authenticated`: a `before update of status` trigger refuses a changed status with `42501` unless `current_setting('trifecta.lender_status', true) = 'on'` (FC41; the same transaction-local switch Task 26 uses for CR024). `AUDIT_LABELS` and the labels test's `CODES` gain `"lender.status_changed": "Changed a lender's status"` (FC11).
   - Actions (`"use server"`, each with `begin` and `dbFailure`): `saveLender`, `setLenderStatus(input: { id: number; status: "active" | "paused" | "offboarded" | "prospect" | "applying" })` (calls `lender_set_status`), `saveAgreement`, `saveCommissionRule` (money holders only; 42501 → "Only people with money access can change commission rules."), `saveCriteria` (every stated criterion needs a source and a verified date: field error `sources.<criterion>` "Say where this rule comes from").
   - Lenders list: name, class, status (words and icon), channel, turn time or "not stated", active agreement yes/no. Lender page: contacts (manager and backup, tagged `lender_contact`), portal URL and "Login kept in: <location>", agreement terms with "not stated" for every null and the section reference beside each stated term, commission rules (only with money access), criteria per product with source and verified date, and status buttons "Pause" (leaves matching; open files continue) and "Offboard" (keeps every record).
   - `seedFundingLenders(clientId: number): Promise<{ active: number; paused: number }>` in `tests/e2e/users.ts`: two fictional lenders ("Example Capital (Demo)", "Sample Funding (Demo)") with criteria.
@@ -1188,10 +1229,10 @@ test("pausing a lender keeps its open submission on the deal", ...)
 test("staff without money access see no commission rules on the lender page", ...)
 ```
 
-- [ ] **Step 2: Run** `npm test -- tests/unit/actions/lenders.test.ts`, `npx supabase db reset && npm run test:db`, `npx playwright test tests/e2e/lenders.spec.ts`. Expected: FAIL.
+- [ ] **Step 2: Run** `npm test -- tests/unit/actions/lenders.test.ts tests/unit/shell.test.ts tests/unit/audit/labels.test.ts`, `npx supabase db reset && npm run test:db`, `npx playwright test tests/e2e/lenders.spec.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement** the Interfaces.
 - [ ] **Step 4: Run** the same, then `npm run gen:types && npm run typecheck && npm run lint`. Expected: PASS.
-- [ ] **Step 5: Commit** `git add supabase/migrations/*_lender_status.sql supabase/tests/lenders.test.sql src/lib/actions/lenders.ts "src/app/(app)/clients/[clientId]/funding/lenders" src/components/funding/lender-form.tsx src/components/funding/agreement-form.tsx src/components/funding/commission-rules.tsx src/components/funding/criteria-form.tsx src/components/app-sidebar.tsx src/lib/shell.ts src/lib/database.types.ts tests/unit/actions/lenders.test.ts tests/e2e/lenders.spec.ts tests/e2e/users.ts`, then `git commit -m "feat(funding): lender pages with agreements, sourced criteria, money-ruled commissions, pause and offboard"`.
+- [ ] **Step 5: Commit** `git add supabase/migrations/*_lender_status.sql supabase/tests/lenders.test.sql src/lib/actions/lenders.ts "src/app/(app)/clients/[clientId]/funding/lenders" src/components/funding/lender-form.tsx src/components/funding/agreement-form.tsx src/components/funding/commission-rules.tsx src/components/funding/criteria-form.tsx src/components/app-sidebar.tsx src/lib/shell.ts src/lib/audit/labels.ts src/lib/database.types.ts tests/unit/actions/lenders.test.ts tests/unit/shell.test.ts tests/unit/audit/labels.test.ts tests/e2e/lenders.spec.ts tests/e2e/users.ts`, then `git commit -m "feat(funding): lender pages with agreements, sourced criteria, money-ruled commissions, pause and offboard"`.
 
 ---
 
@@ -1207,15 +1248,16 @@ test("staff without money access see no commission rules on the lender page", ..
   - `addProgramDirectory(input: { client_id: number }): Promise<ActionResult<{ added: number }>>`: upserts the directory's lenders (`status 'prospect'`) and programs on `(client_id, name)` and `(client_id, key)`; a second press adds 0.
   - `startProgram(input: { program_id: number })`: creates the tracker deal in `lender_programs` at `applying`, named after the program, and stores it.
   - `markProgramSubmitted(input: { program_id: number })` calls `public.program_mark_submitted(p_program_id bigint) returns bigint` (definer, `<stamp>_program_submit.sql`): moves the tracker deal to `submitted` and returns a follow-up task due `now() + reply_hours` when stated, `add_business_days(today, 1)` 17:00 client-local when `reply_text` is "1 business day", else `add_business_days(today, 3)` 17:00 (`NO_REPLY_BUSINESS_DAYS`).
-  - Broker profile page: the §5.2 fields; EIN, owner date of birth and owner SSN as vault values (masked); the broker kit as vault documents; computed figures shown read-only ("Months in business 7 · Funded in the last 30 days $120,000 · in 90 days … · Submissions in the last 30 days … · Lender relationships …").
+  - Broker profile page: the §5.2 fields (references in `trade_references`, FC38); EIN, owner date of birth and owner SSN as vault values (masked); the broker kit as vault documents; computed figures shown read-only ("Months in business 7 · Funded in the last 30 days $120,000 · in 90 days … · Submissions in the last 30 days … · Lender relationships …").
   - Program hub: three groups "Open now", "Gates not published", "Not yet" (each gap in words); each card shows source link and "Last verified <date>", products covered, stated reply time or "not stated", and the application pack: each known question with its answer and a Copy button; vault answers masked with "Reveal" (step-up and reason, reason `submission`); kit documents as per-file downloads (each a logged vault open); no zip.
 
 - [ ] **Step 1: Write the failing tests.**
 
 ```sql
--- supabase/tests/lenders.test.sql (added; client time zone UTC, so the local date is current_date)
-select is((select due_at::date from tasks where id = program_mark_submitted((select greenbox from fx))), private.add_business_days(current_date, 1), 'Greenbox replies within 1 business day');
-select is((select due_at::date from tasks where id = program_mark_submitted((select ondeck from fx))), private.add_business_days(current_date, 3), 'no stated reply time: 3 business days');
+-- supabase/tests/lenders.test.sql (added; client time zone UTC, so the local date is current_date;
+-- fx gains due1 = private.add_business_days(current_date, 1) and due3 = private.add_business_days(current_date, 3), computed as superuser before the role switch, FC2)
+select is((select due_at::date from tasks where id = program_mark_submitted((select greenbox from fx))), (select due1 from fx), 'Greenbox replies within 1 business day');
+select is((select due_at::date from tasks where id = program_mark_submitted((select ondeck from fx))), (select due3 from fx), 'no stated reply time: 3 business days');
 select is((select s.key from opportunities o join pipeline_stages s on s.id = o.stage_id where o.id = (select greenbox_tracker from fx)), 'submitted', 'the tracker deal moves to Submitted');
 ```
 
@@ -1254,12 +1296,13 @@ test("the Ameris kit lists each document for its own download, with no zip", ...
     4. `fee_terms`: the deal will carry a client fee (not SBA, not a card product, the agreement does not bar extra fees) and no in-force `fee_terms` → "Get the client's acceptance of the fee terms".
     5. `registration`: a `state_rules` row for the deal's state has `broker_registration` and lists this product's kind, and no `active` registration of a broker kind exists for the state → "Register as a broker in <state> before submitting". Product kinds (`private.product_kind(p_product text) returns text`): Line of credit → `open_end`; Term loan, SBA, Equipment → `commercial_loan`; card and personal products → null (no commercial rule applies; personal-loan licensing is a counsel question).
     6. `sba_form_159`: an SBA deal without `sba_form_159_done_on` → "Complete SBA Form 159: agent, payer, amounts, itemization over $2,500, SAM check".
+  - `submission_package`, `submission_mark_sent`, `submission_set_status` and `offer_publish` below are `security definer` and start with `require_client_access` on the deal's client (FC1: `submissions` is select-only for members, a published offer is frozen, and they call `private.*`).
   - `public.submission_package(p_opportunity_id bigint, p_lender_id bigint, p_product text, p_issuer text, p_channel text, p_stacking_ack boolean) returns bigint`: runs `package_check`; not ok → `CR022`; a stacking situation (Task 20 rule, recomputed in SQL from `bans_double_funding`, `positions` and open submissions) without `p_stacking_ack` → `CR022`; inserts the `packaged` row with the authorization ids.
   - `public.submission_mark_sent(p_submission_id bigint, p_document_ids bigint[], p_field_keys text[]) returns void`: `submitted`, time, who; `follow_up_due_at` = now + `turn_time_hours` when stated, else `add_business_days(today, 3)` at 17:00 client-local (`NO_REPLY_BUSINESS_DAYS`); a follow-up task; the deal moves to `submitted` when it was earlier.
   - `public.submission_set_status(p_submission_id bigint, p_status text, p_decline_code text) returns void` (decline needs a code); `decided_at` on the first decision.
   - `public.offer_publish(p_offer_id bigint, p_disclosure_document_id bigint, p_no_disclosure_reason text) returns void`: needs a disclosure document of class `lender_disclosure` (sets `disclosure_sent_at` and `published_at`) or a reason; `over_threshold` is refused (`CR023`) when the state's rule covers the product and `basis_amount_cents` is within `max_amount_cents` (inclusive or not); `no_state_rule` is refused when a rule exists for the state and product; adds a `kind 'offer'` request to the deal's newest open link.
 
-- [ ] **Step 1: Write the failing pgTAP test** (fixtures: lender L1 class `mca` with a soft pull, lender L2, texts, a link, state rules for CA, a deal in CA):
+- [ ] **Step 1: Write the failing pgTAP test** (fixtures: lender L1 class `mca` with a soft pull, lender L2, texts, a link, state rules for CA and MO inserted by the fixture (the migration seeds none; MO: `broker_registration true`, products `{commercial_loan}`, FC43), a deal in CA):
 
 ```sql
 select is((package_check(deal, l1, 'Term loan') -> 'problems' -> 0 ->> 'code'), 'data_sharing', 'no data-sharing authorization naming the lender or its class: refused');
@@ -1275,7 +1318,7 @@ select is((package_check(deal, l1, 'Term loan') -> 'problems' -> 0 ->> 'code'), 
 select is((package_check(deal, l1, 'Business credit card', 'Issuer A') -> 'problems' -> 0 ->> 'code'), 'application', 'cards need one application authorization per issuer');
 -- grant application for (l1, 'Term loan')
 select is((package_check(deal, l1, 'Term loan') -> 'problems' -> 0 ->> 'code'), 'fee_terms', 'a fee deal without fee terms is refused');
--- grant fee_terms; deal_mo is a Term loan in MO, where the seeded MO rule requires broker registration and none is on file
+-- grant fee_terms; deal_mo is a Term loan in MO, where the fixture's MO rule requires broker registration and none is on file
 select is((package_check(deal_mo, l1, 'Term loan') -> 'problems' -> 0 ->> 'code'), 'registration', 'an unregistered state for a registration product is refused');
 select is((package_check(deal_sba, l1, 'SBA') -> 'problems' -> 0 ->> 'code'), 'sba_form_159', 'an SBA deal without Form 159 is refused');
 -- all present
@@ -1288,7 +1331,7 @@ select is_empty($$update offers set amount_cents = 1 where id = (select offer fr
 ```
 
 - [ ] **Step 2: Run** `npx supabase db reset && npm run test:db`. Expected: FAIL.
-- [ ] **Step 3: Implement** the migration, the guard lines and the two `CODE_MESSAGES`.
+- [ ] **Step 3: Implement** the migration, the guard lines (`submissions` `SELECT`, `submission_stips` default, `offers` `INSERT,SELECT,UPDATE`; strings from the Global Constraints table) and the two `CODE_MESSAGES`.
 - [ ] **Step 4: Run** the same, then `npm run gen:types && npm run typecheck`. Expected: PASS.
 - [ ] **Step 5: Commit** `git add supabase/migrations/*_submissions.sql supabase/tests/submissions.test.sql supabase/tests/rls.test.sql supabase/tests/schema.test.sql supabase/tests/access.test.sql src/lib/actions/common.ts src/lib/database.types.ts`, then `git commit -m "feat(db): package_check with its six refusals, submissions as the send log, stips, offers behind the disclosure gate"`.
 
@@ -1333,7 +1376,7 @@ test("once a lender is chosen, the readiness card judges debt-to-income and docu
 
 **Files:**
 - Create: `supabase/migrations/<stamp>_offer_choice.sql`, `src/lib/funding/offers.ts`, `src/lib/actions/offers.ts`, `src/components/funding/{offer-form,offer-comparison,stips-list}.tsx`, `src/app/(public)/d/[token]/offers/route.ts`, `tests/unit/funding/offers.test.ts`
-- Modify: `supabase/tests/submissions.test.sql`, `src/lib/vault/link.ts` (`linkView.offers`), `src/components/funding/link-page.tsx`, `src/lib/proposals/modules.ts`, `tests/unit/proposals/modules.test.ts`, the deal page, `tests/e2e/submissions.spec.ts`, `src/lib/database.types.ts`
+- Modify: `supabase/tests/submissions.test.sql`, `src/lib/vault/link.ts` (`linkView.offers`), `src/components/funding/link-page.tsx`, `src/lib/funding/templates.ts` (`LINK_COPY` figure labels), `src/lib/proposals/modules.ts`, `tests/unit/proposals/modules.test.ts`, the deal page, `tests/e2e/submissions.spec.ts`, `src/lib/database.types.ts`
 
 **Interfaces:**
 - Consumes: Task 23 tables and functions, `linkView` and `resolveDocumentLink` (Task 12), `queueClientMessage` (Task 3), `VaultUpload` (Task 8).
@@ -1341,9 +1384,9 @@ test("once a lender is chosen, the readiness card judges debt-to-income and docu
   - `type OfferFigures` (the `offers` figures); `computedTotalCost(o: OfferFigures): { value: number; label: "computed" } | null` = `total_repayment_cents - net_disbursed_cents` when both are stated.
   - `comparisonRows(offers: OfferFigures[]): { label: string; values: (string | null)[]; computed: boolean }[]`: the lender's figures unchanged (null → "not stated"), plus "Total cost (computed)".
   - `type OfferView = { id: number; lender: string; hasDisclosure: boolean; figures: { label: string; value: string }[]; choice: "accepted" | "declined" | null }`.
-- Produces (SQL, service role, `<stamp>_offer_choice.sql`): `link_disclosure_open(p_client_id bigint, p_link_id bigint, p_offer_id bigint) returns jsonb` (a published offer of this link's deal only; logs `download` with a null user, then returns the disclosure's `storage_path`, `wrapped_key`, `kek_version`); `link_offer_choice(p_client_id bigint, p_link_id bigint, p_offer_id bigint, p_choice text, p_user_agent text) returns void` (a published offer of this link's deal, once; sets `client_choice`, `chosen_at`, `chosen_user_agent`).
+- Produces (SQL, service role, `security definer` (FC1: it reads `private.vault_secrets`), `<stamp>_offer_choice.sql`): `link_disclosure_open(p_client_id bigint, p_link_id bigint, p_offer_id bigint) returns jsonb` (a published offer of this link's deal only; logs `download` with a null user, then returns the disclosure's `storage_path`, `wrapped_key`, `kek_version`); `link_offer_choice(p_client_id bigint, p_link_id bigint, p_offer_id bigint, p_choice text, p_user_agent text) returns void` (a published offer of this link's deal, once; sets `client_choice`, `chosen_at`, `chosen_user_agent`).
 - Produces (route): `POST /d/[token]/offers` with `{ offerId, action: "disclosure" }` → `{ url, key }` (the browser unseals and shows the disclosure before the figures) or `{ offerId, action: "choose", choice: "accepted" | "declined" }` → `{ ok: true }`.
-- Produces (actions and UI): `setSubmissionStatus`, `saveStip`, `askClientForStip(input: { stip_id: number })` (adds a `stip` request to the newest open link and sets `asked_of_client`; creates the link when none is open; then `queueClientMessage(…, "stip_requested", …)`), `saveOffer`, `publishOffer(input: { offer_id: number; disclosure_document_id: number | null; no_disclosure_reason: "bank_financer" | "over_threshold" | "small_provider" | "no_state_rule" | null })` (`CR023` → its message; then `queueClientMessage(…, "offer_ready", …)`). Clocks shown per submission: submit → decision and offer → funded, in days. On the link, "Your offers" shows each published offer with the disclosure first, then the lender's figures; "I choose this offer" and "Not for me" record the choice with time and user agent ("Acceptance itself happens with the lender" is shown).
+- Produces (actions and UI): `setSubmissionStatus`, `saveStip`, `askClientForStip(input: { stip_id: number }): Promise<ActionResult<{ link: string | null }>>` (the stip title passes `claimProblems` first, since the client reads it (FC32); adds a `stip` request to the newest open link and sets `asked_of_client`; when none is open it creates one the way `createDocumentLink` does and returns its path once in `link`, else `link` is null (FC44: the token exists only in that response); then `queueClientMessage(…, "stip_requested", …)`), `saveOffer`, `publishOffer(input: { offer_id: number; disclosure_document_id: number | null; no_disclosure_reason: "bank_financer" | "over_threshold" | "small_provider" | "no_state_rule" | null })` (`CR023` → its message; then `queueClientMessage(…, "offer_ready", …)`). Clocks shown per submission: submit → decision and offer → funded, in days. On the link, "Your offers" shows each published offer with the disclosure first, then the lender's figures; "I choose this offer" and "Not for me" record the choice with time and user agent ("Acceptance itself happens with the lender" is shown). Every one of these fixed strings, and each figure label `comparisonRows` gives the link, comes from `LINK_COPY`, which Task 3's test claims-checks (FC32).
 - Closing: the deal's Closing stage shows "Expected funding date" and the checklist from Task 4; nothing else is built for it.
 - `MODULES.lender_hub` becomes `{ status: "live", delivered_on: "trifecta", evidence: "src/lib/funding/match.ts" }`; the modules test "only crm is live at the start" becomes `["crm", "lender_hub"]`.
 
@@ -1366,6 +1409,7 @@ select is((select action from vault_access_log order by id desc limit 1), 'downl
 ```ts
 // tests/e2e/submissions.spec.ts
 test("a stip asked of the client appears on their link and its upload marks it received", ...)
+test("asking for a stip with no open link shows the new link once", ...)
 test("an offer without its disclosure cannot reach the client; with it, the client sees the disclosure first and chooses", ...)
 test("a decline needs a reason code and lists the next lenders that fit", ...)
 ```
@@ -1373,7 +1417,7 @@ test("a decline needs a reason code and lists the next lenders that fit", ...)
 - [ ] **Step 2: Run** `npm test -- tests/unit/funding/offers.test.ts tests/unit/proposals/modules.test.ts`, `npx supabase db reset && npm run test:db`, `npx playwright test tests/e2e/submissions.spec.ts tests/e2e/document-link.spec.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement** the Interfaces.
 - [ ] **Step 4: F2 gate:** `npm run gen:types && npm run typecheck && npm run lint && npm test && npm run test:int && npm run test:db && npm run test:e2e`. Expected: all PASS; record the counts.
-- [ ] **Step 5: Commit** `git add supabase/migrations/*_offer_choice.sql supabase/tests/submissions.test.sql src/lib/funding/offers.ts src/lib/actions/offers.ts src/components/funding/offer-form.tsx src/components/funding/offer-comparison.tsx src/components/funding/stips-list.tsx "src/app/(public)/d/[token]/offers/route.ts" src/lib/vault/link.ts src/components/funding/link-page.tsx src/lib/proposals/modules.ts "src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/page.tsx" src/lib/database.types.ts tests/unit/funding/offers.test.ts tests/unit/proposals/modules.test.ts tests/e2e/submissions.spec.ts`, then `git commit -m "feat(funding): decisions, stips to the client link, offers with disclosure first and computed total cost; lender hub live"`.
+- [ ] **Step 5: Commit** `git add supabase/migrations/*_offer_choice.sql supabase/tests/submissions.test.sql src/lib/funding/offers.ts src/lib/actions/offers.ts src/components/funding/offer-form.tsx src/components/funding/offer-comparison.tsx src/components/funding/stips-list.tsx "src/app/(public)/d/[token]/offers/route.ts" src/lib/vault/link.ts src/components/funding/link-page.tsx src/lib/funding/templates.ts src/lib/proposals/modules.ts "src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/page.tsx" src/lib/database.types.ts tests/unit/funding/offers.test.ts tests/unit/proposals/modules.test.ts tests/e2e/submissions.spec.ts`, then `git commit -m "feat(funding): decisions, stips to the client link, offers with disclosure first and computed total cost; lender hub live"`.
 
 ---
 
@@ -1383,7 +1427,7 @@ test("a decline needs a reason code and lists the next lenders that fit", ...)
 
 **Files:**
 - Create: `src/lib/funding/money.ts`, `supabase/migrations/<stamp>_funding_money.sql`, `supabase/tests/funding_money.test.sql`, `tests/unit/funding/money.test.ts`, `tests/integration/funding-money.test.ts`
-- Modify: `supabase/tests/{rls,schema,access}.test.sql`, `src/lib/actions/common.ts` (`CR024`, `CR025`), `src/lib/database.types.ts`
+- Modify: `supabase/tests/{rls,schema,access}.test.sql`, `src/lib/actions/common.ts` (`CR024`, `CR025`), `src/lib/audit/labels.ts`, `tests/unit/audit/labels.test.ts`, `src/lib/database.types.ts`
 
 **Interfaces:**
 - Consumes: `private.add_business_days` (Task 16), `lender_agreements`, `lender_commission_rules` (Task 18), `submissions` (Task 23), `vault_documents` (Task 7), `private.money_client_ids()` (Task 1), `private.audit`.
@@ -1394,8 +1438,8 @@ test("a decline needs a reason code and lists the next lenders that fit", ...)
 - Produces (SQL; select, insert and update for `private.money_client_ids()`; no delete):
   - `deal_fees`: `id`, `client_id`, `opportunity_id`, `base_cents bigint not null check (base_cents > 0)` (net disbursed and accepted), `rate_bp int not null default 1000 check (rate_bp between 0 and 5000)`, `amount_cents bigint generated always as ((base_cents * rate_bp + 5000) / 10000) stored`, `status text check in ('to_invoice', 'invoiced', 'paid', 'void')`, `invoice_ref text`, `invoiced_on`, `paid_on`, `paid_cents`, `created_by`, timestamps; unique `(client_id, opportunity_id)`.
   - `commissions`: `id`, `client_id`, `opportunity_id`, `lender_id`, `rule_id`, `rate_bp int`, `basis text`, `expected_cents bigint` (null = not stated), `due_on`, `late_on` (`add_business_days(due_on, 5)`, `PAYOUT_LATE_BUSINESS_DAYS`), `late_task_id`, `received_cents`, `received_on`, `clawback_ends_on`, `clawback_task_id`, `clawed_back_cents`, `clawed_back_on`, `clawback_reason`, `returned_cents`, `returned_on`, timestamps; unique `(client_id, opportunity_id)`.
-  - Audit trigger on both: an update of `rate_bp`, `base_cents`, `status`, `expected_cents`, `received_cents`, `clawed_back_cents` or `returned_cents` writes `private.audit(..., 'money.deal_fees.update' | 'money.commissions.update', <table>, id::text, {changed keys before}, {after}, auth.uid())`.
-  - Won-stage guard (`CR024`): a `before update` trigger on `opportunities` refuses `status` → `won` for a deal in `business_funding` or `personal_funding` unless `current_setting('trifecta.marking_funded', true) = 'on'`, which only `deal_mark_funded` sets (`set_config(..., true)`; PostgREST does not expose `set_config`).
+  - Audit trigger on both (definer trigger function `private.audit_money()`, FC1: `private.audit` has no grant): an update of `rate_bp`, `base_cents`, `status`, `expected_cents`, `received_cents`, `clawed_back_cents` or `returned_cents` writes `private.audit(..., 'money.deal_fees.update' | 'money.commissions.update', <table>, id::text, {changed keys before}, {after}, auth.uid())`. `AUDIT_LABELS` and the labels test's `CODES` gain `"money.deal_fees.update": "Changed a fee"` and `"money.commissions.update": "Changed a commission"` (FC11). (Whether `lender_commission_rules` and `credit_repair_charges` get this trigger too is ruling FR4.)
+  - Won-stage guard (`CR024`): a `before insert or update of status, stage_id` trigger on `opportunities` (definer trigger function) refuses a row that is or becomes `status = 'won'` in `business_funding` or `personal_funding` unless `current_setting('trifecta.marking_funded', true) = 'on'`, which only `deal_mark_funded` sets (`set_config(..., true)`; PostgREST does not expose `set_config`). Insert is covered too (FC45): a deal inserted straight at Funded would otherwise skip the fee line, the commission and the renewal task.
   - `public.deal_mark_funded(p_opportunity_id bigint, p_lender_id bigint, p_funded_on date, p_funded_cents bigint, p_net_disbursed_cents bigint) returns jsonb` (definer): `require_client_access`; locks the deal row (`for update`); an already won deal returns its existing summary and changes nothing; needs a `stored` vault document of class `funding_confirmation` on the deal (`CR025`); writes `funded_on`, `funded_amount`, `net_disbursed` into `custom`, moves to `funded` (stage change activity as `move_opportunity` writes); then:
     - fee: `noFeeReason` in SQL (never submitted = no `submissions` row for the deal; SBA; card product; the lender's active agreement has `extra_client_fee_allowed = false`); else insert `deal_fees` (`to_invoice`, base = net disbursed, rate `1000`) `on conflict do nothing`;
     - commission: the agreement's rule for the product (`rate_bp × basis`, rounded like the fee) and `due_on = p_funded_on + payout_days`, or `expected_cents` null ("not stated") when the agreement or rule does not state it; `late_on` and a task `Check the commission from <lender> arrived` due `late_on`; when `clawback_days` is stated, `clawback_ends_on` and a task `Clawback window ends for <deal>` due then; `on conflict do nothing`;
@@ -1418,6 +1462,7 @@ test("concurrent Mark funded calls create one fee line", async () => { /* 5 para
 
 ```sql
 select throws_ok($$update opportunities set status = 'won', stage_id = (select funded from fx) where id = (select deal from fx)$$, 'CR024', null, 'a funding deal cannot be won by a plain move');
+select throws_ok($$insert into opportunities (client_id, pipeline_id, stage_id, name, status) select a, bf_pipeline, funded, 'x', 'won' from fx$$, 'CR024', null, 'a funding deal cannot be inserted already won');
 select throws_ok($$select deal_mark_funded((select deal from fx), (select l1 from fx), '2026-10-09', 5000000, 4850000)$$, 'CR025', null, 'Mark funded needs the funding confirmation in the vault');
 -- superuser adds the confirmation document
 select is((deal_mark_funded((select deal from fx), (select l1 from fx), '2026-10-09', 5000000, 5000000) ->> 'fee'), 'created', 'Mark funded creates the fee line');
@@ -1435,10 +1480,10 @@ select is((select count(*) from deal_fees) + (select count(*) from commissions),
 select is((select action from audit_log order by id desc limit 1), 'money.deal_fees.update', 'a rate change is audited');
 ```
 
-- [ ] **Step 2: Run** `npm test -- tests/unit/funding/money.test.ts`, `npx supabase db reset && npm run test:db`, `npm run test:int -- tests/integration/funding-money.test.ts`. Expected: FAIL.
-- [ ] **Step 3: Implement** the Interfaces, the guard lines (`deal_fees`, `commissions` verbs `INSERT,SELECT,UPDATE` and grants to match; both join the hidden-table list) and the two codes.
+- [ ] **Step 2: Run** `npm test -- tests/unit/funding/money.test.ts tests/unit/audit/labels.test.ts`, `npx supabase db reset && npm run test:db`, `npm run test:int -- tests/integration/funding-money.test.ts`. Expected: FAIL.
+- [ ] **Step 3: Implement** the Interfaces, the guard lines (`deal_fees`, `commissions` verbs `INSERT,SELECT,UPDATE`, the `client_billing` grant string; both join the hidden-table list), the two codes and the two labels.
 - [ ] **Step 4: Run** the same, then `npm run gen:types && npm run typecheck && npm run lint`. Expected: PASS.
-- [ ] **Step 5: Commit** `git add src/lib/funding/money.ts supabase/migrations/*_funding_money.sql supabase/tests/funding_money.test.sql supabase/tests/rls.test.sql supabase/tests/schema.test.sql supabase/tests/access.test.sql src/lib/actions/common.ts src/lib/database.types.ts tests/unit/funding/money.test.ts tests/integration/funding-money.test.ts`, then `git commit -m "feat(money): fee lines and commissions created once by deal_mark_funded, in cents, audited, money-ruled"`.
+- [ ] **Step 5: Commit** `git add src/lib/funding/money.ts supabase/migrations/*_funding_money.sql supabase/tests/funding_money.test.sql supabase/tests/rls.test.sql supabase/tests/schema.test.sql supabase/tests/access.test.sql src/lib/actions/common.ts src/lib/audit/labels.ts src/lib/database.types.ts tests/unit/funding/money.test.ts tests/unit/audit/labels.test.ts tests/integration/funding-money.test.ts`, then `git commit -m "feat(money): fee lines and commissions created once by deal_mark_funded, in cents, audited, money-ruled"`.
 
 ---
 
@@ -1520,13 +1565,13 @@ select ok((select not prosecdef from pg_proc where proname = 'funding_files'), '
 
 **Files:**
 - Create: `src/app/(app)/clients/[clientId]/funding/page.tsx`, `src/components/funding/hq-panels.tsx`, `tests/e2e/funding-hq.spec.ts`
-- Modify: `src/lib/hq/flags.ts`, `src/lib/hq/load.ts`, `src/components/hq-panels.tsx` (`FlagList` icon), `src/components/app-sidebar.tsx` (funding clients: "Funding HQ" first), `src/lib/shell.ts`, `tests/unit/hq/flags.test.ts`, `tests/e2e/users.ts`
+- Modify: `src/lib/hq/flags.ts`, `src/lib/hq/summary.ts` (FC46), `src/lib/hq/load.ts`, `src/components/hq-panels.tsx` (`FLAG_ICONS`), `src/components/app-sidebar.tsx` (funding clients: "Funding HQ" first), `tests/unit/hq/flags.test.ts`, `tests/unit/hq/summary.test.ts`, `tests/e2e/users.ts`
 
 **Interfaces:**
 - Consumes: Task 28, `getClientPowers`, `vault_open_bursts` (Task 7).
 - Produces:
   - Route `/clients/<id>/funding` (title "Funding HQ"), 404 for a client not on the `funding` pack. Sections: "Numbers" (tiles, each a whole link to its list: funded volume this month and year to date; fees invoiced, collected and outstanding; commissions expected, received and late; complete documents within 7 days; median days from application to funded; the money tiles only with the money power), "Stuck files" (reason in words, links to deals), "Lenders" (the scorecard table inside a scrolling card), "Upkeep" (alerts), "Vault alerts" (owners and admins: bursts over 20 opens an hour).
-  - `FlagKey` gains `"funding_stuck"`, label "Funding files stuck", icon `FileClock`; `FlagInput` gains `funding_stuck: number`; `clientFlags` adds it when `> 0` (after `sync_failed`). `loadHq` calls `rpc("funding_files")`, counts `stuckReasons(...).length > 0` per client and sets `funding_stuck` (0 for other clients). Staff see the flag, never money.
+  - `FlagKey` gains `"funding_stuck"`, label "Funding files stuck", icon `FileClock` (`FLAG_ICONS` in `hq-panels.tsx`); `FlagInput` gains `funding_stuck: number`; `clientFlags` adds it when `> 0` (after `sync_failed`). The flags are computed in `summarizeHq` from the `agency_hq_summary` rows that `toHqRows` builds (`src/lib/hq/summary.ts:24,49`), so `toHqRows` sets `funding_stuck: 0` and `loadHq` calls `rpc("funding_files")`, counts the files with `stuckReasons(...).length > 0` per client and sets each client's `funding_stuck` on the rows before `summarizeHq` (FC46). `tests/unit/hq/summary.test.ts`' row fixture gains `funding_stuck: 0`. Staff see the flag, never money.
   - For a `funding` client (`SidebarClient.packKey`, Task 21) the Workspace group starts with "Funding HQ".
 
 - [ ] **Step 1: Write the failing tests.**
@@ -1547,7 +1592,7 @@ test("Funding HQ at 375 px has no sideways scroll and scores no axe violation", 
 - [ ] **Step 2: Run** `npm test -- tests/unit/hq` and `npx playwright test tests/e2e/funding-hq.spec.ts tests/e2e/hq.spec.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement** the Interfaces.
 - [ ] **Step 4: F3 gate:** `npm run typecheck && npm run lint && npm test && npm run test:int && npm run test:db && npm run test:e2e`. Expected: all PASS; record the counts.
-- [ ] **Step 5: Commit** `git add "src/app/(app)/clients/[clientId]/funding/page.tsx" src/components/funding/hq-panels.tsx src/lib/hq/flags.ts src/lib/hq/load.ts src/components/hq-panels.tsx src/components/app-sidebar.tsx src/lib/shell.ts tests/unit/hq/flags.test.ts tests/e2e/funding-hq.spec.ts tests/e2e/users.ts`, then `git commit -m "feat(funding): Funding HQ with tiles, stuck files, lender scorecards and upkeep; Agency HQ flag"`.
+- [ ] **Step 5: Commit** `git add "src/app/(app)/clients/[clientId]/funding/page.tsx" src/components/funding/hq-panels.tsx src/lib/hq/flags.ts src/lib/hq/summary.ts src/lib/hq/load.ts src/components/hq-panels.tsx src/components/app-sidebar.tsx tests/unit/hq/flags.test.ts tests/unit/hq/summary.test.ts tests/e2e/funding-hq.spec.ts tests/e2e/users.ts`, then `git commit -m "feat(funding): Funding HQ with tiles, stuck files, lender scorecards and upkeep; Agency HQ flag"`.
 
 ---
 
@@ -1562,8 +1607,8 @@ test("Funding HQ at 375 px has no sideways scroll and scores no axe violation", 
 **Interfaces:**
 - Consumes: `private.croa_deadline`, `private.add_business_days` (Task 16), `registrations` (Task 17), vault documents.
 - Produces (SQL; accessible clients read and write unless noted):
-  - `croa_agreements`: `id`, `client_id`, `contact_id`, `opportunity_id`, `disclosure_delivered_at`, `disclosure_document_id`, `contract_version text`, `signed_at`, `contract_document_id`, `cancellation_deadline timestamptz` (set by trigger: `croa_deadline(signed_at, clients.timezone)`; a check keeps it at least 3 days after `signed_at`), `cancelled_at`, `copies_delivered_at`, `state char(2) not null`, `sold_by_phone boolean not null default false`, `service_estimate text`, `estimate_ends_on date`, `ohio_completion_bp int`, `monthly_billing boolean not null default false`, `activated_at`, timestamps. Triggers: `signed_at` without an earlier `disclosure_delivered_at` → `CR027`; `activated_at` set when the state is `GA` or no `active` `credit_services` or `credit_services_bond` registration is on file for the state → `CR029`; `check (monthly_billing = false)` with the comment "monthly billing stays off until counsel answers Appendix A item 2; lifting it is a new migration" (the careful default, §10.2).
-  - `credit_repair_charges` (select, insert, update for `private.money_client_ids()`): `id`, `client_id`, `agreement_id`, `kind text check in ('round_letters_mailed', 'item_deleted', 'item_updated')` (no setup, consultation, first-work or deposit kind), `description`, `amount_cents bigint check (amount_cents > 0)`, `round_id`, `dispute_item_id`, `status text check in ('planned', 'payable', 'invoiced', 'paid', 'void')`, `invoice_ref`, `tsr_report_document_id`, `tsr_report_dated_on date`, `results_on date`, timestamps. Trigger (`CR026`) on status → `payable`, `invoiced` or `paid`: the linked event is recorded (`round_letters_mailed`: every item of the round has `mailed_on`; `item_deleted`/`item_updated`: the item's `outcome` is `deleted`/`updated`), `now() > cancellation_deadline`, and for `sold_by_phone` also `current_date > estimate_ends_on` and `tsr_report_dated_on >= results_on + interval '6 months'` with a report document.
+  - `croa_agreements`: `id`, `client_id`, `contact_id`, `opportunity_id`, `disclosure_delivered_at`, `disclosure_document_id`, `contract_version text`, `signed_at`, `contract_document_id`, `cancellation_deadline timestamptz` (set by trigger: `croa_deadline(signed_at, clients.timezone)`; a check keeps it at least 3 days after `signed_at`), `cancelled_at`, `copies_delivered_at`, `state char(2) not null`, `sold_by_phone boolean not null default false`, `service_estimate text`, `estimate_ends_on date`, `ohio_completion_bp int`, `monthly_billing boolean not null default false`, `activated_at`, timestamps. Triggers: `signed_at` without an earlier `disclosure_delivered_at` → `CR027`; `activated_at` set when the state is `GA` or no `active` `credit_services` or `credit_services_bond` registration is on file for the state → `CR029`; `check (monthly_billing = false)` with the comment "monthly billing stays off until counsel answers Appendix A item 2; lifting it is a new migration" (the careful default, §10.2; ruling FR5).
+  - `credit_repair_charges` (select, insert, update for `private.money_client_ids()`; ruling FR3 decides whether the whole row or only the amount follows the money rule): `id`, `client_id`, `agreement_id`, `kind text check in ('round_letters_mailed', 'item_deleted', 'item_updated')` (no setup, consultation, first-work or deposit kind), `description`, `amount_cents bigint check (amount_cents > 0)`, `round_id`, `dispute_item_id`, `status text check in ('planned', 'payable', 'invoiced', 'paid', 'void')`, `invoice_ref`, `tsr_report_document_id`, `tsr_report_dated_on date`, `results_on date`, timestamps. Trigger (`CR026`) on status → `payable`, `invoiced` or `paid`: the linked event is recorded (`round_letters_mailed`: every item of the round has `mailed_on`; `item_deleted`/`item_updated`: the item's `outcome` is `deleted`/`updated`), `now() > cancellation_deadline`, and for `sold_by_phone` also `current_date > estimate_ends_on` and `tsr_report_dated_on >= results_on + interval '6 months'` with a report document.
   - `credit_reports`: `id`, `client_id`, `contact_id`, `source text check in ('smartcredit_file', 'other_file', 'typed')`, `report_date date`, `scores jsonb` (`{ "equifax": 612, … }`), `vault_document_id`, `authorization_id`, `imported_by`, timestamps.
   - `credit_items`: `id`, `client_id`, `contact_id`, `bureau text check in ('equifax', 'experian', 'transunion')`, `furnisher text`, `account_last4 text check (account_last4 ~ '^\d{4}$')`, `type text` (`collection`, `charge_off`, `late`, `inquiry`, `public_record`, `bankruptcy`, `other`), `balance_cents`, `status text`, `first_delinquency_on`, `opened_on`, `deleted_on`, `last_report_id`, timestamps; unique `(client_id, contact_id, bureau, furnisher, account_last4)`.
   - `dispute_rounds`: `id`, `client_id`, `agreement_id`, `contact_id`, `number int`, `started_on`, timestamps; unique `(agreement_id, number)`.
@@ -1593,7 +1638,7 @@ select is((select count(*) from credit_repair_charges), 0::bigint, 'charge amoun
 ```
 
 - [ ] **Step 2: Run** `npx supabase db reset && npm run test:db`. Expected: FAIL.
-- [ ] **Step 3: Implement** the migration, the guard lines (`credit_repair_charges` joins the hidden-table list) and the codes.
+- [ ] **Step 3: Implement** the migration (every trigger function in the definer form, FC1), the guard lines (`credit_repair_charges` `INSERT,SELECT,UPDATE` with the `client_billing` grant string and joins the hidden-table list; the other five tables default) and the codes. The `rls.test.sql` and `access.test.sql` fixture rows must pass this task's triggers (FC47): per client, an agreement with `disclosure_delivered_at` 12 business days ago and `signed_at` 10 business days ago (so `cancellation_deadline` has passed), then a credit item, a round, a dispute item and a `planned` charge.
 - [ ] **Step 4: Run** the same, then `npm run gen:types && npm run typecheck`. Expected: PASS.
 - [ ] **Step 5: Commit** `git add supabase/migrations/*_credit_repair.sql supabase/tests/credit_repair.test.sql supabase/tests/rls.test.sql supabase/tests/schema.test.sql supabase/tests/access.test.sql src/lib/actions/common.ts src/lib/database.types.ts`, then `git commit -m "feat(db): CROA agreements, charges only after the work and the window, dispute rounds with FCRA clocks"`.
 
@@ -1603,11 +1648,11 @@ select is((select count(*) from credit_repair_charges), 0::bigint, 'charge amoun
 
 **Files:**
 - Create: `src/lib/actions/credit-repair.ts`, `src/components/funding/{croa-agreement-form,charges-list}.tsx`, `tests/unit/actions/credit-repair.test.ts`, `tests/e2e/credit-repair.spec.ts`
-- Modify: the deal page (credit repair deals: "Agreement", "Charges"), `tests/e2e/users.ts`
+- Modify: the deal page (credit repair deals: "Agreement", "Charges"), `src/lib/funding/thresholds.ts` (`CREDIT_REPAIR_PROVIDERS`), `tests/e2e/users.ts`
 
 **Interfaces:**
 - Consumes: `croa_agreements`, `credit_repair_charges` (Task 30), `VaultUpload` (Task 8), `getClientPowers` (Task 1).
-- Produces: `saveAgreement(input)` (disclosure delivered at, its signed copy from the vault, contract version, signed at, signed copy, copies delivered, state, sold by phone, service estimate and its end date, Ohio completion percentage when the state is OH), `cancelAgreement(input: { id: number; received_at: string })`, `activateAgreement(input: { id: number })` (`CR029` message), `saveCharge`, `setChargeStatus` (`CR026` message). The agreement card shows "Cancellation deadline: <local date and time>" and, before it, "No dispute work, imports for disputes or charges until then". Charges show their trigger event and "payable when <event> is recorded"; there is no "Monthly" option; the payment provider list for this client never offers Stripe (`src/lib/actions/credit-repair.ts` exports `CREDIT_REPAIR_PROVIDERS = ["authorize_net", "nmi"] as const`, used by the engine's payment phase later). Signed PDFs from the current tool are uploaded to the vault (class `croa_document`) until e-sign ships.
+- Produces: `saveAgreement(input)` (disclosure delivered at, its signed copy from the vault, contract version, signed at, signed copy, copies delivered, state, sold by phone, service estimate and its end date, Ohio completion percentage when the state is OH), `cancelAgreement(input: { id: number; received_at: string })`, `activateAgreement(input: { id: number })` (`CR029` message), `saveCharge`, `setChargeStatus` (`CR026` message). The agreement card shows "Cancellation deadline: <local date and time>" and, before it, "No dispute work, imports for disputes or charges until then". Charges show their trigger event and "payable when <event> is recorded"; there is no "Monthly" option; the payment provider list for this client never offers Stripe (`src/lib/funding/thresholds.ts` exports `CREDIT_REPAIR_PROVIDERS = ["authorize_net", "nmi"] as const` with the basis comment "Stripe lists credit repair as prohibited (CR §2.5)", used by the engine's payment phase later; FC48: a `"use server"` file may export only async functions, so the list cannot live in `src/lib/actions/credit-repair.ts`). Signed PDFs from the current tool are uploaded to the vault (class `croa_document`) until e-sign ships.
 - `seedCreditRepairClient(clientId: number): Promise<{ contactId: number; dealId: number }>` in `tests/e2e/users.ts` (a TX `credit_services` registration, a contact, a deal at Agreement Sent).
 
 - [ ] **Step 1: Write the failing tests.**
@@ -1623,7 +1668,7 @@ test("a charge stays planned until its round is mailed and the window has passed
 - [ ] **Step 2: Run** `npm test -- tests/unit/actions/credit-repair.test.ts` and `npx playwright test tests/e2e/credit-repair.spec.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement** the Interfaces.
 - [ ] **Step 4: Run** the same, then `npm run typecheck && npm run lint`. Expected: PASS.
-- [ ] **Step 5: Commit** `git add src/lib/actions/credit-repair.ts src/components/funding/croa-agreement-form.tsx src/components/funding/charges-list.tsx "src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/page.tsx" tests/unit/actions/credit-repair.test.ts tests/e2e/credit-repair.spec.ts tests/e2e/users.ts`, then `git commit -m "feat(credit-repair): agreement record with the cancellation deadline and charges tied to performed work"`.
+- [ ] **Step 5: Commit** `git add src/lib/actions/credit-repair.ts src/lib/funding/thresholds.ts src/components/funding/croa-agreement-form.tsx src/components/funding/charges-list.tsx "src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/page.tsx" tests/unit/actions/credit-repair.test.ts tests/e2e/credit-repair.spec.ts tests/e2e/users.ts`, then `git commit -m "feat(credit-repair): agreement record with the cancellation deadline and charges tied to performed work"`.
 
 ---
 
@@ -1634,13 +1679,13 @@ test("a charge stays planned until its round is mailed and the window has passed
 - Modify: `src/lib/funding/templates.ts` (letters), `tests/unit/funding/templates.test.ts`, `src/lib/actions/credit-repair.ts`, the deal page, `src/components/pipelines/*` card subtitle for credit repair deals, `tests/e2e/credit-repair.spec.ts`
 
 **Interfaces:**
-- Consumes: `dispute_rounds`, `dispute_items` (Task 30), `claimProblems` (Task 3), `seal` (Task 6) and `VaultUpload` (Task 8), `AGES_OFF_NOTICE_DAYS` (Task 3).
+- Consumes: `dispute_rounds`, `dispute_items` (Task 30), `claimProblems` (Task 3), `seal`, `unseal` (Task 6), `VaultUpload`, `openVaultItem` and `StepUp` (Task 8), `AGES_OFF_NOTICE_DAYS` (Task 3).
 - Produces (`clocks.ts`, pure, display only; stored dates come from SQL):
   - `disputeDueText(item: { delivered_on: string | null; due_on: string | null; response_on: string | null }): string`: "Due date unknown: record the delivery date" / "Response due Oct 30" / "Answered Oct 20".
   - `roundLabel(number: number, items: { due_on: string | null; response_on: string | null }[]): string` → "Round 2 · response due Oct 30" (the earliest open due date; "Round 2 · due date unknown" when none is known).
   - `agesOffOn(item: { type: string; first_delinquency_on: string | null }): string | null`: `bankruptcy` + 10 years; `collection` and `charge_off` + 180 days + 7 years; other adverse types + 7 years (FCRA 1681c, CR §1.4); `agesOffNotice(item, today)`: "ages off on <date>" within `AGES_OFF_NOTICE_DAYS`.
 - Produces (`templates.ts`): `LETTER_TEMPLATES: Record<"bureau_dispute" | "furnisher_dispute", { version: 1; body: string }>` with merge fields `{consumer_name}`, `{consumer_address}`, `{recipient}`, `{furnisher}`, `{account_last4}`, `{reason}`, `{date}`; `DISPUTE_REASONS = ["Not mine", "Wrong balance", "Wrong status", "Wrong date", "Duplicate", "Paid or settled"]` plus staff text. The letter asks the recipient to investigate the item as inaccurate or incomplete and to send the result in writing; it promises nothing. `renderLetter(key, values): string`. No AI drafting.
-- Produces (UI and actions): `saveRound`, `saveDisputeItem` (`CR028`/`CR030` messages), `recordMailing`, `recordDelivery`, `recordResponse`; `saveLetter(input: { dispute_item_id: number; text: string })` runs `claimProblems(text)` (any problem blocks saving) and returns the text for the browser to seal and upload to the vault as `text/html` class `dispute_letter`, then links `letter_document_id`. The print page renders the saved draft with the PG §9 print stylesheet, no app shell, light theme. Credit repair deal cards show `roundLabel`.
+- Produces (UI and actions): `saveRound`, `saveDisputeItem` (`CR028`/`CR030` messages), `recordMailing`, `recordDelivery`, `recordResponse`; `saveLetter(input: { dispute_item_id: number; text: string })` runs `claimProblems(text)` (any problem blocks saving) and returns the text for the browser to seal and upload to the vault as `text/plain` (UTF-8) class `dispute_letter` through `VaultUpload`/`beginVaultUpload` (Task 8 accepts `text/plain` for this class only), then links `letter_document_id` (FC49). The print page is a client page: it opens the letter with `openVaultItem({ kind: "document", reason: "review" })` (the `StepUp` dialog when MFA is stale; the open is logged like any other), unseals it in the browser and renders it as text (`white-space: pre-wrap`), never as HTML, with the PG §9 print stylesheet, no app shell, light theme. `src/app/(print)/layout.tsx` repeats the `(app)` layout's check (`getClaims`, redirect to `/login` without a session and to `/mfa` below aal2), since the `(print)` group sits outside `(app)` (FC50). Credit repair deal cards show `roundLabel`.
 
 - [ ] **Step 1: Write the failing tests.**
 
@@ -1653,7 +1698,8 @@ test("every letter template passes the claims check and promises nothing", ...)
 // tests/e2e/credit-repair.spec.ts
 test("a round with a mailed and a delivered item shows its due dates and adds the response task", ...)
 test("a letter that promises a deletion cannot be saved", ...)
-test("the saved letter prints without the app shell", ...)
+test("the saved letter prints without the app shell, after a step-up, as text", ...) // a letter containing "<b>x</b>" shows the tags as text
+test("the print page sends a signed-out visitor to /login", ...)
 ```
 
 - [ ] **Step 2: Run** `npm test -- tests/unit/funding/clocks.test.ts tests/unit/funding/templates.test.ts` and `npx playwright test tests/e2e/credit-repair.spec.ts`. Expected: FAIL.
@@ -1704,10 +1750,10 @@ test("staff import a report file with typed items after the instruction is on fi
 
 **Interfaces:**
 - Consumes: `private.authorization_in_force` (Task 10), `readiness_inputs` (Task 15), `credit_reports` and `credit_items` (Task 30), the won-stage guard flag (Task 26), `vault_secrets` (Task 7).
-- Produces (SQL):
+- Produces (SQL; `handoff_to_funding`, the result trigger's function and `vault_document_copy` are `security definer`, FC1: they write another client's rows and `private.vault_secrets`; `handoffs` verbs `SELECT` with the `client_assignments` grant string):
   - `public.handoffs`: `id`, `client_id` (the credit repair client), `contact_id`, `target_client_id` (FK clients), `target_opportunity_id bigint`, `authorization_id`, `created_by`, timestamps; accessible clients select.
   - `public.handoff_to_funding(p_client_id bigint, p_contact_id bigint, p_target_client_id bigint, p_pipeline_key text, p_authorization_id bigint) returns bigint` (definer): access to both clients; the target uses the `funding` pack; `p_pipeline_key` in `business_funding`, `personal_funding`, `business_credit`; the authorization is an in-force `share_summary` for this contact whose `scope.target_client_id` is the target (`CR031`); creates a contact in the target (name, email, phone, source "Credit repair graduate", tag `credit_repair_graduate`), a deal at the pipeline's first stage, a copy of `readiness_inputs`, and a `system` activity on the deal with the latest scores, open and deleted item counts (no account numbers); writes the `handoffs` row. The credit repair agreement and deal stay open.
-  - Trigger on `opportunities` status → `won` or `lost` for a deal named in `handoffs.target_opportunity_id`: a `system` activity on the source contact, `{"text": "Funding result: funded"}` or `"... not funded"`, with the target deal id and no amount.
+  - Trigger on `opportunities` status → `won` or `lost` for a deal named in `handoffs.target_opportunity_id`: a `system` activity on the source contact, `{"text": "Funding result: funded"}` or `"... not funded"`, with the target deal id and no amount (ruling FR6).
   - Service role `vault_document_copy(p_client_id bigint, p_document_id bigint, p_target_client_id bigint, p_new_path text) returns bigint`, used only when `scope.reports = true`: same wrapped key, new path, class `credit_report`.
 - Produces (TS): `copyVaultDocuments(sourceClientId: number, documentIds: number[], targetClientId: number): Promise<number>` in `src/lib/vault/server.ts` (Storage `copy` to `<targetClientId>/<uuid>`, then `scopedDb(admin, sourceClientId).rpc("vault_document_copy", …)`; ruling 54 keeps the service role inside `src/lib/vault/**`); `handoffToFunding(input: { client_id: number; contact_id: number; target_client_id: number; pipeline_key: "business_funding" | "personal_funding" | "business_credit"; authorization_id: number }): Promise<ActionResult<{ opportunity_id: number }>>`: calls the function, then `copyVaultDocuments` for the contact's `credit_report` documents when the authorization's `scope.reports` is true. The form at Funding-ready Review shows the readiness card and "No funding outcome is promised."
 
@@ -1741,7 +1787,8 @@ test("credit repair from agreement through the window and a round with due dates
 - Modify: `scripts/demo-data.ts`, `scripts/seed-demo.ts`, `tests/unit/scripts/demo-data.test.ts`, `docs/demo.md`
 
 **Interfaces:**
-- Consumes: every table above; `generateDemo`, `seedClient`; `seal`, `wrapKey` (Task 6) and `VAULT_KEK_V1` from the environment (the script stops with "Set VAULT_KEK_V1 in .env.local to seed vault documents" when it is missing).
+- Consumes: every table above; `generateDemo`, `seedClient`; `seal`, `wrapKey` (Task 6) and `VAULT_KEK_V1` from the environment (the script stops with "Set VAULT_KEK_V1 in .env.local to seed vault documents" when it is missing; Renan adds the line, For Renan 6).
+- How the demo writes (FC51): through the demo owner's aal2 session (`owner.session` in `scripts/seed-demo.ts`), the way a member would, because the service role cannot pass `require_client_access` and no API role writes `authorizations` or `vault_secrets` directly: vault documents by `vault_document_begin` → the sealed bytes uploaded to the `vault` bucket with the service-role client at the returned path → `vault_document_complete`; authorization texts published by the owner, a demo link by `document_link_create`, then `link_authorize` (service role) for each authorization the demo needs (`report_import`, `share_summary`, the funding deal's five); the funded deal by `submission_package` and `submission_mark_sent` (a deal never submitted gets no fee line) and then `deal_mark_funded` after its `funding_confirmation` document is stored (so the fee and the commission come from the real function; no direct insert into `deal_fees`, `commissions` or an `opportunities` row at Funded, which CR024 refuses); the import by `credit_report_import`; the graduate by `handoff_to_funding`.
 - Produces:
   - Two more `SPECS`: **"Trifecta Funding (Demo)"** (`funding` pack, `America/New_York`) and **"Trifecta Credit Solutions (Demo)"** (`credit-repair` pack, `America/Chicago`). `DemoClient` gains optional `funding` and `creditRepair` plans.
   - Funding demo: three fictional lenders "Example Capital (Demo)", "Sample Funding (Demo)" (bans double funding), "Placeholder Bank (Demo)" (paused), each with criteria sourced "Demo data, not a real lender" and agreements with some terms not stated; the program directory added; one deal per F2 stage of `business_funding`, one funded $50,000 deal with its $5,000 fee `to_invoice` and an expected commission, one stuck deal (8 days in Docs Needed), a personal funding deal with readiness inputs, a business credit deal with two verified tradelines; one open document link (token not printed); placeholder vault documents generated as one-page PDFs reading "Demo placeholder" and sealed with the local KEK.
@@ -1773,6 +1820,7 @@ Outside setups only you can do. Claude never creates these accounts or enters th
 3. **Lender program applications.** Apply first to the programs with no published volume gate: Credibly, Greenbox, Direct Merchants, Ameris Equipment, Celtic Bank, T Bank and Fora (DL §2.3). OnDeck, Kapitus and Forward ask for business or professional liability insurance and a secure website with a privacy policy; the program hub shows when Trifecta's own figures meet their gates. You submit each application on the lender's site and press "Mark submitted".
 4. **Dave's login.** After Team & roles is merged: Team → Invite member → Dave's email, role **Owner** (only an owner sees that choice). He sets his password and authenticator from the email. **On the hosted project, set up custom SMTP first** (`docs/go-live.md` §2, "Custom SMTP"): the built-in sender is rate-limited and only reaches addresses of the Supabase organization's members, so the invite would not arrive. If the email fails, the Team page says why and keeps Dave as a member; "Invite again" re-sends it.
 5. **`VAULT_KEK_V1` in Vercel** (before the hosted go-live): 32 random bytes in base64, Production only, with an offline copy (losing it loses every vault item). `docs/go-live.md` §6 has the exact steps.
+6. **`VAULT_KEK_V1` on your computer** (before Task 35, for the demo and `npm run dev`): run `node -e "require('fs').appendFileSync('.env.local', '\nVAULT_KEK_V1=' + require('crypto').randomBytes(32).toString('base64') + '\n')"` once in the project folder. It is a local-only key, never committed; the test runs make their own. No agent reads or edits `.env.local`.
 
 ## Decisions this plan makes where the spec is open
 
@@ -1783,7 +1831,7 @@ Outside setups only you can do. Claude never creates these accounts or enters th
 - **Wrapped keys and ciphertext in `private.vault_secrets`,** not in columns of the public tables, so no API path can select them.
 - **`vault_open` returns refusals instead of raising,** so the failed-attempt log row commits.
 - **Fresh MFA** is the token's `amr` TOTP timestamp, with a fallback table if Supabase does not refresh it (Task 7, Verify first).
-- **Retention basis.** "Last use" is the linked deal's close date; a document with no deal counts from its received date; broker-kit documents and the broker profile's own values are never auto-disposed. Lender agreements: end date + 5 years.
+- **Retention basis.** "Last use" is the linked deal's close date; a document with no deal counts from its received date (the spec says "the credit file closes": ruling FR2); broker-kit documents and the broker profile's own values are never auto-disposed. Lender agreements: end date + 5 years.
 - **Requested items are rows** (`document_requests`), not a JSON column on `document_links`, so each status changes on its own.
 - **Readiness inputs** live in one `readiness_inputs` row per contact, with each input dated; computed inputs (tradelines, authorizations, documents) are read from their tables.
 - **Tradeline verifications** are a child table, `tradeline_reports`, so the "verified on file" list can never merge with the vendor's claim.
@@ -1793,7 +1841,7 @@ Outside setups only you can do. Claude never creates these accounts or enters th
 - **Dates that the database enforces are computed in SQL** (federal holidays, business days, the CROA deadline, FCRA due dates, follow-ups, late payouts); TypeScript only displays them.
 - **The CROA deadline uses the client account's time zone** [A].
 - **The program directory has 19 rows** (DL §2.2 minus the portal row, Lendio, SmartBiz, Live Oak referral terms and SBA).
-- **Letters** are kept in the vault as sealed HTML (class `dispute_letter`, 5 years) and printed from a `(print)` route group without the app shell.
+- **Letters** are kept in the vault as sealed plain text (class `dispute_letter`, `text/plain`, 5 years; FC49: no stored HTML, so nothing is ever rendered as markup) and printed from a `(print)` route group without the app shell, after a logged vault open.
 - **Report import:** typed from the file until a real export is seen (Task 33, Verify first).
 - **Rule 13 (reviews):** F builds no review request; the engine's review template carries the rule.
 - **Ruling 54** lists F's service-role paths in one guard test that the engine plan extends.
@@ -1802,7 +1850,8 @@ Outside setups only you can do. Claude never creates these accounts or enters th
 
 - **Coverage:** §3 → Task 1 (A1, A2 applied); §4.1–4.4 → Task 4; §4.5 → Task 5; §5.1–5.2 → Tasks 19, 21, 22; §5.3 → Tasks 18, 21; §5.4 → Task 20, 24; §5.5 → Tasks 23, 24; §5.6 → Tasks 23, 25; §6 → Tasks 2, 6–9; §7 → Tasks 10–13, 25; §8 → Task 15; §9.1–9.2 → Tasks 26, 27; §9.3 → Tasks 28, 29; §10.1–10.3 → Tasks 30–32; §10.4 → Tasks 32, 33; §10.5 → Task 34; §11 rules 1 (T23, T26), 2 (T30), 3 (T30), 4 (T30), 5 (T10, T23), 6 (T17, T23), 7 (T17, T23), 8 (T4), 9 (T23, T26), 10 (T3), 11–12 (T3, T10, T32), 13 (decision), 14 (T3), 15 (T17), 16 (T14); §12 → T33, For Renan; §13 → every DB task; §14 → Global Constraints, Tasks 1, 7, 8, 12; §15 unit/pgTAP/integration/e2e/demo → per task, Task 29 (Dave's path), Task 34 (credit repair path), Task 35 (demo).
 - **Names checked across tasks:** `client_powers`/`getClientPowers`, `money_client_ids`, `vault_client_ids`, `vault_open`, `vault_document_begin`/`complete`, `vault_value_set`, `vault_secrets`, `authorization_in_force`, `link_document_begin`/`complete`, `link_authorize`, `link_offer_choice`, `document_link_create`, `package_check`, `submission_package`, `submission_mark_sent`, `offer_publish`, `deal_mark_funded`, `funding_files`, `croa_deadline`, `add_business_days`, `handoff_to_funding`; TS `feeCents`, `noFeeReason`, `matchLenders`, `rankPrograms`, `gateGap`, `brokerFigures`, `readiness`, `READINESS_LABEL`, `claimProblems`, `TOOL_WORDS`, `queueClientMessage`, `stuckReasons`, `roundLabel`, `agesOffOn`.
-- **Existing tests changed on purpose:** `rls`, `schema`, `access` guards (every DB task); `content.test.ts` key list, field cap and sale stages (T4); `modules.test.ts` key count (T5) and live list (T25); `proxy-matcher.test.ts` (T9, T12); `next-config.test.ts` (T12); `hq/flags.test.ts` (T29); `demo-data.test.ts` client count (T35).
+- **Existing tests changed on purpose:** `rls`, `schema`, `access` guards (every DB task; `rls.test.sql:142` member count with G and `:152` exclusion list, T1 and T17); `content.test.ts` key list, field cap and sale stages (T4); `packs/schema.test.ts` single-input time rows `:274`, `:331` removed (T5); `modules.test.ts` key count (T5) and live list (T25); `audit/labels.test.ts` `CODES` (T1, T7, T21, T26); `contacts/prepare-import.test.ts` (T2); `design.spec.ts` settings tab count (T1, and T10/T17 per FR7) and Agency group count and route words (T17); `shell.test.ts` `packKey` (T21); `proxy-matcher.test.ts` (T9, T12); `next-config.test.ts` (T12); `hq/flags.test.ts` and `hq/summary.test.ts` (T29); `demo-data.test.ts` client count (T35).
+- **Pre-flight (2026-10-09):** `.superpowers/sdd/2026-10-09-funding-credit-pack/preflight.md` checked every task against main `094f895`; its 53 findings (FC1–FC53) are folded into the text above, and rulings FR1–FR7 are open for the controller.
 
 ## Appendix: questions for counsel
 
