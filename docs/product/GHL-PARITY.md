@@ -493,6 +493,8 @@ Each line names a GHL weak spot from the rows above, with its vote count or sour
 
 ## 4. Approval list for Renan
 
+**Approved in full by Renan on 2026-10-09** (all new TAKE items, all SKIPs, and the two new sub-projects #1e and #11).
+
 Only new TAKE items (no approved spec covers them yet) and SKIP items. Row IDs point to the detail. Approving a line adds it to that sub-project's spec.
 
 **Proposed new sub-projects**

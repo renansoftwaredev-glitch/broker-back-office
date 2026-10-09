@@ -16,6 +16,8 @@ Order from 2026-10-08 (Renan): design pass (1c), then Agency HQ (1d), then the P
 |---|---|---|
 | 1 | Core CRM + industry pack engine + GHL import/export | Done, merged to main (plan `docs/superpowers/plans/2026-10-07-core-crm.md`) |
 | 1d | Agency OS: Agency HQ dashboard across all clients (new leads, open pipeline, won this month, overdue tasks, GHL sync health; flags clients that need attention), an "AI agency" industry pack so Trifecta runs on its own CRM (sales, onboarding, client-success pipelines), the map of every agency workflow, and the ranked connector list | Done, merged to main 2026-10-08 (spec `docs/superpowers/specs/2026-10-08-agency-os-design.md`, plan `docs/superpowers/plans/2026-10-08-agency-os.md`) |
+| 1e | CRM depth (parity pack 2): the contact, company, deal and admin depth from `docs/product/GHL-PARITY.md` that 1a leaves out (11 phones and emails per contact, field types and folders, tag rename that updates contacts, full export, companies, task depth, extra people on a deal, teams, agency links in a client's sidebar, session timeout) | Approved 2026-10-09 (Renan, GHL list); after 1a |
+| 11 | Client access: client logins with job roles (own appointments only, followers) and an installable mobile app with push alerts and calls | Approved 2026-10-09 (Renan, GHL list); after #3 |
 | 2 | Business Breakdown & Proposal Generator | Approved 2026-10-08 to follow Agency HQ, before the parity pack; requirements below |
 | 2b | Claude panel: Claude inside the app (top-bar button opens a side panel that knows the current page). v1: answers questions on the data the user may see (RLS-scoped), summarizes contacts/deals/timelines, drafts texts, emails and notes for a human to send, writes proposal prose (numbers stay from the calculator), and takes actions (create task, move deal, start workflow) only after the user confirms. Per-agency usage and cost caps; no contact data in logs; healthcare excluded until the HIPAA cell. Renan supplies the Anthropic API key himself | Approved 2026-10-08 (Renan): after the automation engine (order changed 2026-10-08); spec not started |
 | 2c | Audit tool: scan a prospect's Google Business Profile, reviews, website and missed-call response before the sales call; findings feed the Proposal Generator ("what we found") | Approved 2026-10-08 (Renan): after the Claude panel |
@@ -38,6 +40,10 @@ Order from 2026-10-08 (Renan): design pass (1c), then Agency HQ (1d), then the P
 | 10 | Vendor integrations (field service, POS, payroll, access control): connect, don't replace | Not started |
 | — | Onboarding Phase 2: self-serve client intake link (public form, own security design) | Later |
 | — | HIPAA "healthcare cell" (separate infrastructure) before dental, med spa, chiro/PT | Later |
+
+## GHL parity (2026-10-09)
+
+`docs/product/GHL-PARITY.md` (295 rows) was approved in full by Renan on 2026-10-09: every TAKE row is in scope for the sub-project it names, every SKIP stays skipped with its reason. Each TAKE row carries a "same or better" acceptance test and an ease-of-use line that the owning spec must copy.
 
 ## Gaps found by the pain-point research (2026-10-08)
 
