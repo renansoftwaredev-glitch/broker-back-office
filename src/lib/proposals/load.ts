@@ -1,11 +1,12 @@
 import { dbFailure, type Supabase } from "@/lib/actions/common";
-import { roiSchema } from "@/lib/packs/schema";
+import { isInternalPack, roiSchema } from "@/lib/packs/schema";
 import type { RoiPack } from "./draft";
 import { offerSchema, type AgencyOffer } from "./offer";
 
 // Stored JSON is never trusted: each value is parsed on read, and one that fails is treated as missing.
 
-// The newest version of every pack, kept when its ROI block passes. ai-agency is our own pack, never a prospect's industry.
+// The newest version of every pack, kept when its ROI block passes. ai-agency is our own pack, never a prospect's industry, and an
+// internal pack (FR33: funding, credit-repair) is only for Trifecta's own businesses.
 export async function loadRoiPacks(supabase: Supabase): Promise<RoiPack[]> {
   const { data, error } = await supabase.from("packs").select("key, name, version, definition");
   if (error) throw dbFailure(error, "load the industry packs");
@@ -13,7 +14,7 @@ export async function loadRoiPacks(supabase: Supabase): Promise<RoiPack[]> {
   for (const row of data ?? []) if ((newest.get(row.key)?.version ?? 0) < row.version) newest.set(row.key, row);
   return [...newest.values()].flatMap(({ key, name, version, definition }) => {
     const roi = roiSchema.safeParse((definition as { roi?: unknown } | null)?.roi);
-    return key !== "ai-agency" && roi.success ? [{ key, name, version, roi: roi.data }] : [];
+    return key !== "ai-agency" && !isInternalPack(definition) && roi.success ? [{ key, name, version, roi: roi.data }] : [];
   });
 }
 

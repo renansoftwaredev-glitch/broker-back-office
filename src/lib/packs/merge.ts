@@ -21,6 +21,7 @@ export function mergePack(base: PackDefinition, overlay: PackOverlay): PackDefin
   const checklists = base.checklists || overlay.checklists ? { ...Object.fromEntries(kept), ...overlay.checklists } : undefined;
   // An overlay's ROI block replaces the base's whole, like a pipeline with the same key. Absent in both stays absent.
   const roi = overlay.roi ?? base.roi;
+  const internal = overlay.internal ?? base.internal;
   const merged = {
     key: overlay.key,
     version: overlay.version,
@@ -35,6 +36,7 @@ export function mergePack(base: PackDefinition, overlay: PackOverlay): PackDefin
     extensions: { ...base.extensions, ...overlay.extensions },
     ...(checklists && { checklists }),
     ...(roi && { roi }),
+    ...(internal !== undefined && { internal }),
   };
   const result = packSchema.safeParse(merged);
   if (!result.success) throw new Error(`Invalid merged pack ${overlay.key}:\n${z.prettifyError(result.error)}`);

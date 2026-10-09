@@ -55,14 +55,33 @@ export const AUTH_SCOPE_REQUIRED: Readonly<Record<AuthKind, readonly string[]>> 
 };
 
 // The kinds of lender and of shared data staff choose from. The /d/ page shows a scope's values as stored, so they are plain words,
-// never codes (Task 12). The package check (Task 23) matches a lender's class against these words. Ruling FR31: no merchant cash advance
-// provider; Trifecta neither places those products nor shares a client's data with their providers (rule 8).
-export const LENDER_CLASS_WORDS = ["Banks and SBA lenders", "Term loan lenders", "Equipment finance lenders", "Card issuers", "Personal loan lenders"] as const;
+// never codes (Task 12). The package check (Task 23) matches a lender's class against these words. Rulings FR36 and FR37: merchant cash
+// advance and revenue-based financing providers are on the list; like every word here, they pass the claims check.
+export const LENDER_CLASS_WORDS = [
+  "Banks and SBA lenders",
+  "Term loan lenders",
+  "Equipment finance lenders",
+  "Merchant cash advance providers",
+  "Revenue-based financing providers",
+  "Card issuers",
+  "Personal loan lenders",
+] as const;
 export const DATA_CLASS_WORDS = ["Application", "Bank statements", "Tax returns", "Business documents", "ID documents", "Credit reports"] as const;
 
-// FR29: the funding pack's product options (packs/overlays/funding.json, opportunity field "product"), and rule 8's scan
-export const FUNDING_PRODUCTS = ["Line of credit", "Term loan", "Business credit card", "SBA", "Equipment", "Personal loan", "0% card", "Consolidation loan"] as const;
-export const RULE_8 = /\bMCA\b|merchant cash|revenue[- ]based/i;
+// FR29: the funding pack's product options (packs/overlays/funding.json, opportunity field "product"), in order, as
+// public.funding_product_options() holds them. FR36 and FR37 add merchant cash advances and revenue-based financing.
+export const FUNDING_PRODUCTS = [
+  "Line of credit",
+  "Term loan",
+  "Business credit card",
+  "SBA",
+  "Equipment",
+  "Merchant cash advance",
+  "Revenue-based financing",
+  "Personal loan",
+  "0% card",
+  "Consolidation loan",
+] as const;
 
 export type AuthorizationRow = { id: number; contact_id: number | null; kind: string; status: string; revokes_id: number | null; captured_at: string };
 

@@ -2,11 +2,12 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { PackFields, PackKeepInMind, PackPipelines, PackSavedLists, PackSummary, PackTags } from "@/components/pack-sections";
+import { StatusBadge } from "@/components/status-badge";
 import { buttonVariants } from "@/components/ui/button";
 import { canManageBilling, getMemberRoles, row, rows } from "@/lib/data/load";
 import { positiveInt } from "@/lib/ids";
-import { PACK_HELP } from "@/lib/packs/describe";
-import { packSchema } from "@/lib/packs/schema";
+import { INTERNAL_PACK_LABEL, PACK_HELP } from "@/lib/packs/describe";
+import { isInternalPack, packSchema } from "@/lib/packs/schema";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Pack" };
@@ -30,7 +31,9 @@ export default async function PackPage({ params }: PageProps<"/packs/[key]/[vers
   const definition = packSchema.safeParse(pack.definition);
   if (!definition.success) console.error("could not read a pack definition", { key: route.key, version });
   // The new-client form offers each pack's newest version, so only that version's page offers it. Owners and admins create clients.
-  const canUse = canManageBilling(roles) && versions[0]?.version === version;
+  // An internal pack (FR33) is never offered from here.
+  const internal = isInternalPack(pack.definition);
+  const canUse = canManageBilling(roles) && versions[0]?.version === version && !internal;
   const published = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(pack.published_at));
 
   return (
@@ -43,7 +46,8 @@ export default async function PackPage({ params }: PageProps<"/packs/[key]/[vers
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-2">
           <h1 className="page-title min-w-0 break-words">{`${pack.name} setup`}</h1>
-          <p>{PACK_HELP.page}</p>
+          {internal && <StatusBadge status={INTERNAL_PACK_LABEL} />}
+          <p>{internal ? `${PACK_HELP.page} ${PACK_HELP.internal}` : PACK_HELP.page}</p>
           <p className="text-sm">{route.key === pack.archetype ? "This is a base setup." : `Based on: ${archetype}`}</p>
           <p className="meta">{`Version ${version} · Published ${published}`}</p>
         </div>

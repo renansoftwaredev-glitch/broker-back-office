@@ -21,7 +21,6 @@ import {
   givenGrants,
   inForce,
   LENDER_CLASS_WORDS,
-  RULE_8,
 } from "@/lib/funding/authorizations";
 import { claimProblems } from "@/lib/funding/claims";
 import { LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
@@ -332,28 +331,31 @@ test("the stage checklist's Collect items become the requests offered, condition
 
 // ---------------------------------------------------------------- fix round 1
 
-test("FR29: the products are the funding pack's product options, and none is a merchant cash advance or revenue-based (rule 8)", () => {
+test("FR29, FR36, FR37: the products are the funding pack's product options, merchant cash advance and revenue-based financing among them", () => {
   const pack = JSON.parse(readFileSync("packs/overlays/funding.json", "utf8")) as { fields: { object: string; key: string; options?: string[] }[] };
   expect([...FUNDING_PRODUCTS]).toEqual(pack.fields.find((f) => f.object === "opportunity" && f.key === "product")!.options);
-  for (const product of FUNDING_PRODUCTS) expect(product).not.toMatch(RULE_8);
+  expect(FUNDING_PRODUCTS).toEqual(expect.arrayContaining(["Merchant cash advance", "Revenue-based financing"]));
+  for (const product of FUNDING_PRODUCTS) expect(claimProblems(product), product).toEqual([]);
 });
 
-test("FR29: a product off the list, or an issuer naming MCA, merchant cash or revenue-based financing, is refused before any call; chase passes", async () => {
+test("FR36, FR37: an application for a merchant cash advance or revenue-based financing goes through; an off-list product and a promise are still refused before any call", async () => {
   const application = (issuer: string, product: string) => [{ kind: "application" as const, scope: { issuer, product } }];
-  expect(await link({ authorizations: application("First Street Bank", "Merchant cash advance") })).toEqual(
+  expect(await link({ authorizations: application("First Street Bank", "Factoring") })).toEqual(
     invalidOnly({ "authorizations.0.scope.product": "Choose the product from the list" }),
   );
-  for (const issuer of ["Fast MCA Funding", "Merchant Cash Partners", "Revenue-based Capital", "revenue based lenders"]) {
-    expect(await link({ authorizations: application(issuer, "Term loan") }), issuer).toEqual(
-      invalidOnly({ "authorizations.0.scope.issuer": "This pack does not place merchant cash advances or revenue-based financing" }),
-    );
-  }
+  expect(await link({ authorizations: application("Guaranteed MCA Funding", "Merchant cash advance") })).toEqual(
+    invalidOnly({ "authorizations.0.scope.issuer": '"guaranteed" promises a result. Remove it.' }),
+  );
   expect(fake.calls).toEqual([]);
-  expect(await link({ authorizations: application("chase", "Business credit card") })).toMatchObject({ ok: true });
+  for (const [issuer, product] of [["Fast MCA Funding", "Merchant cash advance"], ["Merchant Cash Partners", "Merchant cash advance"], ["Revenue-based Capital", "Revenue-based financing"], ["chase", "Business credit card"]]) {
+    fake.calls = [];
+    expect(await link({ authorizations: application(issuer!, product!) }), issuer).toMatchObject({ ok: true });
+    expect((fake.one("rpc.document_link_create").payload as { p_items: unknown[] }).p_items, issuer).toContainEqual({ kind: "authorization", authorization_kind: "application", scope: { issuer, product } });
+  }
 });
 
-test("FR31: no kind of lender or of data names a merchant cash advance or revenue-based financing", () => {
-  for (const words of [...LENDER_CLASS_WORDS, ...DATA_CLASS_WORDS]) expect(words).not.toMatch(RULE_8);
+test("FR36, FR37: the kinds of lender include merchant cash advance and revenue-based financing providers", () => {
+  expect(LENDER_CLASS_WORDS).toEqual(expect.arrayContaining(["Merchant cash advance providers", "Revenue-based financing providers"]));
 });
 
 test("M6: every key of a fully filled scope is on its kind's allow-list, and the action takes it", async () => {

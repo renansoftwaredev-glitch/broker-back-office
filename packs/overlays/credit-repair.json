@@ -3,6 +3,7 @@
   "version": 1,
   "name": "Credit repair",
   "base": "consult",
+  "internal": true,
   "pipelines": [
     {
       "key": "credit_repair",

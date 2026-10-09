@@ -164,6 +164,16 @@ describe("overlaySchema", () => {
     expect(overlaySchema.safeParse(overlay({ checklists: { main: { new: [{ title: "Call", due_in_days: 0 }] } } })).success).toBe(true);
     expect(overlaySchema.safeParse(overlay({ checklists: { main: { new: [] } } })).success).toBe(false);
   });
+
+  // FR33: a pack only for Trifecta's own businesses
+  test("internal is an optional true or false, on an overlay and on a pack", () => {
+    expect(overlaySchema.parse(overlay({ internal: true })).internal).toBe(true);
+    expect(overlaySchema.parse(overlay({ internal: false })).internal).toBe(false);
+    expect(overlaySchema.parse(overlay()).internal).toBeUndefined();
+    expect(overlaySchema.safeParse(overlay({ internal: "yes" })).success).toBe(false);
+    expect(packSchema.parse(pack({ internal: true })).internal).toBe(true);
+    expect(packSchema.safeParse(pack({ internal: 1 })).success).toBe(false);
+  });
 });
 
 describe("segmentFilterSchema", () => {

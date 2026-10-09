@@ -124,4 +124,9 @@ export const PACK_HELP = {
   tags: "Labels for contacts. Add them in a contact's Tags box, then pick one in the Tag filter on the Contacts page and press Apply to see who has it.",
   savedLists: "Ready-made filters for the client's contacts. On the Contacts page, pick one in the Segment filter and press Apply to see who matches right now.",
   keepInMind: "Rules and risks to check for this industry's clients. They are reminders only: the CRM does not check or enforce them.",
+  // FR33: on an internal pack's card, and after `page` on its own page
+  internal: "Only for Trifecta's own businesses; not offered to clients.",
 } as const;
+
+// FR33: the badge on an internal pack
+export const INTERNAL_PACK_LABEL = "Internal — Trifecta only";

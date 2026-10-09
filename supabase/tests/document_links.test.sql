@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(213);
+select plan(215);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -282,11 +282,14 @@ select throws_ok(pg_temp.bad_scope('data_sharing', '{"data_classes": ["Bank stat
 select throws_ok(pg_temp.bad_scope('data_sharing', '{"lender_classes": []}'), '22023', null, 'an empty list of lenders names no one');
 select throws_ok(pg_temp.bad_scope('application', '{"product": "Term loan"}'), '23514', null, 'an application names who receives it');
 select throws_ok(pg_temp.bad_scope('application', '{"issuer": " ", "product": "Term loan"}'), '22023', null, 'an issuer is not blank');
--- fix round 1, FR29: the product is one of the funding pack's, and no issuer names a merchant cash advance or revenue-based financing
-select throws_ok(pg_temp.bad_scope('application', '{"issuer": "First Bank", "product": "Merchant cash advance"}'), '22023', null,
+-- fix round 1, FR29: the product is one of the funding pack's. Task 14b, FR36 and FR37: merchant cash advances and revenue-based
+-- financing are on, as products and in an issuer's name (rule 8 is gone)
+select throws_ok(pg_temp.bad_scope('application', '{"issuer": "First Bank", "product": "Factoring"}'), '22023', null,
   'a product off the funding pack''s list is refused (FR29)');
-select throws_ok(pg_temp.bad_scope('application', '{"issuer": "Fast MCA Funding", "product": "Term loan"}'), '22023', null,
-  'an issuer that names a merchant cash advance is refused (rule 8)');
+select lives_ok(pg_temp.bad_scope('application', '{"issuer": "Fast MCA Funding", "product": "Merchant cash advance"}'),
+  'a merchant cash advance from an issuer that names it passes (FR36)');
+select lives_ok(pg_temp.bad_scope('application', '{"issuer": "Revenue-based Capital", "product": "Revenue-based financing"}'),
+  'revenue-based financing from an issuer that names it passes (FR37)');
 select lives_ok(pg_temp.bad_scope('application', '{"issuer": "First Bank", "product": "Term loan"}'), 'a listed product with a plain issuer passes');
 
 -- the link's columns: only its expiry changes, and it is turned off once
@@ -771,6 +774,9 @@ select is(public.authorization_scope_keys('application'), array['attested', 'iss
 select is((select array_agg(has_function_privilege(r, 'public.funding_product_options()', 'execute') order by r)
            from unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, true, true], 'the funding product list is readable by members and the service role (FR29)');
+select ok((select p.provolatile = 'i' and p.proparallel = 's' and not p.prosecdef and p.proconfig @> array['search_path=""']
+           from pg_proc p where p.oid = 'public.funding_product_options()'::regprocedure),
+  'the funding product list is immutable, parallel safe, security invoker, with an empty search_path (restated in Task 14b)');
 select ok((select p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig @> array['search_path=""']
                   and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')
                   and not has_function_privilege('service_role', p.oid, 'execute')

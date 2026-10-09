@@ -3,6 +3,7 @@
   "version": 1,
   "name": "Funding brokerage",
   "base": "b2b",
+  "internal": true,
   "pipelines": [
     {
       "key": "business_funding",
@@ -99,7 +100,7 @@
   "fields": [
     { "object": "contact", "key": "lead_source_detail", "label": "Lead source detail", "type": "text", "required": false },
     { "object": "contact", "key": "purpose_of_funds", "label": "Purpose of funds", "type": "dropdown", "options": ["Business", "Personal"], "required": false },
-    { "object": "opportunity", "key": "product", "label": "Product", "type": "dropdown", "options": ["Line of credit", "Term loan", "Business credit card", "SBA", "Equipment", "Personal loan", "0% card", "Consolidation loan"], "required": false },
+    { "object": "opportunity", "key": "product", "label": "Product", "type": "dropdown", "options": ["Line of credit", "Term loan", "Business credit card", "SBA", "Equipment", "Merchant cash advance", "Revenue-based financing", "Personal loan", "0% card", "Consolidation loan"], "required": false },
     { "object": "opportunity", "key": "amount_requested", "label": "Amount requested", "type": "money", "required": false },
     { "object": "opportunity", "key": "use_of_funds", "label": "Use of funds", "type": "text", "required": false },
     { "object": "opportunity", "key": "entity_type", "label": "Entity type", "type": "dropdown", "options": ["LLC", "Corporation", "S corporation", "Partnership", "Sole proprietorship", "Nonprofit"], "required": false },

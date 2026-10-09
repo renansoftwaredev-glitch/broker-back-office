@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { AppLink } from "@/components/app-link";
 import { PackSummary } from "@/components/pack-sections";
+import { StatusBadge } from "@/components/status-badge";
 import { buttonVariants } from "@/components/ui/button";
 import { canManageBilling, getMemberRoles, rows } from "@/lib/data/load";
-import { PACK_HELP } from "@/lib/packs/describe";
-import { packSchema } from "@/lib/packs/schema";
+import { INTERNAL_PACK_LABEL, PACK_HELP } from "@/lib/packs/describe";
+import { isInternalPack, packSchema } from "@/lib/packs/schema";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Packs" };
@@ -36,16 +37,23 @@ export default async function PacksPage() {
         <ul className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
           {packs.map((pack) => {
             const definition = packSchema.safeParse(pack.definition);
+            const internal = isInternalPack(pack.definition); // FR33: labelled, and never offered for a new client from here
             return (
               <li key={pack.key} className="card flex min-w-0 flex-col gap-3 p-5">
                 <h2 className="section-title break-words">{pack.name}</h2>
+                {internal && (
+                  <div className="flex flex-col items-start gap-1">
+                    <StatusBadge status={INTERNAL_PACK_LABEL} />
+                    <p className="meta">{PACK_HELP.internal}</p>
+                  </div>
+                )}
                 <p className="text-sm">{pack.key === pack.archetype ? "This is a base setup." : `Based on: ${archetypeName(pack.archetype)}`}</p>
                 {definition.success ? <PackSummary pack={definition.data} /> : <p className="meta">Its contents could not be read.</p>}
                 <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-2 pt-1">
                   <AppLink href={`/packs/${pack.key}/${pack.version}`} className="text-sm font-medium">
                     View setup<span className="sr-only">{` of ${pack.name}`}</span>
                   </AppLink>
-                  {canUse && (
+                  {canUse && !internal && (
                     <Link href={`/clients/new?pack=${encodeURIComponent(pack.key)}`} className={buttonVariants({ variant: "outline", size: "sm" })}>
                       Use this setup<span className="sr-only">{` of ${pack.name}`}</span>
                     </Link>

@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, test, type Page } from "@playwright/test";
 import { loadAllPacks } from "../../src/lib/packs/load";
-import { PACK_HELP, packSummary } from "../../src/lib/packs/describe";
+import { INTERNAL_PACK_LABEL, PACK_HELP, packSummary } from "../../src/lib/packs/describe";
 import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
 import { createMember, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
 
@@ -314,6 +314,33 @@ test.describe.serial("client settings and packs", () => {
 
     await page.goto("/packs/hvac/999");
     await expect(page.getByText(/404|could not be found/i).first()).toBeVisible();
+  });
+
+  // FR33: the funding and credit-repair packs are only for Trifecta's own businesses.
+  test("internal packs are labelled, never offer Use this setup, and show as internal on the New client form", async ({ page }) => {
+    await page.goto("/packs");
+    const card = (name: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { level: 2, name, exact: true }) });
+    for (const name of ["Funding brokerage", "Credit repair"]) {
+      await expect(card(name)).toContainText(INTERNAL_PACK_LABEL);
+      await expect(card(name)).toContainText(PACK_HELP.internal);
+      await expect(card(name).getByRole("link", { name: "View setup of " + name })).toBeVisible();
+      await expect(card(name).getByRole("link", { name: /Use this setup/ })).toHaveCount(0);
+    }
+    await expect(card("HVAC")).not.toContainText(INTERNAL_PACK_LABEL);
+    await expect(card("HVAC").getByRole("link", { name: "Use this setup of HVAC" })).toBeVisible();
+
+    await page.goto("/packs/funding/1");
+    await expect(page.getByRole("heading", { level: 1, name: "Funding brokerage setup" })).toBeVisible();
+    await expect(page.getByText(INTERNAL_PACK_LABEL, { exact: true })).toBeVisible();
+    await expect(page.getByText(`${PACK_HELP.page} ${PACK_HELP.internal}`, { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Use this setup/ })).toHaveCount(0);
+    await axe(page);
+
+    // Owners and admins still set up Trifecta's own two clients from them.
+    await page.goto("/clients/new");
+    const options = await page.getByLabel("Industry pack (required)").locator("option").allTextContents();
+    expect(options).toEqual(expect.arrayContaining(["Funding brokerage (internal)", "Credit repair (internal)", "HVAC"]));
+    expect(options.filter((o) => o.includes("(internal)"))).toHaveLength(2);
   });
 
   test("the AI agency setup in plain words: header, summary, pipeline flows, field groups and how to use each part", async ({ page }) => {

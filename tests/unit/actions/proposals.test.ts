@@ -252,7 +252,7 @@ test("turnOffProposalLink sets revoked once", async () => {
 
 // ---------------------------------------------------------------- loaders
 
-test("loadRoiPacks keeps the newest version of each pack with a valid ROI block, never ai-agency", async () => {
+test("loadRoiPacks keeps the newest version of each pack with a valid ROI block, never ai-agency or an internal pack (FR33)", async () => {
   fake.ok("packs.select", [
     { key: "hvac", name: "HVAC old", version: 1, definition: hvacDefinition },
     { key: "hvac", name: "HVAC", version: 2, definition: hvacDefinition },
@@ -260,9 +260,11 @@ test("loadRoiPacks keeps the newest version of each pack with a valid ROI block,
     { key: "plumbing", name: "Plumbing old", version: 2, definition: hvacDefinition },
     { key: "ai-agency", name: "AI agency", version: 1, definition: hvacDefinition },
     { key: "visit", name: "Visit", version: 1, definition: null },
+    { key: "funding", name: "Funding brokerage", version: 1, definition: { ...hvacDefinition, internal: true } },
+    { key: "roofing", name: "Roofing", version: 1, definition: { ...hvacDefinition, internal: false } },
   ]);
   const packs = await loadRoiPacks(fake.client() as never);
-  expect(packs.map((p) => [p.key, p.name, p.version])).toEqual([["hvac", "HVAC", 2]]);
+  expect(packs.map((p) => [p.key, p.name, p.version])).toEqual([["hvac", "HVAC", 2], ["roofing", "Roofing", 1]]);
   expect(packs[0]!.roi).toEqual(roiSchema.parse(hvacDefinition.roi));
 
   fake.fail("packs.select", { code: "XX000", message: "boom" });

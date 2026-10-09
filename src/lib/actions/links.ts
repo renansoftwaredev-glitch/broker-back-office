@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { AUTH_KIND_LABELS, type AuthKind, DATA_CLASS_WORDS, FUNDING_PRODUCTS, inForce, LENDER_CLASS_WORDS, RULE_8 } from "@/lib/funding/authorizations";
+import { AUTH_KIND_LABELS, type AuthKind, DATA_CLASS_WORDS, FUNDING_PRODUCTS, inForce, LENDER_CLASS_WORDS } from "@/lib/funding/authorizations";
 import { claimProblems } from "@/lib/funding/claims";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS, LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
 import { MAX_VALUE_CENTS } from "@/lib/money";
@@ -52,13 +52,12 @@ const SCOPES = {
   }),
   credit_pull: scope({ pull_type: z.enum(["soft", "hard"], { error: "Choose a soft or a hard pull" }) }),
   application: scope({
-    // FR29: the client reads the issuer as typed; rule 8 keeps merchant cash advances and revenue-based financing out
+    // FR29: the client reads the issuer as typed, so it passes the claims check; it may name any product (FR36, FR37)
     issuer: z
       .string({ error: "Enter who receives the application" })
       .trim()
       .min(1, "Enter who receives the application")
       .max(120, "Use 120 characters or fewer")
-      .refine((value) => !RULE_8.test(value), "This pack does not place merchant cash advances or revenue-based financing")
       .superRefine(claims),
     product: z.enum(FUNDING_PRODUCTS, { error: "Choose the product from the list" }),
     attested: scope({ monthly_revenue_stated: cents.optional(), annual_income_stated: cents.optional(), monthly_debt_stated: cents.optional() })

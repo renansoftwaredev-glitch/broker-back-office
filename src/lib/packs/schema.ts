@@ -221,6 +221,9 @@ const lists = {
   // pipeline key -> stage key -> tasks to add to a deal at that stage.
   checklists: z.record(key, z.record(key, checklistListSchema)).optional(),
   roi: roiSchema.optional(),
+  // FR33: only for Trifecta's own businesses. The Packs pages say so and offer no "Use this setup", proposals never offer it as an
+  // industry, and the New client form marks it "(internal)".
+  internal: z.boolean().optional(),
 };
 
 export const packSchema = z
@@ -275,7 +278,11 @@ export const overlaySchema = z.strictObject({
   extensions: lists.extensions.optional(),
   checklists: lists.checklists,
   roi: lists.roi,
+  internal: lists.internal,
 });
 
 export type PackDefinition = z.infer<typeof packSchema>;
 export type PackOverlay = z.infer<typeof overlaySchema>;
+
+// FR33. A stored definition (or a row read with its `internal` key) is not trusted: only internal: true counts.
+export const isInternalPack = (definition: unknown): boolean => (definition as { internal?: unknown } | null)?.internal === true;

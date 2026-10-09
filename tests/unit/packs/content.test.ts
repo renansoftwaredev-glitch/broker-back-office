@@ -526,11 +526,14 @@ describe("funding and credit-repair packs", () => {
   const dueDays = (p: ReturnType<typeof pack>, pipeline: string) =>
     Object.fromEntries(Object.entries(p.checklists![pipeline]!).map(([stage, items]) => [stage, items.map((i) => i.due_in_days)]));
 
-  test("funding: pipelines in order, renewals replaces b2b's, and no MCA or revenue-based product", () => {
+  // FR36, FR37: merchant cash advances and revenue-based financing are product options; only the claims check applies to them.
+  test("funding: pipelines in order, renewals replaces b2b's, and every product option, MCA and revenue-based included, passes the claims check", () => {
     const p = pack("funding");
     expect(p.pipelines.map((x) => x.key)).toEqual(["sales", "delivery", "renewals", "business_funding", "personal_funding", "business_credit", "nurture", "lender_programs"]);
     expect(p.pipelines.find((x) => x.key === "renewals")!.stages.map((s) => s.key)).toEqual(["check_due", "contacted", "re_applied", "renewed", "not_now"]);
-    expect(p.fields.find((f) => f.key === "product")!.options!.join(" ")).not.toMatch(/MCA|revenue|advance/i);
+    const products = p.fields.find((f) => f.key === "product")!.options!;
+    expect(products).toEqual(expect.arrayContaining(["Merchant cash advance", "Revenue-based financing"]));
+    for (const product of products) expect(claimProblems(product), product).toEqual([]);
     expect(p.fields.some((f) => f.key === "lender_side")).toBe(false);
   });
 
@@ -580,15 +583,18 @@ describe("funding and credit-repair packs", () => {
     expect(added).toHaveLength(38);
     const field = (k: string) => p.fields.find((f) => f.key === k)!;
     expect(field("purpose_of_funds").options).toEqual(["Business", "Personal"]);
-    expect(field("product").options).toEqual(["Line of credit", "Term loan", "Business credit card", "SBA", "Equipment", "Personal loan", "0% card", "Consolidation loan"]);
+    // The business products first, then the personal ones; FR36 and FR37 add their two after Equipment, the last business product.
+    expect(field("product").options).toEqual([
+      "Line of credit", "Term loan", "Business credit card", "SBA", "Equipment", "Merchant cash advance", "Revenue-based financing", "Personal loan", "0% card", "Consolidation loan",
+    ]);
     expect(field("entity_type").options).toEqual(["LLC", "Corporation", "S corporation", "Partnership", "Sole proprietorship", "Nonprofit"]);
     expect(field("credit_range_stated").options).toEqual(["Under 550", "550-599", "600-649", "650-699", "700-749", "750 and up"]);
     expect([...field("state").options!].sort()).toEqual([...STATES].sort()); // the 50 states and DC
     expect(field("existing_advances").label).toBe("Existing advances (client-stated, number)"); // FR17
     expect(field("positions").label).toBe("Positions (from statements)");
     expect(field("state").label).toBe("State (business: principal place of business; personal: where the person lives)");
-    // Rule 8: no merchant cash advance or revenue-based product in any list of choices.
-    for (const f of p.fields) expect((f.options ?? []).join(" "), f.key).not.toMatch(/\bMCA\b|merchant cash|revenue|advance/i);
+    // FR37: no product is refused by name any more; every choice in every list passes the claims check.
+    for (const f of p.fields) for (const option of f.options ?? []) expect(claimProblems(option), `${f.key}: ${option}`).toEqual([]);
   });
 
   test("funding: tags, compliance flags, kpis, and the base's modules and scripts", () => {
@@ -719,12 +725,17 @@ describe("funding and credit-repair packs", () => {
     }
   });
 
-  // Rule 8: no merchant cash advance or revenue-based product in a stage name or a field label ("Monthly revenue" and "Existing advances" are fine).
-  test("no stage name or field label names an MCA or revenue-based product", () => {
-    for (const key of ["funding", "credit-repair"]) {
-      const p = pack(key);
-      for (const text of [...p.pipelines.flatMap((x) => x.stages.map((s) => s.name)), ...p.fields.map((f) => f.label)]) expect(text).not.toMatch(/MCA|merchant cash|revenue[- ]based/i);
-    }
+  // FR36, FR37: rule 8 is gone, so copy may name either product; the claims check still refuses a promise made about one.
+  test("copy may name a merchant cash advance or revenue-based financing, but never promise one", () => {
+    for (const text of ["Merchant cash advance", "MCA", "Revenue-based financing", "Merchant cash advance providers", "Revenue-based financing providers"])
+      expect(claimProblems(text), text).toEqual([]);
+    expect(claimProblems("Guaranteed merchant cash advance")).toEqual(['"guaranteed" promises a result. Remove it.']);
+    expect(claimProblems("Pre-approved revenue-based financing")).toEqual([`"pre-approved" can be used only when a lender's document says so.`]);
+  });
+
+  test("funding and credit-repair are internal packs, for Trifecta's own businesses only (FR33); no other pack is", () => {
+    expect(packs.filter((p) => p.internal).map((p) => p.key).sort()).toEqual(["credit-repair", "funding"]);
+    expect(pack("hvac").internal).toBeUndefined();
   });
 
   test("business credit copy calls D-U-N-S free", () => expect(pack("funding").checklists!.business_credit!.duns_requested![0]!.title).toMatch(/free/));
