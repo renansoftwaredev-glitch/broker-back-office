@@ -25,7 +25,7 @@
 - Work on branch `feat/funding-credit`, created from `main` at `094f895`, after the Proposal Generator (Tasks 1–13, merged at `7fc0179`) and Team & roles (parity Tasks 19, 20, 24, merged at `094f895`). Pre-flight: `.superpowers/sdd/2026-10-09-funding-credit-pack/preflight.md` (findings FC1–FC53 are folded into the task text below; rulings FR1–FR7 are the controller's). The automation engine is **not** built: no task uses `send_gate`, providers, `enrollment_events` or `src/lib/automation/**`.
 - **Execution:** subagent-driven. Tasks run strictly in sequence, 1 → 35, one at a time, in one worktree: there is one local database and one e2e port (3000), and most tasks reset the database. Each phase (F1: Tasks 1–15, F2: 16–25, F3: 26–29, F4: 30–34) ends with a full gate in its last task; Task 35 runs the final gate.
 - **Ruling 54.** This plan appends ruling 54, the next free number after 53 (Proposal Generator 52, engine 53). Team & roles appends no numbered ruling (its decisions are PF and TR rulings in the parity ledger, pre-flight F5), so the number stays 54. Tell the parity ledger its next ruling takes the number after it.
-- **Codes.** F uses `CR020`–`CR031` (§ "Error codes" below); parity uses `CR004` (existing: GHL sync job queued or running) and `CR005`–`CR015` (parity rulings PF1 and TR1: §9 of the parity spec shifted up by one). A staff member refused by `private.require_client_admin` gets **`CR007`** ("Only owners and admins can do this."); `42501` means the client is not reachable.
+- **Codes.** F uses `CR020`–`CR032` (§ "Error codes" below); parity uses `CR004` (existing: GHL sync job queued or running) and `CR005`–`CR015` (parity rulings PF1 and TR1: §9 of the parity spec shifted up by one). A staff member refused by `private.require_client_admin` gets **`CR007`** ("Only owners and admins can do this."); `42501` means the client is not reachable.
 - Local Supabase must be running. After every migration run `npm run gen:types`. Pack content keeps `version: 1` (ruling 17); a task that changes packs re-seeds with `npx supabase db reset && npm run seed:packs`.
 - `VAULT_KEK_V1` in tests: no test depends on `.env.local` for it, and no agent reads or edits `.env.local`. `playwright.config.ts` sets `process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64")` and passes it in `webServer.env`, as it does for `WORKER_SECRET` (Task 8); integration tests set `process.env.VAULT_KEK_V1 ??= …` at the top of their file; unit tests set it in the test. Only `npm run dev` and `npm run demo:seed` need it in `.env.local`, which Renan adds before Task 35 (For Renan 6). `.env.example` gets the empty line `VAULT_KEK_V1=` with a comment (Task 8).
 
@@ -96,6 +96,7 @@ From the rulings and earlier plans (binding):
 | CR029 | agreement activation trigger | No registration or bond is on file for this client's state. |
 | CR030 | `dispute_items` trigger | This item's dispute clock is still running. Attach new information to dispute it again. |
 | CR031 | import and hand-off functions | The client's written instruction for this is not on file. |
+| CR032 | client and agency delete guards (FR26) | This client has authorizations that must be kept for 5 years. |
 
 ## Review Focus
 
