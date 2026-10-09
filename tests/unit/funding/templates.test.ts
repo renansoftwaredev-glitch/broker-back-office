@@ -67,6 +67,12 @@ test("queueClientMessage refuses a missing subject placeholder or a staff-typed 
   expect(fake.calls).toEqual([]);
 });
 
+test("queueClientMessage writes the task when the business is named Claude: names from records are never checked", async () => {
+  const fake = new FakeSupabase();
+  await queueClientMessage(fake.client() as never, { ...stipInput, values: { business: "Claude Capital", stip: "A voided check" } });
+  expect(fake.one("tasks.insert").payload).toMatchObject({ title: "Send the client: Claude Capital needs one more item: A voided check" });
+});
+
 test("queueClientMessage turns a database error into the action's failure, logging code and message only", async () => {
   const fake = new FakeSupabase();
   fake.fail("tasks.insert", { code: "XX000", message: "boom" });

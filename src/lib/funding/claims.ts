@@ -37,18 +37,34 @@ export type ClaimContext = { cardProduct?: boolean; lenderDocument?: boolean; no
 // so "GPT4o" and "AI4" are caught.
 const whole = (body: string, after = "\\p{L}\\p{N}") => new RegExp(`(?<![\\p{L}\\p{N}])(?:${body})(?![${after}])`, "gu");
 
-// `cased` rules read fold(text), the rest normalise(text) (lower case). `skip` names the context that allows the phrase.
+// `cased` rules read fold(text), the rest normalise(text) (lower case) once LENDER_NAME is dropped. `skip` names the context that
+// allows the phrase.
 type Rule = { pattern: RegExp; cased?: true; skip?: (ctx: ClaimContext) => boolean | undefined; why: string };
 
 const TOOL = "names a tool. Client copy names only the business.";
 
+const START = "(?<![\\p{L}\\p{N}])";
+const END = "(?![\\p{L}\\p{N}])";
+// The noun after the word "personal": "personal guarantee(s)", "personal guaranty", "personal guaranties"; not "impersonal guarantee"
+// and not "personal guaranteed approval".
+const PERSONAL_NOUN = `(?<=${START}personal[-\\s]+)guarant(?:ee|y|ees|ies)${END}`;
+// The noun phrase "guarantee fee(s)" or "guaranty fee(s)", never the verb: not after a subject or helper word ("we guarantee fees")
+// and not before a word that carries on a promise ("fees will be lower", "fee reduction").
+const FEE_NOUN =
+  `(?<!${START}(?:we|i|they|you|will|can|to|do|does)\\s+)guarant(?:ee|y)\\s+fees?${END}` +
+  `(?!\\s+(?:will|are|is|be|can|reduction|cut|savings)${END})`;
+// FR16: a lender's name is not a promise. "Guaranty" capitalized before a capitalized word ("Guaranty Bank", "Guaranty Business
+// Credit") is dropped before the any-case rules read the text; "a guaranty of approval" is still refused.
+const LENDER_NAME = /(?<![\p{L}\p{N}])Guaranty(?=\s+\p{Lu})/gu;
+
 const RULES: readonly Rule[] = [
   {
-    // FR12, FR15: a personal guarantee or guaranty is a lender's requirement, and a guarantee or guaranty fee is a fee's name.
-    pattern: whole("(?<!personal[-\\s]+)(?!guarant(?:ee|y)\\s+fees?(?![\\p{L}\\p{N}]))guarant(?:ee(?:s|d|ing)?|y|ies|ied)"),
+    // FR12, FR15: every form of "guarantee" or "guaranty" promises a result, except two nouns: a personal guarantee (a lender's
+    // requirement) and a guarantee or guaranty fee (a fee's name).
+    pattern: whole(`(?!${PERSONAL_NOUN})(?!${FEE_NOUN})guarant(?:ee(?:s|d|ing)?|y|ies|ied)`),
     why: "promises a result. Remove it.",
   },
-  { pattern: whole("pre[-\\s]*approv(?:ed|al)"), skip: (ctx) => ctx.lenderDocument, why: "can be used only when a lender's document says so." },
+  { pattern: whole("pre[-\\s]*approv(?:ed|als?)"), skip: (ctx) => ctx.lenderDocument, why: "can be used only when a lender's document says so." },
   { pattern: whole("no\\s+up[-\\s]*front\\s+fees?|nothing\\s+up[-\\s]*front"), skip: (ctx) => ctx.noUpfrontPolicy, why: "can be used only when the fee policy says so." },
   { pattern: whole("loans?|lines?\\s+of\\s+credit"), skip: (ctx) => !ctx.cardProduct, why: "misnames a card product." },
   {
@@ -66,6 +82,8 @@ const RULES: readonly Rule[] = [
   { pattern: whole("too\\s+late\\s+to\\s+cancel"), why: "misstates the right to cancel. Remove it." },
   { pattern: whole("(?:remov|delet)(?:e|es|ed|ing)\\s+accurate"), why: "promises to remove accurate items. Remove it." },
   // "AI", "A.I.", "A-I" and "AIs" in capitals only, so "said", "paid" and "Aidan" pass; every other tool word in any case, plural too.
+  // ponytail: initials ("A.I. Smith") and schedule names ("Schedule A-I") are refused too, and get reworded. A check that knows
+  // names and form labels is the upgrade, if client copy ever needs them.
   { pattern: whole("A(?:\\.I\\.?|-I|Is?)", "\\p{L}"), cased: true, why: TOOL },
   { pattern: whole(`(?:${Object.values(SPELLINGS).join("|")})s?`, "\\p{L}"), why: TOOL },
 ];
@@ -73,7 +91,7 @@ const RULES: readonly Rule[] = [
 // One plain message per problem, naming the phrase as found; [] when the copy is clean.
 export function claimProblems(text: string, ctx: ClaimContext = {}): string[] {
   const folded = fold(text);
-  const lower = normalise(text);
+  const lower = normalise(folded.replace(LENDER_NAME, ""));
   const problems = new Set<string>();
   for (const rule of RULES) {
     if (rule.skip?.(ctx)) continue;

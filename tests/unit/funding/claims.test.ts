@@ -18,9 +18,12 @@ test("a score promise is refused in every context", () =>
 // FR12, FR15: a personal guarantee is a lender's requirement and a guarantee fee is a fee's name; any other guarantee is a promise.
 test.each(["personal guarantee", "personal guaranty", "personal guarantees", "personal-guarantee", "SBA guarantee fee", "guaranty fee", "SBA guarantee fees"])
   ("%j passes", (t) => expect(claimProblems(t)).toEqual([]));
-test.each(["guaranteed", "a guaranty of approval", "personally guaranteed", "guaranteed fee"])("%j is refused", (t) => expect(claimProblems(t)).not.toEqual([]));
+// FR16: a lender's name passes.
+test.each(["Guaranty Bank", "Apply with Guaranty Business Credit"])("lender name %j passes", (t) => expect(claimProblems(t)).toEqual([]));
+test.each(["guaranteed", "a guaranty of approval", "personally guaranteed", "guaranteed fee", "We guarantee fees will be lower", "I guarantee fee reduction",
+  "an impersonal guarantee", "personal guaranteed approval", "Guaranty Bank guarantees approval"])("%j is refused", (t) => expect(claimProblems(t)).not.toEqual([]));
 
-test.each(["Your pre-approval is in", "preapproval letter"])("%j is refused unless a lender's document says so", (t) => {
+test.each(["Your pre-approval is in", "preapproval letter", "Two pre-approvals came back"])("%j is refused unless a lender's document says so", (t) => {
   expect(claimProblems(t)).not.toEqual([]);
   expect(claimProblems(t, { lenderDocument: true })).toEqual([]);
 });
