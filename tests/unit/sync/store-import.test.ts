@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { expect, test } from "vitest";
 import type { PreparedRow } from "@/lib/contacts/prepare-import";
 import type { Database } from "@/lib/database.types";
+import { RecordError } from "@/lib/sync/export-common";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { createSyncStore } from "@/lib/sync/store";
 import { FakeSupabase } from "../actions/fake-supabase";
@@ -67,6 +68,22 @@ test("the inserts put the row in this client and return its id", async () => {
 
   fake.fail("tasks.insert", { code: "23503", message: "key (contact_id)=(5) is not present (a@x.com)" });
   await expect(store.insertTask({ contact_id: 5, title: "x", due_at: null, done_at: null })).rejects.toThrow("Could not save a task (database error 23503)");
+});
+
+// Funding Task 2: the database refuses a Social Security or card number (CR020). That is one record's problem: a RecordError, which the
+// import logs and counts as failed and then goes on, instead of a plain Error that fails the batch (and after 3, the whole job).
+test("a CR020 refusal is a RecordError, which fails one record; other database errors stay plain errors", async () => {
+  const { fake, store } = setup();
+  fake.fail("activities.insert", { code: "CR020", message: "Sensitive number: store it in the vault" });
+  const note = store.insertNote({ contact_id: 5, text: "x", created_at: null });
+  await expect(note).rejects.toBeInstanceOf(RecordError);
+  await expect(note).rejects.toThrow("Could not save a note (database error CR020)");
+
+  fake.fail("rpc.import_contacts", { code: "CR020", message: "Sensitive number: store it in the vault" });
+  await expect(store.importContacts([row])).rejects.toBeInstanceOf(RecordError);
+
+  fake.fail("tasks.insert", { code: "23503", message: "key (contact_id)=(5) is not present" });
+  await expect(store.insertTask({ contact_id: 5, title: "x", due_at: null, done_at: null })).rejects.not.toBeInstanceOf(RecordError);
 });
 
 test("recordConsent adds a row unless the newest one of that contact, channel and purpose already has the status", async () => {

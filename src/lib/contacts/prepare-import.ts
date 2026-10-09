@@ -2,7 +2,7 @@ import { z } from "zod";
 import { normalizePhone } from "@/lib/contacts/phone";
 import type { Json } from "@/lib/database.types";
 import { type FieldDefinition, validateCustom } from "@/lib/fields/validate";
-import { findSensitive } from "@/lib/funding/sensitive";
+import { findSensitive, stripSensitive } from "@/lib/funding/sensitive";
 
 // One CSV row after column mapping. Values are text as read from the file; `custom` values are checked below.
 export const importRowSchema = z.object({
@@ -63,7 +63,8 @@ function fromCsv(type: string | undefined, value: unknown): unknown {
 // - an invalid phone or email becomes null and the row is kept
 // - a value over a limit is cut or dropped and the row is kept (ruling 49): names and source are cut to 100 characters,
 //   tags over 50 characters are left out, and only the first 50 tags are kept; each with a warning that names the field only
-// - a custom value holding a Social Security or card number is left out, with a warning that names the field only (Funding Task 2)
+// - a Social Security or card number in a custom value is taken out, with a warning that names the field only (Funding Task 2):
+//   a text field keeps the rest of its text, any other value is left out
 // - a row with an invalid custom value (spec section 5), or with nothing left, is skipped
 // - required custom fields are not enforced here: a row lacking one is kept with the key in `missing_required`,
 //   because only creating a contact needs it and import_contacts knows whether a row creates one
@@ -117,12 +118,13 @@ export function prepareImportRows(
     if (!custom.ok) return warn(`Row skipped. ${Object.entries(custom.errors).map(([field, message]) => `${field}: ${message}`).join("; ")}`);
 
     const value = custom.value as Record<string, Json>; // validation only produces JSON values
-    // The database refuses a Social Security or card number in any custom string (CR020), which would stop the whole batch.
+    // The database refuses a Social Security or card number in any custom string (CR020), which would stop the whole batch. A text
+    // field keeps the rest of its text (ruling FR10); any other value holding one is left out.
     for (const [key, v] of Object.entries(value)) {
-      if ((Array.isArray(v) ? v : [v]).some((s) => typeof s === "string" && findSensitive(s) !== null)) {
-        delete value[key];
-        warn(`custom.${key}: a sensitive number was left out; store it in the vault`);
-      }
+      if (!(Array.isArray(v) ? v : [v]).some((s) => typeof s === "string" && findSensitive(s) !== null)) continue;
+      if (types.get(key) === "text" && typeof v === "string") value[key] = stripSensitive(v).text;
+      else delete value[key];
+      warn(`custom.${key}: a sensitive number was left out; store it in the vault`);
     }
     if (!email && !phone && !tags.length && !Object.keys(value).length && !Object.values(text).some(Boolean)) {
       return warn("Row skipped. It has no data");

@@ -1,5 +1,6 @@
 import type { PreparedRow } from "@/lib/contacts/prepare-import";
 import type { Json, Tables, TablesInsert } from "@/lib/database.types";
+import { RecordError } from "./export-common";
 import type { ScopedDb, ScopedTable } from "./scoped-db";
 
 // What a sync job reads and writes in our own database. The export and the import get it through this interface,
@@ -74,7 +75,12 @@ export interface SyncStore {
 }
 
 // A database error carries its message, which can quote the row it failed on (an email address): only the code is kept.
-const failed = (what: string, error: { code?: string }) => new Error(`Could not ${what} (database error ${error.code ?? "unknown"})`);
+// CR020 (a Social Security or card number the import did not take out) is that one record's problem: a RecordError fails the record
+// and the run goes on; any other error fails the batch.
+const failed = (what: string, error: { code?: string }) => {
+  const message = `Could not ${what} (database error ${error.code ?? "unknown"})`;
+  return error.code === "CR020" ? new RecordError(message) : new Error(message);
+};
 
 // The id of the row an insert returned.
 function savedId(result: { data: unknown; error: { code?: string } | null }, what: string): number {

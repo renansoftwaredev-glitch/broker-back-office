@@ -1,5 +1,6 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { SENSITIVE_REMOVED } from "@/lib/funding/sensitive";
+import { RecordError } from "@/lib/sync/export-common";
 import { contact } from "./fake-store";
 import { ghl, localContact, n, runToEnd, setupImportFixture, store } from "./import-fixture";
 
@@ -128,6 +129,15 @@ test("a card number in a task title is removed the same way; a clean task logs n
 
   expect(store.tasks.map((t) => t.title)).toEqual(["Charge [removed] today", "Send quote", "Follow up"]);
   expect(store.errors.filter((e) => e.message === SENSITIVE_REMOVED)).toEqual([{ type: "task", recordId: "gt1", message: SENSITIVE_REMOVED }]);
+});
+
+test("a note the database still refuses (CR020) fails its contact's record, and the phase goes on to the next contact", async () => {
+  vi.spyOn(store, "insertNote").mockRejectedValue(new RecordError("Could not save a note (database error CR020)"));
+  const { counts } = await runToEnd();
+
+  expect(counts.tasks_notes).toEqual(n({ created: 1, failed: 1 })); // gc1 (its note) failed; gc2's task is created
+  expect(messages()).toContain("contact gc1: Could not save a note (database error CR020)");
+  expect(store.tasks.map((t) => t.title)).toContain("Follow up");
 });
 
 test("contacts that were not mapped from GHL are left out of the tasks and notes", async () => {
