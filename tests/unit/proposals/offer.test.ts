@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { MODULE_KEYS, MODULES, TEXT_BACK_MESSAGE } from "@/lib/proposals/modules";
-import { centsToText, DEFAULT_OFFER, MAX_PRICE_CENTS, offerFormSchema, offerReady, offerSchema, toOfferForm, usdExact, type OfferFormValues } from "@/lib/proposals/offer";
+import { centsToText, DEFAULT_OFFER, MAX_PRICE_CENTS, offerFormSchema, offerReady, offerSchema, PLAN_KEYS, toOfferForm, usdExact, type OfferFormValues } from "@/lib/proposals/offer";
 
 type FormPlan = OfferFormValues["plans"]["starter"];
 const line = (title: string, monthly: string, module = "crm") => ({ module, title, what: `${title}: what`, why: `${title}: why`, monthly });
@@ -206,4 +206,18 @@ test("toOfferForm writes cents as dollars, null as blank and basis points as a p
   expect(f.plans.complete).toMatchObject({ monthly: "", setup: "" });
   expect(f).toMatchObject({ annual_discount: "16.67", answer_rate: "98", pilot_days: "14", demo_url: "" });
   expect(toOfferForm(DEFAULT_OFFER).plans.starter.monthly).toBe("");
+});
+
+test("recommended: one plan marked from the form, none by default, and the stored shape holds at most one", () => {
+  const marked = offerFormSchema.parse({ ...form, recommended: "growth" });
+  expect(PLAN_KEYS.map((key) => marked.plans[key].recommended)).toEqual([undefined, true, undefined]);
+  expect(toOfferForm(marked).recommended).toBe("growth");
+  const none = offerFormSchema.parse(form); // no field at all: an offer saved before the mark existed
+  expect(PLAN_KEYS.some((key) => none.plans[key].recommended)).toBe(false);
+  expect(offerFormSchema.parse({ ...form, recommended: "" })).toEqual(none);
+  expect(toOfferForm(none).recommended).toBe("");
+  expect(issues({ ...form, recommended: "gold" })).toEqual(["recommended: Choose a plan to recommend, or none"]);
+  const twice = { ...marked, plans: { ...marked.plans, complete: { ...marked.plans.complete, recommended: true as const } } };
+  expect(offerSchema.safeParse(twice).error?.issues.map((i) => `${i.path.join(".")}: ${i.message}`)).toEqual(["plans.complete.recommended: Recommend one plan at most"]);
+  expect(offerSchema.safeParse(JSON.parse(JSON.stringify(marked).replace('"recommended":true', '"recommended":false'))).success).toBe(false); // only the literal true
 });

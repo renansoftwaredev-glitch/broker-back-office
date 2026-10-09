@@ -11,6 +11,10 @@
   color: var(--foreground);
   overflow-wrap: break-word;
 }
+/* One option card on its own (the preview beside each plan on Plans and prices): no room kept for the page's end. */
+.pv-solo {
+  padding-bottom: 0;
+}
 .pv-view :where(a) {
   text-decoration: underline;
   text-decoration-thickness: 1px;

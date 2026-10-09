@@ -28,7 +28,7 @@ import {
   type SourceRef,
 } from "./figures";
 import { isLive, MODULE_KEYS, moduleStatusText, TEXT_BACK, TEXT_BACK_CLEARED, TEXT_BACK_MESSAGE, type ModuleKey, type ModuleRegistry } from "./modules";
-import { DEFAULT_OFFER, offerReady, type AgencyOffer, type PlanKey } from "./offer";
+import { DEFAULT_OFFER, offerReady, PLAN_KEYS, type AgencyOffer, type OfferPlan, type PlanKey } from "./offer";
 
 // The proposal snapshot (spec §4, §5, §6, §10). Pure, so the editor preview and the server send build the same thing. The snapshot holds
 // only what the prospect may see: never the typed figures, the resolved inputs (they hold a hidden wage, PG3) or the pack's AI scripts.
@@ -90,8 +90,8 @@ export type ProposalContent = {
   software: { rows: SoftwareRow[]; today: Labelled; stop: Labelled; stays: Labelled; after: { option: "Option A" | "Option B"; after: Labelled; sentence: string }[] } | null;
   time: { key: string; label: string; estimate: Range; cap: Labelled | null; hours: Range; cost: Range | null; wage: Range | null; capped: boolean; planned: boolean } | null;
   proof: { demo_url: string | null; test: { date: string; placed: Labelled; answered: Labelled; unanswered: Labelled; recording_url: string | null } | null } | null;
-  // `recommended`: the plan the offer marks as recommended (PG18), which the view badges; with none, the view badges Option A. The offer
-  // has no such mark yet, so no snapshot holds one today.
+  // `recommended`: the plan the offer marks as recommended (PG18), which the view badges; with none, the view badges Option A. Absent
+  // from snapshots sent before the offer had the mark.
   options: { a: PlanOption; b: PlanOption; annual_discount_bp: number; recommended?: PlanKey } | null;
   guarantee: { metrics: string[]; refund: string | null; not_promised: string } | null;
   next_steps: { text: string[]; actions: Action[] };
@@ -123,6 +123,26 @@ function renumber<T>(node: T, at: (provisional: number) => number): T {
 function* leaves(node: unknown): Generator<string> {
   if (typeof node === "string") yield node;
   else if (node !== null && typeof node === "object") for (const v of Object.values(node)) yield* leaves(v);
+}
+
+// One plan as a proposal option (PG1, PG17): its lines on live modules only, priced for `locations`. The send and the preview on Plans and
+// prices both use it.
+export function planOption(
+  plan: OfferPlan,
+  key: PlanKey,
+  label: PlanOption["label"],
+  at: { locations: number; discountBp: number; onboardingDays: number; today: string },
+  modules: ModuleRegistry,
+): PlanOption {
+  return {
+    key, label, name: plan.name, usage: plan.usage, term: plan.term, groups: planGroups(plan, modules).groups,
+    // An unpriced fee counts as 0 here (the preview only: "Set your plan prices first" stops the send).
+    prices: optionPrices(plan, at.locations, at.discountBp),
+    // `today` is the client's local day (the send day), so the date is in the client's time zone.
+    live_within_days: at.onboardingDays,
+    live_by: addDays(at.today, at.onboardingDays),
+    live_by_note: isLive(modules, ["inbox"]) ? TEXTING_WAIT : null,
+  };
 }
 
 export function buildProposal({ number, draft, pack, offer, agencyName, catalog, modules, today }: BuildInput): BuildResult {
@@ -228,18 +248,11 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
     }
     return {
       fee: plan.monthly_cents,
-      option: {
-        key, label, name: plan.name, usage: plan.usage, term: plan.term, groups: g.groups,
-        // An unpriced fee counts as 0 here (the preview only: "Set your plan prices first" stops the send).
-        prices: optionPrices(plan, draft.locations, annual_discount_bp),
-        // `today` is the client's local day (the send day), so the date is in the client's time zone.
-        live_within_days: terms.onboarding_days,
-        live_by: addDays(today, terms.onboarding_days),
-        live_by_note: isLive(modules, ["inbox"]) ? TEXTING_WAIT : null,
-      },
+      option: planOption(plan, key, label, { locations: draft.locations, discountBp: annual_discount_bp, onboardingDays: terms.onboarding_days, today }, modules),
     };
   };
   const a = proposal ? optionOf(draft.option_a, "Option A") : null;
+  const recommended = PLAN_KEYS.find((key) => plans[key].recommended);
   const b = proposal ? optionOf("starter", "Option B") : null;
 
   // 3. Software.
@@ -339,7 +352,7 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
       return { key, name, status, delivered_on, roadmap };
     }),
     ...shown,
-    options: a && b ? { a: a.option, b: b.option, annual_discount_bp } : null,
+    options: a && b ? { a: a.option, b: b.option, annual_discount_bp, ...(recommended && { recommended }) } : null,
     guarantee: proposal
       ? {
           metrics,

@@ -4,7 +4,7 @@ import type { DraftTool, ProposalDraft, RoiPack } from "@/lib/proposals/draft";
 import { loadAllPacks } from "@/lib/packs/load";
 import { MODULE_KEYS, MODULES, TEXT_BACK, TEXT_BACK_MESSAGE, type ModuleKey } from "@/lib/proposals/modules";
 import { DEFAULT_OFFER, offerSchema } from "@/lib/proposals/offer";
-import { buildProposal, factsCheck, NOT_PROMISED, readProposalView, TEXTING_WAIT, type BuildInput, type ProposalContent } from "@/lib/proposals/build";
+import { buildProposal, factsCheck, NOT_PROMISED, planOption, readProposalView, TEXTING_WAIT, type BuildInput, type ProposalContent } from "@/lib/proposals/build";
 import { draft, live, offer, own, roiPack } from "../../fixtures/proposal";
 
 const pack = roiPack("hvac");
@@ -431,4 +431,18 @@ test("readProposalView accepts only version-1 content with a date", () => {
   expect(readProposalView({ content: c, valid_until: "2026-11-08" })).toEqual({ content: c, valid_until: "2026-11-08" });
   for (const bad of [null, "x", 5, [], {}, { content: c }, { content: { ...c, v: 2 }, valid_until: "2026-11-08" }, { content: null, valid_until: "2026-11-08" }, { content: c, valid_until: "Nov 8" }, { content: c, valid_until: 20261108 }])
     expect(readProposalView(bad)).toBeNull();
+});
+
+test("the snapshot carries the plan the offer recommends (PG18), and none when the offer marks none", () => {
+  expect(content().options).not.toHaveProperty("recommended");
+  const mark = (key: "starter" | "growth" | "complete") => ({ ...offer, plans: { ...offer.plans, [key]: { ...offer.plans[key], recommended: true as const } } });
+  expect(content({ offer: mark("starter") }).options!.recommended).toBe("starter");
+  expect(content({ offer: mark("complete") }).options!.recommended).toBe("complete"); // the view badges Option A when it shows neither
+});
+
+test("planOption is the option the send builds, so the Plans and prices preview shows the same card", () => {
+  const { a, b } = content().options!;
+  const at = { locations: draft.locations, discountBp: offer.annual_discount_bp, onboardingDays: offer.terms.onboarding_days, today: "2026-10-09" };
+  expect(planOption(offer.plans.growth, "growth", "Option A", at, live("crm", "ai_agents"))).toEqual(a);
+  expect(planOption(offer.plans.starter, "starter", "Option B", at, live("crm", "ai_agents"))).toEqual(b);
 });
