@@ -75,6 +75,15 @@ test.each(CASES)("%s: %s on %s is at least %d:1", (theme, fg, bg, min) => {
   expect(ratio(theme, fg, bg)).toBeGreaterThanOrEqual(min);
 });
 
+// A proposal page keeps the document light under a dark `theme` cookie with its own rule (a selector list would become :is(), lifting
+// every :root in it above .dark). Its values are the light theme's.
+test("a proposal page keeps the light background, text and color scheme around it", () => {
+  const PROPOSAL = tokens(/:root:has\(\[data-proposal\]\)\s*\{([^}]*)\}/);
+  expect([...PROPOSAL.keys()]).toEqual(["background", "foreground"]);
+  for (const [name, value] of PROPOSAL) expect(value, name).toBe(LIGHT.get(name));
+  expect(css).toMatch(/:root:has\(\[data-proposal\]\)\s*\{\s*color-scheme:\s*light;/);
+});
+
 // Tailwind's own shadow-lg/xl/2xl are untinted black. Anything that uses them (the shadcn dialogs, menus, selects and sheets added later)
 // gets the ink-tinted popover shadow instead.
 test.each(["lg", "xl", "2xl"])("shadow-%s maps to the ink-tinted --elev-md", (size) => {

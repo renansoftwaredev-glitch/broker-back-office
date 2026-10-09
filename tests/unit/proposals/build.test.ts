@@ -1,51 +1,16 @@
 import { expect, test } from "vitest";
-import { loadAllPacks } from "@/lib/packs/load";
 import { CATALOG, CATALOG_CHECKED } from "@/lib/proposals/catalog";
-import type { DraftTool, OwnFigure, ProposalDraft, RoiPack } from "@/lib/proposals/draft";
-import { MODULE_KEYS, MODULES, TEXT_BACK, type ModuleKey, type ModuleRegistry } from "@/lib/proposals/modules";
-import { DEFAULT_OFFER, offerFormSchema, offerSchema, type OfferFormValues } from "@/lib/proposals/offer";
+import type { DraftTool, ProposalDraft, RoiPack } from "@/lib/proposals/draft";
+import { MODULE_KEYS, MODULES, TEXT_BACK, type ModuleKey } from "@/lib/proposals/modules";
+import { DEFAULT_OFFER, offerSchema } from "@/lib/proposals/offer";
 import { buildProposal, factsCheck, NOT_PROMISED, readProposalView, TEXTING_WAIT, type BuildInput, type ProposalContent } from "@/lib/proposals/build";
+import { draft, live, offer, own, roiPack } from "../../fixtures/proposal";
 
-const roiPack = (key: string): RoiPack => {
-  const p = loadAllPacks().find((x) => x.key === key)!;
-  return { key: p.key, name: p.name, version: p.version, roi: p.roi! };
-};
 const pack = roiPack("hvac");
 const appointment = roiPack("appointment"); // its job value and wage are blank business figures
-const live = (...keys: ModuleKey[]): ModuleRegistry =>
-  Object.fromEntries(MODULE_KEYS.map((k) => [k, { ...MODULES[k], ...(keys.includes(k) ? { status: "live", delivered_on: "trifecta", evidence: "src/x" } : {}) }])) as ModuleRegistry;
-// PG8: the draft stores each typed figure as the business's own.
-const own = (typed: Record<string, string>): Record<string, OwnFigure> => Object.fromEntries(Object.entries(typed).map(([k, value]) => [k, { value, basis: "business" }]));
+// The shared fixture (tests/fixtures/proposal.ts): PG5b switches every HVAC estimate on (the PG5b tests below switch them off), no typed
+// job value, so the totals are the kit's checked $1,496 and $7,182 (FACT-CHECK row 101; F1).
 
-type FormPlan = OfferFormValues["plans"]["starter"];
-const line = (title: string, monthly: string, module = "crm") => ({ module, title, what: `${title}: what`, why: `${title}: why`, monthly });
-const plan = (name: string, monthly = "", setup = "", groups: FormPlan["groups"] = []): FormPlan => ({ name, monthly, setup, usage: "", term: "", groups });
-const form: OfferFormValues = { plans: {
-    starter: plan("Starter", "497", "497", [{ title: "Your new platform", lines: [line("Every lead in one place", "497")] }]),
-    growth: plan("Growth", "1497", "2500", [{ title: "Your new platform", lines: [line("Every lead in one place", "1497")] }, { title: "Follow-up", lines: [line("Estimate follow-up", "0", "campaigns")] }]),
-    complete: plan("Complete") },
-  annual_discount: "16.67", answer_rate: "98", text_share: "95", text_seconds: "60", pilot_days: "14", onboarding_days: "7", validity_days: "30",
-  booking_url: "https://cal.example.com/renan", reply_email: "renan@example.com", demo_url: "", faq: [] };
-const offer = offerFormSchema.parse(form);
-
-// PG5b: every HVAC estimate rests on an assumption, so the fixture switches them on; the PG5b tests below switch them off.
-const showAll = { missed_calls_recovered: true, unsold_estimate_follow_up: true, membership_renewals: true, staff_hours_saved: true };
-// No typed job value, so the totals are the kit's checked $1,496 and $7,182 (FACT-CHECK row 101; F1).
-const draft: ProposalDraft = {
-  prepared_for: { person: "Pat Hartley", business: "Hartley HVAC" },
-  pack_key: "hvac",
-  locations: 1,
-  figures: own({ inbound_calls_per_month: "500" }),
-  show_estimates: showAll,
-  staff_hours: "",
-  gross_margin: "",
-  show_wage: true,
-  tools: [],
-  option_a: "growth",
-  include_options: true,
-  note: "",
-  missed_call_test: { date: "", placed: "", answered: "", recording_url: "" },
-};
 const hubspot: DraftTool = { catalog_id: "hubspot-sales-hub-professional", name: "", plan: "", quantity: 1, monthly: null, modules: [] };
 const input = (over: Partial<BuildInput> = {}): BuildInput =>
   ({ number: 12, draft, pack, offer, agencyName: "Trifecta", catalog: CATALOG, modules: live("crm", "ai_agents"), today: "2026-10-09", ...over });
@@ -81,6 +46,15 @@ test("sources are cited in reading order, once per link, and only for figures th
   // A breakdown with every estimate switched off cites only the evidence under "What you need and why".
   const off = withDraft({ show_estimates: {}, include_options: false });
   expect(off.sources.map((s) => s.name)).toEqual(["Invoca 2026 (vendor)", "HomeAdvisor cost guide (vendor, lead marketplace)", "Vendor quoted in Contracting Business, Sept 2026 (vendor-biased)"]);
+});
+
+test("an assumption never carries a source (PG5)", () => {
+  const cited = (node: unknown): unknown[] =>
+    node === null || typeof node !== "object" ? [] : [...((node as { kind?: unknown; source?: unknown }).kind === "assumption" && "source" in node ? [node] : []), ...Object.values(node).flatMap(cited)];
+  const hours = own({ inbound_calls_per_month: "500", office_hours_saved_per_month: "30" });
+  for (const c of [content(), content({ modules: MODULES }), withDraft({ staff_hours: "30", gross_margin: "50" }), withDraft({ figures: hours, show_estimates: { staff_hours_saved: true } })]) {
+    expect(cited(c)).toEqual([]);
+  }
 });
 
 test('planned estimates count nothing: they sit under "When these ship" and the headline is empty', () => {

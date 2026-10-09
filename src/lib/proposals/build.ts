@@ -92,8 +92,10 @@ export type BuildInput = { number: number; draft: ProposalDraft; pack: RoiPack |
 export type BuildResult = { content: ProposalContent | null; warnings: string[]; blockers: string[]; figureErrors: Record<string, string> };
 
 const mapRange = (r: Range, f: (l: Labelled, c: "conservative" | "base") => Labelled): Range => ({ conservative: f(r.conservative, "conservative"), base: f(r.base, "base") });
-// PG5b: a figure that rests on an assumption reads "Assumption", keeping its formula as the footnote.
-const assumed = (l: Labelled, yes: boolean): Labelled => (yes ? { ...l, kind: "assumption" } : l);
+// PG5b: a figure that rests on an assumption reads "Assumption", keeping its formula as the footnote. PG5: it drops any source, so an
+// assumption is never cited.
+const assumed = (l: Labelled, yes: boolean): Labelled =>
+  yes ? { value: l.value, unit: l.unit, kind: "assumption", ...(l.formula === undefined ? {} : { formula: l.formula }) } : l;
 const computed = (value: number, unit: Labelled["unit"], formula: string, kind: Kind = "computed"): Labelled => ({ value, unit, kind, formula });
 
 // Every `source` number in reading order (key order), renumbered into one Sources list with one entry per link (by name when there is

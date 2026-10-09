@@ -151,6 +151,16 @@
   --edge: inset 0 1px 0 oklch(1 0 0 / 0.05);
 }
 
+/* A proposal page ([data-proposal]) stays light under a dark `theme` cookie, around the page too: the scrollbar, the overscroll and the
+   body behind it. `.light` already holds every light token on the page's own wrapper. This is its own rule, with the light values of
+   :root (tests/unit/design/contrast.test.ts checks they match): in a selector list, Lightning CSS wraps the list in :is(), which would
+   lift every :root in it above `.dark`. */
+:root:has([data-proposal]) {
+  color-scheme: light;
+  --background: oklch(0.982 0.004 260);
+  --foreground: oklch(0.205 0.032 262);
+}
+
 @layer base {
   * {
     @apply border-border;

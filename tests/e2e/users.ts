@@ -498,10 +498,15 @@ export async function proposalState(proposalId: number): Promise<{ visit_count: 
   return { visit_count: proposal.visit_count, activities: activities.map((a) => String((a.body as { text?: unknown }).text)), tasks };
 }
 
-// Turns the link off (as "Turn off" does) or moves its expiry into the past.
-export async function setProposalLink(proposalId: number, change: { revoked?: true; expired?: true }): Promise<void> {
+// Turns the link off (as "Turn off" does), moves its expiry into the past, or replaces it with a new token (as "New link" does), so the
+// old token is dead.
+export async function setProposalLink(proposalId: number, change: { revoked?: true; expired?: true; replaced?: true }): Promise<void> {
   const past = new Date(Date.now() - 60_000).toISOString();
-  const set = { ...(change.revoked ? { link_revoked_at: past } : {}), ...(change.expired ? { link_expires_at: past } : {}) };
+  const set = {
+    ...(change.revoked ? { link_revoked_at: past } : {}),
+    ...(change.expired ? { link_expires_at: past } : {}),
+    ...(change.replaced ? { link_token_hash: newLinkToken().hash } : {}),
+  };
   must(await adminClient().from("proposals").update(set).eq("id", proposalId).select("id").single(), "change the link");
 }
 

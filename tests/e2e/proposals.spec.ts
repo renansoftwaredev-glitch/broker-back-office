@@ -162,16 +162,24 @@ test.describe.serial("proposals", () => {
       expect((await proposalState(own.proposalId)).visit_count).toBe(1);
     });
 
-    test("a dead link answers 404 with the one message", async ({ browser }) => {
+    test("a dead link answers 404 with the one message: malformed, unknown, turned off, expired or replaced", async ({ browser, request }) => {
+      // Each change on its own proposal and deal, live (200, fetched without scripts) until the change.
+      const dead: { proposalId: number; token: string }[] = [];
+      for (const change of [{ revoked: true }, { expired: true }, { replaced: true }] as const) {
+        const name = Object.keys(change)[0]!;
+        const seededLink = await seedSentProposal(clientId, await deal(`Link ${name}`, `${name} Co`), owner.email, build, addDays(today, 30));
+        expect((await request.get(`/p/${seededLink.token}`)).status(), `${name}, before`).toBe(200);
+        await setProposalLink(seededLink.proposalId, change);
+        dead.push(seededLink);
+      }
       const page = await (await browser.newContext()).newPage();
-      const off = await seedSentProposal(clientId, await deal("Turned off", "Off Co"), owner.email, build, addDays(today, 30));
-      await setProposalLink(off.proposalId, { revoked: true });
-      for (const token of ["abc", "Trifecta_proposal-link_fixture_token_000009", off.token]) {
-        expect((await page.goto(`/p/${token}`))!.status()).toBe(404);
+      for (const token of ["abc", "Trifecta_proposal-link_fixture_token_000009", ...dead.map((d) => d.token)]) {
+        expect((await page.goto(`/p/${token}`))!.status(), token).toBe(404);
         await expect(page.getByRole("heading", { level: 1 })).toHaveText("Link not active");
         await expect(page.getByText(DEAD_LINK_MESSAGE)).toBeVisible();
+        await expect(page.locator("main")).toHaveText(`Link not active${DEAD_LINK_MESSAGE}`); // the same page for every dead link
       }
-      expect((await proposalState(off.proposalId)).visit_count).toBe(0);
+      for (const { proposalId } of dead) expect((await proposalState(proposalId)).visit_count).toBe(0);
     });
 
     test("at 375 px nothing scrolls sideways; print hides the buttons, prints source links and leaves no page margin", async ({ browser }) => {
@@ -195,6 +203,8 @@ test.describe.serial("proposals", () => {
       await page.goto(`/p/${seeded.token}`);
       await expect(page.locator("html")).toHaveClass(/\bdark\b/); // the cookie took effect, so the light theme below is the page's own
       expect(await page.locator("[data-proposal]").evaluate((e) => getComputedStyle(e).backgroundColor)).toBe(light);
+      // Around the page too: the document's color scheme (scrollbar, overscroll) and the body behind it stay light.
+      expect(await page.evaluate(() => [getComputedStyle(document.documentElement).colorScheme, getComputedStyle(document.body).backgroundColor])).toEqual(["light", light]);
       const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze(); // skip Next's dev tools (F26)
       expect(violations.map((v) => v.id)).toEqual([]);
     });

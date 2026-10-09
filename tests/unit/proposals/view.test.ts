@@ -112,7 +112,7 @@ test("every table has a caption and header cells", () => {
 });
 
 test("Source n links to the Sources list and back", () => {
-  for (const text of ['href="#source-1"', 'id="cite-1"', 'id="source-1"', 'href="#cite-1"', 'aria-label="Back to where Source 1 is cited"'])
+  for (const text of ['href="#source-1"', 'id="cite-1"', 'id="source-1"', 'href="#cite-1"', 'aria-label="Back to the text where Source 1 is cited"'])
     expect(html, text).toContain(text);
   content.sources.forEach((s, i) => {
     const n = i + 1;
@@ -132,6 +132,18 @@ test("labels are words: Your figure, Source n, Assumption, Computed, each beside
   expect(html).toContain("$497 ÷ $350, rounded up to the next tenth");
   expect(html).toContain("500 × 14% × 38% × 50% × 45% × $250"); // an assumption's formula shows too
   expect(html).not.toMatch(/(?:class|style)="[^"]*(?:text|bg)-(?:green|red|amber|yellow|emerald)/); // words, not colours
+});
+
+test("an assumption is never cited, even when it carries a source number (PG5)", () => {
+  const c = structuredClone(content);
+  c.headline.money = { conservative: { ...c.headline.money!.conservative, source: 99 }, base: { ...c.headline.money!.base, source: 99 } };
+  c.money.counted[0]!.base.source = 98;
+  expect([c.headline.money.base.kind, c.money.counted[0]!.base.kind]).toEqual(["assumption", "assumption"]);
+  const markup = render(c);
+  expect(markup).not.toMatch(/#source-9[89]|Source 9[89]/);
+  expect(markup).toMatch(/>\$1,400 to \$7,100 \(estimate\)<\/span> <span[^>]*>Assumption<\/span><span/); // the label, then the formula: no link between
+  // A computed figure that rests on a source keeps its citation (break-even on the benchmark job value).
+  expect(markup).toMatch(/>1\.5<\/span> <span[^>]*>Computed<\/span> <a href="#source-\d+"/);
 });
 
 test("money reads counted rows, total, break-even, then planned rows last", () => {

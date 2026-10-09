@@ -63,13 +63,14 @@ export function ProposalView({ content: c, validUntil, actions, whatIf }: { cont
       </a>
     );
   };
+  // PG5: an assumption is never cited, even if a source number reached it.
   const label = (l: Labelled) =>
     l.kind === "sourced" && l.source !== undefined ? (
       cite(l.source)
     ) : (
       <>
         <span className={SMALL}>{labelWord(l)}</span>
-        {l.source !== undefined && <> {cite(l.source)}</>}
+        {l.source !== undefined && l.kind !== "assumption" && <> {cite(l.source)}</>}
       </>
     );
   const formula = (text: string | undefined) => text && <span className={NOTE}>{text}</span>;
@@ -256,7 +257,7 @@ export function ProposalView({ content: c, validUntil, actions, whatIf }: { cont
             ))}
           </dl>
         </div>
-        <ul className="mt-6 grid gap-3 sm:grid-cols-3">
+        <ul className="mt-6 grid gap-3">
           {headline.map(([id, title, value]) => (
             <li key={id} className="rounded-lg border border-border bg-card p-4">
               <a href={`#${id}`} className={`${LINK_BLOCK} font-medium`}>{title}</a>
@@ -486,7 +487,7 @@ export function ProposalView({ content: c, validUntil, actions, whatIf }: { cont
                 {cited.has(n) && (
                   <>
                     {" "}
-                    <a href={`#cite-${n}`} aria-label={`Back to where Source ${n} is cited`} className={`${LINK_BLOCK} print:hidden`}>
+                    <a href={`#cite-${n}`} aria-label={`Back to the text where Source ${n} is cited`} className={`${LINK_BLOCK} print:hidden`}>
                       Back to the text
                     </a>
                   </>
