@@ -97,13 +97,14 @@ test.describe.serial("proposals", () => {
 
     // A group with typed lines asks before it goes, with focus on No; No keeps it and hands focus back (P3).
     await growth.getByRole("button", { name: "Add a group" }).click();
-    await growth.getByLabel("Title", { exact: true }).nth(3).fill("Kept for now");
+    const third = growth.getByRole("group", { name: "Group 3", exact: true });
+    await third.getByLabel("Title", { exact: true }).fill("Kept for now");
     await growth.getByRole("button", { name: "Remove group 3", exact: true }).click();
     const question = growth.getByRole("group", { name: "Remove group 3 and its lines?" });
     await expect(question.getByRole("button", { name: "No", exact: true })).toBeFocused();
     await question.getByRole("button", { name: "No", exact: true }).click();
     await expect(growth.getByRole("button", { name: "Remove group 3", exact: true })).toBeFocused();
-    await expect(growth.getByLabel("Title", { exact: true }).nth(3)).toHaveValue("Kept for now");
+    await expect(third.getByLabel("Title", { exact: true })).toHaveValue("Kept for now");
     await growth.getByRole("button", { name: "Remove group 3", exact: true }).click();
     await question.getByRole("button", { name: "Yes, remove" }).click();
     await expect(growth.getByRole("button", { name: "Add a group" })).toBeFocused();
@@ -114,13 +115,16 @@ test.describe.serial("proposals", () => {
     await expect(growth.getByLabel("What it does").first()).toHaveAccessibleDescription("No promises of revenue, jobs or return.");
 
     // After a removal only the errors on groups and lines are hidden; any other error stays until the next save (P1).
+    const second = growth.getByRole("group", { name: "Group 2", exact: true });
     await page.getByLabel("Pilot (days)").fill("two weeks");
-    await growth.getByLabel("Title", { exact: true }).nth(1).fill("Half a line");
+    await second.getByLabel("Title", { exact: true }).fill("Half a line");
     await page.getByRole("button", { name: "Save plans and prices" }).click();
-    await expect(growth.getByText("Fill this in or clear the line").first()).toBeVisible();
+    await expect(second.getByText("Fill this in or clear the line").first()).toBeVisible();
+    await expect(second.getByText("Name this group or clear its lines")).toBeVisible();
     await expect(page.getByText("Enter a whole number", { exact: true })).toBeVisible();
-    await growth.getByRole("button", { name: "Remove line 2", exact: true }).click();
+    await second.getByRole("button", { name: "Remove line 1", exact: true }).click();
     await expect(growth.getByText("Fill this in or clear the line")).toHaveCount(0);
+    await expect(growth.getByText("Name this group or clear its lines")).toHaveCount(0);
     await expect(page.getByText("Enter a whole number", { exact: true })).toBeVisible();
     await expect(page.getByLabel("Pilot (days)")).toHaveAttribute("aria-invalid", "true");
   });
