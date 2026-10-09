@@ -16,7 +16,7 @@ function ViewBeacon() {
   return null;
 }
 
-// "Download PDF" is the browser's print, and the PDF is its "Save as PDF". The paper is proposalPrintCss (the page): its first page has no
+// "Download PDF" is the browser's print, and the PDF is its "Save as PDF". The paper is PROPOSAL_PRINT_CSS (the page, PG19): no page has a
 // margin, so the browser has nowhere to print its own header and footer (which would show the URL, and so the token). The button sits on
 // the dark cover.
 export function ProposalActions() {

@@ -50,17 +50,13 @@ const liveText = (o: PlanOption, sent: string): string =>
 export const recommendedOption = (options: NonNullable<ProposalContent["options"]>): "a" | "b" =>
   options.recommended !== undefined && options.recommended === options.b.key && options.b.key !== options.a.key ? "b" : "a";
 
-// The paper (PG18), for the public page only: Letter, the cover full bleed on page 1, and a running footer in the margin of every later
-// page. Page 1 has no margin, so Chromium has no room for its own header and footer (they would print the URL, and so the token) on any
-// page. The proposal number is the only value in it, and only a whole number gets in.
-export const proposalPrintCss = (number: number): string => {
-  const no = Number.isSafeInteger(number) && number > 0 ? ` · Proposal #${number}` : "";
-  return [
-    `@page { size: letter; margin: 0.7in 0.75in 0.8in; @bottom-left { content: "Trifecta${no} · Page " counter(page) " of " counter(pages); font: 400 7.5pt Geist, "Segoe UI", system-ui, sans-serif; color: #565e6c; } }`,
-    "@page :first { margin: 0; @bottom-left { content: none; } }",
-    "@media print { html { font-size: 12.5px; } body { display: block; } body, [data-proposal] { background: #fff; } }",
-  ].join("\n");
-};
+// The paper, for the public page only (PG19: privacy over page numbers): Letter with no page margin anywhere, so no browser has room to
+// print its own header or footer (they would show the URL, and so the token). The page's own margins are the print padding of
+// .pv-paper, cloned onto every page, and the running footer is .pv-runFoot, fixed to the bottom of every page and hidden under the cover.
+export const PROPOSAL_PRINT_CSS = [
+  "@page { size: letter; margin: 0 }",
+  "@media print { html { font-size: 12.5px; } body { display: block; } body, [data-proposal] { background: #fff; } }",
+].join("\n");
 
 // `embedded`: the view sits inside another page (the editor's preview, a sent version), so every id, in-page link and label reference starts
 // with it, the cover is a compact header, and the title is a heading of `titleLevel` (2 by default; 3 under the page's own h2), with every
@@ -155,14 +151,14 @@ export function ProposalView({
   // label starts at its dot; further in, it ends there.
   const bar = ({ conservative: lo, base: hi }: Range) => {
     if (!(lo.value >= 0 && hi.value > lo.value)) return null;
-    const at = Math.round((lo.value / hi.value) * 8800) / 100;
+    const pos = Math.round((lo.value / hi.value) * 8800) / 100;
     return (
-      <div className="pv-range" style={{ "--lo": `${at}%` } as CSSProperties}>
+      <div className="pv-range" style={{ "--lo": `${pos}%` } as CSSProperties}>
         <div className="pv-track" aria-hidden="true">
           <span className="pv-fill" />
         </div>
         <p className="pv-ends">
-          <span className={at < 30 ? "pv-endLo pv-from" : "pv-endLo"}>
+          <span className={pos < 30 ? "pv-endLo pv-from" : "pv-endLo"}>
             Conservative <b>{showValue(lo)}</b>
           </span>{" "}
           <span className="pv-endHi">
@@ -333,8 +329,10 @@ export function ProposalView({
   );
 
   const liveModules = new Set(c.modules.filter((m) => m.status === "live").map((m) => m.name));
-  // At a glance, one line on why: the first need with a verified, cited why (PG5, PG16) whose module is live, in its own words.
-  const lead = c.needs.find((n) => n.why !== null && n.source !== null && liveModules.has(n.module));
+  // At a glance, one line on why: the first need with a verified, cited why (PG5, PG16), in its own words, so its source is the first in
+  // reading order; shown only when its module is live.
+  const firstWhy = c.needs.find((n) => n.why !== null && n.source !== null);
+  const lead = firstWhy && liveModules.has(firstWhy.module) ? firstWhy : undefined;
   const leadBy = lead && c.modules.find((m) => m.name === lead.module)?.roadmap;
   // The cover's lead line: the top of the counted monthly estimate, as the headline holds it, with its own label (never a new figure).
   const stake = c.headline.money && [c.headline.money.base, c.headline.money.conservative].reduce((x, y) => (y.value > x.value ? y : x));
@@ -409,361 +407,364 @@ export function ProposalView({
         </div>
       </header>
 
-      <section aria-labelledby={`${at}glance`} className="pv-wrap pv-glance">
-        <Heading id={`${at}glance`} className="pv-serif pv-glanceTitle">At a glance</Heading>
-        {lead && (
-          <p className="pv-why">
-            {lead.why} {cite(lead.source!)}.{leadBy && ` Covered by ${leadBy}, live today.`}
-          </p>
-        )}
-        <ul className="pv-band">
-          <li className="pv-cell">
-            <p className="pv-cellLabel">
-              <a href={`#${at}money`} className="pv-block">Money at stake a month</a>
+      <div className="pv-paper">
+        <section aria-labelledby={`${at}glance`} className="pv-wrap pv-glance">
+          <Heading id={`${at}glance`} className="pv-serif pv-glanceTitle">At a glance</Heading>
+          {lead && (
+            <p className="pv-why">
+              {lead.why} {cite(lead.source!)}.{leadBy && ` Covered by ${leadBy}, live today.`}
             </p>
-            {glanceRange(c.headline.money)}
-          </li>
-          <li className="pv-cell">
-            <p className="pv-cellLabel">
-              <a href={`#${at}time`} className="pv-block">Hours given back a month</a>
-            </p>
-            {glanceRange(c.headline.hours)}
-          </li>
-          <li className="pv-cell">
-            <p className="pv-cellLabel">
-              <a href={`#${at}software`} className="pv-block">Software you stop paying for</a>
-            </p>
-            {sw ? (
-              <>
-                <p className="pv-big">
-                  <span className="pv-nw">{showValue(sw)}</span>
-                </p>
-                <p className="pv-cellSub">{label(sw)}</p>
-                {sw.formula && <div className="pv-cellNote">{formula(sw.formula)}</div>}
-              </>
-            ) : (
-              <>
-                {notCounted(nothingToStop ?? "Not counted yet")}
-                {software === null && <p className="pv-cellNote pv-small">{NO_SOFTWARE}</p>}
-              </>
-            )}
-          </li>
-        </ul>
-        <div className="pv-key">
-          <Sub className="pv-serif pv-keyTitle">How to read the numbers</Sub>
-          <dl>
-            {LEGEND.map(([term, meaning]) => (
-              <div key={term}>
-                <dt>{term}</dt>
-                <dd>{meaning}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      </section>
-
-      {c.note && (
-        <aside aria-label={`A note from ${c.prepared_by}`} className="pv-wrap">
-          <p className="pv-note">{c.note}</p>
-        </aside>
-      )}
-
-      {section(
-        "needs",
-        SECTION_TITLES.needs,
-        <table className="pv-stack" role="table">
-          <caption className="pv-srOnly">What each need is and why it matters</caption>
-          <thead role="rowgroup">
-            <tr role="row">
-              <th scope="col" role="columnheader">Need</th>
-              <th scope="col" role="columnheader">Covered by</th>
-              <th scope="col" role="columnheader">Status</th>
-              <th scope="col" role="columnheader">Why</th>
-            </tr>
-          </thead>
-          <tbody role="rowgroup">
-            {c.needs.map((n) => (
-              <tr role="row" key={n.key}>
-                <th scope="row" role="rowheader">{n.need}</th>
-                <td role="cell" data-label="Covered by">{n.module}</td>
-                <td role="cell" data-label="Status">
-                  <span className={`pv-status ${liveModules.has(n.module) ? "pv-live" : "pv-soon"}`}>
-                    {liveModules.has(n.module) ? LIVE_ICON : SOON_ICON}
-                    {n.status}
-                  </span>
-                </td>
-                {/* PG16: a why from evidence that is not verified is never shown, even from a snapshot stored before the rule. */}
-                <td role="cell" data-label="Why">
-                  {n.why === null || n.source === null ? (
-                    "No published figure yet"
-                  ) : (
-                    <>
-                      {n.why} {cite(n.source)}
-                    </>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>,
-        "pv-first",
-      )}
-
-      {/* Reading order (and so source order): counted rows, one-time, total, gross profit, break-even, planned rows last. */}
-      {section(
-        "money",
-        SECTION_TITLES.money,
-        <>
-          {money.counted.map((e) => estimate(e, Sub))}
-          {money.one_time.map((e) => estimate(e, Sub))}
-          {(money.total || money.gross_profit || money.break_even) && (
-            <dl className="pv-sum">
-              {money.total && row("Monthly total (estimate)", range(money.total))}
-              {money.gross_profit && row("Gross profit a month at your margin (estimate)", range(money.gross_profit))}
-              {money.break_even &&
-                row(
-                  "Break-even",
-                  <>
-                    <p>{money.break_even.text}</p>
-                    {figure(money.break_even.jobs)}
-                  </>,
-                )}
-            </dl>
           )}
-          {money.planned.length > 0 && (
-            <div className="pv-planned">
-              <Sub className="pv-plannedH">{PLANNED_HEADING}</Sub>
-              <p className="pv-plannedNote">
-                {waiting.length === 1
-                  ? `These need a service that is not live yet: ${waiting[0]}. They are left out of every total above.`
-                  : `These need services that are not live yet${waiting.length > 1 ? `: ${waiting.join("; ")}` : ""}. They are left out of every total above.`}
+          <ul className="pv-band">
+            <li className="pv-cell">
+              <p className="pv-cellLabel">
+                <a href={`#${at}money`} className="pv-block">Money at stake a month</a>
               </p>
-              {money.planned.map((e) => estimate(e, SubSub))}
-            </div>
-          )}
-          {money.counted.length + money.one_time.length + money.planned.length === 0 && <p>No money estimate is shown yet.</p>}
-          {whatIf}
-        </>,
-      )}
-
-      {section(
-        "software",
-        SECTION_TITLES.software,
-        software === null ? (
-          <p>{NO_SOFTWARE}</p>
-        ) : (
-          <>
-            <table className="pv-stack" role="table">
-              <caption>The software you pay for today</caption>
-              <thead role="rowgroup">
-                <tr role="row">
-                  <th scope="col" role="columnheader">Tool</th>
-                  <th scope="col" role="columnheader">Per month</th>
-                  <th scope="col" role="columnheader">With us</th>
-                  <th scope="col" role="columnheader">Saving a year</th>
-                </tr>
-              </thead>
-              <tbody role="rowgroup">
-                {software.rows.map((r, i) => (
-                  <tr role="row" key={i}>
-                    <th scope="row" role="rowheader">
-                      {r.tool}
-                      {r.plan && <span className="pv-small">{r.plan}</span>}
-                    </th>
-                    <td role="cell" data-label="Per month">
-                      {figure(r.cost)}
-                      {r.price_label && <span className="pv-small">{r.price_label}</span>}
-                    </td>
-                    <td role="cell" data-label="With us">{r.status_text}</td>
-                    <td role="cell" data-label="Saving a year">{r.saving_year ? figure(r.saving_year) : "None"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <dl className="pv-stmt">
-              {row("You pay today, a month", figure(software.today))}
-              {row("You can stop paying, a month", figure(software.stop))}
-              {row("Stays, a month", figure(software.stays))}
-              {software.after.map((a) =>
-                row(
-                  `With ${a.option}, a month`,
-                  <>
-                    {figure(a.after)}
-                    <span className="pv-small">{a.sentence}</span>
-                  </>,
-                ),
-              )}
-            </dl>
-          </>
-        ),
-      )}
-
-      {section(
-        "time",
-        SECTION_TITLES.time,
-        time === null ? (
-          <p>{NO_TIME}</p>
-        ) : time.planned ? (
-          <>
-            <Sub className="pv-plannedH">{PLANNED_HEADING}</Sub>
-            {timeBody()}
-          </>
-        ) : (
-          timeBody()
-        ),
-      )}
-
-      {proof &&
-        section(
-          "proof",
-          PROOF_TITLE,
-          <>
-            {https(proof.demo_url) && (
-              <p>
-                <a href={https(proof.demo_url)!} className="pv-block">Open the demo workspace</a>
+              {glanceRange(c.headline.money)}
+            </li>
+            <li className="pv-cell">
+              <p className="pv-cellLabel">
+                <a href={`#${at}time`} className="pv-block">Hours given back a month</a>
               </p>
-            )}
-            {proof.test && (
-              <>
-                <Sub className="pv-plannedH">{`Missed-call test on ${day(proof.test.date)}`}</Sub>
-                <dl className="pv-stmt">
-                  {row("Calls placed", figure(proof.test.placed))}
-                  {row("Answered", figure(proof.test.answered))}
-                  {row("Not answered", figure(proof.test.unanswered))}
-                </dl>
-                {https(proof.test.recording_url) && (
-                  <p>
-                    <a href={https(proof.test.recording_url)!} className="pv-block">Listen to the recording</a>
+              {glanceRange(c.headline.hours)}
+            </li>
+            <li className="pv-cell">
+              <p className="pv-cellLabel">
+                <a href={`#${at}software`} className="pv-block">Software you stop paying for</a>
+              </p>
+              {sw ? (
+                <>
+                  <p className="pv-big">
+                    <span className="pv-nw">{showValue(sw)}</span>
                   </p>
-                )}
-              </>
-            )}
-          </>,
-        )}
-
-      {proposal &&
-        options &&
-        section(
-          "options",
-          SECTION_TITLES.options,
-          <div className="pv-plans">
-            {option(options.a, options.annual_discount_bp, rec === "a")}
-            {option(options.b, options.annual_discount_bp, rec === "b")}
-          </div>,
-          "pv-options",
-        )}
-
-      {proposal &&
-        guarantee &&
-        section(
-          "guarantee",
-          SECTION_TITLES.guarantee,
-          <>
-            {guarantee.metrics.length > 0 ? (
-              <>
-                <ul className="pv-pledge">
-                  {guarantee.metrics.map((m) => (
-                    <li key={m}>{m}</li>
-                  ))}
-                </ul>
-                {guarantee.refund && <p className="pv-refund">{guarantee.refund}</p>}
-              </>
-            ) : (
-              <p>{NO_GUARANTEE_YET}</p>
-            )}
-            <div className="pv-np">
-              <Sub className="pv-npH">What we do not promise</Sub>
-              <p>{guarantee.not_promised}</p>
-            </div>
-          </>,
-        )}
-
-      {section(
-        "next-steps",
-        SECTION_TITLES.next,
-        <>
-          <ol className="pv-steps">{steps}</ol>
-          <div className="pv-actions pv-noPrint">
-            {c.next_steps.actions.map((a, i) => {
-              const href = a.kind === "book_call" ? https(a.url) : a.mailto.startsWith("mailto:") ? a.mailto : null;
-              return (
-                href && (
-                  <a key={a.kind} href={href} className={`pv-btn ${i === 0 ? "pv-primary" : "pv-outline"}`}>
-                    {a.label}
-                  </a>
-                )
-              );
-            })}
+                  <p className="pv-cellSub">{label(sw)}</p>
+                  {sw.formula && <div className="pv-cellNote">{formula(sw.formula)}</div>}
+                </>
+              ) : (
+                <>
+                  {notCounted(nothingToStop ?? "Not counted yet")}
+                  {software === null && <p className="pv-cellNote pv-small">{NO_SOFTWARE}</p>}
+                </>
+              )}
+            </li>
+          </ul>
+          <div className="pv-key">
+            <Sub className="pv-serif pv-keyTitle">How to read the numbers</Sub>
+            <dl>
+              {LEGEND.map(([term, meaning]) => (
+                <div key={term}>
+                  <dt>{term}</dt>
+                  <dd>{meaning}</dd>
+                </div>
+              ))}
+            </dl>
           </div>
-          {contact && <p className="pv-contact pv-printOnly">{contact}</p>}
-        </>,
-      )}
+        </section>
 
-      {/* Reserved for the Ask Claude panel (PG2d): it renders nothing and holds no content until the panel fills it. */}
-      <section id={`${at}ask`} data-reserved="ask-claude" hidden />
+        {c.note && (
+          <aside aria-label={`A note from ${c.prepared_by}`} className="pv-wrap">
+            <p className="pv-note">{c.note}</p>
+          </aside>
+        )}
 
-      {section(
-        "sources",
-        SECTION_TITLES.sources,
-        <>
-          {c.sources.length === 0 && <p>No published figure is cited.</p>}
-          <ol className="pv-sources">
-            {c.sources.map((src, i) => {
-              const n = i + 1;
-              const url = https(src.url);
-              return (
-                <li key={n} id={`${at}source-${n}`}>
-                  <span>
-                    {url ? <a href={url}>{src.name}</a> : src.name}
-                    {[src.kind, src.date && day(src.date)].filter(Boolean).map((t) => `, ${t}`).join("")}
-                    {cited.has(n) && (
+        {section(
+          "needs",
+          SECTION_TITLES.needs,
+          <table className="pv-stack" role="table">
+            <caption className="pv-srOnly">What each need is and why it matters</caption>
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader">Need</th>
+                <th scope="col" role="columnheader">Covered by</th>
+                <th scope="col" role="columnheader">Status</th>
+                <th scope="col" role="columnheader">Why</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              {c.needs.map((n) => (
+                <tr role="row" key={n.key}>
+                  <th scope="row" role="rowheader">{n.need}</th>
+                  <td role="cell" data-label="Covered by">{n.module}</td>
+                  <td role="cell" data-label="Status">
+                    <span className={`pv-status ${liveModules.has(n.module) ? "pv-live" : "pv-soon"}`}>
+                      {liveModules.has(n.module) ? LIVE_ICON : SOON_ICON}
+                      {n.status}
+                    </span>
+                  </td>
+                  {/* PG16: a why from evidence that is not verified is never shown, even from a snapshot stored before the rule. */}
+                  <td role="cell" data-label="Why">
+                    {n.why === null || n.source === null ? (
+                      "No published figure yet"
+                    ) : (
                       <>
-                        {" "}
-                        <a href={`#${at}cite-${n}`} aria-label={`Back to the text where Source ${n} is cited`} className="pv-block pv-back pv-noPrint">
-                          Back to the text
-                        </a>
+                        {n.why} {cite(n.source)}
                       </>
                     )}
-                    {url && <span className="pv-url">{url}</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>,
+          "pv-first",
+        )}
+
+        {/* Reading order (and so source order): counted rows, one-time, total, gross profit, break-even, planned rows last. */}
+        {section(
+          "money",
+          SECTION_TITLES.money,
+          <>
+            {money.counted.map((e) => estimate(e, Sub))}
+            {money.one_time.map((e) => estimate(e, Sub))}
+            {(money.total || money.gross_profit || money.break_even) && (
+              <dl className="pv-sum">
+                {money.total && row("Monthly total (estimate)", range(money.total))}
+                {money.gross_profit && row("Gross profit a month at your margin (estimate)", range(money.gross_profit))}
+                {money.break_even &&
+                  row(
+                    "Break-even",
+                    <>
+                      <p>{money.break_even.text}</p>
+                      {figure(money.break_even.jobs)}
+                    </>,
+                  )}
+              </dl>
+            )}
+            {money.planned.length > 0 && (
+              <div className="pv-planned">
+                <Sub className="pv-plannedH">{PLANNED_HEADING}</Sub>
+                <p className="pv-plannedNote">
+                  {waiting.length === 1
+                    ? `These need a service that is not live yet: ${waiting[0]}. They are left out of every total above.`
+                    : `These need services that are not live yet${waiting.length > 1 ? `: ${waiting.join("; ")}` : ""}. They are left out of every total above.`}
+                </p>
+                {money.planned.map((e) => estimate(e, SubSub))}
+              </div>
+            )}
+            {money.counted.length + money.one_time.length + money.planned.length === 0 && <p>No money estimate is shown yet.</p>}
+            {whatIf}
+          </>,
+        )}
+
+        {section(
+          "software",
+          SECTION_TITLES.software,
+          software === null ? (
+            <p>{NO_SOFTWARE}</p>
+          ) : (
+            <>
+              <table className="pv-stack" role="table">
+                <caption>The software you pay for today</caption>
+                <thead role="rowgroup">
+                  <tr role="row">
+                    <th scope="col" role="columnheader">Tool</th>
+                    <th scope="col" role="columnheader">Per month</th>
+                    <th scope="col" role="columnheader">With us</th>
+                    <th scope="col" role="columnheader">Saving a year</th>
+                  </tr>
+                </thead>
+                <tbody role="rowgroup">
+                  {software.rows.map((r, i) => (
+                    <tr role="row" key={i}>
+                      <th scope="row" role="rowheader">
+                        {r.tool}
+                        {r.plan && <span className="pv-small">{r.plan}</span>}
+                      </th>
+                      <td role="cell" data-label="Per month">
+                        {figure(r.cost)}
+                        {r.price_label && <span className="pv-small">{r.price_label}</span>}
+                      </td>
+                      <td role="cell" data-label="With us">{r.status_text}</td>
+                      <td role="cell" data-label="Saving a year">{r.saving_year ? figure(r.saving_year) : "None"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <dl className="pv-stmt">
+                {row("You pay today, a month", figure(software.today))}
+                {row("You can stop paying, a month", figure(software.stop))}
+                {row("Stays, a month", figure(software.stays))}
+                {software.after.map((a) =>
+                  row(
+                    `With ${a.option}, a month`,
+                    <>
+                      {figure(a.after)}
+                      <span className="pv-small">{a.sentence}</span>
+                    </>,
+                  ),
+                )}
+              </dl>
+            </>
+          ),
+        )}
+
+        {section(
+          "time",
+          SECTION_TITLES.time,
+          time === null ? (
+            <p>{NO_TIME}</p>
+          ) : time.planned ? (
+            <>
+              <Sub className="pv-plannedH">{PLANNED_HEADING}</Sub>
+              {timeBody()}
+            </>
+          ) : (
+            timeBody()
+          ),
+        )}
+
+        {proof &&
+          section(
+            "proof",
+            PROOF_TITLE,
+            <>
+              {https(proof.demo_url) && (
+                <p>
+                  <a href={https(proof.demo_url)!} className="pv-block">Open the demo workspace</a>
+                </p>
+              )}
+              {proof.test && (
+                <>
+                  <Sub className="pv-plannedH">{`Missed-call test on ${day(proof.test.date)}`}</Sub>
+                  <dl className="pv-stmt">
+                    {row("Calls placed", figure(proof.test.placed))}
+                    {row("Answered", figure(proof.test.answered))}
+                    {row("Not answered", figure(proof.test.unanswered))}
+                  </dl>
+                  {https(proof.test.recording_url) && (
+                    <p>
+                      <a href={https(proof.test.recording_url)!} className="pv-block">Listen to the recording</a>
+                    </p>
+                  )}
+                </>
+              )}
+            </>,
+          )}
+
+        {proposal &&
+          options &&
+          section(
+            "options",
+            SECTION_TITLES.options,
+            <div className="pv-plans">
+              {option(options.a, options.annual_discount_bp, rec === "a")}
+              {option(options.b, options.annual_discount_bp, rec === "b")}
+            </div>,
+            "pv-options",
+          )}
+
+        {proposal &&
+          guarantee &&
+          section(
+            "guarantee",
+            SECTION_TITLES.guarantee,
+            <>
+              {guarantee.metrics.length > 0 ? (
+                <>
+                  <ul className="pv-pledge">
+                    {guarantee.metrics.map((m) => (
+                      <li key={m}>{m}</li>
+                    ))}
+                  </ul>
+                  {guarantee.refund && <p className="pv-refund">{guarantee.refund}</p>}
+                </>
+              ) : (
+                <p>{NO_GUARANTEE_YET}</p>
+              )}
+              <div className="pv-np">
+                <Sub className="pv-npH">What we do not promise</Sub>
+                <p>{guarantee.not_promised}</p>
+              </div>
+            </>,
+          )}
+
+        {section(
+          "next-steps",
+          SECTION_TITLES.next,
+          <>
+            <ol className="pv-steps">{steps}</ol>
+            <div className="pv-actions pv-noPrint">
+              {c.next_steps.actions.map((a, i) => {
+                const href = a.kind === "book_call" ? https(a.url) : a.mailto.startsWith("mailto:") ? a.mailto : null;
+                return (
+                  href && (
+                    <a key={a.kind} href={href} className={`pv-btn ${i === 0 ? "pv-primary" : "pv-outline"}`}>
+                      {a.label}
+                    </a>
+                  )
+                );
+              })}
+            </div>
+            {contact && <p className="pv-contact pv-printOnly">{contact}</p>}
+          </>,
+        )}
+
+        {/* Reserved for the Ask Claude panel (PG2d): it renders nothing and holds no content until the panel fills it. */}
+        <section id={`${at}ask`} data-reserved="ask-claude" hidden />
+
+        {section(
+          "sources",
+          SECTION_TITLES.sources,
+          <>
+            {c.sources.length === 0 && <p>No published figure is cited.</p>}
+            <ol className="pv-sources">
+              {c.sources.map((src, i) => {
+                const n = i + 1;
+                const url = https(src.url);
+                return (
+                  <li key={n} id={`${at}source-${n}`}>
+                    <span>
+                      {url ? <a href={url}>{src.name}</a> : src.name}
+                      {[src.kind, src.date && day(src.date)].filter(Boolean).map((t) => `, ${t}`).join("")}
+                      {cited.has(n) && (
+                        <>
+                          {" "}
+                          <a href={`#${at}cite-${n}`} aria-label={`Back to the text where Source ${n} is cited`} className="pv-block pv-back pv-noPrint">
+                            Back to the text
+                          </a>
+                        </>
+                      )}
+                      {url && <span className="pv-url">{url}</span>}
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+          </>,
+        )}
+
+        {/* The last printed page: the prospect ticks a plan, signs and sends it back. Never on screen. */}
+        {proposal && options && (
+          <section aria-labelledby={`${at}accept`} className="pv-wrap pv-accept pv-printOnly">
+            <Heading id={`${at}accept`} className="pv-serif pv-acceptH">Accept</Heading>
+            <p className="pv-acceptLead">{`Tick one plan, sign and date this page, and send it back to ${c.prepared_by}. Prices are those in section ${no("options")}, valid if signing by ${day(validUntil)}.`}</p>
+            <Sub className="pv-acceptSub">Plan</Sub>
+            <ul className="pv-choices">
+              {[options.a, options.b].map((o) => (
+                <li key={o.label} className="pv-choice">
+                  <span className="pv-box" aria-hidden="true" />
+                  <span>
+                    <strong>{`${o.label}: ${o.name}`}</strong>
+                    <span className="pv-small">{`${usdExact(o.prices.monthly_per_location)} per location, per month · Setup per location: ${usdExact(o.prices.setup_per_location)} · ${liveText(o, c.date)}`}</span>
                   </span>
                 </li>
-              );
-            })}
-          </ol>
-        </>,
-      )}
-
-      {/* The last printed page: the prospect ticks a plan, signs and sends it back. Never on screen. */}
-      {proposal && options && (
-        <section aria-labelledby={`${at}accept`} className="pv-wrap pv-accept pv-printOnly">
-          <Heading id={`${at}accept`} className="pv-serif pv-acceptH">Accept</Heading>
-          <p className="pv-acceptLead">{`Tick one plan, sign and date this page, and send it back to ${c.prepared_by}. Prices are those in section ${no("options")}, valid if signing by ${day(validUntil)}.`}</p>
-          <Sub className="pv-acceptSub">Plan</Sub>
-          <ul className="pv-choices">
-            {[options.a, options.b].map((o) => (
-              <li key={o.label} className="pv-choice">
-                <span className="pv-box" aria-hidden="true" />
-                <span>
-                  <strong>{`${o.label}: ${o.name}`}</strong>
-                  <span className="pv-small">{`${usdExact(o.prices.monthly_per_location)} per location, per month · Setup per location: ${usdExact(o.prices.setup_per_location)} · ${liveText(o, c.date)}`}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-          <Sub className="pv-acceptSub">{`Signed for ${c.prepared_for.business}`}</Sub>
-          <div className="pv-sign">
-            {["Signature", "Name and title", "Date"].map((caption) => (
-              <div key={caption} className={caption === "Signature" ? "pv-full" : undefined}>
-                <div className="pv-ln" />
-                <p className="pv-small">{caption}</p>
-              </div>
-            ))}
-          </div>
-          <Sub className="pv-acceptSub">Next steps</Sub>
-          <ol className="pv-steps pv-acceptSteps">{steps}</ol>
-          {contact && <p className="pv-contact">{contact}</p>}
-        </section>
-      )}
+              ))}
+            </ul>
+            <Sub className="pv-acceptSub">{`Signed for ${c.prepared_for.business}`}</Sub>
+            <div className="pv-sign">
+              {["Signature", "Name and title", "Date"].map((caption) => (
+                <div key={caption} className={caption === "Signature" ? "pv-full" : undefined}>
+                  <div className="pv-ln" />
+                  <p className="pv-small">{caption}</p>
+                </div>
+              ))}
+            </div>
+            <Sub className="pv-acceptSub">Next steps</Sub>
+            <ol className="pv-steps pv-acceptSteps">{steps}</ol>
+            {contact && <p className="pv-contact">{contact}</p>}
+          </section>
+        )}
+      </div>
+      {embedded === undefined && <p className="pv-runFoot">{`Trifecta${Number.isSafeInteger(c.number) && c.number > 0 ? ` · Proposal #${c.number}` : ""}`}</p>}
     </article>
   );
 }

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { proposalPrintCss, ProposalView } from "@/components/proposal-view";
+import { PROPOSAL_PRINT_CSS, ProposalView } from "@/components/proposal-view";
 import { buildProposal, NO_SOFTWARE, NO_TIME, PLANNED_HEADING, PROOF_TITLE, SECTION_TITLES, type BuildInput, type ProposalContent } from "@/lib/proposals/build";
 import { CATALOG } from "@/lib/proposals/catalog";
 import type { DraftTool } from "@/lib/proposals/draft";
@@ -114,6 +114,11 @@ test("at a glance: the three headline figures with their labels in words, range 
   same.headline.money = { conservative: same.headline.money!.base, base: same.headline.money!.base };
   expect(between(render(same), 'id="glance"', 'id="needs"').match(/aria-hidden="true"><span/g)).toHaveLength(1);
   expect(between(render(contentOf({ modules: live("crm") })), 'id="glance"', 'id="needs"')).not.toContain("Covered by");
+  // The why is always the first cited need, so its source is the first in reading order: when that need's module is not live, there is
+  // no why line, even though a later cited need (Source 2, on campaigns) is live.
+  const later = render(contentOf({ modules: live("crm", "campaigns") }));
+  expect(between(later, 'id="glance"', 'id="needs"')).not.toMatch(/Covered by|id="cite-/);
+  expect(between(later, 'id="needs"', 'id="money"')).toMatch(/<a href="#source-1" id="cite-1"/);
 });
 
 test("the software headline: $0 because every listed tool stays reads Nothing to stop paying for; $0 while a replacement is planned reads Not counted yet", () => {
@@ -196,17 +201,19 @@ test("the Accept page prints last and never shows on screen: a box per option, s
   expect(accept).not.toContain("Recommended");
 });
 
-test("print hides the buttons and back links and prints the source links; the footer names the proposal and never a URL", () => {
+test("print hides the buttons and back links and prints the source links; the paper has no margin and the footer names the proposal (PG19)", () => {
   expect(between(html, 'id="next-steps"', 'id="ask"')).toContain(`<div class="pv-actions pv-noPrint">`);
   expect(html).toContain(`class="pv-block pv-back pv-noPrint">Back to the text</a>`);
-  const paper = proposalPrintCss(12);
-  expect(paper).toContain('@bottom-left { content: "Trifecta · Proposal #12 · Page " counter(page) " of " counter(pages);');
-  expect(paper).toContain("@page { size: letter; margin: 0.7in 0.75in 0.8in;");
-  expect(paper).toContain("@page :first { margin: 0;"); // no room on page 1 for the browser's own header and footer, so none on any page
-  expect(paper).not.toMatch(/https?:|\/p\/|token/i);
-  // Only a whole number reaches the stylesheet.
-  expect(proposalPrintCss('1"; } body { display: none } "' as unknown as number)).toContain('content: "Trifecta · Page "');
-  expect(proposalPrintCss(-3)).toContain('content: "Trifecta · Page "');
+  // No page margin anywhere, so no browser has room for its own header or footer (the URL, and so the token); no page numbers.
+  expect(PROPOSAL_PRINT_CSS.match(/@page/g)).toHaveLength(1);
+  expect(PROPOSAL_PRINT_CSS).toContain("@page { size: letter; margin: 0 }");
+  expect(PROPOSAL_PRINT_CSS).not.toMatch(/:first|@bottom-|@top-|counter\(page|https?:|\/p\/|token/i);
+  // The running footer is the view's own, on the public page only, and names the proposal with nothing else.
+  expect(html).toMatch(/<p class="pv-runFoot">Trifecta · Proposal #12<\/p><\/article>$/);
+  expect(html.indexOf('<div class="pv-paper">')).toBe(html.indexOf("</header>") + "</header>".length); // everything after the cover is padded
+  expect(renderToStaticMarkup(createElement(ProposalView, { content, validUntil: "2026-11-08", embedded: "v2-" }))).not.toContain("pv-runFoot");
+  // Only a whole number reaches the footer.
+  for (const number of [-3, 1.5, Number.NaN]) expect(render({ ...content, number })).toContain('<p class="pv-runFoot">Trifecta</p>');
 });
 
 test("a frozen snapshot from before PG17, with no live_within_days, still renders its Live by date", () => {

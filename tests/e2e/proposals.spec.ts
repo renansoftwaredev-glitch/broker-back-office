@@ -247,18 +247,22 @@ test.describe.serial("proposals", () => {
       await expect(accept).toContainText("Tick one plan, sign and date this page, and send it back to E2E Agency.");
       await expect(accept.locator("strong").filter({ hasText: /^Option [AB]: / })).toHaveText(["Option A: Growth", "Option B: Starter"]); // one box each
       for (const line of ["Signature", "Name and title", "Date"]) await expect(accept.getByText(line, { exact: true })).toBeVisible();
-      // The paper: page 1 (the cover) has no margin, so the browser prints no header or footer of its own (the URL, and so the token);
-      // the running footer names the proposal and its pages, and nothing else.
-      const pageRules = await page.evaluate(() => [...document.styleSheets].flatMap((s) => [...s.cssRules]).filter((r) => r instanceof CSSPageRule).map((r) => r.cssText));
-      expect(pageRules.some((r) => /^@page :first \{[^}]*margin: 0px/.test(r))).toBe(true);
-      const footer = pageRules.find((r) => r.includes("counter(pages)"));
-      expect(footer).toContain(`"Trifecta · Proposal #${seeded.proposalId} · Page " counter(page) " of " counter(pages)`);
-      expect(footer).not.toMatch(/https?:|\/p\/|localhost/);
-      expect(footer).not.toContain(seeded.token);
-      // A real PDF: more than one page, and the link (with its token) nowhere in the file.
+      // PG19, the guard against a printed URL: no page has a margin, so the browser has no room for its own header or footer (the URL,
+      // and so the token). The running footer is the page's own, fixed to every page, and names the proposal with nothing else.
+      const margins = await page.evaluate(() => [...document.styleSheets].flatMap((s) => [...s.cssRules]).filter((r) => r instanceof CSSPageRule).map((r) => r.style.margin));
+      expect(margins.length).toBeGreaterThan(0);
+      for (const margin of margins) expect(margin).toBe("0px");
+      const footer = page.locator(".pv-runFoot");
+      await expect(footer).toBeVisible();
+      await expect(footer).toHaveCSS("position", "fixed");
+      await expect(footer).toHaveText(`Trifecta · Proposal #${seeded.proposalId}`);
+      expect(await footer.textContent()).not.toMatch(/https?:|\/p\/|localhost/);
+      expect(await footer.textContent()).not.toContain(seeded.token);
+      // A real PDF: the cover, the glance, the sections and the Accept page are at least 4 pages. Its text is compressed, so the byte
+      // check below sees only what stays readable (link annotations and document metadata): neither may hold the link or its token.
       await page.setViewportSize({ width: 1280, height: 800 });
       const pdf = (await page.pdf({ preferCSSPageSize: true, printBackground: true })).toString("latin1");
-      expect(pdf.match(/\/Type\s*\/Page(?!s)/g)?.length ?? 0).toBeGreaterThan(1);
+      expect(pdf.match(/\/Type\s*\/Page(?!s)/g)?.length ?? 0).toBeGreaterThanOrEqual(4);
       expect(pdf).not.toContain(seeded.token);
       expect(pdf).not.toContain("localhost:3000/p/");
     });
