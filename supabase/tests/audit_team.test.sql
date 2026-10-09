@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(65);
+select plan(81);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -110,10 +110,14 @@ select throws_ok($$delete from audit_log$$, '42501', null, 'nobody can write aud
 
 reset role;
 
+-- Action names: two or more lower-case parts joined by dots, each a letter then letters, digits or underscores; at most 100 characters.
 select throws_ok($$insert into audit_log (agency_id, action) select agency1, 'Not An Action' from fx$$, '23514', null, 'action names follow area.verb');
 select throws_ok(
   $$insert into audit_log (agency_id, action) select agency1, 'a.' || repeat('b', 99) from fx$$,
   '23514', null, 'action names are at most 100 characters');
+select lives_ok(
+  $$insert into audit_log (agency_id, action) select agency1, 'messaging.ghl_a2p_confirmed' from fx$$, 'an action name may hold digits after its first letter');
+select throws_ok($$insert into audit_log (agency_id, action) select agency1, '_member.invited' from fx$$, '23514', null, 'each part of an action name starts with a letter');
 
 -- ---------------------------------------------------------------- who reads it
 do $$ begin perform pg_temp.as((select sa from fx)); end $$;
@@ -145,6 +149,65 @@ select is(
   (select action || '|' || actor_user_id from audit_log order by id desc limit 1),
   'client.created|' || (select d from fx),
   'the client.created row records the creator');
+
+-- A location row is audited without its contact values (address, phone).
+update locations set name = 'Main office', address = '1 Main St', phone = '+15555550123' where client_id = (select a from fx);
+select is(
+  (select array[before ? 'address', before ? 'phone', after ? 'address', after ? 'phone', (before::text || after::text) ~ 'Main St|5555550123',
+                after ->> 'name' = 'Main office']
+   from audit_log where action = 'settings.locations.update' order by id desc limit 1),
+  array[false, false, false, false, false, true],
+  'a location audit row holds neither the address nor the phone');
+
+-- Billing (owners and admins): each write is one settings.client_billing row with the actor; a no-op save (the app upserts) writes none.
+select is(pg_temp.new_audit_rows($$insert into client_billing (client_id, monthly_fee_cents) select a, 50000 from fx$$), 1, 'a billing insert writes one row');
+select is(
+  (select action || '|' || client_id || '|' || actor_user_id from audit_log order by id desc limit 1),
+  'settings.client_billing.insert|' || (select a || '|' || d from fx),
+  'the billing insert row names the client and the actor');
+select is(
+  pg_temp.new_audit_rows($$update client_billing set monthly_fee_cents = 60000 where client_id = (select a from fx)$$), 1, 'a billing update writes one row');
+select is(
+  (select action || '|' || (before ->> 'monthly_fee_cents') || '>' || (after ->> 'monthly_fee_cents') || '|' || actor_user_id
+   from audit_log order by id desc limit 1),
+  'settings.client_billing.update|50000>60000|' || (select d from fx),
+  'the billing update row holds before, after and the actor');
+select is(
+  pg_temp.new_audit_rows($$insert into client_billing (client_id, monthly_fee_cents) select a, 60000 from fx
+                          on conflict (client_id) do update set monthly_fee_cents = excluded.monthly_fee_cents$$),
+  0, 'a no-op billing save writes no row');
+
+-- Plans and prices (owners): an agency-level row with the actor, holding only the offer fields; updated_by alone is not a change.
+do $$ begin perform pg_temp.as((select m from fx)); end $$;
+
+select is(
+  pg_temp.new_audit_rows($$insert into agency_offer (agency_id, annual_discount_bp, updated_by) select agency1, 1000, m from fx$$),
+  1, 'a plans-and-prices insert writes one row');
+select is(
+  (select action || '|' || coalesce(client_id::text, 'none') || '|' || coalesce(before::text, 'none') || '|' || actor_user_id
+   from audit_log order by id desc limit 1),
+  'settings.agency_offer.insert|none|none|' || (select m from fx),
+  'the plans-and-prices insert row is agency-level, with no before and the actor');
+select is(
+  (select array_agg(k order by k) from jsonb_object_keys((select after from audit_log order by id desc limit 1)) k),
+  array['annual_discount_bp', 'faq', 'guarantee', 'plans', 'terms'],
+  'the row holds plans, guarantee, terms, annual_discount_bp and faq only');
+select is(
+  pg_temp.new_audit_rows($$update agency_offer set annual_discount_bp = 1500, updated_by = (select m from fx) where agency_id = (select agency1 from fx)$$),
+  1, 'a plans-and-prices update writes one row');
+select is(
+  (select action || '|' || (before ->> 'annual_discount_bp') || '>' || (after ->> 'annual_discount_bp') || '|' || actor_user_id
+   from audit_log order by id desc limit 1),
+  'settings.agency_offer.update|1000>1500|' || (select m from fx),
+  'the plans-and-prices update row holds before, after and the actor');
+select is(
+  pg_temp.new_audit_rows($$insert into agency_offer (agency_id, annual_discount_bp, updated_by) select agency1, 1500, m from fx
+                          on conflict (agency_id) do update set annual_discount_bp = excluded.annual_discount_bp, updated_by = excluded.updated_by$$),
+  0, 'a no-op plans-and-prices save writes no row');
+reset role;
+select is(
+  pg_temp.new_audit_rows($$update agency_offer set updated_by = null where agency_id = (select agency1 from fx)$$), 0,
+  'a change of updated_by alone writes no row');
 
 -- ---------------------------------------------------------------- team rules (A11)
 do $$ begin perform pg_temp.as((select d from fx)); end $$;
@@ -188,6 +251,9 @@ select is(
   (select array_agg(after -> 'client_ids' order by id) from audit_log where action = 'member.assignments_changed'),
   array[(select jsonb_agg(x order by x) from fx, unnest(array[a, b]) x), jsonb_build_array((select b from fx))],
   'one member.assignments_changed row per call, holding the new set in id order');
+select is(
+  pg_temp.new_audit_rows($$select set_client_assignments((select member_sa from fx), array[(select b from fx), (select b from fx)])$$), 0,
+  'an unchanged set writes no member.assignments_changed row');
 
 -- The team functions lock the agency row (one team change per agency at a time) for no key update, not for update: every audit_log
 -- insert (and every client or member insert) takes a key-share lock on that row through its foreign key, which for update would make
@@ -267,9 +333,9 @@ select is((select actor_user_id from audit_log where action = 'ghl.connection_sa
 select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
            from unnest(array['private.audit(bigint,bigint,text,text,text,jsonb,jsonb,uuid)', 'private.audit_settings()',
                              'private.lock_team_member(bigint)', 'private.member_client_ids(bigint,uuid)',
-                             'private.replace_assignments(bigint,uuid,bigint[])']) f,
+                             'private.replace_assignments(bigint,uuid,bigint[])', 'private.audit_agency_offer()']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r),
-  array_fill(false, array[15]), 'the audit functions and the team helpers are executable by no API role');
+  array_fill(false, array[18]), 'the audit functions and the team helpers are executable by no API role');
 
 -- ---------------------------------------------------------------- a second owner (M promotes D, then O)
 do $$ begin perform pg_temp.as((select m from fx)); end $$;
