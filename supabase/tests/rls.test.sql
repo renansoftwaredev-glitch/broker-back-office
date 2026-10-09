@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(63);
+select plan(65);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -338,10 +338,16 @@ select is(
   0::bigint, 'new public tables start with no grants for API roles');
 -- PUBLIC keeps its implicit execute on new functions (a schema-scoped default cannot remove it), so each
 -- function migration must `revoke execute ... from public, anon` itself. This guard fails until it does.
+-- Ruling 52 (amends ruling 12): the only public function anon may execute. Adding one needs a security review and a new ruling.
+create temp table anon_allowed (fn regprocedure);
+insert into anon_allowed values ('public.proposal_view(text, boolean)');
+select is((select count(*) from anon_allowed), 1::bigint, 'the anon allow-list has exactly one entry (ruling 52)');
 select is(
   (select count(*) from pg_proc p
-   where p.pronamespace = 'public'::regnamespace and has_function_privilege('anon', p.oid, 'execute')),
-  0::bigint, 'no function in public is executable by anon');
+   where p.pronamespace = 'public'::regnamespace and has_function_privilege('anon', p.oid, 'execute')
+     and p.oid not in (select fn from anon_allowed)),
+  0::bigint, 'no function in public is executable by anon, except the allow-list');
+select ok(has_function_privilege('anon', 'public.proposal_view(text, boolean)', 'execute'), 'anon executes proposal_view');
 create function public.zz_default_privileges_fn() returns int language sql as 'select 1';
 select is(
   (select count(*)

@@ -653,6 +653,12 @@ isOneToOne: false
 "move_opportunity":
 { Args: { "p_opportunity_id": number,"p_stage_id": number }; Returns: undefined
                            },
+"proposal_send":
+{ Args: { "p_content": Json,"p_new_token_hash": string,"p_proposal_id": number,"p_valid_until": string }; Returns: Json
+                           },
+"proposal_view":
+{ Args: { "p_record": boolean,"p_token": string }; Returns: Json
+                           },
 "search_contacts":
 { Args: { "p_client_id": number,"p_page": number,"p_q": string,"p_tag": string }; Returns: {
               "email": string,"first_name": string,"id": number,"last_name": string,"phone": string,"source": string,"tags": (string)[]
