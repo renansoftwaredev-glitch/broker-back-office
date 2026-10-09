@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { claimProblems } from "@/lib/funding/claims";
 import { loadAllPacks } from "@/lib/packs/load";
 import { estimateRestsOnAssumption, roiSchema } from "@/lib/packs/schema";
 import { parseFormula } from "@/lib/proposals/formula";
@@ -16,12 +17,12 @@ const pack = (key: string) => {
 
 test("all wave 1 packs load and validate", () => {
   const keys = packs.map((p) => p.key).sort();
-  expect(keys).toEqual(["ai-agency", "appointment", "b2b", "consult", "hvac", "job-estimate", "law-firm", "membership", "plumbing", "roofing", "visit"]);
+  expect(keys).toEqual(["ai-agency", "appointment", "b2b", "consult", "credit-repair", "funding", "hvac", "job-estimate", "law-firm", "membership", "plumbing", "roofing", "visit"]);
 });
 
 test("each overlay keeps its base archetype", () => {
   const archetypes = Object.fromEntries(packs.map((p) => [p.key, p.archetype]));
-  expect(archetypes).toMatchObject({ hvac: "job-estimate", plumbing: "job-estimate", roofing: "job-estimate", "law-firm": "consult" });
+  expect(archetypes).toMatchObject({ hvac: "job-estimate", plumbing: "job-estimate", roofing: "job-estimate", "law-firm": "consult", funding: "b2b", "credit-repair": "consult" });
 });
 
 test("law-firm pack has conflict check before engagement", () => {
@@ -84,6 +85,9 @@ describe.each(packs.map((p) => [p.key, p] as const))("pack %s", (_key, p) => {
       insurance_claim: ["contract_signed"],
       intake: ["signed", "engagement_signed"],
       special_orders: ["confirmed"],
+      business_funding: ["funded"],
+      personal_funding: ["funded"],
+      credit_repair: ["graduated"],
     };
     for (const pipeline of p.pipelines) {
       const allowed = saleStages[pipeline.key];
@@ -96,10 +100,10 @@ describe.each(packs.map((p) => [p.key, p] as const))("pack %s", (_key, p) => {
 
   // The 8 to 20 range is the field-count guideline from the Task 5 dispatch: practical packs, not every research field.
   // It is checked on the loaded (merged) pack, so an overlay's fields count together with its base's.
-  // Spec §5 (owner-approved) adds 12 fields to b2b's 14 for ai-agency.
+  // Spec §5 (owner-approved) adds 12 fields to b2b's 14 for ai-agency. Spec §4.1 and §4.3 (owner-approved) add 38 fields to b2b's 14 for funding.
   test("has 8 to 20 fields; dropdowns have options and other types have none", () => {
     expect(p.fields.length).toBeGreaterThanOrEqual(8);
-    expect(p.fields.length).toBeLessThanOrEqual(p.key === "ai-agency" ? 26 : 20);
+    expect(p.fields.length).toBeLessThanOrEqual({ "ai-agency": 26, funding: 52 }[p.key] ?? 20);
     for (const f of p.fields) {
       const choice = f.type === "dropdown" || f.type === "multi-select";
       expect(Boolean(f.options?.length), `${f.key} options`).toBe(choice);
@@ -337,9 +341,10 @@ test("each pack marks the prospect's own figures as what-if inputs", () => {
   const marked = Object.fromEntries(packs.map((p) => [p.key, p.roi!.inputs.filter((i) => i.what_if).map((i) => i.key)]));
   const jobs = ["inbound_calls_per_month", "value_of_a_recovered_job", "office_hours_saved_per_month"];
   const b2b = ["calls_booked_per_month", "deal_value", "office_hours_saved_per_month"];
+  const consult = ["inquiries_per_month", "value_per_client", "office_hours_saved_per_month"];
   expect(marked).toEqual({
     appointment: ["inbound_calls_per_month", "value_per_new_client", "appointments_per_month", "no_show_rate", "office_hours_saved_per_month"],
-    b2b, "ai-agency": b2b, consult: ["inquiries_per_month", "value_per_client", "office_hours_saved_per_month"],
+    b2b, "ai-agency": b2b, funding: b2b, consult, "credit-repair": consult,
     "job-estimate": jobs, hvac: jobs, plumbing: jobs,
     membership: ["new_leads_per_month", "monthly_price", "office_hours_saved_per_month"],
     visit: ["calls_or_carts_per_month", "average_check"],
@@ -354,7 +359,7 @@ test("the inputs recorded as sources are the benchmarks read on the source's own
   const jobs = ["leads_that_convert_when_answered"];
   const sourced = Object.fromEntries(packs.map((p) => [p.key, p.roi!.inputs.filter((i) => i.basis === "sourced").map((i) => i.key)]));
   expect(sourced).toEqual({
-    appointment: [], b2b: [], "ai-agency": [], consult: [], "job-estimate": jobs, membership: [], visit: [],
+    appointment: [], b2b: [], "ai-agency": [], funding: [], consult: [], "credit-repair": [], "job-estimate": jobs, membership: [], visit: [],
     hvac: [...jobs, "value_of_a_recovered_job", "replacement_system_value"],
     plumbing: jobs,
     roofing: [], "law-firm": [],
@@ -367,7 +372,7 @@ test("the estimates that rest on an assumption (hidden by default) are pinned pe
   const rests = Object.fromEntries(packs.map((p) => [p.key, p.roi!.estimates.filter((e) => estimateRestsOnAssumption(e, p.roi!.inputs)).map((e) => e.key)]));
   expect(rests).toEqual({
     appointment: ["missed_calls_recovered"],
-    b2b: ["show_rate_lift"], "ai-agency": ["show_rate_lift"], consult: [],
+    b2b: ["show_rate_lift"], "ai-agency": ["show_rate_lift"], funding: ["show_rate_lift"], consult: [], "credit-repair": [],
     "job-estimate": ["missed_calls_recovered", "membership_retention", "staff_hours_saved"],
     membership: ["faster_lead_response", "failed_payment_recovery", "churn_saves"],
     visit: ["catering_follow_up"],
@@ -399,7 +404,8 @@ test("each pack's estimates are the ones in the plan, in order, with their secti
 
 test("the unit of each pack is a money input with the plan's label", () => {
   expect(Object.fromEntries(packs.map((p) => [p.key, `${p.roi!.unit.input} / ${p.roi!.unit.label}`]))).toEqual({
-    appointment: "value_per_new_client / new client", b2b: "deal_value / deal", "ai-agency": "deal_value / deal", consult: "value_per_client / client",
+    appointment: "value_per_new_client / new client", b2b: "deal_value / deal", "ai-agency": "deal_value / deal", funding: "deal_value / deal",
+    consult: "value_per_client / client", "credit-repair": "value_per_client / client",
     "job-estimate": "value_of_a_recovered_job / job", membership: "monthly_price / membership month", visit: "average_check / visit",
     hvac: "value_of_a_recovered_job / job", plumbing: "value_of_a_recovered_job / job", roofing: "average_roof_job_value / roof job",
     "law-firm": "fee_per_retained_client / retained client",
@@ -507,4 +513,157 @@ test("the links the review removed stay removed, and no non-source text carries 
     expect(input.url, `${key} ${name}`).toBeUndefined();
     expect(input.source, `${key} ${name}`).not.toMatch(/https?:\/\//);
   }
+});
+
+// Task 4: the funding and credit-repair packs. Neither ships an roi block (funding inherits b2b's, credit-repair keeps consult's).
+describe("funding and credit-repair packs", () => {
+  const STATES = "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split(" ");
+  // A stage's key, with ":won" or ":lost" for a closing stage; open stages carry no suffix.
+  const stages = (p: ReturnType<typeof pack>, pipeline: string) =>
+    p.pipelines.find((x) => x.key === pipeline)!.stages.map((s) => (s.kind === "open" ? s.key : `${s.key}:${s.kind}`));
+  const dueDays = (p: ReturnType<typeof pack>, pipeline: string) =>
+    Object.fromEntries(Object.entries(p.checklists![pipeline]!).map(([stage, items]) => [stage, items.map((i) => i.due_in_days)]));
+
+  test("funding: pipelines in order, renewals replaces b2b's, and no MCA or revenue-based product", () => {
+    const p = pack("funding");
+    expect(p.pipelines.map((x) => x.key)).toEqual(["sales", "delivery", "renewals", "business_funding", "personal_funding", "business_credit", "nurture", "lender_programs"]);
+    expect(p.pipelines.find((x) => x.key === "renewals")!.stages.map((s) => s.key)).toEqual(["check_due", "contacted", "re_applied", "renewed", "not_now"]);
+    expect(p.fields.find((f) => f.key === "product")!.options!.join(" ")).not.toMatch(/MCA|revenue|advance/i);
+    expect(p.fields.some((f) => f.key === "lender_side")).toBe(false);
+  });
+
+  test("funding: stage keys, names and which stages close a pipeline", () => {
+    const p = pack("funding");
+    expect(p.pipelines.map((x) => x.name)).toEqual(["Sales", "Onboarding and delivery", "Renewals", "Business funding", "Personal funding", "Business credit building", "Nurture", "Lender programs"]);
+    expect(stages(p, "business_funding")).toEqual([
+      "new_application", "pre_qualified", "docs_needed", "docs_complete", "in_review", "matching", "submitted", "decisions_in", "offer_accepted", "closing",
+      "funded:won", "declined_by_all:lost", "changed_mind:lost", "not_qualified:lost",
+    ]);
+    expect(stages(p, "personal_funding")).toEqual([
+      "new_application", "pre_qualified", "docs_needed", "readiness_review", "soft_pull_shopping", "client_confirmed", "applied", "decisions_in",
+      "funded:won", "declined:lost", "changed_mind:lost", "not_qualified:lost",
+    ]);
+    expect(stages(p, "business_credit")).toEqual([
+      "intake", "entity_ein", "bank_address_listings", "duns_requested", "starter_tradelines", "reporting_verified", "tier_2", "fundable:won", "paused:lost", "cancelled:lost",
+    ]);
+    expect(stages(p, "renewals")).toEqual(["check_due", "contacted", "re_applied", "renewed:won", "not_now:lost"]);
+    expect(stages(p, "nurture")).toEqual(["reapply_date_set", "re_engaged:won", "dropped:lost"]);
+    expect(stages(p, "lender_programs")).toEqual([
+      "target", "eligibility_check", "applying", "submitted", "onboarding_call", "agreement_review", "signed", "portal_access", "active:won", "not_a_fit:lost", "declined:lost",
+    ]);
+    const names = (pipeline: string) => p.pipelines.find((x) => x.key === pipeline)!.stages.map((s) => s.name);
+    expect(names("business_funding")).toEqual([
+      "New Application", "Pre-qualified", "Docs Needed", "Docs Complete", "In Review", "Matching", "Submitted", "Decisions In", "Offer Accepted", "Closing",
+      "Funded", "Declined by All Lenders", "Changed Mind", "Not Qualified",
+    ]);
+    expect(names("personal_funding").slice(3, 7)).toEqual(["Readiness Review", "Soft-pull Shopping", "Client Confirmed Applications", "Applied"]);
+    expect(names("business_credit").slice(1, 6)).toEqual(["Entity and EIN", "Bank, Address and Listings", "D-U-N-S Requested", "Starter Tradelines", "Reporting Verified"]);
+    expect(names("lender_programs").slice(7)).toEqual(["Portal Access and Test File", "Active", "Not a Fit", "Declined"]);
+  });
+
+  test("funding: the 38 added fields, their types and objects, and the option lists", () => {
+    const p = pack("funding");
+    const added = p.fields.slice(pack("b2b").fields.length);
+    expect(added.map((f) => `${f.object}.${f.key}:${f.type}`)).toEqual(
+      `contact.lead_source_detail:text contact.purpose_of_funds:dropdown opportunity.product:dropdown opportunity.amount_requested:money opportunity.use_of_funds:text
+       opportunity.entity_type:dropdown opportunity.state:dropdown opportunity.industry:text opportunity.months_in_business:number opportunity.monthly_revenue_stated:money
+       opportunity.credit_range_stated:dropdown opportunity.annual_income_stated:money opportunity.monthly_debt_stated:money opportunity.existing_advances:number
+       opportunity.open_bankruptcy:boolean opportunity.avg_monthly_deposits:money opportunity.lowest_monthly_deposits:money opportunity.avg_daily_balance:money
+       opportunity.nsfs_90d:number opportunity.negative_days_90d:number opportunity.positions:number opportunity.expected_funding_on:date opportunity.funded_on:date
+       opportunity.funded_amount:money opportunity.net_disbursed:money opportunity.sba_deal:boolean opportunity.card_product:boolean opportunity.sba_form_159_done_on:date
+       opportunity.renewal_check_on:date opportunity.dnb_found:boolean opportunity.experian_found:boolean opportunity.equifax_found:boolean opportunity.paydex:number
+       opportunity.intelliscore:number opportunity.equifax_business_score:number opportunity.dnb_report_on:date opportunity.experian_report_on:date opportunity.equifax_report_on:date`
+        .split(/\s+/),
+    );
+    expect(added).toHaveLength(38);
+    const field = (k: string) => p.fields.find((f) => f.key === k)!;
+    expect(field("purpose_of_funds").options).toEqual(["Business", "Personal"]);
+    expect(field("product").options).toEqual(["Line of credit", "Term loan", "Business credit card", "SBA", "Equipment", "Personal loan", "0% card", "Consolidation loan"]);
+    expect(field("entity_type").options).toEqual(["LLC", "Corporation", "S corporation", "Partnership", "Sole proprietorship", "Nonprofit"]);
+    expect(field("credit_range_stated").options).toEqual(["Under 550", "550-599", "600-649", "650-699", "700-749", "750 and up"]);
+    expect([...field("state").options!].sort()).toEqual([...STATES].sort()); // the 50 states and DC
+    expect(field("state").label).toBe("State (business: principal place of business; personal: where the person lives)");
+    // Rule 8: no merchant cash advance or revenue-based product in any list of choices.
+    for (const f of p.fields) expect((f.options ?? []).join(" "), f.key).not.toMatch(/\bMCA\b|merchant cash|revenue|advance/i);
+  });
+
+  test("funding: tags, compliance flags, kpis, and the base's modules and scripts", () => {
+    const p = pack("funding");
+    const b2b = pack("b2b");
+    expect(p.tags).toEqual([...b2b.tags, "lender_contact", "credit_repair_graduate", "renewal"]);
+    expect(p.compliance_flags).toEqual([
+      ...b2b.compliance_flags, "glba_safeguards", "fcra_permissible_purpose", "commercial_financing_disclosures", "broker_registration", "no_card_stacking_bulk_apply", "sba_form_159",
+    ]);
+    expect(p.extensions.kpis).toEqual(["funded_volume", "fees_collected", "commissions_received", "complete_docs_7d", "days_to_fund", "approval_rate"]);
+    expect(p.extensions.modules).toEqual(b2b.extensions.modules);
+    expect(p.extensions.ai_scripts).toEqual(b2b.extensions.ai_scripts);
+  });
+
+  test("credit-repair: one credit_repair pipeline after consult's, and the five contact fields", () => {
+    const p = pack("credit-repair");
+    const consult = pack("consult");
+    expect(p.pipelines.map((x) => x.key)).toEqual([...consult.pipelines.map((x) => x.key), "credit_repair"]);
+    expect(p.pipelines.at(-1)!.name).toBe("Credit repair");
+    expect(stages(p, "credit_repair")).toEqual([
+      "new_lead", "consult_booked", "consult_held", "credit_review", "agreement_sent", "cancellation_window", "onboarding", "active_disputes", "funding_ready_review",
+      "graduated:won", "cancelled:lost", "not_a_fit:lost",
+    ]);
+    expect(p.pipelines.at(-1)!.stages.map((s) => s.name)).toEqual([
+      "New Lead", "Consult Booked", "Consult Held", "Credit Review", "Agreement Sent", "Signed: Cancellation Window", "Onboarding", "Active Disputes", "Funding-ready Review",
+      "Graduated", "Cancelled", "Not a Fit",
+    ]);
+    const added = p.fields.slice(consult.fields.length);
+    expect(added.map((f) => `${f.object}.${f.key}:${f.type}:${f.label}`)).toEqual([
+      "contact.state_of_residence:dropdown:State of residence",
+      "contact.first_contact_by_phone:boolean:First contact by phone",
+      "contact.monitoring_service:dropdown:Monitoring service",
+      "contact.enrolled_on:date:Enrolled on",
+      "contact.last_import_on:date:Last report import",
+    ]);
+    expect([...added[0]!.options!].sort()).toEqual([...STATES].sort());
+    expect(added[2]!.options).toEqual(["SmartCredit", "Other"]);
+    expect(p.tags).toEqual([...consult.tags, "funding_interest"]);
+    expect(p.compliance_flags).toEqual([...consult.compliance_flags, "croa", "tsr_advance_fee", "state_credit_services_registration", "fcra_disputes", "no_sms_credit_repair_promotion"]);
+    expect(p.extensions.kpis).toEqual(["deletions", "rounds_completed", "graduations"]);
+    expect(p.extensions.modules).toEqual(consult.extensions.modules);
+    expect(p.extensions.ai_scripts).toEqual(consult.extensions.ai_scripts);
+  });
+
+  test("neither pack has its own roi block: funding keeps b2b's and credit-repair keeps consult's", () => {
+    expect(pack("funding").roi).toEqual(pack("b2b").roi);
+    expect(pack("credit-repair").roi).toEqual(pack("consult").roi);
+    for (const key of ["funding", "credit-repair"]) expect(JSON.parse(readFileSync(join("packs", "overlays", `${key}.json`), "utf8"))).not.toHaveProperty("roi");
+  });
+
+  test("checklists sit on the planned stages with the planned due days", () => {
+    const p = pack("funding");
+    expect(Object.keys(p.checklists!).sort()).toEqual(["business_credit", "business_funding", "lender_programs", "personal_funding", "renewals"]);
+    expect(dueDays(p, "business_funding")).toEqual({ docs_needed: [0, 0, 0, 0, 0, 0, 2, 2, 0], in_review: [1, 1, 1], closing: [1, 1, 2] });
+    expect(dueDays(p, "personal_funding")).toEqual({ docs_needed: [0, 0, 2, 2, 0], readiness_review: [0, 0], client_confirmed: [0] });
+    expect(dueDays(p, "business_credit")).toEqual({
+      entity_ein: [0, 1], bank_address_listings: [2, 1, 3], duns_requested: [0, 1], starter_tradelines: [7], reporting_verified: [0, 1], tier_2: [7],
+    });
+    expect(dueDays(p, "renewals")).toEqual({ check_due: [0] });
+    expect(dueDays(p, "lender_programs")).toEqual({ eligibility_check: [0], applying: [0], onboarding_call: [0], agreement_review: [1], portal_access: [0, 2] });
+    const cr = pack("credit-repair");
+    expect(Object.keys(cr.checklists!)).toEqual(["credit_repair"]);
+    expect(dueDays(cr, "credit_repair")).toEqual({ agreement_sent: [0], cancellation_window: [0], onboarding: [0, 0], funding_ready_review: [0, 0] });
+  });
+
+  test("funding and credit-repair checklists name only their own stages and promise nothing", () => {
+    for (const key of ["funding", "credit-repair"]) for (const stages of Object.values(pack(key).checklists!)) for (const items of Object.values(stages))
+      for (const i of items) expect(claimProblems(i.title)).toEqual([]);
+  });
+
+  // Rule 12 and the claims check: every name, label and choice a client or prospect could see, and the overlay files as written.
+  test("pack names, stage names, field labels and options pass the claims check (no promise, no AI or tool name)", () => {
+    for (const key of ["funding", "credit-repair"]) {
+      const p = pack(key);
+      const copy = [p.name, ...p.pipelines.flatMap((x) => [x.name, ...x.stages.map((s) => s.name)]), ...p.fields.flatMap((f) => [f.label, ...(f.options ?? [])])];
+      for (const text of copy) expect(claimProblems(text), `${key}: ${text}`).toEqual([]);
+      expect(claimProblems(readFileSync(join("packs", "overlays", `${key}.json`), "utf8")), `${key}.json`).toEqual([]);
+    }
+  });
+
+  test("business credit copy calls D-U-N-S free", () => expect(pack("funding").checklists!.business_credit!.duns_requested![0]!.title).toMatch(/free/));
 });

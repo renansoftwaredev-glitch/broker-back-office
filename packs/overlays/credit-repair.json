@@ -1,0 +1,56 @@
+{
+  "key": "credit-repair",
+  "version": 1,
+  "name": "Credit repair",
+  "base": "consult",
+  "pipelines": [
+    {
+      "key": "credit_repair",
+      "name": "Credit repair",
+      "stages": [
+        { "key": "new_lead", "name": "New Lead", "kind": "open" },
+        { "key": "consult_booked", "name": "Consult Booked", "kind": "open" },
+        { "key": "consult_held", "name": "Consult Held", "kind": "open" },
+        { "key": "credit_review", "name": "Credit Review", "kind": "open" },
+        { "key": "agreement_sent", "name": "Agreement Sent", "kind": "open" },
+        { "key": "cancellation_window", "name": "Signed: Cancellation Window", "kind": "open" },
+        { "key": "onboarding", "name": "Onboarding", "kind": "open" },
+        { "key": "active_disputes", "name": "Active Disputes", "kind": "open" },
+        { "key": "funding_ready_review", "name": "Funding-ready Review", "kind": "open" },
+        { "key": "graduated", "name": "Graduated", "kind": "won" },
+        { "key": "cancelled", "name": "Cancelled", "kind": "lost" },
+        { "key": "not_a_fit", "name": "Not a Fit", "kind": "lost" }
+      ]
+    }
+  ],
+  "fields": [
+    { "object": "contact", "key": "state_of_residence", "label": "State of residence", "type": "dropdown", "options": ["AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY"], "required": false },
+    { "object": "contact", "key": "first_contact_by_phone", "label": "First contact by phone", "type": "boolean", "required": false },
+    { "object": "contact", "key": "monitoring_service", "label": "Monitoring service", "type": "dropdown", "options": ["SmartCredit", "Other"], "required": false },
+    { "object": "contact", "key": "enrolled_on", "label": "Enrolled on", "type": "date", "required": false },
+    { "object": "contact", "key": "last_import_on", "label": "Last report import", "type": "date", "required": false }
+  ],
+  "tags": ["funding_interest"],
+  "compliance_flags": ["croa", "tsr_advance_fee", "state_credit_services_registration", "fcra_disputes", "no_sms_credit_repair_promotion"],
+  "extensions": {
+    "kpis": ["deletions", "rounds_completed", "graduations"]
+  },
+  "checklists": {
+    "credit_repair": {
+      "agreement_sent": [
+        { "title": "Deliver the disclosure statement before the contract", "due_in_days": 0 }
+      ],
+      "cancellation_window": [
+        { "title": "Do no dispute work until the cancellation deadline passes", "due_in_days": 0 }
+      ],
+      "onboarding": [
+        { "title": "Get the client's written instruction to import their report", "due_in_days": 0 },
+        { "title": "Check the client's state has a registration or bond on file", "due_in_days": 0 }
+      ],
+      "funding_ready_review": [
+        { "title": "Review the readiness checklist with the client", "due_in_days": 0 },
+        { "title": "Ask whether the client wants to share a summary with Trifecta Funding", "due_in_days": 0 }
+      ]
+    }
+  }
+}

@@ -1,0 +1,233 @@
+{
+  "key": "funding",
+  "version": 1,
+  "name": "Funding brokerage",
+  "base": "b2b",
+  "pipelines": [
+    {
+      "key": "business_funding",
+      "name": "Business funding",
+      "stages": [
+        { "key": "new_application", "name": "New Application", "kind": "open" },
+        { "key": "pre_qualified", "name": "Pre-qualified", "kind": "open" },
+        { "key": "docs_needed", "name": "Docs Needed", "kind": "open" },
+        { "key": "docs_complete", "name": "Docs Complete", "kind": "open" },
+        { "key": "in_review", "name": "In Review", "kind": "open" },
+        { "key": "matching", "name": "Matching", "kind": "open" },
+        { "key": "submitted", "name": "Submitted", "kind": "open" },
+        { "key": "decisions_in", "name": "Decisions In", "kind": "open" },
+        { "key": "offer_accepted", "name": "Offer Accepted", "kind": "open" },
+        { "key": "closing", "name": "Closing", "kind": "open" },
+        { "key": "funded", "name": "Funded", "kind": "won" },
+        { "key": "declined_by_all", "name": "Declined by All Lenders", "kind": "lost" },
+        { "key": "changed_mind", "name": "Changed Mind", "kind": "lost" },
+        { "key": "not_qualified", "name": "Not Qualified", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "personal_funding",
+      "name": "Personal funding",
+      "stages": [
+        { "key": "new_application", "name": "New Application", "kind": "open" },
+        { "key": "pre_qualified", "name": "Pre-qualified", "kind": "open" },
+        { "key": "docs_needed", "name": "Docs Needed", "kind": "open" },
+        { "key": "readiness_review", "name": "Readiness Review", "kind": "open" },
+        { "key": "soft_pull_shopping", "name": "Soft-pull Shopping", "kind": "open" },
+        { "key": "client_confirmed", "name": "Client Confirmed Applications", "kind": "open" },
+        { "key": "applied", "name": "Applied", "kind": "open" },
+        { "key": "decisions_in", "name": "Decisions In", "kind": "open" },
+        { "key": "funded", "name": "Funded", "kind": "won" },
+        { "key": "declined", "name": "Declined", "kind": "lost" },
+        { "key": "changed_mind", "name": "Changed Mind", "kind": "lost" },
+        { "key": "not_qualified", "name": "Not Qualified", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "business_credit",
+      "name": "Business credit building",
+      "stages": [
+        { "key": "intake", "name": "Intake", "kind": "open" },
+        { "key": "entity_ein", "name": "Entity and EIN", "kind": "open" },
+        { "key": "bank_address_listings", "name": "Bank, Address and Listings", "kind": "open" },
+        { "key": "duns_requested", "name": "D-U-N-S Requested", "kind": "open" },
+        { "key": "starter_tradelines", "name": "Starter Tradelines", "kind": "open" },
+        { "key": "reporting_verified", "name": "Reporting Verified", "kind": "open" },
+        { "key": "tier_2", "name": "Tier 2", "kind": "open" },
+        { "key": "fundable", "name": "Fundable", "kind": "won" },
+        { "key": "paused", "name": "Paused", "kind": "lost" },
+        { "key": "cancelled", "name": "Cancelled", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "renewals",
+      "name": "Renewals",
+      "stages": [
+        { "key": "check_due", "name": "Check Due", "kind": "open" },
+        { "key": "contacted", "name": "Contacted", "kind": "open" },
+        { "key": "re_applied", "name": "Re-applied", "kind": "open" },
+        { "key": "renewed", "name": "Renewed", "kind": "won" },
+        { "key": "not_now", "name": "Not Now", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "nurture",
+      "name": "Nurture",
+      "stages": [
+        { "key": "reapply_date_set", "name": "Reapply Date Set", "kind": "open" },
+        { "key": "re_engaged", "name": "Re-engaged", "kind": "won" },
+        { "key": "dropped", "name": "Dropped", "kind": "lost" }
+      ]
+    },
+    {
+      "key": "lender_programs",
+      "name": "Lender programs",
+      "stages": [
+        { "key": "target", "name": "Target", "kind": "open" },
+        { "key": "eligibility_check", "name": "Eligibility Check", "kind": "open" },
+        { "key": "applying", "name": "Applying", "kind": "open" },
+        { "key": "submitted", "name": "Submitted", "kind": "open" },
+        { "key": "onboarding_call", "name": "Onboarding Call", "kind": "open" },
+        { "key": "agreement_review", "name": "Agreement Review", "kind": "open" },
+        { "key": "signed", "name": "Signed", "kind": "open" },
+        { "key": "portal_access", "name": "Portal Access and Test File", "kind": "open" },
+        { "key": "active", "name": "Active", "kind": "won" },
+        { "key": "not_a_fit", "name": "Not a Fit", "kind": "lost" },
+        { "key": "declined", "name": "Declined", "kind": "lost" }
+      ]
+    }
+  ],
+  "fields": [
+    { "object": "contact", "key": "lead_source_detail", "label": "Lead source detail", "type": "text", "required": false },
+    { "object": "contact", "key": "purpose_of_funds", "label": "Purpose of funds", "type": "dropdown", "options": ["Business", "Personal"], "required": false },
+    { "object": "opportunity", "key": "product", "label": "Product", "type": "dropdown", "options": ["Line of credit", "Term loan", "Business credit card", "SBA", "Equipment", "Personal loan", "0% card", "Consolidation loan"], "required": false },
+    { "object": "opportunity", "key": "amount_requested", "label": "Amount requested", "type": "money", "required": false },
+    { "object": "opportunity", "key": "use_of_funds", "label": "Use of funds", "type": "text", "required": false },
+    { "object": "opportunity", "key": "entity_type", "label": "Entity type", "type": "dropdown", "options": ["LLC", "Corporation", "S corporation", "Partnership", "Sole proprietorship", "Nonprofit"], "required": false },
+    { "object": "opportunity", "key": "state", "label": "State (business: principal place of business; personal: where the person lives)", "type": "dropdown", "options": ["AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY"], "required": false },
+    { "object": "opportunity", "key": "industry", "label": "Industry", "type": "text", "required": false },
+    { "object": "opportunity", "key": "months_in_business", "label": "Months in business", "type": "number", "required": false },
+    { "object": "opportunity", "key": "monthly_revenue_stated", "label": "Monthly revenue (client-stated)", "type": "money", "required": false },
+    { "object": "opportunity", "key": "credit_range_stated", "label": "Credit range (client-stated)", "type": "dropdown", "options": ["Under 550", "550-599", "600-649", "650-699", "700-749", "750 and up"], "required": false },
+    { "object": "opportunity", "key": "annual_income_stated", "label": "Annual income (client-stated)", "type": "money", "required": false },
+    { "object": "opportunity", "key": "monthly_debt_stated", "label": "Monthly debt payments (client-stated)", "type": "money", "required": false },
+    { "object": "opportunity", "key": "existing_advances", "label": "Existing advances", "type": "number", "required": false },
+    { "object": "opportunity", "key": "open_bankruptcy", "label": "Open bankruptcy", "type": "boolean", "required": false },
+    { "object": "opportunity", "key": "avg_monthly_deposits", "label": "Average monthly deposits", "type": "money", "required": false },
+    { "object": "opportunity", "key": "lowest_monthly_deposits", "label": "Lowest monthly deposits", "type": "money", "required": false },
+    { "object": "opportunity", "key": "avg_daily_balance", "label": "Average daily balance", "type": "money", "required": false },
+    { "object": "opportunity", "key": "nsfs_90d", "label": "NSFs in 90 days", "type": "number", "required": false },
+    { "object": "opportunity", "key": "negative_days_90d", "label": "Negative days in 90 days", "type": "number", "required": false },
+    { "object": "opportunity", "key": "positions", "label": "Positions", "type": "number", "required": false },
+    { "object": "opportunity", "key": "expected_funding_on", "label": "Expected funding date", "type": "date", "required": false },
+    { "object": "opportunity", "key": "funded_on", "label": "Funded on", "type": "date", "required": false },
+    { "object": "opportunity", "key": "funded_amount", "label": "Funded amount", "type": "money", "required": false },
+    { "object": "opportunity", "key": "net_disbursed", "label": "Net disbursed", "type": "money", "required": false },
+    { "object": "opportunity", "key": "sba_deal", "label": "SBA deal", "type": "boolean", "required": false },
+    { "object": "opportunity", "key": "card_product", "label": "Card product", "type": "boolean", "required": false },
+    { "object": "opportunity", "key": "sba_form_159_done_on", "label": "SBA Form 159 completed on", "type": "date", "required": false },
+    { "object": "opportunity", "key": "renewal_check_on", "label": "Renewal check date", "type": "date", "required": false },
+    { "object": "opportunity", "key": "dnb_found", "label": "D&B file found", "type": "boolean", "required": false },
+    { "object": "opportunity", "key": "experian_found", "label": "Experian file found", "type": "boolean", "required": false },
+    { "object": "opportunity", "key": "equifax_found", "label": "Equifax file found", "type": "boolean", "required": false },
+    { "object": "opportunity", "key": "paydex", "label": "PAYDEX", "type": "number", "required": false },
+    { "object": "opportunity", "key": "intelliscore", "label": "Intelliscore Plus", "type": "number", "required": false },
+    { "object": "opportunity", "key": "equifax_business_score", "label": "Equifax business score", "type": "number", "required": false },
+    { "object": "opportunity", "key": "dnb_report_on", "label": "D&B report date", "type": "date", "required": false },
+    { "object": "opportunity", "key": "experian_report_on", "label": "Experian report date", "type": "date", "required": false },
+    { "object": "opportunity", "key": "equifax_report_on", "label": "Equifax report date", "type": "date", "required": false }
+  ],
+  "tags": ["lender_contact", "credit_repair_graduate", "renewal"],
+  "compliance_flags": ["glba_safeguards", "fcra_permissible_purpose", "commercial_financing_disclosures", "broker_registration", "no_card_stacking_bulk_apply", "sba_form_159"],
+  "extensions": {
+    "kpis": ["funded_volume", "fees_collected", "commissions_received", "complete_docs_7d", "days_to_fund", "approval_rate"]
+  },
+  "checklists": {
+    "business_funding": {
+      "docs_needed": [
+        { "title": "Collect the articles of organization or incorporation", "due_in_days": 0 },
+        { "title": "Collect the EIN confirmation letter", "due_in_days": 0 },
+        { "title": "Collect the operating agreement", "due_in_days": 0 },
+        { "title": "Collect a government ID for every owner", "due_in_days": 0 },
+        { "title": "Collect 3 to 6 months of business bank statements, all pages", "due_in_days": 0 },
+        { "title": "Get the owner's credit report authorization", "due_in_days": 0 },
+        { "title": "Established business (12+ months): collect the last business tax return, year-to-date P&L, balance sheet and debt schedule", "due_in_days": 2 },
+        { "title": "SBA deal: collect SBA Forms 1919 and 413 (413 current within 90 days) and the lender's list", "due_in_days": 2 },
+        { "title": "Send the client the document link", "due_in_days": 0 }
+      ],
+      "in_review": [
+        { "title": "Fill the review fields from the statements", "due_in_days": 1 },
+        { "title": "Check existing positions in the statements", "due_in_days": 1 },
+        { "title": "Confirm the state of the principal place of business", "due_in_days": 1 }
+      ],
+      "closing": [
+        { "title": "Client signs the lender's contract", "due_in_days": 1 },
+        { "title": "Confirm the funding date", "due_in_days": 1 },
+        { "title": "Save the lender's funding confirmation in the vault", "due_in_days": 2 }
+      ]
+    },
+    "personal_funding": {
+      "docs_needed": [
+        { "title": "Collect a photo ID", "due_in_days": 0 },
+        { "title": "Collect proof of income: pay stubs, W-2s, tax returns or bank statements", "due_in_days": 0 },
+        { "title": "Self-employed: collect tax returns, P&L, 1099s and business bank statements", "due_in_days": 2 },
+        { "title": "Consolidation: list existing debts for debt-to-income", "due_in_days": 2 },
+        { "title": "Send the client the document link", "due_in_days": 0 }
+      ],
+      "readiness_review": [
+        { "title": "Review the readiness checklist with the client", "due_in_days": 0 },
+        { "title": "Get the client's soft-pull authorization", "due_in_days": 0 }
+      ],
+      "client_confirmed": [
+        { "title": "Get the client's confirmation for each application, one per issuer and card", "due_in_days": 0 }
+      ]
+    },
+    "business_credit": {
+      "entity_ein": [
+        { "title": "Confirm the entity is an LLC, LLP or corporation in good standing", "due_in_days": 0 },
+        { "title": "Get the EIN from the IRS (free)", "due_in_days": 1 }
+      ],
+      "bank_address_listings": [
+        { "title": "Open a business bank account with the EIN", "due_in_days": 2 },
+        { "title": "Use one business address everywhere", "due_in_days": 1 },
+        { "title": "Set a business phone, a directory listing and an email on the business's domain", "due_in_days": 3 }
+      ],
+      "duns_requested": [
+        { "title": "Request the D-U-N-S number (free)", "due_in_days": 0 },
+        { "title": "Choose the industry code", "due_in_days": 1 }
+      ],
+      "starter_tradelines": [
+        { "title": "Open 2 to 3 vendor accounts that report", "due_in_days": 7 }
+      ],
+      "reporting_verified": [
+        { "title": "Check the file at D&B, Experian and Equifax", "due_in_days": 0 },
+        { "title": "Set up monitoring and note its renewal date", "due_in_days": 1 }
+      ],
+      "tier_2": [
+        { "title": "Apply for tier 2 accounts", "due_in_days": 7 }
+      ]
+    },
+    "renewals": {
+      "check_due": [
+        { "title": "Check renewal eligibility against the lender's stated rule", "due_in_days": 0 }
+      ]
+    },
+    "lender_programs": {
+      "eligibility_check": [
+        { "title": "Compare the program's published gates with the broker profile", "due_in_days": 0 }
+      ],
+      "applying": [
+        { "title": "Fill the program's application from its application pack", "due_in_days": 0 }
+      ],
+      "onboarding_call": [
+        { "title": "Hold the onboarding call and note the contact", "due_in_days": 0 }
+      ],
+      "agreement_review": [
+        { "title": "Save the signed agreement in the vault and enter its key terms", "due_in_days": 1 }
+      ],
+      "portal_access": [
+        { "title": "Note where the portal login is kept (never the password)", "due_in_days": 0 },
+        { "title": "Submit the test file if the program has one", "due_in_days": 2 }
+      ]
+    }
+  }
+}
