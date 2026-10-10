@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(109);
+select plan(116);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -284,6 +284,7 @@ alter table clients disable trigger clients_timezone_check;
 update clients set timezone = 'Mars/Base' where id = (select a from fx);
 select is(pg_temp.g('2026-10-14 15:00Z') ->> 'reason', 'GATE_ERROR', 'a gate that cannot be evaluated holds (fail closed)');
 select is(pg_temp.g('2026-10-14 15:00Z') ->> 'until', '2026-10-14 15:15:00+00', 'for 15 minutes');
+select is(pg_temp.g('2026-10-14 15:00Z', purpose => 'internal') ->> 'reason', 'GATE_ERROR', 'a message the gate does not take (purpose internal) holds too');
 update clients set timezone = 'America/Chicago' where id = (select a from fx);
 alter table clients enable trigger clients_timezone_check;
 -- a contact's zone is a zone name (m1): an abbreviation or an offset has no daylight saving
@@ -295,12 +296,36 @@ update contacts set timezone = 'UTC+5' where id = (select k from fx);
 alter table contacts enable trigger contacts_timezone_check;
 select is(pg_temp.g('2026-10-14 15:00Z') ->> 'until', '2026-10-14 16:00:00+00', 'a zone that is not a zone name counts as unknown (opens at 12:00 ET)');
 update contacts set timezone = 'America/Chicago' where id = (select k from fx);
+-- a zone name is Area/Location (cleanup round 2): abbreviations, UTC, GMT, Zulu and Etc/ zones have no daylight saving
+select is(array(select z from unnest(array['EST', 'UTC', 'Etc/GMT+5', 'GMT', 'Zulu', 'Mars/Base']) z where private.is_zone_name(z)), '{}'::text[],
+  'EST, UTC, Etc/GMT+5, GMT, Zulu and an unknown Mars/Base are not zone names');
+select is(array(select z from unnest(array['America/Chicago', 'America/Argentina/Buenos_Aires', 'Pacific/Kiritimati']) z where private.is_zone_name(z)),
+  array['America/Chicago', 'America/Argentina/Buenos_Aires', 'Pacific/Kiritimati'], 'Area/Location names are, with one slash or two');
+alter table contacts disable trigger contacts_timezone_check;
+update contacts set timezone = 'EST' where id = (select k from fx);
+alter table contacts enable trigger contacts_timezone_check;
+select is(pg_temp.g('2026-10-15 00:30Z') ->> 'reason', 'QUIET_HOURS', 'EST on a New York number counts as unknown: 20:30 New York summer time is closed');
+update contacts set timezone = 'America/Chicago' where id = (select k from fx);
+create function pg_temp.quiet_ms() returns numeric language plpgsql as $$
+declare
+  v_start timestamptz := clock_timestamp();
+  v_s public.messaging_settings;
+begin
+  select * into v_s from public.messaging_settings m where m.client_id = (select a from fx);
+  for i in 1 .. 50 loop
+    perform private.quiet_until('America/Chicago', '+12125550123', '2026-10-14 15:00Z'::timestamptz + i * interval '1 minute', v_s);
+  end loop;
+  return extract(epoch from clock_timestamp() - v_start) * 1000;
+end $$;
+select cmp_ok(pg_temp.quiet_ms(), '<', 250::numeric, '50 quiet-window checks with a known zone take under 250 ms');
 
 -- ---------------------------------------------------------------- owner M (aal2): the sending rules
 -- owner narrows to 10:00; widening fails the check
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$update messaging_settings set quiet_start = '10:00' where client_id = (select a from fx)$$, 'an owner narrows the quiet window');
+select lives_ok($$update contacts set timezone = 'America/Argentina/Buenos_Aires' where first_name = 'us2'$$, 'a member sets a contact''s zone (the check runs for members)');
+select throws_ok($$update contacts set timezone = 'EST' where first_name = 'us2'$$, '23514', null, 'a member cannot set an abbreviation as a contact''s zone');
 reset role;
 select is(pg_temp.g('2026-10-14 14:30Z') ->> 'reason', 'QUIET_HOURS', 'an owner''s narrower window is honoured');
 set local role authenticated;
@@ -432,12 +457,12 @@ select is((select array_agg(has_function_privilege(r, p.oid, 'execute'))
            where p.pronamespace = 'private'::regnamespace
              and p.proname in ('send_gate', 'sms_open_at', 'quiet_until', 'closed_until', 'status_only_sms', 'phone_hash', 'redact_text',
                                'mask_sensitive', 'regexp_tokens', 'gate_result', 'redact_message', 'delete_connection_secret', 'connection_secret_name_check',
-                               'consents_captured_at_check', 'check_contact_timezone', 'zone_needed')),
-  array_fill(false, array[48]), 'the gate, its helpers and the trigger functions are executable by no API role');
+                               'consents_captured_at_check', 'check_contact_timezone', 'zone_needed', 'is_zone_name')),
+  array_fill(false, array[51]), 'the gate, its helpers and the trigger functions are executable by no API role');
 select is((select count(*) from pg_proc p
-           where p.pronamespace = 'private'::regnamespace and p.proname in ('redact_message', 'delete_connection_secret')
+           where p.pronamespace = 'private'::regnamespace and p.proname in ('redact_message', 'delete_connection_secret', 'check_contact_timezone')
              and p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig @> array['search_path=""']),
-  2::bigint, 'the trigger functions are postgres-owned security definers with an empty search_path');
+  3::bigint, 'the trigger functions are postgres-owned security definers with an empty search_path');
 select is((select array[has_function_privilege('anon', p.oid, 'execute'), has_function_privilege('authenticated', p.oid, 'execute'), p.prosecdef,
                         p.proconfig @> array['search_path=""']]
            from pg_proc p where p.oid = 'public.send_gate_preview(bigint, bigint, text, text, bigint, text)'::regprocedure),
