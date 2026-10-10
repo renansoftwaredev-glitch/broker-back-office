@@ -35,18 +35,22 @@ const BUSINESS: Field<keyof Business>[] = [
   { key: "years_in_business", label: "Years in business", kind: "number" },
 ];
 const SCORE_BUREAUS = ["Experian", "Equifax", "TransUnion"];
+// the yes/no selects' "Clear the saved value" option
+const CLEAR = "clear";
 
 // What a saved input reads as in its field's hint.
-function savedText(kind: Kind, input: Dated<unknown> | undefined): string {
+function savedText(kind: Kind, input: Dated<unknown> | null | undefined): string {
   if (!input) return "Not entered yet";
   const value = input.value;
-  const text = kind === "percent" ? `${Math.round(Number(value) * 1000) / 10}%` : kind === "yesno" ? (value ? "Yes" : "No") : kind === "date" ? formatDay(String(value)) : String(value);
+  // a date input is its own date (the report review)
+  if (kind === "date") return `Saved: ${formatDay(String(value))}`;
+  const text = kind === "percent" ? `${Math.round(Number(value) * 1000) / 10}%` : kind === "yesno" ? (value ? "Yes" : "No") : String(value);
   return `Saved: ${text} (as of ${formatDay(input.as_of)})`;
 }
 
 // The typed text as the value the checklist stores; text that is not a number goes as typed, so the server names the field in error.
 function valueOf(kind: Kind, text: string): unknown {
-  if (kind === "date") return text;
+  if (kind === "date" || text === "") return text; // a blank score is not 0
   if (kind === "yesno") return text === "yes";
   const n = Number(text.replace(/[%,\s]/g, ""));
   if (!Number.isFinite(n)) return text;
@@ -117,14 +121,25 @@ function ReadinessForm({ clientId, contactId, today, inputs }: { clientId: numbe
     const data = new FormData(form);
     const text = (name: string) => String(data.get(`${p}${name}`) ?? "").trim();
     const as_of = text("as_of");
-    // blank fields are left out, so they keep their saved value
+    // A blank field is left out, so it keeps its saved value; "Clear the saved value" sends null. The report review is dated by itself.
+    const cleared = (name: string) => data.get(`${p}${name}-clear`) === "on" || text(name) === CLEAR;
     const entries = (lane: string, fields: Field<string>[]) =>
-      Object.fromEntries(fields.flatMap(({ key, kind }) => (text(`${lane}-${key}`) ? [[key, { value: valueOf(kind, text(`${lane}-${key}`)), as_of }]] : [])));
+      Object.fromEntries(
+        fields.flatMap(({ key, kind }): [string, Dated<unknown> | null][] => {
+          const typed = text(`${lane}-${key}`);
+          if (cleared(`${lane}-${key}`)) return [[key, null]];
+          return typed ? [[key, { value: valueOf(kind, typed), as_of: kind === "date" ? typed : as_of }]] : [];
+        }),
+      );
     const score = ["score", "score_bureau", "score_model"].map((name) => text(`personal-${name}`));
     const entered = {
       personal: {
         ...entries("personal", PERSONAL),
-        ...(score.some(Boolean) ? { score: { value: { score: valueOf("count", score[0]!), bureau: score[1], model: score[2] }, as_of } } : {}),
+        ...(cleared("personal-score")
+          ? { score: null }
+          : score.some(Boolean)
+            ? { score: { value: { score: valueOf("count", score[0]!), bureau: score[1], model: score[2] }, as_of } }
+            : {}),
       },
       business: entries("business", BUSINESS),
     };
@@ -135,7 +150,15 @@ function ReadinessForm({ clientId, contactId, today, inputs }: { clientId: numbe
     router.refresh();
   }
 
-  const field = (lane: "personal" | "business", { key, label, kind }: Field<string>, saved: Dated<unknown> | undefined) => {
+  // A box that clears a saved number or date, shown only when one is saved. Its name also says which field it clears.
+  const clearBox = (id: string, label: string) => (
+    <label className="inline-flex min-h-8 items-center gap-2 text-sm">
+      <input type="checkbox" name={`${id}-clear`} className="size-4 shrink-0 accent-primary" />
+      {W.clear}
+      <span className="sr-only"> of {label}</span>
+    </label>
+  );
+  const field = (lane: "personal" | "business", { key, label, kind }: Field<string>, saved: Dated<unknown> | null | undefined) => {
     const props = { label, id: `${p}${lane}-${key}`, error: errorFor(`${lane}.${key}.value`), hint: savedText(kind, saved) };
     if (kind === "yesno")
       return (
@@ -143,10 +166,15 @@ function ReadinessForm({ clientId, contactId, today, inputs }: { clientId: numbe
           <option value="">Leave as is</option>
           <option value="yes">Yes</option>
           <option value="no">No</option>
+          {saved && <option value={CLEAR}>{W.clear}</option>}
         </SelectField>
       );
-    if (kind === "date") return <TextField key={key} {...props} type="date" max={today} />;
-    return <TextField key={key} {...props} inputMode={kind === "count" ? "numeric" : "decimal"} />;
+    return (
+      <div key={key} className="flex min-w-0 flex-col gap-1">
+        {kind === "date" ? <TextField {...props} type="date" max={today} /> : <TextField {...props} inputMode={kind === "count" ? "numeric" : "decimal"} />}
+        {saved && clearBox(props.id, label)}
+      </div>
+    );
   };
 
   return (
@@ -157,13 +185,16 @@ function ReadinessForm({ clientId, contactId, today, inputs }: { clientId: numbe
         <legend className="mb-2 text-sm font-medium">Personal</legend>
         <div className="grid gap-3 @lg:grid-cols-2">
           {PERSONAL.map((f) => field("personal", f, personal[f.key]))}
-          <TextField
-            label="Score"
-            id={`${p}personal-score`}
-            inputMode="numeric"
-            error={errorFor("personal.score.value.score")}
-            hint={personal.score ? `Saved: ${personal.score.value.score}, ${personal.score.value.bureau}, ${personal.score.value.model} (as of ${formatDay(personal.score.as_of)})` : "Not entered yet"}
-          />
+          <div className="flex min-w-0 flex-col gap-1">
+            <TextField
+              label="Score"
+              id={`${p}personal-score`}
+              inputMode="numeric"
+              error={errorFor("personal.score.value.score")}
+              hint={personal.score ? `Saved: ${personal.score.value.score}, ${personal.score.value.bureau}, ${personal.score.value.model} (as of ${formatDay(personal.score.as_of)})` : "Not entered yet"}
+            />
+            {personal.score && clearBox(`${p}personal-score`, "Score")}
+          </div>
           <SelectField label="Score bureau" id={`${p}personal-score_bureau`} defaultValue="" error={errorFor("personal.score.value.bureau")}>
             <option value="">Choose a bureau</option>
             {SCORE_BUREAUS.map((bureau) => (

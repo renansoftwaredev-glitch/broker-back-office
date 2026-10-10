@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(69);
+select plan(77);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -216,6 +216,28 @@ select throws_ok(
 select lives_ok(
   $$update readiness_inputs set inputs = '{}', updated_by = '11111111-1111-1111-1111-111111111111' where contact_id = (select ca from fx)$$,
   'a member saves their own client''s readiness inputs in their own name');
+-- FR38: save_readiness_inputs merges lane by lane in SQL, in the caller's name; a null clears an input
+select lives_ok(
+  $$select public.save_readiness_inputs((select a from fx), (select ca from fx), '{"personal": {"total_utilization": {"value": 0.2, "as_of": "2026-10-01"}}}')$$,
+  'a member saves readiness inputs through save_readiness_inputs');
+select lives_ok(
+  $$select public.save_readiness_inputs((select a from fx), (select ca from fx),
+      '{"personal": {"open_errors": {"value": 0, "as_of": "2026-10-01"}, "score": {"value": {"score": 700, "bureau": "Experian", "model": "FICO 8"}, "as_of": "2026-10-01"}}}')$$,
+  'a second save touches other personal keys');
+select is(
+  (select array(select jsonb_object_keys(inputs -> 'personal') order by 1) from readiness_inputs where contact_id = (select ca from fx)),
+  '{open_errors,score,total_utilization}'::text[], 'two saves touching different personal keys both keep their keys');
+select is((select updated_by from readiness_inputs where contact_id = (select ca from fx)), '11111111-1111-1111-1111-111111111111'::uuid,
+  'save_readiness_inputs saves in the caller''s name');
+select lives_ok(
+  $$select public.save_readiness_inputs((select a from fx), (select ca from fx), '{"personal": {"score": null}}')$$,
+  'a member clears the score');
+select is(
+  (select array(select jsonb_object_keys(inputs -> 'personal') order by 1) from readiness_inputs where contact_id = (select ca from fx)),
+  '{open_errors,total_utilization}'::text[], 'a null clears the score and keeps the other inputs');
+select throws_ok(
+  $$select public.save_readiness_inputs((select c from fx), (select cc from fx), '{"personal": {"open_errors": {"value": 0, "as_of": "2026-10-01"}}}')$$,
+  '42501', null, 'save_readiness_inputs cannot write another agency''s client');
 
 -- clients table (keyed by id and agency_id, not client_id)
 select lives_ok(
@@ -342,6 +364,11 @@ select is(
 select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
            from unnest(array['private.backfill_client_assignments()', 'private.client_ids_of(uuid)']) f, unnest(array['anon', 'authenticated']) r),
   array[false, false, false, false], 'client_ids_of and backfill_client_assignments are executable by neither anon nor authenticated');
+select is(
+  (select array[has_function_privilege('anon', p.oid, 'execute'), has_function_privilege('authenticated', p.oid, 'execute'), p.prosecdef,
+                p.proconfig @> array['search_path=""']]
+   from pg_proc p where p.oid = 'public.save_readiness_inputs(bigint, bigint, jsonb)'::regprocedure),
+  array[false, true, false, true], 'save_readiness_inputs is for members only, security invoker, with an empty search_path');
 select is(
   (select count(*) from pg_policies where schemaname = 'public' and roles <> '{authenticated}'),
   0::bigint, 'every policy is scoped to authenticated');

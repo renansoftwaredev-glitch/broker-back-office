@@ -24,7 +24,8 @@ export const READINESS_WORDS = {
   stale: "Needs refresh",
   shown: "Shown without pass or fail",
   update: "Update the checklist inputs",
-  updateHint: "Fill in only what you checked. Blank fields keep their saved value, and each value you enter is dated with the date below.",
+  updateHint: "Fill in only what you checked. Blank fields keep their saved value. Each value you enter is dated with the date below; a report review is dated by its own date.",
+  clear: "Clear the saved value",
   asOf: "As of",
   save: "Save inputs",
   saved: "Saved the readiness inputs.",
@@ -35,7 +36,8 @@ export const READINESS_WORDS = {
 export type Dated<T> = { value: T; as_of: string };
 
 const day = z.iso.date({ error: "Use a date" });
-const dated = <T extends z.ZodType>(value: T) => z.strictObject({ value, as_of: day }).optional();
+// null clears a saved input (save_readiness_inputs drops it)
+const dated = <T extends z.ZodType>(value: T) => z.strictObject({ value, as_of: day }).nullable().optional();
 const count = z.int({ error: "Enter a whole number, 0 or more" }).min(0, "Enter a whole number, 0 or more").max(10_000, "Enter 10,000 or less");
 // a share, 0 to 1; staff enter it as a percentage
 const share = z.number({ error: "Enter a number from 0 to 100" }).min(0, "Enter a number from 0 to 100").max(1, "Enter a number from 0 to 100");
@@ -107,9 +109,9 @@ export function readiness(
 
   // One checklist item. Its dated inputs come first: one not entered yet is not judged, and one older than the refresh age needs a
   // refresh; neither counts as ready. Only then does the rule decide (it reads the inputs it named).
-  function item(into: Lane, name: string, dated: (Dated<unknown> | undefined)[], rule: () => Verdict) {
+  function item(into: Lane, name: string, dated: (Dated<unknown> | null | undefined)[], rule: () => Verdict) {
     into.total += 1;
-    if (dated.some((input) => input === undefined)) into.notYet.push(`${name}: not entered yet`);
+    if (dated.some((input) => input == null)) into.notYet.push(`${name}: not entered yet`);
     else if (dated.some((input) => input && isStale(input))) into.stale.push(`${name}: needs refresh`);
     else {
       const verdict = rule();
@@ -118,7 +120,7 @@ export function readiness(
     }
   }
   // An input with no sourced cutoff: its value and date, never a pass or fail.
-  function show<T>(into: Lane, name: string, input: Dated<T> | undefined, text: (value: T) => string) {
+  function show<T>(into: Lane, name: string, input: Dated<T> | null | undefined, text: (value: T) => string) {
     if (!input) return;
     into.shown.push({ label: name, value: `${text(input.value)} (as of ${formatDay(input.as_of)})` });
     if (isStale(input)) into.stale.push(`${name}: needs refresh`);
@@ -136,7 +138,9 @@ export function readiness(
     const n = p.open_negative_items!.value;
     return none(n, plural(n, "open late or collection item", "open late or collection items"));
   });
-  item(personal, "Report reviewed and errors disputed", [p.report_reviewed_on, p.open_errors], () => {
+  // the review is judged by its own date, not by when it was entered
+  const review = p.report_reviewed_on && { value: p.report_reviewed_on.value, as_of: p.report_reviewed_on.value };
+  item(personal, "Report reviewed and errors disputed", [review, p.open_errors], () => {
     const n = p.open_errors!.value;
     return none(n, `${plural(n, "report error", "report errors")} still open`);
   });
@@ -174,9 +178,16 @@ export function readiness(
 
   const b = inputs.business ?? {};
   const business = lane();
-  item(business, "Business entity", [b.entity], () => done(b.entity!.value, "No business entity yet"));
-  item(business, "EIN", [b.ein], () => done(b.ein!.value, "No EIN yet"));
-  item(business, "Business bank account", [b.bank_account], () => done(b.bank_account!.value, "No business bank account yet"));
+  // one item, as the sources list it (BC §8.2, spec §8): ready when all three are done; the blocker names what is missing
+  item(business, "Business entity, EIN and bank account", [b.entity, b.ein, b.bank_account], () => {
+    const parts: [boolean, string][] = [
+      [b.entity!.value, "business entity"],
+      [b.ein!.value, "EIN"],
+      [b.bank_account!.value, "business bank account"],
+    ];
+    const missing = parts.flatMap(([ok, part]) => (ok ? [] : [part]));
+    return missing.length === 0 ? READY : blocker(`No ${missing.length === 1 ? missing[0] : `${missing.slice(0, -1).join(", ")} or ${missing.at(-1)}`} yet`);
+  });
   item(business, "Address and phone consistent", [b.address_phone_consistent], () =>
     done(b.address_phone_consistent!.value, "Address and phone are not consistent everywhere yet"),
   );

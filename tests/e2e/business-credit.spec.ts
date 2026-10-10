@@ -149,7 +149,7 @@ test.describe.serial("business credit tradelines", () => {
     const items = (lane: string, list: string) => card.getByRole("region", { name: lane }).getByRole("list", { name: list }).getByRole("listitem");
     await expect(items("Personal: 0 of 8 ready", "Blockers")).toHaveText(["No soft-pull authorization on file"]);
     await expect(items("Personal: 0 of 8 ready", "Not judged yet")).toContainText(["Total utilization: not entered yet", "Debt-to-income: needs a chosen lender"]);
-    await expect(items("Business: 0 of 8 ready", "Blockers")).toHaveText(["1 verified tradeline, 2 needed", "No business bureau score on file yet"]);
+    await expect(items("Business: 0 of 6 ready", "Blockers")).toHaveText(["1 verified tradeline, 2 needed", "No business bureau score on file yet"]);
 
     const form = await expand(page, "Update the checklist inputs");
     await form.getByLabel("Total utilization (%)").fill("150");
@@ -157,23 +157,44 @@ test.describe.serial("business credit tradelines", () => {
     await expect(form.getByText("Enter a number from 0 to 100")).toBeVisible();
     await expect(form.getByLabel("Total utilization (%)")).toBeFocused();
 
+    // a blank score with its bureau and model is refused on the score, and nothing is saved
     await form.getByLabel("Total utilization (%)").fill("31");
+    await form.getByLabel("Score bureau").selectOption({ label: "Experian" });
+    await form.getByLabel("Score model").fill("FICO 8");
+    await form.getByRole("button", { name: "Save inputs" }).click();
+    await expect(form.getByText("Enter the score as a whole number")).toBeVisible();
+    await expect(form.getByLabel("Score", { exact: true })).toBeFocused();
+    await expect(items("Personal: 0 of 8 ready", "Blockers")).toHaveText(["No soft-pull authorization on file"]);
+
+    await form.getByLabel("Score", { exact: true }).fill("712");
     await form.getByLabel("Business entity formed").selectOption({ label: "Yes" });
     await form.getByLabel("EIN issued").selectOption({ label: "Yes" });
+    await form.getByLabel("Business bank account open").selectOption({ label: "Yes" });
     await form.getByLabel("Hard inquiries in the last 12 months").fill("2");
     await form.getByRole("button", { name: "Save inputs" }).click();
     await expect(form.getByRole("status")).toHaveText("Saved the readiness inputs.");
+    const asOf = String.raw`\(as of [A-Z][a-z]{2} \d{1,2}, \d{4}\)$`;
     await expect(items("Personal: 0 of 8 ready", "Blockers")).toHaveText(["Total utilization is 31%, above 30%", "No soft-pull authorization on file"]);
-    await expect(items("Personal: 0 of 8 ready", "Shown without pass or fail")).toHaveText([/^Hard inquiries in the last 12 months: 2 \(as of [A-Z][a-z]{2} \d{1,2}, \d{4}\)$/]);
-    await expect(items("Business: 2 of 8 ready", "Blockers")).toHaveText(["1 verified tradeline, 2 needed", "No business bureau score on file yet"]);
+    await expect(items("Personal: 0 of 8 ready", "Shown without pass or fail")).toHaveText([
+      new RegExp(`^Hard inquiries in the last 12 months: 2 ${asOf}`),
+      new RegExp(`^Score on file: 712, Experian, FICO 8 ${asOf}`),
+    ]);
+    await expect(items("Business: 1 of 6 ready", "Blockers")).toHaveText(["1 verified tradeline, 2 needed", "No business bureau score on file yet"]);
     await expect(card).not.toContainText(/out of 100|\/100|percent/i);
     await axe(page);
+
+    // clearing the saved score
+    await form.getByRole("checkbox", { name: "Clear the saved value of Score" }).check();
+    await form.getByRole("button", { name: "Save inputs" }).click();
+    await expect(items("Personal: 0 of 8 ready", "Shown without pass or fail")).toHaveText([new RegExp(`^Hard inquiries in the last 12 months: 2 ${asOf}`)]);
+    await expect(form.getByRole("checkbox", { name: "Clear the saved value of Score" })).toHaveCount(0);
+    await expect(form.getByLabel("Score", { exact: true })).toHaveAccessibleDescription("Not entered yet");
 
     // the same checklist on the contact
     await page.getByRole("region", { name: "Details" }).getByRole("link", { name: "Robin Credit" }).click();
     await hydrated(page);
     const contactCard = page.getByRole("region", { name: "Readiness checklist" });
-    await expect(contactCard.getByRole("region", { name: "Business: 2 of 8 ready" })).toBeVisible();
+    await expect(contactCard.getByRole("region", { name: "Business: 1 of 6 ready" })).toBeVisible();
     await expect(contactCard.getByRole("region", { name: "Personal: 0 of 8 ready" }).getByRole("list", { name: "Blockers" })).toContainText("Total utilization is 31%, above 30%");
     await axe(page);
   });

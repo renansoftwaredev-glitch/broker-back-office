@@ -58,9 +58,9 @@ test("with every rule met, each lane is all ready and the lane text is N of M", 
   const result = readiness(allReady, readyFacts, TODAY);
   expect(result.label).toBe(READINESS_LABEL);
   expect(result.personal).toMatchObject({ ready: 8, total: 8, blockers: [], notYet: [], stale: [] });
-  expect(result.business).toMatchObject({ ready: 8, total: 8, blockers: [], notYet: [], stale: [] });
+  expect(result.business).toMatchObject({ ready: 6, total: 6, blockers: [], notYet: [], stale: [] });
   expect(laneText("Personal", result.personal)).toBe("Personal: 8 of 8 ready");
-  expect(laneText("Business", readiness({}, facts, TODAY).business)).toBe("Business: 0 of 8 ready");
+  expect(laneText("Business", readiness({}, facts, TODAY).business)).toBe("Business: 0 of 6 ready");
 });
 
 test("utilization is ready at 30% and a blocker at 31%", () => {
@@ -95,7 +95,7 @@ test("hard inquiries, recent accounts, score and years show without pass or fail
     readyFacts,
     TODAY,
   );
-  expect([without.personal.ready, without.personal.total, without.business.ready, without.business.total]).toEqual([8, 8, 8, 8]);
+  expect([without.personal.ready, without.personal.total, without.business.ready, without.business.total]).toEqual([8, 8, 6, 6]);
   expect(labels(without.personal)).toEqual([]);
   expect(labels(without.business)).toEqual([]);
 });
@@ -109,11 +109,18 @@ test("an input 31 days old needs refresh and is not ready", () => {
     TODAY,
   );
   expect(result.personal).toMatchObject({ ready: 7, total: 8, blockers: [], stale: ["Total utilization: needs refresh"] });
-  expect(result.business).toMatchObject({ ready: 7, total: 8, stale: ["EIN: needs refresh", "Years in business: needs refresh"] });
+  expect(result.business).toMatchObject({ ready: 5, total: 6, stale: ["Business entity, EIN and bank account: needs refresh", "Years in business: needs refresh"] });
   // a stale input is not judged, even when its value would be a blocker
   expect(readiness({ personal: { total_utilization: old(0.9) } }, facts, TODAY).personal.blockers).not.toContain("Total utilization is 90%, above 30%");
   // the refresh age is a setting
   expect(readiness({ personal: { total_utilization: old(0.1) } }, facts, TODAY, { minVerified: 2, refreshDays: 31 }).personal.stale).toEqual([]);
+});
+
+test("the report review is judged by the review date itself, not by when it was entered", () => {
+  const review = (reviewedOn: string) =>
+    readiness({ personal: { ...allReady.personal, report_reviewed_on: now(reviewedOn) } }, readyFacts, TODAY).personal;
+  expect(review("2026-09-09")).toMatchObject({ ready: 8, stale: [] }); // reviewed 30 days ago, entered today
+  expect(review("2026-09-08")).toMatchObject({ ready: 7, stale: ["Report reviewed and errors disputed: needs refresh"] }); // 31 days ago
 });
 
 test("an input not entered yet is not judged", () => {
@@ -129,7 +136,17 @@ test("an input not entered yet is not judged", () => {
   ]);
   expect(personal.blockers).toEqual(["No soft-pull authorization on file"]);
   expect(business.blockers).toEqual(["0 verified tradelines, 2 needed", "No business bureau score on file yet"]);
-  expect(business.notYet).toHaveLength(6);
+  expect(business.notYet).toEqual([
+    "Business entity, EIN and bank account: not entered yet",
+    "Address and phone consistent: not entered yet",
+    "D-U-N-S number: not entered yet",
+    "Payments past terms: not entered yet",
+  ]);
+  // a cleared input (null) is not entered either
+  expect(readiness({ personal: { total_utilization: null }, business: { ...allReady.business, ein: null } }, readyFacts, TODAY)).toMatchObject({
+    personal: { notYet: expect.arrayContaining(["Total utilization: not entered yet"]) },
+    business: { ready: 5, notYet: ["Business entity, EIN and bank account: not entered yet"] },
+  });
 });
 
 test("debt-to-income waits for a chosen lender, then compares with its stored maximum", () => {
@@ -154,12 +171,12 @@ test("minimum income compares only with the chosen lender's stored minimum", () 
 test("business: two verified tradelines are ready, one is a blocker", () => {
   const business = (verifiedTradelines: number, minVerified?: number) =>
     readiness(allReady, { ...readyFacts, verifiedTradelines }, TODAY, minVerified === undefined ? undefined : { minVerified, refreshDays: 30 }).business;
-  expect(business(2)).toMatchObject({ ready: 8, blockers: [] });
-  expect(business(1)).toMatchObject({ ready: 7, blockers: ["1 verified tradeline, 2 needed"] });
+  expect(business(2)).toMatchObject({ ready: 6, blockers: [] });
+  expect(business(1)).toMatchObject({ ready: 5, blockers: ["1 verified tradeline, 2 needed"] });
   expect(business(2, 3).blockers).toEqual(["2 verified tradelines, 3 needed"]); // the count is a setting
 });
 
-test("business: entity, EIN, bank account, address and phone, D-U-N-S, a bureau score and payments past terms", () => {
+test("business: the sources' six items, entity, EIN and bank account being one", () => {
   const business = readiness(
     {
       business: {
@@ -175,15 +192,22 @@ test("business: entity, EIN, bank account, address and phone, D-U-N-S, a bureau 
     TODAY,
   ).business;
   expect(business.blockers).toEqual([
-    "No business entity yet",
-    "No EIN yet",
-    "No business bank account yet",
+    "No business entity, EIN or business bank account yet",
     "Address and phone are not consistent everywhere yet",
     "No D-U-N-S number issued yet",
     "No business bureau score on file yet",
     "1 payment past terms",
   ]);
-  expect(business).toMatchObject({ ready: 1, total: 8 }); // the verified tradelines
+  expect(business).toMatchObject({ ready: 1, total: 6 }); // the verified tradelines
+});
+
+test("entity, EIN and bank account are ready only when all three are, and the blocker names the missing parts", () => {
+  const first = (entity: boolean, ein: boolean, bank: boolean) =>
+    readiness({ business: { ...allReady.business, entity: now(entity), ein: now(ein), bank_account: now(bank) } }, readyFacts, TODAY).business;
+  expect(first(true, true, true)).toMatchObject({ ready: 6, blockers: [] });
+  expect(first(true, false, false)).toMatchObject({ ready: 5, blockers: ["No EIN or business bank account yet"] });
+  expect(first(true, true, false).blockers).toEqual(["No business bank account yet"]);
+  expect(first(false, true, true).blockers).toEqual(["No business entity yet"]);
 });
 
 test("the result is counts and words, never a number out of 100", () => {
@@ -213,42 +237,31 @@ describe("saveReadinessInputs", () => {
     vi.setSystemTime(new Date("2026-10-09T03:30:00Z")); // 22:30 on Oct 8 in Chicago
     fake.reset();
     fake.ok("clients.select", { timezone: "America/Chicago" });
-    fake.ok("readiness_inputs.select", { inputs: { personal: { total_utilization: { value: 0.5, as_of: "2026-09-01" }, open_errors: { value: 2, as_of: "2026-09-01" } } } });
-    fake.ok("readiness_inputs.upsert", [{ contact_id: 5 }]);
+    fake.ok("rpc.save_readiness_inputs", 12);
   });
   afterEach(() => vi.useRealTimers());
 
   const save = (inputs: unknown) => saveReadinessInputs({ client_id: 7, contact_id: 5, inputs });
+  const bad = async (inputs: unknown) => {
+    const result = await save(inputs);
+    expect(result.ok).toBe(false);
+    return result.ok ? {} : (result.fieldErrors ?? {});
+  };
 
-  test("merges the entered inputs over the stored ones, one row per contact, in the signed-in user's name", async () => {
+  test("sends the entered inputs to save_readiness_inputs, which merges them lane by lane in the database (FR38)", async () => {
     const entered = { personal: { total_utilization: { value: 0.2, as_of: "2026-10-08" } }, business: { ein: { value: true, as_of: "2026-10-08" } } };
     expect(await save(entered)).toEqual({ ok: true, data: { contact_id: 5 } });
-    const call = fake.one("readiness_inputs.upsert");
-    expect(call.payload).toEqual({
-      client_id: 7,
-      contact_id: 5,
-      updated_by: "user-1",
-      inputs: {
-        personal: { total_utilization: { value: 0.2, as_of: "2026-10-08" }, open_errors: { value: 2, as_of: "2026-09-01" } },
-        business: { ein: { value: true, as_of: "2026-10-08" } },
-      },
-    });
-    expect(call.options).toEqual({ onConflict: "client_id,contact_id" });
-    expect(fake.one("readiness_inputs.select").filters).toEqual(expect.arrayContaining([["match", { client_id: 7, contact_id: 5 }]]));
+    expect(fake.one("rpc.save_readiness_inputs").payload).toEqual({ p_client_id: 7, p_contact_id: 5, p_inputs: entered });
+    expect(fake.all("readiness_inputs.select")).toEqual([]); // no read, merge and write in TypeScript
+    expect(fake.all("readiness_inputs.upsert")).toEqual([]);
   });
 
-  test("a first save has nothing to merge with", async () => {
-    fake.ok("readiness_inputs.select", null);
-    await save({ business: { duns_issued: { value: false, as_of: "2026-10-08" } } });
-    expect(fake.one("readiness_inputs.upsert").payload).toMatchObject({ inputs: { business: { duns_issued: { value: false, as_of: "2026-10-08" } } } });
+  test("a cleared input goes as null, for the database to drop", async () => {
+    await save({ personal: { score: null } });
+    expect(fake.one("rpc.save_readiness_inputs").payload).toEqual({ p_client_id: 7, p_contact_id: 5, p_inputs: { personal: { score: null } } });
   });
 
   test("validates every input before any call: ranges, whole numbers, dates and unknown keys", async () => {
-    const bad = async (inputs: unknown) => {
-      const result = await save(inputs);
-      expect(result.ok).toBe(false);
-      return result.ok ? {} : (result.fieldErrors ?? {});
-    };
     expect(await bad({ personal: { total_utilization: { value: 1.2, as_of: "2026-10-08" } } })).toEqual({ "inputs.personal.total_utilization.value": "Enter a number from 0 to 100" });
     expect(await bad({ personal: { open_errors: { value: 1.5, as_of: "2026-10-08" } } })).toEqual({ "inputs.personal.open_errors.value": "Enter a whole number, 0 or more" });
     expect(await bad({ personal: { open_errors: { value: 1, as_of: "Oct 8" } } })).toEqual({ "inputs.personal.open_errors.as_of": "Use a date" });
@@ -257,10 +270,25 @@ describe("saveReadinessInputs", () => {
     expect(fake.calls).toEqual([]);
   });
 
+  test("a blank score with its bureau and model is refused on the score, and nothing is saved", async () => {
+    expect(await bad({ personal: { score: { value: { score: "", bureau: "Experian", model: "FICO 8" }, as_of: "2026-10-08" } } })).toEqual({
+      "inputs.personal.score.value.score": "Enter the score as a whole number",
+    });
+    expect(fake.calls).toEqual([]);
+  });
+
   test("an input dated after the client's today is refused", async () => {
     const result = await save({ business: { ein: { value: true, as_of: "2026-10-09" } } }); // still Oct 8 in Chicago
     expect(result).toMatchObject({ ok: false, fieldErrors: { as_of: "Use today or an earlier date" } });
-    expect(fake.all("readiness_inputs.upsert")).toEqual([]);
+    expect(fake.all("rpc.save_readiness_inputs")).toEqual([]);
+  });
+
+  test("a report reviewed after the client's today is refused on its field", async () => {
+    expect(await bad({ personal: { report_reviewed_on: { value: "2026-10-09", as_of: "2026-10-08" } } })).toEqual({
+      "inputs.personal.report_reviewed_on.value": "Use today or an earlier date",
+    });
+    expect(fake.all("rpc.save_readiness_inputs")).toEqual([]);
+    expect(await save({ personal: { report_reviewed_on: { value: "2026-10-08", as_of: "2026-10-08" } } })).toEqual({ ok: true, data: { contact_id: 5 } });
   });
 
   test("nothing entered is refused", async () => {
@@ -269,12 +297,15 @@ describe("saveReadinessInputs", () => {
   });
 
   test("database refusals are plain words", async () => {
-    fake.fail("readiness_inputs.upsert", { code: "23503", message: "raw" });
-    expect(await save({ business: { ein: { value: true, as_of: "2026-10-08" } } })).toEqual({ ok: false, error: "A linked record does not exist for this client." });
-    fake.fail("readiness_inputs.upsert", { code: "CR020", message: "raw" });
-    expect(await save({ business: { ein: { value: true, as_of: "2026-10-08" } } })).toEqual({ ok: false, error: "Sensitive number: store it in the vault" });
+    const one = { business: { ein: { value: true, as_of: "2026-10-08" } } };
+    fake.fail("rpc.save_readiness_inputs", { code: "23503", message: "raw" });
+    expect(await save(one)).toEqual({ ok: false, error: "A linked record does not exist for this client." });
+    fake.fail("rpc.save_readiness_inputs", { code: "CR020", message: "raw" });
+    expect(await save(one)).toEqual({ ok: false, error: "Sensitive number: store it in the vault" });
+    fake.ok("rpc.save_readiness_inputs", null);
+    expect(await save(one)).toEqual({ ok: false, error: "Contact not found." });
     fake.ok("clients.select", null);
-    expect(await save({ business: { ein: { value: true, as_of: "2026-10-08" } } })).toEqual({ ok: false, error: "Client not found." });
+    expect(await save(one)).toEqual({ ok: false, error: "Client not found." });
   });
 });
 

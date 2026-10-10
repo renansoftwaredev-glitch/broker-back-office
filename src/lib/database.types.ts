@@ -1082,6 +1082,9 @@ isOneToOne: false
 "remove_member":
 { Args: { "p_member_id": number }; Returns: undefined
                            },
+"save_readiness_inputs":
+{ Args: { "p_client_id": number,"p_contact_id": number,"p_inputs": Json }; Returns: number
+                           },
 "search_contacts":
 { Args: { "p_client_id": number,"p_page": number,"p_q": string,"p_tag": string }; Returns: {
               "email": string,"first_name": string,"id": number,"last_name": string,"phone": string,"source": string,"tags": (string)[]
