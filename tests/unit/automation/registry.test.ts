@@ -239,7 +239,7 @@ describe("params are never changed", () => {
 
   test("every core action has a sample", () => expect([...new Set(CORE_ACTION_SAMPLES.map(([kind]) => kind))].sort()).toEqual(ACTIONS.map((spec) => spec.kind).sort()));
 
-  test("a value with spaces around it is refused with a plain message, never trimmed", () => {
+  test("a key or tag with spaces around it is refused with a plain message, never trimmed", () => {
     const refused = (kind: string, value: unknown, trigger = false) => {
       const result = (trigger ? triggerSpec(kind) : actionSpec(kind))?.params.safeParse(value);
       return result?.success === false ? result.error.issues[0]?.message : "accepted";
@@ -249,9 +249,51 @@ describe("params are never changed", () => {
     expect(refused("contact.tag_added", { tag: " vip" }, true)).toBe("Remove the spaces around the tag");
     expect(refused("opportunity.stage_entered", { pipeline_key: " sales" }, true)).toBe("Remove the spaces around the pipeline");
     expect(refused("move_stage", { pipeline_key: "sales", stage_key: "won " })).toBe("Remove the spaces around the stage");
-    expect(refused("send_email", { subject: " Hi", body: "Hello" })).toBe("Remove the spaces around the subject");
+    expect(refused("set_field", { object: "contact", key: " a2p_status", value: "x" })).toBe("Remove the spaces around the field");
+    expect(refused("create_deal", { name: "Deal", pipeline_key: "sales ", stage_key: "new" })).toBe("Remove the spaces around the pipeline");
     expect(refused("add_tag", { tag: "   " })).toBe("Enter a tag");
     expect(refused("add_tag", { tag: "" })).toBe("Enter a tag");
+  });
+});
+
+describe("free text keeps its spacing (EN21)", () => {
+  // Stored exactly as typed: leading and trailing whitespace is normal, a blank is not.
+  const FREE_TEXT: [string, unknown][] = [
+    ["send_email", { subject: " Hi there ", body: "Hello\n" }],
+    ["send_email", { subject: "Hi", body: "  Hello,\n\nSee you soon.\r\n" }],
+    ["send_sms", { body: "Hello \n" }],
+    ["create_task", { title: " Call back " }],
+    ["add_note", { text: "\n  Called, no answer\n" }],
+    ["set_field", { object: "contact", key: "notes", value: " kept as typed " }],
+    ["create_deal", { name: " Web lead " }],
+  ];
+
+  test.each(FREE_TEXT)("%s accepts it and returns it unchanged", (kind, sample) => {
+    const result = actionSpec(kind)?.params.safeParse(sample);
+    expect(result?.success).toBe(true);
+    expect(result?.success && result.data).toEqual(sample);
+  });
+
+  test("a blank is still refused where the text is required", () => {
+    const first = (kind: string, value: unknown) => {
+      const result = actionSpec(kind)?.params.safeParse(value);
+      return result?.success === false ? result.error.issues[0]?.message : "accepted";
+    };
+    expect(first("send_email", { subject: "Hi", body: " \n " })).toBe("Enter the message");
+    expect(first("send_email", { subject: "", body: "Hello" })).toBe("Enter a subject");
+    expect(first("send_sms", { body: "\n" })).toBe("Enter the message");
+    expect(first("create_task", { title: "   " })).toBe("Enter a title");
+    expect(first("add_note", { text: "" })).toBe("Enter a note");
+  });
+
+  test("the length limit still applies", () => {
+    expect(actionSpec("send_sms")?.params.safeParse({ body: `${"x".repeat(1_599)}\n` }).success).toBe(true);
+    expect(actionSpec("send_sms")?.params.safeParse({ body: `${"x".repeat(1_600)}\n` }).success).toBe(false);
+  });
+
+  test("a tag is still matched exactly, so spaces around it are refused", () => {
+    expect(actionSpec("add_tag")?.params.safeParse({ tag: " vip " }).success).toBe(false);
+    expect(actionSpec("add_tag")?.params.safeParse({ tag: "vip" }).success).toBe(true);
   });
 });
 

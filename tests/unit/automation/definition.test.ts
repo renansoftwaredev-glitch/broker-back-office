@@ -195,6 +195,14 @@ describe("parseDefinition", () => {
     expect(errorsOf(empty)[0]).toMatchObject({ code: "INVALID_PARAMS", message: "Enter a tag" });
   });
 
+  test("a message body ending in a newline passes strict, and is stored as typed (EN21)", () => {
+    const body = "Hi {{contact.first_name}},\n\nThanks for getting in touch.\n";
+    const r = parseDefinition(wf([a("send_email", { subject: " Hello ", body }, { purpose: "transactional" })]), "strict");
+    expect(r.ok && r.def.nodes[0]).toMatchObject({ params: { subject: " Hello ", body } });
+    expect(parseDefinition(wf([a("add_tag", { tag: " vip " })]), "strict").ok).toBe(false);
+    expect(errorsOf(parseDefinition(wf([a("add_tag", { tag: " vip " })]), "strict"))[0]).toMatchObject({ code: "INVALID_PARAMS", message: "Remove the spaces around the tag" });
+  });
+
   test("a half-filled step is storable as a draft", () => {
     expect(parseDefinition(wf([{ id: "n_half001", type: "action", kind: "", params: undefined }]), "draft").ok).toBe(true);
     expect(parseDefinition(wf([{ id: "n_half001", type: "action", kind: "send_email", params: { subject: "Hi" } }]), "draft").ok).toBe(true);

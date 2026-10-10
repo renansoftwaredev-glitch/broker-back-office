@@ -3,14 +3,13 @@
 import { z } from "zod";
 import { type ActionSpec, type ConnectorKey, defineAction, defineTrigger, type TriggerSpec } from "./registry";
 
-// A trigger's params are matched exactly in SQL (params <@ match), and a step's values are stored as typed, so a schema never changes a
-// value: one with spaces around it is refused, not trimmed (EN20).
-const exact = (what: string, verb: "Enter" | "Choose") =>
-  z
-    .string(`${verb} ${what}`)
-    .refine((value) => value.trim() !== "", `${verb} ${what}`)
-    .refine((value) => value === value.trim(), `Remove the spaces around ${what.replace(/^an? /, "the ")}`);
-const text = (what: string, max: number) => exact(what, "Enter").max(max, `Use ${max} characters or fewer`);
+// A schema never changes a value (no trim). Free text is stored exactly as typed, so only a blank is refused; a body ending in a newline is normal (EN21).
+const filled = (what: string, verb: "Enter" | "Choose") => z.string(`${verb} ${what}`).refine((value) => value.trim() !== "", `${verb} ${what}`);
+const text = (what: string, max: number) => filled(what, "Enter").max(max, `Use ${max} characters or fewer`);
+// A key or tag is matched or looked up exactly (a trigger's params in SQL, params <@ match), so one with spaces around it would never
+// match: it is refused, not trimmed (EN20, EN21).
+const exact = (what: string, verb: "Enter" | "Choose") => filled(what, verb).refine((value) => value === value.trim(), `Remove the spaces around ${what.replace(/^an? /, "the ")}`);
+const tag = () => exact("a tag", "Enter").max(50, "Use 50 characters or fewer");
 const key = (what: string) => exact(what, "Choose");
 const userId = z.guid("Choose a person"); // guid, not uuid: a fixture user like 1111…1111 is a real member id
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 07:00");
@@ -118,7 +117,7 @@ const coreActions: ActionSpec[] = [
     connector: "core",
     group: "Records",
     label: "Add a tag",
-    params: z.strictObject({ tag: text("a tag", 50) }),
+    params: z.strictObject({ tag: tag() }),
     delivery: "internal",
     defaultOnFail: "stop",
     fields: [{ key: "tag", label: "Tag", input: "tag" }],
@@ -129,7 +128,7 @@ const coreActions: ActionSpec[] = [
     connector: "core",
     group: "Records",
     label: "Remove a tag",
-    params: z.strictObject({ tag: text("a tag", 50) }),
+    params: z.strictObject({ tag: tag() }),
     delivery: "internal",
     defaultOnFail: "stop",
     fields: [{ key: "tag", label: "Tag", input: "tag" }],
@@ -217,7 +216,7 @@ const coreTriggers: TriggerSpec[] = [
     connector: "core",
     label: "Tag added",
     subjects: ["contact"],
-    params: z.strictObject({ tag: text("a tag", 50).optional() }),
+    params: z.strictObject({ tag: tag().optional() }),
     fields: [{ key: "tag", label: "Only this tag (optional)", input: "tag", help: "Empty starts it for any tag." }],
     describe: ({ tag }) => (tag ? `The tag "${tag}" is added to a contact` : "Any tag is added to a contact"),
   }),
@@ -226,7 +225,7 @@ const coreTriggers: TriggerSpec[] = [
     connector: "core",
     label: "Tag removed",
     subjects: ["contact"],
-    params: z.strictObject({ tag: text("a tag", 50).optional() }),
+    params: z.strictObject({ tag: tag().optional() }),
     fields: [{ key: "tag", label: "Only this tag (optional)", input: "tag", help: "Empty starts it for any tag." }],
     describe: ({ tag }) => (tag ? `The tag "${tag}" is removed from a contact` : "Any tag is removed from a contact"),
   }),
