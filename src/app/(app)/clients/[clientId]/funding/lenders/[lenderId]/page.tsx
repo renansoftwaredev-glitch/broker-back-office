@@ -11,7 +11,7 @@ import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load"
 import { getClientTeam } from "@/lib/data/team";
 import { contactName } from "@/lib/format";
 import { LENDER_CLASS_LABELS } from "@/lib/funding/authorizations";
-import { CHANNEL_LABELS, type Channel, CRITERIA_COLUMNS, dayWords, type LenderClass, NOT_STATED, turnTimeWords, yesNo } from "@/lib/funding/lenders";
+import { CHANNEL_LABELS, type Channel, CRITERIA_COLUMNS, dayWords, type LenderClass, NOT_STATED, programHref, turnTimeWords, yesNo } from "@/lib/funding/lenders";
 import type { LenderStatus } from "@/lib/funding/match";
 import { createServerSupabase } from "@/lib/supabase/server";
 import type { VaultClass } from "@/lib/vault/files";
@@ -43,7 +43,7 @@ export default async function LenderPage({ params }: PageProps<"/clients/[client
       )
       .match({ ...mine, id })
       .maybeSingle(),
-    supabase.from("lender_programs").select("id, name").match({ ...mine, lender_id: id }).order("name"),
+    supabase.from("lender_programs").select("id, key, name").match({ ...mine, lender_id: id }).order("name"),
     supabase.from("lender_agreements").select(AGREEMENT_COLUMNS).match({ ...mine, lender_id: id }).order("id"),
     supabase.from("lender_criteria").select(CRITERIA_COLUMNS).match({ ...mine, lender_id: id }).order("product"),
     supabase.from("contacts").select("id, first_name, last_name, email, phone, tags").match(mine).contains("tags", ["lender_contact"]).order("first_name"),
@@ -102,7 +102,7 @@ export default async function LenderPage({ params }: PageProps<"/clients/[client
         </AppLink>
         <h1 className="page-title min-w-0 break-words">{lender.name}</h1>
         <p className="text-sm">
-          <LenderStatusText status={status} hasActiveAgreement={hasActiveAgreement} />
+          <LenderStatusText status={status} hasActiveAgreement={hasActiveAgreement} joinHref={programs[0] ? programHref(client.id, programs[0].key) : null} />
         </p>
       </div>
 

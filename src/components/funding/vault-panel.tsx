@@ -39,6 +39,7 @@ export function VaultPanel({
   values,
   canOpen,
   classes,
+  valueKinds = VALUE_KINDS,
 }: {
   clientId: number;
   contactId: number | null;
@@ -47,6 +48,7 @@ export function VaultPanel({
   values?: VaultValueRow[]; // left out on a deal: numbers belong to the contact
   canOpen: boolean;
   classes?: readonly VaultClass[]; // the document types an upload offers (all by default)
+  valueKinds?: readonly ValueKind[]; // the kinds of number it offers to save (all by default)
 }) {
   const [item, setItem] = useState<VaultItem | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -59,7 +61,7 @@ export function VaultPanel({
     opener.current?.focus();
   };
   const stored = new Set(values?.filter((v) => !v.disposed).map((v) => v.kind));
-  const kinds = VALUE_KINDS.filter((kind) => canOpen || !stored.has(kind));
+  const kinds = valueKinds.filter((kind) => canOpen || !stored.has(kind));
 
   return (
     <div className="flex flex-col gap-4">

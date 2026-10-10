@@ -11,7 +11,7 @@ import { type LenderInput, loadLenderDirectory, saveLender, setLenderStatus } fr
 import { LENDER_CLASS_LABELS } from "@/lib/funding/authorizations";
 import {
   CHANNEL_LABELS, CHANNELS, CREDENTIALS_HINT, LENDER_CLASSES, LENDER_STATUSES, type LenderClass, type LenderListRow, lenderListWords, lenderStatusWords,
-  STATUS_BUTTONS,
+  programHref, STATUS_BUTTONS,
 } from "@/lib/funding/lenders";
 import type { LenderStatus } from "@/lib/funding/match";
 
@@ -20,13 +20,24 @@ import type { LenderStatus } from "@/lib/funding/match";
 
 const STATUS_ICONS: Record<LenderStatus, LucideIcon> = { prospect: CircleDashed, applying: Hourglass, active: CircleCheck, paused: CirclePause, offboarded: Archive };
 
-// A lender's status: its icon (decorative) and its words.
-export function LenderStatusText({ status, hasActiveAgreement }: { status: LenderStatus; hasActiveAgreement: boolean }) {
+const JOIN = "see how to join";
+
+// A lender's status: its icon (decorative) and its words. A lender not applied to yet links "see how to join" to its program's card on the
+// program hub (`joinHref`, Task 21 M12), when it has a program.
+export function LenderStatusText({ status, hasActiveAgreement, joinHref }: { status: LenderStatus; hasActiveAgreement: boolean; joinHref?: string | null }) {
   const Icon = STATUS_ICONS[status];
+  const words = lenderStatusWords(status, hasActiveAgreement);
   return (
     <span className="inline-flex items-start gap-1.5">
       <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-      {lenderStatusWords(status, hasActiveAgreement)}
+      {joinHref && words.endsWith(JOIN) ? (
+        <span>
+          {words.slice(0, -JOIN.length)}
+          <AppLink href={joinHref}>{JOIN}</AppLink>
+        </span>
+      ) : (
+        words
+      )}
     </span>
   );
 }
@@ -57,7 +68,7 @@ export function LendersTable({ clientId, lenders }: { clientId: number; lenders:
                 </th>
                 <td>{words.kind}</td>
                 <td>
-                  <LenderStatusText status={l.status} hasActiveAgreement={l.hasActiveAgreement} />
+                  <LenderStatusText status={l.status} hasActiveAgreement={l.hasActiveAgreement} joinHref={l.programKey ? programHref(clientId, l.programKey) : null} />
                 </td>
                 <td>{words.channel}</td>
                 <td>{words.turnTime}</td>

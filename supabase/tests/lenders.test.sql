@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(110);
+select plan(123);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -333,6 +333,88 @@ select is((select count(*) from lenders l where l.client_id = (select a from fx)
           + (select count(*) from broker_profiles where client_id = (select a from fx)),
   0::bigint, 'the other agency reads nothing of A''s lenders');
 
+-- ---------------------------------------------------------------- Task 22: Mark submitted moves the tracker deal and adds its follow-up
+-- Fixtures (superuser): A's lender programs pipeline (applying, submitted) and five prospect lenders, each with one program. Greenbox
+-- states "1 business day", Fora 4 hours, OnDeck and Biz2Credit no reply time; each of those has a tracker deal at applying. Kapitus has no
+-- tracker deal yet. A's time zone is UTC, so its local date is today in UTC. The expected dates are computed here, before any role
+-- switch (FC2: authenticated has no usage on private).
+reset role;
+insert into pipelines (client_id, key, name) select a, 'lender_programs', 'Lender programs' from fx;
+insert into pipeline_stages (client_id, pipeline_id, key, name, position)
+  select p.client_id, p.id, v.k, v.n, v.pos from pipelines p, (values ('applying', 'Applying', 3), ('submitted', 'Submitted', 4)) v (k, n, pos)
+  where p.key = 'lender_programs';
+insert into lenders (client_id, name, class) select a, v.n, 'mca' from fx, (values ('Greenbox Capital'), ('OnDeck'), ('Fora'), ('Biz2Credit'), ('Kapitus')) v (n);
+insert into lender_programs (client_id, lender_id, key, name, reply_hours, reply_text)
+  select l.client_id, l.id, v.k, v.pn, v.h, v.t
+  from lenders l
+  join (values ('Greenbox Capital', 'greenbox_capital_iso', 'Greenbox Capital ISO', null, '1 business day'),
+               ('OnDeck', 'ondeck_partner', 'OnDeck partner program', null, null),
+               ('Fora', 'fora_financial_broker', 'Fora Financial broker program', 4, '4 hours'),
+               ('Biz2Credit', 'biz2credit_partner', 'Biz2Credit partner program', null, null),
+               ('Kapitus', 'kapitus_sales_partner', 'Kapitus Sales Partner', null, null)) v (n, k, pn, h, t) on v.n = l.name;
+insert into opportunities (client_id, pipeline_id, stage_id, name)
+  select p.client_id, s.pipeline_id, s.id, p.name
+  from lender_programs p
+  join pipeline_stages s on s.client_id = p.client_id and s.key = 'applying'
+  where p.key in ('greenbox_capital_iso', 'ondeck_partner', 'fora_financial_broker', 'biz2credit_partner');
+update lender_programs p set opportunity_id = o.id from opportunities o where o.client_id = p.client_id and o.name = p.name;
+
+create temp table pfx as
+select
+  (select id from lender_programs where key = 'greenbox_capital_iso') as greenbox,
+  (select id from lender_programs where key = 'ondeck_partner') as ondeck,
+  (select id from lender_programs where key = 'fora_financial_broker') as fora,
+  (select id from lender_programs where key = 'biz2credit_partner') as biz2credit,
+  (select id from lender_programs where key = 'kapitus_sales_partner') as kapitus,
+  (select opportunity_id from lender_programs where key = 'greenbox_capital_iso') as greenbox_tracker,
+  (select opportunity_id from lender_programs where key = 'fora_financial_broker') as fora_tracker,
+  (select opportunity_id from lender_programs where key = 'biz2credit_partner') as biz2credit_tracker,
+  private.add_business_days((now() at time zone 'UTC')::date, 1) as due1,
+  private.add_business_days((now() at time zone 'UTC')::date, 3) as due3,
+  private.add_business_days((now() at time zone 'America/Chicago')::date, 3) as due3_chicago;
+grant select on pfx to authenticated;
+-- each press's task id, written by its own statement: a query does not see rows a function it calls inserts (its snapshot is older)
+create temp table marked (program text primary key, task bigint);
+grant select, insert on marked to authenticated;
+
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+
+insert into marked select 'greenbox', program_mark_submitted((select greenbox from pfx));
+insert into marked select 'ondeck', program_mark_submitted((select ondeck from pfx));
+insert into marked select 'fora', program_mark_submitted((select fora from pfx));
+select is((select due_at::date from tasks where id = (select task from marked where program = 'greenbox')), (select due1 from pfx),
+  'Greenbox replies within 1 business day');
+select is((select due_at::date from tasks where id = (select task from marked where program = 'ondeck')), (select due3 from pfx),
+  'no stated reply time: 3 business days');
+select is((select s.key from opportunities o join pipeline_stages s on s.id = o.stage_id where o.id = (select greenbox_tracker from pfx)), 'submitted',
+  'the tracker deal moves to Submitted');
+select is((select array[due_at::text, title, assignee_user_id::text] from tasks where opportunity_id = (select greenbox_tracker from pfx)),
+  array[(((select due1 from pfx) + time '17:00') at time zone 'UTC')::text, 'Follow up: Greenbox Capital ISO application', '44444444-4444-4444-4444-444444444444'],
+  'the follow-up is due at 17:00 client-local, names the program and goes to the deal''s owner, else to whoever marked it');
+select is((select due_at from tasks where id = (select task from marked where program = 'fora')), now() + interval '4 hours',
+  'a reply time stated in hours: due that many hours from now (Fora, 4 hours)');
+select is(program_mark_submitted((select greenbox from pfx)), (select id from tasks where opportunity_id = (select greenbox_tracker from pfx)),
+  'pressed again, it returns the open follow-up');
+select is((select count(*) from tasks where opportunity_id = (select greenbox_tracker from pfx))
+          || ':' || (select count(*) from activities where opportunity_id = (select greenbox_tracker from pfx) and type = 'stage_change'),
+  '1:1', 'and adds no second task or stage change');
+select throws_ok($$select program_mark_submitted((select kapitus from pfx))$$, '22023', 'Start the application first.',
+  'a program with no tracker deal is refused');
+
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal1'); end $$;
+select throws_ok($$select program_mark_submitted((select biz2credit from pfx))$$, '42501', null, 'without MFA staff cannot mark a program submitted');
+do $$ begin perform pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2'); end $$;
+select throws_ok($$select program_mark_submitted((select biz2credit from pfx))$$, '42501', 'client not found',
+  'the other agency''s owner cannot mark A''s program');
+select throws_ok($$select program_mark_submitted(999999999)$$, '42501', 'client not found', 'and gets the same answer for a program that does not exist');
+
+reset role;
+update clients set timezone = 'America/Chicago' where id = (select a from fx);
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+insert into marked select 'biz2credit', program_mark_submitted((select biz2credit from pfx));
+select is((select due_at from tasks where id = (select task from marked where program = 'biz2credit')),
+  ((select due3_chicago from pfx) + time '17:00') at time zone 'America/Chicago', 'in Chicago: 3 business days after today there, at 17:00 there');
+
 -- ---------------------------------------------------------------- catalog
 reset role;
 
@@ -374,6 +456,11 @@ select ok((select position('for update' in prosrc) between 1 and position('requi
                   and array_length(string_to_array(prosrc, 'from public.lenders'), 1) = 2
            from pg_proc where oid = 'public.lender_set_status(bigint, text)'::regprocedure),
   'lender_set_status locks the lender row before it checks access, and reads it once');
+-- Task 22
+select ok((select p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig @> array['search_path=""']
+                  and not has_function_privilege('anon', p.oid, 'execute') and has_function_privilege('authenticated', p.oid, 'execute')
+           from pg_proc p where p.oid = 'public.program_mark_submitted(bigint)'::regprocedure),
+  'program_mark_submitted is a postgres-owned definer with an empty search_path, executable by members and not by anon');
 
 select * from finish();
 rollback;

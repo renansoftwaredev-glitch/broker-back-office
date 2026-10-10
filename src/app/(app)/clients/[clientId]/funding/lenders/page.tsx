@@ -19,13 +19,18 @@ export default async function LendersPage({ params }: PageProps<"/clients/[clien
   const mine = { client_id: client.id };
   const [powers, lenderRows, contactRows] = await Promise.all([
     getClientPowers(client.id),
-    supabase.from("lenders").select("id, name, class, status, channel, turn_time_hours, lender_agreements(status)").match(mine).order("name"),
+    supabase
+      .from("lenders")
+      .select("id, name, class, status, channel, turn_time_hours, lender_agreements(status), lender_programs!lender_programs_client_id_lender_id_fkey(key, name)")
+      .match(mine)
+      .order("name"),
     supabase.from("contacts").select("id, first_name, last_name, email, phone").match(mine).contains("tags", ["lender_contact"]).order("first_name"),
   ]);
-  const lenders = rows(lenderRows, "load the lenders").map(({ lender_agreements, ...l }) => ({
+  const lenders = rows(lenderRows, "load the lenders").map(({ lender_agreements, lender_programs, ...l }) => ({
     ...l,
     status: l.status as LenderStatus,
     hasActiveAgreement: lender_agreements.some((a) => a.status === "active"),
+    programKey: lender_programs.toSorted((a, b) => a.name.localeCompare(b.name, "en"))[0]?.key ?? null, // its first program's card on the hub
   }));
   const contacts: ContactOption[] = rows(contactRows, "load the lender contacts").map((c) => ({ id: c.id, name: contactName(c) }));
 

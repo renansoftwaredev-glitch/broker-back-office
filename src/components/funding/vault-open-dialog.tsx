@@ -4,12 +4,15 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { StepUp } from "@/components/funding/step-up";
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
+import { openLastFour } from "@/lib/actions/programs";
 import { openVaultItem } from "@/lib/actions/vault";
 import { fromBase64, unseal } from "@/lib/vault/crypto";
 import { documentContext } from "@/lib/vault/files";
 
-// One vault item to open: a document (downloaded) or a number (shown). `name` is the file name or the kind of number.
-export type VaultItem = { kind: "document" | "value"; id: number; name: string };
+// One vault item to open: a document (downloaded) or a number (shown). `name` is the file name or the kind of number. An application
+// pack (Task 22) asks for `copy` (a Copy button beside the number) and, for a question about the last 4 SSN digits, `lastFour`: the server
+// opens the number as any open and sends back only its last 4 digits.
+export type VaultItem = { kind: "document" | "value"; id: number; name: string; lastFour?: boolean; copy?: boolean };
 
 const REASONS = [
   ["review", "Review"],
@@ -79,10 +82,11 @@ export function VaultOpenDialog({ item, onClose }: { item: VaultItem; onClose: (
     setError(null);
     setFieldErrors({});
     setStatus("Checking your access…");
-    let result: Awaited<ReturnType<typeof openVaultItem>>;
+    let result: Awaited<ReturnType<typeof openVaultItem | typeof openLastFour>>;
     try {
       // no reason chosen: the server answers with "Choose why you are opening it"
-      result = await openVaultItem({ kind: item.kind, id: item.id, reason: reason as Reason, reason_text: reason === "other" ? text : "" });
+      const why = { reason: reason as Reason, reason_text: reason === "other" ? text : "" };
+      result = item.lastFour ? await openLastFour({ id: item.id, ...why }) : await openVaultItem({ kind: item.kind, id: item.id, ...why });
     } catch {
       return stop("Could not reach the server. Check your connection and try again.");
     }
@@ -120,6 +124,15 @@ export function VaultOpenDialog({ item, onClose }: { item: VaultItem; onClose: (
   }
 
   const close = () => dialog.current?.close();
+
+  async function copy(shown: string) {
+    try {
+      await navigator.clipboard.writeText(shown);
+      setStatus("Copied. It is hidden again when you close this.");
+    } catch {
+      setStatus("Could not copy. Select the number and copy it.");
+    }
+  }
 
   return (
     <dialog
@@ -168,7 +181,12 @@ export function VaultOpenDialog({ item, onClose }: { item: VaultItem; onClose: (
       {step === "done" && (
         <div className="mt-4 flex flex-col gap-4">
           {value !== null && <p className="font-mono text-lg tracking-wide break-all">{value}</p>}
-          <div className="flex justify-end">
+          <div className="flex justify-end gap-2">
+            {value !== null && item.copy && (
+              <Button type="button" variant="outline" onClick={() => void copy(value)}>
+                Copy
+              </Button>
+            )}
             <Button type="button" onClick={close} autoFocus>
               Close
             </Button>

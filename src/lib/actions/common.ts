@@ -124,6 +124,27 @@ export const email = z
 
 export const teamMember = z.guid({ error: "Not a team member" }).nullish();
 
+// A real calendar day as YYYY-MM-DD, before 2200; blank is null.
+export const isDay = (text: string) => text >= "0001-01-01" && z.iso.date().safeParse(text).success;
+export const BEFORE_2200 = "Use a date before 2200";
+export const optionalDay = z
+  .string()
+  .trim()
+  .refine((t) => t === "" || isDay(t), "Use a date")
+  .refine((t) => t === "" || t < "2200-01-01", BEFORE_2200)
+  .transform((t) => t || null);
+
+// A whole number from min to max as typed; blank is null.
+export const optionalWhole = (min: number, max: number) =>
+  z
+    .string()
+    .trim()
+    .transform((t, ctx) => {
+      if (t === "") return null;
+      if (!/^\d{1,9}$/.test(t) || Number(t) < min || Number(t) > max) ctx.issues.push({ code: "custom", message: `Enter a whole number from ${min} to ${max}`, input: t });
+      return Number(t);
+    });
+
 export const customInput = z.record(z.string(), z.unknown()).optional();
 
 // Trimmed, non-empty, no repeats.

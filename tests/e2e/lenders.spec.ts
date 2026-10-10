@@ -1,12 +1,15 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import { type Credentials, expand, hydrated, loginWithMfa } from "./helpers";
-import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedFundingLenders } from "./users";
+import { ageMfa, type Credentials, expand, hydrated, localQuery, loginWithMfa, stepUp } from "./helpers";
+import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedFundedDeal, seedFundingLenders } from "./users";
 
 // The lender screens (Funding Task 21, spec §5.3). This spec's own owner and staff member (each with a TOTP factor of their own) join the
 // suite's single agency, with a funding client holding two fictional lenders (seedFundingLenders) and a credit-repair client. Every class,
 // status and channel shows in words; an unstated term reads "not stated"; commission rules show only with money access; staff pause a
-// lender, and the change is audited. No step gives an authorization or sets a legal hold.
+// lender, and the change is audited. Task 22 adds the program hub and the broker profile: the hub groups the 19 programs by their gates
+// (a fictional $120,000 funded deal feeds the figures), a program's application is tracked as a deal, the owner's SSN is revealed as its
+// last 4 digits only after a reason and a fresh code, and the broker kit downloads file by file. No step gives an authorization or sets a
+// legal hold (FR22): nothing to lift in afterAll.
 const ownerEmail = "e2e-lenders-owner@example.com";
 const staffEmail = "e2e-lenders-staff@example.com";
 const CLIENT = "E2E Lenders";
@@ -206,5 +209,170 @@ test.describe.serial("lender screens", () => {
     await expect(sample.getByRole("cell").nth(1)).toHaveText("Offboarded: records kept");
     await open(page, `/agency/audit?client=${clientId}`);
     await expect(page.getByRole("table", { name: "Audit log entries" }).getByText("Changed a lender's status").first()).toBeVisible();
+  });
+
+  // ---------------------------------------------------------------- Task 22: the program hub and the broker profile
+
+  test("the hub groups programs and shows Kapitus's gap in words", async ({ page }) => {
+    await seedFundedDeal(clientId, 12_000_000); // $120,000 funded today
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}`);
+    const nav = page.getByRole("navigation", { name: "Main" });
+    await nav.getByRole("link", { name: "Programs", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/funding/programs$`));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Programs");
+    await expect(nav.getByRole("link", { name: "Programs", exact: true })).toHaveAttribute("aria-current", "page");
+    await hydrated(page);
+    await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Open now", "Gates not published", "Not yet"]);
+
+    const kapitus = page.getByRole("region", { name: "Not yet" }).getByRole("article", { name: "Kapitus Sales Partner" });
+    const gaps = kapitus.getByRole("list", { name: "What is missing" }).getByRole("listitem");
+    await expect(gaps).toHaveText([
+      "needs 12 months in business; the formation date is not on file",
+      "needs $500,000 a month; you funded $120,000 in the last 30 days",
+      "needs business insurance on file",
+      "needs a secure website with a privacy policy",
+    ]);
+    await expect(kapitus.getByRole("link", { name: "https://kapitus.com/partner/sales-partners/" })).toBeVisible();
+    await expect(kapitus.getByText("Last verified Oct 8, 2026")).toBeVisible();
+    await expect(kapitus.getByText("Products this lender offers (from the research): Term loan, Merchant cash advance, Revenue-based financing")).toBeVisible();
+    await expect(kapitus.getByText("Reply time: not stated")).toBeVisible();
+    const greenbox = page.getByRole("region", { name: "Gates not published" }).getByRole("article", { name: "Greenbox Capital ISO" });
+    await expect(greenbox.getByText("Reply time: 1 business day")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Open now" }).getByText("No program has every gate met yet.")).toBeVisible();
+    await axe(page);
+
+    // the broker profile: entered once; the figures beside it are computed, never typed
+    await nav.getByRole("link", { name: "Broker profile", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Broker profile");
+    await hydrated(page);
+    await expect(page.getByText(/Funded in the last 30 days \$120,000 · in 90 days \$120,000/)).toBeVisible();
+    const form = page.getByRole("region", { name: "Details" });
+    await form.getByLabel("Legal name").fill("E2E Funding LLC");
+    await form.getByLabel("Formed on").fill("2020-01-15");
+    await form.getByLabel("Website", { exact: true }).fill("https://example.com");
+    await form.getByLabel("Privacy policy address").fill("https://example.com/privacy");
+    await form.getByLabel("Insurance carrier").fill("Example Mutual");
+    await form.getByLabel("Insurance expires on").fill(`${new Date().getUTCFullYear() + 1}-06-30`);
+    await form.getByLabel("Sales staff").fill("3");
+    await form.getByLabel("References").fill("Sample Capital, Pat Lee, pat@example.com\nDemo Funding, Robin Park, robin@example.com");
+    await form.getByRole("button", { name: "Save profile" }).click();
+    await expect(form.getByRole("status").filter({ hasText: "Saved the broker profile." })).toBeVisible();
+    await expect(page.getByText(/Months in business \d+ · Funded in the last 30 days \$120,000/)).toBeVisible();
+    await axe(page);
+
+    await open(page, `/clients/${clientId}/funding/programs`);
+    await expect(gaps).toHaveText(["needs $500,000 a month; you funded $120,000 in the last 30 days"]);
+
+    // carry 12: "see how to join" leads to the lender's program card on the hub
+    await open(page, `/clients/${clientId}/funding/lenders`);
+    const row = page.getByRole("table", { name: "Lenders" }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Kapitus" }) });
+    await expect(row.getByRole("link", { name: "see how to join" })).toHaveAttribute("href", `/clients/${clientId}/funding/programs#program-kapitus_referral_partner`);
+
+    // a credit-repair client has neither
+    await open(page, `/clients/${creditId}`);
+    for (const name of ["Programs", "Broker profile"]) await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name, exact: true })).toHaveCount(0);
+    expect((await page.goto(`/clients/${creditId}/funding/programs`))?.status()).toBe(404);
+    expect((await page.goto(`/clients/${creditId}/funding/profile`))?.status()).toBe(404);
+  });
+
+  test("starting Greenbox's application tracks it as a deal, and Mark submitted adds the follow-up", async ({ page }) => {
+    await loginWithMfa(page, staff);
+    await open(page, `/clients/${clientId}/funding/programs`);
+    const greenbox = page.getByRole("region", { name: "Gates not published" }).getByRole("article", { name: "Greenbox Capital ISO" });
+    await greenbox.getByRole("button", { name: "Start the application" }).click();
+    await expect(greenbox.getByRole("status").filter({ hasText: "Application started. It is tracked as a deal." })).toBeVisible();
+    await expect(greenbox.getByText("Application: Applying")).toBeVisible();
+    await expect(greenbox.getByText("Adds a follow-up task due when the lender's stated reply time ends (1 business day).")).toBeVisible();
+    await greenbox.getByRole("button", { name: "Mark submitted" }).click();
+    await expect(greenbox.getByRole("status").filter({ hasText: /^Marked submitted\. Follow-up due / })).toBeVisible();
+    await expect(greenbox.getByText("Application: Submitted")).toBeVisible();
+    await expect(greenbox.getByRole("button", { name: "Mark submitted" })).toHaveCount(0);
+
+    await open(page, `/clients/${clientId}/funding/lenders`);
+    const row = page.getByRole("table", { name: "Lenders" }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Greenbox Capital" }) });
+    await expect(row.getByRole("cell").nth(1)).toHaveText("Applying");
+
+    await open(page, `/clients/${clientId}/funding/programs`);
+    await greenbox.getByRole("link", { name: "Submitted" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Greenbox Capital ISO");
+    await expect(page.getByText("Follow up: Greenbox Capital ISO application")).toBeVisible();
+  });
+
+  test("revealing the owner's SSN in Kapitus's pack needs step-up and a reason", async ({ page }) => {
+    test.setTimeout(120_000); // stepUp waits up to 30 seconds for a new code
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/funding/profile`);
+    const vault = page.getByRole("region", { name: "Vault" });
+    await vault.getByText("Save a number", { exact: true }).click();
+    await expect(vault.getByLabel("Kind of number").locator("option")).toHaveText(["Choose a kind", "SSN", "EIN", "Date of birth"]);
+    await vault.getByLabel("Kind of number").selectOption({ label: "SSN" });
+    await vault.getByLabel("Number", { exact: true }).fill("123-45-6789");
+    await vault.getByRole("button", { name: "Save number" }).click();
+    await expect(vault.getByRole("table", { name: "Numbers" }).getByRole("row").filter({ hasText: "SSN" })).toContainText("•••• 6789");
+
+    await ageMfa(page, owner.email); // signed in "long ago": the reveal must ask for a fresh code
+    await open(page, `/clients/${clientId}/funding/programs`);
+    const pack = page.getByRole("article", { name: "Kapitus Sales Partner" }).getByRole("region", { name: "Application pack" });
+    const answer = (label: string) => pack.getByRole("listitem").filter({ has: page.getByText(label, { exact: true }) });
+    await expect(answer("Last 4 digits of the owner's SSN")).toContainText("•••• 6789");
+    await expect(answer("Owner date of birth").getByRole("link", { name: "broker profile" })).toHaveAttribute("href", `/clients/${clientId}/funding/profile`);
+    await expect(answer("Monthly volume with MCA/short-term and Tier 1 lenders")).toContainText("$120,000");
+    await expect(answer("Monthly volume with MCA/short-term and Tier 1 lenders")).toContainText("Total funded in the last 30 days (all lenders)");
+    await expect(answer("Two industry references").getByRole("button", { name: "Copy" })).toBeVisible();
+    await axe(page);
+
+    await answer("Last 4 digits of the owner's SSN").getByRole("button", { name: "Reveal Last 4 digits of the owner's SSN" }).click();
+    const dialog = page.getByRole("dialog", { name: "Reveal Last 4 digits of the owner's SSN" });
+    await dialog.getByRole("button", { name: "Reveal", exact: true }).click();
+    await expect(dialog.getByText("Choose why you are opening it")).toBeVisible();
+    await dialog.getByLabel("Submission to a lender").check();
+    await dialog.getByRole("button", { name: "Reveal", exact: true }).click();
+    await expect(dialog.getByLabel("6-digit code")).toBeFocused(); // the server said STEP_UP
+    await stepUp(page, owner);
+    await expect(dialog.getByText("6789", { exact: true })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Copy" })).toBeVisible();
+    expect(await page.content()).not.toMatch(/123-?45-?6789/); // only the last 4 digits reached the browser
+    const [log] = localQuery<{ reason: string; item_kind: string; refusal: string | null }>(
+      `select reason, item_kind, refusal from public.vault_access_log where client_id = ${clientId} order by id desc limit 1`,
+    );
+    expect(log).toEqual({ reason: "submission", item_kind: "value", refusal: null });
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(dialog).toBeHidden();
+  });
+
+  test("the Ameris kit lists each document for its own download, with no zip", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/funding/profile`);
+    const vault = page.getByRole("region", { name: "Vault" });
+    for (const name of ["W-9 signed.pdf", "Voided check.pdf"]) {
+      await vault.getByText("Upload a document", { exact: true }).click();
+      await expect(vault.getByLabel("Document type")).toHaveValue("broker_kit");
+      await vault.getByLabel("File", { exact: true }).setInputFiles({ name, mimeType: "application/pdf", buffer: PDF });
+      await vault.getByRole("button", { name: "Upload" }).click();
+      await expect(vault.getByRole("status").filter({ hasText: "File saved to the vault." })).toBeVisible();
+      await page.reload();
+      await hydrated(page);
+    }
+    await expect(vault.getByRole("table", { name: "Documents" }).getByRole("rowheader")).toHaveText(["broker-kit-1.pdf", "broker-kit-2.pdf"]);
+
+    await open(page, `/clients/${clientId}/funding/programs`);
+    const ameris = page.getByRole("article", { name: "Ameris Bank Equipment Finance broker program" });
+    await expect(ameris.getByText("Documents it asks for: Voided check, W-9, Driver's license copy")).toBeVisible();
+    await expect(ameris.getByRole("button", { name: /^Download / })).toHaveText(["Download", "Download"]);
+    await expect(ameris.getByRole("button", { name: "Download broker-kit-1.pdf" })).toBeVisible();
+    expect(await ameris.innerText()).not.toMatch(/zip|download all/i);
+
+    await ameris.getByRole("button", { name: "Download broker-kit-2.pdf" }).click();
+    const dialog = page.getByRole("dialog", { name: "Open broker-kit-2.pdf" });
+    await dialog.getByLabel("Submission to a lender").check();
+    const download = page.waitForEvent("download");
+    await dialog.getByRole("button", { name: "Open", exact: true }).click();
+    expect((await download).suggestedFilename()).toBe("broker-kit-2.pdf");
+    await expect(dialog.getByRole("status")).toHaveText("Downloaded broker-kit-2.pdf.");
+    const [log] = localQuery<{ reason: string; item_kind: string; file_name: string }>(
+      `select l.reason, l.item_kind, d.file_name from public.vault_access_log l join public.vault_documents d on d.id = l.item_id where l.client_id = ${clientId} and l.item_kind = 'document' order by l.id desc limit 1`,
+    );
+    expect(log).toEqual({ reason: "submission", item_kind: "document", file_name: "broker-kit-2.pdf" });
   });
 });

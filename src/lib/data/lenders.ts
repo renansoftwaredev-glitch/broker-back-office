@@ -1,10 +1,79 @@
-// The program directory (Funding Task 19) loaded into a funding client's lender tables (Task 21, ruling FR37(b), carry 2). Not a
-// "use server" file: it takes the caller's Supabase client, and an export there would be callable from the browser.
+// The program directory (Funding Task 19) loaded into a funding client's lender tables (Task 21, ruling FR37(b), carry 2), and what the
+// broker profile and the program hub read (Task 22). Not a "use server" file: it takes the caller's Supabase client, and an export there
+// would be callable from the browser.
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { dbFailure, fail } from "@/lib/actions/common";
 import type { Database } from "@/lib/database.types";
-import { DIRECTORY, type DirectoryProgram } from "@/lib/funding/programs";
+import { type BrokerFigures, brokerFigures, DIRECTORY, type DirectoryProgram } from "@/lib/funding/programs";
+import { addDays } from "@/lib/time";
 
 type DbError = { code?: string; message?: string };
+
+// The lender screens, the program hub and the broker profile are for funding clients (their pages answer 404 for any other); an action
+// ends with `refusal` for a client on another pack. A client the caller cannot see reads as no row and goes on to the write, which
+// row-level security refuses as it refuses any other.
+export async function requireFundingClient(db: SupabaseClient<Database>, clientId: number, refusal: string) {
+  const { data: client, error } = await db.from("clients").select("pack_key").eq("id", clientId).maybeSingle();
+  if (error) throw dbFailure(error, "check the client");
+  if (client && client.pack_key !== "funding") throw fail(refusal);
+}
+
+const BROKER_PROFILE_COLUMNS =
+  "legal_name, dba, entity_type, formed_on, address, website, privacy_policy_url, phone, email, sales_staff, states_served, trade_references, insurance_carrier, insurance_expires_on";
+
+// What the broker profile, its computed figures and the application packs read (Task 22, spec §5.2): the profile row (null before it is
+// first saved), the figures (brokerFigures: computed from records, never typed), the active lenders by name, and the broker's own vault
+// items: numbers with no contact, and broker kit documents on no contact or deal. `today` is the client's local date.
+//  * Funded: won deals whose funding pack fields funded_on and funded_amount (cents) are set, as Mark funded writes them (Task 26),
+//    funded in the last 90 days.
+//  * ponytail: submissions are [] until the submissions table exists (Task 23); feed its submitted_at here then.
+export async function loadBroker(db: SupabaseClient<Database>, clientId: number, today: string) {
+  const mine = { client_id: clientId };
+  const [profile, funded, active, values, kit] = await Promise.all([
+    db.from("broker_profiles").select(BROKER_PROFILE_COLUMNS).match(mine).maybeSingle(),
+    db
+      .from("opportunities")
+      .select("funded_on:custom->>funded_on, funded_amount:custom->funded_amount")
+      .match({ ...mine, status: "won" })
+      .gte("custom->>funded_on", addDays(today, -89)),
+    db.from("lenders").select("name").match({ ...mine, status: "active" }).order("name"),
+    db.from("vault_values").select("id, kind, last4, received_on, retain_until, disposed_at").match(mine).is("contact_id", null).order("id"),
+    db
+      .from("vault_documents")
+      .select("id, class, file_name, status, received_on, uploaded_by, retain_until")
+      .match({ ...mine, class: "broker_kit" })
+      .is("contact_id", null)
+      .is("opportunity_id", null)
+      .order("id"),
+  ]);
+  const failed = [profile, funded, active, values, kit].find((result) => result.error);
+  if (failed?.error) {
+    console.error("could not load the broker profile", { code: failed.error.code }); // the code only: a message can carry row values
+    throw new Error("Could not load the broker profile.");
+  }
+  const p = profile.data;
+  const figures: BrokerFigures = brokerFigures(
+    {
+      formed_on: p?.formed_on ?? null,
+      insurance_expires_on: p?.insurance_expires_on ?? null,
+      website: p?.website ?? null,
+      privacy_policy_url: p?.privacy_policy_url ?? null,
+      funded: (funded.data ?? []).flatMap((d) =>
+        typeof d.funded_on === "string" && Number.isSafeInteger(d.funded_amount) ? [{ funded_on: d.funded_on, cents: d.funded_amount as number }] : [],
+      ),
+      submissions: [],
+      activeLenders: active.data?.length ?? 0,
+    },
+    today,
+  );
+  return {
+    profile: p,
+    figures,
+    activeLenders: (active.data ?? []).map((l) => l.name),
+    values: values.data ?? [], // disposed ones too: the profile lists them as disposed of; the packs skip them
+    kit: kit.data ?? [],
+  };
+}
 
 // What the directory becomes: one lender per distinct lender name (status prospect, with its class), one program per directory row and
 // one criteria row per criteria item, each named by its lender until the lender ids are known. Sources are copied as the research gives

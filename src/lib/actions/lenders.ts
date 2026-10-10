@@ -15,7 +15,8 @@ import { MAX_VALUE_CENTS, toCents } from "@/lib/money";
 import { cleanFigure } from "@/lib/proposals/figure";
 import { addDays, localDate } from "@/lib/time";
 import { VAULT_CLASSES } from "@/lib/vault/files";
-import { attempt, begin, dbFailure, fail, invalid, recordId, requiredText, type Supabase, writtenId } from "./common";
+import { requireFundingClient as requirePack } from "@/lib/data/lenders";
+import { attempt, BEFORE_2200, begin, dbFailure, fail, invalid, isDay, optionalDay, optionalWhole, recordId, requiredText, type Supabase, writtenId } from "./common";
 import type { ActionResult } from "./result";
 
 // The lender screens' actions (Funding Task 21, spec §5.3). Members who reach a funding client keep its lenders, agreements and criteria;
@@ -24,30 +25,15 @@ import type { ActionResult } from "./result";
 
 // ---------------------------------------------------------------- fields
 
-// A real calendar day before 2200 (agreements: grow-only retention would keep a mistyped far date forever). Blank is null.
-const isDay = (text: string) => text >= "0001-01-01" && z.iso.date().safeParse(text).success;
-const BEFORE_2200 = "Use a date before 2200";
-const day = z
-  .string()
-  .trim()
-  .refine((t) => t === "" || isDay(t), "Use a date")
-  .refine((t) => t === "" || t < "2200-01-01", BEFORE_2200)
-  .transform((t) => t || null);
+// Dates before 2200: agreements' grow-only retention would keep a mistyped far date forever.
+const day = optionalDay;
 const text = (max: number) =>
   z
     .string()
     .trim()
     .max(max, `Use ${max} characters or fewer`)
     .transform((t) => t || null);
-const whole = (min: number, max: number) =>
-  z
-    .string()
-    .trim()
-    .transform((t, ctx) => {
-      if (t === "") return null;
-      if (!/^\d{1,9}$/.test(t) || Number(t) < min || Number(t) > max) ctx.issues.push({ code: "custom", message: `Enter a whole number from ${min} to ${max}`, input: t });
-      return Number(t);
-    });
+const whole = optionalWhole;
 // Dollars as typed ("$250,000.50") to integer cents.
 const dollars = (min: number) =>
   z
@@ -87,13 +73,8 @@ async function requirePower(supabase: Supabase, clientId: number, power: "admin"
   if (!data?.[0]?.[power]) throw fail(refusal);
 }
 
-// Lenders are for funding clients (the pages answer 404 for any other). A client the caller cannot see reads as no row and goes on to the
-// write, which row-level security refuses as it refuses any other.
-async function requireFundingClient(supabase: Supabase, clientId: number) {
-  const { data: client, error } = await supabase.from("clients").select("pack_key").eq("id", clientId).maybeSingle();
-  if (error) throw dbFailure(error, "check the client");
-  if (client && client.pack_key !== "funding") throw fail("Lenders are for clients on the funding pack.");
-}
+// Lenders are for funding clients (the pages answer 404 for any other).
+const requireFundingClient = (supabase: Supabase, clientId: number) => requirePack(supabase, clientId, "Lenders are for clients on the funding pack.");
 
 // ---------------------------------------------------------------- lenders
 

@@ -679,6 +679,20 @@ export async function seedFundingLenders(clientId: number): Promise<{ active: nu
   return { active, paused };
 }
 
+// A funded deal of `cents`: in the client's business funding pipeline at Funded (won), with the funding pack's funded_on (today in the
+// client's time zone) and funded_amount as Mark funded will write them (Task 26). The broker figures count it (Task 22).
+export async function seedFundedDeal(clientId: number, cents: number): Promise<number> {
+  const admin = adminClient();
+  const client = must(await admin.from("clients").select("timezone").eq("id", clientId).single(), "find the client");
+  const pipeline = must(await admin.from("pipelines").select("id").match({ client_id: clientId, key: "business_funding" }).single(), "find the business funding pipeline");
+  const stage = must(await admin.from("pipeline_stages").select("id").match({ pipeline_id: pipeline.id, key: "funded" }).single(), "find the Funded stage");
+  const row = {
+    client_id: clientId, pipeline_id: pipeline.id, stage_id: stage.id, name: "Funded deal (Demo)", status: "won", closed_at: new Date().toISOString(),
+    custom: { funded_on: localDate(new Date(), client.timezone), funded_amount: cents },
+  };
+  return must(await admin.from("opportunities").insert(row).select("id").single(), "make the funded deal").id;
+}
+
 // ---- local mail catcher (Mailpit, same API on the Inbucket port)
 
 const mailUrl = () => process.env.MAILPIT_URL ?? "http://127.0.0.1:54324";

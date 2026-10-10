@@ -2,10 +2,12 @@
 // A code (a class, a status, a channel, a criterion column) never reaches a screen as itself: each one has its words here, and what a
 // lender or an agreement does not state reads "not stated", never a market figure (spec §5.3; DL §4.2).
 import { formatMoney } from "@/lib/format";
-import { pct } from "@/lib/proposals/figure";
+import { pct, usd } from "@/lib/proposals/figure";
 import { CLASS_LABELS, type VaultClass } from "@/lib/vault/files";
 import { LENDER_CLASS_LABELS } from "./authorizations";
 import { LENDER_STATUS_WORDS, type LenderStatus } from "./match";
+import type { BrokerFigures, Gate, Question } from "./programs";
+import { NO_REPLY_BUSINESS_DAYS } from "./thresholds";
 
 export const NOT_STATED = "not stated";
 
@@ -53,7 +55,11 @@ export type LenderListRow = {
   channel: string | null;
   turn_time_hours: number | null;
   hasActiveAgreement: boolean;
+  programKey?: string | null; // its first program, whose card on the program hub "see how to join" links to (Task 21 M12)
 };
+
+// The program hub's card of a program (Task 22): where "Not applied yet — see how to join" leads.
+export const programHref = (clientId: number, key: string) => `/clients/${clientId}/funding/programs#program-${key}`;
 
 // One row of the lenders list in words (a code the words do not know shows as "not stated", never as itself).
 export const lenderListWords = (l: LenderListRow) => ({
@@ -234,3 +240,136 @@ export function criterionFormValue(key: CriterionKey, value: CriterionValue): st
 // them equal), id, product and sources. Named, so a column added later is not sent until it is listed here.
 export const CRITERIA_COLUMNS =
   "id, product, sources, min_score, score_model, min_months, min_monthly_revenue_cents, min_annual_revenue_cents, min_avg_deposits_cents, min_avg_daily_balance_cents, max_nsfs_90d, max_negative_days_90d, max_positions, entity_types, bankruptcy_rule, excluded_states, excluded_industries, min_amount_cents, max_amount_cents, min_term_months, max_term_months, pull_type, hard_pull_when, required_documents, max_dti_bp, min_annual_income_cents";
+
+// ---------------------------------------------------------------- the program hub and the broker profile (Task 22)
+
+// The hub's own words; each passes claimProblems (a test checks). Gaps are gateGap's sentences, unchanged.
+export const PROGRAM_WORDS = {
+  open: "Open now",
+  notPublished: "Gates not published",
+  notYet: "Not yet",
+  noneOpen: "No program has every gate met yet.",
+  none: "None.",
+  missing: "What is missing",
+  start: "Start the application",
+  startHint: "Tracks the application as a deal in Lender programs; a lender not applied to yet becomes applying.",
+  started: "Application started. It is tracked as a deal.",
+  markSubmitted: "Mark submitted",
+  pack: "Application pack",
+  kitAsked: "Documents it asks for",
+  kitFiles: "Broker kit files, each its own download (every download is recorded)",
+  noKit: "No broker kit files yet — add them on the broker profile",
+} as const;
+export const PRODUCTS_HEADING = "Products this lender offers (from the research)";
+export const NOT_ON_FILE = "Not on file yet — add it on the broker profile";
+export const FUNDED_30D_LABEL = "Total funded in the last 30 days (all lenders)";
+// The tracker deal's stages before Submitted (packs/overlays/funding.json, pipeline lender_programs): Mark submitted is offered there.
+export const BEFORE_SUBMITTED = ["target", "eligibility_check", "applying"] as const;
+
+// The reply time as the lender states it (DL §2.4), else in hours, else "not stated".
+export const replyWords = (hours: number | null, text: string | null) => text?.trim() || turnTimeWords(hours);
+
+// When Mark submitted makes the follow-up due: as program_mark_submitted works it out (a reply time in hours, the text "1 business day",
+// else NO_REPLY_BUSINESS_DAYS).
+export function followUpWords(hours: number | null, text: string | null): string {
+  if (hours !== null || text === "1 business day") return `Adds a follow-up task due when the lender's stated reply time ends (${replyWords(hours, text)}).`;
+  return `Adds a follow-up task due in ${NO_REPLY_BUSINESS_DAYS} business days, at 5 pm (reply time: ${replyWords(hours, text)}).`;
+}
+
+// The broker's computed figures on one line (spec §5.2): never typed.
+export const figureWords = (f: BrokerFigures) =>
+  [
+    `Months in business ${f.monthsInBusiness ?? "not on file"}`,
+    `Funded in the last 30 days ${usd(f.funded30dCents)}`,
+    `in 90 days ${usd(f.funded90dCents)}`,
+    `Submissions in the last 30 days ${f.submissions30d}`,
+    `Lender relationships ${f.lenderRelationships}`,
+  ].join(" · ");
+
+const GATE_KINDS: readonly string[] = ["months_in_business", "monthly_funded_volume_cents", "monthly_submissions", "insurance", "secure_site"];
+// A gate this page cannot read is never met: gateGap says "has a requirement that is not a number".
+const UNREADABLE_GATE: Gate = { kind: "monthly_submissions", value: true, source: "", url: "", verified_on: "" };
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+// lender_programs.gates and .questions as stored (jsonb; the directory load writes them, and a member could write anything).
+export function readGates(value: unknown): Gate[] {
+  if (!Array.isArray(value)) return [UNREADABLE_GATE];
+  return value.map((g) => (isRecord(g) && GATE_KINDS.includes(String(g.kind)) && (typeof g.value === "number" || g.value === true) ? (g as Gate) : UNREADABLE_GATE));
+}
+export const readQuestions = (value: unknown): Question[] =>
+  (Array.isArray(value) ? value : []).filter(
+    (q): q is Question => isRecord(q) && typeof q.key === "string" && typeof q.label === "string" && typeof q.profile_field === "string",
+  );
+
+// broker_profiles.trade_references: one entry per reference, { text } (the profile form writes them); a name or a plain string is read too.
+export function referenceTexts(value: unknown): string[] {
+  return (Array.isArray(value) ? value : [])
+    .map((r) => (typeof r === "string" ? r : isRecord(r) ? (r.text ?? r.name) : null))
+    .filter((t): t is string => typeof t === "string" && t.trim() !== "")
+    .map((t) => t.trim());
+}
+
+// Where each answer of an application pack comes from, said beside it.
+export const PACK_FROM = {
+  months_in_business: "Months in business, from the formation date",
+  sales_staff: "Sales staff, from the broker profile",
+  lender_relationships: "Active lender relationships",
+  funded_30d: FUNDED_30D_LABEL,
+  submissions_30d: "Submissions in the last 30 days",
+  trade_references: "References, from the broker profile",
+  dob: "Owner date of birth, in the vault",
+  ssn: "Owner SSN, in the vault",
+  ssnLast4: "Owner SSN in the vault; only its last 4 digits are shown",
+  ein: "EIN, in the vault",
+} as const;
+
+export type PackAnswer =
+  | { kind: "text"; key: string; label: string; from: string; text: string }
+  | { kind: "vault"; key: string; label: string; from: string; valueId: number; last4: string; lastFour: boolean }
+  | { kind: "missing"; key: string; label: string }
+  | { kind: "kit"; key: string; label: string };
+
+export type PackFacts = {
+  figures: BrokerFigures;
+  profile: { sales_staff: number | null; trade_references: unknown } | null;
+  activeLenders: string[];
+  values: { id: number; kind: string; last4: string }[]; // the broker's own numbers in the vault, not disposed of
+};
+
+// Each question of a program with its answer (Task 19's profile_field notation): a profile field or a computed figure as text; a vault
+// value masked (a question for the last 4 SSN digits reveals only those, carry 5); a broker kit document; or, with nothing on file, said so.
+export function packAnswers(questions: readonly Question[], facts: PackFacts): PackAnswer[] {
+  const { figures: f, profile } = facts;
+  return questions.map(({ key, label, profile_field: field }): PackAnswer => {
+    const text = (from: string, value: string | null): PackAnswer => (value === null ? { kind: "missing", key, label } : { kind: "text", key, label, from, text: value });
+    switch (field) {
+      case "months_in_business":
+        return text(PACK_FROM.months_in_business, f.monthsInBusiness === null ? null : plural(f.monthsInBusiness, "month"));
+      case "sales_staff":
+        return text(PACK_FROM.sales_staff, profile?.sales_staff == null ? null : String(profile.sales_staff));
+      case "lender_relationships": // brokerFigures' count is of these same lenders
+        return text(PACK_FROM.lender_relationships, facts.activeLenders.length === 0 ? "0" : `${facts.activeLenders.length}: ${facts.activeLenders.join(", ")}`);
+      case "funded_30d":
+        return text(PACK_FROM.funded_30d, usd(f.funded30dCents));
+      case "submissions_30d":
+        return text(PACK_FROM.submissions_30d, String(f.submissions30d));
+      case "trade_references": {
+        const refs = referenceTexts(profile?.trade_references);
+        return text(PACK_FROM.trade_references, refs.length === 0 ? null : refs.join("; "));
+      }
+      case "vault:broker_kit":
+        return { kind: "kit", key, label };
+      case "vault:dob":
+      case "vault:ssn":
+      case "vault:ein": {
+        const kind = field.slice("vault:".length) as "dob" | "ssn" | "ein";
+        const value = facts.values.filter((v) => v.kind === kind).at(-1);
+        if (!value) return { kind: "missing", key, label };
+        const lastFour = kind === "ssn" && key.endsWith("last4");
+        return { kind: "vault", key, label, from: lastFour ? PACK_FROM.ssnLast4 : PACK_FROM[kind], valueId: value.id, last4: value.last4, lastFour };
+      }
+      default:
+        return { kind: "missing", key, label };
+    }
+  });
+}

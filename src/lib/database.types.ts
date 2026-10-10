@@ -1319,6 +1319,9 @@ isOneToOne: false
 "move_opportunity":
 { Args: { "p_opportunity_id": number,"p_stage_id": number }; Returns: undefined
                            },
+"program_mark_submitted":
+{ Args: { "p_program_id": number }; Returns: number
+                           },
 "proposal_send":
 { Args: { "p_content": Json,"p_new_token_hash": string,"p_proposal_id": number,"p_valid_until": string }; Returns: Json
                            },
