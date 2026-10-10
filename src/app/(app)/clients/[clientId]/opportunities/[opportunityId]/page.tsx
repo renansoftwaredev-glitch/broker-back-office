@@ -5,6 +5,8 @@ import { TaskForm } from "@/components/contact-forms";
 import { Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { LenderMatchPanel } from "@/components/funding/lender-match-panel";
 import { LinkPanel } from "@/components/funding/link-panel";
+import { MarkFundedForm } from "@/components/funding/mark-funded-form";
+import { MoneySection } from "@/components/funding/money-section";
 import { OfferComparison } from "@/components/funding/offer-comparison";
 import { ReadinessCard } from "@/components/funding/readiness-card";
 import { SubmissionsPanel } from "@/components/funding/submissions-panel";
@@ -19,6 +21,7 @@ import { type AuthKind, givenGrants } from "@/lib/funding/authorizations";
 import { dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
 import { programHref } from "@/lib/funding/lenders";
 import { matchLenders } from "@/lib/funding/match";
+import { MARK_FUNDED_STAGES } from "@/lib/funding/money";
 import { clocks, comparisonOffers, declineWords, NO_DISCLOSURE_WORDS, stipDeletable } from "@/lib/funding/offers";
 import { READINESS_PIPELINES, READINESS_WORDS } from "@/lib/funding/readiness";
 import { CARD_PRODUCTS, chosenLender, matchRows, nextLenders, packageAnswers, packageDocuments, requiredDocuments } from "@/lib/funding/submissions";
@@ -93,7 +96,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
       )
       .match({ ...mine, id })
       .maybeSingle(),
-    supabase.from("pipeline_stages").select("id, name, key, pipeline_id, checklist").match(mine).order("position").order("id"),
+    supabase.from("pipeline_stages").select("id, name, key, kind, pipeline_id, checklist").match(mine).order("position").order("id"),
     supabase.from("field_definitions").select("key, label, type, options, required").match({ ...mine, object: "opportunity" }).order("position"),
     supabase.from("tasks").select("id, title, due_at, done_at").match({ ...mine, opportunity_id: id }).order("due_at", { nullsFirst: false }),
     supabase.from("activities").select("id, type, body, created_at").match({ ...mine, opportunity_id: id }).order("created_at", { ascending: false }).limit(HISTORY_LIMIT),
@@ -129,6 +132,18 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
         lenderDeal ? loadDealLenders(supabase, clientId, id, deal.contact_id) : null,
       ])
     : [null, [], null, [], null];
+  // Money (Task 27): fee line and commission, loaded only for holders of the money power, so nobody else's page carries any of it
+  const money =
+    lenderDeal && powers?.money
+      ? await Promise.all([
+          supabase.from("deal_fees").select("id, base_cents, rate_bp, amount_cents, status, invoice_ref, invoiced_on, paid_on, paid_cents").match({ ...mine, opportunity_id: id }).maybeSingle(),
+          supabase
+            .from("commissions")
+            .select("id, lender_id, expected_cents, due_on, late_on, received_cents, received_on, clawback_ends_on, clawed_back_cents, clawed_back_on, clawback_reason, returned_cents, returned_on, fee_reason")
+            .match({ ...mine, opportunity_id: id })
+            .maybeSingle(),
+        ])
+      : null;
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const stages = rows(stageRows, "load the stages").filter((s) => s.pipeline_id === deal.pipeline_id);
   const stageNames = new Map(stages.map((s) => [s.id, s.name]));
@@ -196,6 +211,16 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     })),
   }));
   const comparison = comparisonOffers(submissionRows); // fix round 1, M7: keyed by offer, headed by the submission's send time too
+  // Mark funded (Task 27) at the marking stage of an open deal: the lender of the accepted submission (or of one already funded, for a
+  // deal moved off Funded and marked again: the database counts both), else any lender for a deal never submitted; a deal whose
+  // submissions have none accepted waits for the client's choice (FR46b, FR47).
+  const chosen = submissions.filter((s) => s.status === "accepted" || s.status === "funded"); // newest first
+  const markState =
+    !lenderDeal || deal.status !== "open" || stage?.key !== MARK_FUNDED_STAGES[pipelineKey] ? "hidden" : submissions.length > 0 && chosen.length === 0 ? "waiting" : "form";
+  const markLenders = (chosen.length > 0 ? lenders.filter((l) => chosen.some((s) => s.lender_id === l.id)) : lenders).map(({ id, name }) => ({ id, name }));
+  const today = localDate(new Date(), client.timezone);
+  const fee = money && row(money[0], "load the fee line");
+  const commission = money && row(money[1], "load the commission");
   const readinessCard =
     readinessContact === null ? null : await loadReadiness(supabase, clientId, readinessContact, client.timezone, chosenLender(submissions, lenders, documents));
   const proposals = client.pack_key === "ai-agency" && canManageBilling(roles, client.agency_id);
@@ -230,7 +255,16 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                 ["Added", when(deal.created_at)],
               ]}
             />
-            <MoveStageForm id={id} stages={stages.map(({ id, name }) => ({ id, name }))} current={deal.stage_id} />
+            <MoveStageForm id={id} stages={stages.map(({ id, name, kind }) => ({ id, name, kind }))} current={deal.stage_id} wonByMarkFunded={LENDER_PIPELINES.includes(pipelineKey)} />
+            {lenderDeal && (
+              <MarkFundedForm
+                opportunityId={id}
+                state={markState}
+                lenders={markLenders}
+                preselected={chosen[0]?.lender_id ?? null}
+                today={today}
+              />
+            )}
           </Section>
 
           {proposals && <ProposalSection clientId={clientId} opportunityId={id} timeZone={client.timezone} proposal={proposal && { ...proposal, versions: proposal.proposal_versions }} />}
@@ -270,12 +304,22 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
             </Section>
           )}
 
+          {commission && (
+            <Section id="money" title="Money">
+              <MoneySection
+                fee={fee}
+                commission={{ ...commission, lender: lenders.find((l) => l.id === commission.lender_id)?.name ?? "A lender" }}
+                today={today}
+              />
+            </Section>
+          )}
+
           {businessCredit && (
             <Section id="tradelines" title="Tradelines">
               <TradelinesPanel
                 clientId={clientId}
                 opportunityId={id}
-                today={localDate(new Date(), client.timezone)}
+                today={today}
                 tradelines={tradelines}
                 creditReports={documents.filter((d) => d.class === "credit_report" && d.status === "stored").map(({ id, file_name }) => ({ id, file_name }))}
                 canRemove={!!powers?.admin}

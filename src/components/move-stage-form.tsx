@@ -8,11 +8,19 @@ import { useSubmit } from "@/components/use-submit";
 import { moveOpportunity } from "@/lib/actions/opportunities";
 
 // Moves a deal to another stage of its pipeline. A button sends the move, so arrowing through the list does not.
-export function MoveStageForm({ id, stages, current }: { id: number; stages: { id: number; name: string }[]; current: number }) {
+// On a funding pipeline (`wonByMarkFunded`) no won stage is offered: Mark funded is the only way to Funded (CR024, Funding Task 27).
+// The current stage stays in the list, so a funded deal shows where it is and may still leave it.
+export function MoveStageForm({ id, stages, current, wonByMarkFunded = false }: {
+  id: number;
+  stages: { id: number; name: string; kind: string }[];
+  current: number;
+  wonByMarkFunded?: boolean;
+}) {
   const router = useRouter();
   const { busy, error, submit } = useSubmit();
   const [chosen, setChosen] = useState(String(current));
   const [moved, setMoved] = useState<string | null>(null);
+  const offered = wonByMarkFunded ? stages.filter((s) => s.kind !== "won" || s.id === current) : stages;
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -25,7 +33,7 @@ export function MoveStageForm({ id, stages, current }: { id: number; stages: { i
   return (
     <form method="post" onSubmit={onSubmit} noValidate className="flex flex-wrap items-start gap-3">
       <SelectField label="Move to stage" id="move-stage" value={chosen} onChange={(event) => setChosen(event.target.value)}>
-        {stages.map((stage) => (
+        {offered.map((stage) => (
           <option key={stage.id} value={stage.id}>{stage.name}</option>
         ))}
       </SelectField>

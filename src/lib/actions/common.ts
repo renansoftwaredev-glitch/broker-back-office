@@ -51,6 +51,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   CR025: "Save the lender's funding confirmation in the vault first.",
   // a funded deal's funding figures (Task 26, private.lock_funded_figures)
   CR033: "The funding figures are locked once the deal is marked funded, so the fee and commission stay true. They cannot be edited.",
+  // a deal with a send record, a published offer, a fee or a commission (private.guard_deal_delete, Task 27 carry 9)
+  CR034: "This deal has submissions, offers or money on record and cannot be deleted. Move it to a closed stage instead.",
   // a client (or agency) with an authorization captured in the last 5 years cannot be deleted (ruling FR26)
   CR032: "This client has authorizations that must be kept for 5 years.",
   // a vault item under legal hold blocks its change or delete, and the delete of its contact, client or agency (Task 7, FR22)

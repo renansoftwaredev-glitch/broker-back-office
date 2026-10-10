@@ -700,22 +700,59 @@ export async function seedFundedDeal(member: Member, clientId: number, lenderId:
     await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline.id, stage_id: stage.id, name: "Funded deal (Demo)" }).select("id").single(),
     "make the deal",
   );
-  must(
-    await admin
-      .from("vault_documents")
-      .insert({
-        client_id: clientId, opportunity_id: deal.id, class: "funding_confirmation", file_name: "funding-confirmation-1.pdf", mime: "application/pdf", size_bytes: 1,
-        status: "stored", source: "demo", storage_path: `${clientId}/${randomUUID()}`,
-      })
-      .select("id"),
-    "store the funding confirmation",
-  );
+  await storeFundingConfirmation(clientId, deal.id);
   const { user } = await memberSession(member);
   const { error } = await user.rpc("deal_mark_funded", {
     p_opportunity_id: deal.id, p_lender_id: lenderId, p_funded_on: localDate(new Date(), client.timezone), p_funded_cents: cents, p_net_disbursed_cents: cents,
   });
   if (error) throw error;
   return deal.id;
+}
+
+// The lender's funding confirmation on the deal, stored (service role: a row only, as the vault upload would leave it), which Mark funded
+// needs (CR025).
+export async function storeFundingConfirmation(clientId: number, dealId: number): Promise<void> {
+  must(
+    await adminClient()
+      .from("vault_documents")
+      .insert({
+        client_id: clientId, opportunity_id: dealId, class: "funding_confirmation", file_name: "funding-confirmation-1.pdf", mime: "application/pdf", size_bytes: 1,
+        status: "stored", source: "demo", storage_path: `${clientId}/${randomUUID()}`,
+      })
+      .select("id"),
+    "store the funding confirmation",
+  );
+}
+
+// A deal at Closing in the client's business funding pipeline (Task 27) with its own company and a contact, the product in its fields,
+// and a submission of that product to `lenderId` already at `status` (accepted unless said), as the superuser would seed it: the
+// lender's answers are Task 25's tests. Returns the deal's id.
+export async function seedClosingDeal(
+  clientId: number,
+  deal: { name: string; product: string; ownerEmail: string; company: string; lenderId: number; status?: string },
+): Promise<number> {
+  const id = await seedDeal(clientId, {
+    name: deal.name, stageKey: "closing", pipelineKey: "business_funding", company: deal.company, contactFirst: "Robin", contactLast: "Closing", ownerEmail: deal.ownerEmail,
+    custom: { product: deal.product },
+  });
+  must(
+    await adminClient()
+      .from("submissions")
+      .insert({
+        client_id: clientId, opportunity_id: id, lender_id: deal.lenderId, product: deal.product, authorization_ids: [], status: deal.status ?? "accepted",
+        submitted_at: new Date().toISOString(),
+      })
+      .select("id"),
+    "seed the submission",
+  );
+  return id;
+}
+
+// Deletes the deal as the member would through the app (publishable key, aal2); the refusal's code, or null when it was deleted.
+export async function deleteDealAs(member: Member, dealId: number): Promise<string | null> {
+  const { user } = await memberSession(member);
+  const { error } = await user.from("opportunities").delete().eq("id", dealId);
+  return error?.code ?? null;
 }
 
 // ---- submissions (Funding Task 24)

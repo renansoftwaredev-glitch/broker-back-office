@@ -376,7 +376,7 @@ select throws_ok($$update opportunities set stage_id = (select funded2 from fx) 
   'a deal already won cannot be moved to another won stage either');
 select lives_ok($$update opportunities set status = 'won', stage_id = (select funded from fx), name = 'Bakery term loan' where id = (select deal from fx)$$,
   'rewriting a funded deal''s own status and stage is not a move');
-select throws_ok($$delete from opportunities where id = (select unsubmitted from fx)$$, '55000', null,
+select throws_ok($$delete from opportunities where id = (select unsubmitted from fx)$$, 'CR034', null,
   'a deal with a fee or a commission on record cannot be deleted');
 
 -- m2: a deal moved off Funded and marked again keeps what exists

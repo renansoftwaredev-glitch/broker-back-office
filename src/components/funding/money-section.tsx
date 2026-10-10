@@ -1,0 +1,306 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { Collapsible, useCloseCollapsible } from "@/components/collapsible";
+import { FocusedError } from "@/components/funding/mark-funded-form";
+import { SelectField, TextField } from "@/components/text-field";
+import { Button } from "@/components/ui/button";
+import { useSubmit } from "@/components/use-submit";
+import { recordClawback, recordCommission, recordReturned, updateFee } from "@/lib/actions/money";
+import type { ActionResult } from "@/lib/actions/result";
+import { FEE_STATUS_WORDS, FEE_STATUSES, MONEY_WORDS, NO_FEE_TEXT, type NoFeeReason, payoutWords, varianceWords } from "@/lib/funding/money";
+import { pct, usd } from "@/lib/proposals/figure";
+
+export type FeeLine = {
+  id: number;
+  base_cents: number;
+  rate_bp: number;
+  amount_cents: number | null;
+  status: string;
+  invoice_ref: string | null;
+  invoiced_on: string | null;
+  paid_on: string | null;
+  paid_cents: number | null;
+};
+export type CommissionLine = {
+  id: number;
+  lender: string;
+  expected_cents: number | null;
+  due_on: string | null;
+  late_on: string | null;
+  received_cents: number | null;
+  received_on: string | null;
+  clawback_ends_on: string | null;
+  clawed_back_cents: number | null;
+  clawed_back_on: string | null;
+  clawback_reason: string | null;
+  returned_cents: number | null;
+  returned_on: string | null;
+  fee_reason: string | null;
+};
+
+const NOT_STATED = MONEY_WORDS.notStated;
+const money = (cents: number | null) => (cents === null ? NOT_STATED : usd(cents));
+const on = (cents: number | null, day: string | null, more = "") => (cents === null ? NOT_STATED : `${usd(cents)} on ${day ?? NOT_STATED}${more}`);
+const feeStatus = (status: string) => FEE_STATUS_WORDS[status as keyof typeof FEE_STATUS_WORDS] ?? "Status not known";
+
+function Facts({ label, items }: { label: string; items: [string, ReactNode][] }) {
+  return (
+    <dl aria-label={label} className="grid grid-cols-[minmax(0,12rem)_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
+      {items.map(([term, value]) => (
+        <div key={term} className="contents">
+          <dt className="text-muted-foreground break-words">{term}</dt>
+          <dd className="min-w-0 break-words">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+// The deal's money (Funding Task 27, spec §9.1, §9.2), for holders of the money power only: the page loads none of it for anyone else.
+// The fee line, or why there is none; the lender's commission with its payout, variance, clawback window, clawback and return. Every
+// amount in dollars, every unset value "not stated", every state in words. Each form calls one money definer; the result line below
+// stays when a form closes.
+export function MoneySection({ fee, commission, today }: { fee: FeeLine | null; commission: CommissionLine; today: string }) {
+  const router = useRouter();
+  const [message, setMessage] = useState("");
+  const statusRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (message) statusRef.current?.focus();
+  }, [message]);
+  const done = (text: string) => {
+    setMessage(text);
+    router.refresh();
+  };
+  const reason = commission.fee_reason !== null && Object.hasOwn(NO_FEE_TEXT, commission.fee_reason) ? NO_FEE_TEXT[commission.fee_reason as NoFeeReason] : null;
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-2">
+        <h3 className="font-medium">{MONEY_WORDS.fee}</h3>
+        {fee ? (
+          <>
+            <Facts
+              label={MONEY_WORDS.fee}
+              items={[
+                [MONEY_WORDS.rate, pct(fee.rate_bp / 10_000)],
+                [MONEY_WORDS.base, usd(fee.base_cents)],
+                [MONEY_WORDS.amountFee, money(fee.amount_cents)],
+                [MONEY_WORDS.status, feeStatus(fee.status)],
+                [MONEY_WORDS.invoiceRef, fee.invoice_ref ?? NOT_STATED],
+                [MONEY_WORDS.invoicedOn, fee.invoiced_on ?? NOT_STATED],
+                [MONEY_WORDS.paid, on(fee.paid_cents, fee.paid_on)],
+              ]}
+            />
+            <p className="meta">{MONEY_WORDS.invoiceTool}</p>
+            {fee.status !== "void" && (
+              <Collapsible flat title={MONEY_WORDS.editFee}>
+                <FeeForm fee={fee} onDone={() => done(MONEY_WORDS.feeSaved)} />
+              </Collapsible>
+            )}
+          </>
+        ) : (
+          <p>{reason ?? NOT_STATED}</p>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-2 border-t pt-3">
+        <h3 className="font-medium">{MONEY_WORDS.commission}</h3>
+        <Facts
+          label={MONEY_WORDS.commission}
+          items={[
+            [MONEY_WORDS.lender, commission.lender],
+            [MONEY_WORDS.expected, money(commission.expected_cents)],
+            [MONEY_WORDS.due, commission.due_on ?? NOT_STATED],
+            [MONEY_WORDS.payout, payoutWords(commission, today)],
+            [MONEY_WORDS.received, on(commission.received_cents, commission.received_on)],
+            [MONEY_WORDS.variance, varianceWords(commission.expected_cents, commission.received_cents)],
+            [MONEY_WORDS.clawbackEnds, commission.clawback_ends_on ?? NOT_STATED],
+            [MONEY_WORDS.clawedBack, on(commission.clawed_back_cents, commission.clawed_back_on, commission.clawback_reason ? `: ${commission.clawback_reason}` : "")],
+            [MONEY_WORDS.returned, on(commission.returned_cents, commission.returned_on)],
+          ]}
+        />
+        <Collapsible flat title={MONEY_WORDS.recordPayout}>
+          <PayoutForm id={commission.id} today={today} onDone={() => done(MONEY_WORDS.payoutSaved)} />
+        </Collapsible>
+        <Collapsible flat title={MONEY_WORDS.recordClawback}>
+          <ConfirmedForm
+            today={today}
+            withReason
+            button={MONEY_WORDS.clawbackButton}
+            question={MONEY_WORDS.clawbackConfirm}
+            send={(f) => recordClawback({ commission_id: commission.id, amount: f.amount, on: f.on, reason: f.reason })}
+            onDone={() => done(MONEY_WORDS.clawbackSaved)}
+          />
+        </Collapsible>
+        {commission.clawed_back_cents !== null && (
+          <Collapsible flat title={MONEY_WORDS.recordReturned}>
+            <ConfirmedForm
+              today={today}
+              button={MONEY_WORDS.returnedButton}
+              question={MONEY_WORDS.returnedConfirm}
+              send={(f) => recordReturned({ commission_id: commission.id, amount: f.amount, on: f.on })}
+              onDone={() => done(MONEY_WORDS.returnedSaved)}
+            />
+          </Collapsible>
+        )}
+      </div>
+
+      <p ref={statusRef} role="status" tabIndex={-1} className="min-h-5 text-sm">
+        {message}
+      </p>
+    </div>
+  );
+}
+
+// The fee line's rate (in percent), status, invoice and payment. The database refuses a step back in status, and any change to a paid or
+// void line's rate.
+function FeeForm({ fee, onDone }: { fee: FeeLine; onDone: () => void }) {
+  const p = useId();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const close = useCloseCollapsible();
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const field = (name: string) => String(data.get(`${p}${name}`) ?? "");
+    const saved = await submit(() =>
+      updateFee({ fee_id: fee.id, rate: field("rate"), status: field("status"), invoice_ref: field("ref"), invoiced_on: field("invoiced"), paid_on: field("paid_on"), paid: field("paid") }),
+    );
+    if (!saved) return;
+    close();
+    onDone();
+  }
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <TextField label={MONEY_WORDS.rateInput} id={`${p}rate`} inputMode="decimal" defaultValue={String(fee.rate_bp / 100)} error={fieldErrors.rate ?? null} />
+        <SelectField label={MONEY_WORDS.status} id={`${p}status`} defaultValue={fee.status} error={fieldErrors.status ?? null}>
+          {FEE_STATUSES.map((s) => (
+            <option key={s} value={s}>
+              {FEE_STATUS_WORDS[s]}
+            </option>
+          ))}
+        </SelectField>
+        <TextField label={MONEY_WORDS.invoiceRef} id={`${p}ref`} maxLength={100} defaultValue={fee.invoice_ref ?? ""} error={fieldErrors.invoice_ref ?? null} />
+        <TextField label={MONEY_WORDS.invoicedOn} id={`${p}invoiced`} type="date" defaultValue={fee.invoiced_on ?? ""} error={fieldErrors.invoiced_on ?? null} />
+        <TextField label={MONEY_WORDS.paidOn} id={`${p}paid_on`} type="date" defaultValue={fee.paid_on ?? ""} error={fieldErrors.paid_on ?? null} />
+        <TextField
+          label={MONEY_WORDS.paidAmount}
+          id={`${p}paid`}
+          inputMode="decimal"
+          defaultValue={fee.paid_cents === null ? "" : (fee.paid_cents / 100).toFixed(2)}
+          error={fieldErrors.paid ?? null}
+        />
+      </div>
+      <FocusedError id={`${p}error`} message={Object.keys(fieldErrors).length > 0 ? null : error} />
+      <div>
+        <Button type="submit" disabled={busy}>
+          {MONEY_WORDS.saveFee}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+// The lender's payout; it closes the late-payout task.
+function PayoutForm({ id, today, onDone }: { id: number; today: string; onDone: () => void }) {
+  const p = useId();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const close = useCloseCollapsible();
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const saved = await submit(() =>
+      recordCommission({ commission_id: id, received: String(data.get(`${p}amount`) ?? ""), received_on: String(data.get(`${p}on`) ?? "") }),
+    );
+    if (!saved) return;
+    close();
+    onDone();
+  }
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <TextField label={MONEY_WORDS.amountReceived} id={`${p}amount`} inputMode="decimal" autoComplete="off" error={fieldErrors.received ?? null} />
+        <TextField label={MONEY_WORDS.receivedOn} id={`${p}on`} type="date" defaultValue={today} error={fieldErrors.received_on ?? null} />
+      </div>
+      <FocusedError id={`${p}error`} message={Object.keys(fieldErrors).length > 0 ? null : error} />
+      <div>
+        <Button type="submit" disabled={busy}>
+          {MONEY_WORDS.savePayout}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+type Entry = { amount: string; on: string; reason: string };
+
+// A clawback or a return: the amount, the day (and for a clawback the reason), then a confirm step before it is recorded.
+function ConfirmedForm({ today, withReason = false, button, question, send, onDone }: {
+  today: string;
+  withReason?: boolean;
+  button: string;
+  question: string;
+  send: (entry: Entry) => Promise<ActionResult<{ id: number }>>;
+  onDone: () => void;
+}) {
+  const p = useId();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const close = useCloseCollapsible();
+  const [confirming, setConfirming] = useState(false);
+  const askRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (confirming) confirmRef.current?.focus();
+  }, [confirming]);
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!confirming) {
+      setConfirming(true); // Enter in a field asks first too
+      return;
+    }
+    const data = new FormData(event.currentTarget);
+    const field = (name: string) => String(data.get(`${p}${name}`) ?? "");
+    const saved = await submit(() => send({ amount: field("amount"), on: field("on"), reason: field("reason") }));
+    setConfirming(false);
+    if (!saved) return;
+    close();
+    onDone();
+  }
+  function cancel() {
+    setConfirming(false);
+    askRef.current?.focus();
+  }
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <TextField label={MONEY_WORDS.amount} id={`${p}amount`} inputMode="decimal" autoComplete="off" error={fieldErrors.amount ?? null} />
+        <TextField label={MONEY_WORDS.on} id={`${p}on`} type="date" defaultValue={today} error={fieldErrors.on ?? null} />
+        {withReason && <TextField label={MONEY_WORDS.reason} id={`${p}reason`} maxLength={500} error={fieldErrors.reason ?? null} />}
+      </div>
+      <FocusedError id={`${p}error`} message={Object.keys(fieldErrors).length > 0 ? null : error} />
+      <div>
+        <Button ref={askRef} type="button" variant={confirming ? "outline" : "default"} disabled={busy} aria-expanded={confirming} onClick={() => setConfirming(true)}>
+          {button}
+        </Button>
+      </div>
+      {confirming && (
+        <div className="flex flex-col gap-2 rounded-md border p-3">
+          <p id={`${p}confirm`} className="text-sm">
+            {question}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button ref={confirmRef} type="submit" disabled={busy} aria-describedby={`${p}confirm`}>
+              {MONEY_WORDS.confirm}
+            </Button>
+            <Button type="button" variant="outline" disabled={busy} onClick={cancel}>
+              {MONEY_WORDS.cancel}
+            </Button>
+          </div>
+        </div>
+      )}
+    </form>
+  );
+}

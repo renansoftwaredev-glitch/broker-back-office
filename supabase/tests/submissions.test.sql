@@ -656,22 +656,22 @@ select is((select package_check(deal, l3, 'Business credit card', 'Issuer B') ->
   'an offboarded lender is named as such');
 
 -- ---------------------------------------------------------------- a deal with a send record stays (I1)
-select throws_ok($$delete from opportunities where id = (select deal_sba from fx)$$, '55000',
-  'This deal has submissions or a published offer on record and cannot be deleted. Move it to a closed stage instead.',
+select throws_ok($$delete from opportunities where id = (select deal_sba from fx)$$, 'CR034',
+  'This deal has submissions, offers or money on record and cannot be deleted. Move it to a closed stage instead.',
   'the owner cannot delete a deal whose submission was sent, with no offer');
-select throws_ok($$delete from opportunities where id = (select deal_nostate from fx)$$, '55000', null,
+select throws_ok($$delete from opportunities where id = (select deal_nostate from fx)$$, 'CR034', null,
   'nor one with a published offer on a package never sent');
 reset role;
 insert into submissions (client_id, opportunity_id, lender_id, product, authorization_ids) select a, deal_pkg, l1, 'Term loan', '{}' from fx;
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
-select throws_ok($$delete from opportunities where id = (select deal_mo from fx)$$, '55000', null,
+select throws_ok($$delete from opportunities where id = (select deal_mo from fx)$$, 'CR034', null,
   'a deal whose only submission was withdrawn before it was sent is kept too');
 select lives_ok($$delete from opportunities where id = (select deal_pkg from fx)$$, 'a deal with only a packaged submission can be deleted');
 select is((select count(*) from submissions where opportunity_id = (select deal_pkg from fx)), 0::bigint, '... and the package goes with it');
 
 -- ---------------------------------------------------------------- staff, and no oracle (C1 pattern)
 do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
-select throws_ok($$delete from opportunities where id = (select deal from fx)$$, '55000', null, 'staff cannot delete a deal with sent submissions and published offers');
+select throws_ok($$delete from opportunities where id = (select deal from fx)$$, 'CR034', null, 'staff cannot delete a deal with sent submissions and published offers');
 select is((select package_check(deal_mo, l1, 'Term loan') -> 'problems' -> 0 ->> 'code' from fx), 'lender', 'assigned staff run the check too');
 select throws_ok($$select package_check(deal, lc, 'Term loan') from fx$$, '22023', 'lender not found', 'another agency''s real lender is not found ...');
 select throws_ok($$select package_check(deal, 999999999, 'Term loan') from fx$$, '22023', 'lender not found', '... exactly as a lender that does not exist');
