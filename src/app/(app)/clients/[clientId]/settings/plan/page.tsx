@@ -4,7 +4,7 @@ import { AiUse } from "@/components/usage-notice";
 import { canManageBilling, getAgencyRole, getClient, getMemberRoles, parseId, row } from "@/lib/data/load";
 import { getEntitlements } from "@/lib/plans/entitlements";
 import { AI_TIERS, defaultFeeChoice, moduleReason, offerSetup, planFeeCents } from "@/lib/plans/setup";
-import { loadOffer } from "@/lib/proposals/load";
+import { loadOfferState, UNREADABLE_OFFER } from "@/lib/proposals/load";
 import { MODULE_KEYS, MODULES } from "@/lib/proposals/modules";
 import { DEFAULT_OFFER, PLAN_KEYS, type PlanKey } from "@/lib/proposals/offer";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -19,8 +19,8 @@ export default async function PlanSettingsPage({ params }: PageProps<"/clients/[
   if (!canManageBilling(await getMemberRoles(), client.agency_id)) notFound();
   const owner = (await getAgencyRole(client.agency_id)) === "owner";
   const supabase = await createServerSupabase();
-  const [offer, planRow, locationRows, billing, entitlements] = await Promise.all([
-    loadOffer(supabase, client.agency_id),
+  const [{ offer, unreadable }, planRow, locationRows, billing, entitlements] = await Promise.all([
+    loadOfferState(supabase, client.agency_id),
     supabase.from("client_plans").select("plan_key, addons, ai_tier, internal").eq("client_id", client.id).maybeSingle(),
     supabase.from("locations").select("id", { count: "exact", head: true }).eq("client_id", client.id),
     supabase.from("client_billing").select("monthly_fee_cents").eq("client_id", client.id).maybeSingle(),
@@ -40,17 +40,19 @@ export default async function PlanSettingsPage({ params }: PageProps<"/clients/[
   };
   const planName = (key: PlanKey) => ({ name: priced.plans[key].name, setup_cents: priced.plans[key].setup_cents });
   const plans = { starter: planName("starter"), growth: planName("growth"), complete: planName("complete") };
-  // The fee the saved setup makes decides which fee choice the form starts on: a fee set by hand is kept unless the person changes it.
-  const startFee = defaultFeeChoice(current, planFeeCents(setup, saved, locations), locations);
+  // The fee the saved setup makes decides which fee choice the form starts on: a fee set by hand is kept unless the person changes it. With
+  // saved prices that do not read, the plan price shown is a guess, so the fee starts on "keep".
+  const startFee = unreadable ? "keep" : defaultFeeChoice(current, planFeeCents(setup, saved, locations), locations);
 
   return (
     <div className="flex flex-col gap-6">
+      {unreadable && <p className="card max-w-3xl p-4 text-sm font-medium">{UNREADABLE_OFFER}</p>}
       {held.internal ? (
         <p className="max-w-3xl text-sm">{"This is Trifecta's own business account: every module is on and nothing is capped."}</p>
       ) : (
         saved.plan_key === null && <p className="max-w-3xl text-sm">No plan yet: only the CRM and automations are on.</p>
       )}
-      <ClientPlanForm clientId={client.id} setup={setup} plans={plans} saved={saved} locations={locations} currentFee={current} startFee={startFee} />
+      <ClientPlanForm clientId={client.id} setup={setup} plans={plans} saved={saved} internal={held.internal} locations={locations} currentFee={current} startFee={startFee} />
       {owner && <OwnAccountForm clientId={client.id} internal={held.internal} />}
       <section aria-labelledby="on-now" className="flex max-w-3xl flex-col gap-3">
         <h2 id="on-now" className="section-title">On now</h2>

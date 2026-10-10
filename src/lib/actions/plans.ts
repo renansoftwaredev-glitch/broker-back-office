@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { Database } from "@/lib/database.types";
 import { AI_TIERS, type AiTier, isCore, type OfferSetup, offerSetup, sellableAddons } from "@/lib/plans/setup";
-import { loadOffer } from "@/lib/proposals/load";
+import { loadOfferState } from "@/lib/proposals/load";
 import { MODULE_KEYS, type ModuleKey, MODULES } from "@/lib/proposals/modules";
 import { DEFAULT_OFFER, PLAN_KEYS, type PlanKey } from "@/lib/proposals/offer";
 import { attempt, begin, dbFailure, fail, invalid, recordId } from "./common";
@@ -53,7 +53,11 @@ export async function setClientPlan(input: {
     const { data: client, error: clientError } = await supabase.from("clients").select("agency_id").eq("id", data.client_id).maybeSingle();
     if (clientError) throw dbFailure(clientError, "change the plan");
     if (!client) throw fail("Client not found.");
-    const setup = offerSetup((await loadOffer(supabase, client.agency_id)) ?? DEFAULT_OFFER); // no saved offer: the launch setup, as in the database
+    // No saved offer: the launch setup, as in the database. One that does not read: the database reads it part by part, which this cannot
+    // repeat, so the add-ons are checked against the launch setup but the fee cannot follow a plan price nobody has seen.
+    const { offer, unreadable } = await loadOfferState(supabase, client.agency_id);
+    if (unreadable && data.fee === "plan") throw fail("Your saved plans could not be read, so the fee cannot follow the plan. Keep the current fee.");
+    const setup = offerSetup(offer ?? DEFAULT_OFFER);
     const problem = addonProblem(data.addons, setup, data.plan_key);
     if (problem) throw invalid({ addons: problem });
     const { data: feeSet, error } = await supabase.rpc(

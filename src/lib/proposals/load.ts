@@ -18,6 +18,9 @@ export async function loadRoiPacks(supabase: Supabase): Promise<RoiPack[]> {
   });
 }
 
+// What every page says when the saved plans and prices do not read (the defaults are used instead).
+export const UNREADABLE_OFFER = "Your saved plans could not be read, so the defaults are shown.";
+
 // The agency's plans and prices; null when it has none yet or the stored row does not pass. `unreadable` tells the second case apart, so
 // the Plans and prices page can say why it shows the defaults.
 export async function loadOfferState(supabase: Supabase, agencyId: number): Promise<{ offer: AgencyOffer | null; unreadable: boolean }> {

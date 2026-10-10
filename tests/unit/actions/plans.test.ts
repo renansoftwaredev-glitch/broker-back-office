@@ -87,6 +87,15 @@ test("with no saved offer the launch setup decides", async () => {
   expect(await setClientPlan({ ...input, addons: ["white_label"] })).toEqual(refused("This module cannot be added yet."));
 });
 
+test("with a saved offer that cannot be read, the launch setup decides the add-ons but the fee cannot follow the plan", async () => {
+  fake.ok("agency_offer.select", { plans: "broken" }); // a row that does not pass the offer schema
+  expect(await setClientPlan(input)).toEqual({ ok: false, error: "Your saved plans could not be read, so the fee cannot follow the plan. Keep the current fee." });
+  expect(fake.all("rpc.client_plan_set")).toHaveLength(0);
+  expect(revalidate).not.toHaveBeenCalled();
+  expect((await setClientPlan({ ...input, fee: "keep" })).ok).toBe(true); // the plan itself can still change, the fee stays
+  expect(fake.one("rpc.client_plan_set").payload).toMatchObject({ p_use_plan_fee: false });
+});
+
 test("a bad plan, AI tier, module key, fee choice or client id is refused before any call", async () => {
   const bad = (over: object) => setClientPlan({ ...input, ...over } as unknown as PlanInput);
   expect(await bad({ plan_key: "gold" })).toMatchObject({ ok: false, fieldErrors: { plan_key: "Choose a plan" } });

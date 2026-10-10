@@ -109,6 +109,25 @@ export function planFeeCents(setup: OfferSetup, plan: { plan_key: string | null;
   return clientFeeCents({ planMonthly: own.monthly_cents, locations, addons, addonPrices: setup.addon_prices, ownTierPrice: tierPrice(plan.ai_tier), planTierPrice: tierPrice(own.ai_tier) });
 }
 
+// The radios of the AI add-on on a client's Plan tab (spec §6.2, FR73), one per outcome: the plan's own tier (or none) first, then only the
+// tiers above it, each by what it adds: its own price when the plan has no tier, else the difference per location, never below 0 (a missing
+// price counts as 0, as in clientFeeCents and SQL). A tier at or below the plan's is not offered: it would add nothing. `tier: null` is "no
+// tier of its own", which also stands for an own tier equal to the plan's.
+export function aiAddonChoices(setup: OfferSetup, planTier: AiTier | null): { tier: AiTier | null; label: string }[] {
+  const usd = (cents: number) => (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" }); // offer.ts holds usdExact but imports this module
+  const name = (tier: AiTier) => setup.ai[tier].name;
+  const above = AI_TIERS.filter((tier) => planTier === null || AI_TIERS.indexOf(tier) > AI_TIERS.indexOf(planTier));
+  return [
+    { tier: null, label: planTier === null ? "None" : `Included in the plan: ${name(planTier)}` },
+    ...above.map((tier) => {
+      const price = setup.ai[tier].monthly_cents;
+      if (planTier === null) return { tier, label: `${name(tier)}: ${price === null ? "no monthly price set" : `${usd(price)} a month per location`}` };
+      const more = price === null ? 0 : price - (setup.ai[planTier].monthly_cents ?? 0);
+      return { tier, label: `${name(tier)} instead of ${name(planTier)}: ${more > 0 ? `${usd(more)} more a month per location` : "no change to the fee"}` };
+    }),
+  ];
+}
+
 // Why a module is on for a client, as the Plan tab's "On now" says it (spec §6.2), or null when it is off. The same union as private.client_setup:
 // the plan's includes, the add-ons and the tier's includes (the client's own tier, else its plan's); an own account has everything.
 export type ModuleReason = "Core" | "Own account" | "In the plan" | "Add-on" | "AI tier";

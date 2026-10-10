@@ -862,8 +862,8 @@ export async function useAllowance(clientId: number, metric: string, quantity: n
 
 // ---- plans and entitlements (Task 6)
 
-// The agency's saved offer, written by the service role from DEFAULT_OFFER with these prices in cents: a plan's monthly fee (its lines are set
-// to add up to it, as the schema requires) and an add-on's monthly price (its setup fee stays the default's, none for a key with no default).
+// The agency's saved offer, written by the service role from DEFAULT_OFFER with these prices in cents: a plan's monthly fee (its first line is set
+// to it and the others to 0, so the lines add up to it, as the schema requires) and an add-on's monthly price (its setup fee stays the default's, none for a key with no default).
 // It replaces whatever the agency saved, so a spec can start from the launch setup plus the prices it needs.
 export async function saveOffer(
   agencyId: number,
@@ -873,7 +873,9 @@ export async function saveOffer(
     PLAN_KEYS.map((key) => {
       const plan = DEFAULT_OFFER.plans[key];
       const cents = prices.plans?.[key];
-      return [key, cents === undefined ? plan : { ...plan, monthly_cents: cents, groups: plan.groups.map((group) => ({ ...group, lines: group.lines.map((line) => ({ ...line, monthly_cents: cents })) })) }];
+      // The first line carries the whole price and every other line is 0, so the lines add up to the fee whatever shape the default plan has.
+      const lines = (group: (typeof plan.groups)[number], g: number) => group.lines.map((line, l) => ({ ...line, monthly_cents: g === 0 && l === 0 ? (cents ?? 0) : 0 }));
+      return [key, cents === undefined ? plan : { ...plan, monthly_cents: cents, groups: plan.groups.map((group, g) => ({ ...group, lines: lines(group, g) })) }];
     }),
   );
   const modules = { ...DEFAULT_OFFER.addons.modules };

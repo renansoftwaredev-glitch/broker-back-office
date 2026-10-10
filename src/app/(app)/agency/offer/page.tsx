@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { OfferForm } from "@/components/offer-form";
 import { getMemberRoles } from "@/lib/data/load";
-import { loadOfferState } from "@/lib/proposals/load";
+import { loadOfferState, UNREADABLE_OFFER } from "@/lib/proposals/load";
 import { DEFAULT_OFFER, OFFER_HELP, toOfferForm } from "@/lib/proposals/offer";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -31,7 +31,7 @@ export default async function OfferPage() {
       {offer === null && !unreadable && <p className="card max-w-3xl p-4 text-sm font-medium">{SAVE_FIRST}</p>}
       {unreadable && (
         <p className="card max-w-3xl p-4 text-sm font-medium">
-          {`Your saved plans could not be read, so the defaults are shown.${readOnly ? "" : " Saving replaces them."}`}
+          {`${UNREADABLE_OFFER}${readOnly ? "" : " Saving replaces them."}`}
         </p>
       )}
       <OfferForm agencyId={role.agency_id} values={toOfferForm(offer ?? DEFAULT_OFFER)} readOnly={readOnly} today={new Date().toISOString().slice(0, 10)} />

@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import {
+  aiAddonChoices,
   AI_TIERS,
   clientCap,
   clientFeeCents,
@@ -157,6 +158,35 @@ test("planFeeCents is null with no plan, an unknown plan or a plan with no price
   expect(planFeeCents(setup, { plan_key: null, addons: [], ai_tier: null }, 1)).toBeNull();
   expect(planFeeCents(setup, { plan_key: "gold", addons: [], ai_tier: null }, 1)).toBeNull();
   expect(planFeeCents(offerSetup({ ...DEFAULT_OFFER, plans: { ...DEFAULT_OFFER.plans, starter: { ...DEFAULT_OFFER.plans.starter, monthly_cents: null, groups: [] } } }), { plan_key: "starter", addons: [], ai_tier: null }, 1)).toBeNull();
+});
+
+// The AI add-on's radios on the Plan tab: one per outcome (PL11), the FR73 difference above the plan's tier, nothing at or below it.
+test("aiAddonChoices: with no plan tier, None and each tier at its own price", () => {
+  const setup = offerSetup(DEFAULT_OFFER);
+  expect(aiAddonChoices(setup, null)).toEqual([
+    { tier: null, label: "None" },
+    { tier: "growth", label: "AI Plus: $50.00 a month per location" },
+    { tier: "unlimited", label: "AI Pro: $97.00 a month per location" },
+  ]);
+  const unpriced = offerSetup({ ...DEFAULT_OFFER, addons: { ...DEFAULT_OFFER.addons, ai: { growth: { monthly_cents: null } } } });
+  expect(aiAddonChoices(unpriced, null)[1]).toEqual({ tier: "growth", label: "AI Plus: no monthly price set" });
+});
+test("aiAddonChoices: the plan's own tier is the first choice, a higher tier reads as the difference, a lower one is not offered", () => {
+  const setup = offerSetup(DEFAULT_OFFER);
+  expect(aiAddonChoices(setup, "growth")).toEqual([
+    { tier: null, label: "Included in the plan: AI Plus" },
+    { tier: "unlimited", label: "AI Pro instead of AI Plus: $47.00 more a month per location" },
+  ]);
+  expect(aiAddonChoices(setup, "unlimited")).toEqual([{ tier: null, label: "Included in the plan: AI Pro" }]); // AI Plus is below it
+});
+test("aiAddonChoices: an unpriced plan tier counts as $0 for the difference, and a tier that costs no more changes nothing", () => {
+  const withPrices = (growth: number | null, unlimited: number | null) =>
+    offerSetup({ ...DEFAULT_OFFER, addons: { ...DEFAULT_OFFER.addons, ai: { growth: { monthly_cents: growth }, unlimited: { monthly_cents: unlimited } } } });
+  expect(aiAddonChoices(withPrices(null, 9700), "growth")[1]!.label).toBe("AI Pro instead of AI Plus: $97.00 more a month per location"); // as clientFeeCents and SQL
+  expect(aiAddonChoices(withPrices(9700, 9700), "growth")[1]!.label).toBe("AI Pro instead of AI Plus: no change to the fee");
+  expect(aiAddonChoices(withPrices(5000, null), "growth")[1]!.label).toBe("AI Pro instead of AI Plus: no change to the fee");
+  // the label and the fee agree: AI Pro on a plan with an unpriced AI Plus adds the whole $97.00
+  expect(clientFeeCents({ planMonthly: 49700, locations: 1, addons: [], addonPrices: {}, ownTierPrice: 9700, planTierPrice: null })).toBe(59400);
 });
 
 // The "On now" column of the Plan tab: why a module is on, in the order core, own account, plan, add-on, AI tier.

@@ -6,7 +6,7 @@ import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { setClientInternal, setClientPlan } from "@/lib/actions/plans";
-import { AI_TIERS, type AiTier, isCore, type OfferSetup, planFeeCents, sellableAddons } from "@/lib/plans/setup";
+import { aiAddonChoices, type AiTier, isCore, moduleReason, type OfferSetup, planFeeCents, sellableAddons } from "@/lib/plans/setup";
 import { MODULE_KEYS, type ModuleKey, MODULES } from "@/lib/proposals/modules";
 import { PLAN_KEYS, type PlanKey, usdExact } from "@/lib/proposals/offer";
 
@@ -29,12 +29,14 @@ function Group({ legend, hint, children }: { legend: string; hint?: string; chil
 // The client's plan, add-ons, AI add-on and monthly fee, in one save (plans spec §6.2, §10). Owners and admins only: the page decides, the
 // action and the database check it again. Everything is computed here from the offer laid over the launch defaults (`setup`), so the add-ons
 // a plan leaves to sell, the fee it makes and the setup fees to bill follow each choice at once. A save sends only the add-ons the chosen plan
-// leaves to sell, so one the new plan already includes is dropped rather than refused.
+// leaves to sell, so one the new plan already includes is dropped rather than refused. An own account is never billed (PL10): it has no fee
+// choice and no setup fees, and a save sends fee "keep".
 export function ClientPlanForm({
   clientId,
   setup,
   plans,
   saved,
+  internal,
   locations,
   currentFee,
   startFee,
@@ -43,6 +45,7 @@ export function ClientPlanForm({
   setup: OfferSetup;
   plans: Record<PlanKey, { name: string; setup_cents: number | null }>;
   saved: { plan_key: PlanKey | null; addons: ModuleKey[]; ai_tier: AiTier | null };
+  internal: boolean;
   locations: number;
   currentFee: number | null;
   startFee: "plan" | "keep";
@@ -63,14 +66,21 @@ export function ClientPlanForm({
   const sellable = plan === "" ? [] : sellableAddons(MODULES, setup, plan);
   const coming = plan === "" ? [] : MODULE_KEYS.filter((key) => MODULES[key].status === "planned" && !isCore(key) && !planIncludes.includes(key));
   const taken = addons.filter((key) => sellable.includes(key));
-  const planFee = plan === "" ? null : planFeeCents(setup, { plan_key: plan, addons: taken, ai_tier: aiTier || null }, locations);
+  // One radio per outcome (PL11): an own tier equal to the plan's, or below it, is not a choice, so it reads as "included in the plan" (null).
+  const choices = aiAddonChoices(setup, planTier);
+  const ownTier = choices.find((choice) => choice.tier !== null && choice.tier === aiTier)?.tier ?? null;
+  const planFee = plan === "" ? null : planFeeCents(setup, { plan_key: plan, addons: taken, ai_tier: ownTier }, locations);
   const money = (cents: number | null) => (cents === null ? "no monthly price set" : `${usdExact(cents)} a month per location`);
 
-  // What this change would add to the client's one-time bill, shown to bill by hand: a new plan's setup fee and each new add-on's. After a
-  // save the list stays (`billed`) until the next change, since the saved setup no longer has anything new in it.
+  // What this change would add to the client's one-time bill, shown to bill by hand (PL9): a new plan's setup fee, each new add-on's, and the
+  // setup fee of each module the AI tier now in force turns on that was not on before (the seeded AI receptionist's $497). After a save the
+  // list stays (`billed`) until the next change, since the saved setup no longer has anything new in it.
+  const tierNow = ownTier ?? planTier;
+  const wasOn = { ...saved, internal: false };
   const pending = [
     ...(plan !== "" && plan !== saved.plan_key ? [{ label: `${plans[plan].name} plan`, cents: plans[plan].setup_cents }] : []),
     ...taken.filter((key) => !saved.addons.includes(key)).map((key) => ({ label: MODULES[key].name, cents: setup.addon_prices[key]?.setup_cents ?? null })),
+    ...(tierNow === null ? [] : setup.ai[tierNow].includes.filter((key) => moduleReason(setup, wasOn, key) === null).map((key) => ({ label: `${MODULES[key].name} (with ${tierName(tierNow)})`, cents: setup.addon_prices[key]?.setup_cents ?? null }))),
   ].filter((item) => item.cents !== null && item.cents > 0);
   const once = billed ?? pending;
 
@@ -80,16 +90,6 @@ export function ClientPlanForm({
     const modules = ["the CRM and automations", ...includes.map((module) => MODULES[module].name)].join(", ");
     return `Includes ${modules}.${ai_tier === null ? "" : ` AI add-on included: ${tierName(ai_tier)}.`}`;
   };
-
-  // A tier above the one the plan includes reads as the difference (FR73); at or below it the fee does not change.
-  function tierLine(tier: AiTier): string {
-    const price = setup.ai[tier].monthly_cents;
-    if (planTier === null) return `${tierName(tier)}: ${money(price)}`;
-    if (tier === planTier) return `${tierName(tier)}: the plan includes it, no extra charge`;
-    const planPrice = setup.ai[planTier].monthly_cents;
-    if (price !== null && planPrice !== null && price > planPrice) return `${tierName(tier)} instead of ${tierName(planTier)}: ${usdExact(price - planPrice)} more a month per location`;
-    return `${tierName(tier)} instead of ${tierName(planTier)}: no change to the fee`;
-  }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -101,7 +101,7 @@ export function ClientPlanForm({
     }
     setNoPlan(false);
     const toBill = pending;
-    const result = await submit(() => setClientPlan({ client_id: clientId, plan_key: plan, addons: taken, ai_tier: aiTier || null, fee: planFee === null ? "keep" : fee }));
+    const result = await submit(() => setClientPlan({ client_id: clientId, plan_key: plan, addons: taken, ai_tier: ownTier, fee: planFee === null || internal ? "keep" : fee }));
     if (!result) return;
     setDone(result.fee_set ? "Saved. The monthly fee is now the plan price." : "Saved.");
     setBilled(toBill);
@@ -119,7 +119,10 @@ export function ClientPlanForm({
                 name="plan"
                 value={key}
                 checked={plan === key}
-                onChange={() => setPlan(key)}
+                onChange={() => {
+                  setPlan(key);
+                  setNoPlan(false);
+                }}
                 aria-invalid={i === 0 && noPlan ? true : undefined}
                 aria-describedby={[`plan-${key}-includes`, i === 0 && noPlan ? "plan-error" : ""].filter(Boolean).join(" ")}
                 className={box}
@@ -166,19 +169,15 @@ export function ClientPlanForm({
       </Group>
 
       <Group legend="AI add-on" hint="A flat price per location with a fair-use cap each month, not a charge per use.">
-        <label className={row}>
-          <input type="radio" name="ai_tier" value="" checked={aiTier === ""} onChange={() => setAiTier("")} className={box} />
-          {planTier === null ? "None" : `Included in the plan: ${tierName(planTier)}`}
-        </label>
-        {AI_TIERS.map((tier) => (
-          <label key={tier} className={row}>
-            <input type="radio" name="ai_tier" value={tier} checked={aiTier === tier} onChange={() => setAiTier(tier)} className={box} />
-            {tierLine(tier)}
+        {choices.map((choice) => (
+          <label key={choice.tier ?? "none"} className={row}>
+            <input type="radio" name="ai_tier" value={choice.tier ?? ""} checked={ownTier === choice.tier} onChange={() => setAiTier(choice.tier ?? "")} className={box} />
+            {choice.label}
           </label>
         ))}
       </Group>
 
-      {plan !== "" && (
+      {plan !== "" && !internal && (
         <Group legend="Monthly fee">
           {planFee === null ? (
             <p className="text-sm">This plan has no price yet, so the fee stays as it is.</p>
@@ -198,17 +197,19 @@ export function ClientPlanForm({
         </Group>
       )}
 
-      <Group legend="One-time setup" hint="Shown for you to bill by hand; the app does not record these.">
-        {once.length === 0 ? (
-          <p className="text-sm">Nothing to bill once for this change.</p>
-        ) : (
-          <ul className="flex flex-col gap-1 text-sm">
-            {once.map((item) => (
-              <li key={item.label}>{`${item.label}: ${usdExact(item.cents ?? 0)}`}</li>
-            ))}
-          </ul>
-        )}
-      </Group>
+      {!internal && (
+        <Group legend="One-time setup" hint="Shown for you to bill by hand; the app does not record these.">
+          {once.length === 0 ? (
+            <p className="text-sm">Nothing to bill once for this change.</p>
+          ) : (
+            <ul className="flex flex-col gap-1 text-sm">
+              {once.map((item) => (
+                <li key={item.label}>{`${item.label}: ${usdExact(item.cents ?? 0)}`}</li>
+              ))}
+            </ul>
+          )}
+        </Group>
+      )}
 
       <FormError id="plan-form-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
       <div className="flex items-center gap-3">

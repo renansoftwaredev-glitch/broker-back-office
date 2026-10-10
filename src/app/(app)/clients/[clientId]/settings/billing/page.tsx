@@ -5,7 +5,7 @@ import { canManageBilling, getClient, getMemberRoles, parseId, row } from "@/lib
 import { isBillingStatus } from "@/lib/hq/flags";
 import { getEntitlements } from "@/lib/plans/entitlements";
 import { offerSetup, planFeeCents } from "@/lib/plans/setup";
-import { loadOffer } from "@/lib/proposals/load";
+import { loadOfferState, UNREADABLE_OFFER } from "@/lib/proposals/load";
 import { DEFAULT_OFFER, usdExact } from "@/lib/proposals/offer";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -20,16 +20,17 @@ export default async function BillingSettingsPage({ params }: PageProps<"/client
   const client = await getClient(parseId((await params).clientId));
   if (!canManageBilling(await getMemberRoles(), client.agency_id)) notFound();
   const supabase = await createServerSupabase();
-  const [billing, offer, plan, locations, entitlements] = await Promise.all([
+  const [billing, { offer, unreadable }, plan, locations, entitlements] = await Promise.all([
     supabase.from("client_billing").select("*").eq("client_id", client.id).maybeSingle(),
-    loadOffer(supabase, client.agency_id),
-    supabase.from("client_plans").select("plan_key, addons, ai_tier").eq("client_id", client.id).maybeSingle(),
+    loadOfferState(supabase, client.agency_id),
+    supabase.from("client_plans").select("plan_key, addons, ai_tier, internal").eq("client_id", client.id).maybeSingle(),
     supabase.from("locations").select("id", { count: "exact", head: true }).eq("client_id", client.id),
     getEntitlements(client.id),
   ]);
   const record = row(billing, "load the billing record");
   const planned = row(plan, "load the plan");
   row(locations, "count the locations"); // throws on an error; the count itself comes with the response
+  // An own account is never billed (PL10): no plan price to compare with its fee.
   const planFee = planned ? planFeeCents(offerSetup(offer ?? DEFAULT_OFFER), planned, Math.max(1, locations.count ?? 0)) : null;
   // No record yet: the defaults the database would give.
   const values = {
@@ -44,10 +45,13 @@ export default async function BillingSettingsPage({ params }: PageProps<"/client
   };
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex max-w-xl flex-col gap-1">
-        <p>{planFee === null ? "No plan price yet" : `Plan price now: ${usdExact(planFee)}`}</p>
-        <p className="meta">What the plan, add-ons and AI add-on come to for the client&apos;s locations. A new price on Plans and prices never changes the monthly fee below.</p>
-      </div>
+      {unreadable && <p className="card max-w-xl p-4 text-sm font-medium">{UNREADABLE_OFFER}</p>}
+      {!planned?.internal && (
+        <div className="flex max-w-xl flex-col gap-1">
+          <p>{planFee === null ? "No plan price yet" : `Plan price now: ${usdExact(planFee)}`}</p>
+          <p className="meta">What the plan, add-ons and AI add-on come to for the client&apos;s locations. A new price on Plans and prices never changes the monthly fee below.</p>
+        </div>
+      )}
       <BillingForm clientId={client.id} values={values} />
       <section aria-labelledby="ai-use" className="flex flex-col gap-3">
         <h2 id="ai-use" className="section-title">AI use this month</h2>

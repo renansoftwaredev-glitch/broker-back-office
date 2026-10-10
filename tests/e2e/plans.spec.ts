@@ -235,6 +235,7 @@ test.describe.serial("plans and entitlements", () => {
     await expect(tabs(page).getByRole("link").last()).toHaveText("Plan"); // the tab comes after Billing
     await expect(tabs(page).getByRole("link").nth(-2)).toHaveText("Billing");
     await expect(page.getByText("No plan price yet")).toBeVisible();
+    await expect(page.getByRole("row", { name: "AI messages and drafts 0 No AI tier" })).toBeVisible(); // no plan, so no AI tier: a cap of 0
     await tabs(page).getByRole("link", { name: "Plan", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${client}/settings/plan$`));
     await hydrated(page);
@@ -245,10 +246,25 @@ test.describe.serial("plans and entitlements", () => {
     await page.getByRole("button", { name: "Save the plan" }).click();
     await expect(page.getByText("Choose a plan", { exact: true })).toBeVisible();
 
-    await page.getByLabel("Starter: $497.00 a month per location").check();
+    const starter = page.getByLabel("Starter: $497.00 a month per location");
+    await starter.check();
+    await expect(page.getByText("Choose a plan", { exact: true })).toHaveCount(0); // choosing a plan clears the alert
+    await expect(starter).not.toHaveAttribute("aria-invalid", "true");
+
+    // One radio per outcome (PL11): the plan's own tier is "Included in the plan", and only a tier above it is offered, as the difference.
+    const aiRadios = page.locator('input[name="ai_tier"]');
+    await expect(aiRadios).toHaveCount(2);
+    await expect(page.getByRole("radio", { name: /^AI Plus/ })).toHaveCount(0);
+    await page.getByLabel("Growth: $997.00 a month per location").check(); // Growth includes AI Pro: nothing above it
+    await expect(aiRadios).toHaveCount(1);
+    await expect(page.getByLabel("Included in the plan: AI Pro")).toBeChecked();
+    await starter.check();
+
     await page.getByLabel(`${LENDER_HUB}: $97.00 a month per location`).check();
     await expect(page.getByLabel("Included in the plan: AI Plus")).toBeChecked();
+    await expect(page.getByText("AI receptionist (with AI Plus): $497.00")).toBeVisible(); // the tier's setup fee, to bill by hand (PL9)
     await page.getByLabel("AI Pro instead of AI Plus: $47.00 more a month per location").check(); // the difference, per location (FR73)
+    await expect(page.getByText("AI receptionist (with AI Pro): $497.00")).toBeVisible();
     await expect(page.getByLabel("Set the monthly fee to the plan price ($641.00)")).toBeChecked(); // no fee yet: the plan price is chosen at first
     await expect(page.getByText("Starter plan: $497.00")).toBeVisible(); // the plan's setup fee, to bill by hand
     await page.getByRole("button", { name: "Save the plan" }).click();
@@ -301,6 +317,36 @@ test.describe.serial("plans and entitlements", () => {
     await page.goto(`/clients/${client}/settings/billing`);
     await expect(page.getByLabel(MONEY)).toHaveValue("450.00"); // kept
     await expect(page.getByText("Plan price now: $594.00")).toBeVisible(); // and the gap shows
+
+    // Choosing the plan price over the negotiated fee changes it.
+    await page.goto(planTab(client));
+    await hydrated(page);
+    await expect(page.getByLabel("Keep the current fee ($450.00)")).toBeChecked();
+    await page.getByLabel("Set the monthly fee to the plan price ($594.00)").check();
+    await page.getByRole("button", { name: "Save the plan" }).click();
+    await expect(page.getByText("Saved. The monthly fee is now the plan price.")).toBeVisible();
+    await page.goto(`/clients/${client}/settings/billing`);
+    await expect(page.getByLabel(MONEY)).toHaveValue("594.00");
+    await expect(page.getByText("Plan price now: $594.00")).toBeVisible();
+  });
+
+  test("an own account has no fee choice, no setup fees and no plan price, and saving its plan writes no fee", async ({ page }) => {
+    const client = await createPackClient(owner, "E2E Plans own billed", "hvac");
+    await putOnPlan(client, { plan_key: "starter", internal: true }); // never billed (PL10)
+    await loginWithMfa(page, admin);
+    await page.goto(planTab(client));
+    await hydrated(page);
+    await expect(page.getByLabel("Starter: $497.00 a month per location")).toBeChecked();
+    await expect(page.getByRole("group", { name: "Monthly fee" })).toHaveCount(0);
+    await expect(page.getByRole("group", { name: "One-time setup" })).toHaveCount(0);
+    await page.getByLabel(`${LENDER_HUB}: $97.00 a month per location`).check();
+    await page.getByRole("button", { name: "Save the plan" }).click();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    await page.goto(`/clients/${client}/settings/billing`);
+    await expect(page.getByLabel(MONEY)).toHaveValue("0.00"); // no fee was written, so it does not count in Agency HQ's revenue
+    await expect(page.getByText("Plan price now")).toHaveCount(0);
+    await expect(page.getByText("No plan price yet")).toHaveCount(0);
+    await expect(page.getByRole("row", { name: "AI messages and drafts 0 No cap" })).toBeVisible();
   });
 
   test("a client with more than one location keeps its fee at first, and is told why", async ({ page }) => {
