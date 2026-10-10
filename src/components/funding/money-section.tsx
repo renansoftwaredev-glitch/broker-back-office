@@ -143,8 +143,9 @@ export function MoneySection({ fee, commission, events, today }: { fee: FeeLine 
         <Collapsible flat title={MONEY_WORDS.recordPayout}>
           <PayoutForm id={commission.id} today={today} onDone={() => done(MONEY_WORDS.payoutSaved)} />
         </Collapsible>
-        {/* the database refuses a clawback above what was received, and a return above what was clawed back */}
-        {commission.received_cents !== null && (
+        {/* offered while something received is not clawed back yet, and a return while less came back than was clawed back; the
+            database holds both caps */}
+        {commission.received_cents !== null && (commission.clawed_back_cents ?? 0) < commission.received_cents && (
           <Collapsible flat title={MONEY_WORDS.recordClawback}>
             <ConfirmedForm
               today={today}

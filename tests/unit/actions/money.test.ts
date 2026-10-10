@@ -255,6 +255,9 @@ describe("MoneySection's forms (fix round 1: FR53, M7)", () => {
     expect(section()).toContain(MONEY_WORDS.recordClawback);
     const unpaid = { ...commission, received_cents: null, received_on: null, clawed_back_cents: null, clawed_back_on: null };
     expect(section({ commission: unpaid, events: [] })).not.toContain(MONEY_WORDS.recordClawback);
+    // fix round 2, N2: nor once everything received has been clawed back
+    expect(section({ commission: { ...commission, clawed_back_cents: 144_999 } })).toContain(MONEY_WORDS.recordClawback);
+    expect(section({ commission: { ...commission, clawed_back_cents: 145_000 } })).not.toContain(MONEY_WORDS.recordClawback);
   });
 
   test("money returned is offered only while less has come back than was clawed back", () => {

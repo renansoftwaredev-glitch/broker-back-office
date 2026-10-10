@@ -567,7 +567,8 @@ select throws_ok($$select commission_clawback((select id from commissions where 
   '22023', 'Clawbacks cannot add up to more than the commission received.', 'clawbacks cannot add up to more than was received');
 select throws_ok($$select commission_returned((select id from commissions where opportunity_id = (select deal from fx)), 30001, '2027-03-01')$$,
   '22023', 'Returns cannot add up to more than the clawbacks.', 'a return over the clawed-back total is refused');
-select throws_ok($$select commission_clawback((select id from commissions where opportunity_id = (select deal from fx)), 1, '2026-12-20', 'SSN 123-45-6789')$$,
+-- dated before the newest clawback, so the commission keeps its reason: only the events table's own trigger can refuse this one
+select throws_ok($$select commission_clawback((select id from commissions where opportunity_id = (select deal from fx)), 1, '2026-11-01', 'SSN 123-45-6789')$$,
   'CR020', null, 'a clawback reason refuses a sensitive number');
 select throws_ok($$insert into commission_events (client_id, commission_id, kind, cents, on_date, reason)
                    select client_id, id, 'clawback', 1, '2026-12-20', 'Direct' from commissions where opportunity_id = (select deal from fx)$$,
