@@ -125,6 +125,10 @@ test.describe.serial("lender screens", () => {
     await expect(months.getByText("Say where this rule comes from")).toBeVisible();
     await expect(months.getByLabel("Where this rule comes from")).toBeFocused();
     await expect(add.getByRole("group", { name: "Entity types it funds" }).getByText("Say where this rule comes from")).toBeVisible();
+    // fix round 1, M9: each control names its criterion, so an error read on its own says which rule it is about
+    await expect(months.getByLabel("Value")).toHaveAccessibleName("Value (Minimum months in business)");
+    await expect(months.getByLabel("Where this rule comes from")).toHaveAccessibleName("Where this rule comes from (Minimum months in business)");
+    await expect(months.getByLabel("Checked on")).toHaveAccessibleName("Checked on (Minimum months in business)");
 
     await months.getByLabel("Where this rule comes from").fill("Agreement section 3.1");
     await months.getByLabel("Checked on").fill("2026-10-02");
@@ -160,7 +164,7 @@ test.describe.serial("lender screens", () => {
     await expect(page.getByRole("button", { name: "Load the programs from the research" })).toHaveCount(0); // owners and admins only
   });
 
-  test("pausing a lender keeps every record, and the audit log names the change", async ({ page }) => {
+  test("pausing a lender keeps every record, offboarding asks first, and the audit log names the change", async ({ page }) => {
     // Submissions arrive with Task 23; until then a paused lender's records are what an open file relies on.
     await loginWithMfa(page, staff);
     await open(page, `/clients/${clientId}/funding/lenders/${lenders.active}`);
@@ -169,6 +173,7 @@ test.describe.serial("lender screens", () => {
     await expect(status.getByText("Leaves matching and keeps every record.")).toBeVisible();
     await status.getByRole("button", { name: "Pause", exact: true }).click();
     await expect(status.getByRole("status").filter({ hasText: "Status changed." })).toBeVisible();
+    await expect(status.getByRole("status")).toBeFocused(); // fix round 1, M1: the pressed button is gone; focus is on the result
     await expect(page.getByText("Paused: left out of matching; open files continue").first()).toBeVisible();
     await expect(status.getByRole("button", { name: "Pause", exact: true })).toHaveCount(0);
     await expect(status.getByRole("button", { name: "Mark as active" })).toBeVisible();
@@ -177,11 +182,28 @@ test.describe.serial("lender screens", () => {
     await expect(page.getByRole("region", { name: "Agreements" }).getByRole("article", { name: "Agreement 1" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Criteria" }).getByRole("article", { name: "Merchant cash advance" })).toBeVisible();
 
+    // fix round 1, M1: Offboard asks first; Cancel changes nothing
+    await open(page, `/clients/${clientId}/funding/lenders/${lenders.paused}`);
+    const offboard = page.getByRole("region", { name: "Status" });
+    await offboard.getByRole("button", { name: "Offboard", exact: true }).click();
+    await expect(offboard.getByText("Offboard Sample Funding (Demo)? It leaves matching and keeps every record.")).toBeVisible();
+    await expect(offboard.getByRole("button", { name: "Yes, offboard" })).toBeFocused();
+    await offboard.getByRole("button", { name: "Cancel" }).click();
+    await expect(offboard.getByRole("button", { name: "Yes, offboard" })).toHaveCount(0);
+    await expect(offboard.getByRole("button", { name: "Offboard", exact: true })).toBeFocused();
+    await expect(page.getByText("Paused: left out of matching; open files continue").first()).toBeVisible();
+    await offboard.getByRole("button", { name: "Offboard", exact: true }).click();
+    await offboard.getByRole("button", { name: "Yes, offboard" }).click();
+    await expect(offboard.getByRole("status").filter({ hasText: "Status changed." })).toBeFocused();
+    await expect(page.getByText("Offboarded: records kept").first()).toBeVisible();
+
     await page.context().clearCookies();
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/funding/lenders`);
     const row = page.getByRole("table", { name: "Lenders" }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Example Capital (Demo)" }) });
     await expect(row.getByRole("cell").nth(1)).toHaveText("Paused: left out of matching; open files continue");
+    const sample = page.getByRole("table", { name: "Lenders" }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Sample Funding (Demo)" }) });
+    await expect(sample.getByRole("cell").nth(1)).toHaveText("Offboarded: records kept");
     await open(page, `/agency/audit?client=${clientId}`);
     await expect(page.getByRole("table", { name: "Audit log entries" }).getByText("Changed a lender's status").first()).toBeVisible();
   });

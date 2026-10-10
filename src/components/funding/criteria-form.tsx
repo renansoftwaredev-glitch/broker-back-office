@@ -121,19 +121,9 @@ function CriteriaForm({ clientId, lenderId, row: r, products }: { clientId: numb
     router.refresh();
   }
 
-  const checks = (key: CriterionKey, options: readonly string[], label: (o: string) => string) => {
-    const chosen = (r?.[key] as string[] | null) ?? [];
-    return (
-      <div className="flex flex-wrap gap-x-5 gap-y-2">
-        {options.map((o) => (
-          <label key={o} className="inline-flex min-h-8 items-center gap-2 text-sm">
-            <input type="checkbox" name={`${p}${key}`} value={o} defaultChecked={chosen.includes(o)} className={box} />
-            {label(o)}
-          </label>
-        ))}
-      </div>
-    );
-  };
+  const checks = (key: CriterionKey, options: readonly string[], words: (o: string) => string) => (
+    <ChoiceBoxes name={`${p}${key}`} options={options} chosen={(r?.[key] as string[] | null) ?? []} words={words} error={fieldErrors[`values.${key}`] ?? null} />
+  );
 
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
@@ -155,12 +145,14 @@ function CriteriaForm({ clientId, lenderId, row: r, products }: { clientId: numb
         const valueError = fieldErrors[`values.${c.key}`] ?? null;
         const value = criterionFormValue(c.key, r?.[c.key] ?? null);
         const source = sources[c.key];
+        // each control names its criterion (the legend's words), so an error read on its own says which rule it is about
+        const named = (label: string) => ({ label, "aria-label": `${label} (${c.label})` });
         let input;
         if (c.kind === "entity") input = checks(c.key, ENTITY_TYPES, (o) => o);
         else if (c.kind === "documents") input = checks(c.key, VAULT_CLASSES, (o) => CLASS_LABELS[o as keyof typeof CLASS_LABELS]);
         else if (c.kind === "choice")
           input = (
-            <SelectField label="Value" id={id} error={valueError} defaultValue={value as string}>
+            <SelectField {...named("Value")} id={id} error={valueError} defaultValue={value as string}>
               <option value="">Not stated</option>
               {Object.entries(c.options).map(([code, words]) => (
                 <option key={code} value={code}>
@@ -169,11 +161,11 @@ function CriteriaForm({ clientId, lenderId, row: r, products }: { clientId: numb
               ))}
             </SelectField>
           );
-        else if (c.kind === "list") input = <TextAreaField label="Value" id={id} error={valueError} defaultValue={value as string} hint="One per line" />;
+        else if (c.kind === "list") input = <TextAreaField {...named("Value")} id={id} error={valueError} defaultValue={value as string} hint="One per line" />;
         else
           input = (
             <TextField
-              label="Value"
+              {...named("Value")}
               id={id}
               error={valueError}
               defaultValue={value as string}
@@ -181,23 +173,21 @@ function CriteriaForm({ clientId, lenderId, row: r, products }: { clientId: numb
               hint={c.kind === "money" ? "In dollars" : c.kind === "percent" ? "A percent, such as 40" : c.kind === "states" ? "Two-letter codes, such as NV, ND" : undefined}
             />
           );
-        const listError = (c.kind === "entity" || c.kind === "documents") && valueError ? <FormError id={`${id}-error`} message={valueError} /> : null;
         return (
           <fieldset key={c.key} className="flex flex-col gap-2 border-t pt-3">
             <legend className="text-sm font-medium">{c.label}</legend>
             <div className="grid items-start gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,2fr)_minmax(0,1fr)]">
               <div className="flex flex-col gap-1.5">
                 {input}
-                {listError}
               </div>
               <TextField
-                label="Where this rule comes from"
+                {...named("Where this rule comes from")}
                 id={`${id}-source`}
                 error={fieldErrors[`sources.${c.key}`] ?? null}
                 defaultValue={source?.source ?? ""}
                 maxLength={500}
               />
-              <TextField label="Checked on" type="date" id={`${id}-checked`} error={fieldErrors[`sources.${c.key}.verified_on`] ?? null} defaultValue={source?.verified_on ?? ""} />
+              <TextField {...named("Checked on")} type="date" id={`${id}-checked`} error={fieldErrors[`sources.${c.key}.verified_on`] ?? null} defaultValue={source?.verified_on ?? ""} />
             </div>
           </fieldset>
         );
@@ -212,5 +202,44 @@ function CriteriaForm({ clientId, lenderId, row: r, products }: { clientId: numb
         </Button>
       </div>
     </form>
+  );
+}
+
+// A criterion's checkboxes (entity types, documents). With an error, every box points at it and the first is marked invalid, so the form
+// can move focus there and a screen reader reads the error with each box.
+export function ChoiceBoxes({
+  name,
+  options,
+  chosen,
+  words,
+  error,
+}: {
+  name: string;
+  options: readonly string[];
+  chosen: string[];
+  words: (option: string) => string;
+  error: string | null;
+}) {
+  const errorId = `${name}-error`;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex flex-wrap gap-x-5 gap-y-2">
+        {options.map((o, i) => (
+          <label key={o} className="inline-flex min-h-8 items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              name={name}
+              value={o}
+              defaultChecked={chosen.includes(o)}
+              className={box}
+              aria-invalid={error && i === 0 ? true : undefined}
+              aria-describedby={error ? errorId : undefined}
+            />
+            {words(o)}
+          </label>
+        ))}
+      </div>
+      <FormError id={errorId} message={error} />
+    </div>
   );
 }

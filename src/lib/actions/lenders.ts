@@ -13,6 +13,7 @@ import { DIRECTORY } from "@/lib/funding/programs";
 import { isState } from "@/lib/funding/rules";
 import { MAX_VALUE_CENTS, toCents } from "@/lib/money";
 import { cleanFigure } from "@/lib/proposals/figure";
+import { addDays, localDate } from "@/lib/time";
 import { VAULT_CLASSES } from "@/lib/vault/files";
 import { attempt, begin, dbFailure, fail, invalid, recordId, requiredText, type Supabase, writtenId } from "./common";
 import type { ActionResult } from "./result";
@@ -86,6 +87,14 @@ async function requirePower(supabase: Supabase, clientId: number, power: "admin"
   if (!data?.[0]?.[power]) throw fail(refusal);
 }
 
+// Lenders are for funding clients (the pages answer 404 for any other). A client the caller cannot see reads as no row and goes on to the
+// write, which row-level security refuses as it refuses any other.
+async function requireFundingClient(supabase: Supabase, clientId: number) {
+  const { data: client, error } = await supabase.from("clients").select("pack_key").eq("id", clientId).maybeSingle();
+  if (error) throw dbFailure(error, "check the client");
+  if (client && client.pack_key !== "funding") throw fail("Lenders are for clients on the funding pack.");
+}
+
 // ---------------------------------------------------------------- lenders
 
 // The text of each form field, as typed; contacts are ids (null: none).
@@ -134,6 +143,7 @@ const lenderSchema = z.object({
 export async function saveLender(input: LenderInput): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(lenderSchema, input);
+    await requireFundingClient(supabase, data.client_id);
     const { client_id, id, ...fields } = data;
     const { data: rows, error } =
       id === undefined
@@ -153,6 +163,10 @@ const statusSchema = z.object({ id: recordId(), status: z.enum(LENDER_STATUSES, 
 export async function setLenderStatus(input: { id: number; status: LenderStatus }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(statusSchema, input);
+    // a lender the caller cannot see reads as no row: lender_set_status then refuses it, as it refuses an id that does not exist
+    const { data: lender, error: readError } = await supabase.from("lenders").select("client_id").eq("id", data.id).maybeSingle();
+    if (readError) throw dbFailure(readError, "check the lender");
+    if (lender) await requireFundingClient(supabase, lender.client_id);
     const { error } = await supabase.rpc("lender_set_status", { p_lender_id: data.id, p_status: data.status });
     if (error) throw dbFailure(error, "change the status");
     return { ok: true, data: { id: data.id } };
@@ -164,9 +178,7 @@ export async function setLenderStatus(input: { id: number; status: LenderStatus 
 export async function loadLenderDirectory(input: { client_id: number }): Promise<ActionResult<{ added: number; kept: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(z.object({ client_id: recordId() }), input);
-    const { data: client, error } = await supabase.from("clients").select("pack_key").eq("id", data.client_id).maybeSingle();
-    if (error) throw dbFailure(error, "check the client");
-    if (client && client.pack_key !== "funding") throw fail("Lenders are for clients on the funding pack.");
+    await requireFundingClient(supabase, data.client_id);
     await requirePower(supabase, data.client_id, "admin", "Only owners and admins can load the programs.");
     const loaded = await addLenderDirectory(supabase, data.client_id);
     if (loaded.error) throw dbFailure(loaded.error, "load the programs");
@@ -328,7 +340,8 @@ const valueField = (c: (typeof CRITERIA)[number]) => {
 };
 const CRITERION_KEYS = CRITERIA.map((c) => c.key);
 // A source written as a web address (a scheme and "//", or www.) must be an https one.
-const looksLikeAddress = (source: string) => /^([a-z][a-z0-9+.-]*:\/\/|www\.)/i.test(source);
+// Starting with "http" counts too: the database refuses such a source unless it starts with https://.
+const looksLikeAddress = (source: string) => /^([a-z][a-z0-9+.-]*:\/\/|www\.|http)/i.test(source);
 const visible = /[^\s ]/;
 
 const criteriaSchema = z
@@ -350,7 +363,10 @@ const criteriaSchema = z
       const source = entry?.source.trim() ?? "";
       if (!visible.test(source)) issue(["sources", key], SOURCE_MISSING);
       else if (looksLikeAddress(source) && !source.startsWith("https://")) issue(["sources", key], "A web address here starts with https://");
-      if (!entry || !isDay(entry.verified_on.trim())) issue(["sources", key, "verified_on"], "Say the day you checked it");
+      const checked = entry?.verified_on.trim() ?? "";
+      if (!isDay(checked)) issue(["sources", key, "verified_on"], "Say the day you checked it");
+      // a day not yet come is refused; tomorrow in UTC is allowed (it is already today for a client ahead of UTC)
+      else if (checked > addDays(localDate(new Date(), "UTC"), 1)) issue(["sources", key, "verified_on"], "Use the day you checked it, today or earlier");
       if (entry?.url !== undefined && !/^https:\/\/\S+$/.test(entry.url)) issue(["sources", key], "A web address here starts with https://");
     }
     const above = (low: CriterionKey, high: CriterionKey) => values[low] !== null && values[high] !== null && Number(values[low]) > Number(values[high]);

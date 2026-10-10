@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 vi.mock("@/lib/supabase/server", async () => {
   const { fake } = await import("./fake-supabase");
@@ -9,6 +9,7 @@ vi.mock("@/lib/supabase/server", async () => {
 });
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
 
+import { ChoiceBoxes } from "@/components/funding/criteria-form";
 import { LendersTable } from "@/components/funding/lender-form";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import {
@@ -18,8 +19,8 @@ import {
 import { directoryRows } from "@/lib/data/lenders";
 import { LENDER_CLASS_LABELS } from "@/lib/funding/authorizations";
 import {
-  AGREEMENT_FILE, AGREEMENT_TERMS, agreementTermWords, CHANNELS, CREDENTIALS_PASSWORD, CRITERIA, ENTITY_TYPES, LENDER_CLASSES, LENDER_STATUSES, MONEY_ONLY,
-  NOT_STATED, SOURCE_MISSING, type TermKey,
+  AGREEMENT_FILE, AGREEMENT_TERMS, agreementTermWords, CHANNELS, commissionRuleWords, CREDENTIALS_PASSWORD, CRITERIA, CRITERIA_COLUMNS, criterionFormValue, ENTITY_TYPES,
+  LENDER_CLASSES, LENDER_STATUSES, MONEY_ONLY, NOT_STATED, percentFormValue, SOURCE_MISSING, type TermKey, termFormValue,
 } from "@/lib/funding/lenders";
 import { DIRECTORY } from "@/lib/funding/programs";
 import { fake } from "./fake-supabase";
@@ -367,4 +368,89 @@ describe("the lender screens say words, never codes", () => {
     const keys = [...latest.matchAll(/'([a-z_0-9]+)'/g)].map((m) => m[1]);
     expect(CRITERIA.map((c) => c.key).sort()).toEqual(keys.sort());
   });
+});
+
+// ---------------------------------------------------------------- fix round 1 (review of e4e8717)
+
+describe("fix round 1", () => {
+  afterEach(() => vi.useRealTimers());
+
+  test("M5: a checked-on day after tomorrow (UTC) is refused; today and tomorrow are accepted", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-10T23:30:00Z"));
+    const at = (verified_on: string) => saveCriteria(criteria({ values: { min_months: "6" }, sources: { min_months: { source: "Agreement §3", verified_on } } }));
+    expect(await at("2026-10-12")).toMatchObject({ ok: false, fieldErrors: { "sources.min_months.verified_on": "Use the day you checked it, today or earlier" } });
+    expect(await at("2099-01-01")).toMatchObject({ ok: false, fieldErrors: { "sources.min_months.verified_on": "Use the day you checked it, today or earlier" } });
+    expect(fake.all("lender_criteria.upsert")).toEqual([]);
+    expect(await at("2026-10-11")).toEqual({ ok: true, data: { id: 14 } }); // tomorrow in UTC: a client ahead of UTC is already there
+    expect(await at("2026-10-10")).toEqual({ ok: true, data: { id: 14 } });
+  });
+
+  test("M4: a source that starts with http is an https address, as the database checks", async () => {
+    const at = (source: string) => saveCriteria(criteria({ values: { min_months: "6" }, sources: { min_months: { source, verified_on: "2026-10-01" } } }));
+    expect(await at("http//lender.example.com")).toMatchObject({ fieldErrors: { "sources.min_months": "A web address here starts with https://" } });
+    expect(await at("HTTPS://lender.example.com")).toMatchObject({ fieldErrors: { "sources.min_months": "A web address here starts with https://" } });
+    expect(await at("https://lender.example.com")).toEqual({ ok: true, data: { id: 14 } });
+  });
+
+  test("M6: a rate with no basis says the basis is not stated", () => {
+    const rule = { id: 1, product: null, position: null, rate_bp: 300, basis: null, payout_timing: null, payout_days: null, renewal_rate_bp: null, section_ref: null };
+    expect(Object.fromEntries(commissionRuleWords(rule)).Rate).toBe("3% (basis not stated)");
+    expect(Object.fromEntries(commissionRuleWords({ ...rule, basis: "funded_amount" })).Rate).toBe("3% of the funded amount");
+  });
+
+  test("M7: what an edit form shows for money and percents saves back to the same cents and basis points", async () => {
+    // criteria: dollars and a percent
+    const deposits = criterionFormValue("min_avg_deposits_cents", 1_500_000);
+    const dti = criterionFormValue("max_dti_bp", 4050);
+    expect([deposits, dti]).toEqual(["15000.00", "40.5"]);
+    const sourced = { source: "Agreement §3", verified_on: "2026-10-01" };
+    await saveCriteria(criteria({ values: { min_avg_deposits_cents: deposits, max_dti_bp: dti }, sources: { min_avg_deposits_cents: sourced, max_dti_bp: sourced } }));
+    expect(fake.one("lender_criteria.upsert").payload).toMatchObject({ min_avg_deposits_cents: 1_500_000, max_dti_bp: 4050 });
+    // an agreement's volume minimum
+    const volume = termFormValue("money", 25_000_050);
+    expect(volume).toBe("250000.50");
+    await saveAgreement({ ...agreement, terms: { ...blankTerms, volume_minimum_cents: volume } });
+    expect(fake.one("lender_agreements.insert").payload).toMatchObject({ volume_minimum_cents: 25_000_050 });
+    // a commission rule's rates
+    fake.ok("rpc.client_powers", [{ admin: false, money: true, vault: false }]);
+    expect([percentFormValue(999), percentFormValue(1000), percentFormValue(null)]).toEqual(["9.99", "10", ""]);
+    await saveCommissionRule({ ...rule, rate: percentFormValue(999), renewal_rate: percentFormValue(1000) });
+    expect(fake.one("lender_commission_rules.insert").payload).toMatchObject({ rate_bp: 999, renewal_rate_bp: 1000 });
+  });
+
+  test("M10: a lender is saved, and its status changed, on funding clients only", async () => {
+    fake.ok("clients.select", { pack_key: "credit-repair" });
+    expect(await saveLender(lender)).toEqual({ ok: false, error: "Lenders are for clients on the funding pack." });
+    expect(fake.all("lenders.insert")).toEqual([]);
+    fake.ok("lenders.select", { client_id: 7 });
+    expect(await setLenderStatus({ id: 5, status: "paused" })).toEqual({ ok: false, error: "Lenders are for clients on the funding pack." });
+    expect(fake.all("rpc.lender_set_status")).toEqual([]);
+    expect(fake.all("clients.select").at(-1)!.filters).toEqual(expect.arrayContaining([["eq", "id", 7]]));
+    // a funding client goes on to the write
+    fake.ok("clients.select", { pack_key: "funding" });
+    fake.ok("rpc.lender_set_status", null);
+    expect(await setLenderStatus({ id: 5, status: "paused" })).toEqual({ ok: true, data: { id: 5 } });
+    expect(await saveLender(lender)).toEqual({ ok: true, data: { id: 5 } });
+  });
+
+  test("M11: the lender page sends the criteria columns, id, product and sources to the browser, and nothing else", () => {
+    expect(CRITERIA_COLUMNS.split(", ")).toEqual(["id", "product", "sources", ...CRITERIA.map((c) => c.key)]);
+  });
+});
+
+test("M9: a refused checkbox group marks its first box invalid and points every box at the error", () => {
+  const html = (error: string | null) =>
+    renderToStaticMarkup(createElement(ChoiceBoxes, { name: "c-entity_types", options: ["LLC", "Corporation"], chosen: ["LLC"], words: (o: string) => o, error }));
+  const refused = html("Choose entity types from the list");
+  const boxes = refused.match(/<input[^>]*>/g)!;
+  expect(boxes).toHaveLength(2);
+  expect(boxes[0]).toContain('aria-invalid="true"');
+  expect(boxes[1]).not.toContain("aria-invalid");
+  for (const box of boxes) expect(box).toContain('aria-describedby="c-entity_types-error"');
+  expect(refused).toContain('id="c-entity_types-error" role="alert"');
+  const fine = html(null);
+  expect(fine).not.toContain("aria-invalid");
+  expect(fine).not.toContain("aria-describedby");
+  expect(fine).toContain("checked");
 });

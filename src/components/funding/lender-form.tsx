@@ -2,7 +2,7 @@
 
 import { Archive, CircleCheck, CircleDashed, CirclePause, Hourglass, type LucideIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
@@ -210,10 +210,19 @@ export function LenderForm({ clientId, lender: l, contacts }: { clientId: number
 
 // The status buttons: every status but the current one, each saying what it does. Staff pause or offboard a lender; nobody deletes one
 // here (FR39).
-export function LenderStatusButtons({ lenderId, status }: { lenderId: number; status: LenderStatus }) {
+// Offboard asks first (fix round 1, M1). After a change the pressed button is gone, so focus moves to the result line.
+export function LenderStatusButtons({ lenderId, name, status }: { lenderId: number; name: string; status: LenderStatus }) {
   const router = useRouter();
   const { busy, error, submit } = useSubmit();
   const [result, setResult] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const resultRef = useRef<HTMLParagraphElement>(null);
+  const offboardRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (confirming) confirmRef.current?.focus();
+  }, [confirming]);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -221,26 +230,56 @@ export function LenderStatusButtons({ lenderId, status }: { lenderId: number; st
     if (!next) return;
     setResult("");
     if (!(await submit(() => setLenderStatus({ id: lenderId, status: next })))) return;
+    setConfirming(false);
     setResult("Status changed.");
+    resultRef.current?.focus();
     router.refresh();
+  }
+
+  function cancel() {
+    setConfirming(false);
+    offboardRef.current?.focus();
   }
 
   return (
     <form method="post" onSubmit={onSubmit} className="flex flex-col gap-3">
       <ul className="flex flex-col gap-3">
         {LENDER_STATUSES.filter((s) => s !== status).map((s) => (
-          <li key={s} className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <Button type="submit" name="status" value={s} variant={s === "paused" || s === "offboarded" ? "default" : "outline"} disabled={busy} aria-describedby={`status-${s}-effect`}>
-              {STATUS_BUTTONS[s].button}
-            </Button>
-            <span id={`status-${s}-effect`} className="text-sm text-muted-foreground">
-              {STATUS_BUTTONS[s].effect}
-            </span>
+          <li key={s} className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              {s === "offboarded" ? (
+                <Button ref={offboardRef} type="button" disabled={busy} aria-expanded={confirming} aria-describedby={`status-${s}-effect`} onClick={() => setConfirming(true)}>
+                  {STATUS_BUTTONS[s].button}
+                </Button>
+              ) : (
+                <Button type="submit" name="status" value={s} variant={s === "paused" ? "default" : "outline"} disabled={busy} aria-describedby={`status-${s}-effect`}>
+                  {STATUS_BUTTONS[s].button}
+                </Button>
+              )}
+              <span id={`status-${s}-effect`} className="text-sm text-muted-foreground">
+                {STATUS_BUTTONS[s].effect}
+              </span>
+            </div>
+            {s === "offboarded" && confirming && (
+              <div className="flex flex-col gap-2 rounded-md border p-3">
+                <p id="offboard-confirm" className="text-sm">
+                  Offboard {name}? It leaves matching and keeps every record.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button ref={confirmRef} type="submit" name="status" value="offboarded" disabled={busy} aria-describedby="offboard-confirm">
+                    Yes, offboard
+                  </Button>
+                  <Button type="button" variant="outline" disabled={busy} onClick={cancel}>
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            )}
           </li>
         ))}
       </ul>
       <FormError id="lender-status-error" message={error} />
-      <p role="status" className="min-h-5 text-sm">
+      <p ref={resultRef} role="status" tabIndex={-1} className="min-h-5 text-sm">
         {result}
       </p>
     </form>

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(104);
+select plan(110);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -150,6 +150,16 @@ select throws_ok($$insert into lender_criteria (client_id, lender_id, product, e
 select throws_ok($$insert into lender_criteria (client_id, lender_id, product, required_documents, sources)
   select a, l, 'SBA', '{payslip}', '{"required_documents": {"source": "Relationship manager", "verified_on": "2026-10-08"}}' from fx$$, '23514', null,
   'a required document is a vault class');
+-- Task 21 fix round 1, M4: a source written as a web address is an https one, and so is a research page kept with it
+select throws_ok($$insert into lender_criteria (client_id, lender_id, product, min_months, sources)
+  select a, l, 'Equipment', 6, '{"min_months": {"source": "http://lender.example.com/rules", "verified_on": "2026-10-08"}}' from fx$$, '23514', null,
+  'a source starting with http is an https address');
+select throws_ok($$insert into lender_criteria (client_id, lender_id, product, min_months, sources)
+  select a, l, 'Equipment', 6, '{"min_months": {"source": "Lender page", "url": "http://lender.example.com", "verified_on": "2026-10-08"}}' from fx$$, '23514',
+  null, 'a research page kept with a source is an https address');
+select lives_ok($$insert into lender_criteria (client_id, lender_id, product, min_months, sources)
+  select a, l, 'Equipment', 6, '{"min_months": {"source": "https://lender.example.com/rules", "url": "https://lender.example.com", "verified_on": "2026-10-08"}}'
+  from fx$$, 'https sources and pages are accepted');
 
 -- lenders: where the login is kept, never the password (spec §2, DL §9.1)
 select throws_ok($$update lenders set credentials_location = 'password: hunter2'$$, '23514', null, 'a password is not a location');
@@ -157,9 +167,15 @@ select throws_ok($$update lenders set credentials_location = 'Shared vault, PASS
 select lives_ok($$update lenders set credentials_location = '1Password, entry "Fora portal"'$$, 'a password manager''s name is a location');
 select throws_ok($$update lenders set conduct_notes = 'Owner SSN 123-45-6789 on file'$$, 'CR020', null,
   'an SSN typed into the conduct notes is refused (CR020)');
+-- Task 21 fix round 1, M2: a member adds a lender as a prospect; any other status comes through lender_set_status, which audits it
+select throws_ok($$insert into lenders (client_id, name, class, status) select a, 'Active at once', 'term', 'active' from fx$$, '42501', null,
+  'a member cannot add a lender with a status other than prospect');
+select lives_ok($$insert into lenders (client_id, name, class, status) select a, 'Status prospect', 'term', 'prospect' from fx$$, 'a member adds a prospect');
+reset role;
 select lives_ok($$insert into lenders (client_id, name, class, status)
-  select a, 'Status ' || s, 'term', s from fx, unnest(array['prospect', 'applying', 'active', 'paused', 'offboarded']) s$$,
-  'every relationship status is held: prospect, applying, active, paused, offboarded (FR37)');
+  select a, 'Status ' || s, 'term', s from fx, unnest(array['applying', 'active', 'paused', 'offboarded']) s$$,
+  'every relationship status is held: prospect, applying, active, paused, offboarded (FR37); a seed writes one at insert');
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
 select lives_ok($$insert into lenders (client_id, name, class)
   select a, 'Class ' || k, k from fx, unnest(array['mca', 'revenue_based', 'term', 'equipment', 'bank_sba', 'card_issuer', 'personal', 'marketplace']) k$$,
   'every lender class is held, a marketplace included (FR36, FR37, FR42)');
@@ -350,9 +366,14 @@ select ok((select p.prosecdef and p.proowner = 'postgres'::regrole and p.proconf
                   and not has_function_privilege('service_role', p.oid, 'execute')
            from pg_proc p where p.oid = 'private.lenders_status_guard()'::regprocedure),
   'the status guard is a postgres-owned definer trigger function that no API role may call (FC1)');
-select is((select pg_get_triggerdef(t.oid) ~ 'BEFORE UPDATE OF status ON public\.lenders FOR EACH ROW' from pg_trigger t
+select is((select pg_get_triggerdef(t.oid) ~ 'BEFORE INSERT OR UPDATE OF status ON public\.lenders FOR EACH ROW' from pg_trigger t
            where t.tgrelid = 'public.lenders'::regclass and t.tgfoid = 'private.lenders_status_guard()'::regprocedure),
-  true, 'it runs before every update of a lender''s status');
+  true, 'it runs before every insert of a lender and every update of its status (fix round 1, M2)');
+-- fix round 1, M3: one read of the lender, locked, before the access check, so the client checked is the row's own
+select ok((select position('for update' in prosrc) between 1 and position('require_client_access' in prosrc)
+                  and array_length(string_to_array(prosrc, 'from public.lenders'), 1) = 2
+           from pg_proc where oid = 'public.lender_set_status(bigint, text)'::regprocedure),
+  'lender_set_status locks the lender row before it checks access, and reads it once');
 
 select * from finish();
 rollback;

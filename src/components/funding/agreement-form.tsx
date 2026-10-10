@@ -6,7 +6,7 @@ import { FormError, SelectField, TextAreaField, TextField } from "@/components/t
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { saveAgreement } from "@/lib/actions/lenders";
-import { AGREEMENT_TERMS, type AgreementTerms, agreementTermWords, ENDS_ON_HINT, type TermKey } from "@/lib/funding/lenders";
+import { AGREEMENT_TERMS, type AgreementTerms, agreementTermWords, ENDS_ON_HINT, type TermKey, termFormValue } from "@/lib/funding/lenders";
 
 // A lender agreement on the lender page (Funding Task 21, spec §5.3): its terms in words, "not stated" for every one left blank (never a
 // market figure, DL §4.2), each stated term beside the agreement section it comes from; and the form that adds or saves one.
@@ -35,14 +35,6 @@ export function AgreementTermsList({ agreement: a }: { agreement: AgreementRow }
       ))}
     </dl>
   );
-}
-
-// A stored term as the form shows it.
-function formValue(kind: (typeof AGREEMENT_TERMS)[number]["kind"], value: string | number | boolean | null): string {
-  if (value === null) return "";
-  if (kind === "yesno") return value ? "yes" : "no";
-  if (kind === "money") return (Number(value) / 100).toFixed(2);
-  return String(value);
 }
 
 const refsOf = (refs: unknown): Record<string, unknown> => (typeof refs === "object" && refs !== null && !Array.isArray(refs) ? (refs as Record<string, unknown>) : {});
@@ -127,7 +119,7 @@ export function AgreementForm({
       <div className="flex flex-col gap-3">
         {AGREEMENT_TERMS.map((t) => {
           const shared = { id: `${p}${t.key}`, label: t.label, error: fieldErrors[`terms.${t.key}`] ?? null };
-          const value = formValue(t.kind, a?.[t.key] ?? null);
+          const value = termFormValue(t.kind, a?.[t.key] ?? null);
           const input =
             t.kind === "yesno" ? (
               <SelectField {...shared} defaultValue={value}>

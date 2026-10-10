@@ -8,12 +8,10 @@ import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { saveCommissionRule } from "@/lib/actions/lenders";
 import { FUNDING_PRODUCTS } from "@/lib/funding/authorizations";
-import { BASIS_LABELS, COMMISSION_BASES, type CommissionRuleRow, commissionRuleWords } from "@/lib/funding/lenders";
+import { BASIS_LABELS, COMMISSION_BASES, type CommissionRuleRow, commissionRuleWords, percentFormValue } from "@/lib/funding/lenders";
 
 // An agreement's commission rules (Funding Task 21, spec §5.3): Trifecta's money, so the page renders this only for members with money
 // access (owners, admins, staff with the money grant), and the database hides the rows from everyone else.
-
-const percentText = (bp: number | null) => (bp === null ? "" : String(bp / 100));
 
 // The rules of one agreement, each in words with its edit form, and the form that adds one.
 export function CommissionRules({ clientId, agreementId, label, rules }: { clientId: number; agreementId: number; label: string; rules: CommissionRuleRow[] }) {
@@ -93,7 +91,7 @@ function CommissionRuleForm({ clientId, agreementId, rule: r }: { clientId: numb
           ))}
         </SelectField>
         <TextField label="Funding position" inputMode="numeric" {...field("position")} defaultValue={r?.position ?? ""} hint="1 for a first position; blank for any" />
-        <TextField label="Rate (%)" inputMode="decimal" {...field("rate")} defaultValue={percentText(r?.rate_bp ?? null)} hint="As the agreement states it, such as 3 or 2.5" />
+        <TextField label="Rate (%)" inputMode="decimal" {...field("rate")} defaultValue={percentFormValue(r?.rate_bp ?? null)} hint="As the agreement states it, such as 3 or 2.5" />
         <SelectField label="Paid on" {...field("basis")} defaultValue={r?.basis ?? ""}>
           <option value="">Not stated</option>
           {COMMISSION_BASES.map((b) => (
@@ -104,7 +102,7 @@ function CommissionRuleForm({ clientId, agreementId, rule: r }: { clientId: numb
         </SelectField>
         <TextField label="Payout timing" {...field("payout_timing")} defaultValue={r?.payout_timing ?? ""} maxLength={200} hint="Such as: monthly, after the client's first payment" />
         <TextField label="Paid within (days)" inputMode="numeric" {...field("payout_days")} defaultValue={r?.payout_days ?? ""} />
-        <TextField label="Renewal rate (%)" inputMode="decimal" {...field("renewal_rate")} defaultValue={percentText(r?.renewal_rate_bp ?? null)} />
+        <TextField label="Renewal rate (%)" inputMode="decimal" {...field("renewal_rate")} defaultValue={percentFormValue(r?.renewal_rate_bp ?? null)} />
         <TextField label="Agreement section" {...field("section_ref")} defaultValue={r?.section_ref ?? ""} maxLength={100} hint="Such as 5.1" />
       </div>
       <FormError id={`${p}error`} message={error} />

@@ -63,4 +63,8 @@ test("a program removed since is added back to its lender, and only it", async (
   const program = ok(await fx.admin.from("lender_programs").select("lender_id").match({ client_id: clientId, key: "fora_financial_broker" }).single(), "read the program");
   expect(program.lender_id).toBe(fora.id);
   expect([await count("lenders"), await count("lender_programs")]).toEqual([LENDERS, DIRECTORY.length]);
+  // fix round 1, M8: this load ran the lender and criteria upserts for Fora (its program was missing), and they changed nothing there
+  expect(fora).toMatchObject({ class: "term", turn_time_hours: 6, conduct_notes: "Edited by staff", status: "prospect" });
+  const criteria = ok(await fx.admin.from("lender_criteria").select("min_months").match({ client_id: clientId, lender_id: fora.id, product: "Merchant cash advance" }).single(), "read");
+  expect(criteria.min_months).toBe(12);
 });

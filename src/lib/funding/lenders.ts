@@ -97,6 +97,14 @@ export type AgreementTerms = Record<TermKey, string | number | boolean | null>;
 export const ENDS_ON_HINT = "The agreement file is kept 5 years after this date. Moving the date earlier later does not shorten that.";
 export const AGREEMENT_FILE = "Attach the signed agreement file (a lender agreement), not another document.";
 
+// A stored term as the agreement form shows it: yes/no as "yes" or "no", cents as dollars, "" when not stated.
+export function termFormValue(kind: TermKind, value: string | number | boolean | null): string {
+  if (value === null) return "";
+  if (kind === "yesno") return value ? "yes" : "no";
+  if (kind === "money") return (Number(value) / 100).toFixed(2);
+  return String(value);
+}
+
 function termValue(kind: TermKind, value: string | number | boolean): string {
   if (kind === "date") return dayWords(String(value));
   if (kind === "months") return plural(Number(value), "month");
@@ -123,6 +131,9 @@ export function agreementTermWords(terms: AgreementTerms, sectionRefs: unknown):
 export const COMMISSION_BASES = ["funded_amount", "net_disbursed", "other"] as const;
 export type CommissionBasis = (typeof COMMISSION_BASES)[number];
 export const BASIS_LABELS: Record<CommissionBasis, string> = { funded_amount: "the funded amount", net_disbursed: "the net disbursed", other: "another basis" };
+// Basis points as a form shows them, as a percent (999 is "9.99"); "" when not stated.
+export const percentFormValue = (bp: number | null) => (bp === null ? "" : String(bp / 100));
+
 export const MONEY_ONLY = "Only people with money access can change commission rules.";
 
 export type CommissionRuleRow = {
@@ -144,7 +155,7 @@ const basisWords = (basis: string | null) => (basis !== null && Object.hasOwn(BA
 export const commissionRuleWords = (r: CommissionRuleRow) => [
   ["Product", r.product ?? "Every product"],
   ["Position", r.position === null ? "Any position" : `${ordinal(r.position)} position`],
-  ["Rate", r.rate_bp === null ? NOT_STATED : `${pct(r.rate_bp / 10_000)} of ${basisWords(r.basis)}`],
+  ["Rate", r.rate_bp === null ? NOT_STATED : `${pct(r.rate_bp / 10_000)}${r.basis === null ? " (basis not stated)" : ` of ${basisWords(r.basis)}`}`],
   ["Paid", [r.payout_timing, r.payout_days === null ? null : `within ${plural(r.payout_days, "day")}`].filter(Boolean).join(", ") || NOT_STATED],
   ["Renewal rate", r.renewal_rate_bp === null ? NOT_STATED : pct(r.renewal_rate_bp / 10_000)],
   ["Section", r.section_ref ?? NOT_STATED],
@@ -212,9 +223,14 @@ export function criterionFormValue(key: CriterionKey, value: CriterionValue): st
   if (value === null) return "";
   const kind = CRITERIA.find((c) => c.key === key)!.kind;
   if (kind === "money") return (Number(value) / 100).toFixed(2);
-  if (kind === "percent") return String(Number(value) / 100);
+  if (kind === "percent") return percentFormValue(Number(value));
   if (kind === "entity" || kind === "documents") return value as string[];
   if (kind === "states") return (value as string[]).join(", ");
   if (kind === "list") return (value as string[]).join("\n");
   return String(value);
 }
+
+// What the lender page reads of a criteria row and passes to the browser: the criterion columns (CRITERIA, in its order; a test keeps
+// them equal), id, product and sources. Named, so a column added later is not sent until it is listed here.
+export const CRITERIA_COLUMNS =
+  "id, product, sources, min_score, score_model, min_months, min_monthly_revenue_cents, min_annual_revenue_cents, min_avg_deposits_cents, min_avg_daily_balance_cents, max_nsfs_90d, max_negative_days_90d, max_positions, entity_types, bankruptcy_rule, excluded_states, excluded_industries, min_amount_cents, max_amount_cents, min_term_months, max_term_months, pull_type, hard_pull_when, required_documents, max_dti_bp, min_annual_income_cents";
