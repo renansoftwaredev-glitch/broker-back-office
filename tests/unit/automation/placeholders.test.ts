@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { PLACEHOLDERS, type PlaceholderContext, placeholderFamily, placeholderKeys, renderText } from "@/lib/automation/placeholders";
+import { PLACEHOLDERS, type PlaceholderContext, placeholderFamily, placeholderKeys, renderText, strayBraces } from "@/lib/automation/placeholders";
 
 // A full context for "Northside" in America/Chicago.
 const ctx = (): PlaceholderContext => ({
@@ -87,6 +87,24 @@ describe("renderText", () => {
     expect(render("{{Business.Name}}")).toEqual({ ok: false, code: "UNKNOWN_PLACEHOLDER", key: "Business.Name" });
   });
 
+  test("braces that do not make a value fail the step instead of going out as typed", () => {
+    // UNKNOWN_PLACEHOLDER, with the broken piece as the key (up to the next space, at most 40 characters)
+    expect(render("Hi {{contact.first_name}, welcome")).toEqual({ ok: false, code: "UNKNOWN_PLACEHOLDER", key: "{{contact.first_name}," });
+    expect(render("{{contact.{{business.name}}}}")).toEqual({ ok: false, code: "UNKNOWN_PLACEHOLDER", key: "{{contact.{{business.name}}}}" });
+    expect(render("Hi contact.first_name}} there")).toEqual({ ok: false, code: "UNKNOWN_PLACEHOLDER", key: "}}" });
+    expect(render("Hello {{ owner.name")).toEqual({ ok: false, code: "UNKNOWN_PLACEHOLDER", key: "{{" });
+    expect(render(`x {{${"a".repeat(100)}`)).toEqual({ ok: false, code: "UNKNOWN_PLACEHOLDER", key: `{{${"a".repeat(38)}` });
+  });
+
+  test("broken braces are judged before any value, so a missing value earlier in the text does not hide them", () =>
+    expect(render("{{business.phone}} {{owner.name", { location: null })).toEqual({ ok: false, code: "UNKNOWN_PLACEHOLDER", key: "{{owner.name" }));
+
+  test("single braces, and braces inside a substituted value, are plain text", () => {
+    expect(render("Call {us} at {{business.phone}} {text}")).toEqual({ ok: true, text: "Call {us} at (312) 555-0147 {text}" });
+    expect(render("{{owner.name}}", { owner: { name: "{{x}} }}" } })).toEqual({ ok: true, text: "{{x}} }}" });
+    expect(render("{{{owner.name}}}")).toEqual({ ok: true, text: "{Maria Lopez}" });
+  });
+
   test("a key from Object.prototype is not a placeholder", () => {
     for (const key of ["constructor", "toString", "__proto__", "draft.constructor", "event.__proto__"]) {
       const r = render(`{{${key}}}`);
@@ -171,6 +189,24 @@ describe("placeholderKeys", () => {
   test("is stateless between calls", () => {
     expect(placeholderKeys("{{a}}")).toEqual(["a"]);
     expect(placeholderKeys("{{a}}")).toEqual(["a"]);
+  });
+});
+
+describe("strayBraces", () => {
+  test("is null for text whose braces all make values, or are single", () => {
+    for (const text of ["", "plain", "Hi {{contact.first_name}}", "{{a}}{{b}}", "{x} {{a}} {y}", "{{{a}}}", "{{ }}", "{{}}"]) expect(strayBraces(text), text).toBeNull();
+  });
+
+  test("names the first {{ or }} left over, with the text after it up to a space", () => {
+    expect(strayBraces("Hi {{contact.first_name},")).toBe("{{contact.first_name},");
+    expect(strayBraces("a }} b {{")).toBe("}}");
+    expect(strayBraces("{{a}} then {{b")).toBe("{{b");
+    expect(strayBraces("two\nlines {{open\nnext")).toBe("{{open");
+  });
+
+  test("is stateless between calls", () => {
+    expect(strayBraces("{{a")).toBe("{{a");
+    expect(strayBraces("{{a")).toBe("{{a");
   });
 });
 

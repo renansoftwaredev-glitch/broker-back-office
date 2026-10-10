@@ -90,7 +90,7 @@ const PUBLISH_CASES: [string, WorkflowDefinition, Expected][] = [
   ["GOTO_TARGET: a goal going to a step that does not exist", def([task("n_task001")], { goals: [{ on: "payment.received", then: { go_to: "n_gone001" } }] }), one(null, "GOTO_TARGET")],
   // UNREACHABLE
   ["UNREACHABLE: a step after an exit", def([exit("n_exit001"), task("n_task001")]), one("n_exit001", "UNREACHABLE")],
-  ["UNREACHABLE: a step after a go_to", def([task("n_task001"), goTo("n_goto001", "n_task001"), task("n_task002")]), one("n_goto001", "UNREACHABLE")],
+  ["a step after a go_to is reachable (EN22: past its max the go_to takes the next step), so no error", def([task("n_task001"), goTo("n_goto001", "n_task001"), task("n_task002")]), []],
   ["UNREACHABLE: a step after an exit inside a branch", def([ifElse("n_if00001", [[exit("n_exit001"), task("n_task001")]])]), one("n_exit001", "UNREACHABLE")],
   ["UNREACHABLE: a step after an exit inside a timeout list", def([approval("n_appr001", ["x"], [exit("n_exit001"), task("n_task001")])]), one("n_exit001", "UNREACHABLE")],
   // AI_NEEDS_APPROVAL
@@ -108,6 +108,105 @@ const PUBLISH_CASES: [string, WorkflowDefinition, Expected][] = [
     one("n_send001", "AI_NEEDS_APPROVAL"),
   ],
   ["AI_NEEDS_APPROVAL: a text sent from inside an event wait's timeout list", def([draft("n_draft01", "reply"), eventWait("n_wait001", "message.replied", [text("n_text001", "{{draft.reply}}")])]), one("n_text001", "AI_NEEDS_APPROVAL")],
+  // AI_NEEDS_APPROVAL, fix round 1 (I1): a new draft of the same name anywhere inside a container, not just before the send
+  [
+    "AI_NEEDS_APPROVAL: a draft written again inside a branch",
+    def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), ifElse("n_if00001", [[draft("n_draft02", "reply")]]), send("n_send001", "{{draft.reply}}")]),
+    one("n_send001", "AI_NEEDS_APPROVAL"),
+  ],
+  [
+    "AI_NEEDS_APPROVAL: a draft written again in the else list",
+    def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), ifElse("n_if00001", [[task("n_task001")]], [draft("n_draft02", "reply")]), send("n_send001", "{{draft.reply}}")]),
+    one("n_send001", "AI_NEEDS_APPROVAL"),
+  ],
+  [
+    "AI_NEEDS_APPROVAL: a draft written again in an on_fail path",
+    def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), { ...task("n_task001"), on_fail: { mode: "path", nodes: [draft("n_draft02", "reply")] } } as WorkflowNode, send("n_send001", "{{draft.reply}}")]),
+    one("n_send001", "AI_NEEDS_APPROVAL"),
+  ],
+  [
+    "AI_NEEDS_APPROVAL: a draft written again in an event wait timeout list",
+    def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), eventWait("n_wait001", "message.replied", [draft("n_draft02", "reply")]), send("n_send001", "{{draft.reply}}")]),
+    one("n_send001", "AI_NEEDS_APPROVAL"),
+  ],
+  [
+    "AI_NEEDS_APPROVAL: a draft written again two levels down",
+    def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), ifElse("n_if00001", [[ifElse("n_if00002", [[draft("n_draft02", "reply")]])]]), send("n_send001", "{{draft.reply}}")]),
+    one("n_send001", "AI_NEEDS_APPROVAL"),
+  ],
+  [
+    "AI_NEEDS_APPROVAL: a draft written again in the approval own timeout list",
+    def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"], [draft("n_draft02", "reply")]), send("n_send001", "{{draft.reply}}")]),
+    one("n_send001", "AI_NEEDS_APPROVAL"),
+  ],
+  [
+    "control: a draft of another name written inside a branch leaves the approval standing",
+    def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), ifElse("n_if00001", [[draft("n_draft02", "other")]]), send("n_send001", "{{draft.reply}}")]),
+    [],
+  ],
+  // AI_NEEDS_APPROVAL, fix round 1 (I2): a jump lands on a step without passing the approval before it
+  [
+    "AI_NEEDS_APPROVAL: (A) a go_to into a branch, to the send that follows the approval there",
+    def([draft("n_draft01", "reply"), ifElse("n_if00001", [[approval("n_appr001", ["reply"]), send("n_send001", "{{draft.reply}}")]]), goTo("n_goto001", "n_send001")]),
+    one("n_send001", "AI_NEEDS_APPROVAL"),
+  ],
+  [
+    "AI_NEEDS_APPROVAL: (B) a go_to back to a send, with a new draft written after it",
+    def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), send("n_send001", "{{draft.reply}}"), draft("n_draft02", "reply"), goTo("n_goto001", "n_send001")]),
+    one("n_send001", "AI_NEEDS_APPROVAL"),
+  ],
+  [
+    "AI_NEEDS_APPROVAL: (C) a goal that jumps to the send",
+    def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), send("n_send001", "{{draft.reply}}")], { goals: [{ on: "message.replied", then: { go_to: "n_send001" } }] }),
+    one("n_send001", "AI_NEEDS_APPROVAL"),
+  ],
+  [
+    "AI_NEEDS_APPROVAL: (D) a go_to into a branch that comes before a send after the if/else (the rejoin)",
+    def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), ifElse("n_if00001", [[task("n_task001")]]), send("n_send001", "{{draft.reply}}"), goTo("n_goto001", "n_task001")]),
+    one("n_send001", "AI_NEEDS_APPROVAL"),
+  ],
+  [
+    "AI_NEEDS_APPROVAL: (E) a go_to to a step two levels down, then a send after the outer if/else",
+    def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), ifElse("n_if00001", [[ifElse("n_if00002", [[task("n_task001")]])]]), send("n_send001", "{{draft.reply}}"), goTo("n_goto001", "n_task001")]),
+    one("n_send001", "AI_NEEDS_APPROVAL"),
+  ],
+  [
+    "AI_NEEDS_APPROVAL: (F) a go_to to the if/else itself clears the approval for the steps inside it and after it",
+    def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), ifElse("n_if00001", [[send("n_send001", "{{draft.reply}}")]]), send("n_send002", "{{draft.reply}}"), goTo("n_goto001", "n_if00001")]),
+    [...one("n_send001", "AI_NEEDS_APPROVAL"), ...one("n_send002", "AI_NEEDS_APPROVAL")],
+  ],
+  [
+    "control: a go_to to a step before the draft keeps the approval, because the jump passes the approval again",
+    def([task("n_task001"), draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), send("n_send001", "{{draft.reply}}"), goTo("n_goto001", "n_task001")]),
+    [],
+  ],
+  [
+    "control: a go_to to the draft keeps the approval",
+    def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), send("n_send001", "{{draft.reply}}"), goTo("n_goto001", "n_draft01")]),
+    [],
+  ],
+  [
+    "control: a goal that jumps to the draft, or to the approval, keeps the approval for the send",
+    def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), send("n_send001", "{{draft.reply}}")], {
+      goals: [
+        { on: "message.replied", then: { go_to: "n_appr001" } },
+        { on: "payment.received", then: { go_to: "n_draft01" } },
+      ],
+    }),
+    [],
+  ],
+  [
+    "control: a jump target in a branch after the send does not touch the send",
+    def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), send("n_send001", "{{draft.reply}}"), ifElse("n_if00001", [[task("n_task001")]]), goTo("n_goto001", "n_task001")]),
+    [],
+  ],
+  // Broken braces (fix round 1, m1)
+  ["UNKNOWN_PLACEHOLDER: a placeholder missing its closing brace", def([send("n_send001", "Hi {{contact.first_name},")]), one("n_send001", "UNKNOWN_PLACEHOLDER")],
+  ["UNKNOWN_PLACEHOLDER: a placeholder inside a placeholder", def([send("n_send001", "{{contact.{{business.name}}}}")]), one("n_send001", "UNKNOWN_PLACEHOLDER")],
+  ["UNKNOWN_PLACEHOLDER: a closing brace pair with no opening", def([send("n_send001", "Hi contact.first_name}}")]), one("n_send001", "UNKNOWN_PLACEHOLDER")],
+  ["UNKNOWN_PLACEHOLDER: an opening brace pair never closed, in the subject", def([send("n_send001", "Hi", { params: { subject: "Hello {{ owner.name", body: "Hi" } })]), one("n_send001", "UNKNOWN_PLACEHOLDER")],
+  ["UNKNOWN_PLACEHOLDER: broken braces in a task title", def([task("n_task001", "Call {{contact.first_name}")]), one("n_task001", "UNKNOWN_PLACEHOLDER")],
+  ["control: single braces are plain text", def([send("n_send001", "Call {us} at {{business.phone}} or {text}")]), []],
   // APPROVAL_TIMEOUT_SENDS
   ["APPROVAL_TIMEOUT_SENDS: a send in the timeout list", def([approval("n_appr001", ["reply"], [send("n_send001", "Sorry for the wait")])]), one("n_appr001", "APPROVAL_TIMEOUT_SENDS")],
   ["APPROVAL_TIMEOUT_SENDS: a text in the timeout list", def([approval("n_appr001", ["reply"], [text("n_text001", "Sorry for the wait")])]), one("n_appr001", "APPROVAL_TIMEOUT_SENDS")],
@@ -234,6 +333,21 @@ describe("publishErrors", () => {
       ]);
     });
 
+    test("braces that do not make a value are one error for the step, naming where they are", () => {
+      const body = "Hi {{contact.first_name}, and {{ owner.name";
+      const errors = publishErrors(def([send("n_send001", body, { params: { subject: "A }} B", body } })]));
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatchObject({ nodeId: "n_send001", code: "UNKNOWN_PLACEHOLDER" });
+      expect(errors[0]?.message).toBe('This step has braces that do not make a value: "}}". A value looks like {{contact.first_name}}.');
+    });
+
+    test("a known value next to broken braces does not hide an unknown key: both are reported", () => {
+      expect(codes(def([send("n_send001", "{{nope}} and {{owner.name")]))).toEqual([
+        { nodeId: "n_send001", code: "UNKNOWN_PLACEHOLDER" },
+        { nodeId: "n_send001", code: "UNKNOWN_PLACEHOLDER" },
+      ]);
+    });
+
     test("a key from Object.prototype is unknown", () => expect(publishErrors(def([send("n_send001", "{{constructor}} {{draft.constructor}} {{event.toString}}")]))).toHaveLength(3));
 
     test("event.<name> is known when every trigger carries it", () => {
@@ -301,19 +415,22 @@ describe("publishErrors", () => {
       expect(publishErrors(def([task("n_task001"), ifElse("n_if00001", [[exit("n_exit001")], [goTo("n_goto001", "n_task001")]]), task("n_task002")]))).toEqual([]);
     });
 
-    test("each exit or go_to with steps after it is reported once, however many follow", () => {
+    test("each exit with steps after it is reported once, however many follow", () => {
       expect(codes(def([exit("n_exit001"), task("n_task001"), task("n_task002")]))).toEqual(one("n_exit001", "UNREACHABLE"));
-      expect(codes(def([task("n_task001"), goTo("n_goto001", "n_task001"), exit("n_exit001"), task("n_task002")]))).toEqual([
-        { nodeId: "n_goto001", code: "UNREACHABLE" },
+      expect(codes(def([ifElse("n_if00001", [[exit("n_exit001"), task("n_task001")], [exit("n_exit002"), task("n_task002")]])]))).toEqual([
         { nodeId: "n_exit001", code: "UNREACHABLE" },
+        { nodeId: "n_exit002", code: "UNREACHABLE" },
       ]);
     });
 
-    test("a go_to with a missing target and a step after it has both problems", () =>
-      expect(codes(def([goTo("n_goto001", "n_gone001"), task("n_task001")]))).toEqual([
-        { nodeId: "n_goto001", code: "GOTO_TARGET" },
-        { nodeId: "n_goto001", code: "UNREACHABLE" },
-      ]));
+    test("steps after a go_to are reachable: past its max it takes the next step (EN22)", () => {
+      expect(publishErrors(def([task("n_task001"), goTo("n_goto001", "n_task001"), task("n_task002"), task("n_task003")]))).toEqual([]);
+      // an exit after a go_to is the next step, so it is not unreachable either
+      expect(publishErrors(def([task("n_task001"), goTo("n_goto001", "n_task001"), exit("n_exit001")]))).toEqual([]);
+    });
+
+    test("a go_to with a missing target is one problem, and a step after it is fine", () =>
+      expect(codes(def([goTo("n_goto001", "n_gone001"), task("n_task001")]))).toEqual(one("n_goto001", "GOTO_TARGET")));
   });
 
   describe("waits", () => {

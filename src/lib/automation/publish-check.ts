@@ -4,7 +4,7 @@
 // Tasks 73 and 75 add UNKNOWN_FIELD, UNKNOWN_TRIGGER and SPLIT_TOTAL.
 import { actionSpec, triggerSpec } from "./catalog";
 import { childLists, GOAL_EVENTS, type PublishError, type WorkflowDefinition, type WorkflowNode, walkNodes } from "./definition";
-import { PLACEHOLDERS, placeholderFamily, placeholderKeys } from "./placeholders";
+import { PLACEHOLDERS, placeholderFamily, placeholderKeys, strayBraces } from "./placeholders";
 import { SUBJECT_TYPES, type SubjectType } from "./registry";
 
 const SUBJECT_WORDS: Record<SubjectType, string> = { contact: "a contact", opportunity: "a deal", invoice: "an invoice", appointment: "an appointment", client: "the whole business" };
@@ -15,16 +15,29 @@ type Scope = { drafts: ReadonlySet<string>; approved: ReadonlySet<string> };
 
 const paramsOf = (node: Extract<WorkflowNode, { type: "action" }>): Record<string, unknown> => (typeof node.params === "object" && node.params !== null ? (node.params as Record<string, unknown>) : {});
 
-// The scope for the steps after `node`. A branch's, an on_fail path's or a timeout list's own steps never reach it: only what the node
-// itself does does, so an approval in one branch does not cover a send after the if/else.
-function after(node: WorkflowNode, scope: Scope): Scope {
-  if (node.type === "approval") return { ...scope, approved: new Set([...scope.approved, ...node.reviews]) };
-  if (node.type === "action" && node.kind === "ai_draft") {
-    const name = paramsOf(node).name;
-    // A new draft needs a new approval.
-    if (typeof name === "string") return { drafts: new Set([...scope.drafts, name]), approved: new Set([...scope.approved].filter((approved) => approved !== name)) };
+// The name an ai_draft step writes (a draft is a step of kind ai_draft with params.name), as a list of zero or one.
+function draftName(node: WorkflowNode): string[] {
+  if (node.type !== "action" || node.kind !== "ai_draft") return [];
+  const name = paramsOf(node).name;
+  return typeof name === "string" ? [name] : [];
+}
+
+const without = (names: ReadonlySet<string>, drop: string[]) => new Set([...names].filter((name) => !drop.includes(name)));
+
+// The scope for the steps after `node`. What a branch, an else list, an on_fail path or a timeout list adds never reaches it (an approval
+// in one branch does not cover a send after the if/else), but two things inside them do, because the run leaves them for the next step:
+// a new draft of a name takes that name's approval away, and a step a jump can land on means the run may arrive without the approvals.
+function after(node: WorkflowNode, scope: Scope, jumpTargets: ReadonlySet<string>): Scope {
+  let { drafts, approved } = scope;
+  if (node.type === "approval") approved = new Set([...approved, ...node.reviews]);
+  const written = draftName(node);
+  if (written.length) {
+    drafts = new Set([...drafts, ...written]);
+    approved = without(approved, written); // a new draft needs a new approval
   }
-  return scope;
+  const inside = childLists(node).flatMap(([, list]) => walkNodes({ nodes: list }));
+  approved = inside.some((inner) => jumpTargets.has(inner.node.id)) ? new Set() : without(approved, inside.flatMap((inner) => draftName(inner.node)));
+  return { drafts, approved };
 }
 
 // Every trigger must fit the workflow's subject (settings.subject). A trigger kind that is not registered is not checked (Task 73).
@@ -52,6 +65,12 @@ export function publishErrors(def: WorkflowDefinition): PublishError[] {
   const carried = def.triggers.map((trigger) => triggerSpec(trigger.kind)?.vars ?? []);
   const eventsKnown = new Set((carried[0] ?? []).filter((name) => carried.every((vars) => vars.includes(name))));
 
+  // The steps a go_to or a goal can send a run to. A run that lands on one has not passed the steps before it (EN23 guards this at send time too).
+  const jumpTargets = new Set([
+    ...walkNodes(def).flatMap(({ node }) => (node.type === "go_to" ? [node.target] : [])),
+    ...def.goals.flatMap((goal) => ("go_to" in goal.then ? [goal.then.go_to] : [])),
+  ]);
+
   errors.push(...subjectErrors(def));
 
   for (const goal of def.goals) {
@@ -71,7 +90,13 @@ export function publishErrors(def: WorkflowDefinition): PublishError[] {
     } else if (node.type === "action") {
       const spec = actionSpec(node.kind);
       const params = paramsOf(node);
-      const keys = new Set((spec?.textFields ?? []).flatMap((field) => (typeof params[field] === "string" ? placeholderKeys(params[field]) : [])));
+      const texts = (spec?.textFields ?? []).flatMap((field) => {
+        const value = params[field];
+        return typeof value === "string" ? [value] : [];
+      });
+      const keys = new Set(texts.flatMap(placeholderKeys));
+      const stray = texts.map(strayBraces).find((found) => found !== null);
+      if (stray) add(node.id, "UNKNOWN_PLACEHOLDER", `This step has braces that do not make a value: "${stray}". A value looks like {{contact.first_name}}.`);
       const unapproved: string[] = [];
       for (const key of keys) {
         const family = placeholderFamily(key);
@@ -91,10 +116,12 @@ export function publishErrors(def: WorkflowDefinition): PublishError[] {
   function visit(list: WorkflowNode[], scope: Scope) {
     let here = scope;
     list.forEach((node, index) => {
+      if (jumpTargets.has(node.id)) here = { ...here, approved: new Set() }; // a jump lands here without passing the approvals before it
       check(node, here);
-      if ((node.type === "exit" || node.type === "go_to") && index < list.length - 1) add(node.id, "UNREACHABLE", "Nothing after this step can run.");
+      // An exit ends the run. A go_to does not: past its max it takes the next step (EN22).
+      if (node.type === "exit" && index < list.length - 1) add(node.id, "UNREACHABLE", "Nothing after this step can run.");
       for (const [, children] of childLists(node)) visit(children, here);
-      here = after(node, here);
+      here = after(node, here, jumpTargets);
     });
   }
   visit(def.nodes, { drafts: new Set(), approved: new Set() });

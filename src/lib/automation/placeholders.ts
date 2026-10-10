@@ -57,6 +57,14 @@ const PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
 // Each key once, in the order first seen.
 export const placeholderKeys = (text: string): string[] => [...new Set([...text.matchAll(PLACEHOLDER)].map((match) => (match[1] ?? "").trim()))];
 
+// The first "{{" or "}}" left once the well-formed placeholders are taken out, with the text after it up to the next space (at most 40
+// characters), or null. "Hi {{contact.first_name}," and "{{contact.{{business.name}}}}" would otherwise go out with their braces.
+export function strayBraces(text: string): string | null {
+  const rest = text.replace(PLACEHOLDER, (match) => " ".repeat(match.length)); // blanked, so positions still match `text`
+  const at = rest.search(/\{\{|\}\}/);
+  return at < 0 ? null : (text.slice(at).split(/\s/)[0] ?? "").slice(0, 40);
+}
+
 // undefined: not a placeholder. null: a placeholder with no value in this context.
 function lookup(key: string, ctx: PlaceholderContext): string | null | undefined {
   if (Object.hasOwn(PLACEHOLDERS, key)) return PLACEHOLDERS[key]?.resolve(ctx) ?? null;
@@ -67,8 +75,11 @@ function lookup(key: string, ctx: PlaceholderContext): string | null | undefined
 }
 
 // The author's text comes back exactly as typed apart from the placeholders (never trimmed). A placeholder whose value is empty or only
-// spaces fails the whole text, so nothing ever sends "Hi ,". The first problem in the text is the one reported.
+// spaces fails the whole text, so nothing ever sends "Hi ,". Braces that do not make a value fail it as UNKNOWN_PLACEHOLDER (the broken
+// piece is the key), judged first; after that the first problem in the text is the one reported.
 export function renderText(text: string, ctx: PlaceholderContext): { ok: true; text: string } | { ok: false; code: "MISSING_VALUE" | "UNKNOWN_PLACEHOLDER"; key: string } {
+  const stray = strayBraces(text);
+  if (stray !== null) return { ok: false, code: "UNKNOWN_PLACEHOLDER", key: stray };
   let failure: { ok: false; code: "MISSING_VALUE" | "UNKNOWN_PLACEHOLDER"; key: string } | undefined;
   // A function replacement, so a value holding "$&" is not read as a replacement pattern.
   const rendered = text.replace(PLACEHOLDER, (_match, inner: string) => {
