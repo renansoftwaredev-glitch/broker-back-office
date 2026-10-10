@@ -43,6 +43,30 @@ test("no AI tier of its own is sent as null, and keeping the fee says so", async
   expect(fake.one("rpc.client_plan_set").payload).toMatchObject({ p_ai_tier: null, p_use_plan_fee: false });
 });
 
+test("an own account never gets a plan fee, whatever the input says (a stale tab, a direct call)", async () => {
+  fake.ok("client_plans.select", { internal: true }); // an owner marked the account while this form was open
+  fake.ok("rpc.client_plan_set", false); // what the function answers when it was told not to set the fee
+  expect(await setClientPlan({ ...input, fee: "plan" })).toEqual({ ok: true, data: { client_id: 7, fee_set: false } });
+  expect(fake.one("rpc.client_plan_set").payload).toMatchObject({ p_client_id: 7, p_use_plan_fee: false });
+  expect(fake.one("client_plans.select").filters).toContainEqual(["eq", "client_id", 7]);
+  // Not an own account (or no plan row yet): the fee follows the plan as asked.
+  fake.reset();
+  fake.ok("clients.select", { agency_id: 1 });
+  fake.ok("agency_offer.select", DEFAULT_OFFER);
+  fake.ok("rpc.client_plan_set", true);
+  fake.ok("client_plans.select", { internal: false });
+  await setClientPlan({ ...input, fee: "plan" });
+  fake.ok("client_plans.select", null);
+  await setClientPlan({ ...input, fee: "plan" });
+  expect(fake.all("rpc.client_plan_set").map((call) => (call.payload as { p_use_plan_fee: boolean }).p_use_plan_fee)).toEqual([true, true]);
+});
+
+test("a failed read of the own-account flag is a plain failure and changes nothing", async () => {
+  fake.fail("client_plans.select", { code: "XX000", message: "boom" });
+  expect(await setClientPlan(input)).toEqual({ ok: false, error: "Could not change the plan. Please try again." });
+  expect(fake.all("rpc.client_plan_set")).toHaveLength(0);
+});
+
 test("an add-on listed twice is sent once", async () => {
   await setClientPlan({ ...input, addons: ["lender_hub", "lender_hub"] });
   expect(fake.one("rpc.client_plan_set").payload).toMatchObject({ p_addons: ["lender_hub"] });

@@ -60,9 +60,18 @@ export async function setClientPlan(input: {
     const setup = offerSetup(offer ?? DEFAULT_OFFER);
     const problem = addonProblem(data.addons, setup, data.plan_key);
     if (problem) throw invalid({ addons: problem });
+    // An own account is never billed (PL10): a fee written here would count in Agency HQ's revenue. The form sends "keep" for one, but a stale
+    // tab (an owner marked it while this form was open) or a direct call can still ask for "plan", so the account's flag decides, as read now.
+    // Owners and admins can read the row; staff get no row and CR007 from the function.
+    let useFee = data.fee === "plan";
+    if (useFee) {
+      const { data: plan, error: planError } = await supabase.from("client_plans").select("internal").eq("client_id", data.client_id).maybeSingle();
+      if (planError) throw dbFailure(planError, "change the plan");
+      useFee = !plan?.internal;
+    }
     const { data: feeSet, error } = await supabase.rpc(
       "client_plan_set",
-      planSetArgs({ p_client_id: data.client_id, p_plan_key: data.plan_key, p_addons: data.addons, p_ai_tier: data.ai_tier, p_use_plan_fee: data.fee === "plan" }),
+      planSetArgs({ p_client_id: data.client_id, p_plan_key: data.plan_key, p_addons: data.addons, p_ai_tier: data.ai_tier, p_use_plan_fee: useFee }),
     );
     if (error) throw dbFailure(error, "change the plan");
     // The sidebar, the usage notice and the client layout read the entitlements when they render, so they must render again.

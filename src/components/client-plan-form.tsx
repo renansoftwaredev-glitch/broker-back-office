@@ -6,7 +6,7 @@ import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { setClientInternal, setClientPlan } from "@/lib/actions/plans";
-import { aiAddonChoices, type AiTier, isCore, moduleReason, type OfferSetup, planFeeCents, sellableAddons } from "@/lib/plans/setup";
+import { aiAddonChoices, type AiTier, isCore, type OfferSetup, pendingSetupFees, planFeeCents, sellableAddons } from "@/lib/plans/setup";
 import { MODULE_KEYS, type ModuleKey, MODULES } from "@/lib/proposals/modules";
 import { PLAN_KEYS, type PlanKey, usdExact } from "@/lib/proposals/offer";
 
@@ -58,7 +58,7 @@ export function ClientPlanForm({
   const [fee, setFee] = useState(startFee);
   const [noPlan, setNoPlan] = useState(false);
   const [done, setDone] = useState("");
-  const [billed, setBilled] = useState<{ label: string; cents: number | null }[] | null>(null);
+  const [billed, setBilled] = useState<{ label: string; cents: number }[] | null>(null);
 
   const tierName = (tier: AiTier) => setup.ai[tier].name;
   const planTier = plan === "" ? null : setup.plans[plan].ai_tier;
@@ -72,16 +72,9 @@ export function ClientPlanForm({
   const planFee = plan === "" ? null : planFeeCents(setup, { plan_key: plan, addons: taken, ai_tier: ownTier }, locations);
   const money = (cents: number | null) => (cents === null ? "no monthly price set" : `${usdExact(cents)} a month per location`);
 
-  // What this change would add to the client's one-time bill, shown to bill by hand (PL9): a new plan's setup fee, each new add-on's, and the
-  // setup fee of each module the AI tier now in force turns on that was not on before (the seeded AI receptionist's $497). After a save the
-  // list stays (`billed`) until the next change, since the saved setup no longer has anything new in it.
-  const tierNow = ownTier ?? planTier;
-  const wasOn = { ...saved, internal: false };
-  const pending = [
-    ...(plan !== "" && plan !== saved.plan_key ? [{ label: `${plans[plan].name} plan`, cents: plans[plan].setup_cents }] : []),
-    ...taken.filter((key) => !saved.addons.includes(key)).map((key) => ({ label: MODULES[key].name, cents: setup.addon_prices[key]?.setup_cents ?? null })),
-    ...(tierNow === null ? [] : setup.ai[tierNow].includes.filter((key) => moduleReason(setup, wasOn, key) === null).map((key) => ({ label: `${MODULES[key].name} (with ${tierName(tierNow)})`, cents: setup.addon_prices[key]?.setup_cents ?? null }))),
-  ].filter((item) => item.cents !== null && item.cents > 0);
+  // What this change would add to the client's one-time bill, to bill by hand (pendingSetupFees, PL9). After a save the list stays (`billed`)
+  // until the next change, since the saved setup no longer has anything new in it.
+  const pending = plan === "" ? [] : pendingSetupFees({ setup, plans, saved, plan, addons: taken, ownTier });
   const once = billed ?? pending;
 
   // What a plan comes with: the core, each module it includes and its AI tier.
@@ -204,7 +197,7 @@ export function ClientPlanForm({
           ) : (
             <ul className="flex flex-col gap-1 text-sm">
               {once.map((item) => (
-                <li key={item.label}>{`${item.label}: ${usdExact(item.cents ?? 0)}`}</li>
+                <li key={item.label}>{`${item.label}: ${usdExact(item.cents)}`}</li>
               ))}
             </ul>
           )}

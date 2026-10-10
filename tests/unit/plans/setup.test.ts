@@ -12,6 +12,7 @@ import {
   moduleReason,
   noEntitlements,
   offerSetup,
+  pendingSetupFees,
   planFeeCents,
   sellableAddons,
   usageNotice,
@@ -187,6 +188,32 @@ test("aiAddonChoices: an unpriced plan tier counts as $0 for the difference, and
   expect(aiAddonChoices(withPrices(5000, null), "growth")[1]!.label).toBe("AI Pro instead of AI Plus: no change to the fee");
   // the label and the fee agree: AI Pro on a plan with an unpriced AI Plus adds the whole $97.00
   expect(clientFeeCents({ planMonthly: 49700, locations: 1, addons: [], addonPrices: {}, ownTierPrice: 9700, planTierPrice: null })).toBe(59400);
+});
+
+// What a change adds to the one-time bill, to bill by hand (PL9): a new plan's setup fee, each new add-on's and each newly on AI-tier module's.
+test("pendingSetupFees lists the new plan, each new add-on and the AI tier's modules, once, and only fees above $0", () => {
+  const withHub = offerSetup({ ...DEFAULT_OFFER, addons: { ...DEFAULT_OFFER.addons, modules: { lender_hub: { monthly_cents: 9700, setup_cents: 29700 } } } });
+  const plans = { starter: { name: "Starter", setup_cents: 49700 }, growth: { name: "Growth", setup_cents: 149700 }, complete: { name: "Complete", setup_cents: null } };
+  const fees = (saved: { plan_key: "starter" | "growth" | "complete" | null; addons: ModuleKey[]; ai_tier: "growth" | "unlimited" | null }, plan: "starter" | "growth" | "complete", addons: ModuleKey[], ownTier: "growth" | "unlimited" | null) =>
+    pendingSetupFees({ setup: withHub, plans, saved, plan, addons, ownTier });
+  const none = { plan_key: null, addons: [], ai_tier: null };
+  // A client with nothing yet: the plan, the add-on and the receptionist that comes with Starter's AI Plus.
+  expect(fees(none, "starter", ["lender_hub"], null)).toEqual([
+    { label: "Starter plan", cents: 49700 },
+    { label: "Lender matching, submissions and commissions", cents: 29700 },
+    { label: "AI receptionist (with AI Plus)", cents: 49700 },
+  ]);
+  // The tier named in the label is the one in force: an own AI Pro on Starter.
+  expect(fees(none, "starter", [], "unlimited").at(-1)).toEqual({ label: "AI receptionist (with AI Pro)", cents: 49700 });
+  // Already on Starter with AI Plus and the add-on: nothing new. Moving to AI Pro does not bill the receptionist again (it was on).
+  const held = { plan_key: "starter" as const, addons: ["lender_hub" as const], ai_tier: null };
+  expect(fees(held, "starter", ["lender_hub"], null)).toEqual([]);
+  expect(fees(held, "starter", ["lender_hub"], "unlimited")).toEqual([]);
+  // A new plan, though: Growth's setup fee only (its AI Pro does not turn on anything new).
+  expect(fees(held, "growth", ["lender_hub"], null)).toEqual([{ label: "Growth plan", cents: 149700 }]);
+  // A plan with no setup fee, and a client who has the receptionist on through an add-on, add nothing.
+  expect(fees(none, "complete", [], null)).toEqual([{ label: "AI receptionist (with AI Pro)", cents: 49700 }]);
+  expect(fees({ plan_key: "complete", addons: ["ai_agents"], ai_tier: null }, "complete", [], null)).toEqual([]);
 });
 
 // The "On now" column of the Plan tab: why a module is on, in the order core, own account, plan, add-on, AI tier.

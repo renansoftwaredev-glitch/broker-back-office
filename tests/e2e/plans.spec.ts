@@ -349,6 +349,20 @@ test.describe.serial("plans and entitlements", () => {
     await expect(page.getByRole("row", { name: "AI messages and drafts 0 No cap" })).toBeVisible();
   });
 
+  test("a Plan tab left open cannot give a fee to an account an owner has since marked as own", async ({ page }) => {
+    const client = await createPackClient(owner, "E2E Plans stale tab", "hvac");
+    await putOnPlan(client, { plan_key: "starter" });
+    await loginWithMfa(page, admin);
+    await page.goto(planTab(client));
+    await hydrated(page);
+    await expect(page.getByLabel("Set the monthly fee to the plan price ($497.00)")).toBeChecked(); // the tab still offers the plan fee
+    await putOnPlan(client, { plan_key: "starter", internal: true }); // an owner marks the account while it is open
+    await page.getByRole("button", { name: "Save the plan" }).click();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible(); // saved, and the fee was not set
+    await page.goto(`/clients/${client}/settings/billing`);
+    await expect(page.getByLabel(MONEY)).toHaveValue("0.00");
+  });
+
   test("a client with more than one location keeps its fee at first, and is told why", async ({ page }) => {
     const client = await createPackClient(owner, "E2E Plans two sites", "hvac");
     await putOnPlan(client, { plan_key: "starter" });

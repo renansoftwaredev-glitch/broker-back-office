@@ -1,7 +1,7 @@
 // What a plan, an add-on and an AI tier turn on, and the rules every surface shares (plans spec §4–7, §10). Pure: imported by client
 // components and by server code alike, so it touches no database and no file system. The SQL side (private.default_setup,
 // private.offer_setup, private.client_setup) applies the same rules; the pinning tests keep the two equal.
-import { MODULE_KEYS, type ModuleKey, type ModuleRegistry } from "@/lib/proposals/modules";
+import { MODULE_KEYS, MODULES, type ModuleKey, type ModuleRegistry } from "@/lib/proposals/modules";
 import type { AgencyOffer, PlanKey } from "@/lib/proposals/offer";
 
 // In every plan, never gated, never offered as a choice (FR62).
@@ -107,6 +107,27 @@ export function planFeeCents(setup: OfferSetup, plan: { plan_key: string | null;
   const tierPrice = (key: string | null) => (key !== null && (AI_TIERS as readonly string[]).includes(key) ? setup.ai[key as AiTier].monthly_cents : null);
   const addons = plan.addons.filter((key): key is ModuleKey => (MODULE_KEYS as readonly string[]).includes(key));
   return clientFeeCents({ planMonthly: own.monthly_cents, locations, addons, addonPrices: setup.addon_prices, ownTierPrice: tierPrice(plan.ai_tier), planTierPrice: tierPrice(own.ai_tier) });
+}
+
+// What a change adds to a client's one-time bill, to bill by hand (spec §6.2, PL9): the chosen plan's setup fee when the plan is new, each add-on
+// not held before, and the setup fee of each module the AI tier now in force (the client's own, else the plan's) turns on that was not on
+// before (the seeded AI receptionist). Only fees above $0 are listed. This feature never writes setup fees anywhere.
+export function pendingSetupFees(input: {
+  setup: OfferSetup;
+  plans: Record<PlanKey, { name: string; setup_cents: number | null }>;
+  saved: { plan_key: PlanKey | null; addons: readonly ModuleKey[]; ai_tier: AiTier | null };
+  plan: PlanKey;
+  addons: readonly ModuleKey[];
+  ownTier: AiTier | null;
+}): { label: string; cents: number }[] {
+  const { setup, plans, saved, plan, addons, ownTier } = input;
+  const tier = ownTier ?? setup.plans[plan].ai_tier;
+  const wasOn = { ...saved, internal: false };
+  return [
+    ...(plan !== saved.plan_key ? [{ label: `${plans[plan].name} plan`, cents: plans[plan].setup_cents }] : []),
+    ...addons.filter((key) => !saved.addons.includes(key)).map((key) => ({ label: MODULES[key].name, cents: setup.addon_prices[key]?.setup_cents ?? null })),
+    ...(tier === null ? [] : setup.ai[tier].includes.filter((key) => moduleReason(setup, wasOn, key) === null).map((key) => ({ label: `${MODULES[key].name} (with ${setup.ai[tier].name})`, cents: setup.addon_prices[key]?.setup_cents ?? null }))),
+  ].flatMap((item) => (item.cents !== null && item.cents > 0 ? [{ label: item.label, cents: item.cents }] : []));
 }
 
 // The radios of the AI add-on on a client's Plan tab (spec §6.2, FR73), one per outcome: the plan's own tier (or none) first, then only the
