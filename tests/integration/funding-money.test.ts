@@ -8,6 +8,7 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { loadBroker } from "@/lib/data/lenders";
 import type { Database } from "@/lib/database.types";
 import { figureWords } from "@/lib/funding/lenders";
+import type { MarkFundedSummary } from "@/lib/funding/money";
 import { localDate } from "@/lib/time";
 import { Fixture, localAdmin, ok } from "./db";
 
@@ -98,7 +99,10 @@ test("concurrent Mark funded calls create one fee line", async () => {
   const args = { p_opportunity_id: deal.id, p_lender_id: lender.id, p_funded_on: today, p_funded_cents: 5_000_000, p_net_disbursed_cents: 4_850_000 };
   const results = await Promise.all(Array.from({ length: CALLS }, () => owner.rpc("deal_mark_funded", args)));
   expect(results.map((r) => r.error)).toEqual(results.map(() => null));
-  expect(results.map((r) => r.data)).toEqual(results.map(() => ({ fee: "created", commission: "created" })));
+  // one call made the rows; the others, run after it under the deal's lock, say they exist (fix round 1, m1)
+  const summaries = results.map((r) => r.data as MarkFundedSummary);
+  expect(summaries.filter((s) => s.fee === "created" && s.commission === "created")).toHaveLength(1);
+  expect(summaries.filter((s) => s.fee === "exists" && s.commission === "exists")).toHaveLength(CALLS - 1);
 
   const fees = ok(await admin.from("deal_fees").select("base_cents, amount_cents, status").eq("opportunity_id", deal.id), "read the fee lines");
   expect(fees).toEqual([{ base_cents: 4_850_000, amount_cents: 485_000, status: "to_invoice" }]);

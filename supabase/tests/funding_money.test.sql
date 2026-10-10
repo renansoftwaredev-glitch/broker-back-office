@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(107);
+select plan(140);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -21,10 +21,16 @@ end $$;
 --   sba_deal      SBA (sba_deal), submission to L1 accepted        offer_deal    Term loan, submission to L1 at Offer only
 --   card_deal     Business credit card, submission to L1 accepted  unsubmitted   Term loan, no submission (a direct deal)
 --   greenbox_deal Merchant cash advance, submission to LB accepted sales_deal    in Sales, at New
+-- and, for the rules a mutant could drop (fix round 1, m7), each Term loan:
+--   direct_sba    sba_deal flag, no submission                     flagged_card  card_product flag, submission to L1 accepted (owned by S)
+--   flagged_sba   sba_deal flag, submission to L1 accepted          second_position  1 position on file, submission to L1 accepted
+--   split_deal    submission to L3 accepted                        ended_deal    submission to L4 accepted
 -- A's lenders: L1 "Example Capital (Demo)" (agreement: clawback 90 days, renewal check 120 days, extra fee allowed; rules: Term loan
--- 3% of the funded amount paid in 31 days, any product 1% of net disbursed paid in 10 days), LB "Greenbox Capital (Demo)" (agreement
--- bars an extra client fee; rule: Merchant cash advance 10% of net disbursed, payout days not stated), L2 "Sample Funding (Demo)"
--- (agreement stating nothing, no rule). Every deal but deal has a stored funding confirmation; deal has only an unfinished one.
+-- 3% of the funded amount paid in 31 days, Term loan in the 2nd position 4% of the funded amount paid in 31 days, any product 1% of net
+-- disbursed paid in 10 days), LB "Greenbox Capital (Demo)" (agreement bars an extra client fee; rule: Merchant cash advance 10% of net
+-- disbursed, payout days not stated), L2 "Sample Funding (Demo)" (agreement stating nothing, no rule), L3 "Two Terms Capital (Demo)" (two
+-- active agreements: one bars the extra fee, one allows it), L4 "Ended Terms Capital (Demo)" (one ended agreement that barred it). Every
+-- deal but deal has a stored funding confirmation; deal has only an unfinished one.
 -- M = owner of agency 1   D = admin of agency 1   S = staff (assigned to A, no grant)   G = staff (assigned to A, money grant)
 -- M2 = owner of agency 2
 insert into auth.users (id) values
@@ -70,17 +76,30 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, c
                ('A', 'business_funding', 'closing', 'Bakery advance', '{"product": "Merchant cash advance"}'),
                ('A', 'business_funding', 'closing', 'Bakery equipment', '{"product": "Equipment"}'),
                ('A', 'business_funding', 'closing', 'Bakery offer', '{"product": "Term loan"}'),
+               ('A', 'business_funding', 'closing', 'Bakery direct SBA', '{"product": "Term loan", "sba_deal": true}'),
+               ('A', 'business_funding', 'closing', 'Bakery flagged card', '{"product": "Term loan", "card_product": true}'),
+               ('A', 'business_funding', 'closing', 'Bakery flagged SBA', '{"product": "Term loan", "sba_deal": true}'),
+               ('A', 'business_funding', 'closing', 'Bakery second position', '{"product": "Term loan", "positions": 1}'),
+               ('A', 'business_funding', 'closing', 'Bakery split', '{"product": "Term loan"}'),
+               ('A', 'business_funding', 'closing', 'Bakery ended', '{"product": "Term loan"}'),
                ('A', 'sales', 'new', 'Sales deal', '{}'),
                ('C', 'business_funding', 'closing', 'C deal', '{"product": "Term loan"}')) v (cn, pk, sk, n, custom)
   join clients cl on cl.name = v.cn
   join pipelines p on p.client_id = cl.id and p.key = v.pk
   join pipeline_stages s on s.pipeline_id = p.id and s.key = v.sk
   join contacts c on c.client_id = cl.id;
+update opportunities set owner_user_id = '44444444-4444-4444-4444-444444444444' where name = 'Bakery flagged card';
 insert into lenders (client_id, name, class, status)
   select cl.id, v.n, v.class, 'active'
   from clients cl
   join (values ('A', 'Example Capital (Demo)', 'term'), ('A', 'Greenbox Capital (Demo)', 'mca'), ('A', 'Sample Funding (Demo)', 'equipment'),
+               ('A', 'Two Terms Capital (Demo)', 'term'), ('A', 'Ended Terms Capital (Demo)', 'term'),
                ('C', 'Lender C (Demo)', 'term')) v (cn, n, class) on v.cn = cl.name;
+insert into lender_agreements (client_id, lender_id, extra_client_fee_allowed, status)
+  select l.client_id, l.id, v.fee, v.status
+  from lenders l
+  join (values ('Two Terms Capital (Demo)', false, 'active'), ('Two Terms Capital (Demo)', true, 'active'), ('Ended Terms Capital (Demo)', false, 'ended'))
+    v (n, fee, status) on v.n = l.name;
 insert into lender_agreements (client_id, lender_id, clawback_days, renewal_check_days, extra_client_fee_allowed)
   select l.client_id, l.id, v.cb, v.rc, v.fee
   from lenders l
@@ -92,12 +111,18 @@ insert into lender_commission_rules (client_id, agreement_id, product, rate_bp, 
   join lenders l on l.id = a.lender_id
   join (values ('Example Capital (Demo)', 'Term loan', 300, 'funded_amount', 31), ('Example Capital (Demo)', null, 100, 'net_disbursed', 10),
                ('Greenbox Capital (Demo)', 'Merchant cash advance', 1000, 'net_disbursed', null)) v (n, product, rate, basis, days) on v.n = l.name;
+insert into lender_commission_rules (client_id, agreement_id, product, position, rate_bp, basis, payout_days)
+  select a.client_id, a.id, 'Term loan', 2, 400, 'funded_amount', 31
+  from lender_agreements a join lenders l on l.id = a.lender_id where l.name = 'Example Capital (Demo)';
 insert into submissions (client_id, opportunity_id, lender_id, product, status, submitted_at, authorization_ids)
   select o.client_id, o.id, l.id, v.product, v.status, now() - interval '3 days', '{}'
   from (values ('Bakery term loan', 'Example Capital (Demo)', 'Term loan', 'accepted'), ('Bakery SBA loan', 'Example Capital (Demo)', 'SBA', 'accepted'),
                ('Bakery card', 'Example Capital (Demo)', 'Business credit card', 'accepted'),
                ('Bakery advance', 'Greenbox Capital (Demo)', 'Merchant cash advance', 'accepted'),
-               ('Bakery equipment', 'Sample Funding (Demo)', 'Equipment', 'accepted'), ('Bakery offer', 'Example Capital (Demo)', 'Term loan', 'offer'))
+               ('Bakery equipment', 'Sample Funding (Demo)', 'Equipment', 'accepted'), ('Bakery offer', 'Example Capital (Demo)', 'Term loan', 'offer'),
+               ('Bakery flagged card', 'Example Capital (Demo)', 'Term loan', 'accepted'), ('Bakery flagged SBA', 'Example Capital (Demo)', 'Term loan', 'accepted'),
+               ('Bakery second position', 'Example Capital (Demo)', 'Term loan', 'accepted'),
+               ('Bakery split', 'Two Terms Capital (Demo)', 'Term loan', 'accepted'), ('Bakery ended', 'Ended Terms Capital (Demo)', 'Term loan', 'accepted'))
          v (deal, lender, product, status)
   join opportunities o on o.name = v.deal
   join lenders l on l.client_id = o.client_id and l.name = v.lender;
@@ -120,6 +145,14 @@ select
   (select id from opportunities where name = 'Bakery offer') as offer_deal,
   (select id from opportunities where name = 'Sales deal') as sales_deal,
   (select id from opportunities where name = 'C deal') as deal_c,
+  (select id from opportunities where name = 'Bakery direct SBA') as direct_sba,
+  (select id from opportunities where name = 'Bakery flagged card') as flagged_card,
+  (select id from opportunities where name = 'Bakery flagged SBA') as flagged_sba,
+  (select id from opportunities where name = 'Bakery second position') as second_position,
+  (select id from opportunities where name = 'Bakery split') as split_deal,
+  (select id from opportunities where name = 'Bakery ended') as ended_deal,
+  (select id from lenders where name = 'Two Terms Capital (Demo)') as l3,
+  (select id from lenders where name = 'Ended Terms Capital (Demo)') as l4,
   (select id from lenders where name = 'Example Capital (Demo)') as l1,
   (select id from lenders where name = 'Greenbox Capital (Demo)') as lb,
   (select id from lenders where name = 'Sample Funding (Demo)') as l2,
@@ -178,9 +211,9 @@ select is(
                           has_function_privilege('service_role', p.oid, 'execute'), p.prosecdef, p.proconfig @> array['search_path=""']]::text
                     order by p.proname)
    from pg_proc p
-   where p.pronamespace = 'private'::regnamespace and p.proname in ('funding_won_guard', 'audit_money', 'deal_fees_guard', 'require_money')),
-  array_fill('{f,f,f,t,t}'::text, array[4]),
-  'the guard, the audit trigger, the fee status trigger and the money check are definers no API role may call');
+   where p.pronamespace = 'private'::regnamespace and p.proname in ('funding_won_guard', 'audit_money', 'deal_fees_guard', 'require_money', 'funding_pipeline_key_guard')),
+  array_fill('{f,f,f,t,t}'::text, array[5]),
+  'the guards, the audit trigger, the fee status trigger and the money check are definers no API role may call');
 select is(
   (select array[has_function_privilege('anon', p.oid, 'execute'), has_function_privilege('authenticated', p.oid, 'execute'),
                 has_function_privilege('service_role', p.oid, 'execute')]
@@ -205,6 +238,18 @@ select throws_ok($$select move_opportunity((select deal from fx), (select funded
   'the board''s move to Funded is refused with CR024');
 select lives_ok($$update opportunities set status = 'won', stage_id = (select sales_won from fx) where id = (select sales_deal from fx)$$,
   'a deal in another pipeline is won by a plain move');
+-- m3: a won stage counts whatever the status says
+select throws_ok($$update opportunities set stage_id = (select funded from fx) where id = (select offer_deal from fx)$$, 'CR024', null,
+  'a funding deal cannot be moved to Funded while it stays open either');
+select throws_ok($$insert into opportunities (client_id, pipeline_id, stage_id, name) select a, bf_pipeline, funded, 'x' from fx$$, 'CR024', null,
+  'nor inserted at Funded as open');
+-- m4: the guard finds funding deals by their pipeline's key, so the key is fixed
+select throws_ok($$update pipelines set key = 'bf_x' where id = (select bf_pipeline from fx)$$, '42501', 'The key of a funding pipeline cannot change.',
+  'a funding pipeline keeps its key');
+select throws_ok($$update pipelines set key = 'business_funding' where client_id = (select a from fx) and key = 'sales'$$, '42501', null,
+  'no other pipeline takes a funding key');
+select lives_ok($$update pipelines set key = 'sales', name = 'Sales pipeline' where client_id = (select a from fx) and key = 'sales'$$,
+  'a pipeline saved with its own key passes');
 reset role;
 set local role service_role;
 select throws_ok($$insert into opportunities (client_id, pipeline_id, stage_id, name, status) select a, bf_pipeline, funded, 'x', 'won' from fx$$, 'CR024', null,
@@ -257,10 +302,14 @@ select is((deal_mark_funded((select deal from fx), (select l1 from fx), '2026-10
 select is((select amount_cents from deal_fees), 500000::bigint, 'the fee is 10% of the disbursed amount, in cents');
 select is((select array[status, rate_bp::text, base_cents::text, created_by::text] from deal_fees),
   array['to_invoice', '1000', '5000000', '11111111-1111-1111-1111-111111111111'], 'the fee line is To invoice at 10% of the net disbursed, made by the caller');
-select is((deal_mark_funded((select deal from fx), (select l1 from fx), '2026-10-09', 5000000, 5000000) ->> 'fee'), 'created', 'a second call returns the same summary');
+select is((deal_mark_funded((select deal from fx), (select l1 from fx), '2026-10-09', 5000000, 5000000) ->> 'fee'), 'exists', 'a second call says the fee line exists');
 select is((select count(*) from deal_fees) + (select count(*) from commissions), 2::bigint, 'deal_mark_funded twice creates one fee line and one commission');
-select is(deal_mark_funded((select deal from fx), (select l1 from fx), '2026-10-01', 9000000, 9000000), '{"fee": "created", "commission": "created"}'::jsonb,
-  'a call on a won deal with other figures returns the summary');
+select is(deal_mark_funded((select deal from fx), (select l1 from fx), '2026-10-09', 5000000, 5000000), '{"fee": "exists", "commission": "exists"}'::jsonb,
+  'a call on a won deal with its own figures says what exists');
+select throws_ok($$select deal_mark_funded((select deal from fx), (select l1 from fx), '2026-10-01', 9000000, 9000000)$$, '22023',
+  'This deal is already marked funded with other figures.', 'a call on a won deal with other figures is refused');
+select throws_ok($$select deal_mark_funded((select deal from fx), (select l2 from fx), '2026-10-09', 5000000, 5000000)$$, '22023',
+  'This deal is already marked funded with other figures.', 'a call on a won deal naming another lender is refused');
 select is((select custom - 'product' from opportunities where id = (select deal from fx)),
   '{"funded_on": "2026-10-09", "funded_amount": 5000000, "net_disbursed": 5000000, "renewal_check_on": "2027-02-06"}'::jsonb,
   'the funding fields are written once, in cents, with the renewal check date; a later call changes nothing');
@@ -290,10 +339,10 @@ select is(
   (select array[(select id from tasks where title like 'Check the commission%'), (select id from tasks where title like 'Clawback window%')]),
   'the commission points at its two tasks');
 
-select is(deal_mark_funded((select sba_deal from fx), (select l1 from fx), '2026-10-09', 5000000, 4000000), '{"fee": "sba", "commission": "created"}'::jsonb,
+select is(deal_mark_funded((select sba_deal from fx), (select l1 from fx), '2026-10-09', 5000000, 4000050), '{"fee": "sba", "commission": "created"}'::jsonb,
   'an SBA deal gets no fee line');
-select is((select array[expected_cents, rate_bp] from commissions where opportunity_id = (select sba_deal from fx)), array[40000::bigint, 100],
-  'a product with no rule of its own takes the any-product rule: 1% of the net disbursed');
+select is((select array[expected_cents, rate_bp] from commissions where opportunity_id = (select sba_deal from fx)), array[40001::bigint, 100],
+  'a product with no rule of its own takes the any-product rule: 1% of the net disbursed, $400.005 rounded half up to $400.01');
 select is(deal_mark_funded((select unsubmitted from fx), (select l1 from fx), '2026-10-09', 5000000, 5000000) ->> 'fee', 'never_submitted',
   'a deal never submitted gets no fee line, and needs no acceptance');
 select is(deal_mark_funded((select greenbox_deal from fx), (select lb from fx), '2026-10-09', 5000000, 4500000), '{"fee": "lender_bars_fee", "commission": "created"}'::jsonb,
@@ -308,6 +357,19 @@ select is((select array_agg(array[title, due_at::text]) from tasks where opportu
   array[array['Set the renewal check date for Bakery equipment', (select today_due from fx)::text]],
   'with no renewal days stated, one task asks for the renewal check date today');
 select is((select custom ? 'renewal_check_on' from opportunities where id = (select no_rule_deal from fx)), false, 'no renewal date is guessed');
+-- m7: each fee rule, the rounding and the position, on a deal of its own
+select is(deal_mark_funded((select direct_sba from fx), (select l1 from fx), '2026-10-09', 5000000, 5000000) ->> 'fee', 'never_submitted',
+  'a deal never submitted is never_submitted even with the SBA flag: the reasons keep their order');
+select is(deal_mark_funded((select flagged_sba from fx), (select l1 from fx), '2026-10-09', 5000000, 5000000) ->> 'fee', 'sba',
+  'the SBA flag alone, on a Term loan, means no fee line');
+select is(deal_mark_funded((select split_deal from fx), (select l3 from fx), '2026-10-09', 5000000, 5000000) ->> 'fee', 'created',
+  'a lender bars the fee only when every active agreement bars it');
+select is(deal_mark_funded((select ended_deal from fx), (select l4 from fx), '2026-10-09', 5000000, 5000000) ->> 'fee', 'created',
+  'an ended agreement that barred the fee bars nothing');
+select is(deal_mark_funded((select second_position from fx), (select l1 from fx), '2026-10-09', 5000000, 5000000) ->> 'commission', 'created',
+  'a deal taking its 2nd position is funded');
+select is((select array[rate_bp, expected_cents] from commissions where opportunity_id = (select second_position from fx)), array[400, 200000]::bigint[],
+  'the 2nd-position rule applies to a deal with 1 position on file (a deal without positions took the 3% rule)');
 
 -- the guard after funding
 select throws_ok($$update opportunities set stage_id = (select funded2 from fx) where id = (select deal from fx)$$, 'CR024', null,
@@ -317,6 +379,20 @@ select lives_ok($$update opportunities set status = 'won', stage_id = (select fu
 select throws_ok($$delete from opportunities where id = (select unsubmitted from fx)$$, '55000', null,
   'a deal with a fee or a commission on record cannot be deleted');
 
+-- m2: a deal moved off Funded and marked again keeps what exists
+select lives_ok($$select move_opportunity((select deal from fx), (select closing from fx))$$, 'a funded deal is moved back to Closing on the board');
+select throws_ok($$select deal_mark_funded((select deal from fx), (select l1 from fx), '2026-10-09', 6000000, 6000000)$$, '22023',
+  'This deal is already marked funded with other figures.', 'marking it again with other figures is refused');
+select is(deal_mark_funded((select deal from fx), (select l1 from fx), '2026-10-09', 5000000, 5000000), '{"fee": "exists", "commission": "exists"}'::jsonb,
+  'marking it again with its figures says what exists');
+select is(
+  (select array[o.status, o.stage_id::text, f.base_cents::text, m.expected_cents::text,
+                (select count(*) from tasks t where t.opportunity_id = o.id)::text,
+                (select count(*) from activities v where v.opportunity_id = o.id and v.type = 'stage_change')::text]
+   from opportunities o join deal_fees f on f.opportunity_id = o.id join commissions m on m.opportunity_id = o.id where o.id = (select deal from fx)),
+  array['won', (select funded from fx)::text, '5000000', '150000', '3', '3'],
+  'it is back at Funded with the same fee line, commission and tasks; the timeline has each move');
+
 -- ---------------------------------------------------------------- staff without the money grant (S)
 
 select pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2');
@@ -324,6 +400,8 @@ select pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2');
 select is(deal_mark_funded((select card_deal from fx), (select l1 from fx), '2026-10-09', 1000000, 1000000) ->> 'fee', 'card_product',
   'staff without the money grant mark a card deal funded: no fee line, and the money rows are written by the definer');
 select is((select count(*) from deal_fees) + (select count(*) from commissions), 0::bigint, 'staff without the money grant reads no fee or commission');
+select is((select array_agg(distinct assignee_user_id::text) from tasks where opportunity_id = (select card_deal from fx)),
+  array['11111111-1111-1111-1111-111111111111'], 'its money tasks go to the agency owner, not to the caller without the money grant (m5)');
 select throws_ok($$insert into deal_fees (client_id, opportunity_id, base_cents) select a, sales_deal, 100 from fx$$, '42501', null,
   'staff without the money grant cannot add a fee line');
 select throws_ok($$select commission_record((select id from commissions_all where opportunity_id = (select deal from fx)), 150000, '2026-11-20')$$, '42501',
@@ -372,7 +450,25 @@ select is((select count(*) from audit_log where action = 'money.deal_fees.update
 
 select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
 
-select is((select count(*) from deal_fees) + (select count(*) from commissions), 8::bigint, 'staff with the money grant read every fee and commission of the client');
+select is(deal_mark_funded((select flagged_card from fx), (select l1 from fx), '2026-10-09', 5000000, 5000000) ->> 'fee', 'card_product',
+  'staff with the money grant mark funded; the card flag alone, on a Term loan, means no fee line');
+select is((select array_agg(distinct assignee_user_id::text) from tasks where opportunity_id = (select flagged_card from fx)),
+  array['66666666-6666-6666-6666-666666666666'], 'money tasks go to the caller holding the money grant, not to the deal''s owner without it');
+select is((select count(*) from tasks t join opportunities o on o.id = t.opportunity_id
+           where o.name like 'Bakery %' and t.assignee_user_id = '44444444-4444-4444-4444-444444444444'), 0::bigint,
+  'no money task goes to staff without the money grant');
+select is((select count(*) from tasks t join opportunities o on o.id = t.opportunity_id where o.name like 'Bakery %' and t.title ~ '[0-9$]'), 0::bigint,
+  'no money task title holds an amount or any figure (m6)');
+select is((select count(*) from deal_fees) + (select count(*) from commissions), 17::bigint, 'staff with the money grant read every fee and commission of the client');
+-- FR49: writes go only through the definers
+select throws_ok($$insert into deal_fees (client_id, opportunity_id, base_cents) select a, sales_deal, 100 from fx$$, '42501', null,
+  'staff with the money grant cannot add a fee line directly');
+select throws_ok($$insert into commissions (client_id, opportunity_id, lender_id) select a, sales_deal, l1 from fx$$, '42501', null,
+  '... nor a commission');
+select throws_ok($$update deal_fees set rate_bp = 900 where opportunity_id = (select deal from fx)$$, '42501', null,
+  '... nor change a fee line directly');
+select throws_ok($$update commissions set received_cents = 1, received_on = '2026-11-20' where opportunity_id = (select deal from fx)$$, '42501', null,
+  '... nor a commission');
 select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 999, 'to_invoice', null, null, null, 499500)$$, '22023', null,
   'a paid amount needs the day it was paid');
 select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 999, 'paid', null, null, '2026-10-20', 499500)$$, '22023', null,
@@ -385,12 +481,20 @@ select lives_ok($$select fee_update((select id from deal_fees where opportunity_
   'and record it paid');
 select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 999, 'invoiced', 'INV-1001', '2026-10-12', null, null)$$, '22023', null,
   'a fee status never goes back');
+select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 1000, 'paid', 'INV-1001', '2026-10-12', '2026-10-20', 499500)$$,
+  '22023', 'A paid or void fee cannot change. Void it and record a new line if needed.', 'the rate of a paid fee cannot change (m9)');
+reset role;
+set local role service_role;
 select throws_ok($$update deal_fees set status = 'to_invoice' where opportunity_id = (select deal from fx)$$, '22023', null,
-  'a direct write cannot move the status back either');
+  'even the service role cannot move a fee status back');
+reset role;
+select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
 select lives_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 999, 'void', 'INV-1001', '2026-10-12', '2026-10-20', 499500)$$,
   'a fee can be voided');
 select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 999, 'paid', 'INV-1001', '2026-10-12', '2026-10-20', 499500)$$, '22023', null,
   'void is final');
+select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 1000, 'void', 'INV-1001', '2026-10-12', '2026-10-20', 499500)$$,
+  '22023', 'A paid or void fee cannot change. Void it and record a new line if needed.', 'the rate of a void fee cannot change');
 select throws_ok($$select fee_update((select id from deal_fees where opportunity_id = (select deal from fx)), 999, 'void', 'SSN 123-45-6789', '2026-10-12', '2026-10-20', 499500)$$,
   'CR020', null, 'an invoice reference refuses a sensitive number');
 select throws_ok($$delete from deal_fees$$, '42501', null, 'nobody deletes a fee line');
@@ -409,6 +513,8 @@ select throws_ok($$select commission_clawback((select id from commissions where 
   '22023', 'A clawback cannot be more than the commission received.', 'a clawback cannot be more than was received');
 select lives_ok($$select commission_clawback((select id from commissions where opportunity_id = (select deal from fx)), 50000, '2026-12-01', 'Client defaulted')$$,
   'a clawback is recorded');
+select throws_ok($$select commission_record((select id from commissions where opportunity_id = (select deal from fx)), 40000, '2026-11-20')$$,
+  '22023', 'The amount received cannot be less than the clawback.', 'a payout below the clawback is refused in words (m10)');
 select throws_ok($$select commission_returned((select id from commissions where opportunity_id = (select deal from fx)), 50001, '2027-02-01')$$,
   '22023', 'The amount returned cannot be more than the clawback.', 'a return cannot be more than was clawed back');
 select lives_ok($$select commission_returned((select id from commissions where opportunity_id = (select deal from fx)), 50000, '2027-02-01')$$,
@@ -419,9 +525,11 @@ select throws_ok($$delete from commissions$$, '42501', null, 'nobody deletes a c
 
 -- ---------------------------------------------------------------- commission rules, audited (FR4)
 
-select lives_ok($$insert into lender_commission_rules (client_id, agreement_id, product, rate_bp, basis) select a, agr1, 'Equipment', 250, 'funded_amount' from fx$$,
+select lives_ok($$insert into lender_commission_rules (client_id, agreement_id, product, rate_bp, basis, payout_timing)
+                   select a, agr1, 'Equipment', 250, 'funded_amount', 'Within 30 days of funding' from fx$$,
   'staff with the money grant add a commission rule');
 select lives_ok($$update lender_commission_rules set rate_bp = 275 where product = 'Equipment'$$, 'and change its rate');
+select lives_ok($$update lender_commission_rules set payout_timing = 'Within 45 days of funding' where product = 'Equipment'$$, 'and its payout timing');
 select lives_ok($$update lender_commission_rules set section_ref = '4.2' where product = 'Equipment'$$, 'and its section reference');
 select lives_ok($$delete from lender_commission_rules where product = 'Equipment'$$, 'and remove it');
 
@@ -433,16 +541,29 @@ select is(
         array['money.commissions.update', '{"clawed_back_cents": null}', '{"clawed_back_cents": 50000}', '66666666-6666-6666-6666-666666666666'],
         array['money.commissions.update', '{"returned_cents": null}', '{"returned_cents": 50000}', '66666666-6666-6666-6666-666666666666'],
         array['money.lender_commission_rules.insert', 'null',
-              '{"basis": "funded_amount", "rate_bp": 250, "payout_days": null, "payout_timing": null, "renewal_rate_bp": null}', '66666666-6666-6666-6666-666666666666'],
+              '{"basis": "funded_amount", "rate_bp": 250, "payout_days": null, "payout_timing": "changed", "renewal_rate_bp": null}',
+              '66666666-6666-6666-6666-666666666666'],
         array['money.lender_commission_rules.update', '{"rate_bp": 250}', '{"rate_bp": 275}', '66666666-6666-6666-6666-666666666666'],
+        array['money.lender_commission_rules.update', '{"payout_timing": "changed"}', '{"payout_timing": "changed"}', '66666666-6666-6666-6666-666666666666'],
         array['money.lender_commission_rules.delete',
-              '{"basis": "funded_amount", "rate_bp": 275, "payout_days": null, "payout_timing": null, "renewal_rate_bp": null}', 'null', '66666666-6666-6666-6666-666666666666']],
+              '{"basis": "funded_amount", "rate_bp": 275, "payout_days": null, "payout_timing": "changed", "renewal_rate_bp": null}', 'null',
+              '66666666-6666-6666-6666-666666666666']],
   'payouts, clawbacks, returns and rule changes are audited, changed keys only; a section reference alone is not a money change');
 select is(
   (select array_agg(array[action, after::text] order by id) from audit_log where action like 'money.deal_fees.%'),
-  array[array['money.deal_fees.update', '{"rate_bp": 999}'], array['money.deal_fees.update', '{"status": "invoiced"}'],
+  array[array['money.deal_fees.update', '{"rate_bp": 999}'], array['money.deal_fees.update', '{"status": "invoiced", "invoice_ref": "changed"}'],
         array['money.deal_fees.update', '{"status": "paid", "paid_cents": 499500}'], array['money.deal_fees.update', '{"status": "void"}']],
   'every fee status change and the paid amount are audited');
+select is((select count(*) from audit_log where action like 'money.%' and (concat(before, after) like '%Within%' or concat(before, after) like '%INV-1001%')),
+  0::bigint, 'free text (a payout timing, an invoice reference) is audited as "changed", never its words (m8)');
+-- m7: the fee's base and the commission's rate and amount are audited (written here as the superuser)
+update deal_fees set base_cents = 4000000 where opportunity_id = (select split_deal from fx);
+select is((select array[action, before::text, after::text] from audit_log order by id desc limit 1),
+  array['money.deal_fees.update', '{"base_cents": 5000000}', '{"base_cents": 4000000}'], 'a change of the fee''s base is audited');
+update commissions set rate_bp = 250, expected_cents = 125000 where opportunity_id = (select unsubmitted from fx);
+select is((select array[action, before::text, after::text] from audit_log order by id desc limit 1),
+  array['money.commissions.update', '{"rate_bp": 300, "expected_cents": 150000}', '{"rate_bp": 250, "expected_cents": 125000}'],
+  'a change of the commission''s rate and amount is audited');
 
 -- the Task 18 M4 cascade: an admin removing an agreement removes its rules, and each removal is audited
 select pg_temp.as('55555555-5555-5555-5555-555555555555', 'aal2');

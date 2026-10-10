@@ -60,11 +60,15 @@ test("the variance is what was received minus what was expected, and unknown whe
 });
 
 // Carry 8: the no-fee sentences and every task title deal_mark_funded writes pass the claims check, name the deal or the lender, and
-// carry no code. The titles are read from the migration, with the format() argument each %s takes.
+// carry no code. The titles are read from the newest deal_mark_funded (fix round 1 restates it), with the format() argument each %s takes.
 const dir = join("supabase", "migrations");
-const migration = readdirSync(dir).find((f) => f.endsWith("_funding_money.sql"));
-const sql = migration ? readFileSync(join(dir, migration), "utf8") : "";
-const titles = [...sql.matchAll(/format\('((?:Check|Clawback|Set)[^']*%s[^']*)'/g)].map((m) => m[1]!);
+const migrations = readdirSync(dir)
+  .filter((f) => /_funding_money(_fixes)?\.sql$/.test(f))
+  .sort()
+  .map((f) => readFileSync(join(dir, f), "utf8").replace(/\r\n/g, "\n"));
+const sql = migrations[0] ?? "";
+const markFunded = migrations.map((m) => m.match(/function public\.deal_mark_funded\([\s\S]*?\n\$\$;/)?.[0]).filter((m) => m !== undefined).at(-1) ?? "";
+const titles = [...markFunded.matchAll(/format\('((?:Check|Clawback|Set)[^']*%s[^']*)'/g)].map((m) => m[1]!);
 
 test("the no-fee sentences and the task titles pass the claims check and carry no code", () => {
   for (const text of Object.values(NO_FEE_TEXT)) expect(claimProblems(text), text).toEqual([]);
@@ -84,7 +88,9 @@ test("the no-fee sentences and the task titles pass the claims check and carry n
 test("the database computes with the same expression and thresholds as TypeScript", () => {
   expect(sql).toMatch(/amount_cents bigint generated always as \(\(base_cents \* rate_bp \+ 5000\) \/ 10000\) stored/);
   expect(sql).toContain(`rate_bp int not null default ${DEFAULT_FEE_BP} check`);
-  expect(sql).toContain(`v_late := private.add_business_days(v_due, ${PAYOUT_LATE_BUSINESS_DAYS}); -- PAYOUT_LATE_BUSINESS_DAYS`);
+  expect(markFunded).toContain(`v_late := private.add_business_days(v_due, ${PAYOUT_LATE_BUSINESS_DAYS}); -- PAYOUT_LATE_BUSINESS_DAYS`);
+  // the commission rounds half up to the cent, as the fee does (review m7)
+  expect(markFunded).toContain("* v_rule.rate_bp + 5000) / 10000;");
 });
 
 test("CODE_MESSAGES holds CR024 and CR025 with their exact text", () => {

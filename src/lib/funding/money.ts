@@ -16,6 +16,11 @@ export function noFeeReason(d: { submitted: boolean; sba: boolean; card: boolean
   return null;
 }
 
+// What deal_mark_funded returns: "created" when this call made the row; "exists" when the deal was already marked with the same lender
+// and figures (a double click, a second tab, or a deal moved off Funded and marked again); otherwise why there is no fee line, or that
+// the agreement does not state the commission.
+export type MarkFundedSummary = { fee: "created" | "exists" | NoFeeReason; commission: "created" | "exists" | "not_stated" };
+
 export const NO_FEE_TEXT: Record<NoFeeReason, string> = {
   never_submitted: "No fee line: the deal was never submitted to a lender.",
   sba: "No fee line: SBA deals carry no automatic fee.",
