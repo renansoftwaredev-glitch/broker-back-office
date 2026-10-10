@@ -34,6 +34,8 @@ Work through the sections in order. Each step says how to check it.
    select id, client_id, value_cents from public.opportunities where value_cents > 100000000000;
    ```
 
+   **The funding branch's migrations reach staging only with Renan's go-ahead.** The staging project's `db push` of those migrations runs only after Renan says so, in a terminal linked to the staging project; no one runs it as a side step of other work.
+
    **After `db push` on a database that already has staff members**, open **Team** (`/agency/team`) as an owner. The same migration gave each existing staff member every client of their agency except the agency's own client (pack `ai-agency`, which holds your fees), so staff no longer reach that client. Check which clients each staff member now has, and change them with **Assign clients** where needed; give a staff member the agency's own client only if they should see it.
 3. **pg_cron and pg_net.** The `worker_cron` migration creates both extensions and schedules the job. Check: `select jobname, schedule from cron.job;` returns `sync-worker` with `* * * * *`. If `db push` stopped at that migration, enable both under Database, Extensions, then push again.
 
@@ -135,6 +137,14 @@ After section 6, once the app is deployed:
 2. **Counsel reviews the guarantee wording** (`docs/offers/starter/FACT-CHECK.md`, "Needs a lawyer", item 7): the guarantee metrics, the refund sentence and the fixed "What we do not promise" text, exactly as a proposal prints them (`src/lib/proposals/build.ts`). The app does not block a send for this review; it is your step, and any change counsel asks for is a code change.
 3. **Manual print checks.** Send a proposal on a test deal (opening a link counts as a visit, so not a real prospect's), then open its link and print it on **iOS Safari** and on **Android Chrome**: every section prints, source links print as addresses, the buttons and the what-if panel do not print. Chrome's print preview on a computer shows no address line.
 
+### Before the first funding document link and the first submission
+
+On the funding client, once the app is deployed (section 6):
+
+1. **Publish counsel-reviewed authorization texts** before the first real document link is sent. Each text a link asks the client to agree to is published under the client's **Settings, Authorizations**, with the **Counsel reviewed on** date filled in; the page then shows "Counsel reviewed on <date>" for it. The demo's texts are marked "(demo text)" and are never sent to a real client. Check: every published version the links use shows a counsel review date, and none says "Not reviewed".
+2. **Load the state rules** on the hosted agency before the first submission: **State rules** (`/agency/state-rules`, owners and admins), **Load the rules from the research**. The migrations seed none. Without them the disclosure check has no rule to read and accepts only a reason code when an offer is published without a disclosure. Check: the page lists a rule for each state of the research.
+3. **Accepted risk: a released data key opens a file without a logged open.** Vault files are sealed in the browser; the server hands out a file's data key only after the access check, and that hand-out is what the vault access log records. Anyone who holds a released data key and can also read the vault bucket in Storage can decrypt that file again without a new logged open. Storage access stays with the service role (server only) and the Supabase dashboard's owners; keep both that narrow.
+
 ## 6. Vercel
 
 Environment variables (Production), from `.env.example`:
@@ -152,9 +162,9 @@ Environment variables (Production), from `.env.example`:
 
 Proposal links (`/p/*`): if the Vercel plan offers Firewall rate limiting, add a rule on `/p/*` (for example 60 requests a minute per IP). Then check that `curl -I https://<app>/p/<any 43 letters>` answers 404 with `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`, a `Cache-Control` containing `private` and `no-store`, `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`. (`next dev` always sends its own `Cache-Control: no-store`, so only a production deployment can show `private`.)
 
-Document links (`/d/*`, Funding Task 12): the same Firewall rule on `/d/*`, and the same `curl -I https://<app>/d/<any 43 letters>` check (404, the same five headers, no `X-Powered-By`). Then, on a test client of the hosted project, upload one PDF through a real link and check the page says "We received your file.": the page sends the sealed file straight to Storage's signed upload URL with no key, which the local stack accepts and the hosted gateway must too.
+Document links (`/d/*`, Funding Task 12): the same Firewall rule on `/d/*`, and the same `curl -I https://<app>/d/<any 43 letters>` check (404, the same five headers, no `X-Powered-By`). Then, on a test client of the hosted project, upload one PDF through a real link and check the page says "We received your file.": the page sends the sealed file straight to Storage's signed upload URL with no key, which the local stack accepts and the hosted gateway must too. The rule on `/d/*` is also the only limit on disclosure downloads: each click on an offer's disclosure writes a download row in the vault access log, and the app sets no per-link limit.
 
-The host's request log records proposal and document link tokens; only the team can read it, and turning a link off takes one click. Next also carries the token inside the page's own data (the route parameter), as it does for any dynamic route; the proposal markup itself never shows it.
+The host's request log records `/d/` and `/p/` paths, and with them each link's token. This is accepted (ruling FR57) while access to the Vercel logs is limited to the owner (Renan); turning a link off takes one click. **If anyone else gets log access**, first move the token out of the path: the token in the URL fragment (never sent to the server, so never logged), read by the page and sent in a POST body. Next also carries the token inside the page's own data (the route parameter), as it does for any dynamic route; the proposal markup itself never shows it.
 
 ## 7. GoHighLevel
 
