@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(90);
+select plan(91);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -255,6 +255,12 @@ select is((select count(*) from enrollments where workflow_id = (select wt from 
 select is((select array_agg(reason_code) from enrollment_events where workflow_id = (select wt from fx) and kind = 'blocked'), array['REENTRY_LIVE'],
   'and the live run''s history says why');
 select is((select reentry_pending from enrollments where workflow_id = (select wq from fx)), true, 'reentry queue keeps one pending start');
+-- the queuing event's vars wait with it, masked, for the run it starts ({{event.<name>}}; Task 9 carry)
+insert into private.automation_events (client_id, kind, source, external_id, subject_type, subject_id, contact_id, payload)
+select f.a, 'contact.tag_added', 'test', 'queue-vars', 'contact', f.q1, f.q1, '{"match": {"tag": "queue"}, "vars": {"code": "Q-7", "note": "SSN 123-45-6789"}}' from fx f;
+select pg_temp.match();
+select is((select reentry_vars from enrollments where workflow_id = (select wq from fx)), '{"code": "Q-7", "note": "SSN [number removed]"}'::jsonb,
+  'and the vars of the event that queued it, masked');
 
 -- ---------------------------------------------------------------- loop guards
 select is((select status || ':' || error_code from enrollments where id = (select r from fx)), 'paused:SELF_TRIGGER', 'an event caused by a run of W never starts W again, and that run pauses');

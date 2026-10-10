@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(98);
+select plan(99);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -188,6 +188,7 @@ update fx set wsw = pg_temp.wf('A', 'wsw'), kx = (select id from contacts where 
 update fx set sx = pg_temp.run(pg_temp.wf('X', 'wsx'), kx, 'contact', kx, 'n_sms01'), sx2 = pg_temp.run(pg_temp.wf('X', 'wsx2'), kx, 'contact', kx, 'n_sms01');
 update fx set sw = pg_temp.run(wsw, k, 'contact', k, 'n_mail01');
 update enrollments set reentry_pending = true where id in ((select rq from fx), (select rq2 from fx), (select rq3 from fx));
+update enrollments set reentry_vars = '{"code": "Q-7"}' where id = (select rq from fx);
 update enrollments set attempt = 2 where id = (select s2 from fx);
 
 -- ---------------------------------------------------------------- the lease and the step key
@@ -278,6 +279,8 @@ select pg_temp.apply((select rq from fx), '{"kind":"none"}', '{"node_id":null}')
 select is((select count(*) from enrollments where workflow_id = (select wq from fx) and status = 'active'), 1::bigint, 'completing a run with a queued re-entry starts the next run');
 select is((select array_agg(row(status, ended_at is not null, node_id, visit_no)::text order by id) from enrollments where workflow_id = (select wq from fx)),
   array['(completed,t,n_last01,1)', '(active,f,n_step01,1)'], 'the old run is completed and the new one starts at the first step');
+select is((select vars from enrollments where workflow_id = (select wq from fx) and status = 'active'), '{"code": "Q-7"}'::jsonb,
+  'the queued run starts with the vars of the event that queued it');
 select engine_stop((select a from fx), (select rq2 from fx), pg_temp.lease((select rq2 from fx)), 'exited', 'GOAL', '{}');
 select is((select count(*) from enrollments where workflow_id = (select wq2 from fx) and status = 'active'), 1::bigint, 'a run that exits starts its queued re-entry too');
 update workflows set enabled = false where id = (select wq3 from fx);

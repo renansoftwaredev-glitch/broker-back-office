@@ -1,8 +1,9 @@
 // Helpers for the integration tests: the service-role client of the LOCAL Supabase, and a fixture that makes an agency with clients,
 // GHL connections (a token in Vault), contacts and sync jobs, and removes them again. Never import from app code.
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { Secret, TOTP } from "otpauth";
 import type { Database, Tables, TablesUpdate } from "@/lib/database.types";
 import { isLocalUrl } from "../../scripts/shared";
 
@@ -42,6 +43,8 @@ export const deleteAuthorizationsSql = (where: string) => `with c as (select c.i
 export const CANCELLED_AT = "2000-01-01T00:00:00.000Z";
 
 export type TestClient = { id: number; name: string; locationId: string; token: string };
+/** A signed-in member: their user id and a Supabase client holding their aal2 session. */
+export type Member = { id: string; client: SupabaseClient<Database> };
 type JobOptions = { direction?: "export" | "import"; mode?: "contacts_only" | "full" };
 
 export const ok = <T>(result: { data: T; error: { code?: string; message?: string } | null }, what: string): NonNullable<T> => {
@@ -52,6 +55,8 @@ export const ok = <T>(result: { data: T; error: { code?: string; message?: strin
 export class Fixture {
   // Run stamp: a GHL location is unique across clients, so locations left behind by an interrupted run must not collide with this one.
   private readonly stamp = randomUUID().slice(0, 8);
+  // The auth users member() made, removed by cleanup().
+  private readonly users: string[] = [];
 
   private constructor(
     readonly admin: SupabaseClient<Database>,
@@ -72,6 +77,44 @@ export class Fixture {
     if (count) superuserQuery(deleteAuthorizationsSql(`c.agency_id = ${Number(this.agencyId)}`));
     const { error } = await this.admin.from("agencies").delete().eq("id", this.agencyId);
     if (error) throw new Error(`fixture: could not remove the agency: ${error.code}`);
+    for (const id of this.users) {
+      const { error: userError } = await this.admin.auth.admin.deleteUser(id);
+      if (userError) throw new Error(`fixture: could not remove a member: ${userError.code}`);
+    }
+  }
+
+  /**
+   * A member of the agency with a TOTP factor, signed in with the publishable key and verified just now (aal2), as the app's session is
+   * (EF38: the way vault.test.ts makes one, kept here so vitest never imports the e2e users.ts). Assigned to `clientIds` (staff reach
+   * only the clients they are assigned; owners and admins reach every client of the agency). cleanup() removes the user.
+   */
+  async member(role: "owner" | "admin" | "staff", clientIds: number[] = []): Promise<Member> {
+    const email = `member-${role}-${this.stamp}-${this.users.length}@example.test`;
+    const password = randomBytes(12).toString("hex");
+    const { data, error } = await this.admin.auth.admin.createUser({ email, password, email_confirm: true });
+    if (error) throw new Error(`fixture: could not create the ${role}: ${error.code}`);
+    const id = data.user.id;
+    this.users.push(id);
+    ok(await this.admin.from("agency_members").insert({ agency_id: this.agencyId, user_id: id, role }).select("id"), `add the ${role}`);
+    for (const clientId of clientIds) {
+      ok(await this.admin.from("client_assignments").insert({ agency_id: this.agencyId, client_id: clientId, user_id: id }).select("client_id"), "assign the member");
+    }
+    const client = createClient<Database>(need("NEXT_PUBLIC_SUPABASE_URL"), need("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"), {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+    const signIn = await client.auth.signInWithPassword({ email, password });
+    if (signIn.error) throw new Error(`fixture: could not sign in the ${role}: ${signIn.error.code}`);
+    const { data: factor, error: enrollError } = await client.auth.mfa.enroll({ factorType: "totp" });
+    if (enrollError) throw new Error(`fixture: could not enroll the ${role}: ${enrollError.code}`);
+    const code = new TOTP({ secret: Secret.fromBase32(factor.totp.secret) }).generate();
+    const verify = await client.auth.mfa.challengeAndVerify({ factorId: factor.id, code });
+    if (verify.error) throw new Error(`fixture: could not verify the ${role}: ${verify.error.code}`);
+    return { id, client };
+  }
+
+  /** An owner of the agency, signed in at aal2. */
+  owner(): Promise<Member> {
+    return this.member("owner");
   }
 
   /** Removes the clients (and with them their connections, contacts and jobs), so the next test starts with an empty queue. */
@@ -105,6 +148,12 @@ export class Fixture {
   /** How many automation events a client has queued (engine Task 6; the queue is in schema private, which no API role reads). */
   automationEvents(client: TestClient): number {
     const [row] = superuserQuery(`select count(*)::int as n from private.automation_events where client_id = ${Number(client.id)}`) as { n: number }[];
+    return row!.n;
+  }
+
+  /** How many automation events of any client wait to be matched now (the engine's matcher takes them in id order, 50 at a time). */
+  pendingEvents(): number {
+    const [row] = superuserQuery("select count(*)::int as n from private.automation_events where processed_at is null and (not_before is null or not_before <= now())") as { n: number }[];
     return row!.n;
   }
 

@@ -1,0 +1,762 @@
+// The engine end to end against the local Supabase (Task 9): runEngine claims due runs and walks them through the step functions of
+// Task 7. Each test makes its own client(s) of the fixture agency, publishes workflows as the service role, and moves time with `now`
+// (the steps' clock) while making waiting runs due in the database (the claim's clock is the database's).
+import { randomUUID } from "node:crypto";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
+import { z } from "zod";
+import { ACTIONS } from "@/lib/automation/catalog";
+import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "@/lib/automation/definition";
+import { ProviderError } from "@/lib/automation/errors";
+import { EXECUTORS } from "@/lib/automation/executors";
+import { defineAction } from "@/lib/automation/registry";
+import type { SafePost } from "@/lib/automation/run";
+import type { Json, TablesInsert } from "@/lib/database.types";
+import { Fixture, localAdmin, type Member, ok } from "./db";
+import { fakeEmail, fakeSms, publishVersion, publishWorkflow, tick } from "./engine-fixture";
+
+const admin = localAdmin();
+let fx: Fixture;
+let owner: Member;
+
+const MINUTE = 60_000;
+const later = (minutes: number) => () => Date.now() + minutes * MINUTE;
+
+const created: WorkflowTrigger = { id: "t_created1", kind: "contact.created", params: {} };
+function flow(triggers: WorkflowTrigger[], nodes: WorkflowNode[], extra: { settings?: Partial<WorkflowDefinition["settings"]>; goals?: WorkflowDefinition["goals"] } = {}): WorkflowDefinition {
+  return {
+    schema: 1,
+    triggers,
+    settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false, ...extra.settings },
+    goals: extra.goals ?? [],
+    nodes,
+  };
+}
+const tag = (id: string, value: string): WorkflowNode => ({ id, type: "action", kind: "add_tag", params: { tag: value } });
+const pause = (id: string, minutes: number): WorkflowNode => ({ id, type: "wait", wait: { kind: "duration", minutes }, max_days: 90 });
+const email = (id: string, body: string, extra: Partial<Extract<WorkflowNode, { type: "action" }>> = {}): WorkflowNode => ({
+  id,
+  type: "action",
+  kind: "send_email",
+  params: { subject: "Your request", body },
+  purpose: "transactional",
+  ...extra,
+});
+
+async function client(name: string, values: Partial<TablesInsert<"clients">> = {}) {
+  return ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name, ...values }).select("id, name").single(), "make a client");
+}
+async function contact(clientId: number, values: Partial<TablesInsert<"contacts">> = {}): Promise<number> {
+  return ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ana", ...values }).select("id").single(), "make a contact").id;
+}
+const contactRow = async (id: number) => ok(await admin.from("contacts").select("tags").eq("id", id).single(), "read a contact");
+async function runOf(workflowId: number, contactId?: number) {
+  const query = admin.from("enrollments").select("*").eq("workflow_id", workflowId);
+  return ok(await (contactId === undefined ? query : query.eq("contact_id", contactId)).single(), "read a run");
+}
+async function history(runId: number) {
+  return ok(await admin.from("enrollment_events").select("kind, reason_code, detail, node_id").eq("enrollment_id", runId).order("id"), "read the history");
+}
+// The run's wake-up time has come, as far as the claim (the database's clock) is concerned.
+async function makeDue(runId: number) {
+  ok(await admin.from("enrollments").update({ next_run_at: new Date(Date.now() - 1_000).toISOString() }).eq("id", runId).select("id"), "make a run due");
+}
+async function count(table: "step_runs" | "tasks" | "enrollments" | "messages", match: Record<string, Json>) {
+  const { count: n, error } = await admin.from(table as "tasks").select("id", { count: "exact", head: true }).match(match);
+  if (error) throw new Error(`could not count ${table}: ${error.code}`);
+  return n ?? 0;
+}
+// For a function that returns nothing.
+const done = (result: { error: { code?: string } | null }, what: string) => {
+  if (result.error) throw new Error(`could not ${what}: ${result.error.code}`);
+};
+const emailSettings = async (clientId: number) => ok(await admin.from("messaging_settings").insert({ client_id: clientId, email_provider: "gmail" }).select("client_id"), "set the email provider");
+
+// A zone where it is 12:00–18:59 now, so a text's quiet window (09:00–20:00, Sundays from 12:00) is open whenever the test runs. No two
+// neighbours in the list are more than 3 hours apart, so one of them is always in that 7-hour span.
+const ZONES = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
+function openZone(): string {
+  const hour = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
+  const zone = ZONES.find((z) => hour(z) >= 12 && hour(z) <= 18);
+  if (!zone) throw new Error("no zone is between 12:00 and 18:59 now");
+  return zone;
+}
+
+// A funding client (status-only, F rule 14) with a deal pipeline of its own.
+async function fundingClient(name: string) {
+  const c = await client(name, { pack_key: "funding" });
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: c.id, key: "business_funding", name: "Business funding", position: 0 }).select("id").single(), "make a pipeline");
+  const stages = ok(
+    await admin
+      .from("pipeline_stages")
+      .insert([
+        { client_id: c.id, pipeline_id: pipeline.id, key: "applied", name: "Applied", kind: "open", position: 0 },
+        { client_id: c.id, pipeline_id: pipeline.id, key: "funded", name: "Funded", kind: "won", position: 1 },
+      ])
+      .select("id, key"),
+    "make the stages",
+  );
+  return { ...c, pipelineId: pipeline.id, openStage: stages.find((s) => s.key === "applied")!.id };
+}
+
+beforeAll(async () => {
+  fx = await Fixture.create(admin);
+  owner = await fx.owner();
+  // Events left by earlier runs or the demo seed would fill the first ticks' matching (50 a tick): match them now, once.
+  for (let i = 0; i < 100 && fx.pendingEvents() > 0; i++) {
+    const { error } = await admin.rpc("engine_match_events", { p_limit: 50 });
+    if (error) throw new Error(`could not drain the event queue: ${error.code}`);
+  }
+});
+
+afterEach(async () => {
+  await fx.resetClients();
+});
+
+afterAll(async () => {
+  await fx?.cleanup();
+});
+
+test("a contact-created workflow tags the contact and completes", async () => {
+  const c = await client("Tags");
+  const { workflowId } = await publishWorkflow(fx, c, flow([created], [tag("n_tag0001", "new_lead")]));
+  const contactId = await contact(c.id);
+  await tick();
+  expect((await contactRow(contactId)).tags).toContain("new_lead");
+  expect((await runOf(workflowId)).status).toBe("completed");
+});
+
+test("two ticks at once run each step once", async () => {
+  const c = await client("Twice");
+  await publishWorkflow(fx, c, flow([created], [tag("n_tag0001", "lead"), { id: "n_task0001", type: "action", kind: "create_task", params: { title: "Call them" } }]));
+  ok(await admin.from("contacts").insert(Array.from({ length: 20 }, (_, i) => ({ client_id: c.id, first_name: `Pat${i}` }))).select("id"), "make contacts");
+  await Promise.all([tick(), tick()]);
+  expect(await count("step_runs", { client_id: c.id, status: "done" })).toBe(40);
+  expect(await count("tasks", { client_id: c.id, title: "Call them" })).toBe(20);
+});
+
+test("a crash between send and record leaves unknown and no resend", async () => {
+  const c = await client("Crash");
+  await emailSettings(c.id);
+  const { workflowId } = await publishWorkflow(fx, c, flow([created], [email("n_mail01", "Thanks, {{contact.first_name}}."), pause("n_after1", 60)]));
+  await contact(c.id, { email: "ana@example.test" });
+  const mail = fakeEmail();
+  await tick({ providers: { email: mail.sender } });
+  expect(mail.sent).toEqual([{ to: "ana@example.test", subject: "Your request", body: "Thanks, Ana." }]);
+
+  // a crash after the provider call: the step run is still 'started', the message 'sending', the run at the send with its lease gone
+  const run = await runOf(workflowId);
+  const step = ok(await admin.from("step_runs").select("id, visit_no, message_id").eq("enrollment_id", run.id).eq("node_id", "n_mail01").single(), "read the step");
+  ok(await admin.from("step_runs").update({ status: "started", provider_ref: null }).eq("id", step.id).select("id"), "undo the record");
+  ok(await admin.from("messages").update({ status: "sending", provider_id: null, sent_at: null }).eq("id", step.message_id!).select("id"), "undo the message");
+  const past = new Date(Date.now() - 1_000).toISOString();
+  ok(await admin.from("enrollments").update({ node_id: "n_mail01", visit_no: step.visit_no, wait: {}, next_run_at: past, locked_until: past }).eq("id", run.id).select("id"), "rewind the run");
+
+  await tick({ providers: { email: mail.sender } });
+  expect(mail.sent).toHaveLength(1);
+  const message = ok(await admin.from("messages").select("status").eq("id", step.message_id!).single(), "read the message");
+  expect(message.status).toBe("unknown");
+  const after = await runOf(workflowId);
+  expect(after.node_id).toBe("n_after1"); // the run continued
+  expect(after.status).toBe("active");
+});
+
+test("the retry ladder ends in a dead letter, and a retry resumes it", async () => {
+  // A webhook-like step (Task 12 brings the real one): delivery same_id_resend, the post's status decides.
+  const post = { answer: 503, ids: [] as string[] };
+  const fakePost: SafePost = async (_url, _body, headers) => {
+    post.ids.push(headers["webhook-id"] ?? "");
+    return { status: post.answer };
+  };
+  ACTIONS.push(
+    defineAction({
+      kind: "test_hook",
+      connector: "webhooks",
+      group: "Hand-off",
+      label: "Post a test hook",
+      params: z.strictObject({}),
+      delivery: "same_id_resend",
+      defaultOnFail: "stop",
+      fields: [],
+      describe: () => "Post a test hook",
+    }),
+  );
+  EXECUTORS.test_hook = async (ctx, _node, key) => {
+    const { status } = await ctx.post("https://hooks.example.test/in", "{}", { "webhook-id": key });
+    if (status >= 300) throw new ProviderError(`WEBHOOK_HTTP_${status}`, status, true, null);
+    return { status: "done" };
+  };
+  try {
+    const c = await client("Ladder");
+    const { workflowId } = await publishWorkflow(fx, c, flow([created], [{ id: "n_hook0001", type: "action", kind: "test_hook", params: {} }]));
+    await contact(c.id);
+    const deps = { post: fakePost, random: () => 0 };
+    await tick(deps);
+    for (let i = 0; i < 6; i++) {
+      await makeDue((await runOf(workflowId)).id);
+      await tick(deps);
+    }
+    const run = await runOf(workflowId);
+    expect(run.status).toBe("failed");
+    expect(run.error_code).toBe("WEBHOOK_HTTP_503");
+    const holds = (await history(run.id)).filter((e) => e.kind === "held");
+    expect(holds).toHaveLength(6);
+    expect(holds.every((e) => e.reason_code === "TRANSIENT")).toBe(true);
+    expect(post.ids).toHaveLength(7);
+    expect(new Set(post.ids).size).toBe(1); // the same step key on every attempt: the receiver can drop a repeat
+
+    expect(ok(await owner.client.rpc("enrollment_retry", { p_ids: [run.id] }), "retry the run")).toBe(1);
+    post.answer = 200;
+    await tick(deps);
+    expect((await runOf(workflowId)).status).toBe("completed");
+  } finally {
+    ACTIONS.splice(ACTIONS.findIndex((a) => a.kind === "test_hook"), 1);
+    delete EXECUTORS.test_hook;
+  }
+});
+
+test("a tag workflow that feeds itself pauses with a notice and stays on", async () => {
+  const c = await client("Loop");
+  // the wait keeps the run in flight when its own tag event is matched (a run that has already ended gets a "blocked" line instead)
+  const { workflowId } = await publishWorkflow(
+    fx,
+    c,
+    flow([{ id: "t_vipadded", kind: "contact.tag_added", params: { tag: "vip" } }], [{ id: "n_untag01", type: "action", kind: "remove_tag", params: { tag: "vip" } }, tag("n_tag0001", "vip"), pause("n_wait01", 60)]),
+  );
+  const contactId = await contact(c.id);
+  ok(await admin.from("contacts").update({ tags: ["vip"] }).eq("id", contactId).select("id"), "tag the contact");
+  await tick();
+  const run = await runOf(workflowId);
+  expect(run.status + ":" + run.error_code).toBe("paused:SELF_TRIGGER");
+  expect((await history(run.id)).some((e) => e.kind === "paused" && e.reason_code === "SELF_TRIGGER")).toBe(true);
+  expect(ok(await admin.from("workflows").select("enabled").eq("id", workflowId).single(), "read the workflow").enabled).toBe(true);
+  expect(await count("enrollments", { workflow_id: workflowId })).toBe(1);
+});
+
+test("version pinning: a run on v1 finishes on v1 after v2 is published", async () => {
+  const c = await client("Pinned");
+  const { workflowId, versionId } = await publishWorkflow(fx, c, flow([created], [pause("n_wait01", 60), tag("n_tag0001", "v1")]));
+  const contactId = await contact(c.id);
+  await tick();
+  await publishVersion(fx, c, workflowId, flow([created], [pause("n_wait01", 60), tag("n_tag0001", "v2")]), 2);
+  await makeDue((await runOf(workflowId)).id);
+  await tick({ now: later(61) });
+  const run = await runOf(workflowId);
+  expect(run.status).toBe("completed");
+  expect(run.version_id).toBe(versionId);
+  expect((await contactRow(contactId)).tags).toEqual(["v1"]);
+});
+
+test("moving runs to v2 continues at the same node id", async () => {
+  const c = await client("Moved");
+  const { workflowId } = await publishWorkflow(fx, c, flow([created], [pause("n_wait01", 60), tag("n_tag0001", "v1")]));
+  const contactId = await contact(c.id);
+  await tick();
+  const v2 = await publishVersion(fx, c, workflowId, flow([created], [pause("n_wait01", 60), tag("n_tag0001", "v2")]), 2);
+  expect(ok(await owner.client.rpc("workflow_move_runs", { p_workflow_id: workflowId, p_apply: true }), "move the runs")).toBe(1);
+  const moved = await runOf(workflowId);
+  expect([moved.version_id, moved.node_id]).toEqual([v2, "n_wait01"]);
+  await makeDue(moved.id);
+  await tick({ now: later(61) });
+  expect((await runOf(workflowId)).status).toBe("completed");
+  expect((await contactRow(contactId)).tags).toEqual(["v2"]);
+});
+
+test("an invalid connection holds steps; reconnecting resumes them", async () => {
+  const c = await client("Reconnect");
+  await emailSettings(c.id);
+  ok(await admin.from("connections").insert({ client_id: c.id, provider: "gmail", status: "connected" }).select("id"), "connect gmail");
+  const { workflowId } = await publishWorkflow(fx, c, flow([created], [email("n_mail01", "Thanks for your request.")]));
+  await contact(c.id, { email: "ana@example.test" });
+  const mail = fakeEmail();
+  let revoked = true;
+  const sender = { send: async (input: Parameters<typeof mail.sender.send>[0]) => (revoked ? Promise.reject(new ProviderError("GMAIL_HTTP_401", 401, true, null)) : mail.sender.send(input)) };
+
+  await tick({ providers: { email: sender } });
+  const held = await runOf(workflowId);
+  expect([held.status, held.error_code, (held.wait as { provider?: string }).provider]).toEqual(["active", "CONNECTION_INVALID", "gmail"]);
+  expect(ok(await admin.from("connections").select("status, last_error_code").eq("client_id", c.id).single(), "read the connection")).toEqual({ status: "invalid", last_error_code: "GMAIL_HTTP_401" });
+  expect(mail.sent).toHaveLength(0);
+
+  revoked = false;
+  ok(await admin.from("connections").update({ status: "connected", last_error_code: null }).eq("client_id", c.id).select("id"), "reconnect");
+  expect(ok(await admin.rpc("engine_connection_restored", { p_client_id: c.id, p_provider: "gmail" }), "wake the held runs")).toBe(1);
+  await tick({ providers: { email: sender } });
+  expect(mail.sent).toHaveLength(1);
+  expect((await runOf(workflowId)).status).toBe("completed");
+  const messages = ok(await admin.from("messages").select("status, error_code").eq("client_id", c.id).order("id"), "read the messages");
+  expect(messages).toEqual([{ status: "failed", error_code: "CONNECTION_INVALID" }, { status: "sent", error_code: null }]);
+});
+
+test("a closed-day hold, then the send", async () => {
+  const c = await client("Closed", { timezone: "America/Chicago" });
+  await emailSettings(c.id);
+  const day = (offset: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date(Date.now() + offset * 86_400_000));
+  const closed = ok(await admin.from("client_closed_days").insert({ client_id: c.id, label: "Holiday", starts_on: day(0), ends_on: day(0) }).select("id").single(), "close today");
+  const send = await publishWorkflow(fx, c, flow([created], [email("n_mail01", "Thanks for your request.")]));
+  // a workflow that pauses every step on closed days, not only its messages (settings.pause_on_closed_days)
+  const paused = await publishWorkflow(fx, c, flow([created], [tag("n_tag0001", "seen")], { settings: { pause_on_closed_days: true } }));
+  const contactId = await contact(c.id, { email: "ana@example.test" });
+  const mail = fakeEmail();
+
+  await tick({ providers: { email: mail.sender } });
+  const midnight = ok(await admin.rpc("engine_closed_until", { p_client_id: c.id, p_at: new Date().toISOString() }), "read the closed day");
+  for (const { workflowId } of [send, paused]) {
+    const run = await runOf(workflowId);
+    expect([run.status, run.error_code]).toEqual(["active", "CLOSED_DAY"]);
+    expect(Date.parse(run.next_run_at!)).toBe(Date.parse(midnight)); // local midnight in Chicago
+  }
+  expect(mail.sent).toHaveLength(0);
+  expect((await contactRow(contactId)).tags).toEqual([]);
+
+  // the day passes
+  ok(await admin.from("client_closed_days").update({ starts_on: day(-1), ends_on: day(-1) }).eq("id", closed.id).select("id"), "move the closed day");
+  for (const { workflowId } of [send, paused]) await makeDue((await runOf(workflowId)).id);
+  await tick({ providers: { email: mail.sender } });
+  await tick({ providers: { email: mail.sender } });
+  expect(mail.sent).toHaveLength(1);
+  expect((await contactRow(contactId)).tags).toEqual(["seen"]);
+  expect((await runOf(send.workflowId)).status).toBe("completed");
+});
+
+test("a wait for an event times out into its timeout path; the event pulls it forward instead", async () => {
+  const c = await client("Event wait");
+  const { workflowId } = await publishWorkflow(
+    fx,
+    c,
+    flow(
+      [created],
+      [
+        { id: "n_wait01", type: "wait", wait: { kind: "event", event: "link.clicked", timeout_minutes: 60, on_timeout: [tag("n_late0001", "timed_out")] }, max_days: 1 },
+        tag("n_tag0001", "after"),
+      ],
+    ),
+  );
+  const quiet = await contact(c.id, { first_name: "Quiet" });
+  const clicker = await contact(c.id, { first_name: "Clicker" });
+  await tick();
+  expect((await runOf(workflowId, quiet)).wait).toMatchObject({ event: "link.clicked" });
+
+  ok(
+    await admin.rpc("engine_event_add", {
+      p_client_id: c.id,
+      p_kind: "link.clicked",
+      p_source: "test",
+      p_external_id: randomUUID(),
+      p_subject_type: "contact",
+      p_subject_id: clicker,
+      p_contact_id: clicker,
+      p_payload: {},
+    }),
+    "add the click",
+  );
+  await tick();
+  expect((await contactRow(clicker)).tags).toEqual(["after"]);
+  expect((await runOf(workflowId, clicker)).status).toBe("completed");
+  expect((await runOf(workflowId, quiet)).node_id).toBe("n_wait01"); // still waiting
+
+  await makeDue((await runOf(workflowId, quiet)).id);
+  await tick({ now: later(61) });
+  expect((await contactRow(quiet)).tags).toEqual(["timed_out", "after"]);
+  expect((await runOf(workflowId, quiet)).status).toBe("completed");
+});
+
+test("go_to past its max takes the next node", async () => {
+  const c = await client("Loop back");
+  const { workflowId } = await publishWorkflow(
+    fx,
+    c,
+    flow([created], [tag("n_target1", "loop"), { id: "n_goto01", type: "go_to", target: "n_target1", max: 2 }, tag("n_last001", "done")]),
+  );
+  const contactId = await contact(c.id);
+  await tick();
+  const run = await runOf(workflowId);
+  expect(run.status).toBe("completed");
+  expect(run.goto_counts).toEqual({ n_goto01: 2 });
+  // once on the way in, then once for each of the 2 jumps back
+  expect(await count("step_runs", { enrollment_id: run.id, node_id: "n_target1" })).toBe(3);
+  expect((await contactRow(contactId)).tags).toEqual(["loop", "done"]);
+});
+
+test("a workflow switched off pauses its runs; switched on, they continue", async () => {
+  const c = await client("Switch");
+  const { workflowId } = await publishWorkflow(fx, c, flow([created], [pause("n_wait01", 60), tag("n_tag0001", "after")]));
+  const contactId = await contact(c.id);
+  await tick();
+  done(await owner.client.rpc("workflow_set_enabled", { p_workflow_id: workflowId, p_enabled: false }), "switch it off");
+  const off = await runOf(workflowId);
+  expect([off.status, off.error_code]).toEqual(["paused", "WORKFLOW_OFF"]);
+  await makeDue(off.id);
+  await tick({ now: later(61) });
+  expect((await runOf(workflowId)).status).toBe("paused");
+  expect((await contactRow(contactId)).tags).toEqual([]);
+
+  done(await owner.client.rpc("workflow_set_enabled", { p_workflow_id: workflowId, p_enabled: true }), "switch it on");
+  await tick({ now: later(61) });
+  expect((await runOf(workflowId)).status).toBe("completed");
+  expect((await contactRow(contactId)).tags).toEqual(["after"]);
+});
+
+test("a client paused mid-run resumes at the same node", async () => {
+  const c = await client("Paused client");
+  const { workflowId } = await publishWorkflow(fx, c, flow([created], [pause("n_wait01", 60), tag("n_tag0001", "after")]));
+  const contactId = await contact(c.id);
+  await tick();
+  const waiting = await runOf(workflowId);
+  expect(waiting.node_id).toBe("n_wait01");
+  ok(await admin.from("messaging_settings").insert({ client_id: c.id, paused_reason: "Paused for the test" }).select("client_id"), "pause the client");
+  await makeDue(waiting.id);
+  await tick({ now: later(61) });
+  await tick({ now: later(61) });
+  const still = await runOf(workflowId);
+  expect([still.status, still.node_id, still.visit_no]).toEqual(["active", "n_wait01", waiting.visit_no]); // nothing ran
+  expect((await contactRow(contactId)).tags).toEqual([]);
+
+  ok(await admin.from("messaging_settings").update({ paused_reason: null }).eq("client_id", c.id).select("client_id"), "resume the client");
+  await tick({ now: later(61) });
+  expect((await runOf(workflowId)).status).toBe("completed");
+  expect((await contactRow(contactId)).tags).toEqual(["after"]);
+});
+
+test("a step with a missing placeholder fails permanently into its on_fail task", async () => {
+  const c = await client("No booking link"); // no booking_url
+  await emailSettings(c.id);
+  const { workflowId } = await publishWorkflow(fx, c, flow([created], [email("n_mail01", "Book here: {{business.booking_link}}"), tag("n_tag0001", "after")]));
+  const contactId = await contact(c.id, { email: "ana@example.test" });
+  const mail = fakeEmail();
+  await tick({ providers: { email: mail.sender } });
+  expect(mail.sent).toHaveLength(0);
+  expect(await count("messages", { client_id: c.id })).toBe(0);
+  const tasks = ok(await admin.from("tasks").select("title, contact_id").eq("client_id", c.id), "read the tasks");
+  expect(tasks).toEqual([{ title: "Email not sent: a value in the message is empty (business.booking_link). Contact them another way.", contact_id: contactId }]);
+  const run = await runOf(workflowId);
+  expect(run.status).toBe("completed"); // the task, then the next step
+  expect((await history(run.id)).find((e) => e.kind === "step_failed")).toMatchObject({ reason_code: "MISSING_VALUE", detail: { key: "business.booking_link" }, node_id: "n_mail01" });
+});
+
+test("a refused effect fails into on_fail with its code", async () => {
+  const c = await fundingClient("Refused");
+  const { workflowId } = await publishWorkflow(
+    fx,
+    c,
+    flow(
+      [{ id: "t_entered1", kind: "opportunity.stage_entered", params: { pipeline_key: "business_funding" } }],
+      [{ id: "n_move0001", type: "action", kind: "move_stage", params: { pipeline_key: "business_funding", stage_key: "funded" }, on_fail: { mode: "task" } }],
+      { settings: { subject: "opportunity" } },
+    ),
+  );
+  const contactId = await contact(c.id);
+  const deal = ok(
+    await admin.from("opportunities").insert({ client_id: c.id, pipeline_id: c.pipelineId, stage_id: c.openStage, contact_id: contactId, name: "Line of credit" }).select("id").single(),
+    "make a deal",
+  );
+  await tick();
+  expect(ok(await admin.from("opportunities").select("stage_id, status").eq("id", deal.id).single(), "read the deal")).toEqual({ stage_id: c.openStage, status: "open" });
+  const tasks = ok(await admin.from("tasks").select("title, opportunity_id").eq("client_id", c.id), "read the tasks");
+  expect(tasks).toEqual([{ title: 'Step "Move the deal to a stage" did not run: funding deals are closed with Mark funded.', opportunity_id: deal.id }]);
+  const run = await runOf(workflowId);
+  expect(run.status).toBe("completed");
+  expect((await history(run.id)).some((e) => e.kind === "step_failed" && e.reason_code === "CR024")).toBe(true);
+});
+
+// A pipeline with one open stage that carries a checklist, and an opportunity workflow that starts when a deal enters it.
+async function dealFlow(clientId: number, pipelineKey: string, stageKey: string, checklist: Json, nodes: WorkflowNode[]) {
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: clientId, key: pipelineKey, name: "Pipeline", position: 0 }).select("id").single(), "make a pipeline");
+  const stage = ok(
+    await admin.from("pipeline_stages").insert({ client_id: clientId, pipeline_id: pipeline.id, key: stageKey, name: "Stage", kind: "open", position: 0, checklist }).select("id").single(),
+    "make a stage",
+  );
+  const { workflowId } = await publishWorkflow(fx, { id: clientId }, flow([{ id: "t_entered1", kind: "opportunity.stage_entered", params: { pipeline_key: pipelineKey } }], nodes, { settings: { subject: "opportunity" } }));
+  const contactId = await contact(clientId);
+  const deal = ok(await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline.id, stage_id: stage.id, contact_id: contactId, name: "Kitchen" }).select("id").single(), "make a deal");
+  return { workflowId, dealId: deal.id };
+}
+
+test("record steps: a field in its stored form, the stage's checklist and a note; an unknown field fails", async () => {
+  const c = await client("Records", { timezone: "America/Chicago" });
+  ok(await admin.from("field_definitions").insert({ client_id: c.id, object: "opportunity", key: "budget", label: "Budget", type: "money", position: 0 }).select("id"), "define a field");
+  const { workflowId, dealId } = await dealFlow(c.id, "sales", "new", [{ title: "Call the lead", due_in_days: 1 }], [
+    { id: "n_field001", type: "action", kind: "set_field", params: { object: "opportunity", key: "budget", value: "1250.50" } },
+    { id: "n_list0001", type: "action", kind: "add_stage_checklist", params: {} },
+    { id: "n_note0001", type: "action", kind: "add_note", params: { text: "Started for {{contact.first_name}}" } },
+    { id: "n_field002", type: "action", kind: "set_field", params: { object: "opportunity", key: "nope", value: "x" }, on_fail: { mode: "continue" } },
+  ]);
+  await tick();
+  expect(ok(await admin.from("opportunities").select("custom").eq("id", dealId).single(), "read the deal").custom).toEqual({ budget: 125050 }); // money in cents
+  const tasks = ok(await admin.from("tasks").select("title, checklist_item, opportunity_id, due_at").eq("client_id", c.id), "read the tasks");
+  expect(tasks).toMatchObject([{ title: "Call the lead", checklist_item: 0, opportunity_id: dealId }]);
+  expect(new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "numeric", hourCycle: "h23" }).format(new Date(tasks[0]!.due_at!))).toBe("23:59");
+  expect(ok(await admin.from("activities").select("body").eq("client_id", c.id).eq("type", "note"), "read the notes")).toEqual([{ body: { text: "Started for Ana" } }]);
+  const run = await runOf(workflowId);
+  expect(run.status).toBe("completed");
+  expect((await history(run.id)).find((e) => e.kind === "step_failed")).toMatchObject({ reason_code: "FIELD_UNKNOWN", node_id: "n_field002" });
+});
+
+test("a funding deal's Tier 2 checklist waits for verified tradelines", async () => {
+  const c = await client("Tier 2", { pack_key: "funding" });
+  await dealFlow(c.id, "business_credit", "tier_2", [{ title: "Apply for a Tier 2 card", due_in_days: 2 }], [
+    { id: "n_list0001", type: "action", kind: "add_stage_checklist", params: {}, on_fail: { mode: "task" } },
+  ]);
+  await tick();
+  expect(ok(await admin.from("tasks").select("title").eq("client_id", c.id), "read the tasks")).toEqual([
+    { title: "Step \"Add the stage's checklist\" did not run: the Tier 2 checklist opens after enough verified tradelines." },
+  ]);
+});
+
+test("a contact named Claude still gets a funding status message", async () => {
+  const c = await fundingClient("Northwind Funding");
+  ok(await admin.from("messaging_settings").insert({ client_id: c.id, sms_provider: "ghl", a2p_status: "approved", a2p_provider: "ghl" }).select("client_id"), "text through GHL");
+  const { workflowId } = await publishWorkflow(
+    fx,
+    c,
+    flow([created], [{ id: "n_text0001", type: "action", kind: "send_sms", params: { body: "Hi {{contact.first_name}}, your file moved to the next step." }, purpose: "transactional", content_class: "status" }]),
+  );
+  const contactId = await contact(c.id, { first_name: "Claude", phone: "+12125550188", timezone: openZone() });
+  ok(await admin.from("consents").insert({ client_id: c.id, contact_id: contactId, channel: "sms", purpose: "transactional", status: "granted", source: "test" }).select("id"), "record consent");
+  ok(await admin.from("opportunities").insert({ client_id: c.id, pipeline_id: c.pipelineId, stage_id: c.openStage, contact_id: contactId, name: "Line of credit" }).select("id"), "make a deal");
+  const sms = fakeSms();
+  await tick({ providers: { sms: sms.sender } });
+  // the step's own text is clean; the rendered text holds "Claude" and still goes, to the number the gate checked, as a first text
+  const body = "Northwind Funding: Hi Claude, your file moved to the next step. Reply STOP to opt out.";
+  expect(sms.sent).toEqual([{ to: "+12125550188", body }]);
+  expect(ok(await admin.from("messages").select("status, body, channel").eq("client_id", c.id).single(), "read the message")).toEqual({ status: "sent", body, channel: "sms" });
+  expect((await runOf(workflowId)).status).toBe("completed");
+});
+
+test("a funding step whose own text names AI becomes a task and nothing is sent", async () => {
+  const c = await fundingClient("Claims");
+  await emailSettings(c.id);
+  const { workflowId } = await publishWorkflow(fx, c, flow([created], [email("n_mail01", "Our AI reviewed your file, {{contact.first_name}}.", { on_fail: { mode: "continue" } })]));
+  await contact(c.id, { email: "ana@example.test" });
+  const mail = fakeEmail();
+  await tick({ providers: { email: mail.sender } });
+  expect(mail.sent).toHaveLength(0);
+  expect(await count("messages", { client_id: c.id })).toBe(0);
+  const tasks = ok(await admin.from("tasks").select("title").eq("client_id", c.id), "read the tasks");
+  expect(tasks).toEqual([{ title: "Email not sent: the message breaks the funding copy rules. Contact them another way." }]); // a task even with on_fail continue
+  const run = await runOf(workflowId);
+  expect((await history(run.id)).some((e) => e.kind === "step_failed" && e.reason_code === "CLIENT_COPY_CLAIM")).toBe(true);
+});
+
+test("a gate block makes the default task, and an opt-out goes on without one", async () => {
+  const c = await client("Blocked");
+  await emailSettings(c.id);
+  const { workflowId } = await publishWorkflow(fx, c, flow([created], [email("n_mail01", "Our spring offer.", { purpose: "marketing" }), tag("n_tag0001", "after")]));
+  const noConsent = await contact(c.id, { first_name: "Nora", email: "nora@example.test" });
+  const optedOut = await contact(c.id, { first_name: "Otto", email: "otto@example.test" });
+  ok(await admin.from("consents").insert({ client_id: c.id, contact_id: optedOut, channel: "email", purpose: "marketing", status: "revoked", source: "test" }).select("id"), "record the opt-out");
+  const mail = fakeEmail();
+  await tick({ providers: { email: mail.sender } });
+  expect(mail.sent).toHaveLength(0);
+  const tasks = ok(await admin.from("tasks").select("title, contact_id").eq("client_id", c.id), "read the tasks");
+  expect(tasks).toEqual([{ title: "Email not sent: no email consent. Contact them another way.", contact_id: noConsent }]);
+  for (const contactId of [noConsent, optedOut]) {
+    const run = await runOf(workflowId, contactId);
+    expect(run.status).toBe("completed");
+    expect((await contactRow(contactId)).tags).toEqual(["after"]);
+  }
+  expect((await history((await runOf(workflowId, optedOut)).id)).find((e) => e.kind === "blocked")?.reason_code).toBe("OPTED_OUT");
+});
+
+test("a marketing message naming payment terms becomes a task, even when on_fail says go on", async () => {
+  const c = await client("Terms");
+  await emailSettings(c.id);
+  const { workflowId } = await publishWorkflow(fx, c, flow([created], [email("n_mail01", "Plans from $99/mo, {{contact.first_name}}.", { purpose: "marketing", on_fail: { mode: "continue" } })]));
+  const contactId = await contact(c.id, { email: "ana@example.test" });
+  ok(await admin.from("consents").insert({ client_id: c.id, contact_id: contactId, channel: "email", purpose: "marketing", status: "granted", source: "test" }).select("id"), "record consent");
+  const mail = fakeEmail();
+  await tick({ providers: { email: mail.sender } });
+  expect(mail.sent).toHaveLength(0);
+  expect(await count("messages", { client_id: c.id })).toBe(0);
+  expect(ok(await admin.from("tasks").select("title").eq("client_id", c.id), "read the tasks")).toEqual([{ title: "Email not sent: a marketing message cannot name payment terms. Contact them another way." }]);
+  expect((await runOf(workflowId)).status).toBe("completed");
+});
+
+test("a text the gate blocks goes out as the step's email fallback", async () => {
+  // Task 30 adds email_fallback to send_sms; until then the test widens the step's params for itself.
+  const sms = ACTIONS.find((a) => a.kind === "send_sms")!;
+  const original = sms.params;
+  sms.params = z.strictObject({ body: z.string(), email_fallback: z.strictObject({ subject: z.string(), body: z.string() }).optional() });
+  try {
+    const c = await client("Fallback");
+    await emailSettings(c.id);
+    await publishWorkflow(
+      fx,
+      c,
+      flow([created], [{ id: "n_text0001", type: "action", kind: "send_sms", params: { body: "Your visit is set.", email_fallback: { subject: "Your visit", body: "Hi {{contact.first_name}}, your visit is set." } }, purpose: "transactional" }]),
+    );
+    await contact(c.id, { email: "ana@example.test", phone: "+12125550177" }); // no text consent
+    const mail = fakeEmail();
+    const text = fakeSms();
+    await tick({ providers: { email: mail.sender, sms: text.sender } });
+    expect(text.sent).toHaveLength(0);
+    expect(mail.sent).toEqual([{ to: "ana@example.test", subject: "Your visit", body: "Hi Ana, your visit is set." }]);
+    expect(ok(await admin.from("messages").select("channel, status").eq("client_id", c.id), "read the messages")).toEqual([{ channel: "email", status: "sent" }]);
+  } finally {
+    sms.params = original;
+  }
+});
+
+test("branches follow the contact's fields", async () => {
+  const c = await client("Branches");
+  const { workflowId } = await publishWorkflow(
+    fx,
+    c,
+    flow(
+      [created],
+      [
+        { id: "n_if000001", type: "if_else", branches: [{ label: "VIP", when: { all: [{ field: "tags", op: "contains", value: "vip" }] }, nodes: [tag("n_vip00001", "got_vip")] }], else: [tag("n_else0001", "got_else")] },
+        tag("n_after001", "after"),
+      ],
+    ),
+  );
+  const vip = await contact(c.id, { tags: ["vip"] });
+  const other = await contact(c.id);
+  await tick();
+  expect((await contactRow(vip)).tags).toEqual(["vip", "got_vip", "after"]);
+  expect((await contactRow(other)).tags).toEqual(["got_else", "after"]);
+  expect((await history((await runOf(workflowId, vip)).id)).find((e) => e.kind === "branch")?.detail).toEqual({ branch: 0 });
+  expect((await history((await runOf(workflowId, other)).id)).find((e) => e.kind === "branch")?.detail).toEqual({ branch: "else" });
+});
+
+test("a date already passed skips the next step; a wait past its limit ends the run", async () => {
+  const c = await client("Dates");
+  const passed = await publishWorkflow(
+    fx,
+    c,
+    flow([created], [{ id: "n_wait01", type: "wait", wait: { kind: "until", at: "2020-01-01T09:00:00Z" }, max_days: 90, if_passed: "skip" }, tag("n_skip0001", "too_late"), tag("n_tag0001", "after")]),
+  );
+  const far = await publishWorkflow(fx, c, flow([created], [{ id: "n_wait02", type: "wait", wait: { kind: "duration", minutes: 10 * 1_440 }, max_days: 5 }, tag("n_tag0002", "never")]));
+  const contactId = await contact(c.id);
+  await tick();
+  expect((await contactRow(contactId)).tags).toEqual(["after"]);
+  expect((await history((await runOf(passed.workflowId)).id)).find((e) => e.kind === "skipped")).toMatchObject({ reason_code: "WAIT_PASSED", detail: { node_id: "n_skip0001" } });
+  const ended = await runOf(far.workflowId);
+  expect([ended.status, ended.error_code]).toEqual(["exited", "WAIT_MAX"]);
+});
+
+test("steps the engine cannot run yet, or a version it cannot read, fail closed", async () => {
+  const c = await client("Not built");
+  const record = await publishWorkflow(fx, c, flow([created], [{ id: "n_wait01", type: "wait", wait: { kind: "record", field: "appointment.starts_at", offset_minutes: -60 }, max_days: 90 }]));
+  const approval = await publishWorkflow(fx, c, flow([created], [{ id: "n_ok000001", type: "approval", approver: { role: "owner_or_admin" }, reviews: [], timeout_hours: 24, on_timeout: [] }]));
+  const unknownGoal = await publishWorkflow(fx, c, flow([created], [tag("n_tag0001", "x")], { goals: [{ on: "not.an.event", then: { exit: true } }] }));
+  await contact(c.id);
+  await tick();
+  for (const [{ workflowId }, code] of [[record, "NOT_BUILT"], [approval, "NOT_BUILT"], [unknownGoal, "INVALID_DEFINITION"]] as const) {
+    const run = await runOf(workflowId);
+    expect([run.status, run.error_code]).toEqual(["failed", code]);
+  }
+});
+
+test("a person's Skip moves the run past its step, with one skipped line", async () => {
+  const c = await client("Skip");
+  const { workflowId } = await publishWorkflow(fx, c, flow([created], [{ id: "n_wait01", type: "wait", wait: { kind: "record", field: "invoice.due_on", offset_minutes: 0 }, max_days: 90 }, tag("n_tag0001", "after")]));
+  const contactId = await contact(c.id);
+  await tick();
+  const failed = await runOf(workflowId);
+  expect(failed.status).toBe("failed");
+  expect(ok(await owner.client.rpc("enrollment_skip", { p_ids: [failed.id] }), "skip the step")).toBe(1);
+  await tick();
+  expect((await runOf(workflowId)).status).toBe("completed");
+  expect((await contactRow(contactId)).tags).toEqual(["after"]);
+  expect((await history(failed.id)).filter((e) => e.kind === "skipped")).toHaveLength(1); // the person's, written by Task 4 (EN27)
+});
+
+test("a goal ends the run or jumps to its step, and a reply stops a run that stops on reply", async () => {
+  const c = await client("Goals");
+  const nodes = [pause("n_wait01", 60), tag("n_tag0001", "never"), tag("n_tag0002", "goal_hit")];
+  const exit = await publishWorkflow(fx, c, flow([created], nodes.slice(0, 2), { goals: [{ on: "link.clicked", then: { exit: true } }] }));
+  const jump = await publishWorkflow(fx, c, flow([created], nodes, { goals: [{ on: "link.clicked", then: { go_to: "n_tag0002" } }] }));
+  const reply = await publishWorkflow(fx, c, flow([created], nodes.slice(0, 2), { settings: { stop_on_reply: true } }));
+  const contactId = await contact(c.id);
+  await tick();
+  for (const kind of ["link.clicked", "message.replied"]) {
+    const added = await admin.rpc("engine_event_add", {
+      p_client_id: c.id,
+      p_kind: kind,
+      p_source: "test",
+      p_external_id: randomUUID(),
+      p_subject_type: "contact",
+      p_subject_id: contactId,
+      p_contact_id: contactId,
+      p_payload: {},
+    });
+    ok(added, `add ${kind}`);
+  }
+  await tick();
+  const ended = await runOf(exit.workflowId);
+  expect([ended.status, ended.error_code]).toEqual(["exited", "GOAL"]);
+  expect((await history(ended.id)).find((e) => e.kind === "goal")?.detail).toMatchObject({ event_id: expect.any(Number) });
+  expect((await runOf(jump.workflowId)).status).toBe("completed");
+  const stopped = await runOf(reply.workflowId);
+  expect([stopped.status, stopped.error_code]).toEqual(["exited", "REPLIED"]);
+  expect((await contactRow(contactId)).tags).toEqual(["goal_hit"]);
+});
+
+// A client that texts through Twilio with A2P approved, its workflow (published first: a workflow starts for events after it is on), and a
+// contact who agreed to transactional texts.
+async function texting(name: string, def: WorkflowDefinition, contactValues: Partial<TablesInsert<"contacts">>) {
+  const c = await client(name);
+  ok(await admin.from("messaging_settings").insert({ client_id: c.id, sms_provider: "twilio", a2p_status: "approved", a2p_provider: "twilio" }).select("client_id"), "text through Twilio");
+  const { workflowId } = await publishWorkflow(fx, c, def);
+  const contactId = await contact(c.id, contactValues);
+  ok(await admin.from("consents").insert({ client_id: c.id, contact_id: contactId, channel: "sms", purpose: "transactional", status: "granted", source: "test" }).select("id"), "record consent");
+  return { clientId: c.id, workflowId, contactId };
+}
+const text = (id: string, body: string): WorkflowNode => ({ id, type: "action", kind: "send_sms", params: { body }, purpose: "transactional" });
+
+test("a text for a contact whose time zone is unknown waits for one, with one task to set it", async () => {
+  // no zone, and a number outside the US: never a guessed window
+  const { clientId, workflowId, contactId } = await texting("Zones", flow([created], [text("n_text0001", "Your visit is set.")]), { phone: "+447700900123" });
+  const sms = fakeSms();
+  await tick({ providers: { sms: sms.sender } });
+  const held = await runOf(workflowId);
+  expect([held.status, held.error_code]).toEqual(["active", "ZONE_NEEDED"]);
+  await makeDue(held.id);
+  await tick({ providers: { sms: sms.sender } });
+  expect((await runOf(workflowId)).error_code).toBe("ZONE_NEEDED");
+  expect(ok(await admin.from("tasks").select("title, contact_id").eq("client_id", clientId), "read the tasks")).toEqual([{ title: "Set this contact's time zone so texts can go out", contact_id: contactId }]);
+  expect(sms.sent).toHaveLength(0);
+});
+
+test("a first text that its name and STOP line take past 1,600 characters is not sent", async () => {
+  const body = `Your visit is set. ${"Details follow. ".repeat(98)}`; // 1,587 characters as written
+  const { clientId, workflowId } = await texting("Long texts", flow([created], [text("n_text0001", body)]), { phone: "+12125550166", timezone: openZone() });
+  const sms = fakeSms();
+  await tick({ providers: { sms: sms.sender } });
+  expect(sms.sent).toHaveLength(0);
+  expect(ok(await admin.from("messages").select("status, error_code").eq("client_id", clientId).single(), "read the message")).toEqual({ status: "failed", error_code: "TEXT_TOO_LONG" });
+  expect(ok(await admin.from("tasks").select("title").eq("client_id", clientId), "read the tasks")).toEqual([{ title: "Text not sent: the text is longer than 1,600 characters. Contact them another way." }]);
+  expect((await runOf(workflowId)).status).toBe("completed");
+});
+
+test("a demo agency's send calls no provider and records Demo: not sent", async () => {
+  ok(await admin.from("agencies").update({ is_demo: true }).eq("id", fx.agencyId).select("id"), "make the agency a demo");
+  try {
+    const c = await client("Demo");
+    await emailSettings(c.id);
+    await publishWorkflow(fx, c, flow([created], [email("n_mail01", "Thanks for your request.")]));
+    await contact(c.id, { email: "ana@example.test" });
+    const mail = fakeEmail();
+    await tick({ providers: { email: mail.sender } });
+    expect(mail.sent).toHaveLength(0);
+    expect(ok(await admin.from("messages").select("status").eq("client_id", c.id).single(), "read the message").status).toBe("demo");
+    expect(ok(await admin.from("activities").select("type").eq("client_id", c.id), "read the timeline")).toEqual([{ type: "email" }]);
+  } finally {
+    ok(await admin.from("agencies").update({ is_demo: false }).eq("id", fx.agencyId).select("id"), "make the agency real again");
+  }
+});
+
+test("no log line carries the token, the phone or a body", async () => {
+  const c = await client("Logs");
+  await emailSettings(c.id);
+  const { workflowId } = await publishWorkflow(fx, c, flow([created], [email("n_mail01", "Hi {{contact.first_name}}, thanks.")]));
+  await contact(c.id, { phone: "+12125550123", email: "ana@example.test" });
+  const sender = { send: async () => Promise.reject(new Error("send failed for +12125550123 with sk_test_secret: Hi Ana, thanks.")) };
+  const log = { error: vi.fn() };
+  await tick({ providers: { email: sender }, log });
+  expect(log.error).toHaveBeenCalled();
+  for (const call of log.error.mock.calls) expect(JSON.stringify(call)).not.toMatch(/\+1212|sk_test_secret|Hi Ana/);
+  // a thrown error from a send is an outcome nobody knows: never sent again, and the run goes on
+  expect(ok(await admin.from("messages").select("status").eq("client_id", c.id).single(), "read the message").status).toBe("unknown");
+  expect((await runOf(workflowId)).status).toBe("completed");
+});
