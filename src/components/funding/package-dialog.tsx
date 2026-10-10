@@ -16,8 +16,9 @@ export type PackageSubmission = { id: number; lender: string; product: string; c
 
 // One packaged submission, by its channel (Funding Task 24, spec §5.5). Lender portal: each answer to type, with Copy, the vault numbers
 // masked (Reveal opens one with a reason and a fresh code, logged "Submission to <lender>"), and each document its own logged download.
-// Email: the documents, each its own download, and a cover note to copy into the person's own mailbox; nothing is attached or sent from
-// here (spec §5.5). "Mark submitted" records exactly the documents and answers ticked as used; `onSent` says so in the row, which stays.
+// Email: the answers the cover note gives (a vault number only as "see the secure copy", left out until ticked, with no Reveal), the
+// documents, each its own download, and the cover note to copy into the person's own mailbox; nothing is attached or sent from here (spec
+// §5.5). "Mark submitted" records exactly the documents and answers ticked as used; `onSent` says so in the row, which stays.
 export function PackageDialog({
   submission: s,
   business,
@@ -39,7 +40,8 @@ export function PackageDialog({
   const email = s.channel === "email";
   const { formRef, busy, error, submit } = useSubmit();
   const [docs, setDocs] = useState(() => new Set(documents.map((d) => d.id)));
-  const [keys, setKeys] = useState(() => new Set(answers.map((a) => a.key)));
+  // fix round 1, M5: an email note gives no vault number, so those start unticked there
+  const [keys, setKeys] = useState(() => new Set(answers.filter((a) => !email || a.kind !== "vault").map((a) => a.key)));
   const [copied, setCopied] = useState("");
   const [item, setItem] = useState<VaultItem | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -89,9 +91,9 @@ export function PackageDialog({
 
   return (
     <section aria-label={`Package for ${s.lender}`} className="flex flex-col gap-4 text-sm">
-      {!email && (
+      {answers.length > 0 && (
         <div className="flex flex-col gap-2">
-          <h5 className="font-medium">{PACKAGE_WORDS.answers}</h5>
+          <h5 className="font-medium">{email ? PACKAGE_WORDS.emailAnswers : PACKAGE_WORDS.answers}</h5>
           <ul className="flex flex-col gap-3">
             {answers.map((a) => (
               <li key={a.key} className="flex flex-col gap-1">
@@ -103,7 +105,7 @@ export function PackageDialog({
                       Copy
                     </Button>
                   )}
-                  {a.kind === "vault" && canOpen && (
+                  {a.kind === "vault" && canOpen && !email && (
                     <Button
                       type="button"
                       variant="outline"

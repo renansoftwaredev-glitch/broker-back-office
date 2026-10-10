@@ -15,11 +15,11 @@ import { ProposalSection } from "@/components/proposal-section";
 import { StatusBadge } from "@/components/status-badge";
 import { checklistOf } from "@/lib/checklists";
 import { type AuthKind, givenGrants } from "@/lib/funding/authorizations";
-import { CLOSED_STATUSES, dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
+import { dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
 import { programHref } from "@/lib/funding/lenders";
-import { matchLenders, nextAfterDecline } from "@/lib/funding/match";
+import { matchLenders } from "@/lib/funding/match";
 import { READINESS_PIPELINES, READINESS_WORDS } from "@/lib/funding/readiness";
-import { CARD_PRODUCTS, matchRows, packageAnswers, packageDocuments } from "@/lib/funding/submissions";
+import { CARD_PRODUCTS, chosenLender, matchRows, nextLenders, packageAnswers, packageDocuments, requiredDocuments } from "@/lib/funding/submissions";
 import { BUSINESS_CREDIT, type Bureau, TIER2_STAGE, tier2Lock, type TradelineType, verifiedCount } from "@/lib/funding/tradelines";
 import { loadDealLenders } from "@/lib/data/lenders";
 import { canManageBilling, getClient, getClientPowers, getMemberRoles, getUserId, one, parseId, row, rows } from "@/lib/data/load";
@@ -166,7 +166,6 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     new Map(lenders.map((l) => [l.id, { channel: l.channel, hasActiveAgreement: l.hasActiveAgreement, joinHref: l.status === "prospect" && l.programKey ? programHref(clientId, l.programKey) : null }])),
     submissions,
   );
-  const required = (lenderId: number, product: string) => lenders.find((l) => l.id === lenderId)?.criteria.find((c) => c.product === product)?.required_documents ?? [];
   const business = one(deal.companies)?.name ?? (contact ? contactName(contact) : deal.name);
   const answers = packageAnswers({ business, contact, fields: fieldDefs, custom, values: dealLenders?.values ?? [] });
   const submissionRows = submissions.map((s) => ({
@@ -178,29 +177,10 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     packaged: when(s.packaged_at),
     sent: s.submitted_at ? when(s.submitted_at) : null,
     // a package by portal or email; no other channel is packaged here (an API one is not shown)
-    pack: s.status === "packaged" && (s.channel === "portal" || s.channel === "email") ? packageDocuments(documents, required(s.lender_id, s.product)) : null,
+    pack: s.status === "packaged" && (s.channel === "portal" || s.channel === "email") ? packageDocuments(documents, requiredDocuments(lenders, s.lender_id, s.product)) : null,
   }));
-  const chosen = submissions.find((s) => !CLOSED_STATUSES.includes(s.status));
-  const chosenLender = chosen && lenders.find((l) => l.id === chosen.lender_id);
-  const chosenRule = chosen && chosenLender?.criteria.find((c) => c.product === chosen.product);
-  const chosenRequired = chosen ? required(chosen.lender_id, chosen.product) : [];
-  const chosenMissing = packageDocuments(documents, chosenRequired).missing;
   const readinessCard =
-    readinessContact === null
-      ? null
-      : await loadReadiness(
-          supabase,
-          clientId,
-          readinessContact,
-          client.timezone,
-          chosenLender
-            ? {
-                lender: { name: chosenLender.name, max_dti_bp: chosenRule?.max_dti_bp ?? null, min_annual_income_cents: chosenRule?.min_annual_income_cents ?? null },
-                // no document list stated: not judged ("needs <lender>'s document list"); else every listed class has a stored file
-                documents: { ready: chosenRequired.length === 0 ? null : chosenMissing.length === 0, missing: chosenMissing },
-              }
-            : null,
-        );
+    readinessContact === null ? null : await loadReadiness(supabase, clientId, readinessContact, client.timezone, chosenLender(submissions, lenders, documents));
   const proposals = client.pack_key === "ai-agency" && canManageBilling(roles, client.agency_id);
   const proposal = row(proposalResult, "load the proposal");
   const values = {
@@ -258,7 +238,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                 product={facts.product}
                 card={(facts.product !== null && CARD_PRODUCTS.includes(facts.product)) || custom.card_product === true}
                 rows={matchList}
-                next={declined.length > 0 ? nextAfterDecline(matches, declined).map((m) => m.name) : null}
+                next={nextLenders(matches, declined)}
               />
             </Section>
           )}

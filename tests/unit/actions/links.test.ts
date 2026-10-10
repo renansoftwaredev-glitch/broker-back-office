@@ -142,6 +142,9 @@ test.each([
   ["an empty list of lenders", { kind: "data_sharing", scope: { lender_classes: [] } }, "authorizations.0.scope.lender_classes"],
   ["lender ids with no names to say them by", { kind: "data_sharing", scope: { lender_classes: ["Card issuers"], lender_ids: [4] } }, "authorizations.0.scope.lender_ids"],
   ["lender names with no ids", { kind: "data_sharing", scope: { lender_names: ["Example Capital (Demo)"] } }, "authorizations.0.scope.lender_ids"],
+  // fix round 1, M1: the client reads the names
+  ["a lender name that names a tool", { kind: "data_sharing", scope: { lender_ids: [4], lender_names: ["Instant Approval AI Capital"] } }, "authorizations.0.scope.lender_names.0"],
+  ["a lender name that promises", { kind: "credit_pull", scope: { pull_type: "soft", lender_ids: [4], lender_names: ["Guaranteed Funding Co"] } }, "authorizations.0.scope.lender_names.0"],
   ["more lender ids than names", { kind: "credit_pull", scope: { pull_type: "soft", lender_ids: [4, 5], lender_names: ["Example Capital (Demo)"] } }, "authorizations.0.scope.lender_ids"],
   ["no recipient on a data-sharing box", { kind: "data_sharing", scope: { data_classes: ["Bank statements"] } }, "authorizations.0.scope.lender_classes"],
   ["no issuer and no lender on an application", { kind: "application", scope: { product: "Term loan" } }, "authorizations.0.scope.issuer"],

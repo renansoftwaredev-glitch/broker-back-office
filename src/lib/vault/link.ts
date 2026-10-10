@@ -49,9 +49,8 @@ const text = (value: unknown) => (typeof value === "string" && value.trim() !== 
 // Each scope key the page can say, in the order it says them. A key that is not here cannot be said, so its box cannot be ticked.
 // target_client_id is said by target_name, the receiving business's name as it was when the link was made (ruling FR28: the database
 // checks it equals that client's name), and lender_ids by lender_names, one name per id (the database checks each is that lender's name,
-// Task 18), so the page reads no other client and no lender.
+// Task 18), so the page reads no other client and no lender. lender_names comes first, under its kind's own heading (LENDER_NAMES).
 const DETAILS: [key: string, label: string, say: (value: unknown) => string | null][] = [
-  ["lender_names", LINK_COPY.scopeLenderNames, words],
   ["data_classes", LINK_COPY.scopeDataClasses, words],
   ["lender_classes", LINK_COPY.scopeLenderClasses, words],
   ["pull_type", LINK_COPY.scopePull, (v) => (v === "soft" ? LINK_COPY.pullSoft : v === "hard" ? LINK_COPY.pullHard : null)],
@@ -68,19 +67,35 @@ const FIGURES: [key: string, label: string][] = [
 ];
 const dollars = (cents: unknown) => (Number.isSafeInteger(cents) && (cents as number) >= 0 ? formatMoney(cents as number) : null);
 
+// The heading the lenders a box names are said under, per kind: what the client agrees each lender may do (the kinds that take
+// lender_names, authorization_scope_keys).
+const LENDER_NAMES: Partial<Record<AuthKind, string>> = {
+  data_sharing: LINK_COPY.scopeLenderNames,
+  credit_pull: LINK_COPY.scopeLenderNamesPull,
+  application: LINK_COPY.scopeLenderNamesApplication,
+};
+
 // Every key of a request's scope in plain words, the attested figures as dollars; null (fail closed) when any key or value cannot be
-// said in full, never a blank line.
-export function describeScope(scope: unknown): ScopeView | null {
+// said in full, never a blank line. `kind` is the request's authorization kind: lender names are said under its heading, and only for
+// a kind that has one.
+export function describeScope(scope: unknown, kind: string | null = null): ScopeView | null {
   if (!isObject(scope)) return null;
+  const namesLabel = kind !== null && Object.hasOwn(LENDER_NAMES, kind) ? LENDER_NAMES[kind as AuthKind]! : null;
   const ids = scope.lender_ids;
   const namedIds = Array.isArray(ids) && ids.length > 0 && ids.every((id) => Number.isSafeInteger(id) && id > 0) && Array.isArray(scope.lender_names) && scope.lender_names.length === ids.length;
   const said = (key: string) =>
     key === "attested" ||
     DETAILS.some(([known]) => known === key) ||
     (key === "target_client_id" && Object.hasOwn(scope, "target_name")) ||
-    (key === "lender_ids" && namedIds);
+    (key === "lender_ids" && namedIds) ||
+    (key === "lender_names" && namesLabel !== null);
   if (!Object.keys(scope).every(said)) return null;
   const details: ScopeLine[] = [];
+  if (Object.hasOwn(scope, "lender_names")) {
+    const names = words(scope.lender_names);
+    if (names === null) return null;
+    details.push({ label: namesLabel!, value: names });
+  }
   for (const [key, label, say] of DETAILS) {
     if (!Object.hasOwn(scope, key)) continue;
     const value = say(scope[key]);
@@ -150,7 +165,7 @@ export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" |
         kind: r.authorization_kind as AuthKind,
         title: r.authorization_texts!.title,
         body: r.authorization_texts!.body,
-        scope: describeScope(r.scope),
+        scope: describeScope(r.scope, r.authorization_kind),
         done: r.status === "done",
       })),
     offers: [],

@@ -122,7 +122,7 @@ function PackageForm({ row, opportunityId, product, card, onPackaged }: { row: M
       ackRef.current?.focus();
       return;
     }
-    const target = { opportunity_id: opportunityId, lender_id: row.lenderId, product, issuer: card ? String(data.get(`${id}-issuer`) ?? "") : null };
+    const target = { opportunity_id: opportunityId, lender_id: row.lenderId, product, issuer: card ? String(data.get(`${id}-issuer`) ?? "") : null, card };
     const check = await submit(() => checkPackage(target));
     if (!check) return;
     if (!check.ok) {

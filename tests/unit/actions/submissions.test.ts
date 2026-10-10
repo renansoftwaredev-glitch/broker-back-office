@@ -20,7 +20,7 @@ import { claimProblems } from "@/lib/funding/claims";
 import { type Criteria, type LenderForMatch, matchLenders } from "@/lib/funding/match";
 import { DIRECTORY } from "@/lib/funding/programs";
 import {
-  CARD_PRODUCTS, coverNote, MATCH_WORDS, matchRows, PACKAGE_WORDS, type PackageAnswer, packageAnswers, packageDocuments,
+  CARD_PRODUCTS, chosenLender, coverNote, MATCH_WORDS, matchRows, nextLenders, PACKAGE_WORDS, type PackageAnswer, packageAnswers, packageDocuments,
   SUBMISSION_STATUS_WORDS, submissionReason,
 } from "@/lib/funding/submissions";
 import { dealFacts } from "@/lib/funding/deal-facts";
@@ -29,7 +29,7 @@ import { fake } from "./fake-supabase";
 // The matching panel, the per-lender packages and the send log on a funding deal (Funding Task 24, spec §5.4, §5.5).
 const failure = (code: string, message = `raw database text for ${code}`) => ({ code, message });
 const input = { opportunity_id: 21, lender_id: 5, product: "Merchant cash advance", issuer: null };
-const textOf = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+const textOf = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/\s+/g, " ");
 
 beforeEach(() => fake.reset());
 
@@ -49,6 +49,32 @@ describe("checkPackage", () => {
       expect(await checkPackage({ ...input, product, issuer: "  " }), product).toMatchObject({ ok: false, fieldErrors: { issuer: "Enter the card issuer: one package per issuer" } });
     }
     expect(fake.calls).toEqual([]);
+  });
+
+  test("fix round 1, M7: a deal marked as a card product needs the issuer too, whatever its product", async () => {
+    expect(await checkPackage({ ...input, product: "Term loan", card: true })).toMatchObject({ ok: false, fieldErrors: { issuer: "Enter the card issuer: one package per issuer" } });
+    expect(await packageSubmission({ ...input, product: "Term loan", card: true, channel: "portal", stacking_ack: false })).toMatchObject({ ok: false, fieldErrors: { issuer: expect.any(String) } });
+    expect(fake.calls).toEqual([]);
+    fake.ok("rpc.package_check", { ok: true, problems: [], authorization_ids: [] });
+    expect(await checkPackage({ ...input, product: "Term loan", card: true, issuer: "Issuer B" })).toEqual({ ok: true, data: { ok: true, problems: [] } });
+    expect(fake.one("rpc.package_check").payload).toEqual({ p_opportunity_id: 21, p_lender_id: 5, p_product: "Term loan", p_issuer: "Issuer B" });
+  });
+
+  test("fix round 1, M8: a deal or submission of a client on another pack is refused before anything is called", async () => {
+    fake.ok("opportunities.select", { client_id: 7 });
+    fake.ok("submissions.select", { client_id: 7 });
+    fake.ok("clients.select", { pack_key: "credit-repair" });
+    const refused = { ok: false, error: "Lender submissions are for deals of clients on the funding pack." };
+    expect(await checkPackage(input)).toEqual(refused);
+    expect(await packageSubmission({ ...input, channel: "portal", stacking_ack: false })).toEqual(refused);
+    expect(await markSubmissionSent({ submission_id: 61, document_ids: [], field_keys: [] })).toEqual(refused);
+    expect(await withdrawSubmission({ submission_id: 61 })).toEqual(refused);
+    expect(fake.calls.filter((c) => c.key.startsWith("rpc."))).toEqual([]);
+    expect(fake.all("opportunities.select")[0]!.filters).toEqual([["eq", "id", 21], ["maybeSingle"]]);
+    expect(fake.all("submissions.select")[0]!.filters).toEqual([["eq", "id", 61], ["maybeSingle"]]);
+    fake.ok("clients.select", { pack_key: "funding" });
+    fake.ok("rpc.submission_set_status", null);
+    expect(await withdrawSubmission({ submission_id: 61 })).toEqual({ ok: true, data: { id: 61 } });
   });
 
   test("a lender or deal the database cannot match says so in words, never its text", async () => {
@@ -164,6 +190,7 @@ describe("LenderMatchPanel", () => {
     const html = panel();
     expect(html).toContain(`Package for Example Capital (Demo)`);
     expect(html).not.toContain(`Package for Fourth Lender (Demo)`);
+    expect(html).not.toContain(`Package for Third Lender (Demo)`); // fix round 1, M3: files can go to it, but its stated rules exclude this deal
     const open = panel([{ lender_id: 1, status: "submitted" }]);
     expect(open).not.toContain(`Package for Example Capital (Demo)`);
     expect(textOf(open)).toContain(`${MATCH_WORDS.open}: ${SUBMISSION_STATUS_WORDS.submitted}`);
@@ -200,6 +227,44 @@ describe("LenderMatchPanel", () => {
     expect(Object.values(MATCH_WORDS).flatMap((w) => claimProblems(w))).toEqual([]);
     expect(Object.values(PACKAGE_WORDS).flatMap((w) => claimProblems(w))).toEqual([]);
     expect(Object.values(SUBMISSION_STATUS_WORDS).flatMap((w) => claimProblems(w))).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------- what the page derives (fix round 1, M4)
+
+describe("the chosen lender and the next lenders", () => {
+  const rules = (id: number, name: string, c: Partial<Criteria>) => ({ id, name, criteria: [criteria({ lender_id: id, product: "Personal loan", ...c })] });
+  const lenders = [
+    rules(7, "Personal Lender (Demo)", { max_dti_bp: 4000, min_annual_income_cents: 6_000_000, required_documents: ["bank_statement", "tax_return"] }),
+    rules(8, "Plain Lender (Demo)", { max_dti_bp: 3600 }),
+  ];
+  const statement = { id: 1, class: "bank_statement", file_name: "bank-statement-1.pdf", status: "stored" };
+  const taxReturn = { id: 2, class: "tax_return", file_name: "tax-return-1.pdf", status: "stored" };
+
+  test("the newest open submission's lender, with its rules for that product; documents judged against its list", () => {
+    const subs = [{ lender_id: 7, product: "Personal loan", status: "packaged" }, { lender_id: 8, product: "Personal loan", status: "submitted" }];
+    expect(chosenLender(subs, lenders, [statement])).toEqual({
+      lender: { name: "Personal Lender (Demo)", max_dti_bp: 4000, min_annual_income_cents: 6_000_000 },
+      documents: { ready: false, missing: ["Tax return"] },
+    });
+    expect(chosenLender(subs, lenders, [statement, taxReturn])?.documents).toEqual({ ready: true, missing: [] });
+    expect(chosenLender(subs, lenders, [statement, { ...taxReturn, status: "pending" }])?.documents).toEqual({ ready: false, missing: ["Tax return"] });
+  });
+
+  test("a lender that lists no documents leaves them not judged (null), never ready; closed submissions choose no lender", () => {
+    expect(chosenLender([{ lender_id: 8, product: "Personal loan", status: "submitted" }], lenders, [])).toEqual({
+      lender: { name: "Plain Lender (Demo)", max_dti_bp: 3600, min_annual_income_cents: null },
+      documents: { ready: null, missing: [] },
+    });
+    const closed = ["declined", "funded", "withdrawn"].map((status) => ({ lender_id: 7, product: "Personal loan", status }));
+    expect(chosenLender(closed, lenders, [])).toBeNull();
+    expect(chosenLender([...closed, { lender_id: 8, product: "Personal loan", status: "offer" }], lenders, [])?.lender.name).toBe("Plain Lender (Demo)");
+  });
+
+  test("the next lenders are listed only after a decline, and never the one that declined", () => {
+    const matches = matchLenders(facts, LENDERS);
+    expect(nextLenders(matches, [])).toBeNull();
+    expect(nextLenders(matches, [1])).toEqual(["Stacking Lender (Demo)"]);
   });
 });
 
@@ -265,6 +330,20 @@ describe("the package", () => {
     expect(html).toContain(PACKAGE_WORDS.copyNote);
     expect(html).not.toMatch(/<button[^>]*>\s*Send|type="file"|mailto:|attachment/i);
     expect(html).toContain('aria-label="Download bank-statement-1.pdf"'); // attached by the person, from their own mailbox
+  });
+
+  test("fix round 1, M5: the email package's answers can be left out too; vault numbers start unticked there, with no Reveal", () => {
+    const box = (html: string, label: string) => html.match(new RegExp(`<input[^>]*aria-label="${PACKAGE_WORDS.used}: ${label}"[^>]*>`))?.[0] ?? "";
+    const email = pack("email");
+    expect(textOf(email)).toContain(PACKAGE_WORDS.emailAnswers);
+    expect(box(email, "Amount requested")).toContain('checked=""');
+    expect(box(email, "SSN")).not.toBe("");
+    expect(box(email, "SSN")).not.toContain('checked=""');
+    expect(email).not.toContain('aria-label="Reveal SSN"');
+    expect(email).not.toContain(`SSN: ${PACKAGE_WORDS.secureCopy}`); // the note follows the ticks
+    const portal = pack("portal");
+    expect(box(portal, "SSN")).toContain('checked=""');
+    expect(portal).toContain('aria-label="Reveal SSN"');
   });
 
   test("the cover note is fixed text: documents by label, answers by question label, vault numbers only as see the secure copy", () => {

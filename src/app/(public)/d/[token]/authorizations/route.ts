@@ -21,7 +21,8 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
       .eq("kind", "authorization")
       .maybeSingle();
     if (error) throw Object.assign(new Error("Could not read an authorization"), { code: error.code });
-    if (!asked || !describeScope((asked as { scope: unknown }).scope)) return linkNotFound();
+    const box = asked as { authorization_kind: string | null; scope: unknown } | null;
+    if (!box || !describeScope(box.scope, box.authorization_kind)) return linkNotFound();
     const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || null;
     const { error: grantError } = await db.rpc("link_authorize", {
       p_token_hash: tokenHash(token),

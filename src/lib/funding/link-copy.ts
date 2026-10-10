@@ -50,8 +50,11 @@ export const LINK_COPY = {
   agreed: "You agreed to this.",
   agreeFailed: "Your answer was not saved. Please try again.",
   cannotAgree: "This box cannot be completed on this page. Ask the person who sent you this link.",
-  // what an authorization covers, in words, before the tick (FR27); the lenders a box names, by name (Task 24)
+  // what an authorization covers, in words, before the tick (FR27); the lenders a box names, by name, under its own kind's heading
+  // (Task 24): data sharing, a credit pull, an application
   scopeLenderNames: "Share my file with",
+  scopeLenderNamesPull: "Check my credit for",
+  scopeLenderNamesApplication: "Apply on my behalf to",
   scopeDataClasses: "Documents and information shared",
   scopeLenderClasses: "Kinds of lender",
   scopePull: "Credit check",

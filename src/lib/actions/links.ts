@@ -50,7 +50,8 @@ const cents = z
 const LENDERS_AGAIN = "Choose the lenders again: one is not a lender of this client.";
 const named = {
   lender_ids: z.array(recordId(LENDERS_AGAIN), { error: LENDERS_AGAIN }).min(1, LENDERS_AGAIN).max(LINK_MAX_ITEMS).optional(),
-  lender_names: z.array(z.string().min(1).max(200), { error: LENDERS_AGAIN }).optional(),
+  // the client reads each name before the tick (FC32): staff typed it on the lender form, so it passes the claims check like the issuer
+  lender_names: z.array(z.string().min(1).max(200).superRefine(claims), { error: LENDERS_AGAIN }).optional(),
 };
 type Named = { lender_ids?: number[]; lender_names?: string[] };
 const pairs = (v: Named, ctx: z.RefinementCtx) => {

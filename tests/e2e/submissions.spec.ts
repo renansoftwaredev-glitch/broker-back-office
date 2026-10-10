@@ -138,8 +138,10 @@ test.describe.serial("matching, packaging and submit", () => {
     await hydrated(client);
     const sharing = client.getByRole("article", { name: SUBMISSION_TEXTS.data_sharing.title });
     await expect(sharing).toContainText(`${LINK_COPY.scopeLenderNames}${EXAMPLE}, Sample Funding (Demo)`);
-    await expect(client.getByRole("article", { name: SUBMISSION_TEXTS.credit_pull.title })).toContainText(`${LINK_COPY.scopeLenderNames}${EXAMPLE}`);
-    await expect(client.getByRole("article", { name: SUBMISSION_TEXTS.application.title })).toContainText(`${LINK_COPY.scopeLenderNames}${EXAMPLE}`);
+    // fix round 1, M6: each box says what the client agrees the lender may do
+    await expect(client.getByRole("article", { name: SUBMISSION_TEXTS.credit_pull.title })).toContainText(`${LINK_COPY.scopeLenderNamesPull}${EXAMPLE}`);
+    await expect(client.getByRole("article", { name: SUBMISSION_TEXTS.application.title })).toContainText(`${LINK_COPY.scopeLenderNamesApplication}${EXAMPLE}`);
+    await expect(client.getByText(LINK_COPY.scopeLenderNames, { exact: true })).toHaveCount(1); // the data-sharing box only
     for (const kind of ["data_sharing", "credit_pull", "application", "fee_terms"] as const) {
       const box = client.getByRole("article", { name: SUBMISSION_TEXTS[kind].title });
       await box.getByRole("checkbox").check();
@@ -252,6 +254,9 @@ test.describe.serial("matching, packaging and submit", () => {
     expect(note).toContain("- Bank statement (bank-statement-1.pdf)");
     expect(note).toContain("- Business name: Acme Bakery LLC");
     expect(note).toContain("- Amount requested: $50,000.00");
+    // fix round 1, M5: the note follows the answers ticked as used, in email too
+    await pack.getByRole("checkbox", { name: `${PACKAGE_WORDS.used}: Amount requested` }).uncheck();
+    expect(await pack.getByLabel(PACKAGE_WORDS.coverNote).inputValue()).not.toContain("Amount requested");
     expect(claimProblems(note)).toEqual([]);
     await expect(pack.getByText(PACKAGE_WORDS.coverHint)).toBeVisible();
     await expect(pack.getByRole("button", { name: PACKAGE_WORDS.copyNote })).toBeVisible();

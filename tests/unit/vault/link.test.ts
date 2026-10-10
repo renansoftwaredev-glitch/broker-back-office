@@ -110,16 +110,18 @@ test("describeScope says every key of each kind in words; the attested figures a
 // lender of the same id); the ids themselves are never shown.
 test("every scope key of a fully filled lender-sharing scope renders in words", () => {
   const lenders = { lender_ids: [4, 5], lender_names: ["Example Capital (Demo)", "Sample Funding (Demo)"] };
-  const named = { label: LINK_COPY.scopeLenderNames, value: "Example Capital (Demo), Sample Funding (Demo)" };
+  const value = "Example Capital (Demo), Sample Funding (Demo)";
   const full: Record<string, Record<string, unknown>> = {
     data_sharing: { ...lenders, lender_classes: ["Term loan lenders"], data_classes: ["Bank statements"] },
     credit_pull: { ...lenders, pull_type: "soft" },
     application: { ...lenders, issuer: "First Street Bank", product: "Term loan", attested: { monthly_revenue_stated: 4000000 } },
   };
+  // fix round 1, M6: each kind says what the client agrees each lender may do
+  const heading: Record<string, string> = { data_sharing: LINK_COPY.scopeLenderNames, credit_pull: LINK_COPY.scopeLenderNamesPull, application: LINK_COPY.scopeLenderNamesApplication };
   for (const [kind, scope] of Object.entries(full)) {
-    const view = describeScope(scope);
+    const view = describeScope(scope, kind);
     expect(view, kind).not.toBeNull();
-    expect(view!.details, kind).toContainEqual(named);
+    expect(view!.details[0], kind).toEqual({ label: heading[kind], value });
     const said = [...view!.details, ...view!.figures].map((line) => line.value).join(" ");
     for (const [key, value] of Object.entries(scope)) {
       if (key === "lender_ids") continue; // said by lender_names
@@ -128,8 +130,10 @@ test("every scope key of a fully filled lender-sharing scope renders in words", 
       else for (const word of [value].flat()) expect(said, `${kind}.${key}`).toContain(String(word));
     }
   }
-  expect(describeScope({ lender_names: ["Example Capital (Demo)"] })).toEqual({ details: [{ label: LINK_COPY.scopeLenderNames, value: "Example Capital (Demo)" }], figures: [] });
-  expect(LINK_COPY.scopeLenderNames).toBe("Share my file with");
+  expect(describeScope({ lender_names: ["Example Capital (Demo)"] }, "data_sharing")).toEqual({ details: [{ label: LINK_COPY.scopeLenderNames, value: "Example Capital (Demo)" }], figures: [] });
+  expect([LINK_COPY.scopeLenderNames, LINK_COPY.scopeLenderNamesPull, LINK_COPY.scopeLenderNamesApplication]).toEqual(["Share my file with", "Check my credit for", "Apply on my behalf to"]);
+  // lender names on a kind with no heading for them, or with no kind given, cannot be said: no tick
+  for (const kind of [null, "share_summary", "texts"]) expect(describeScope({ lender_names: ["Example Capital (Demo)"] }, kind), String(kind)).toBeNull();
 });
 
 test("describeScope fails closed: a key it cannot say in words, or a value of the wrong shape, gives null (the box cannot be ticked)", () => {

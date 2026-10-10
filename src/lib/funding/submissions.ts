@@ -4,7 +4,7 @@
 import { contactName, formatCustomValue, formatPhone } from "@/lib/format";
 import { CLASS_LABELS, VALUE_LABELS, type ValueKind, type VaultClass } from "@/lib/vault/files";
 import { CLOSED_STATUSES } from "./deal-facts";
-import type { LenderMatch } from "./match";
+import { type Criteria, type LenderMatch, nextAfterDecline } from "./match";
 
 export const SUBMISSION_STATUS_WORDS: Record<string, string> = {
   packaged: "Packaged, not sent yet",
@@ -67,6 +67,7 @@ export const PACKAGE_WORDS = {
   empty: "No submissions on this deal yet. Package one from the lenders that fit.",
   open: "Open the package",
   answers: "Answers to type into the lender's portal",
+  emailAnswers: 'Answers in the cover note; a number kept in the vault reads "see the secure copy"',
   documents: "Documents to upload, each its own download (every download is recorded)",
   emailDocuments: "Documents to attach from your own mailbox, each its own download (every download is recorded)",
   notOnFile: "Not on file yet",
@@ -117,6 +118,37 @@ export function matchRows(
       declined: mine.some((s) => s.status === "declined"),
     };
   });
+}
+
+// After a decline, the lenders that still fit, by name (BO §10.3); null while no lender has declined the deal.
+export const nextLenders = (matches: LenderMatch[], declined: number[]): string[] | null =>
+  declined.length > 0 ? nextAfterDecline(matches, declined).map((m) => m.name) : null;
+
+type LenderRules = { id: number; name: string; criteria: Pick<Criteria, "product" | "required_documents" | "max_dti_bp" | "min_annual_income_cents">[] };
+
+// The document classes a lender states for a product (lender_criteria.required_documents); none stated is [].
+export const requiredDocuments = (lenders: LenderRules[], lenderId: number, product: string): string[] =>
+  lenders.find((l) => l.id === lenderId)?.criteria.find((c) => c.product === product)?.required_documents ?? [];
+
+// The lender the readiness card judges debt-to-income, minimum income and documents against (Task 15 carry): the lender of the deal's
+// newest open submission (`submissions` newest first), with its stated rules for that submission's product. Its documents are not judged
+// (ready null) when it lists none; otherwise they are ready when every listed class has a stored file on the deal, and the missing ones are
+// named by label. null when no submission is open.
+export function chosenLender(
+  submissions: { lender_id: number; product: string; status: string }[],
+  lenders: LenderRules[],
+  stored: { id: number; class: string; file_name: string; status: string }[],
+) {
+  const open = submissions.find((s) => !CLOSED_STATUSES.includes(s.status));
+  const lender = open && lenders.find((l) => l.id === open.lender_id);
+  if (!open || !lender) return null;
+  const rule = lender.criteria.find((c) => c.product === open.product);
+  const required = requiredDocuments(lenders, open.lender_id, open.product);
+  const { missing } = packageDocuments(stored, required);
+  return {
+    lender: { name: lender.name, max_dti_bp: rule?.max_dti_bp ?? null, min_annual_income_cents: rule?.min_annual_income_cents ?? null },
+    documents: { ready: required.length === 0 ? null : missing.length === 0, missing },
+  };
 }
 
 // ---------------------------------------------------------------- the package
