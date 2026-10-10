@@ -8,8 +8,10 @@ import {
   defaultFeeChoice,
   hasModule,
   isCore,
+  moduleReason,
   noEntitlements,
   offerSetup,
+  planFeeCents,
   sellableAddons,
   usageNotice,
   usageState,
@@ -137,6 +139,43 @@ test("no locations counts as one, an unpriced add-on and a tier below the plan's
   expect(clientFeeCents({ planMonthly: null, locations: 2, addons: [], addonPrices: {}, ownTierPrice: 5000, planTierPrice: null })).toBeNull();
   // A tier of its own on a plan with no tier pays the whole tier price; an add-on with only a setup fee adds nothing a month.
   expect(clientFeeCents({ planMonthly: 49700, locations: 1, addons: ["ai_agents"], addonPrices: { ai_agents: { monthly_cents: null, setup_cents: 49700 } }, ownTierPrice: 5000, planTierPrice: null })).toBe(54700);
+});
+
+// planFeeCents reads a client's saved plan row (strings from the database) with the offer's setup: the price the Plan tab and Billing show.
+test("planFeeCents is the fee a saved plan makes at the launch prices, per location", () => {
+  const setup = offerSetup(DEFAULT_OFFER);
+  const plan = (over: object) => ({ plan_key: "starter", addons: [] as string[], ai_tier: null, ...over });
+  const withHub = offerSetup({ ...DEFAULT_OFFER, addons: { ...DEFAULT_OFFER.addons, modules: { lender_hub: { monthly_cents: 9700, setup_cents: null } } } });
+  expect(planFeeCents(setup, plan({}), 1)).toBe(49700);
+  expect(planFeeCents(withHub, plan({ addons: ["lender_hub"], ai_tier: "unlimited" }), 1)).toBe(64100); // $497 + $97 + (AI Pro $97 - AI Plus $50)
+  expect(planFeeCents(withHub, plan({ addons: ["lender_hub"], ai_tier: "unlimited" }), 2)).toBe(128200);
+  expect(planFeeCents(setup, plan({ plan_key: "growth", ai_tier: "growth" }), 1)).toBe(99700); // AI Plus is below Growth's AI Pro: nothing is added
+  expect(planFeeCents(setup, plan({ addons: ["nope", "white_label"] }), 1)).toBe(49700 + 4900); // a key it does not know adds nothing
+});
+test("planFeeCents is null with no plan, an unknown plan or a plan with no price", () => {
+  const setup = offerSetup(DEFAULT_OFFER);
+  expect(planFeeCents(setup, { plan_key: null, addons: [], ai_tier: null }, 1)).toBeNull();
+  expect(planFeeCents(setup, { plan_key: "gold", addons: [], ai_tier: null }, 1)).toBeNull();
+  expect(planFeeCents(offerSetup({ ...DEFAULT_OFFER, plans: { ...DEFAULT_OFFER.plans, starter: { ...DEFAULT_OFFER.plans.starter, monthly_cents: null, groups: [] } } }), { plan_key: "starter", addons: [], ai_tier: null }, 1)).toBeNull();
+});
+
+// The "On now" column of the Plan tab: why a module is on, in the order core, own account, plan, add-on, AI tier.
+test("moduleReason says why a module is on, or null", () => {
+  const setup = offerSetup(DEFAULT_OFFER);
+  const client = (over: object) => ({ internal: false, plan_key: "starter", addons: [] as string[], ai_tier: null, ...over });
+  expect(moduleReason(setup, client({}), "crm")).toBe("Core");
+  expect(moduleReason(setup, client({ plan_key: null }), "automations")).toBe("Core");
+  expect(moduleReason(setup, client({}), "calendar")).toBe("In the plan");
+  expect(moduleReason(setup, client({}), "lender_hub")).toBeNull();
+  expect(moduleReason(setup, client({ addons: ["lender_hub"] }), "lender_hub")).toBe("Add-on");
+  expect(moduleReason(setup, client({ addons: ["calendar"] }), "calendar")).toBe("In the plan"); // the plan wins over an add-on it now includes
+  expect(moduleReason(setup, client({}), "ai_agents")).toBe("AI tier"); // Starter's own AI Plus
+  expect(moduleReason(setup, client({ plan_key: null }), "ai_agents")).toBeNull(); // no plan, no tier
+  expect(moduleReason(setup, client({ plan_key: null, ai_tier: "unlimited" }), "ai_agents")).toBe("AI tier"); // a tier of its own with no plan
+  expect(moduleReason(setup, client({ plan_key: null }), "calendar")).toBeNull();
+  expect(moduleReason(setup, client({ internal: true, plan_key: null }), "lender_hub")).toBe("Own account");
+  expect(moduleReason(setup, client({ internal: true }), "crm")).toBe("Core");
+  expect(moduleReason(setup, client({ plan_key: "gold", ai_tier: "gold" }), "calendar")).toBeNull(); // an unknown plan or tier grants nothing
 });
 
 test.each([[1199, 1500, "ok"], [1200, 1500, "near"], [1500, 1500, "full"], [0, 0, "full"], [10_000, null, "ok"], [240, 300, "near"], [301, 300, "full"]] as const)("usageState(%i, %s) is %s", (used, included, state) =>

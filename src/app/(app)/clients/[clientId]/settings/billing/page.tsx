@@ -1,29 +1,58 @@
 import { notFound } from "next/navigation";
 import { BillingForm } from "@/components/billing-form";
+import { AiUse } from "@/components/usage-notice";
 import { canManageBilling, getClient, getMemberRoles, parseId, row } from "@/lib/data/load";
 import { isBillingStatus } from "@/lib/hq/flags";
+import { getEntitlements } from "@/lib/plans/entitlements";
+import { offerSetup, planFeeCents } from "@/lib/plans/setup";
+import { loadOffer } from "@/lib/proposals/load";
+import { DEFAULT_OFFER, usdExact } from "@/lib/proposals/offer";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Billing settings" };
 
 const dollars = (cents: number) => (cents / 100).toFixed(2);
 
-// Owners and admins only. Anyone else gets a 404, as for a page that does not exist; the database refuses staff the row as well.
+// Owners and admins only. Anyone else gets a 404, as for a page that does not exist; the database refuses staff the row as well. Above the
+// fee: what the client's plan, add-ons and AI add-on come to now, so a fee set by hand that differs from it shows (plans spec §10, FR69: a
+// price edit never changes a fee). Below it: this month's AI use against the caps (the figures staff never read, §7.3).
 export default async function BillingSettingsPage({ params }: PageProps<"/clients/[clientId]/settings/billing">) {
   const client = await getClient(parseId((await params).clientId));
   if (!canManageBilling(await getMemberRoles(), client.agency_id)) notFound();
   const supabase = await createServerSupabase();
-  const billing = row(await supabase.from("client_billing").select("*").eq("client_id", client.id).maybeSingle(), "load the billing record");
+  const [billing, offer, plan, locations, entitlements] = await Promise.all([
+    supabase.from("client_billing").select("*").eq("client_id", client.id).maybeSingle(),
+    loadOffer(supabase, client.agency_id),
+    supabase.from("client_plans").select("plan_key, addons, ai_tier").eq("client_id", client.id).maybeSingle(),
+    supabase.from("locations").select("id", { count: "exact", head: true }).eq("client_id", client.id),
+    getEntitlements(client.id),
+  ]);
+  const record = row(billing, "load the billing record");
+  const planned = row(plan, "load the plan");
+  row(locations, "count the locations"); // throws on an error; the count itself comes with the response
+  const planFee = planned ? planFeeCents(offerSetup(offer ?? DEFAULT_OFFER), planned, Math.max(1, locations.count ?? 0)) : null;
   // No record yet: the defaults the database would give.
   const values = {
-    billing_status: billing && isBillingStatus(billing.billing_status) ? billing.billing_status : "active",
-    monthly_fee: dollars(billing?.monthly_fee_cents ?? 0),
-    setup_fee: dollars(billing?.setup_fee_cents ?? 0),
-    term_months: billing?.term_months?.toString() ?? "",
-    started_on: billing?.started_on ?? "",
-    went_live_on: billing?.went_live_on ?? "",
-    term_ends_on: billing?.term_ends_on ?? "",
-    notes: billing?.notes ?? "",
+    billing_status: record && isBillingStatus(record.billing_status) ? record.billing_status : "active",
+    monthly_fee: dollars(record?.monthly_fee_cents ?? 0),
+    setup_fee: dollars(record?.setup_fee_cents ?? 0),
+    term_months: record?.term_months?.toString() ?? "",
+    started_on: record?.started_on ?? "",
+    went_live_on: record?.went_live_on ?? "",
+    term_ends_on: record?.term_ends_on ?? "",
+    notes: record?.notes ?? "",
   };
-  return <BillingForm clientId={client.id} values={values} />;
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex max-w-xl flex-col gap-1">
+        <p>{planFee === null ? "No plan price yet" : `Plan price now: ${usdExact(planFee)}`}</p>
+        <p className="meta">What the plan, add-ons and AI add-on come to for the client&apos;s locations. A new price on Plans and prices never changes the monthly fee below.</p>
+      </div>
+      <BillingForm clientId={client.id} values={values} />
+      <section aria-labelledby="ai-use" className="flex flex-col gap-3">
+        <h2 id="ai-use" className="section-title">AI use this month</h2>
+        <AiUse usage={entitlements.usage} />
+      </section>
+    </div>
+  );
 }

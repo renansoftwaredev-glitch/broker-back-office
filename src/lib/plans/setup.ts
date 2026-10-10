@@ -99,6 +99,29 @@ export function clientFeeCents(input: {
   return Math.max(1, locations) * (planMonthly + addonCents + tierCents);
 }
 
+// The fee a client's saved plan makes (what the Plan tab and Billing show as the plan price): clientFeeCents for a plan row as the database holds
+// it, so a key it does not know adds nothing. null with no plan, an unknown plan or a plan with no price.
+export function planFeeCents(setup: OfferSetup, plan: { plan_key: string | null; addons: readonly string[]; ai_tier: string | null }, locations: number): number | null {
+  if (plan.plan_key === null || !Object.hasOwn(setup.plans, plan.plan_key)) return null;
+  const own = setup.plans[plan.plan_key as PlanKey];
+  const tierPrice = (key: string | null) => (key !== null && (AI_TIERS as readonly string[]).includes(key) ? setup.ai[key as AiTier].monthly_cents : null);
+  const addons = plan.addons.filter((key): key is ModuleKey => (MODULE_KEYS as readonly string[]).includes(key));
+  return clientFeeCents({ planMonthly: own.monthly_cents, locations, addons, addonPrices: setup.addon_prices, ownTierPrice: tierPrice(plan.ai_tier), planTierPrice: tierPrice(own.ai_tier) });
+}
+
+// Why a module is on for a client, as the Plan tab's "On now" says it (spec §6.2), or null when it is off. The same union as private.client_setup:
+// the plan's includes, the add-ons and the tier's includes (the client's own tier, else its plan's); an own account has everything.
+export type ModuleReason = "Core" | "Own account" | "In the plan" | "Add-on" | "AI tier";
+export function moduleReason(setup: OfferSetup, client: { internal: boolean; plan_key: string | null; addons: readonly string[]; ai_tier: string | null }, key: ModuleKey): ModuleReason | null {
+  if (isCore(key)) return "Core";
+  if (client.internal) return "Own account";
+  const plan = client.plan_key !== null && Object.hasOwn(setup.plans, client.plan_key) ? setup.plans[client.plan_key as PlanKey] : null;
+  if (plan?.includes.includes(key)) return "In the plan";
+  if (client.addons.includes(key)) return "Add-on";
+  const tier = client.ai_tier ?? plan?.ai_tier ?? null;
+  return tier !== null && Object.hasOwn(setup.ai, tier) && setup.ai[tier as AiTier].includes.includes(key) ? "AI tier" : null;
+}
+
 // A client's monthly cap: the tier's cap per location times the locations, at least 1 (FR73). For display; SQL computes the enforced one.
 export const clientCap = (tierCap: number | null, locations: number): number | null => (tierCap === null ? null : tierCap * Math.max(1, locations));
 

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { MODULE_KEYS, MODULES, TEXT_BACK_MESSAGE } from "@/lib/proposals/modules";
-import { centsToText, DEFAULT_OFFER, MAX_PRICE_CENTS, offerFormSchema, offerReady, offerSaveProblems, offerSchema, PLAN_KEYS, toOfferForm, usdExact, type AgencyOffer, type OfferFormValues } from "@/lib/proposals/offer";
+import { centsToText, DEFAULT_OFFER, MAX_PRICE_CENTS, offerFormSchema, offerReady, offerSaveProblems, offerSchema, PLAN_KEYS, tierNameProblems, toOfferForm, usdExact, type AgencyOffer, type OfferFormValues } from "@/lib/proposals/offer";
 import { live, offer as storedFixture } from "../../fixtures/proposal";
 
 type FormPlan = OfferFormValues["plans"]["starter"];
@@ -271,6 +271,17 @@ test("an unknown AI tier on a plan is refused", () => {
   expect(storedIssues({ ...stored, plans: { ...stored.plans, starter: { ...stored.plans.starter, ai_tier: "gold" } } })).toEqual(["plans.starter.ai_tier: Choose an AI tier, or none"]);
   expect(issues(withPlan("starter", { ai_tier: "gold" }))).toEqual(["plans.starter.ai_tier: Choose an AI tier, or none"]);
   expect(storedIssues({ ...stored, addons: { ...stored.addons, ai: { gold: {} } } })).toHaveLength(1);
+});
+test("two tiers with one name still read; only the save refuses them (an old row always reads)", () => {
+  const twins = { ...stored, addons: { ...stored.addons, ai: { growth: { name: "AI Plus" }, unlimited: { name: "  ai PLUS " } } } };
+  expect(storedIssues(twins)).toEqual([]);
+  expect(offerSchema.safeParse(twins).success).toBe(true);
+  const message = "Give each tier its own name.";
+  expect(tierNameProblems(twins)).toEqual([{ path: ["ai", "unlimited", "name"], message }]); // trimmed, without case; on the second tier's field
+  // A name left out reads as its default, so Pro renamed to the default of Plus is a twin as well.
+  expect(tierNameProblems({ ...stored, addons: { ...stored.addons, ai: { unlimited: { name: "AI Plus" } } } })).toEqual([{ path: ["ai", "unlimited", "name"], message }]);
+  expect(tierNameProblems(stored)).toEqual([]);
+  expect(tierNameProblems(DEFAULT_OFFER)).toEqual([]);
 });
 test("a row saved before this feature still reads", () => {
   // The stored fixture without includes, ai_tier or addons, as a row saved before this feature holds it.

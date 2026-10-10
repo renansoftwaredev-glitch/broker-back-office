@@ -4,6 +4,8 @@ import { createClient } from "@supabase/supabase-js";
 import { Secret, TOTP } from "otpauth";
 import type { Database, Json } from "../../src/lib/database.types";
 import type { ProposalContent } from "../../src/lib/proposals/build";
+import type { ModuleKey } from "../../src/lib/proposals/modules";
+import { DEFAULT_OFFER, PLAN_KEYS, type PlanKey } from "../../src/lib/proposals/offer";
 import { newLinkToken, tokenHash } from "../../src/lib/proposals/token";
 import { findUserByEmail, isLocalUrl } from "../../scripts/shared";
 import type { Role } from "../../src/lib/team/users";
@@ -855,6 +857,37 @@ export async function putOnPlan(
 // past the cap, so a spec can take a client to or beyond it in one call. It adds to what is already counted.
 export async function useAllowance(clientId: number, metric: string, quantity: number): Promise<void> {
   const { error } = await adminClient().rpc("usage_take", { p_client_id: clientId, p_metric: metric, p_qty: quantity, p_always: true });
+  if (error) throw error;
+}
+
+// ---- plans and entitlements (Task 6)
+
+// The agency's saved offer, written by the service role from DEFAULT_OFFER with these prices in cents: a plan's monthly fee (its lines are set
+// to add up to it, as the schema requires) and an add-on's monthly price (its setup fee stays the default's, none for a key with no default).
+// It replaces whatever the agency saved, so a spec can start from the launch setup plus the prices it needs.
+export async function saveOffer(
+  agencyId: number,
+  prices: { plans?: Partial<Record<PlanKey, number>>; addons?: Partial<Record<ModuleKey, number>> },
+): Promise<void> {
+  const plans = Object.fromEntries(
+    PLAN_KEYS.map((key) => {
+      const plan = DEFAULT_OFFER.plans[key];
+      const cents = prices.plans?.[key];
+      return [key, cents === undefined ? plan : { ...plan, monthly_cents: cents, groups: plan.groups.map((group) => ({ ...group, lines: group.lines.map((line) => ({ ...line, monthly_cents: cents })) })) }];
+    }),
+  );
+  const modules = { ...DEFAULT_OFFER.addons.modules };
+  for (const [key, cents] of Object.entries(prices.addons ?? {}) as [ModuleKey, number][]) modules[key] = { monthly_cents: cents, setup_cents: modules[key]?.setup_cents ?? null };
+  const { guarantee, terms, annual_discount_bp, faq, addons } = DEFAULT_OFFER;
+  const { error } = await adminClient()
+    .from("agency_offer")
+    .upsert({ agency_id: agencyId, plans: plans as unknown as NonNullable<Json>, guarantee, terms, annual_discount_bp, faq, addons: { ...addons, modules } as unknown as NonNullable<Json> }, { onConflict: "agency_id" });
+  if (error) throw error;
+}
+
+// A second location for a client, as the Locations tab adds one (service role): a client's prices count every location.
+export async function addLocation(clientId: number, name: string): Promise<void> {
+  const { error } = await adminClient().from("locations").insert({ client_id: clientId, name });
   if (error) throw error;
 }
 

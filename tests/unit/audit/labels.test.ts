@@ -3,7 +3,9 @@ import { AUDIT_LABELS, auditLabel, SETTINGS_ACTION } from "@/lib/audit/labels";
 
 // Every action code the database writes today: the team functions, ghl_connection_save, the settings trigger on its six tables, the
 // agency_offer trigger (insert and update only), the client_grants trigger and vault_legal_hold_set, and later features' triggers and
-// functions (authorizations, tradelines, incidents, lender status, and the money audit trigger: money.*).
+// functions (authorizations, tradelines, incidents, lender status, and the money audit trigger: money.*), and plans and entitlements'
+// client_plan_set (plan.assigned, plan.addon_added, plan.addon_removed, plan.ai_tier_set), client_internal_set (plan.internal_set) and
+// the launch backfill (plan.assigned, written with no actor).
 const CODES = [
   "member.invited", "member.role_changed", "member.assignments_changed", "member.removed", "ghl.connection_saved",
   "client.created", "client.updated", "client.deleted",
@@ -18,10 +20,11 @@ const CODES = [
   "money.deal_fees.update", "money.commissions.update", "money.commission_events.insert",
   "money.lender_commission_rules.insert", "money.lender_commission_rules.update", "money.lender_commission_rules.delete",
   "money.client_fee_defaults.insert", "money.client_fee_defaults.update", "money.client_fee_defaults.delete", "money.deal_fees.insert",
+  "plan.assigned", "plan.addon_added", "plan.addon_removed", "plan.ai_tier_set", "plan.internal_set",
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {
-  for (const code of CODES) expect(auditLabel(code), code).toMatch(/^[A-Z][a-z]+ [a-zA-Z' ]+$/);
+  for (const code of CODES) expect(auditLabel(code), code).toMatch(/^[A-Z][a-z]+ [a-zA-Z' -]+$/);
   expect(Object.keys(AUDIT_LABELS).sort()).toEqual([...CODES].sort());
   expect(auditLabel("settings.pipelines.update")).toBe("Changed a pipeline");
   expect(auditLabel("member.assignments_changed")).toBe("Changed client access");
@@ -45,6 +48,14 @@ test("every action code the database writes has a label in words, and no label i
   expect(auditLabel("money.lender_commission_rules.insert")).toBe("Added a commission rule");
   expect(auditLabel("money.lender_commission_rules.update")).toBe("Changed a commission rule");
   expect(auditLabel("money.lender_commission_rules.delete")).toBe("Removed a commission rule");
+});
+
+test("plan actions read in words", () => {
+  expect(auditLabel("plan.assigned")).toBe("Changed the plan");
+  expect(auditLabel("plan.addon_added")).toBe("Added an add-on");
+  expect(auditLabel("plan.addon_removed")).toBe("Removed an add-on");
+  expect(auditLabel("plan.ai_tier_set")).toBe("Changed the AI add-on");
+  expect(auditLabel("plan.internal_set")).toBe("Changed the own-account setting");
 });
 
 test("a code without a label shows as itself, and the Settings area is settings, client and ghl", () => {

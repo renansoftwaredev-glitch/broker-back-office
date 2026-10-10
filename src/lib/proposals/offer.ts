@@ -234,9 +234,6 @@ export const offerSchema: z.ZodType<AgencyOffer> = z
       const name = offer.addons.ai[key]?.name;
       if (name !== undefined) refuse(name, ["addons", "ai", key, "name"]);
     }
-    // Two tiers with one name cannot be told apart in the select or on a client's Plan tab (a name left out reads as its default).
-    const [first, second] = AI_TIERS.map((key) => (offer.addons.ai[key]?.name ?? DEFAULT_SETUP.ai[key].name).trim().toLowerCase());
-    if (first === second) issue("Give each tier its own name.", ["addons", "ai", "unlimited", "name"]);
   });
 
 // Text as typed. `recommended` is the plan key the owner marked, or "" (or absent) for none. A plan's `ai_tier` is "" for none; a blank
@@ -524,6 +521,13 @@ export function addonPriceProblems(offer: AgencyOffer): { path: (string | number
     path: ["addon_prices", key, "monthly"],
     message: "This comes with an AI tier, not on its own. Clear its monthly price; its setup fee can stay.",
   }));
+}
+
+// A save check beside it: two tiers with one name cannot be told apart in a select or on a client's Plan tab. Names compare trimmed and without
+// case, and a name left out reads as its default. At save time only, so a stored row with twin names still reads (plans spec §5.2).
+export function tierNameProblems(offer: AgencyOffer): { path: (string | number)[]; message: string }[] {
+  const [first, second] = AI_TIERS.map((key) => (offer.addons.ai[key]?.name ?? DEFAULT_SETUP.ai[key].name).trim().toLowerCase());
+  return first === second ? [{ path: ["ai", "unlimited", "name"], message: "Give each tier its own name." }] : [];
 }
 
 const dollarsOrBlank = (value: number | null): string => (value === null ? "" : centsToText(value));

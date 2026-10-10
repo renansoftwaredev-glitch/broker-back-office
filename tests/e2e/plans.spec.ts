@@ -1,7 +1,8 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { OFFER_HELP } from "../../src/lib/proposals/offer";
 import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
-import { addMemberToAgency, assignClients, createMemberInEmptyAgency, createPackClient, deleteAgency, deleteUserByEmail, enrollTotp, putOnPlan, useAllowance } from "./users";
+import { addLocation, addMemberToAgency, assignClients, createMemberInEmptyAgency, createPackClient, deleteAgency, deleteUserByEmail, enrollTotp, putOnPlan, saveOffer as seedOffer, useAllowance } from "./users";
 
 // This spec's own agency and members, each with their own TOTP factor, as proposals.spec.ts: its plans and allowances reach no other spec.
 // Owner M makes the clients and edits Plans and prices; admin D reads them; staff S, assigned to the clients, reads their pages. The agency
@@ -179,6 +180,7 @@ test.describe.serial("plans and entitlements", () => {
 
     await page.goto(`/clients/${client}/settings/billing`);
     await expect(page.getByLabel("Monthly fee ($)")).toHaveValue("497.00"); // the client keeps its fee (FR69)
+    await expect(page.getByText("Plan price now: $547.00")).toBeVisible(); // the gap shows: Starter is $547.00 now (PL7)
   });
 
   test("a plan line on a live module the plan does not include is refused at What this plan includes, and nothing is saved", async ({ page }) => {
@@ -212,5 +214,139 @@ test.describe.serial("plans and entitlements", () => {
     // No control of the form is left enabled, and there is no way to save.
     await expect(page.locator("form", { has: starter }).locator("input:enabled, select:enabled, textarea:enabled, button:enabled")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Save plans and prices" })).toHaveCount(0);
+  });
+
+  // ---- The Plan tab (Task 6). seedOffer writes the launch setup plus the prices a test needs, so each test below reads the offer it names.
+  const planTab = (clientId: number) => `/clients/${clientId}/settings/plan`;
+  const tabs = (page: Page) => page.getByRole("navigation", { name: "Settings pages" });
+  const MONEY = "Monthly fee ($)";
+  const LENDER_HUB = "Lender matching, submissions and commissions";
+  // WCAG 2.2 AA, skipping Next's dev tools.
+  const expectNoViolations = async (page: Page) => {
+    const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(violations.map((v) => v.id)).toEqual([]);
+  };
+
+  test("an admin puts a client on Starter with the lender hub add-on and AI Pro, and the fee follows the plan", async ({ page }) => {
+    await seedOffer(agencyId, { addons: { lender_hub: 9700 } }); // the launch prices plus a lender hub add-on at $97.00
+    const client = await createPackClient(owner, "E2E Plans starter", "hvac");
+    await loginWithMfa(page, admin);
+    await page.goto(`/clients/${client}/settings/billing`);
+    await expect(tabs(page).getByRole("link").last()).toHaveText("Plan"); // the tab comes after Billing
+    await expect(tabs(page).getByRole("link").nth(-2)).toHaveText("Billing");
+    await expect(page.getByText("No plan price yet")).toBeVisible();
+    await tabs(page).getByRole("link", { name: "Plan", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${client}/settings/plan$`));
+    await hydrated(page);
+    await expect(page.getByText("No plan yet: only the CRM and automations are on.")).toBeVisible();
+    await expect(page.getByLabel("Trifecta's own business: everything on, no caps.")).toHaveCount(0); // owners only
+
+    // Nothing is chosen at first: saving without a plan says so.
+    await page.getByRole("button", { name: "Save the plan" }).click();
+    await expect(page.getByText("Choose a plan", { exact: true })).toBeVisible();
+
+    await page.getByLabel("Starter: $497.00 a month per location").check();
+    await page.getByLabel(`${LENDER_HUB}: $97.00 a month per location`).check();
+    await expect(page.getByLabel("Included in the plan: AI Plus")).toBeChecked();
+    await page.getByLabel("AI Pro instead of AI Plus: $47.00 more a month per location").check(); // the difference, per location (FR73)
+    await expect(page.getByLabel("Set the monthly fee to the plan price ($641.00)")).toBeChecked(); // no fee yet: the plan price is chosen at first
+    await expect(page.getByText("Starter plan: $497.00")).toBeVisible(); // the plan's setup fee, to bill by hand
+    await page.getByRole("button", { name: "Save the plan" }).click();
+    await expect(page.getByText("Saved. The monthly fee is now the plan price.")).toBeVisible();
+
+    // On now: the saved setup, and the AI use against AI Pro's caps for one location.
+    await expect(page.getByRole("row", { name: new RegExp(`^${LENDER_HUB} Add-on`) })).toBeVisible();
+    await expect(page.getByRole("row", { name: "AI receptionist AI tier, coming soon" })).toBeVisible();
+    await expect(page.getByRole("row", { name: "Calendar and booking In the plan, coming soon" })).toBeVisible();
+    await expect(page.getByRole("row", { name: "CRM and pipelines Core" })).toBeVisible();
+    await expect(page.getByRole("row", { name: "AI messages and drafts 0 5,000" })).toBeVisible();
+    await expectNoViolations(page);
+
+    // Billing: the fee followed the plan, and the plan price now is the same; its AI use too.
+    await page.goto(`/clients/${client}/settings/billing`);
+    await expect(page.getByLabel(MONEY)).toHaveValue("641.00");
+    await expect(page.getByText("Plan price now: $641.00")).toBeVisible();
+    await expect(page.getByRole("row", { name: "AI messages and drafts 0 5,000" })).toBeVisible();
+    await expect(page.getByRole("row", { name: "AI receptionist minutes 0 1,500" })).toBeVisible();
+    await expectNoViolations(page);
+
+    // The Audit log names what changed, in words.
+    await page.goto(`/agency/audit?client=${client}`);
+    const log = page.getByRole("table", { name: "Audit log entries" });
+    await expect(log.getByRole("row").filter({ hasText: "plan.assigned" })).toContainText("Changed the plan");
+    await expect(log.getByRole("row").filter({ hasText: "plan.addon_added" })).toContainText("Added an add-on");
+    await expect(log.getByRole("row").filter({ hasText: "plan.ai_tier_set" })).toContainText("Changed the AI add-on");
+  });
+
+  test("keeping the fee is chosen at first when the fee was negotiated, and a plan change then leaves it", async ({ page }) => {
+    const client = await createPackClient(owner, "E2E Plans negotiated", "hvac");
+    await putOnPlan(client, { plan_key: "starter" });
+    await loginWithMfa(page, admin);
+    await page.goto(`/clients/${client}/settings/billing`);
+    await hydrated(page);
+    await page.getByLabel(MONEY).fill("450");
+    await page.getByRole("button", { name: "Save billing" }).click();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+
+    await page.goto(planTab(client));
+    await hydrated(page);
+    await expect(page.getByLabel("Keep the current fee ($450.00)")).toBeChecked(); // $450.00 is not what Starter makes ($497.00)
+    await expect(page.getByLabel("Set the monthly fee to the plan price ($497.00)")).not.toBeChecked();
+    await page.getByLabel(`${LENDER_HUB}: $97.00 a month per location`).check();
+    await expect(page.getByLabel("Set the monthly fee to the plan price ($594.00)")).toBeVisible(); // the choice follows the add-on
+    await page.getByRole("button", { name: "Save the plan" }).click();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    await expect(page.getByText("The monthly fee is now the plan price.")).toHaveCount(0);
+
+    await page.goto(`/clients/${client}/settings/billing`);
+    await expect(page.getByLabel(MONEY)).toHaveValue("450.00"); // kept
+    await expect(page.getByText("Plan price now: $594.00")).toBeVisible(); // and the gap shows
+  });
+
+  test("a client with more than one location keeps its fee at first, and is told why", async ({ page }) => {
+    const client = await createPackClient(owner, "E2E Plans two sites", "hvac");
+    await putOnPlan(client, { plan_key: "starter" });
+    await addLocation(client, "Second office"); // 2 x $497.00 now
+    await loginWithMfa(page, admin);
+    await page.goto(planTab(client));
+    await hydrated(page);
+    await expect(page.getByLabel("Keep the current fee ($0.00)")).toBeChecked(); // no fee yet, but added locations are priced by hand
+    await expect(page.getByLabel("Set the monthly fee to the plan price ($994.00)")).toBeVisible();
+    await expect(page.getByText("Added locations are priced by hand for now: record this client's fee on Billing.")).toBeVisible();
+  });
+
+  test("staff see no Plan tab and get a 404 at its address", async ({ page }) => {
+    await loginWithMfa(page, staff);
+    await page.goto(`/clients/${noPlan}/settings/locations`);
+    await expect(tabs(page).getByRole("link", { name: "Locations", exact: true })).toBeVisible();
+    await expect(tabs(page).getByRole("link", { name: "Billing", exact: true })).toHaveCount(0);
+    await expect(tabs(page).getByRole("link", { name: "Plan", exact: true })).toHaveCount(0);
+    await page.goto(planTab(noPlan));
+    await expect(page.getByText("This page could not be found.")).toBeVisible();
+  });
+
+  test("only an owner sees the own-account switch, and marking one turns everything on with no caps", async ({ page }) => {
+    const client = await createPackClient(owner, "E2E Plans own", "hvac");
+    const own = page.getByLabel("Trifecta's own business: everything on, no caps.");
+    await loginWithMfa(page, admin);
+    await page.goto(planTab(client));
+    await hydrated(page);
+    await expect(page.getByRole("button", { name: "Save the plan" })).toBeVisible();
+    await expect(own).toHaveCount(0);
+
+    await page.context().clearCookies();
+    await loginWithMfa(page, owner);
+    await page.goto(planTab(client));
+    await hydrated(page);
+    await expect(own).not.toBeChecked();
+    await expect(page.getByRole("row", { name: new RegExp(`^${LENDER_HUB} Not in the plan`) })).toBeVisible();
+    await own.check();
+    await page.getByRole("button", { name: "Save the own-account setting" }).click();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    await expect(page.getByText("This is Trifecta's own business account: every module is on and nothing is capped.")).toBeVisible();
+    await expect(page.getByRole("row", { name: new RegExp(`^${LENDER_HUB} Own account`) })).toBeVisible();
+    await expect(page.getByRole("row", { name: "AI messages and drafts 0 No cap" })).toBeVisible();
+    await page.goto("/agency/audit");
+    await expect(page.getByRole("table", { name: "Audit log entries" }).getByRole("row").filter({ hasText: "plan.internal_set" }).first()).toContainText("Changed the own-account setting");
   });
 });
