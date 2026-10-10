@@ -17,7 +17,7 @@ const CODES = [
   "lender.status_changed",
   "money.deal_fees.update", "money.commissions.update", "money.commission_events.insert",
   "money.lender_commission_rules.insert", "money.lender_commission_rules.update", "money.lender_commission_rules.delete",
-  "money.client_fee_defaults.insert", "money.client_fee_defaults.update",
+  "money.client_fee_defaults.insert", "money.client_fee_defaults.update", "money.client_fee_defaults.delete", "money.deal_fees.insert",
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {
@@ -38,6 +38,8 @@ test("every action code the database writes has a label in words, and no label i
   expect(auditLabel("security_incident.created")).toBe("Recorded a security incident");
   expect(auditLabel("lender.status_changed")).toBe("Changed a lender's status");
   expect(auditLabel("money.deal_fees.update")).toBe("Changed a fee");
+  expect(auditLabel("money.deal_fees.insert")).toBe("Made a fee line"); // Task 36 fix round 1, I1
+  expect(auditLabel("money.client_fee_defaults.delete")).toBe("Removed the default client fee");
   expect(auditLabel("money.commissions.update")).toBe("Changed a commission");
   expect(auditLabel("money.commission_events.insert")).toBe("Recorded a clawback or a return");
   expect(auditLabel("money.lender_commission_rules.insert")).toBe("Added a commission rule");

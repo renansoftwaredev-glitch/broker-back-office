@@ -36,6 +36,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   "security_incident.updated": "Changed a security incident",
   "security_incident.deleted": "Deleted a security incident",
   "lender.status_changed": "Changed a lender's status",
+  "money.deal_fees.insert": "Made a fee line",
   "money.deal_fees.update": "Changed a fee",
   "money.commissions.update": "Changed a commission",
   "money.commission_events.insert": "Recorded a clawback or a return",
@@ -44,6 +45,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   "money.lender_commission_rules.delete": "Removed a commission rule",
   "money.client_fee_defaults.insert": "Set the default client fee",
   "money.client_fee_defaults.update": "Changed the default client fee",
+  "money.client_fee_defaults.delete": "Removed the default client fee",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

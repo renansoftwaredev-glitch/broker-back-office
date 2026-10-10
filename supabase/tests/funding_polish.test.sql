@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(54);
+select plan(56);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -161,6 +161,15 @@ select throws_ok($$select client_fee_default_set((select a from fx), 900)$$, 'CR
 select is((deal_mark_funded((select grant_deal from fx), (select l1 from fx), '2026-10-09', 5000000, 5000000, 750) ->> 'fee'), 'created',
   'staff with the money grant mark funded at their own rate ...');
 select is((select rate_bp from fee_rates where opportunity_id = (select grant_deal from fx)), 750, '... and the fee line is made at 7.5%');
+-- fix round 1, I1: the rate chosen at Mark funded is audited when the fee line is made, with the caller
+reset role;
+select is(
+  (select array[g.action, g.after ->> 'rate_bp', g.after ->> 'base_cents', g.after ->> 'status', g.actor_user_id::text, (g.before is null)::text]
+   from audit_log g join deal_fees f on f.id::text = g.object_id
+   where g.action = 'money.deal_fees.insert' and f.opportunity_id = (select grant_deal from fx)),
+  array['money.deal_fees.insert', '750', '5000000', 'to_invoice', '66666666-6666-6666-6666-666666666666', 'true'],
+  'I1: the fee line Mark funded makes is audited at creation: its rate, base and status, and the caller who chose the rate');
+select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
 select throws_ok($$insert into client_fee_defaults (client_id, fee_bp) select a, 100 from fx$$, '42501', null, 'no member writes the default directly ...');
 select throws_ok($$update client_fee_defaults set fee_bp = 100$$, '42501', null, '... nor changes it');
 
@@ -245,13 +254,13 @@ insert into vault_access_log (client_id, user_id, item_kind, item_id, action, re
 select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
 select is(
   (select array_agg(array[action, coalesce(item_class, 'gone'), coalesce(item_number::text, '-'), coalesce(user_id::text, 'no user'),
-                          coalesce(reason, '-'), coalesce(reason_text, '-'), coalesce(refusal, '-')])
+                          coalesce(reason, '-'), coalesce(reason_text, '-'), coalesce(refusal, '-'), coalesce(deal_name, '-'), coalesce(contact_name, '-')])
    from vault_access_page((select a from fx), 0, 50)),
-  array[array['reveal', 'ssn', '1', '11111111-1111-1111-1111-111111111111', 'other', 'Client asked by phone', '-'],
-        array['dispose', 'gone', '-', 'no user', '-', '-', '-'],
-        array['download', 'bank_statement', '1', 'no user', '-', '-', '-'],
-        array['failed_attempt', 'tax_return', '2', '44444444-4444-4444-4444-444444444444', '-', '-', 'NO_ACCESS'],
-        array['download', 'bank_statement', '4', '11111111-1111-1111-1111-111111111111', 'review', '-', '-']],
+  array[array['reveal', 'ssn', '1', '11111111-1111-1111-1111-111111111111', 'other', 'Client asked by phone', '-', '-', 'cA'],
+        array['dispose', 'gone', '-', 'no user', '-', '-', '-', '-', '-'],
+        array['download', 'bank_statement', '1', 'no user', '-', '-', '-', '-', 'cA'],
+        array['failed_attempt', 'tax_return', '2', '44444444-4444-4444-4444-444444444444', '-', '-', 'NO_ACCESS', 'Default deal', '-'],
+        array['download', 'bank_statement', '4', '11111111-1111-1111-1111-111111111111', 'review', '-', '-', 'Default deal', '-']],
   'an owner reads the log newest first: each document by its class and its file''s number, a value by its kind and its place, never a file name');
 select is((select array_agg(action) from vault_access_page((select a from fx), 1, 2)), array['dispose', 'download'], 'a page starts at its offset and holds its limit');
 select is((select count(*) from vault_access_page((select a from fx), 0, 1000)), 5::bigint, 'a page never holds more than the log');
@@ -260,6 +269,9 @@ select is((select count(*) from vault_access_page((select a from fx), 0, 50)), 0
 select pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2');
 select is((select count(*) from vault_access_page((select a from fx), 0, 50)), 0::bigint, 'nor does another agency');
 reset role;
+
+-- fix round 1, I1: every fee line made here has its audit row (four Mark funded calls made one each)
+select is((select count(*) from audit_log where action = 'money.deal_fees.insert'), (select count(*) from deal_fees), 'every fee line is audited at creation');
 
 select * from finish();
 rollback;

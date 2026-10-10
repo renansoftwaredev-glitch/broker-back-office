@@ -24,6 +24,8 @@ const row = (r: Partial<AccessLogRow>): AccessLogRow => ({
   item_kind: "document",
   item_class: "bank_statement",
   item_number: 2,
+  deal_name: "Bakery expansion",
+  contact_name: "Robin Vault",
   ...r,
 });
 const words = (r: Partial<AccessLogRow>) => accessLogRows([row(r)], emails, "America/Chicago")[0]!;
@@ -61,6 +63,15 @@ test("the action in words, a refusal with why, and the reason given", () => {
   expect(words({ reason: "other", reason_text: "Client asked by phone" }).reason).toBe("Other: Client asked by phone");
   expect(words({ reason: null }).reason).toBe(ACCESS_WORDS.noReason);
   expect(words({}).when).toBe("Oct 10, 2026, 10:04 AM CDT"); // the client's time zone
+});
+
+// fix round 1, M1: a document's number restarts per deal or contact, so the row says which one
+test("where: the deal for a document on a deal, else the contact, else the business's own records; an item no longer on file says so", () => {
+  expect(words({}).where).toBe("Deal: Bakery expansion");
+  expect(words({ deal_name: null }).where).toBe("Contact: Robin Vault");
+  expect(words({ item_kind: "value", item_class: "ssn", item_number: 1, deal_name: null }).where).toBe("Contact: Robin Vault");
+  expect(words({ deal_name: null, contact_name: null }).where).toBe(ACCESS_WORDS.ownRecords);
+  expect(words({ item_class: null, item_number: null, deal_name: null, contact_name: null }).where).toBe(ACCESS_WORDS.notOnFile);
 });
 
 test("every word the screen adds passes the claims check", () => {

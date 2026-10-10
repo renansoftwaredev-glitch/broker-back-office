@@ -1640,7 +1640,7 @@ isOneToOne: false
                            },
 "vault_access_page":
 { Args: { "p_client_id": number,"p_limit": number,"p_offset": number }; Returns: {
-              "action": string,"created_at": string,"id": number,"item_class": string,"item_kind": string,"item_number": number,"reason": string,"reason_text": string,"refusal": string,"user_id": string
+              "action": string,"contact_name": string,"created_at": string,"deal_name": string,"id": number,"item_class": string,"item_kind": string,"item_number": number,"reason": string,"reason_text": string,"refusal": string,"user_id": string
             }[]
                            },
 "vault_dispose_claim":

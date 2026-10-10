@@ -10,17 +10,19 @@ import { ACCESS_WORDS, accessLogRows, type AccessLogRow } from "@/lib/vault/acce
 export const metadata = { title: "Vault access log" };
 
 const PER_PAGE = 50;
+// fix round 1, M2: a page past this one shows "No older entries" (its offset stays inside the function's int)
+const MAX_PAGE = 1_000_000;
 const param = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
 
 // The client's vault access log (Funding Task 36, FR58), 50 rows to a page, newest first: when (the client's time zone), who, what (the
-// item's class and number, never a file name or a value), the action and the reason given. Funding and credit-repair clients only, and
+// item's class and number, never a file name or a value), the deal or contact it belongs to, the action and the reason given. Funding and credit-repair clients only, and
 // owners and admins only, as the log's own select policy says (staff with the vault grant do not read it): anyone else gets a 404. It sits
 // in Settings beside Access, where the vault grants are given, because it is the owners' and admins' area and the vault serves both packs;
 // Funding HQ's Vault alerts link here.
 export default async function VaultLogPage({ params, searchParams }: PageProps<"/clients/[clientId]/settings/vault-log">) {
   const client = await getClient(parseId((await params).clientId));
   if (!isFundingPack(client.pack_key) || !(await getClientPowers(client.id)).admin) notFound();
-  const page = (positiveInt(param((await searchParams).page)) ?? 1) - 1; // the address counts pages from 1
+  const page = Math.min(positiveInt(param((await searchParams).page)) ?? 1, MAX_PAGE) - 1; // the address counts pages from 1
   const supabase = await createServerSupabase();
   const [entries, team] = await Promise.all([
     // one more than a page: tells whether there is a next page
@@ -44,7 +46,7 @@ export default async function VaultLogPage({ params, searchParams }: PageProps<"
             <caption className="sr-only">{ACCESS_WORDS.title}</caption>
             <thead>
               <tr>
-                {["When", "Who", "What", "Action", "Reason"].map((heading) => (
+                {["When", "Who", "What", "Deal or contact", "Action", "Reason"].map((heading) => (
                   <th key={heading} scope="col">
                     {heading}
                   </th>
@@ -57,6 +59,7 @@ export default async function VaultLogPage({ params, searchParams }: PageProps<"
                   <td className="whitespace-nowrap">{row.when}</td>
                   <td className="[overflow-wrap:anywhere]">{row.who}</td>
                   <td>{row.what}</td>
+                  <td className="[overflow-wrap:anywhere]">{row.where}</td>
                   <td>{row.action}</td>
                   <td className="[overflow-wrap:anywhere]">{row.reason}</td>
                 </tr>

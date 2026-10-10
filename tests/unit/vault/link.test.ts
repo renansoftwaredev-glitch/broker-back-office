@@ -21,6 +21,7 @@ import { LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
 import { tokenHash } from "@/lib/proposals/token";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { describeScope, documentLinkPath, type LinkView, linkView, resolveDocumentLink } from "@/lib/vault/link";
+import type { OfferView } from "@/lib/funding/offers";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 const TOKEN = "Doc_link_fixture_token".padEnd(43, "0");
@@ -293,6 +294,31 @@ test("the page copy passes the claims check: no tool name, no promise", () => {
   expect(claimProblems(words)).toEqual([]);
   expect(claimProblems(LINK_COPY.description)).toEqual([]);
   expect(LINK_COPY.description).toBe("Your document checklist.");
+});
+
+// fix round 1, M3: a box the page cannot say in full cannot be agreed here, so it does not hold Agree at To do; the offer step is done once
+// an offer is chosen, or once no offer is left open (each declined or expired)
+test("the steps line: Agree counts only the boxes the client can agree to; Choose your offer is done once nothing is left to choose", () => {
+  const stepsOf = (props: Pick<LinkView, "documents" | "authorizations" | "offers">) => {
+    const html = renderToStaticMarkup(createElement(LinkPage, props));
+    const list = html.match(/<ol[^>]*aria-label="Your steps"[^>]*>([\s\S]*?)<\/ol>/)?.[1] ?? "";
+    return [...list.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, ""));
+  };
+  const blocked = sample.authorizations.find((a) => a.scope === null)!; // box 34: lenders the page cannot name
+  const given = { ...sample.authorizations[0]!, done: true };
+  const agree = (done: boolean) => `${LINK_COPY.stepAgree}: ${done ? LINK_COPY.stepDone : LINK_COPY.stepToDo}`;
+  const choose = (done: boolean) => `${LINK_COPY.stepOffer}: ${done ? LINK_COPY.stepDone : LINK_COPY.stepToDo}`;
+  expect(stepsOf({ documents: [], authorizations: [given, blocked], offers: [] })).toEqual([agree(true)]);
+  expect(stepsOf({ documents: [], authorizations: [{ ...given, done: false }, blocked], offers: [] })).toEqual([agree(false)]);
+
+  const offer = (id: number, choice: OfferView["choice"], expired = false): OfferView => ({ id, lender: `Lender ${id} (Demo)`, hasDisclosure: false, figures: [], choice, expired });
+  const offers = (list: OfferView[]) => stepsOf({ documents: [], authorizations: [], offers: list });
+  expect(offers([offer(1, null)])).toEqual([choose(false)]);
+  expect(offers([offer(1, "accepted"), offer(2, null)])).toEqual([choose(true)]); // chosen
+  expect(offers([offer(1, "declined"), offer(2, null)])).toEqual([choose(false)]); // another is still open to choose
+  expect(offers([offer(1, "declined"), offer(2, "declined")])).toEqual([choose(true)]); // every offer declined
+  expect(offers([offer(1, "declined"), offer(2, null, true)])).toEqual([choose(true)]); // declined or expired: none left open
+  expect(offers([offer(1, null, true)])).toEqual([choose(true)]);
 });
 
 // ---------------------------------------------------------------- the authorization route

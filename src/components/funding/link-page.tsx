@@ -398,13 +398,18 @@ function Steps({ steps }: { steps: { label: string; done: boolean }[] }) {
 export function LinkPage({ documents, authorizations, offers }: Pick<LinkView, "documents" | "authorizations" | "offers">) {
   const [agreed, setAgreed] = useState<ReadonlySet<number>>(() => new Set(authorizations.filter((box) => box.done).map((box) => box.requestId)));
   const [uploaded, setUploaded] = useState<ReadonlySet<number>>(() => new Set());
-  const [chosen, setChosen] = useState(() => offers.some((offer) => offer.choice === "accepted"));
+  const [choices, setChoices] = useState<ReadonlyMap<number, OfferView["choice"]>>(() => new Map(offers.map((offer) => [offer.id, offer.choice])));
+  // fix round 1, M3: Agree counts only the boxes the client can agree to here (a box the page cannot say in full is not one); the offer step
+  // is done once an offer is chosen, or once none is left open (each declined or expired)
+  const choiceOf = (offer: OfferView) => choices.get(offer.id) ?? null;
   const steps = [
-    ...(authorizations.length > 0 ? [{ label: LINK_COPY.stepAgree, done: authorizations.every((box) => agreed.has(box.requestId)) }] : []),
+    ...(authorizations.length > 0 ? [{ label: LINK_COPY.stepAgree, done: authorizations.every((box) => !box.scope || agreed.has(box.requestId)) }] : []),
     ...(documents.length > 0
       ? [{ label: LINK_COPY.stepUpload, done: documents.every((item) => item.status === "received" || item.status === "accepted" || uploaded.has(item.requestId)) }]
       : []),
-    ...(offers.length > 0 ? [{ label: LINK_COPY.stepOffer, done: chosen }] : []),
+    ...(offers.length > 0
+      ? [{ label: LINK_COPY.stepOffer, done: offers.some((offer) => choiceOf(offer) === "accepted") || offers.every((offer) => offer.expired || choiceOf(offer) !== null) }]
+      : []),
   ];
   return (
     <div className="mt-6 flex flex-col gap-10">
@@ -428,7 +433,7 @@ export function LinkPage({ documents, authorizations, offers }: Pick<LinkView, "
             {LINK_COPY.offers}
           </h2>
           {offers.map((offer) => (
-            <OfferItem key={offer.id} offer={offer} onChosen={(choice) => choice === "accepted" && setChosen(true)} />
+            <OfferItem key={offer.id} offer={offer} onChosen={(choice) => setChoices((was) => new Map([...was, [offer.id, choice]]))} />
           ))}
         </section>
       )}

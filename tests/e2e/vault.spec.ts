@@ -173,13 +173,14 @@ test.describe.serial("the vault", () => {
     await expect(page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Vault log", exact: true })).toHaveAttribute("aria-current", "page");
     const log = page.getByRole("table", { name: "Vault access log" });
     const rows = log.getByRole("row").filter({ hasNot: page.getByRole("columnheader") });
-    await expect(rows.first()).toContainText(`${ownerEmail}SSN 1RevealedOther: The lender asked to confirm it`); // the newest
+    // the newest; each row also names the deal or contact the item belongs to (fix round 1, M1)
+    await expect(rows.first()).toContainText(`${ownerEmail}SSN 1Contact: Robin VaultRevealedOther: The lender asked to confirm it`);
     // the reason with the number in it: refused, and the number never kept
     await expect(rows.filter({ hasText: "SSN 1" }).filter({ hasText: "Refused: the reason was missing or not accepted" })).toHaveCount(1);
     await expect(rows.filter({ hasText: "Uploaded" }).filter({ hasText: "SSN 1" })).toHaveCount(1);
     await expect(rows.filter({ hasText: "Bank statement 1" }).filter({ hasText: "DownloadedReview" })).toHaveCount(1);
     await expect(rows.filter({ hasText: "Bank statement 1" }).filter({ hasText: "Refused: a fresh sign-in code was needed" })).toHaveCount(1);
-    await expect(rows.last()).toContainText(`${ownerEmail}Bank statement 1Uploaded`); // the oldest
+    await expect(rows.last()).toContainText(`${ownerEmail}Bank statement 1Deal: Vault dealUploaded`); // the oldest
     await expect(rows).toHaveCount(6);
     const [stored] = localQuery<{ storage_path: string }>(
       `select d.storage_path from public.vault_documents d join public.clients c on c.id = d.client_id where c.name = '${CLIENT}'`,
@@ -187,6 +188,11 @@ test.describe.serial("the vault", () => {
     const html = await page.content();
     for (const leak of ["bank-statement-1.pdf", "Chase statement", "123456789", "123-45-6789", stored!.storage_path]) expect(html, leak).not.toContain(leak);
     await axe(page);
+    // fix round 1, M2: a page number past any offset the log can have shows no rows, not an error page
+    const far = await page.goto(`/clients/${clientId}/settings/vault-log?page=9999999999`);
+    expect(far?.status()).toBe(200);
+    await expect(page.getByText("No older entries.")).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Vault access log pages" }).getByRole("link", { name: "Newer entries" })).toBeVisible();
 
     for (const grant of [false, true]) {
       if (grant) await grantAccess(clientId, staffEmail, ["vault"]); // the vault grant opens items, not the log

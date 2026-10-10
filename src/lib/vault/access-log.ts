@@ -2,7 +2,8 @@ import { formatDateTime } from "@/lib/format";
 import { CLASS_LABELS, VALUE_LABELS, vaultActor } from "./files";
 
 // The vault access log screen (Funding Task 36, FR58), a row in words: when (the client's time zone), who, what (the item's class or kind
-// in plain words and its number, never a file name or a value), the action (a refusal with why) and the reason given. Pure.
+// in plain words and its number, never a file name or a value), where (the deal or contact it belongs to: a document's number restarts per
+// deal or contact, fix round 1 M1), the action (a refusal with why) and the reason given. Pure.
 
 export type AccessLogRow = {
   id: number;
@@ -15,6 +16,8 @@ export type AccessLogRow = {
   item_kind: string;
   item_class: string | null; // null: the item is no longer on file
   item_number: number | null;
+  deal_name: string | null; // the document's deal
+  contact_name: string | null; // the item's contact
 };
 
 export const ACCESS_WORDS = {
@@ -28,6 +31,8 @@ export const ACCESS_WORDS = {
   value: "Stored number",
   system: "System",
   noReason: "None given",
+  ownRecords: "The business's own records",
+  notOnFile: "No longer on file",
   newer: "Newer entries",
   older: "Older entries",
   link: "See the full vault access log",
@@ -60,6 +65,12 @@ function what(row: AccessLogRow): string {
   return `${name} ${row.item_number}`;
 }
 
+function where(row: AccessLogRow): string {
+  if (row.deal_name) return `Deal: ${row.deal_name}`;
+  if (row.contact_name) return `Contact: ${row.contact_name}`;
+  return row.item_class === null ? ACCESS_WORDS.notOnFile : ACCESS_WORDS.ownRecords;
+}
+
 function action(row: AccessLogRow): string {
   if (row.action === "failed_attempt") return `Refused: ${known(REFUSALS, row.refusal) ?? "not opened"}`;
   return known(ACTIONS, row.action) ?? row.action;
@@ -78,6 +89,7 @@ export function accessLogRows(rows: AccessLogRow[], emails: Map<string, string>,
     when: formatDateTime(row.created_at, timeZone),
     who: row.user_id === null && row.action === "dispose" ? ACCESS_WORDS.system : vaultActor(row.user_id, emails),
     what: what(row),
+    where: where(row),
     action: action(row),
     reason: reason(row),
   }));

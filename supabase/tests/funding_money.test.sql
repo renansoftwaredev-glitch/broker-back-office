@@ -641,7 +641,7 @@ select is(
               '66666666-6666-6666-6666-666666666666']],
   'payouts, clawbacks, returns and rule changes are audited, changed keys only; a section reference alone is not a money change');
 select is(
-  (select array_agg(array[action, after::text] order by id) from audit_log where action like 'money.deal_fees.%'),
+  (select array_agg(array[action, after::text] order by id) from audit_log where action = 'money.deal_fees.update'), -- Task 36: fee lines made are audited too
   array[array['money.deal_fees.update', '{"rate_bp": 999}'], array['money.deal_fees.update', '{"status": "invoiced", "invoice_ref": "changed"}'],
         array['money.deal_fees.update', '{"status": "paid", "paid_cents": 499500}'], array['money.deal_fees.update', '{"status": "void"}']],
   'every fee status change and the paid amount are audited');
