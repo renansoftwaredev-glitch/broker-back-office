@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(78);
+select plan(90);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -115,12 +115,13 @@ reset role;  -- superuser read
 select is((select action || ':' || object_id || ':' || after::text || ':' || actor_user_id from audit_log order by id desc limit 1),
   'workflow.published:' || (select w from fx) || ':{"version": 1}:55555555-5555-5555-5555-555555555555', 'publishing is audited with the version number');
 
--- three runs on version 1: r1 at a step version 2 keeps, r2 at a step it drops (waiting two days), r3 held by the engine
+-- three runs on version 1: r1 at a step version 2 keeps (its last lease expired), r2 at a step it drops (waiting two days),
+-- r3 held by the engine
 insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, node_id, next_run_at, locked_until)
   select f.a, f.w, v.id, k.id, 'contact', k.id, x.n, now() + x.wake, now() + x.lock
   from fx f
   join workflow_versions v on v.workflow_id = f.w and v.version = 1
-  join (values ('k', 'n_keep01', interval '0', null::interval), ('k2', 'n_gone01', interval '2 days', null), ('k3', 'n_keep01', interval '0', interval '1 minute'))
+  join (values ('k', 'n_keep01', interval '0', interval '-1 minute'), ('k2', 'n_gone01', interval '2 days', null), ('k3', 'n_keep01', interval '0', interval '1 minute'))
     x (who, n, wake, lock) on true
   join contacts k on k.first_name = x.who;
 update fx set r1 = (select e.id from enrollments e where e.contact_id = fx.k),
@@ -168,6 +169,8 @@ select is((select count(*) from enrollment_events where kind = 'moved'), 1::bigi
 select is(array(select v.version from fx f, unnest(array[f.r1, f.r2, f.r3]) with ordinality r (id, n)
                  join enrollments e on e.id = r.id join workflow_versions v on v.id = e.version_id order by r.n),
   array[2, 1, 1], 'r1 moves to version 2; r2''s step is gone and r3 is held by the engine, so both stay on version 1');
+select ok((select locked_until is null from enrollments where id = (select r1 from fx)),
+  'a moved run''s old lease is cleared, so an engine save from before the move is refused as stale');
 select is((select version || ':' || node_id || ':' || actor_user_id from enrollment_events where kind = 'moved'),
   '2:n_keep01:55555555-5555-5555-5555-555555555555', 'the moved event names the new version and who moved it');
 reset role;  -- superuser read
@@ -192,6 +195,27 @@ set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","a
 set local role authenticated;
 select is(enrollment_retry(array[(select r1 from fx)]), 0, 'assigned staff cannot retry either');
 select is(enrollment_remove(array[(select r2 from fx)]), 0, 'nor remove');
+
+-- M2, owner of agency 2 (MFA done): client A is out of reach
+reset role;
+set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
+set local role authenticated;
+select is(enrollment_retry(array[(select r1 from fx)]), 0, 'an owner of another agency retries none of A''s runs');
+select is(enrollment_skip(array[(select r1 from fx)]), 0, 'skips none');
+select is(enrollment_remove(array[(select r1 from fx), (select r2 from fx)]), 0, 'and removes none');
+select throws_ok($$select workflow_publish((select w from fx), now(), '{}')$$, '42501', null, 'nor publishes A''s workflow');
+select throws_ok($$select workflow_set_enabled((select w from fx), false)$$, '42501', null, 'nor switches it');
+select throws_ok($$select workflow_move_runs((select w from fx), true)$$, '42501', null, 'nor moves its runs');
+select throws_ok($$select workflow_restore_version((select w from fx), 1)$$, '42501', null, 'nor restores a version');
+select throws_ok($$select enrollment_start_manual((select wm from fx), (select k from fx))$$, '42501', null, 'nor starts a run');
+
+-- M, owner of agency 1, without MFA (aal1)
+reset role;
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+set local role authenticated;
+select is(enrollment_retry(array[(select r1 from fx)]), 0, 'an owner without MFA retries nothing');
+select is(enrollment_skip(array[(select r1 from fx)]), 0, 'skips nothing');
+select is(enrollment_remove(array[(select r1 from fx), (select r2 from fx)]), 0, 'and removes nothing');
 
 reset role;
 set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
