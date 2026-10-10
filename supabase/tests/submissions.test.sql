@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(248);
+select plan(254);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -822,6 +822,20 @@ insert into offers (client_id, submission_id, opportunity_id, amount_cents, publ
   select u.client_id, u.id, u.opportunity_id, 4400000, now(), d.id, now()
   from submissions u join vault_documents d on d.opportunity_id = u.opportunity_id
   where u.opportunity_id = (select id from opportunities where name = 'deal_d');
+-- fix round 2, N2: client D's time zone is one whose date differs from UTC's at this very moment: UTC+14 from 10:00 UTC, else UTC-11 (no
+-- daylight saving in either). D gets a link and two published offers: one that expired yesterday in D's zone and one that expires on D's
+-- today. At any hour exactly one of them is on the other side of UTC's date, so reading UTC's date in place of D's changes an answer.
+update clients set timezone = case when extract(hour from now() at time zone 'UTC') >= 10 then 'Pacific/Kiritimati' else 'Pacific/Pago_Pago' end
+where name = 'D';
+insert into offers (client_id, submission_id, opportunity_id, amount_cents, published_at, disclosure_document_id, disclosure_sent_at, expires_on)
+  select u.client_id, u.id, u.opportunity_id, v.amount, now(), d.id, now(), (now() at time zone c.timezone)::date + v.days
+  from submissions u
+  join vault_documents d on d.opportunity_id = u.opportunity_id
+  join clients c on c.id = u.client_id,
+  (values (4910000, -1), (4920000, 0)) v (amount, days)
+  where u.opportunity_id = (select id from opportunities where name = 'deal_d');
+insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at)
+  select o.client_id, o.contact_id, o.id, sha256(convert_to('t25-d', 'UTF8')), now() + interval '14 days' from opportunities o where o.name = 'deal_d';
 
 create temp table t as
 select
@@ -841,6 +855,10 @@ select
   (select id from offers where amount_cents = 4710000) as withdrawn_draft,
   (select id from submission_stips where title = 'Stip declined') as stip_declined,
   (select id from submission_stips where title = 'Stip t25') as stip_t25,
+  (select id from clients where name = 'D') as d,
+  sha256(convert_to('t25-d', 'UTF8')) as d_token,
+  (select id from offers where amount_cents = 4910000) as d_expired,
+  (select id from offers where amount_cents = 4920000) as d_today,
   sha256(convert_to('t25-revoked', 'UTF8')) as revoked,
   sha256(convert_to('t25-expired', 'UTF8')) as expired_link,
   (select id from offers where amount_cents = 4000000) as with_disclosure,
@@ -926,6 +944,16 @@ select ok((select x ->> 'storage_path' = (select path from t) and x ->> 'wrapped
 select is((select count(*) from vault_access_log where item_id = (select disclosure from t) and user_id is null), 0::bigint,
   '... and reading it logs nothing: only the open, once the client can get the file, counts for FR48');
 select throws_ok($$select link_disclosure_key(a, token, unpublished) from fx, t$$, '22023', 'offer not found', 'the key read refuses the same offers, the same way');
+-- fix round 2, N2: the client's date decides, whatever UTC's date is at this hour
+select isnt((select (now() at time zone c.timezone)::date from clients c where c.name = 'D'), (now() at time zone 'UTC')::date,
+  'N2: client D''s date differs from UTC''s right now');
+select throws_ok($$select link_disclosure_key(d, d_token, d_expired) from t$$, '22023', 'offer not found',
+  'an offer that expired yesterday in the client''s zone is not opened ...');
+select lives_ok($$select link_disclosure_key(d, d_token, d_today) from t$$, '... and one expiring on the client''s today is');
+select lives_ok($$select link_disclosure_open(d, d_token, d_today) from t$$, 'the client opens it');
+select throws_ok($$select link_offer_choice(d, d_token, d_expired, 'declined', 'ua') from t$$, '22023', 'offer not found',
+  'the expired one is not chosen ...');
+select lives_ok($$select link_offer_choice(d, d_token, d_today, 'declined', 'ua') from t$$, '... and the one expiring on the client''s today is');
 select throws_ok($$select link_offer_choice(a, token, with_disclosure, 'accepted', 'ua') from fx, t$$, '22023', 'Open the disclosure first.',
   'an offer with a disclosure cannot be chosen until the client opened it through the link; a staff download does not count (FR48)');
 select ok((select x ->> 'storage_path' = (select path from t) and x ->> 'wrapped_key' = 'AQI=' and x ->> 'kek_version' = 'v1'

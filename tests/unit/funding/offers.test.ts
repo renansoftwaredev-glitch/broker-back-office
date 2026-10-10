@@ -538,7 +538,8 @@ describe("POST /d/[token]/offers", () => {
       figures: offerView({ ...MCA, id: 9, lender: "L", disclosure_document_id: 31, client_choice: null, expired: false }).figures, // M10: only now
     });
     for (const fn of ["rpc.link_disclosure_key", "rpc.link_disclosure_open"]) expect(adminFake.one(fn).payload).toEqual({ p_client_id: 7, p_token_hash: tokenHash(TOKEN), p_offer_id: 9 });
-    expect(adminFake.calls.map((c) => c.key)).toEqual(["document_links.select", "rpc.link_disclosure_key", "rpc.link_disclosure_open", "offers.select"]);
+    // fix round 2, N1: the figures are read before the open is logged, so the log is the last step before the answer
+    expect(adminFake.calls.map((c) => c.key)).toEqual(["document_links.select", "rpc.link_disclosure_key", "offers.select", "rpc.link_disclosure_open"]);
   });
 
   test("fix round 1, M1: when the key does not open or the URL cannot be signed, nothing is logged as opened and the client is told to try again", async () => {
@@ -549,6 +550,16 @@ describe("POST /d/[token]/offers", () => {
     const response = await posted({ offerId: 9, action: "disclosure" });
     expect([response.status, await response.json()]).toEqual([500, { error: "Try again" }]);
     expect(adminFake.all("rpc.link_disclosure_open")).toEqual([]); // FR48's "opened" is never written for a disclosure the client did not get
+  });
+
+  test("fix round 2, N1: when the figures cannot be read, nothing is logged as opened and the client is told to try again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    adminFake.ok("document_links.select", LIVE);
+    adminFake.ok("rpc.link_disclosure_key", OPENED);
+    adminFake.fail("offers.select", failure("57014", "canceling statement due to statement timeout"));
+    const response = await posted({ offerId: 9, action: "disclosure" });
+    expect([response.status, await response.json()]).toEqual([500, { error: "Try again" }]);
+    expect(adminFake.all("rpc.link_disclosure_open")).toEqual([]);
   });
 
   test("fix round 1, M5: a database failure is 500, and the log has its code only: never the token or the database's text", async () => {

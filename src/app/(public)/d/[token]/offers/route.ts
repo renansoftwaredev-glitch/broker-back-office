@@ -15,9 +15,9 @@ const body = z.discriminatedUnion("action", [
 type Opened = { document_id: number; class: VaultClass; storage_path: string; wrapped_key: string; kek_version: string };
 
 // The client's offers on the link (Funding Task 25, rulings FR47, FR48), bound to the token's hash. "disclosure": the disclosure's key is
-// read (link_disclosure_key), opened and its URL signed; then the open is logged (link_disclosure_open, FR48's "opened"), and only then
-// the browser gets a 60-second URL of the sealed file, its data key, the context it was sealed under and the offer's figures, which the page
-// shows after the disclosure (fix round 1: M1, a key that does not open logs no open; M10). "choose": the client's choice once, with the
+// read (link_disclosure_key), opened, its URL signed and the offer's figures read; then the open is logged (link_disclosure_open, FR48's
+// "opened"), and only then the browser gets a 60-second URL of the sealed file, its data key, the context it was sealed under and the
+// figures, which the page shows after the disclosure (fix round 1: M1, M10; fix round 2, N1: nothing that fails logs an open). "choose": the client's choice once, with the
 // browser's user agent (link_offer_choice); acceptance itself happens with the lender. A refusal the client can act on is answered in the page's words (400);
 // every other refusal, a dead link and a body that is not one of these is Not found.
 export async function POST(request: Request, { params }: RouteContext<"/d/[token]/offers">) {
@@ -34,10 +34,11 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
       const opened = data as Opened;
       const key = await openDataKey(fromBase64(opened.wrapped_key), opened.kek_version);
       const url = await signedDownload(link.clientId, opened.storage_path);
+      const figures = await linkOfferFigures(db, link, input.data.offerId);
+      // the log is the last step before the answer: anything that fails before it leaves no "opened" (fix round 2, N1)
       const { error: logError } = await db.rpc("link_disclosure_open", args);
       if (logError?.code === "22023") return linkNotFound(); // the offer left the link in between
       if (logError) throw Object.assign(new Error("Could not log a disclosure"), { code: logError.code });
-      const figures = await linkOfferFigures(db, link, input.data.offerId);
       return linkReply({ url, key: toBase64(key), context: toBase64(documentContext(opened.document_id, opened.class)), figures });
     }
     const { error } = await db.rpc("link_offer_choice", {
