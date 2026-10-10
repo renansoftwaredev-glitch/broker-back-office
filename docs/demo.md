@@ -1,6 +1,6 @@
 # Demo workspace
 
-A local workspace to show prospects: five sample businesses filled with realistic, clearly fictional data, including an example of a custom build. It runs on your own machine against the local Supabase. The seed enforces that with two checks before it makes any request: `NEXT_PUBLIC_SUPABASE_URL` must be `http` on `localhost`, `127.0.0.1` or `[::1]` at the API port in `supabase/config.toml` (54321), and the running local stack (`npx supabase status`) must print the same service-role key as your environment. A hosted project is therefore refused, and so is a hosted key behind a local-looking address. What the checks cannot see is a tunnel or port forward that sends that exact address, with the local key, on to another database: never set one up while you seed.
+A local workspace to show prospects: six sample businesses filled with realistic, clearly fictional data, including an example of a custom build and a funding brokerage with its lenders, document link, vault and money. It runs on your own machine against the local Supabase. The seed enforces that with two checks before it makes any request: `NEXT_PUBLIC_SUPABASE_URL` must be `http` on `localhost`, `127.0.0.1` or `[::1]` at the API port in `supabase/config.toml` (54321), and the running local stack (`npx supabase status`) must print the same service-role key as your environment. A hosted project is therefore refused, and so is a hosted key behind a local-looking address. What the checks cannot see is a tunnel or port forward that sends that exact address, with the local key, on to another database: never set one up while you seed.
 
 ## The rule
 
@@ -14,12 +14,12 @@ Not in the demo because it is not built or cannot be shown honestly: sending or 
 
 ## Seed, reset, sign in
 
-Needs the local Supabase (`npx supabase start`) and `.env.local` (see the README).
+Needs the local Supabase (`npx supabase start`) and `.env.local` (see the README), with `VAULT_KEK_V1` in it: the funding client's vault documents are sealed with that local key. Without it the seed stops, before it changes anything, with "Set VAULT_KEK_V1 in .env.local to seed vault documents" (For Renan 6 in the funding plan says how to add it; the value is never printed).
 
 | Command | Does |
 | --- | --- |
 | `npm run demo:seed` | Builds the workspace "Trifecta Demo". Stops with a message if it already exists. |
-| `npm run demo:reset` | Deletes the demo workspace (its clients and everything under them) and builds it again, with fresh dates, a new password and a new authenticator. |
+| `npm run demo:reset` | Deletes the demo workspace (its clients, everything under them and their vault files in Storage) and builds it again, with fresh dates, a new password and a new authenticator. The demo agency is exempt from the 5-year authorization hold (only the service role can flag an agency as demo), and the seed sets no legal hold, so a reset always goes through. |
 
 Both stop before touching anything unless the two checks above pass (they need `npx supabase start` to be running). A refusal names the host or says to start local Supabase; it never prints a key.
 
@@ -40,10 +40,11 @@ The demo agency can stay in your local database while you work: `npm run test:e2
 - Every price and value is sample data, picked near the pack's own ROI inputs (average repair, replacement system, plan price, fee per retained client) or the sales kit's tiers (Starter $497 + $1,500, Growth $1,497 + $2,500, Complete $2,997 + $5,000). The comments in `scripts/demo-data.ts` say where each came from. They are not real contracts.
 - The packs hold no list of lead sources, so each client's sources (Google Ads, Referral, Storm canvassing, Cold email, and so on) are defined in `scripts/demo-data.ts`.
 - Each client is created through the same database function as the new-client form (`create_client_with_pack`, with the loaded pack's version, 1), called as the signed-in demo owner, so the pack's pipelines, fields, tags, segments and checklists are exactly what a real client gets.
+- The funding client's lenders are fictional and end in "(Demo)"; every criterion says "Demo data, not a real lender". Its people, businesses, amounts, offers, fees and commissions are made up too. The authorization texts are titled "(demo text)" and carry no counsel-reviewed date: they are not reviewed legal wording. Every vault document is the same one-page PDF reading "Demo placeholder", sealed with your local `VAULT_KEK_V1` as the app seals an upload. Nothing in it promises funding or approval.
 
 ## What each client shows today
 
-All five have 24 to 30 contacts (some created this week by hand, some imported earlier, spread over several sources), deals in every open stage of the main pipeline plus deals won this month and one or more lost, tasks due today, overdue and done, timeline notes with the stage changes that led to each deal's stage, email and SMS marketing consents (one contact has opted out), and the pack's custom fields filled in.
+All six have 24 to 30 contacts (some created this week by hand, some imported earlier, spread over several sources), deals in every open stage of the main pipeline plus deals won this month and one or more lost, tasks due today, overdue and done, timeline notes with the stage changes that led to each deal's stage, email and SMS marketing consents (one contact has opted out), and the pack's custom fields filled in.
 
 | Client | Pack, time zone | Shows |
 | --- | --- | --- |
@@ -52,8 +53,24 @@ All five have 24 to 30 contacts (some created this week by hand, some imported e
 | Summit Roofing (Demo) | Roofing, Denver | **A custom build on top of the pack: "we build your CRM around you".** An extra pipeline "Insurance supplements" (Supplement needed, Photos and measurements sent, Adjuster reviewing, Approved, Denied) with eight deals, three extra fields (Supplement claim number, Carrier as a dropdown, Approved supplement amount in dollars) and two extra tags (supplement in progress, supplement approved), next to the pack's own Retail sales, Production and Insurance claim pipelines. Also **a renewal coming up**: the billing term ends in 20 days, so HQ shows "Renewal due". 30 contacts, 32 deals. |
 | Hartley & Cole Law (Demo) | Law firm, New York | **A client still onboarding.** Billing started 15 business days ago and there is no go-live date, so HQ shows "Onboarding slow". 24 contacts, 22 deals: all nine open stages of Intake (conflict check, consultation, engagement letter), plus Long-cycle nurture, Past client / referral and Referral partners. Practice area, fee type, conflict status and statute-of-limitations dates. |
 | Trifecta (Demo) | AI agency, Chicago | **The agency's own pipeline.** 26 contacts (prospects and the owners of the four demo clients), 29 deals: every open stage of Sales (Sourced to Contract out) and of Onboarding (Paid to Soft launch), won and lost deals, and the other four demo clients again (Hartley & Cole in Build, the three live ones as Live, with a renewal and support tickets for two of them). Stage checklists added to three deals as the "add checklist" button does. Proposal, pricing and A2P fields. No billing record: HQ shows "No billing record" and no flags. |
+| Trifecta Funding (Demo) | Funding, New York | **The funding brokerage, end to end.** See "The funding client" below. 26 contacts, 24 deals. No billing record (Trifecta's own business), so HQ shows "No billing record" and one flag: "Funding files stuck". |
 
-On the Agency HQ page this adds up to one client with a payment problem, one renewal in the next 30 days, three clients needing attention, a monthly recurring revenue tile (sample fees), new leads this week and deals won this month.
+On the Agency HQ page this adds up to one client with a payment problem, one renewal in the next 30 days, four clients needing attention, a monthly recurring revenue tile (sample fees), new leads this week and deals won this month.
+
+## The funding client
+
+Trifecta Funding (Demo) is built with the app's own functions, in the order a broker works a file (the same path as `tests/e2e/funding-hq.spec.ts`), so every gate the app enforces was passed, not skipped:
+
+- **Lenders.** Three fictional lenders: Example Capital (Demo), active, with its signed agreement in the vault and a 3% commission rule on term loans; Sample Funding (Demo), active, which bans double funding; Placeholder Bank (Demo), paused, so matching leaves it out. Each has criteria per product, every one sourced "Demo data, not a real lender", and an agreement whose other terms read "not stated". Next to them, the **program directory**: the 19 real, public lender programs from the research, loaded as the Programs page's reload loads them, each shown as "Not applied yet". They are real programs Trifecta has not applied to, not demo lenders, and no figure in the demo is theirs.
+- **State rules.** The research's state disclosure rules, loaded for the demo agency as "Load the rules from the research" does.
+- **A deal in every open stage of Business funding**, three lost ones, two personal funding deals and six business credit deals (three made fundable).
+- **One funded deal, "Expansion term loan" ($50,000 term loan, Example Capital).** A document link asked for the bank statements and the five authorizations (electronic records, sharing with the lender, a soft credit check, the application and the fee terms), each naming Example Capital (Demo); the client agreed to each and uploaded the statements, which staff accepted; the package passed its check and was marked sent; the lender's offer was recorded with its disclosure, the client opened the disclosure on the link and accepted the offer, staff recorded the lender's acceptance, moved the deal to Closing, stored the funding confirmation and marked it funded today. Mark funded made the $5,000 fee line (10% of the $50,000 disbursed, status "to invoice") and the expected $1,500 commission due in 30 days. Funding HQ shows $50,000 funded this month and this year, fees outstanding $5,000 (owners and admins), the documents tile at 1 of 1 and Example Capital's scorecard.
+- **One stuck file**: "Inventory for the busy season", 8 days in Docs Needed, listed under Funding HQ's "Stuck files". Every other open funding file entered its stage within the last week.
+- **One open document link**, on the funded deal. Its token is never printed or kept, so the link itself cannot be opened; the deal's Documents panel shows what it asked for and what came in.
+- **Five vault documents**, all "Demo placeholder" PDFs: two signed lender agreements, the client's bank statements, the lender's disclosure and the funding confirmation.
+- **Readiness**: the personal funding deal "Debt consolidation" has its contact's readiness inputs, so its checklist shows real counts; the business credit deal "Tier 2 accounts" has the business inputs and **two tradelines, each verified on a dated, sourced report**, so its Tier 2 checklist is open.
+
+The demo staff member is not assigned to this client.
 
 ## The team
 

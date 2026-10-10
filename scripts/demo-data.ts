@@ -1,13 +1,19 @@
 // Sample data for the demo workspace (npm run demo:seed, scripts/seed-demo.ts), as pure functions of a seed and "now".
-// The same seed, packs and instant always give the same plan; nothing here reads the clock, the environment or the database.
+// The same seed, packs and instant always give the same plan; nothing here reads the clock, the environment or the database. (The vault
+// helpers at the end draw random keys and IVs, as the app's own sealing does.)
 //
 // EVERYTHING BELOW IS SAMPLE DATA. The people are made up; emails are @example.com; phone numbers are in the reserved fictional range
 // 555-0100 to 555-0199 (libphonenumber still calls them valid, so the app's phone check accepts them: tests/unit/scripts/demo-data.test.ts).
 // Prices and values are labelled where they are chosen. Every date is computed from `now` in the client's own time zone, so a reset
 // always looks fresh: new leads this week, deals won this month, tasks due today, tasks overdue by days, billing dates around today.
+// The funding demo's lenders end in "(Demo)" and are fictional; every one of their figures is demo data.
 import { checklistTasks } from "@/lib/checklists";
+import type { TablesInsert } from "@/lib/database.types";
+import type { ReadinessInputs } from "@/lib/funding/readiness";
 import type { PackDefinition } from "@/lib/packs/schema";
 import { addDays, localDate, localPeriod, wallClockToIso } from "@/lib/time";
+import { fromBase64, seal } from "@/lib/vault/crypto";
+import { documentContext, type VaultClass } from "@/lib/vault/files";
 
 // ---------------------------------------------------------------- the plan
 
@@ -71,6 +77,64 @@ export type CustomBuild = {
   tags: string[];
 };
 
+// A fictional lender of the funding demo (Funding Tasks 18 to 21). Its criteria are one row per product (FR41), each value sourced
+// DEMO_SOURCE; its agreement states only `terms` (the rest reads "not stated"), with a placeholder signed file when `signedFile`.
+export type DemoLender = {
+  name: string;
+  class: "term" | "mca" | "bank_sba";
+  status: "active" | "paused"; // inserted with it: the status guard refuses a later direct write (Task 21)
+  channel: "portal" | null;
+  portalUrl: string | null;
+  bansDoubleFunding: boolean;
+  turnTimeHours: number | null;
+  criteria: { product: string; values: Partial<TablesInsert<"lender_criteria">> }[];
+  agreement: {
+    signedOn: string;
+    signedFile: boolean;
+    terms: { notice_days?: number; term_months?: number; auto_renew?: boolean; clawback_days?: number };
+    commission: { product: string; rate_bp: number; basis: "funded_amount"; payout_days: number } | null;
+  };
+};
+
+type AuthText = { title: string; body: string };
+
+// What the funding demo adds on top of the client's contacts and deals (Funding Task 35); deals and contacts by index. The seed writes it
+// through the app's own functions, as the demo owner where a member would act and as the link's routes do for the client.
+export type DemoFunding = {
+  verifiedOn: string; // the day every demo criterion is "verified"
+  lenders: DemoLender[];
+  texts: Record<"e_records" | "data_sharing" | "credit_pull" | "application" | "fee_terms", AuthText>; // published by the owner
+  // The deal taken through every gate (tests/e2e/funding-hq.spec.ts): the link with the documents and the five authorizations naming the
+  // lender (FR28), the package and its send, the lender's offer with its disclosure opened on the link before the client's choice (FR47,
+  // FR48), accepted before funded (FR46b), then the funding confirmation and Mark funded (the fee line and the commission, Task 26).
+  funded: {
+    deal: number;
+    lender: string;
+    product: string;
+    fundedCents: number;
+    netDisbursedCents: number;
+    documents: { title: string; class: "bank_statement" }[]; // the client uploads them on the link
+    offer: {
+      amount_cents: number;
+      net_disbursed_cents: number;
+      total_repayment_cents: number;
+      term_months: number;
+      payment_cents: number;
+      payment_frequency: string;
+      rate_text: string;
+      personal_guarantee: boolean;
+      expires_on: string;
+      basis_amount_cents: number;
+    };
+  };
+  readiness: { contact: number; inputs: ReadinessInputs }[]; // save_readiness_inputs (FR38)
+  // two tradelines of the business credit deal, each with a verified report that has a date and a source (FR34)
+  tradelines: {
+    deal: number;
+    rows: { vendor: string; type: "net_terms" | "fleet"; approvedOn: string; limitCents: number; terms: string; bureau: "dnb" | "experian"; seenOn: string; source: string }[];
+  };
+};
+
 export type DemoClient = {
   key: string;
   name: string;
@@ -85,6 +149,7 @@ export type DemoClient = {
   notes: DemoNote[];
   consents: DemoConsent[];
   billing: DemoBilling | null;
+  funding?: DemoFunding;
 };
 
 // ---------------------------------------------------------------- random numbers and time
@@ -461,13 +526,84 @@ const FLAVORS: Record<string, Flavor> = {
       };
     },
   },
+
+  // Funding demo (Funding Task 35). Copy a client may read passes the claims check (no promise, no tool name): the unit test reads it all.
+  funding: {
+    sources: ["Referral", "Referral", "Accountant referral", "Accountant referral", "Website form", "Website form", "Google Business Profile", "Past client", "LinkedIn", "Bank referral"],
+    repeatTags: ["prospect", "client", "past_client", "renewal"],
+    leadTag: "lead",
+    stageTags: { "business_funding/closing": "client", "business_credit/fundable": "client" },
+    notes: [
+      "Sent the document link. Asked for three months of business bank statements, all pages.",
+      "Prefers email. The bookkeeper sends the statements.",
+      "Walked through the fee terms before the link went out.",
+      "Two existing positions in the statements, so the lender list is shorter.",
+      "Asked how long it takes. Told them each lender sets its own timeline.",
+      "Deposits are steady; the lowest month was January.",
+      "Waiting on the signed application before matching.",
+    ],
+    tasks: ["Send the document link", "Review the bank statements", "Check existing positions in the statements", "Confirm the state of the business", "Follow up on the missing statements", "Call the client about the offer", "Ask for the year-to-date P&L"],
+    contactCustom: ({ r }) => ({
+      purpose_of_funds: pick(r, ["Business", "Business", "Business", "Personal"]),
+      referral_source: pick(r, ["Existing client", "Accountant", "Bank branch", "Industry peer"]),
+      lead_source_detail: pick(r, ["Asked about working capital", "Filled in the website form", "Called after a referral", "Asked about building business credit"]),
+    }),
+    // SAMPLE figures, all fictional: amounts requested are the deal values; revenue, deposits and income are picked in round thousands.
+    dealCustom: ({ r, clock }, d) => {
+      const state = pick(r, ["NY", "NJ", "PA", "GA", "FL", "NC"]);
+      const credit = pick(r, ["600-649", "650-699", "700-749", "750 and up"]);
+      if (d.pipeline === "personal_funding") {
+        return {
+          product: /consolidation/i.test(d.label) ? "Consolidation loan" : "Personal loan",
+          amount_requested: d.dollars,
+          use_of_funds: d.label,
+          state,
+          annual_income_stated: int(r, 55, 140) * 1000,
+          monthly_debt_stated: int(r, 6, 30) * 100,
+          credit_range_stated: credit,
+        };
+      }
+      if (d.pipeline === "business_credit") {
+        return {
+          entity_type: pick(r, ["LLC", "Corporation"]),
+          state,
+          months_in_business: int(r, 3, 36),
+          ...(reached(d.stage, "reporting_verified", "tier_2", "fundable") && { dnb_found: true, dnb_report_on: clock.ago(int(r, 5, 25)) }),
+        };
+      }
+      return {
+        product: pick(r, ["Term loan", "Term loan", "Line of credit", "Equipment", "Merchant cash advance"]),
+        amount_requested: d.dollars,
+        use_of_funds: d.label,
+        entity_type: pick(r, ["LLC", "LLC", "Corporation", "S corporation"]),
+        state,
+        industry: pick(r, ["Restaurant", "Auto repair", "Landscaping", "Dental practice", "Retail", "Trucking"]),
+        months_in_business: int(r, 8, 120),
+        monthly_revenue_stated: int(r, 15, 90) * 1000,
+        credit_range_stated: credit,
+        ...(!reached(d.stage, "new_application", "pre_qualified", "docs_needed") && {
+          avg_monthly_deposits: int(r, 14, 80) * 1000,
+          lowest_monthly_deposits: int(r, 8, 14) * 1000,
+          nsfs_90d: int(r, 0, 2),
+          positions: int(r, 0, 1),
+        }),
+      };
+    },
+  },
 };
 
 // ---------------------------------------------------------------- the clients
 
-// pipeline, stage, value in dollars, label, and optionally `who` (deals with the same `who` share one contact) and `lastMonth` (a won deal
-// closed before this month). Every value is SAMPLE data, picked near the pack's own ROI inputs (average ticket, replacement system, plan price).
-type Row = readonly [pipeline: string, stage: string, dollars: number, label: string, opts?: { who?: string; lastMonth?: boolean }];
+// pipeline, stage, value in dollars, label, and optionally `who` (deals with the same `who` share one contact), `lastMonth` (a won deal
+// closed before this month), `stuckDays` (an open deal that entered its stage at noon that many days ago) and `custom` (fields that replace
+// the flavor's). Every value is SAMPLE data, picked near the pack's own ROI inputs (average ticket, replacement system, plan price).
+type Row = readonly [
+  pipeline: string,
+  stage: string,
+  dollars: number,
+  label: string,
+  opts?: { who?: string; lastMonth?: boolean; stuckDays?: number; custom?: Record<string, unknown> },
+];
 
 type Spec = {
   key: string;
@@ -481,6 +617,9 @@ type Spec = {
   deals: Row[];
   customBuild?: CustomBuild;
   billing: (today: string) => DemoBilling | null;
+  mainPipeline?: string; // whose first two open stages take this week's new leads; the pack's first pipeline when not set
+  openWithinDays?: number; // open deals were made at most this many days ago (default 30), stuck ones aside
+  funding?: (clock: Clock, deals: DemoDeal[]) => DemoFunding;
 };
 
 // SAMPLE fees: the sales kit's own tiers (docs/offers/starter), not real contracts. Starter $497 + $1,500, Growth $1,497 + $2,500,
@@ -520,6 +659,157 @@ const SUPPLEMENTS: CustomBuild = {
   ],
   tags: ["supplement_in_progress", "supplement_approved"],
 };
+
+// ---------------------------------------------------------------- the funding demo (Funding Task 35, funding only: ruling FR55)
+
+/** The source of every demo lender criterion (Task 21's lenders e2e uses the same words). */
+export const DEMO_SOURCE = "Demo data, not a real lender";
+
+// The funded deal's facts, which Example Capital's term loan criteria fit (SAMPLE, fictional).
+const FUNDED_DEAL = {
+  product: "Term loan",
+  amount_requested: 50000,
+  use_of_funds: "Expansion term loan",
+  entity_type: "LLC",
+  state: "NY",
+  industry: "Bakery",
+  months_in_business: 48,
+  monthly_revenue_stated: 60000,
+  credit_range_stated: "700-749",
+  avg_monthly_deposits: 58000,
+  lowest_monthly_deposits: 41000,
+  nsfs_90d: 0,
+  positions: 0,
+};
+
+// The five texts the funded deal's link asks the client to agree to, published by the demo owner. Marked as demo text: none of them was
+// reviewed by counsel (the authorization texts page says so too: no "counsel reviewed on" date).
+const DEMO_TEXTS: DemoFunding["texts"] = {
+  e_records: { title: "Electronic records (demo text)", body: "I agree to get the records of my file electronically." },
+  data_sharing: { title: "Sharing your file with lenders (demo text)", body: "I agree that my application and bank statements may be shared with the lenders named here." },
+  credit_pull: { title: "Credit check (demo text)", body: "I agree that the lenders named here may check my credit in the way named here." },
+  application: { title: "Your application (demo text)", body: "I agree that my application for the product named here may be sent to the lenders named here." },
+  fee_terms: { title: "Fee terms (demo text)", body: "I agree to the fee terms I was given before this page." },
+};
+
+function fundingPlan(clock: Clock, deals: DemoDeal[]): DemoFunding {
+  const deal = (label: string) => {
+    const i = deals.findIndex((d) => d.name.startsWith(`${label}: `));
+    return i >= 0 ? i : fail(`funding: no deal ${label}`);
+  };
+  const asOf = clock.ago(2);
+  return {
+    verifiedOn: clock.ago(14),
+    // Three fictional lenders (SAMPLE criteria and terms). Example Capital takes the funded deal; Sample Funding bans double funding;
+    // Placeholder Bank is paused, so matching leaves it out (FR40).
+    lenders: [
+      {
+        name: "Example Capital (Demo)",
+        class: "term",
+        status: "active",
+        channel: "portal",
+        portalUrl: "https://portal.example.com",
+        bansDoubleFunding: false,
+        turnTimeHours: 24,
+        criteria: [
+          {
+            product: "Term loan",
+            values: { min_months: 24, min_score: 640, min_monthly_revenue_cents: 2_500_000, max_amount_cents: 25_000_000, pull_type: "soft", required_documents: ["bank_statement"] },
+          },
+        ],
+        // the extra-fee and clawback terms are not stated: a fee line is made (not stated does not bar it) and the clawback reads "not stated"
+        agreement: { signedOn: clock.ago(120), signedFile: true, terms: { notice_days: 30, term_months: 24 }, commission: { product: "Term loan", rate_bp: 300, basis: "funded_amount", payout_days: 30 } },
+      },
+      {
+        name: "Sample Funding (Demo)",
+        class: "mca",
+        status: "active",
+        channel: null,
+        portalUrl: null,
+        bansDoubleFunding: true,
+        turnTimeHours: null,
+        criteria: [{ product: "Merchant cash advance", values: { min_months: 6, min_avg_deposits_cents: 1_500_000, max_positions: 1, pull_type: "soft" } }],
+        agreement: { signedOn: clock.ago(60), signedFile: true, terms: { auto_renew: true, clawback_days: 90 }, commission: null },
+      },
+      {
+        name: "Placeholder Bank (Demo)",
+        class: "bank_sba",
+        status: "paused",
+        channel: null,
+        portalUrl: null,
+        bansDoubleFunding: false,
+        turnTimeHours: null,
+        criteria: [{ product: "Line of credit", values: { min_months: 24, min_score: 680, min_annual_revenue_cents: 25_000_000, pull_type: "hard" } }],
+        agreement: { signedOn: clock.ago(300), signedFile: false, terms: {}, commission: null },
+      },
+    ],
+    texts: DEMO_TEXTS,
+    funded: {
+      deal: deal("Expansion term loan"),
+      lender: "Example Capital (Demo)",
+      product: "Term loan",
+      fundedCents: 5_000_000,
+      netDisbursedCents: 5_000_000, // the fee line's base: 10% of it is the $5,000 fee (DEFAULT_FEE_BP)
+      documents: [{ title: "Business bank statements, last 3 months", class: "bank_statement" }],
+      // the lender's offer as staff record it (SAMPLE figures)
+      offer: {
+        amount_cents: 5_000_000,
+        net_disbursed_cents: 5_000_000,
+        total_repayment_cents: 6_150_000,
+        term_months: 18,
+        payment_cents: 341_667,
+        payment_frequency: "Monthly",
+        rate_text: "Total cost of 23% over 18 months, as the lender states it (demo figure)",
+        personal_guarantee: true,
+        expires_on: addDays(clock.today, 14),
+        basis_amount_cents: 5_000_000,
+      },
+    },
+    readiness: [
+      {
+        contact: deals[deal("Debt consolidation")]!.contact,
+        inputs: {
+          personal: {
+            total_utilization: { value: 0.24, as_of: asOf },
+            max_card_utilization: { value: 0.41, as_of: asOf },
+            open_negative_items: { value: 0, as_of: asOf },
+            report_reviewed_on: { value: asOf, as_of: asOf },
+            open_errors: { value: 1, as_of: asOf },
+            hard_inquiries_12m: { value: 2, as_of: asOf },
+            recent_accounts: { value: 1, as_of: asOf },
+          },
+        },
+      },
+      {
+        contact: deals[deal("Tier 2 accounts")]!.contact,
+        inputs: {
+          business: {
+            entity: { value: true, as_of: asOf },
+            ein: { value: true, as_of: asOf },
+            bank_account: { value: true, as_of: asOf },
+            address_phone_consistent: { value: true, as_of: asOf },
+            duns_issued: { value: true, as_of: asOf },
+            payments_past_terms: { value: 0, as_of: asOf },
+            years_in_business: { value: 2, as_of: asOf },
+          },
+        },
+      },
+    ],
+    tradelines: {
+      deal: deal("Tier 2 accounts"),
+      rows: [
+        {
+          vendor: "Sample Office Supply (Demo)", type: "net_terms", approvedOn: clock.ago(80), limitCents: 150_000, terms: "Net 30", bureau: "dnb", seenOn: clock.ago(21),
+          source: "Demo data: a sample D&B business report",
+        },
+        {
+          vendor: "Example Fleet Fuel (Demo)", type: "fleet", approvedOn: clock.ago(75), limitCents: 250_000, terms: "Net 15", bureau: "experian", seenOn: clock.ago(19),
+          source: "Demo data: a sample Experian business report",
+        },
+      ],
+    },
+  };
+}
 
 const SPECS: Spec[] = [
   {
@@ -665,6 +955,39 @@ const SPECS: Spec[] = [
       ["support", "triaged", 0, "Summit Roofing (Demo): add storm-season greeting", { who: "summit" }], ["support", "in_progress", 0, "Northside Heating & Air (Demo): update after-hours greeting", { who: "northside" }],
     ],
   },
+  {
+    key: "funding",
+    name: "Trifecta Funding (Demo)",
+    pack: "funding",
+    timeZone: "America/New_York",
+    office: { name: "Main office", address: "500 Meridian Avenue, Suite 900", area: "212" },
+    areas: ["212", "646", "917", "718"],
+    counts: { fresh: 6, recent: 9, old: 11, imported: 5 },
+    maxOverdue: 3,
+    billing: () => null, // Trifecta's own funding business is not a billed client
+    mainPipeline: "business_funding",
+    openWithinDays: 6, // so only the stuck deal shows on Funding HQ as stuck (more than 7 days in a stage)
+    // SAMPLE amounts requested, in dollars (all fictional). Business funding: a deal in every open stage, the stuck one 8 days in Docs
+    // Needed, the one taken through every gate to Funded (it starts at Matching), and three lost. Business credit: a deal at Tier 2 with
+    // two verified tradelines and three files made fundable (won: business credit is not a funding pipeline, so no Mark funded applies).
+    deals: [
+      ["business_funding", "new_application", 35000, "Working capital"], ["business_funding", "new_application", 60000, "Equipment purchase"],
+      ["business_funding", "pre_qualified", 40000, "Second location"],
+      ["business_funding", "docs_needed", 45000, "Inventory for the busy season", { stuckDays: 8 }], ["business_funding", "docs_needed", 25000, "Truck down payment"],
+      ["business_funding", "docs_complete", 55000, "Kitchen remodel"], ["business_funding", "in_review", 30000, "Payroll bridge"],
+      ["business_funding", "matching", 50000, "Expansion term loan", { custom: FUNDED_DEAL }], ["business_funding", "matching", 20000, "Equipment upgrade"],
+      ["business_funding", "submitted", 45000, "Fleet expansion"], ["business_funding", "decisions_in", 30000, "Seasonal inventory"],
+      ["business_funding", "offer_accepted", 60000, "Clinic build-out"], ["business_funding", "closing", 35000, "Working capital line"],
+      ["business_funding", "declined_by_all", 60000, "Startup funding"], ["business_funding", "changed_mind", 15000, "Working capital"],
+      ["business_funding", "not_qualified", 50000, "Acquisition"],
+      ["personal_funding", "new_application", 15000, "Personal loan"], ["personal_funding", "readiness_review", 25000, "Debt consolidation"],
+      ["business_credit", "entity_ein", 0, "Business credit setup"], ["business_credit", "starter_tradelines", 0, "Starter vendor accounts"],
+      ["business_credit", "tier_2", 0, "Tier 2 accounts"],
+      ["business_credit", "fundable", 0, "Business credit file"], ["business_credit", "fundable", 0, "Business credit file"],
+      ["business_credit", "fundable", 0, "Business credit file", { lastMonth: true }],
+    ],
+    funding: (clock, deals) => fundingPlan(clock, deals),
+  },
 ];
 
 // ---------------------------------------------------------------- building one client
@@ -726,7 +1049,7 @@ function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, pac
   const freshIds = contacts.flatMap((_, i) => (i >= old + recent ? [i] : []));
   const olderIds = shuffle(r, contacts.flatMap((_, i) => (i < old + recent ? [i] : [])));
   const oldIds = olderIds.filter((i) => i < old);
-  const firstPipeline = pack.pipelines[0]?.key ?? fail("no pipeline");
+  const firstPipeline = spec.mainPipeline ?? pack.pipelines[0]?.key ?? fail("no pipeline");
   const earlyStages = new Set((stagesOf(firstPipeline).filter((s) => s.kind === "open").slice(0, 2)).map((s) => `${firstPipeline}/${s.key}`));
   const contactFor = new Map<string, number>(); // `who` -> contact
   const used = { fresh: 0, older: 0, old: 0 };
@@ -736,9 +1059,15 @@ function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, pac
     const kind = kindOf(pipeline, stage);
     const early = earlyStages.has(`${pipeline}/${stage}`);
     const lastMonth = kind === "won" && opts?.lastMonth === true;
+    // a stuck deal entered its stage at local noon `stuckDays` days ago (a whole number of calendar days, whatever the daylight saving)
+    const stuckMs = kind === "open" && opts?.stuckDays !== undefined ? clock.at(clock.ago(opts.stuckDays), "12:00") : null;
     let contact = opts?.who === undefined ? undefined : contactFor.get(opts.who);
     if (contact === undefined) {
-      contact = early ? freshIds[used.fresh++ % freshIds.length]! : lastMonth ? oldIds[used.old++ % oldIds.length]! : olderIds[used.older++ % olderIds.length]!;
+      contact = early
+        ? freshIds[used.fresh++ % freshIds.length]!
+        : lastMonth || stuckMs !== null
+          ? oldIds[used.old++ % oldIds.length]!
+          : olderIds[used.older++ % olderIds.length]!;
       if (opts?.who !== undefined) contactFor.set(opts.who, contact);
     }
     const person = contacts[contact]!;
@@ -746,8 +1075,14 @@ function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, pac
 
     let createdMs: number;
     let closedMs: number | null = null;
-    if (kind === "open") {
-      createdMs = early && contactMs >= clock.weekStart ? lerp(contactMs, now, 0.05 + 0.45 * r()) : lerp(Math.max(contactMs, now - 30 * DAY), now - 2 * HOUR, r());
+    if (stuckMs !== null) {
+      // made 3 days before it entered the stage, or then when the stage is the pipeline's first (no stage change to date it)
+      createdMs = stagesOf(pipeline).find((s) => s.kind === "open")?.key === stage ? stuckMs : stuckMs - 3 * DAY;
+    } else if (kind === "open") {
+      createdMs =
+        early && contactMs >= clock.weekStart
+          ? lerp(contactMs, now, 0.05 + 0.45 * r())
+          : lerp(Math.max(contactMs, now - (spec.openWithinDays ?? 30) * DAY), now - 2 * HOUR, r());
     } else {
       if (kind === "won") {
         closedMs = lastMonth
@@ -764,7 +1099,9 @@ function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, pac
     const open = stagesOf(pipeline).filter((s) => s.kind === "open").map((s) => s.key);
     const path = kind === "open" ? open.slice(0, open.indexOf(stage) + 1) : [...(kind === "won" ? open : open.slice(0, int(r, 1, open.length))), stage];
     const hops = path.length - 1;
-    const moves = Array.from({ length: hops }, (_, i) => ({ from: path[i]!, to: path[i + 1]!, at: iso(lerp(createdMs, endMs, (i + 1) / (hops + 1))) })).slice(-3);
+    // spread between the deal's creation and now (or its close); a stuck deal's last hop is exactly when it entered the stage
+    const hopAt = (i: number) => (stuckMs === null ? lerp(createdMs, endMs, (i + 1) / (hops + 1)) : lerp(createdMs, stuckMs, (i + 1) / hops));
+    const moves = Array.from({ length: hops }, (_, i) => ({ from: path[i]!, to: path[i + 1]!, at: iso(hopAt(i)) })).slice(-3);
 
     const info: DealInfo = { pipeline, stage, status: kind, label, dollars };
     const tag = flavor.stageTags[`${pipeline}/${stage}`];
@@ -779,7 +1116,7 @@ function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, pac
       createdAt: iso(createdMs),
       updatedAt: iso(closedMs ?? (moves.length ? Date.parse(moves[moves.length - 1]!.at) : createdMs)),
       closedAt: closedMs === null ? null : iso(closedMs),
-      custom: flavor.dealCustom(ctx, info),
+      custom: { ...flavor.dealCustom(ctx, info), ...opts?.custom },
       mine: chance(r, 0.6),
       moves,
     };
@@ -851,6 +1188,7 @@ function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, pac
     notes,
     consents,
     billing: spec.billing(clock.today),
+    ...(spec.funding && { funding: spec.funding(clock, deals) }),
   };
 }
 
@@ -861,4 +1199,49 @@ export const DEMO_STAFF = { email: "demo-staff@trifecta.test", clientKeys: ["nor
 /** The demo workspace's clients with all their sample records. `packs` are the merged packs (loadAllPacks()); `now` fixes every date. */
 export function generateDemo({ seed, now, packs }: { seed: number; now: Date; packs: PackDefinition[] }): DemoClient[] {
   return SPECS.map((spec, index) => buildClient(spec, index, seed, now, packs));
+}
+
+// ---------------------------------------------------------------- the vault's placeholder documents (Funding Tasks 6 to 8)
+
+/** A one-page PDF that reads "Demo placeholder": every demo vault document is this file. Its cross-reference table gives each object's
+ *  byte offset, as the format asks. */
+export function placeholderPdf(): Uint8Array {
+  const text = "BT /F1 24 Tf 72 720 Td (Demo placeholder) Tj ET";
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    `<< /Length ${text.length} >>\nstream\n${text}\nendstream`,
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets = objects.map((body, i) => {
+    const at = pdf.length;
+    pdf += `${i + 1} 0 obj\n${body}\nendobj\n`;
+    return at;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((at) => `${String(at).padStart(10, "0")} 00000 n \n`).join("")}`;
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return new TextEncoder().encode(pdf);
+}
+
+/** The placeholder sealed with its document's data key under that row's context (ruling FR19: the row's id and class), as the vault
+ *  panel seals an upload: it opens only on that row. */
+export const sealPlaceholder = (dataKey: Uint8Array, documentId: number, cls: VaultClass): Promise<Uint8Array> =>
+  seal(dataKey, placeholderPdf(), documentContext(documentId, cls));
+
+export const KEK_MISSING = "Set VAULT_KEK_V1 in .env.local to seed vault documents";
+
+/** The local key-encryption key from VAULT_KEK_V1's value (base64, 32 bytes); otherwise the seed stops with KEK_MISSING, which never
+ *  carries the value. */
+export function demoKek(raw: string | undefined): Uint8Array {
+  let key: Uint8Array | null = null;
+  try {
+    key = raw ? fromBase64(raw) : null;
+  } catch {
+    key = null; // not base64
+  }
+  if (key?.length !== 32) throw new Error(KEK_MISSING);
+  return key;
 }
