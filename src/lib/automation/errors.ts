@@ -14,6 +14,18 @@ export class ProviderError extends Error {
   }
 }
 
+// A database call that failed: what was being done and the code (a SQLSTATE, or PostgREST's own), never the database's message, which
+// can quote a row.
+export class DbError extends Error {
+  constructor(
+    what: string,
+    readonly code: string | undefined,
+  ) {
+    super(`Could not ${what} (database error ${code ?? "unknown"})`);
+    this.name = "DbError";
+  }
+}
+
 export type FailureClass = "permanent" | "auth" | "rate_limit" | "transient" | "unknown";
 
 // Codes that never succeed on a retry, whatever the status. Tasks add theirs.

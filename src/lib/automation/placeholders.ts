@@ -41,6 +41,11 @@ export const PLACEHOLDERS: Record<string, Placeholder> = {
   "contact.first_name": { label: "Contact first name", resolve: (ctx) => ctx.contact?.first_name ?? null },
   "appointment.when": { label: "Appointment date and time", resolve: (ctx) => (ctx.appointment ? when(ctx.appointment.starts_at, ctx.client.timezone) : null) },
   "invoice.pay_link": { label: "Invoice payment link", resolve: (ctx) => ctx.vars.pay_link ?? ctx.invoice?.hosted_url ?? null },
+};
+
+// Rendered but not offered to authors (EN42): members have no display names yet, so {{owner.name}} would always be empty. Publishing
+// refuses it as an unknown value; a version that already holds it renders it, and with no name the step fails closed (MISSING_VALUE).
+const RENDER_ONLY: Record<string, Placeholder> = {
   "owner.name": { label: "Owner name", resolve: (ctx) => ctx.owner?.name ?? null },
 };
 
@@ -68,6 +73,7 @@ export function strayBraces(text: string): string | null {
 // undefined: not a placeholder. null: a placeholder with no value in this context.
 function lookup(key: string, ctx: PlaceholderContext): string | null | undefined {
   if (Object.hasOwn(PLACEHOLDERS, key)) return PLACEHOLDERS[key]?.resolve(ctx) ?? null;
+  if (Object.hasOwn(RENDER_ONLY, key)) return RENDER_ONLY[key]?.resolve(ctx) ?? null;
   const family = placeholderFamily(key);
   if (!family) return undefined;
   const values = family.family === "draft" ? ctx.drafts : ctx.event;

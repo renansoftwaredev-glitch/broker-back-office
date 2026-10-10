@@ -29,9 +29,14 @@ describe("PLACEHOLDERS", () => {
         "business.timezone",
         "contact.first_name",
         "invoice.pay_link",
-        "owner.name",
       ].sort(),
     ));
+
+  test("owner.name is not offered to authors (EN42), and still renders: a name when there is one, else a missing value", () => {
+    expect(Object.hasOwn(PLACEHOLDERS, "owner.name")).toBe(false);
+    expect(render("{{owner.name}}")).toEqual({ ok: true, text: "Maria Lopez" });
+    expect(render("{{owner.name}}", { owner: null })).toEqual({ ok: false, code: "MISSING_VALUE", key: "owner.name" });
+  });
 
   test("every key has a label in words", () => {
     for (const [key, { label }] of Object.entries(PLACEHOLDERS)) expect(label, key).toMatch(/^[A-Z][A-Za-z ]+$/);
@@ -48,7 +53,6 @@ describe("PLACEHOLDERS", () => {
       "contact.first_name": "Ana",
       "appointment.when": "Tue, Oct 13 at 9:00 AM",
       "invoice.pay_link": "https://invoice.example/i/123",
-      "owner.name": "Maria Lopez",
     };
     for (const key of Object.keys(PLACEHOLDERS)) expect(render(`{{${key}}}`), key).toEqual({ ok: true, text: expected[key] });
   });

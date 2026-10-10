@@ -7,6 +7,7 @@ import { validateCustom } from "@/lib/fields/validate";
 import { BUSINESS_CREDIT, TIER2_STAGE, tier2Lock, verifiedCount } from "@/lib/funding/tradelines";
 import type { ChecklistItem } from "@/lib/packs/schema";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
+import { DbError } from "./errors";
 
 export type Effect = { kind: string } & { [key: string]: Json | undefined };
 
@@ -14,7 +15,7 @@ export type Effect = { kind: string } & { [key: string]: Json | undefined };
 export type EffectRecord = { timezone: string; stage?: { id: number; items: ChecklistItem[] }; value?: Json };
 
 const HOUR = 3_600_000;
-const dbError = (what: string, error: { code?: string }) => new Error(`Could not ${what} (database error ${error.code ?? "unknown"})`);
+const dbError = (what: string, error: { code?: string }) => new DbError(what, error.code);
 
 export function buildEffect(kind: string, params: Record<string, unknown>, record: EffectRecord, now: number): Effect {
   const p = params as Record<string, Json | undefined>;

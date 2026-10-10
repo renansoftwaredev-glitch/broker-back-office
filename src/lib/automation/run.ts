@@ -9,7 +9,7 @@ import type { Database, Tables } from "@/lib/database.types";
 import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
 import { isStatusOnly } from "./content";
 import { parseDefinition, type WorkflowDefinition } from "./definition";
-import { ProviderError } from "./errors";
+import { DbError, ProviderError } from "./errors";
 import { publishErrors } from "./publish-check";
 import { type ClientFacts, failureCode, runStep } from "./step";
 
@@ -51,7 +51,7 @@ const RUN_CHECKS = new Set(["UNKNOWN_EVENT", "GOTO_TARGET", "SUBJECT_MISMATCH"])
 
 type Version = { def: WorkflowDefinition; number: number };
 
-const dbError = (what: string, error: { code?: string }) => new Error(`Could not ${what} (database error ${error.code ?? "unknown"})`);
+const dbError = (what: string, error: { code?: string }) => new DbError(what, error.code);
 
 async function rows<T>(request: PromiseLike<{ data: T[] | null; error: { code?: string } | null }>, what: string): Promise<T[]> {
   const { data, error } = await request;

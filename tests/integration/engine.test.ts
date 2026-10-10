@@ -56,9 +56,24 @@ async function runOf(workflowId: number, contactId?: number) {
 async function history(runId: number) {
   return ok(await admin.from("enrollment_events").select("kind, reason_code, detail, node_id").eq("enrollment_id", runId).order("id"), "read the history");
 }
-// The run's wake-up time has come, as far as the claim (the database's clock) is concerned.
+// Time passes for a run: its wake-up time, and its wait's own time if it waits, are now in the past. The claim and a waking wait read
+// the database's clock (M7), so moving `now` alone does not end a wait.
 async function makeDue(runId: number) {
-  ok(await admin.from("enrollments").update({ next_run_at: new Date(Date.now() - 1_000).toISOString() }).eq("id", runId).select("id"), "make a run due");
+  const past = new Date(Date.now() - 1_000).toISOString();
+  const { wait } = ok(await admin.from("enrollments").select("wait").eq("id", runId).single(), "read a run");
+  const moved = { ...(wait as Record<string, Json>) };
+  for (const key of ["until", "timeout_at"]) if (key in moved) moved[key] = past;
+  ok(await admin.from("enrollments").update({ next_run_at: past, wait: moved }).eq("id", runId).select("id"), "make a run due");
+}
+// A crash after a send's provider call: the step run is still 'started', the message 'sending', the run back at the send with its lease
+// gone. Returns the message id.
+async function crashAfterSend(runId: number, nodeId: string): Promise<number> {
+  const step = ok(await admin.from("step_runs").select("id, visit_no, message_id").eq("enrollment_id", runId).eq("node_id", nodeId).single(), "read the step");
+  ok(await admin.from("step_runs").update({ status: "started", provider_ref: null }).eq("id", step.id).select("id"), "undo the record");
+  ok(await admin.from("messages").update({ status: "sending", provider_id: null, sent_at: null }).eq("id", step.message_id!).select("id"), "undo the message");
+  const past = new Date(Date.now() - 1_000).toISOString();
+  ok(await admin.from("enrollments").update({ node_id: nodeId, visit_no: step.visit_no, wait: {}, next_run_at: past, locked_until: past }).eq("id", runId).select("id"), "rewind the run");
+  return step.message_id!;
 }
 async function count(table: "step_runs" | "tasks" | "enrollments" | "messages", match: Record<string, Json>) {
   const { count: n, error } = await admin.from(table as "tasks").select("id", { count: "exact", head: true }).match(match);
@@ -143,17 +158,11 @@ test("a crash between send and record leaves unknown and no resend", async () =>
   await tick({ providers: { email: mail.sender } });
   expect(mail.sent).toEqual([{ to: "ana@example.test", subject: "Your request", body: "Thanks, Ana." }]);
 
-  // a crash after the provider call: the step run is still 'started', the message 'sending', the run at the send with its lease gone
-  const run = await runOf(workflowId);
-  const step = ok(await admin.from("step_runs").select("id, visit_no, message_id").eq("enrollment_id", run.id).eq("node_id", "n_mail01").single(), "read the step");
-  ok(await admin.from("step_runs").update({ status: "started", provider_ref: null }).eq("id", step.id).select("id"), "undo the record");
-  ok(await admin.from("messages").update({ status: "sending", provider_id: null, sent_at: null }).eq("id", step.message_id!).select("id"), "undo the message");
-  const past = new Date(Date.now() - 1_000).toISOString();
-  ok(await admin.from("enrollments").update({ node_id: "n_mail01", visit_no: step.visit_no, wait: {}, next_run_at: past, locked_until: past }).eq("id", run.id).select("id"), "rewind the run");
+  const messageId = await crashAfterSend((await runOf(workflowId)).id, "n_mail01");
 
   await tick({ providers: { email: mail.sender } });
   expect(mail.sent).toHaveLength(1);
-  const message = ok(await admin.from("messages").select("status").eq("id", step.message_id!).single(), "read the message");
+  const message = ok(await admin.from("messages").select("status").eq("id", messageId).single(), "read the message");
   expect(message.status).toBe("unknown");
   const after = await runOf(workflowId);
   expect(after.node_id).toBe("n_after1"); // the run continued
@@ -459,14 +468,14 @@ test("a refused effect fails into on_fail with its code", async () => {
 });
 
 // A pipeline with one open stage that carries a checklist, and an opportunity workflow that starts when a deal enters it.
-async function dealFlow(clientId: number, pipelineKey: string, stageKey: string, checklist: Json, nodes: WorkflowNode[]) {
+async function dealFlow(clientId: number, pipelineKey: string, stageKey: string, checklist: Json, nodes: WorkflowNode[], withContact = true) {
   const pipeline = ok(await admin.from("pipelines").insert({ client_id: clientId, key: pipelineKey, name: "Pipeline", position: 0 }).select("id").single(), "make a pipeline");
   const stage = ok(
     await admin.from("pipeline_stages").insert({ client_id: clientId, pipeline_id: pipeline.id, key: stageKey, name: "Stage", kind: "open", position: 0, checklist }).select("id").single(),
     "make a stage",
   );
   const { workflowId } = await publishWorkflow(fx, { id: clientId }, flow([{ id: "t_entered1", kind: "opportunity.stage_entered", params: { pipeline_key: pipelineKey } }], nodes, { settings: { subject: "opportunity" } }));
-  const contactId = await contact(clientId);
+  const contactId = withContact ? await contact(clientId) : null;
   const deal = ok(await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline.id, stage_id: stage.id, contact_id: contactId, name: "Kitchen" }).select("id").single(), "make a deal");
   return { workflowId, dealId: deal.id };
 }
@@ -744,6 +753,60 @@ test("a demo agency's send calls no provider and records Demo: not sent", async 
   } finally {
     ok(await admin.from("agencies").update({ is_demo: false }).eq("id", fx.agencyId).select("id"), "make the agency real again");
   }
+});
+
+test("a send on a run with no contact fails into a task and is never begun", async () => {
+  const c = await client("No contact");
+  await emailSettings(c.id);
+  const { workflowId, dealId } = await dealFlow(c.id, "sales", "new", null, [email("n_mail01", "Thanks for your request.")], false);
+  const mail = fakeEmail();
+  await tick({ providers: { email: mail.sender } });
+  expect(mail.sent).toHaveLength(0);
+  expect(await count("messages", { client_id: c.id })).toBe(0);
+  expect(ok(await admin.from("tasks").select("title, opportunity_id").eq("client_id", c.id), "read the tasks")).toEqual([
+    { title: "Email not sent: the run has no contact to send it to. Contact them another way.", opportunity_id: dealId },
+  ]);
+  const run = await runOf(workflowId);
+  expect(run.status).toBe("completed");
+  expect((await history(run.id)).find((e) => e.kind === "step_failed")?.reason_code).toBe("NO_CONTACT");
+});
+
+test("a wait moves on when the database says its time has come, even with the app's clock behind", async () => {
+  const c = await client("Clock");
+  const { workflowId } = await publishWorkflow(fx, c, flow([created], [pause("n_wait01", 60), tag("n_tag0001", "after")]));
+  const contactId = await contact(c.id);
+  // an hour behind: the wait's time is already past for the database, which claims the run again within this tick
+  await tick({ now: later(-61) });
+  expect((await runOf(workflowId)).status).toBe("completed");
+  expect((await contactRow(contactId)).tags).toEqual(["after"]);
+});
+
+test("a reply to a run whose send was interrupted settles the send as unknown and stops the run", async () => {
+  const c = await client("Interrupted");
+  await emailSettings(c.id);
+  const { workflowId } = await publishWorkflow(fx, c, flow([created], [email("n_mail01", "Thanks for your request."), pause("n_after1", 60)], { settings: { stop_on_reply: true } }));
+  const contactId = await contact(c.id, { email: "ana@example.test" });
+  const mail = fakeEmail();
+  await tick({ providers: { email: mail.sender } });
+  const messageId = await crashAfterSend((await runOf(workflowId)).id, "n_mail01");
+  ok(
+    await admin.rpc("engine_event_add", {
+      p_client_id: c.id,
+      p_kind: "message.replied",
+      p_source: "test",
+      p_external_id: randomUUID(),
+      p_subject_type: "contact",
+      p_subject_id: contactId,
+      p_contact_id: contactId,
+      p_payload: {},
+    }),
+    "add the reply",
+  );
+  await tick({ providers: { email: mail.sender } });
+  const run = await runOf(workflowId);
+  expect([run.status, run.error_code]).toEqual(["exited", "REPLIED"]);
+  expect(ok(await admin.from("messages").select("status").eq("id", messageId).single(), "read the message").status).toBe("unknown"); // not "sending" forever
+  expect(mail.sent).toHaveLength(1);
 });
 
 test("no log line carries the token, the phone or a body", async () => {

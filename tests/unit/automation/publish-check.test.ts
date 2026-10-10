@@ -311,7 +311,7 @@ describe("publishErrors", () => {
   describe("placeholders", () => {
     test("every registry key is known in every text field of every kind of step", () => {
       const keys =
-        "{{business.name}} {{business.phone}} {{business.address}} {{business.timezone}} {{business.booking_link}} {{business.review_link}} {{contact.first_name}} {{appointment.when}} {{invoice.pay_link}} {{owner.name}}";
+        "{{business.name}} {{business.phone}} {{business.address}} {{business.timezone}} {{business.booking_link}} {{business.review_link}} {{contact.first_name}} {{appointment.when}} {{invoice.pay_link}}";
       const nodes: WorkflowNode[] = [
         send("n_send001", keys, { params: { subject: keys, body: keys } }),
         text("n_text001", keys),
@@ -322,6 +322,8 @@ describe("publishErrors", () => {
       ];
       expect(publishErrors(def(nodes))).toEqual([]);
     });
+
+    test("{{owner.name}} is not offered to authors until members have names (EN42)", () => expect(codes(def([send("n_send001", "From {{owner.name}}")]))).toEqual([{ nodeId: "n_send001", code: "UNKNOWN_PLACEHOLDER" }]));
 
     test("only the fields a spec lists as text are read: a tag is not text", () => expect(publishErrors(def([{ id: "n_tag00001", type: "action", kind: "add_tag", params: { tag: "{{nope}}" } }]))).toEqual([]));
 

@@ -1,0 +1,304 @@
+// runStep against a stub database: the paths the integration tests cannot reach without switching a guard off (a gate error twice,
+// a deadlock, the ladder's end), and the order of the calls a step makes.
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { z } from "zod";
+
+vi.mock("server-only", () => ({}));
+
+import { ACTIONS } from "@/lib/automation/catalog";
+import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
+import { ProviderError } from "@/lib/automation/errors";
+import { EXECUTORS } from "@/lib/automation/executors";
+import { defineAction } from "@/lib/automation/registry";
+import { runStep, type StepContext } from "@/lib/automation/step";
+import type { Tables } from "@/lib/database.types";
+import type { ScopedDb } from "@/lib/sync/scoped-db";
+
+const NOW = Date.parse("2026-10-12T15:00:00.000Z");
+const LEASE = "2026-10-12T15:02:00.000000+00:00";
+const iso = (ms: number) => new Date(ms).toISOString();
+
+type Answer = { data?: unknown; error?: { code: string } };
+type StepRow = { id: number; status: string; error_code: string | null };
+
+// A ScopedDb that answers each step function from `answers` (else a success), and records the calls and the history lines written.
+function stub(answers: Record<string, (args: Record<string, unknown>) => Answer> = {}, stepRow: StepRow | null = null) {
+  const rpcs: { name: string; args: Record<string, unknown> }[] = [];
+  const lines: { kind: string; reason_code: string | null; detail: unknown }[] = [];
+  const success: Record<string, unknown> = {
+    engine_apply: { applied: true, repeat: false },
+    engine_hold: true,
+    engine_stop: true,
+    engine_finish: true,
+    engine_closed_until: null,
+    engine_begin: { go: true, step_run_id: 7, message_id: null, first_sms: false, to: "ana@example.test" },
+  };
+  const rows = (data: unknown) => {
+    const chain = { eq: () => chain, order: () => chain, limit: () => chain, maybeSingle: async () => ({ data, error: null }), single: async () => ({ data, error: null }) };
+    return chain;
+  };
+  const db = {
+    rpc: async (name: string, args: Record<string, unknown>) => {
+      rpcs.push({ name, args });
+      const answer = answers[name]?.(args);
+      if (answer?.error) return { data: null, error: answer.error };
+      return { data: answer && "data" in answer ? answer.data : success[name], error: null };
+    },
+    select: (table: string) => rows(table === "step_runs" ? stepRow : table === "contacts" ? { first_name: "Ana" } : null),
+    insert: async (table: string, inserted: unknown) => {
+      if (table === "enrollment_events") lines.push(...([inserted].flat() as (typeof lines)[number][]));
+      return { error: null };
+    },
+    update: () => ({ eq: async () => ({ error: null }) }),
+    upsert: async () => ({ error: null }),
+  };
+  const call = (name: string) => rpcs.find((r) => r.name === name)?.args;
+  return { db: db as unknown as ScopedDb, rpcs, lines, call, names: () => rpcs.map((r) => r.name) };
+}
+
+const settings = { email_provider: "gmail" } as Tables<"messaging_settings">;
+const email = { send: vi.fn(async () => ({ providerId: "p-1" })) };
+
+function context(db: ScopedDb, nodes: WorkflowNode[], run: Partial<Tables<"enrollments">> = {}, extra: Partial<WorkflowDefinition> = {}): StepContext {
+  const def: WorkflowDefinition = {
+    schema: 1,
+    triggers: [{ id: "t_created1", kind: "contact.created", params: {} }],
+    settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
+    goals: [],
+    nodes,
+    ...extra,
+  };
+  return {
+    db,
+    def,
+    now: NOW,
+    random: () => 0,
+    demo: false,
+    statusOnly: false,
+    providers: { email },
+    post: async () => ({ status: 200 }),
+    log: { error: vi.fn() },
+    version: 1,
+    client: { name: "Northside", timezone: "America/Chicago", bookingUrl: null, reviewUrl: null, packKey: null, location: null, settings },
+    run: {
+      id: 11,
+      client_id: 3,
+      workflow_id: 5,
+      version_id: 9,
+      contact_id: 21,
+      subject_type: "contact",
+      subject_id: 21,
+      status: "active",
+      node_id: nodes[0]!.id,
+      visit_no: 4,
+      attempt: 0,
+      first_failed_at: null,
+      error_code: null,
+      locked_until: LEASE,
+      next_run_at: iso(NOW),
+      wait: {},
+      vars: {},
+      goto_counts: {},
+      test: false,
+      reentry_pending: false,
+      reentry_vars: null,
+      caused_by_event_id: null,
+      trigger_id: "t_created1",
+      started_by: null,
+      job_id: null,
+      started_at: iso(NOW),
+      ended_at: null,
+      created_at: iso(NOW),
+      updated_at: iso(NOW),
+      ...run,
+    },
+  };
+}
+
+const mail = (id: string, body = "Thanks, {{contact.first_name}}."): WorkflowNode => ({ id, type: "action", kind: "send_email", params: { subject: "Hi", body }, purpose: "transactional" });
+const tag = (id: string): WorkflowNode => ({ id, type: "action", kind: "add_tag", params: { tag: "lead" } });
+const after: WorkflowNode = { id: "n_after001", type: "action", kind: "add_tag", params: { tag: "after" } };
+
+// An outside step with an idempotency key (a payment-like call), whose executor does what `call.next` says.
+const call = { keys: [] as string[], next: (): Promise<{ status: "done" }> => Promise.resolve({ status: "done" }) };
+const outside = (id: string, extra: Partial<Extract<WorkflowNode, { type: "action" }>> = {}): WorkflowNode => ({ id, type: "action", kind: "test_call", params: {}, ...extra });
+beforeAll(() => {
+  ACTIONS.push(
+    defineAction({
+      kind: "test_call",
+      connector: "webhooks",
+      group: "Hand-off",
+      label: "Call a test service",
+      params: z.strictObject({}),
+      delivery: "idempotent_key",
+      defaultOnFail: "stop",
+      fields: [],
+      describe: () => "Call a test service",
+    }),
+  );
+  EXECUTORS.test_call = async (_ctx, _node, key) => {
+    call.keys.push(key);
+    return call.next();
+  };
+});
+afterAll(() => {
+  ACTIONS.splice(ACTIONS.findIndex((a) => a.kind === "test_call"), 1);
+  delete EXECUTORS.test_call;
+});
+
+describe("the send gate", () => {
+  const holdGateError = { engine_begin: () => ({ data: { go: false, decision: "hold", reason: "GATE_ERROR", until: "2026-10-12 15:15:00+00", first_sms: false } }) };
+
+  test("a first gate error holds the step 15 minutes", async () => {
+    const db = stub(holdGateError);
+    await runStep(context(db.db, [mail("n_mail0001"), after]));
+    expect(db.names()).toEqual(["engine_begin", "engine_hold"]);
+    expect(db.call("engine_hold")).toMatchObject({ p_reason: "GATE_ERROR", p_until: "2026-10-12 15:15:00+00", p_attempt: 0, p_release: false });
+    expect(db.lines).toEqual([]);
+  });
+
+  test("a second gate error in a row blocks: a blocked line, then the default task", async () => {
+    const db = stub(holdGateError);
+    await runStep(context(db.db, [mail("n_mail0001"), after], { error_code: "GATE_ERROR" }));
+    expect(db.names()).toEqual(["engine_begin", "engine_apply"]);
+    expect(db.call("engine_apply")).toMatchObject({
+      p_effect: { kind: "task_create", title: "Email not sent: the sending rules could not be checked. Contact them another way.", due_at: iso(NOW) },
+      p_next: { node_id: "n_after001" },
+    });
+    expect(db.lines.map((l) => [l.kind, l.reason_code])).toEqual([["blocked", "GATE_ERROR"]]);
+  });
+
+  test("a run with no contact fails the send with a task, and never begins it", async () => {
+    const db = stub();
+    await runStep(context(db.db, [mail("n_mail0001"), after], { contact_id: null, subject_type: "client", subject_id: 3 }));
+    expect(db.names()).toEqual(["engine_apply"]);
+    expect(db.call("engine_apply")).toMatchObject({ p_effect: { title: "Email not sent: the run has no contact to send it to. Contact them another way." } });
+    expect(db.lines.map((l) => [l.kind, l.reason_code])).toEqual([["step_failed", "NO_CONTACT"]]);
+  });
+
+  test("a stray piece of broken braces never reaches the history or the task (M5)", async () => {
+    const db = stub();
+    await runStep(context(db.db, [mail("n_mail0001", "Open {{https://app.example/d/abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG now"), after]));
+    expect(db.lines).toEqual([expect.objectContaining({ kind: "step_failed", reason_code: "UNKNOWN_PLACEHOLDER", detail: {} })]);
+    expect(db.call("engine_apply")).toMatchObject({ p_effect: { title: "Email not sent: the message names a value that does not exist. Contact them another way." } });
+    expect(JSON.stringify(db.rpcs)).not.toContain("/d/");
+  });
+});
+
+describe("database answers (EN43)", () => {
+  const deadlock = { engine_apply: () => ({ error: { code: "40P01" } }) };
+
+  test("a deadlock waits on the ladder with the attempt counted", async () => {
+    const db = stub(deadlock);
+    await runStep(context(db.db, [tag("n_tag00001")]));
+    expect(db.names()).toEqual(["engine_apply", "engine_hold"]);
+    expect(db.call("engine_hold")).toMatchObject({ p_reason: "TRANSIENT", p_attempt: 1, p_until: iso(NOW + 1_000), p_detail: { code: "40P01" } });
+  });
+
+  test("past the ladder's last rung the run fails with the code (the dead letter)", async () => {
+    const db = stub(deadlock);
+    await runStep(context(db.db, [tag("n_tag00001")], { attempt: 6, first_failed_at: iso(NOW - 3_600_000) }));
+    expect(db.names()).toEqual(["engine_apply", "engine_stop"]);
+    expect(db.call("engine_stop")).toMatchObject({ p_status: "failed", p_reason: "40P01" });
+  });
+
+  test.each(["53300", "57014", "58030", "55P03"])("%s passes on the ladder too", async (code) => {
+    const db = stub({ engine_apply: () => ({ error: { code } }) });
+    await runStep(context(db.db, [tag("n_tag00001")]));
+    expect(db.call("engine_hold")).toMatchObject({ p_reason: "TRANSIENT" });
+  });
+
+  test.each(["42883", "XX000", "0A000"])("%s stalls loudly: the error goes up and nothing is marked", async (code) => {
+    const db = stub({ engine_apply: () => ({ error: { code } }) });
+    await expect(runStep(context(db.db, [tag("n_tag00001")]))).rejects.toMatchObject({ name: "DbError", code });
+    expect(db.names()).toEqual(["engine_apply"]);
+  });
+
+  test("a refusal fails the step with its code, through on_fail", async () => {
+    const db = stub({ engine_apply: () => ({ error: { code: "23514" } }) });
+    await runStep(context(db.db, [tag("n_tag00001")]));
+    expect(db.call("engine_stop")).toMatchObject({ p_status: "failed", p_reason: "23514" });
+  });
+
+  test("engine_begin's errors follow the same rule", async () => {
+    const pass = stub({ engine_begin: () => ({ error: { code: "57014" } }) });
+    await runStep(context(pass.db, [outside("n_call0001")]));
+    expect(pass.call("engine_hold")).toMatchObject({ p_reason: "TRANSIENT", p_attempt: 1 });
+    const refused = stub({ engine_begin: () => ({ error: { code: "23514" } }) });
+    await runStep(context(refused.db, [mail("n_mail0001"), after]));
+    expect(refused.call("engine_apply")).toMatchObject({ p_effect: { title: "Email not sent: the record does not allow this change. Contact them another way." } });
+    const broken = stub({ engine_begin: () => ({ error: { code: "XX000" } }) });
+    await expect(runStep(context(broken.db, [outside("n_call0001")]))).rejects.toMatchObject({ code: "XX000" });
+  });
+});
+
+describe("provider failures and lost outcomes", () => {
+  test("a rate limit keeps the attempt and waits at least 30 seconds, even for Retry-After 0", async () => {
+    call.next = () => Promise.reject(new ProviderError("TEST_HTTP_429", 429, true, 0));
+    const db = stub();
+    await runStep(context(db.db, [outside("n_call0001")], { attempt: 2, first_failed_at: iso(NOW - 60_000) }));
+    expect(db.call("engine_hold")).toMatchObject({ p_reason: "RATE_LIMIT", p_attempt: 2, p_until: iso(NOW + 30_000), p_release: false });
+  });
+
+  test("a permanent 4xx records the failure, then takes on_fail", async () => {
+    call.next = () => Promise.reject(new ProviderError("TEST_HTTP_404", 404, true, null));
+    const db = stub();
+    await runStep(context(db.db, [outside("n_call0001", { on_fail: { mode: "task" } }), after]));
+    expect(db.names()).toEqual(["engine_begin", "engine_finish", "engine_apply"]);
+    expect(db.call("engine_finish")).toMatchObject({ p_step_run_id: 7, p_status: "failed", p_error_code: "TEST_HTTP_404", p_next: null });
+    expect(db.call("engine_apply")).toMatchObject({ p_effect: { kind: "task_create", title: 'Step "Call a test service" did not run: it could not be done.' }, p_next: { node_id: "n_after001" } });
+  });
+
+  test("an idempotent step begun before a crash runs again with the same key and its own step run", async () => {
+    call.keys = [];
+    call.next = () => Promise.resolve({ status: "done" });
+    const db = stub({}, { id: 77, status: "started", error_code: null });
+    await runStep(context(db.db, [outside("n_call0001")]));
+    expect(call.keys).toEqual(["11:n_call0001:4"]);
+    expect(db.names()).toEqual(["engine_finish"]);
+    expect(db.call("engine_finish")).toMatchObject({ p_step_run_id: 77, p_status: "done" });
+  });
+
+  test("a reply settles a send begun before a crash as unknown, then stops the run (M8)", async () => {
+    const db = stub({}, { id: 77, status: "started", error_code: null });
+    await runStep(context(db.db, [mail("n_mail0001"), after], { wait: { stop: "REPLIED" } }));
+    expect(db.names()).toEqual(["engine_finish", "engine_stop"]);
+    expect(db.call("engine_finish")).toMatchObject({ p_step_run_id: 77, p_status: "unknown", p_error_code: "INTERRUPTED", p_next: null });
+    expect(db.call("engine_stop")).toMatchObject({ p_status: "exited", p_reason: "REPLIED" });
+  });
+});
+
+describe("history lines and waits", () => {
+  const goal = { goals: [{ on: "link.clicked", then: { exit: true as const } }] };
+
+  test("a goal's line is written only once its stop holds the lease (M3)", async () => {
+    const lost = stub({ engine_stop: () => ({ data: false }) });
+    await runStep(context(lost.db, [tag("n_tag00001")], { wait: { fired: "link.clicked", event_id: 5 } }, goal));
+    expect(lost.lines).toEqual([]);
+    const kept = stub();
+    await runStep(context(kept.db, [tag("n_tag00001")], { wait: { fired: "link.clicked", event_id: 5 } }, goal));
+    expect(kept.lines).toEqual([expect.objectContaining({ kind: "goal", detail: { event_id: 5 }, node_id: "n_tag00001" })]);
+  });
+
+  test("a branch line is dropped when the lease is gone", async () => {
+    const db = stub({ engine_apply: () => ({ data: { applied: false, reason: "STALE" } }), engine_contact_matches: () => ({ data: true }) });
+    const branch: WorkflowNode = { id: "n_if000001", type: "if_else", branches: [{ label: "VIP", when: { all: [] }, nodes: [tag("n_tag00001")] }], else: [] };
+    await runStep(context(db.db, [branch]));
+    expect(db.lines).toEqual([]);
+  });
+
+  const waiting = (until: number, nextRunAt: number) => ({ wait: { node: "n_wait0001", until: iso(until) }, next_run_at: iso(nextRunAt) });
+  const pause: WorkflowNode = { id: "n_wait0001", type: "wait", wait: { kind: "duration", minutes: 60 }, max_days: 90 };
+
+  test("a wait claimed at its time moves on even when the app's clock is behind (M7)", async () => {
+    const db = stub();
+    await runStep({ ...context(db.db, [pause, after], waiting(NOW, NOW)), now: NOW - 2 * 3_600_000 });
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
+  });
+
+  test("a wait claimed before its time (a retry) waits on", async () => {
+    const db = stub();
+    await runStep({ ...context(db.db, [pause, after], waiting(NOW + 600_000, NOW)), now: NOW + 3_600_000 });
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_wait0001", next_run_at: iso(NOW + 600_000) } });
+  });
+});

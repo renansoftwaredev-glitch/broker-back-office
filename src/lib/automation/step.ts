@@ -7,8 +7,8 @@
 //      is engine_begin, the provider call outside any transaction, then engine_finish; a lost outcome follows the step's delivery class
 //      (a message is never sent twice). A message also passes the copy rules, its placeholders, the send gate and the content gate.
 //   5. A failure follows the step's on_fail.
-// Logs carry codes and ids only, never a message, an address or a provider's words. History lines the executor writes itself hold codes
-// and ids only too (the step functions mask what they are given).
+// Logs carry codes and ids only, never a message, an address or a provider's words. History lines the executor writes itself hold codes,
+// ids, times and placeholder keys (the step functions mask what they are given).
 import type { Json, Tables } from "@/lib/database.types";
 import { stripSensitive } from "@/lib/funding/sensitive";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
@@ -16,7 +16,7 @@ import { actionSpec } from "./catalog";
 import { clientCopyProblem, contentCheck } from "./content";
 import { findNode, nextNodeId, type WorkflowDefinition, type WorkflowNode } from "./definition";
 import { buildEffect, type Effect, loadRecord } from "./effects";
-import { AUTH_WAIT_MS, classify, GATE_ERROR_HOLD_MS, ProviderError, retryDelayMs } from "./errors";
+import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, ProviderError, retryDelayMs } from "./errors";
 import { type ActionNode, type Executor, executorFor } from "./executors";
 import { type PlaceholderContext, renderText } from "./placeholders";
 import type { ActionSpec } from "./registry";
@@ -51,6 +51,7 @@ export type StepContext = {
 const MINUTE = 60_000;
 const DAY = 1_440 * MINUTE;
 const SMS_MAX = 1_600;
+const RATE_LIMIT_FLOOR_MS = 30_000; // a Retry-After of 0 (or a few ms) never makes a tight loop
 const NONE: Effect = { kind: "none" };
 
 type Next = { node_id: string | null; next_run_at?: string; wait?: Json; goto?: { node: string; count: number }; vars?: Record<string, string> };
@@ -65,19 +66,28 @@ type RunWait = { node?: string; until?: string; event?: string; timeout_at?: str
 
 // ---------------------------------------------------------------- errors
 
-const dbError = (what: string, error: { code?: string }) => new Error(`Could not ${what} (database error ${error.code ?? "unknown"})`);
-
-// The SQLSTATE of a database error raised here or in effects.ts, if it is one.
-const sqlState = (error: unknown): string | undefined => {
-  const code = error instanceof Error ? /\(database error (\w+)\)/.exec(error.message)?.[1] : undefined;
+// The code of a database error from a step function: DbError's own (M2), else read from a message in the "(database error X)" form.
+function sqlState(error: unknown): string | undefined {
+  const code = error instanceof DbError ? error.code : error instanceof Error ? /\(database error (\w+)\)/.exec(error.message)?.[1] : undefined;
   return code && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
-};
+}
 
 /** What goes in a log for a failure: a code, never a message (a message can quote a contact, a phone number or a token). */
 export function failureCode(error: unknown): string {
   if (error instanceof ProviderError) return error.code;
+  if (error instanceof DbError) return `DB_${error.code ?? "unknown"}`;
   const database = error instanceof Error ? /\(database error (\w+)\)/.exec(error.message)?.[1] : undefined;
   return database ? `DB_${database}` : "UNEXPECTED";
+}
+
+// EN43: what a SQLSTATE from a step function means for the step. Contention, resources and the server going away pass (the ladder); a
+// broken schema or function stalls loudly (the error goes up, the run's lease runs out, nothing is marked); anything else is the
+// database refusing this step (23503, 23514, EN001, CR020, CR024 and the like: EF6), a permanent failure with that code.
+function verdict(state: string): "transient" | "stall" | "permanent" {
+  const kind = state.slice(0, 2);
+  if (["40", "53", "57", "58"].includes(kind) || state === "55P03") return "transient";
+  if (["42", "XX", "0A"].includes(kind)) return "stall";
+  return "permanent";
 }
 
 // ---------------------------------------------------------------- helpers
@@ -89,53 +99,73 @@ const objectOf = (value: Json): Record<string, Json | undefined> => (value && ty
 const isCode = (value: unknown): value is string => typeof value === "string" && /^[A-Z0-9_]{1,64}$/.test(value);
 export const stepKey = (run: Pick<Tables<"enrollments">, "id" | "node_id" | "visit_no">) => `${run.id}:${run.node_id}:${run.visit_no}`;
 
+// A placeholder key as the grammar writes one (business.name, event.crm_id): only such a key goes into a detail or a task title. A stray
+// piece of broken braces is the author's text, and could hold anything (a /d/ link), so it is left out (M5).
+const keyDetail = (key: string): Detail => (/^[a-z]+\.[A-Za-z0-9_]{1,60}$/.test(key) ? { key } : {});
+
 async function call<T>(ctx: StepContext, name: string, args: Record<string, unknown>): Promise<T> {
   const { data, error } = await ctx.db.rpc(name as "engine_apply", args as never);
-  if (error) throw dbError(name, error);
+  if (error) throw new DbError(name, error.code);
   return data as T;
 }
 
 const lease = ({ run }: StepContext) => ({ p_enrollment_id: run.id, p_lock: run.locked_until });
 const at = (ctx: StepContext) => ({ ...lease(ctx), p_node_id: ctx.run.node_id, p_visit_no: ctx.run.visit_no });
 
+// History lines the executor writes itself (goal, waiting, resumed, branch, skipped, blocked, step_failed). Each is held until the next
+// step-function call that needs the lease succeeds, then written; if that call finds the lease gone it is dropped, so a run another
+// executor took over never gets a line for a step this one did not take (M3). Strings are masked and cut like any detail (carry 14).
+type Line = { kind: string; reason: string | null; detail: Detail };
+const held = new WeakMap<StepContext, Line[]>();
+
+function line(ctx: StepContext, kind: string, reason: string | null, detail: Detail = {}) {
+  held.set(ctx, [...(held.get(ctx) ?? []), { kind, reason, detail }]);
+}
+
+async function flush(ctx: StepContext) {
+  const lines = held.get(ctx);
+  if (!lines) return;
+  held.delete(ctx);
+  const { run } = ctx;
+  const mask = (detail: Detail) => Object.fromEntries(Object.entries(detail).map(([key, value]) => [key, typeof value === "string" ? stripSensitive(value).text.slice(0, 200) : value]));
+  const rows = lines.map((l) => ({ enrollment_id: run.id, workflow_id: run.workflow_id, version: ctx.version, node_id: run.node_id, kind: l.kind, reason_code: l.reason, detail: mask(l.detail), test: run.test }));
+  const { error } = await ctx.db.insert("enrollment_events", rows);
+  if (error) throw new DbError("write the run history", error.code);
+}
+
 // true when applied; false when the lease is gone or the run paused at its visit limit: nothing more for this run.
 async function apply(ctx: StepContext, effect: Effect, next: Next): Promise<boolean> {
-  return (await call<{ applied?: boolean }>(ctx, "engine_apply", { ...at(ctx), p_effect: effect, p_next: next })).applied === true;
+  const applied = (await call<{ applied?: boolean }>(ctx, "engine_apply", { ...at(ctx), p_effect: effect, p_next: next })).applied === true;
+  if (applied) await flush(ctx);
+  return applied;
+}
+
+async function leased(ctx: StepContext, name: "engine_hold" | "engine_stop" | "engine_finish", args: Record<string, unknown>): Promise<boolean> {
+  const done = await call<boolean>(ctx, name, { ...lease(ctx), ...args });
+  if (done) await flush(ctx);
+  return done;
 }
 
 const hold = (ctx: StepContext, until: string, reason: string, opts: { attempt?: number; detail?: Detail; release?: boolean } = {}) =>
-  call<boolean>(ctx, "engine_hold", {
-    ...lease(ctx),
-    p_until: until,
-    p_reason: reason,
-    p_detail: opts.detail ?? {},
-    p_attempt: opts.attempt ?? ctx.run.attempt,
-    p_release: opts.release ?? false,
-  });
+  leased(ctx, "engine_hold", { p_until: until, p_reason: reason, p_detail: opts.detail ?? {}, p_attempt: opts.attempt ?? ctx.run.attempt, p_release: opts.release ?? false });
 
 const stop = (ctx: StepContext, status: "failed" | "exited", reason: string | null, detail: Detail = {}) =>
-  call<boolean>(ctx, "engine_stop", { ...lease(ctx), p_status: status, p_reason: reason, p_detail: detail });
+  leased(ctx, "engine_stop", { p_status: status, p_reason: reason, p_detail: detail });
 
 // false: the outcome is recorded but the lease is gone (EN37); stop working this run.
 const finish = (ctx: StepContext, stepRunId: number, status: "done" | "failed" | "unknown", providerRef: string | null, code: string | null, next: Next | null) =>
-  call<boolean>(ctx, "engine_finish", { ...lease(ctx), p_step_run_id: stepRunId, p_status: status, p_provider_ref: providerRef, p_error_code: code, p_next: next });
+  leased(ctx, "engine_finish", { p_step_run_id: stepRunId, p_status: status, p_provider_ref: providerRef, p_error_code: code, p_next: next });
 
-// A history line the executor writes itself (goal, waiting, resumed, branch, skipped, blocked, step_failed): codes, ids, times and
-// placeholder keys. Its strings are masked and cut like any detail (carry 14), though none holds free text.
-async function note(ctx: StepContext, kind: string, reason: string | null, detail: Detail) {
-  const { run } = ctx;
-  const masked = Object.fromEntries(Object.entries(detail).map(([key, value]) => [key, typeof value === "string" ? stripSensitive(value).text.slice(0, 200) : value]));
-  const { error } = await ctx.db.insert("enrollment_events", {
-    enrollment_id: run.id,
-    workflow_id: run.workflow_id,
-    version: ctx.version,
-    node_id: run.node_id,
-    kind,
-    reason_code: reason,
-    detail: masked,
-    test: run.test,
-  });
-  if (error) throw dbError("write the run history", error);
+// engine_begin, or the database's answer per EN43 (null: the step was handled, retried or failed).
+async function begin(ctx: StepContext, node: ActionNode, spec: ActionSpec, provider: string, send: Json, channel?: "sms" | "email"): Promise<Begun | null> {
+  try {
+    const begun = await call<Begun>(ctx, "engine_begin", { ...at(ctx), p_provider: provider, p_send: send });
+    if (!("applied" in begun)) await flush(ctx);
+    return begun;
+  } catch (error) {
+    await refused(ctx, node, spec, error, channel);
+    return null;
+  }
 }
 
 async function stepAt(ctx: StepContext): Promise<StepRow | null> {
@@ -145,8 +175,16 @@ async function stepAt(ctx: StepContext): Promise<StepRow | null> {
     .eq("node_id", ctx.run.node_id)
     .eq("visit_no", ctx.run.visit_no)
     .maybeSingle();
-  if (error) throw dbError("read the step", error);
+  if (error) throw new DbError("read the step", error.code);
   return data as StepRow | null;
+}
+
+// A send begun under an earlier lease and never recorded (a crash) is settled as unknown before the run leaves its step by a reply, a
+// goal or a person's Skip, so no message stays "sending" (it is never sent again; M8).
+async function settle(ctx: StepContext) {
+  if (ctx.run.node_id === null) return;
+  const step = await stepAt(ctx);
+  if (step?.status === "started") await finish(ctx, step.id, "unknown", null, "INTERRUPTED", null);
 }
 
 // ---------------------------------------------------------------- failures
@@ -159,6 +197,7 @@ const REASON_WORDS: Record<string, string> = {
   SMS_CONTENT_CLASS: "only status texts can go to this client's customers",
   SMS_NOT_A_CLIENT: "they have no deal, so they get no status texts",
   OPTED_OUT: "they opted out",
+  NO_CONTACT: "the run has no contact to send it to",
   NO_PHONE: "they have no phone number",
   NO_EMAIL: "they have no email address",
   A2P_NOT_APPROVED: "texts wait for A2P approval",
@@ -205,12 +244,23 @@ async function fail(ctx: StepContext, node: ActionNode, spec: ActionSpec, code: 
   const onFail = node.on_fail ?? { mode: spec.defaultOnFail };
   const mode = opts.task ? "task" : onFail.mode;
   if (mode === "stop") return void (await stop(ctx, "failed", code, detail));
-  if (!opts.noted) await note(ctx, "step_failed", code, detail);
+  if (!opts.noted) line(ctx, "step_failed", code, detail);
   const next = nextNodeId(def, node.id);
   if (mode === "continue") return void (await apply(ctx, NONE, { node_id: next }));
   if (mode === "path") return void (await apply(ctx, NONE, { node_id: (onFail.mode === "path" && onFail.nodes[0]?.id) || next }));
   const title = ("title" in onFail && onFail.title?.trim()) || failureTitle(spec, code, detail, opts.channel);
   await apply(ctx, { kind: "task_create", title, due_at: iso(ctx.now) }, { node_id: next });
+}
+
+// A database error from engine_apply or engine_begin, per EN43: a pass waits on the ladder (then the dead letter), a stall goes up, a
+// refusal is a permanent failure with its code. An error that is not the database's goes up too.
+async function refused(ctx: StepContext, node: ActionNode, spec: ActionSpec, error: unknown, channel?: "sms" | "email") {
+  const state = sqlState(error);
+  if (!state || verdict(state) === "stall") throw error;
+  if (verdict(state) === "permanent") return fail(ctx, node, spec, state, {}, { channel });
+  const delay = retryDelayMs(ctx.run.attempt, ms(ctx.run.first_failed_at), ctx.now, ctx.random);
+  if (delay === null) return void (await stop(ctx, "failed", state));
+  await hold(ctx, iso(ctx.now + delay), "TRANSIENT", { attempt: ctx.run.attempt + 1, detail: { code: state } });
 }
 
 // ---------------------------------------------------------------- the step
@@ -220,14 +270,21 @@ export async function runStep(ctx: StepContext): Promise<void> {
   const wait = objectOf(run.wait) as RunWait;
 
   // 2. the run's own marks
-  if (wait.stop) return void (await stop(ctx, "exited", isCode(wait.stop) ? wait.stop : "REPLIED"));
+  if (wait.stop) {
+    await settle(ctx);
+    return void (await stop(ctx, "exited", isCode(wait.stop) ? wait.stop : "REPLIED"));
+  }
   const node = run.node_id === null ? undefined : findNode(def, run.node_id);
   if (!node) return void (await stop(ctx, "failed", "INVALID_DEFINITION"));
   // a person's Skip (Task 4 wrote its "skipped" line, EN27)
-  if (wait.skip) return void (await apply(ctx, NONE, { node_id: nextNodeId(def, node.id) }));
+  if (wait.skip) {
+    await settle(ctx);
+    return void (await apply(ctx, NONE, { node_id: nextNodeId(def, node.id) }));
+  }
   const goal = typeof wait.fired === "string" ? def.goals.find((g) => g.on === wait.fired) : undefined;
   if (goal) {
-    await note(ctx, "goal", null, { event_id: num(wait.event_id) });
+    await settle(ctx);
+    line(ctx, "goal", null, { event_id: num(wait.event_id) });
     if ("exit" in goal.then) return void (await stop(ctx, "exited", "GOAL"));
     return void (await apply(ctx, NONE, { node_id: goal.then.go_to }));
   }
@@ -263,7 +320,8 @@ export async function runStep(ctx: StepContext): Promise<void> {
 type WaitNode = Extract<WorkflowNode, { type: "wait" }>;
 
 // A wait sets itself on arrival (the run stays at the node with wait = {node, until} or {node, event, timeout_at}, due at that time) and
-// moves on when it wakes there: when its time has come, its event fired, or its timeout passed. Woken early (a retry), it waits on.
+// moves on when it wakes there: when its event fired, or when it was claimed at its time (the database's clock, M7). Woken early (a
+// retry), it waits on.
 async function runWait(ctx: StepContext, node: WaitNode, wait: RunWait) {
   const { def } = ctx;
   const w = node.wait;
@@ -280,23 +338,24 @@ async function runWait(ctx: StepContext, node: WaitNode, wait: RunWait) {
     if (until - ctx.now > node.max_days * DAY) return void (await stop(ctx, "exited", "WAIT_MAX"));
     const time = iso(until);
     const set = w.kind === "event" ? { node: node.id, event: w.event, timeout_at: time } : { node: node.id, until: time };
-    if (await apply(ctx, NONE, { node_id: node.id, next_run_at: time, wait: set })) await note(ctx, "waiting", null, { until: time });
-    return;
+    line(ctx, "waiting", null, { until: time });
+    return void (await apply(ctx, NONE, { node_id: node.id, next_run_at: time, wait: set }));
   }
 
   if (w.kind === "event" && wait.fired === w.event) {
-    if (await apply(ctx, NONE, { node_id: next })) await note(ctx, "resumed", null, { event_id: num(wait.event_id) });
-    return;
+    line(ctx, "resumed", null, { event_id: num(wait.event_id) });
+    return void (await apply(ctx, NONE, { node_id: next }));
   }
   const time = w.kind === "event" ? wait.timeout_at : wait.until;
   const until = time ? Date.parse(time) : Number.NaN;
-  if (ctx.now < until) {
+  // the claim compared next_run_at with the database's clock; a run whose next_run_at is before its wait's time was woken early
+  if ((ms(ctx.run.next_run_at) ?? Number.POSITIVE_INFINITY) < until) {
     const set = w.kind === "event" ? { node: node.id, event: w.event, timeout_at: time } : { node: node.id, until: time };
     return void (await apply(ctx, NONE, { node_id: node.id, next_run_at: iso(until), wait: set }));
   }
   if (w.kind === "event") {
-    if (await apply(ctx, NONE, { node_id: w.on_timeout[0]?.id ?? next })) await note(ctx, "resumed", "WAIT_TIMEOUT", {});
-    return;
+    line(ctx, "resumed", "WAIT_TIMEOUT");
+    return void (await apply(ctx, NONE, { node_id: w.on_timeout[0]?.id ?? next }));
   }
   await apply(ctx, NONE, { node_id: next });
 }
@@ -306,8 +365,8 @@ async function passed(ctx: StepContext, node: WaitNode) {
   const next = nextNodeId(ctx.def, node.id);
   if (node.if_passed === "exit") return void (await stop(ctx, "exited", "WAIT_PASSED"));
   if (node.if_passed === "skip" && next) {
-    if (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, next) })) await note(ctx, "skipped", "WAIT_PASSED", { node_id: next });
-    return;
+    line(ctx, "skipped", "WAIT_PASSED", { node_id: next });
+    return void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, next) }));
   }
   await apply(ctx, NONE, { node_id: next });
 }
@@ -321,7 +380,7 @@ async function runBranch(ctx: StepContext, node: Extract<WorkflowNode, { type: "
     for (const [i, branch] of node.branches.entries()) {
       const { data, error } = await ctx.db.rpc("engine_contact_matches", { p_contact_id: ctx.run.contact_id, p_filter: branch.when });
       if (error?.code === "22023") continue; // a filter that no longer reads (a field deleted since) passes nobody, as in matching
-      if (error) throw dbError("check a branch", error);
+      if (error) throw new DbError("check a branch", error.code);
       if (data) {
         index = i;
         break;
@@ -329,7 +388,8 @@ async function runBranch(ctx: StepContext, node: Extract<WorkflowNode, { type: "
     }
   }
   const list = index >= 0 ? node.branches[index]!.nodes : node.else;
-  if (await apply(ctx, NONE, { node_id: list[0]?.id ?? nextNodeId(ctx.def, node.id) })) await note(ctx, "branch", null, { branch: index >= 0 ? index : "else" });
+  line(ctx, "branch", null, { branch: index >= 0 ? index : "else" });
+  await apply(ctx, NONE, { node_id: list[0]?.id ?? nextNodeId(ctx.def, node.id) });
 }
 
 // ---------------------------------------------------------------- actions
@@ -357,7 +417,7 @@ async function placeholderContext(ctx: StepContext): Promise<PlaceholderContext>
   let contact: PlaceholderContext["contact"] = null;
   if (run.contact_id !== null) {
     const { data, error } = await ctx.db.select("contacts", "first_name").eq("id", run.contact_id).maybeSingle();
-    if (error) throw dbError("read the contact", error);
+    if (error) throw new DbError("read the contact", error.code);
     contact = { first_name: (data as { first_name: string | null } | null)?.first_name?.trim() || null };
   }
   // the event's values copied into the run at its start, and what earlier steps wrote
@@ -369,7 +429,7 @@ async function placeholderContext(ctx: StepContext): Promise<PlaceholderContext>
     contact,
     appointment: null, // Task 22
     invoice: null, // Task 24
-    owner: null, // no member names are stored yet: {{owner.name}} is a missing value
+    owner: null, // no member names are stored yet: {{owner.name}} is a missing value (EN42)
     drafts: {}, // Task 33
     event: vars,
     vars,
@@ -390,21 +450,14 @@ async function render(ctx: StepContext, texts: Record<string, string>): Promise<
 async function runInternal(ctx: StepContext, node: ActionNode, spec: ActionSpec, params: Record<string, unknown>) {
   const texts = Object.fromEntries((spec.textFields ?? []).filter((field) => typeof params[field] === "string").map((field) => [field, params[field] as string]));
   const rendered = Object.keys(texts).length > 0 ? await render(ctx, texts) : { ok: true as const, values: {} };
-  if (!rendered.ok) return fail(ctx, node, spec, rendered.code, { key: rendered.key });
+  if (!rendered.ok) return fail(ctx, node, spec, rendered.code, keyDetail(rendered.key));
   const values = { ...params, ...rendered.values };
   const loaded = await loadRecord(ctx.db, ctx.run, node.kind, values, { timezone: ctx.client.timezone, packKey: ctx.client.packKey });
   if (!loaded.ok) return fail(ctx, node, spec, loaded.code);
   try {
     await apply(ctx, buildEffect(node.kind, values, loaded.record, ctx.now), { node_id: nextNodeId(ctx.def, node.id) });
   } catch (error) {
-    // the database refused the effect (23503, 23514, EN001, CR020, CR021, CR024, CR033 and the like: EF6), or a lock or deadlock got in
-    // the way (class 40, 55P03), which a later try gets past; anything that is not a database refusal goes up
-    const state = sqlState(error);
-    if (!state) throw error;
-    if (!state.startsWith("40") && state !== "55P03") return fail(ctx, node, spec, state);
-    const delay = retryDelayMs(ctx.run.attempt, ms(ctx.run.first_failed_at), ctx.now, ctx.random);
-    if (delay === null) return void (await stop(ctx, "failed", state));
-    await hold(ctx, iso(ctx.now + delay), "TRANSIENT", { attempt: ctx.run.attempt + 1, detail: { code: state } });
+    await refused(ctx, node, spec, error);
   }
 }
 
@@ -428,7 +481,8 @@ async function runOutside(ctx: StepContext, node: ActionNode, spec: ActionSpec) 
   const go = (stepRunId: number) => runExecutor(ctx, node, spec, executor, stepRunId);
   const existing = await stepAt(ctx);
   if (existing) return resumeStep(ctx, node, spec, existing, go);
-  const begun = await call<Begun>(ctx, "engine_begin", { ...at(ctx), p_provider: spec.connector, p_send: null });
+  const begun = await begin(ctx, node, spec, spec.connector, null);
+  if (!begun) return;
   if ("existing" in begun) return resumeStep(ctx, node, spec, (await stepAt(ctx))!, go);
   if ("go" in begun && begun.go) return go(begun.step_run_id);
   // stale lease or the visit limit (a step with no message never meets the gate)
@@ -458,16 +512,18 @@ async function providerFailed(ctx: StepContext, node: ActionNode, spec: ActionSp
     case "auth": {
       // the connection needs the owner: it shows as invalid, and the step waits up to 72 h for a reconnect (engine_connection_restored)
       const { error: updateError } = await ctx.db.update("connections", { status: "invalid", last_error_code: code }).eq("provider", provider);
-      if (updateError) throw dbError("mark the connection invalid", updateError);
+      if (updateError) throw new DbError("mark the connection invalid", updateError.code);
       const deadline = (ms(run.first_failed_at) ?? ctx.now) + AUTH_WAIT_MS;
       if (ctx.now < deadline) return void (await hold(ctx, iso(deadline), "CONNECTION_INVALID", { detail: { provider, code } }));
       if (await finish(ctx, stepRunId, "failed", null, "CONNECTION_INVALID", null)) await stop(ctx, "failed", "CONNECTION_INVALID");
       return;
     }
-    case "rate_limit":
+    case "rate_limit": {
       // the attempt stays: being told to slow down is not a failure of the step
-      await hold(ctx, iso(ctx.now + ((error as ProviderError).retryAfterMs ?? MINUTE)), "RATE_LIMIT", { detail: { code } });
+      const wait = Math.max((error as ProviderError).retryAfterMs ?? MINUTE, RATE_LIMIT_FLOOR_MS);
+      await hold(ctx, iso(ctx.now + wait), "RATE_LIMIT", { detail: { code } });
       return;
+    }
     case "transient": {
       // nothing was done, or doing it again is safe: the next rung of the ladder, then the dead letter
       const delay = retryDelayMs(run.attempt, ms(run.first_failed_at), ctx.now, ctx.random);
@@ -492,6 +548,8 @@ async function providerFailed(ctx: StepContext, node: ActionNode, spec: ActionSp
 async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec, channel: "sms" | "email", texts: Texts, fallback: Texts | null): Promise<void> {
   const purpose = node.purpose;
   if (!purpose) return fail(ctx, node, spec, "PURPOSE_MISSING", {}, { channel });
+  // a schedule's run (the client) or a deal with no contact: nobody to send it to (engine_begin would refuse it, 23514)
+  if (ctx.run.contact_id === null) return fail(ctx, node, spec, "NO_CONTACT", {}, { channel });
   const existing = await stepAt(ctx);
   if (existing) return resumeStep(ctx, node, spec, existing);
 
@@ -501,7 +559,7 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   if (!ctx.demo && (!provider || (channel === "email" ? !email : !sms))) return fail(ctx, node, spec, "CONNECTION_MISSING", {}, { channel });
   if (ctx.statusOnly && Object.values(texts).some((text) => clientCopyProblem(text))) return fail(ctx, node, spec, "CLIENT_COPY_CLAIM", {}, { task: true, channel });
   const rendered = await render(ctx, texts);
-  if (!rendered.ok) return fail(ctx, node, spec, rendered.code, { key: rendered.key }, { channel });
+  if (!rendered.ok) return fail(ctx, node, spec, rendered.code, keyDetail(rendered.key), { channel });
   const out = rendered.values as Texts;
   const gate = { channel, purpose, firstSms: false, businessName: ctx.client.name };
   for (const text of Object.values(out)) {
@@ -510,11 +568,9 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   }
   if (channel === "sms" && out.body.length > SMS_MAX) return fail(ctx, node, spec, "TEXT_TOO_LONG", {}, { channel });
 
-  const begun = await call<Begun>(ctx, "engine_begin", {
-    ...at(ctx),
-    p_provider: provider ?? "demo",
-    p_send: { channel, purpose, content_class: node.content_class, send_anyway: node.send_anyway ?? false, subject: out.subject, body: out.body },
-  });
+  const send = { channel, purpose, content_class: node.content_class, send_anyway: node.send_anyway ?? false, subject: out.subject, body: out.body };
+  const begun = await begin(ctx, node, spec, provider ?? "demo", send, channel);
+  if (!begun) return;
   if ("existing" in begun) return resumeStep(ctx, node, spec, (await stepAt(ctx))!);
   if (!("go" in begun)) return; // stale lease or the visit limit
   if (!begun.go) return gateDecision(ctx, node, spec, channel, begun, fallback);
@@ -531,7 +587,7 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
     }
     if (body !== out.body) {
       const { error } = await ctx.db.update("messages", { body }).eq("id", begun.message_id!);
-      if (error) throw dbError("record the text as sent", error);
+      if (error) throw new DbError("record the text as sent", error.code);
     }
   }
   const to = String(begun.to); // the address the gate checked (carry 11), never the contact read again
@@ -551,11 +607,11 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
 async function gateDecision(ctx: StepContext, node: ActionNode, spec: ActionSpec, channel: "sms" | "email", decision: GateDecision, fallback: Texts | null) {
   const reason = decision.reason ?? "GATE_ERROR";
   if (decision.decision === "hold" && !(reason === "GATE_ERROR" && ctx.run.error_code === "GATE_ERROR")) {
-    const held = await hold(ctx, decision.until ?? iso(ctx.now + GATE_ERROR_HOLD_MS), reason);
-    if (held && reason === "ZONE_NEEDED") await zoneTask(ctx);
+    const waiting = await hold(ctx, decision.until ?? iso(ctx.now + GATE_ERROR_HOLD_MS), reason);
+    if (waiting && reason === "ZONE_NEEDED") await zoneTask(ctx);
     return;
   }
-  await note(ctx, "blocked", reason, {});
+  line(ctx, "blocked", reason);
   if (decision.fallback === "email" && channel === "sms" && fallback) return sendMessage(ctx, node, spec, "email", fallback, null);
   if (reason === "OPTED_OUT" || decision.fallback === "none") return void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) }));
   return fail(ctx, node, spec, reason, {}, { noted: true, channel });
@@ -570,5 +626,5 @@ async function zoneTask(ctx: StepContext) {
     { contact_id: contactId, title: "Set this contact's time zone so texts can go out", due_at: iso(ctx.now), engine_key: `zone:${contactId}` },
     { onConflict: "client_id,engine_key", ignoreDuplicates: true },
   );
-  if (error) throw dbError("make the time zone task", error);
+  if (error) throw new DbError("make the time zone task", error.code);
 }
