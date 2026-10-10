@@ -174,8 +174,15 @@ describe("the rows fit the lender tables (Task 18)", () => {
       live_oak_bank: "bank_sba",
       biz2credit_partner: "term",
       lendflow: "marketplace", // an aggregator of lenders of mixed classes: no other class is true of it
-      loanable: "personal",
+      loanable: "marketplace", // DL §2.2: "a marketplace, not a lender" (FR42); its product is still a personal loan
     });
+    // The rule behind it: DL describes exactly these two of the 19 as a marketplace or aggregator, and exactly these have that program type.
+    expect(DIRECTORY.filter((p) => p.type === "marketplace").map((p) => p.key)).toEqual(["lendflow", "loanable"]);
+    expect(DIRECTORY.filter((p) => p.lender_class === "marketplace").map((p) => p.key)).toEqual(["lendflow", "loanable"]);
+    for (const [key, cell] of [["lendflow", "| Lendflow | Aggregator / API |"], ["loanable", "| Loanable | Marketplace for brokers and referrers"]]) {
+      expect(section22, key).toContain(cell);
+    }
+    expect(section22).toContain("Says it is a marketplace, not a lender.");
   });
 
   test("a method is only text the source states for that lender", () => {

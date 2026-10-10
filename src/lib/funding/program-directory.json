@@ -400,7 +400,7 @@
   {
     "key": "loanable",
     "lender": "Loanable",
-    "lender_class": "personal",
+    "lender_class": "marketplace",
     "name": "Loanable",
     "type": "marketplace",
     "url": "https://www.loanableusa.com/blog/personal-loan-referral-program",
