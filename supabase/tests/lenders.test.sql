@@ -337,8 +337,8 @@ select is((select count(*) from lenders l where l.client_id = (select a from fx)
 -- Fixtures (superuser): A's lender programs pipeline (applying 3, submitted 4, onboarding_call 5, declined 10, lost) and nine prospect
 -- lenders, each with one program. Greenbox states "1 business day", Fora 4 hours, Celtic Bank about 48 hours, the others no reply time.
 -- Tracker deals at applying: Greenbox, OnDeck (owned by M, so its follow-up goes to M), Fora, Biz2Credit and Lendflow. Celtic Bank's
--- tracker deal is at Declined (lost, closed), T Bank's at Onboarding call (past Submitted), and Rapid's "tracker" is A's sales deal
--- (another pipeline). Kapitus has none yet. A's time zone is UTC, so its local date is today in UTC. The expected dates are computed here,
+-- tracker deal is at Declined (lost, closed), T Bank's at Onboarding call (past Submitted), and Rapid's "tracker" is a deal of A's business
+-- funding pipeline, which has a submitted stage too (fix round 2). Kapitus has none yet. A's time zone is UTC, so its local date is today in UTC. The expected dates are computed here,
 -- before any role switch (FC2: authenticated has no usage on private).
 reset role;
 insert into pipelines (client_id, key, name) select a, 'lender_programs', 'Lender programs' from fx;
@@ -372,7 +372,15 @@ insert into opportunities (client_id, pipeline_id, stage_id, name, owner_user_id
   where p.key in ('greenbox_capital_iso', 'ondeck_partner', 'fora_financial_broker', 'biz2credit_partner', 'lendflow', 'celtic_bank_referral',
                   't_bank_broker_referral');
 update lender_programs p set opportunity_id = o.id from opportunities o where o.client_id = p.client_id and o.name = p.name;
-update lender_programs set opportunity_id = (select deal from fx) where key = 'rapid_finance_broker';
+-- fix round 2: another pipeline with its own submitted stage, so only the Lender programs pipeline check refuses Rapid's deal
+insert into pipelines (client_id, key, name) select a, 'business_funding', 'Business funding' from fx;
+insert into pipeline_stages (client_id, pipeline_id, key, name, position)
+  select p.client_id, p.id, v.k, v.n, v.pos from pipelines p, (values ('new_application', 'New Application', 0), ('submitted', 'Submitted', 6)) v (k, n, pos)
+  where p.key = 'business_funding';
+insert into opportunities (client_id, pipeline_id, stage_id, name)
+  select s.client_id, s.pipeline_id, s.id, 'Business funding deal'
+  from pipeline_stages s join pipelines p on p.id = s.pipeline_id where p.key = 'business_funding' and s.key = 'new_application';
+update lender_programs set opportunity_id = (select id from opportunities where name = 'Business funding deal') where key = 'rapid_finance_broker';
 
 create temp table pfx as
 select
