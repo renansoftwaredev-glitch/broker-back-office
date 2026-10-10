@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(226);
+select plan(248);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -181,11 +181,12 @@ select is(public.authorization_scope_keys('credit_pull'), array['lender_ids', 'l
 -- Task 25
 select is(
   (select count(*) from pg_proc p
-   where p.oid in ('public.link_disclosure_open(bigint, bytea, bigint)'::regprocedure, 'public.link_offer_choice(bigint, bytea, bigint, text, text)'::regprocedure)
+   where p.oid in ('public.link_disclosure_open(bigint, bytea, bigint)'::regprocedure, 'public.link_offer_choice(bigint, bytea, bigint, text, text)'::regprocedure,
+                   'public.link_disclosure_key(bigint, bytea, bigint)'::regprocedure)
      and p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig @> array['search_path=""'] and p.provolatile = 'v'
      and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')
      and has_function_privilege('service_role', p.oid, 'execute')),
-  2::bigint, 'the link''s offer functions are volatile postgres-owned definers (FC1: they read the vault''s keys), for the link''s service role only');
+  3::bigint, 'the link''s offer functions are volatile postgres-owned definers (FC1: they read the vault''s keys), for the link''s service role only');
 select ok((select not p.prosecdef and p.proconfig @> array['search_path=""'] and not has_function_privilege('anon', p.oid, 'execute')
                   and has_function_privilege('authenticated', p.oid, 'execute')
            from pg_proc p where p.oid = 'public.stip_ask_client(bigint, bytea, timestamptz, timestamptz)'::regprocedure),
@@ -757,19 +758,44 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, c
 insert into submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, submitted_at)
   select o.client_id, o.id, (select l1 from fx), 'Term loan', '{}', 'offer', now() from opportunities o where o.name in ('deal_t25', 'deal_nocontact', 'deal_rem', 'deal_new');
 insert into vault_documents (client_id, opportunity_id, class, file_name, mime, size_bytes, status, source, received_on, storage_path)
-  select client_id, id, 'lender_disclosure', 'lender-disclosure-1.pdf', 'application/pdf', 1, 'stored', 'staff', '2026-10-01', client_id || '/' || gen_random_uuid()
-  from opportunities where name = 'deal_t25';
+  select client_id, id, 'lender_disclosure', f, 'application/pdf', 1, 'stored', 'staff', '2026-10-01', client_id || '/' || gen_random_uuid()
+  from opportunities, unnest(array['lender-disclosure-1.pdf', 'lender-disclosure-2.pdf']) f where name = 'deal_t25';
 -- the data keys of deal_t25's disclosure and of deal's (the other deal's published offer), so only the deal tells them apart
 insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version)
   select d.client_id, d.id, '\x0102'::bytea, 'v1' from vault_documents d join opportunities o on o.id = d.opportunity_id
   where o.name = 'deal_t25' or d.id = (select disclosure from fx);
 insert into offers (client_id, submission_id, opportunity_id, amount_cents, net_disbursed_cents, total_repayment_cents)
   select u.client_id, u.id, u.opportunity_id, v.amount, 3800000, 4800000
-  from submissions u join opportunities o on o.id = u.opportunity_id, (values (4000000), (4100000), (4200000)) v (amount)
+  from submissions u join opportunities o on o.id = u.opportunity_id, (values (4000000), (4100000), (4200000), (4500000), (4800000), (4810000)) v (amount)
   where o.name = 'deal_t25';
 -- the unpublished one names the disclosure (as the superuser): only its publication is missing
-update offers set disclosure_document_id = (select d.id from vault_documents d join opportunities o on o.id = d.opportunity_id where o.name = 'deal_t25')
+update offers set disclosure_document_id = (select d.id from vault_documents d join opportunities o on o.id = d.opportunity_id
+                                            where o.name = 'deal_t25' and d.file_name = 'lender-disclosure-1.pdf')
 where amount_cents = 4200000;
+-- fix round 1 (as the superuser): an offer published with the first disclosure that expired yesterday in the client's time zone (M8), and
+-- one published with a reason that expires today (still open)
+update offers set published_at = now(), disclosure_sent_at = now(), expires_on = (now() at time zone 'America/Chicago')::date - 1,
+                  disclosure_document_id = (select d.id from vault_documents d join opportunities o on o.id = d.opportunity_id
+                                            where o.name = 'deal_t25' and d.file_name = 'lender-disclosure-1.pdf')
+where amount_cents = 4800000;
+update offers set published_at = now(), no_disclosure_reason = 'small_provider', expires_on = (now() at time zone 'America/Chicago')::date
+where amount_cents = 4810000;
+-- I1: a declined and a withdrawn submission on deal_t25, each with an offer published with the first disclosure, one not published, and
+-- (the declined one) a stip
+insert into submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, decline_code, submitted_at)
+  select o.client_id, o.id, (select l2 from fx), 'Term loan', '{}', v.status, v.code, now()
+  from opportunities o, (values ('declined', 'credit'), ('withdrawn', null)) v (status, code) where o.name = 'deal_t25';
+insert into offers (client_id, submission_id, opportunity_id, amount_cents, published_at, disclosure_document_id, disclosure_sent_at)
+  select u.client_id, u.id, u.opportunity_id, case u.status when 'declined' then 4600000 else 4700000 end, now(), d.id, now()
+  from submissions u join vault_documents d on d.opportunity_id = u.opportunity_id and d.file_name = 'lender-disclosure-1.pdf'
+  where u.opportunity_id = (select id from opportunities where name = 'deal_t25') and u.status in ('declined', 'withdrawn');
+insert into offers (client_id, submission_id, opportunity_id, amount_cents)
+  select u.client_id, u.id, u.opportunity_id, case u.status when 'declined' then 4610000 else 4710000 end
+  from submissions u where u.opportunity_id = (select id from opportunities where name = 'deal_t25') and u.status in ('declined', 'withdrawn');
+insert into submission_stips (client_id, submission_id, title)
+  select u.client_id, u.id, v.t from submissions u join opportunities o on o.id = u.opportunity_id,
+    (values ('declined', 'Stip declined'), ('offer', 'Stip t25')) v (st, t)
+  where o.name = 'deal_t25' and u.status = v.st;
 insert into offers (client_id, submission_id, opportunity_id, amount_cents)
   select u.client_id, u.id, u.opportunity_id, 4300000 from submissions u join opportunities o on o.id = u.opportunity_id where o.name = 'deal_nocontact';
 insert into submission_stips (client_id, submission_id, title)
@@ -802,9 +828,21 @@ select
   (select id from opportunities where name = 'deal_t25') as deal,
   (select id from opportunities where name = 'deal_rem') as deal_rem,
   (select id from opportunities where name = 'deal_new') as deal_new,
-  (select id from submissions where opportunity_id = (select id from opportunities where name = 'deal_t25')) as sub,
-  (select d.id from vault_documents d join opportunities o on o.id = d.opportunity_id where o.name = 'deal_t25') as disclosure,
-  (select d.storage_path from vault_documents d join opportunities o on o.id = d.opportunity_id where o.name = 'deal_t25') as path,
+  (select id from submissions where opportunity_id = (select id from opportunities where name = 'deal_t25') and status = 'offer') as sub,
+  (select d.id from vault_documents d join opportunities o on o.id = d.opportunity_id where o.name = 'deal_t25' and d.file_name = 'lender-disclosure-1.pdf') as disclosure,
+  (select d.id from vault_documents d join opportunities o on o.id = d.opportunity_id where o.name = 'deal_t25' and d.file_name = 'lender-disclosure-2.pdf') as disclosure2,
+  (select d.storage_path from vault_documents d join opportunities o on o.id = d.opportunity_id where o.name = 'deal_t25' and d.file_name = 'lender-disclosure-1.pdf') as path,
+  (select id from offers where amount_cents = 4500000) as offer_b,
+  (select id from offers where amount_cents = 4800000) as expired,
+  (select id from offers where amount_cents = 4810000) as expires_today,
+  (select id from offers where amount_cents = 4600000) as declined_offer,
+  (select id from offers where amount_cents = 4610000) as declined_draft,
+  (select id from offers where amount_cents = 4700000) as withdrawn_offer,
+  (select id from offers where amount_cents = 4710000) as withdrawn_draft,
+  (select id from submission_stips where title = 'Stip declined') as stip_declined,
+  (select id from submission_stips where title = 'Stip t25') as stip_t25,
+  sha256(convert_to('t25-revoked', 'UTF8')) as revoked,
+  sha256(convert_to('t25-expired', 'UTF8')) as expired_link,
   (select id from offers where amount_cents = 4000000) as with_disclosure,
   (select id from offers where amount_cents = 4100000) as with_reason,
   (select id from offers where amount_cents = 4200000) as unpublished,
@@ -834,6 +872,11 @@ select is((select count(*) from document_links where opportunity_id = (select de
 select throws_ok($$select offer_publish(no_contact, null, 'small_provider', sha256(convert_to('t25-none', 'UTF8')), now() + interval '14 days') from t$$, '22023',
   'Add a contact to this deal first: the client sees the offer on a link.', 'a deal with no contact and no open link cannot get one ...');
 select is((select published_at from offers where id = (select no_contact from t)), null, '... and its offer stays unpublished');
+select is((select offer_publish(offer_b, disclosure2, null, null, null) from t), false, 'offer B is published with the second disclosure');
+select throws_ok($$select offer_publish(declined_draft, null, 'small_provider', null, null) from t$$, '22023',
+  'This submission was declined or withdrawn: nothing more of it goes to the client.', 'fix round 1, I1: an offer of a declined submission is not published ...');
+select throws_ok($$select offer_publish(withdrawn_draft, null, 'small_provider', null, null) from t$$, '22023',
+  'This submission was declined or withdrawn: nothing more of it goes to the client.', '... nor one of a withdrawn submission');
 
 -- FR47: the client's choice first
 select throws_ok($$select submission_set_status(sub, 'accepted', null) from t$$, '22023',
@@ -843,6 +886,10 @@ select throws_ok($$select submission_set_status(sub, 'accepted', null) from t$$,
 reset role;
 insert into vault_access_log (client_id, user_id, item_kind, item_id, action, reason)
   select a, '11111111-1111-1111-1111-111111111111', 'document', (select disclosure from t), 'download', 'review' from fx;
+-- fix round 1, M4: a turned-off link and an expired link of the same deal
+insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, revoked_at)
+  select a, ca, (select deal from t), (select revoked from t), now() + interval '14 days', now() from fx
+  union all select a, ca, (select deal from t), (select expired_link from t), now() - interval '1 day', null from fx;
 set local request.jwt.claims = '';
 set local role service_role;
 select throws_ok($$select link_offer_choice(a, token, unpublished, 'accepted', 'ua') from fx, t$$, '22023', 'offer not found', 'an unpublished offer cannot be chosen');
@@ -856,6 +903,29 @@ select throws_ok($$select link_disclosure_open(a, token, other_deal) from fx, t$
 select throws_ok($$select link_disclosure_open(a, token, other_client) from fx, t$$, '22023', 'offer not found', '... nor another client''s ...');
 select throws_ok($$select link_disclosure_open(a, token, 999999999) from fx, t$$, '22023', 'offer not found', '... exactly as an offer that does not exist');
 select throws_ok($$select link_disclosure_open(a, token, with_reason) from fx, t$$, '22023', 'offer not found', 'an offer with no disclosure has none to open');
+-- fix round 1, M4: a link turned off, a link expired and a token of no link open nothing and choose nothing, even for a choosable offer
+select throws_ok($$select link_offer_choice(a, revoked, with_reason, 'accepted', 'ua') from fx, t$$, '22023', 'offer not found', 'a turned-off link chooses nothing');
+select throws_ok($$select link_offer_choice(a, expired_link, with_reason, 'accepted', 'ua') from fx, t$$, '22023', 'offer not found', 'nor an expired link');
+select throws_ok($$select link_disclosure_open(a, revoked, with_disclosure) from fx, t$$, '22023', 'offer not found', 'a turned-off link opens nothing');
+select throws_ok($$select link_disclosure_open(a, expired_link, with_disclosure) from fx, t$$, '22023', 'offer not found', 'nor an expired link');
+select throws_ok($$select link_disclosure_open(a, sha256(convert_to('t25-dead', 'UTF8')), with_disclosure) from fx, t$$, '22023', 'offer not found',
+  'nor a token that is not a link');
+-- fix round 1, I1: an offer of a declined or withdrawn submission has left the link
+select throws_ok($$select link_disclosure_open(a, token, declined_offer) from fx, t$$, '22023', 'offer not found', 'I1: a declined submission''s offer is not opened ...');
+select throws_ok($$select link_disclosure_open(a, token, withdrawn_offer) from fx, t$$, '22023', 'offer not found', '... nor a withdrawn one''s');
+select throws_ok($$select link_offer_choice(a, token, declined_offer, 'accepted', 'ua') from fx, t$$, '22023', 'offer not found', 'nor is either chosen: declined ...');
+select throws_ok($$select link_offer_choice(a, token, withdrawn_offer, 'accepted', 'ua') from fx, t$$, '22023', 'offer not found', '... and withdrawn');
+-- fix round 1, M8: an offer past its expiry date in the client's time zone, the same way; one expiring today is still open
+select throws_ok($$select link_disclosure_open(a, token, expired) from fx, t$$, '22023', 'offer not found', 'M8: an expired offer''s disclosure is not opened ...');
+select throws_ok($$select link_offer_choice(a, token, expired, 'accepted', 'ua') from fx, t$$, '22023', 'offer not found', '... and it is not chosen');
+select lives_ok($$select link_offer_choice(a, token, expires_today, 'declined', 'ua') from fx, t$$, 'an offer expiring today is still chosen');
+-- fix round 1, M1: reading the key logs nothing; it answers as the open does
+select ok((select x ->> 'storage_path' = (select path from t) and x ->> 'wrapped_key' = 'AQI=' and (x ->> 'document_id')::bigint = (select disclosure from t)
+           from (select link_disclosure_key(a, token, with_disclosure) as x from fx, t) k),
+  'M1: the key of the disclosure is read for the route to open and sign first ...');
+select is((select count(*) from vault_access_log where item_id = (select disclosure from t) and user_id is null), 0::bigint,
+  '... and reading it logs nothing: only the open, once the client can get the file, counts for FR48');
+select throws_ok($$select link_disclosure_key(a, token, unpublished) from fx, t$$, '22023', 'offer not found', 'the key read refuses the same offers, the same way');
 select throws_ok($$select link_offer_choice(a, token, with_disclosure, 'accepted', 'ua') from fx, t$$, '22023', 'Open the disclosure first.',
   'an offer with a disclosure cannot be chosen until the client opened it through the link; a staff download does not count (FR48)');
 select ok((select x ->> 'storage_path' = (select path from t) and x ->> 'wrapped_key' = 'AQI=' and x ->> 'kek_version' = 'v1'
@@ -865,6 +935,8 @@ select ok((select x ->> 'storage_path' = (select path from t) and x ->> 'wrapped
 select is((select action from vault_access_log order by id desc limit 1), 'download', 'opening the disclosure through the link is logged');
 select is((select coalesce(user_id::text, 'no user') || ':' || item_id from vault_access_log order by id desc limit 1),
   'no user:' || (select disclosure from t), '... with no user, for the disclosure');
+select throws_ok($$select link_offer_choice(a, token, offer_b, 'accepted', 'ua') from fx, t$$, '22023', 'Open the disclosure first.',
+  'fix round 1, M4: opening offer A''s disclosure does not open offer B''s');
 select throws_ok($$select link_offer_choice(a, token, with_disclosure, 'maybe', 'ua') from fx, t$$, '22023', null, 'a choice is accepted or declined');
 select lives_ok($$select link_offer_choice(a, token, with_disclosure, 'accepted', repeat('u', 400)) from fx, t$$, 'the client chooses a published offer');
 select is((select client_choice || ':' || (chosen_at = now()) || ':' || char_length(chosen_user_agent) from offers where id = (select with_disclosure from t)),
@@ -907,6 +979,15 @@ reset role;
 update document_requests set status = 'received', received_at = now() where stip_id = (select stip2 from t);
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
 select is((select status from submission_stips where id = (select stip2 from t)), 'received', 'the client''s file for a stip marks the stip received');
+
+-- fix round 1, M2: a stip asked on a link with no reminder (deal_t25's, made by publishing) gets one, counting what the link asks for
+select is((select stip_ask_client(stip_t25, null, null, '2026-12-02 17:00+00') from t), false, 'M2: a stip asked on the link publishing made ...');
+select is((select k.title || ':' || (k.due_at = '2026-12-02 17:00+00')
+           from document_links l join tasks k on k.id = l.reminder_task_id
+           where l.opportunity_id = (select deal from t) and l.revoked_at is null and l.expires_at > now()), 'Documents still missing: 1 of 1:true',
+  '... gives that link its reminder, due when given');
+select throws_ok($$select stip_ask_client(stip_declined, null, null, null) from t$$, '22023', 'This submission was declined or withdrawn: nothing more of it goes to the client.',
+  'I1: a stip of a declined submission is not asked of the client');
 
 -- a stip with no open link: a new link on the caller's token, with its reminder
 select is((select stip_ask_client(stip_new, sha256(convert_to('t25-stip', 'UTF8')), now() + interval '14 days', '2026-12-01 17:00+00') from t), true,

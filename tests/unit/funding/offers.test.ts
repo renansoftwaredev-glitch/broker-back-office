@@ -17,13 +17,17 @@ vi.mock("@/lib/vault/server", () => ({
   signedDownload: vi.fn(async (clientId: number, path: string) => `https://storage.test/${clientId}/${path.split("/")[1]}?signed`),
 }));
 
+import { readFileSync } from "node:fs";
+import { globSync } from "node:fs";
 import { POST as offersRoute } from "@/app/(public)/d/[token]/offers/route";
+import { SubmissionsPanel, type SubmissionRow } from "@/components/funding/submissions-panel";
+import { openDataKey } from "@/lib/vault/server";
 import { LinkPage } from "@/components/funding/link-page";
 import { askClientForStip, deleteStip, publishOffer, saveOffer, saveStip, setSubmissionStatus } from "@/lib/actions/offers";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { claimProblems } from "@/lib/funding/claims";
 import {
-  CHOICE_FIRST, clocks, comparisonRows, computedTotalCost, DECLINE_CODE_WORDS, NO_DISCLOSURE_WORDS, OFFER_WORDS, type OfferFigures, offerView,
+  CHOICE_FIRST, clocks, comparisonOffers, comparisonRows, computedTotalCost, DECLINE_CODE_WORDS, NO_DISCLOSURE_WORDS, OFFER_WORDS, type OfferFigures, offerView,
   STIP_STATUS_WORDS, stipDeletable,
 } from "@/lib/funding/offers";
 import { LINK_COPY } from "@/lib/funding/templates";
@@ -98,12 +102,39 @@ test("every figure label comes from LINK_COPY, and each passes the claims check"
   }
 });
 
+test("fix round 1, M9: the computed note names the two figures it uses, as their labels say them", () => {
+  for (const note of [LINK_COPY.computedNote, OFFER_WORDS.computedHint]) {
+    expect(note).toContain(LINK_COPY.figureTotalRepayment.toLowerCase()); // "total repayment or purchased amount": an MCA states the latter
+    expect(note).toContain(LINK_COPY.figureNetDisbursed.toLowerCase());
+  }
+});
+
+test("fix round 1, M7: two submissions to the same lender give each offer its own column, keyed by the offer", () => {
+  const columns = comparisonOffers([
+    { lender: "Example Capital (Demo)", sent: "Oct 1, 2026, 9:00 AM CDT", offers: [{ id: 4, figures: MCA }] },
+    { lender: "Example Capital (Demo)", sent: "Oct 9, 2026, 9:00 AM CDT", offers: [{ id: 7, figures: NONE }, { id: 8, figures: MCA }] },
+  ]);
+  expect(columns.map((c) => [c.id, c.heading])).toEqual([
+    [4, "Example Capital (Demo), sent Oct 1, 2026, 9:00 AM CDT, offer 1"],
+    [7, "Example Capital (Demo), sent Oct 9, 2026, 9:00 AM CDT, offer 1"],
+    [8, "Example Capital (Demo), sent Oct 9, 2026, 9:00 AM CDT, offer 2"],
+  ]);
+  expect(new Set(columns.map((c) => c.heading)).size).toBe(3);
+});
+
+test("fix round 1, M6: the fixes migration gives submissions already at an offer their offer time, from their decision", () => {
+  const [file] = globSync("supabase/migrations/*_offer_choice_fixes.sql");
+  expect(readFileSync(file!, "utf8")).toMatch(
+    /update public\.submissions set offer_at = decided_at\s+where offer_at is null and decided_at is not null and status in \('offer', 'accepted', 'funded'\);/,
+  );
+});
+
 test("offerView: the lender, whether a disclosure comes first, the figures in order and the client's choice", () => {
-  const view = offerView({ ...MCA, id: 9, lender: "Example Capital (Demo)", disclosure_document_id: 31, client_choice: null });
+  const view = offerView({ ...MCA, id: 9, lender: "Example Capital (Demo)", disclosure_document_id: 31, client_choice: null, expired: false });
   expect(view).toMatchObject({ id: 9, lender: "Example Capital (Demo)", hasDisclosure: true, choice: null });
   expect(view.figures.map((f) => f.label)).toEqual(comparisonRows([MCA]).map((r) => r.label));
   expect(view.figures.at(-1)).toEqual({ label: LINK_COPY.figureTotalCost, value: "$11,500.00" });
-  expect(offerView({ ...NONE, id: 2, lender: "L", disclosure_document_id: null, client_choice: "declined" })).toMatchObject({
+  expect(offerView({ ...NONE, id: 2, lender: "L", disclosure_document_id: null, client_choice: "declined", expired: false })).toMatchObject({
     hasDisclosure: false,
     choice: "declined",
     figures: expect.arrayContaining([{ label: LINK_COPY.figureTotalCost, value: LINK_COPY.notComputed }]),
@@ -258,6 +289,8 @@ describe("askClientForStip", () => {
     funding();
     fake.fail("rpc.stip_ask_client", failure("22023", "This condition was already asked of the client."));
     expect(await askClientForStip({ stip_id: 5 })).toEqual({ ok: false, error: "This condition was already asked of the client." });
+    fake.fail("rpc.stip_ask_client", failure("22023", OFFER_WORDS.closedSubmission)); // fix round 1, I1
+    expect(await askClientForStip({ stip_id: 5 })).toEqual({ ok: false, error: OFFER_WORDS.closedSubmission });
     fake.fail("rpc.stip_ask_client", failure("22023", "something else"));
     expect(await askClientForStip({ stip_id: 5 })).toEqual({ ok: false, error: "Could not ask the client. Reload the page and try again." });
 
@@ -307,6 +340,8 @@ describe("offers", () => {
     funding();
     fake.fail("rpc.offer_publish", failure("CR023"));
     expect(await publishOffer({ offer_id: 9, disclosure_document_id: null, no_disclosure_reason: null })).toEqual({ ok: false, error: CODE_MESSAGES.CR023 });
+    fake.fail("rpc.offer_publish", failure("22023", OFFER_WORDS.closedSubmission)); // fix round 1, I1
+    expect(await publishOffer({ offer_id: 9, disclosure_document_id: null, no_disclosure_reason: "small_provider" })).toEqual({ ok: false, error: OFFER_WORDS.closedSubmission });
     expect(fake.all("tasks.insert")).toEqual([]);
   });
 
@@ -354,7 +389,11 @@ describe("offers", () => {
 // ---------------------------------------------------------------- the link: its view, its page and its route
 
 const TOKEN = "Offer_link_fixture_token".padEnd(43, "0");
-const LIVE = { id: 3, client_id: 7, contact_id: 11, opportunity_id: 13, clients: { name: "Hartley Bakery" } };
+const LIVE = { id: 3, client_id: 7, contact_id: 11, opportunity_id: 13, clients: { name: "Hartley Bakery", timezone: "America/Chicago" } };
+const LINK = { linkId: 3, business: "Hartley Bakery", opportunityId: 13, timeZone: "America/Chicago" };
+const row = (id: number, figures: OfferFigures, over: Record<string, unknown> = {}) => ({
+  id, ...figures, disclosure_document_id: null, client_choice: null, submissions: { status: "offer", lenders: { name: `Lender ${id} (Demo)` } }, ...over,
+});
 const adminFake = new FakeSupabase();
 const asAdmin = () => adminFake.client() as unknown as SupabaseClient<Database>;
 
@@ -362,10 +401,10 @@ test("linkView.offers: the published offers of the link's deal, the disclosure f
   adminFake.reset();
   adminFake.ok("document_requests.select", []);
   adminFake.ok("offers.select", [
-    { id: 9, ...MCA, disclosure_document_id: 31, client_choice: null, submissions: { lenders: { name: "Example Capital (Demo)" } } },
-    { id: 10, ...NONE, disclosure_document_id: null, client_choice: "accepted", submissions: { lenders: { name: "Sample Funding (Demo)" } } },
+    { id: 9, ...MCA, disclosure_document_id: 31, client_choice: null, submissions: { status: "offer", lenders: { name: "Example Capital (Demo)" } } },
+    { id: 10, ...NONE, disclosure_document_id: null, client_choice: "accepted", submissions: { status: "accepted", lenders: { name: "Sample Funding (Demo)" } } },
   ]);
-  const view = await linkView(scopedDb(asAdmin(), 7), { linkId: 3, business: "Hartley Bakery", opportunityId: 13 });
+  const view = await linkView(scopedDb(asAdmin(), 7), LINK);
   expect(view.offers.map((o) => [o.id, o.lender, o.hasDisclosure, o.choice])).toEqual([[9, "Example Capital (Demo)", true, null], [10, "Sample Funding (Demo)", false, "accepted"]]);
   const { filters } = adminFake.one("offers.select");
   expect(filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "opportunity_id", 13], ["not", "published_at", "is", null]]));
@@ -373,15 +412,51 @@ test("linkView.offers: the published offers of the link's deal, the disclosure f
 
   adminFake.reset();
   adminFake.ok("document_requests.select", []);
-  expect((await linkView(scopedDb(asAdmin(), 7), { linkId: 3, business: "Hartley Bakery", opportunityId: null })).offers).toEqual([]);
+  expect((await linkView(scopedDb(asAdmin(), 7), { ...LINK, opportunityId: null })).offers).toEqual([]);
   expect(adminFake.all("offers.select")).toEqual([]); // a link with no deal has no offers
+});
+
+test("fix round 1, I1: an offer of a declined or withdrawn submission leaves the link; a funded one stays with its choice", async () => {
+  adminFake.reset();
+  adminFake.ok("document_requests.select", []);
+  adminFake.ok("offers.select", [
+    row(1, MCA, { submissions: { status: "declined", lenders: { name: "Pulled Lender (Demo)" } } }),
+    row(2, MCA, { submissions: { status: "withdrawn", lenders: { name: "Withdrawn Lender (Demo)" } } }),
+    row(3, MCA, { client_choice: "accepted", submissions: { status: "funded", lenders: { name: "Funded Lender (Demo)" } } }),
+    row(4, MCA),
+  ]);
+  const view = await linkView(scopedDb(asAdmin(), 7), LINK);
+  expect(view.offers.map((o) => o.id)).toEqual([3, 4]);
+  expect(JSON.stringify(view)).not.toMatch(/Pulled|Withdrawn/);
+});
+
+test("fix round 1, M8: an offer past its expiry date, in the client's time zone, is shown as expired", async () => {
+  adminFake.reset();
+  adminFake.ok("document_requests.select", []);
+  adminFake.ok("offers.select", [row(1, { ...MCA, expires_on: "2000-01-01" }), row(2, { ...MCA, expires_on: "2999-12-31" }), row(3, { ...MCA, expires_on: null })]);
+  expect((await linkView(scopedDb(asAdmin(), 7), LINK)).offers.map((o) => [o.id, o.expired])).toEqual([[1, true], [2, false], [3, false]]);
+  // the boundary is the client's own today: an offer expiring today is still open there, even where it is already tomorrow in UTC
+  vi.useFakeTimers({ now: new Date("2026-10-11T03:00:00Z"), toFake: ["Date"] }); // Oct 10, 22:00 in Chicago
+  adminFake.ok("offers.select", [row(1, { ...MCA, expires_on: "2026-10-10" }), row(2, { ...MCA, expires_on: "2026-10-09" })]);
+  expect((await linkView(scopedDb(asAdmin(), 7), LINK)).offers.map((o) => [o.id, o.expired])).toEqual([[1, false], [2, true]]);
+  vi.useRealTimers();
+});
+
+test("fix round 1, M10: an offer with a disclosure carries no figures in the page until the disclosure is opened (or a choice was made)", async () => {
+  adminFake.reset();
+  adminFake.ok("document_requests.select", []);
+  adminFake.ok("offers.select", [row(1, MCA, { disclosure_document_id: 31 }), row(2, MCA, { disclosure_document_id: 31, client_choice: "accepted" }), row(3, MCA)]);
+  const view = await linkView(scopedDb(asAdmin(), 7), LINK);
+  expect(view.offers.map((o) => [o.id, o.figures.length > 0])).toEqual([[1, false], [2, true], [3, true]]);
+  expect(JSON.stringify(view.offers[0])).not.toContain("$50,000.00");
 });
 
 describe("the link page's offers", () => {
   const offers = [
-    offerView({ ...MCA, id: 9, lender: "Example Capital (Demo)", disclosure_document_id: 31, client_choice: null }),
-    offerView({ ...MCA, id: 10, lender: "Sample Funding (Demo)", disclosure_document_id: null, client_choice: null }),
-    offerView({ ...MCA, id: 11, lender: "Third Lender (Demo)", disclosure_document_id: null, client_choice: "accepted" }),
+    { ...offerView({ ...MCA, id: 9, lender: "Example Capital (Demo)", disclosure_document_id: 31, client_choice: null, expired: false }), figures: [] }, // as linkView gives it
+    offerView({ ...MCA, id: 10, lender: "Sample Funding (Demo)", disclosure_document_id: null, client_choice: null, expired: false }),
+    offerView({ ...MCA, id: 11, lender: "Third Lender (Demo)", disclosure_document_id: null, client_choice: "accepted", expired: false }),
+    offerView({ ...MCA, id: 12, lender: "Late Lender (Demo)", disclosure_document_id: 33, client_choice: null, expired: true }),
   ];
   const html = renderToStaticMarkup(createElement(LinkPage, { documents: [], authorizations: [], offers }));
   const article = (lender: string) => html.match(new RegExp(`<article[^>]*>(?:(?!</article>).)*${lender.replace(/[()]/g, "\\$&")}(?:(?!</article>).)*</article>`, "s"))?.[0] ?? "";
@@ -409,7 +484,29 @@ describe("the link page's offers", () => {
     expect(third).not.toContain(LINK_COPY.declineOffer);
   });
 
+  test("fix round 1, M8: an expired offer says so, with no disclosure to open and no choice", () => {
+    const late = textOf(article("Late Lender (Demo)"));
+    expect(late).toContain(LINK_COPY.offerExpired);
+    for (const words of [LINK_COPY.openDisclosure, LINK_COPY.chooseOffer, LINK_COPY.declineOffer, "$50,000.00"]) expect(late, words).not.toContain(words);
+    expect(article("Late Lender (Demo)")).not.toMatch(/<form|<button/);
+  });
+
   test("the offers' words pass the claims check", () => expect(claimProblems(textOf(html))).toEqual([]));
+});
+
+test("fix round 1, I1: staff see a published offer of a declined or withdrawn submission as no longer on the client's link", () => {
+  const sub = (status: string): SubmissionRow => ({
+    id: 61, lender: "Example Capital (Demo)", product: "Merchant cash advance", channel: "portal", status, packaged: "Oct 10, 2026", sent: "Oct 10, 2026",
+    pack: null, decline: null, clocks: [], stips: [],
+    offers: [{ id: 9, figures: MCA, basis_amount_cents: null, published: true, choice: null, disclosure: null, reason: "The lender's small-provider exemption" }],
+  });
+  const render = (status: string) =>
+    textOf(renderToStaticMarkup(createElement(SubmissionsPanel, { business: "Acme", answers: [], canOpen: true, rows: [sub(status)], disclosures: [], names: { business: "B", firstName: "R" } })));
+  for (const status of ["declined", "withdrawn"]) {
+    expect(render(status), status).toContain(OFFER_WORDS.offLink);
+    expect(render(status), status).not.toContain(OFFER_WORDS.published);
+  }
+  expect(render("offer")).toContain(OFFER_WORDS.published);
 });
 
 describe("POST /d/[token]/offers", () => {
@@ -424,9 +521,13 @@ describe("POST /d/[token]/offers", () => {
     admin.client = adminFake.client();
   });
 
-  test("disclosure: the open is logged by the database first, then a short-lived URL, the data key and the sealed file's context", async () => {
+  const OPENED = { document_id: 31, class: "lender_disclosure", storage_path: "7/0b0c0d0e-0000-4000-8000-000000000000", wrapped_key: "d3JhcHBlZA==", kek_version: "v1" };
+
+  test("disclosure: the key is read and the URL signed, then the open is logged, and only then the URL, key, context and the figures are sent", async () => {
     adminFake.ok("document_links.select", LIVE);
-    adminFake.ok("rpc.link_disclosure_open", { document_id: 31, class: "lender_disclosure", storage_path: "7/0b0c0d0e-0000-4000-8000-000000000000", wrapped_key: "d3JhcHBlZA==", kek_version: "v1" });
+    adminFake.ok("rpc.link_disclosure_key", OPENED);
+    adminFake.ok("rpc.link_disclosure_open", OPENED);
+    adminFake.ok("offers.select", [row(9, MCA, { disclosure_document_id: 31 })]);
     const response = await posted({ offerId: 9, action: "disclosure" });
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
@@ -434,8 +535,31 @@ describe("POST /d/[token]/offers", () => {
       url: "https://storage.test/7/0b0c0d0e-0000-4000-8000-000000000000?signed",
       key: toBase64(new Uint8Array(32).fill(7)),
       context: toBase64(documentContext(31, "lender_disclosure")),
+      figures: offerView({ ...MCA, id: 9, lender: "L", disclosure_document_id: 31, client_choice: null, expired: false }).figures, // M10: only now
     });
-    expect(adminFake.one("rpc.link_disclosure_open").payload).toEqual({ p_client_id: 7, p_token_hash: tokenHash(TOKEN), p_offer_id: 9 });
+    for (const fn of ["rpc.link_disclosure_key", "rpc.link_disclosure_open"]) expect(adminFake.one(fn).payload).toEqual({ p_client_id: 7, p_token_hash: tokenHash(TOKEN), p_offer_id: 9 });
+    expect(adminFake.calls.map((c) => c.key)).toEqual(["document_links.select", "rpc.link_disclosure_key", "rpc.link_disclosure_open", "offers.select"]);
+  });
+
+  test("fix round 1, M1: when the key does not open or the URL cannot be signed, nothing is logged as opened and the client is told to try again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    adminFake.ok("document_links.select", LIVE);
+    adminFake.ok("rpc.link_disclosure_key", OPENED);
+    vi.mocked(openDataKey).mockRejectedValueOnce(new Error("cannot decrypt"));
+    const response = await posted({ offerId: 9, action: "disclosure" });
+    expect([response.status, await response.json()]).toEqual([500, { error: "Try again" }]);
+    expect(adminFake.all("rpc.link_disclosure_open")).toEqual([]); // FR48's "opened" is never written for a disclosure the client did not get
+  });
+
+  test("fix round 1, M5: a database failure is 500, and the log has its code only: never the token or the database's text", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    adminFake.ok("document_links.select", LIVE);
+    adminFake.fail("rpc.link_disclosure_key", failure("XX000", `secret detail for ${TOKEN}`));
+    const response = await posted({ offerId: 9, action: "disclosure" });
+    expect([response.status, await response.json()]).toEqual([500, { error: "Try again" }]);
+    expect(log).toHaveBeenCalledWith("document link: could not answer an offer", { code: "XX000" });
+    expect(JSON.stringify(log.mock.calls)).not.toContain(TOKEN);
+    expect(JSON.stringify(log.mock.calls)).not.toContain("secret detail");
   });
 
   test("choose: the choice with the browser's user agent; the database's refusals are the page's own words or Not found", async () => {
@@ -462,7 +586,7 @@ describe("POST /d/[token]/offers", () => {
     for (const body of [{ offerId: 9 }, { offerId: "9", action: "disclosure" }, { offerId: 9, action: "choose", choice: "maybe" }, { offerId: 0, action: "disclosure" }, "x"]) {
       expect((await posted(body)).status, JSON.stringify(body)).toBe(404);
     }
-    adminFake.fail("rpc.link_disclosure_open", failure("22023", "offer not found"));
+    adminFake.fail("rpc.link_disclosure_key", failure("22023", "offer not found"));
     expect((await posted({ offerId: 9, action: "disclosure" })).status).toBe(404);
     adminFake.ok("document_links.select", null);
     expect((await posted({ offerId: 9, action: "disclosure" })).status).toBe(404);

@@ -510,4 +510,22 @@ test.describe.serial("matching, packaging and submit", () => {
     await expect(next.getByRole("listitem")).toHaveText([EXAMPLE]);
     await axe(staff!);
   });
+
+  test("the Closing stage shows the expected funding date (fix round 1, M11)", async () => {
+    await dealPage();
+    const details = staff!.getByRole("region", { name: "Details" });
+    await expect(details).toContainText("Stage");
+    await expect(details).not.toContainText("Expected funding date"); // not on another stage
+    localQuery(
+      `update public.opportunities o set stage_id = s.id from public.pipeline_stages s where o.id = ${dealId} and s.pipeline_id = o.pipeline_id and s.key = 'closing' returning o.id`,
+    );
+    await dealPage();
+    await expect(details).toContainText("Closing");
+    const funding = details.locator("dt", { hasText: "Expected funding date" }).locator("xpath=following-sibling::dd[1]");
+    await expect(funding).toHaveText("Not set yet");
+    localQuery(`update public.opportunities set custom = custom || '{"expected_funding_on": "2026-11-02"}' where id = ${dealId} returning id`);
+    await dealPage();
+    await expect(funding).toHaveText("2026-11-02");
+    await axe(staff!);
+  });
 });

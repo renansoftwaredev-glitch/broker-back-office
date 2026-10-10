@@ -1,0 +1,118 @@
+// Task 25 fix round 1, M3: making the client's link is serialized per deal. Several members' calls at once on a deal with no open link,
+// each with its own token (publishing an offer, asking for a stip), leave the deal with one open link, made by exactly one of the calls,
+// and every request on it. An owner signed in with TOTP calls the functions as the app does; the fixtures are written with the service role.
+import { randomBytes, randomUUID } from "node:crypto";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { Secret, TOTP } from "otpauth";
+import { afterAll, beforeAll, expect, test } from "vitest";
+import type { Database } from "@/lib/database.types";
+import { newLinkToken } from "@/lib/proposals/token";
+import { Fixture, localAdmin, ok } from "./db";
+
+const admin = localAdmin();
+const stamp = randomUUID().slice(0, 8);
+const ownerEmail = `offers-owner-${stamp}@example.test`;
+const CALLS = 6;
+let fx: Fixture;
+let clientId = 0;
+let owner: SupabaseClient<Database>;
+
+// a deal of a new contact, with a submission at Offer to a lender of the client
+async function deal(name: string) {
+  const contact = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: name }).select("id").single(), "make a contact");
+  const pipeline = ok(await admin.from("pipelines").select("id").eq("client_id", clientId).maybeSingle(), "find the pipeline");
+  const stage = ok(await admin.from("pipeline_stages").select("id").eq("pipeline_id", pipeline.id).limit(1).single(), "find a stage");
+  const lender = ok(await admin.from("lenders").select("id").eq("client_id", clientId).limit(1).single(), "find the lender");
+  const opportunity = ok(
+    await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline.id, stage_id: stage.id, contact_id: contact.id, name }).select("id").single(),
+    "make a deal",
+  );
+  const submission = ok(
+    await admin
+      .from("submissions")
+      .insert({ client_id: clientId, opportunity_id: opportunity.id, lender_id: lender.id, product: "Term loan", authorization_ids: [], status: "offer", submitted_at: new Date().toISOString() })
+      .select("id")
+      .single(),
+    "record a submission",
+  );
+  return { id: opportunity.id, submission: submission.id };
+}
+
+const openLinks = async (dealId: number) =>
+  ok(await admin.from("document_links").select("id").eq("opportunity_id", dealId).is("revoked_at", null).gt("expires_at", new Date().toISOString()), "read the links");
+const expires = () => new Date(Date.now() + 14 * 86_400_000).toISOString();
+
+beforeAll(async () => {
+  fx = await Fixture.create(admin);
+  clientId = (await fx.client(`Offer Bakery ${stamp}`, { connect: false })).id;
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: clientId, key: "business_funding", name: "Business funding" }).select("id").single(), "make a pipeline");
+  ok(await admin.from("pipeline_stages").insert({ client_id: clientId, pipeline_id: pipeline.id, key: "decisions_in", name: "Decisions In" }).select("id"), "make a stage");
+  ok(await admin.from("lenders").insert({ client_id: clientId, name: "Example Capital (Demo)", class: "term", status: "active" }).select("id"), "add a lender");
+
+  const password = randomBytes(12).toString("hex");
+  const { data, error } = await admin.auth.admin.createUser({ email: ownerEmail, password, email_confirm: true });
+  if (error) throw new Error(`could not create the owner: ${error.code}`);
+  ok(await admin.from("agency_members").insert({ agency_id: fx.agencyId, user_id: data.user.id, role: "owner" }).select("id"), "add the owner");
+  owner = createClient<Database>(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, { auth: { autoRefreshToken: false, persistSession: false } });
+  const signIn = await owner.auth.signInWithPassword({ email: ownerEmail, password });
+  if (signIn.error) throw new Error(`could not sign in: ${signIn.error.code}`);
+  const { data: factor, error: enrollError } = await owner.auth.mfa.enroll({ factorType: "totp" });
+  if (enrollError) throw new Error(`could not enroll: ${enrollError.code}`);
+  const verify = await owner.auth.mfa.challengeAndVerify({ factorId: factor.id, code: new TOTP({ secret: Secret.fromBase32(factor.totp.secret) }).generate() });
+  if (verify.error) throw new Error(`could not verify: ${verify.error.code}`);
+});
+
+afterAll(async () => {
+  const { data } = await admin.auth.admin.listUsers({ perPage: 1000 });
+  const user = data.users.find((u) => u.email === ownerEmail);
+  if (user) await admin.auth.admin.deleteUser(user.id);
+  await fx?.cleanup();
+});
+
+test("offers published at once on a deal with no open link make one link, and every offer is on it", async () => {
+  const { id, submission } = await deal("Robin");
+  const offers = ok(
+    await admin
+      .from("offers")
+      .insert(Array.from({ length: CALLS }, (_, i) => ({ client_id: clientId, submission_id: submission, opportunity_id: id, amount_cents: 1_000_000 + i })))
+      .select("id"),
+    "record the offers",
+  );
+  const results = await Promise.all(
+    offers.map((offer) =>
+      owner.rpc("offer_publish", {
+        p_offer_id: offer.id,
+        p_disclosure_document_id: null as unknown as number,
+        p_no_disclosure_reason: "small_provider",
+        p_token_hash: newLinkToken().hash,
+        p_expires_at: expires(),
+      }),
+    ),
+  );
+  expect(results.map((r) => r.error)).toEqual(offers.map(() => null));
+  expect(results.filter((r) => r.data === true)).toHaveLength(1); // exactly one call made the link
+  const links = await openLinks(id);
+  expect(links).toHaveLength(1);
+  const requests = ok(await admin.from("document_requests").select("link_id, kind").eq("client_id", clientId).eq("kind", "offer").in("offer_id", offers.map((o) => o.id)), "read the requests");
+  expect(requests.map((r) => r.link_id)).toEqual(offers.map(() => links[0]!.id));
+});
+
+test("stips asked at once on a deal with no open link make one link, with one reminder counting them all", async () => {
+  const { id, submission } = await deal("Sam");
+  const stips = ok(
+    await admin
+      .from("submission_stips")
+      .insert(Array.from({ length: CALLS }, (_, i) => ({ client_id: clientId, submission_id: submission, title: `Condition ${i + 1}` })))
+      .select("id"),
+    "record the stips",
+  );
+  const due = expires();
+  const results = await Promise.all(stips.map((stip) => owner.rpc("stip_ask_client", { p_stip_id: stip.id, p_token_hash: newLinkToken().hash, p_expires_at: expires(), p_due_at: due })));
+  expect(results.map((r) => r.error)).toEqual(stips.map(() => null));
+  expect(results.filter((r) => r.data === true)).toHaveLength(1);
+  const links = await openLinks(id);
+  expect(links).toHaveLength(1);
+  const link = ok(await admin.from("document_links").select("reminder_task_id").eq("id", links[0]!.id).single(), "read the link");
+  const reminder = ok(await admin.from("tasks").select("title").eq("id", link.reminder_task_id!).single(), "read the reminder");
+  expect(reminder.title).toBe(`Documents still missing: ${CALLS} of ${CALLS}`);
+});

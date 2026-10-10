@@ -3,7 +3,7 @@ import { comparisonRows, OFFER_WORDS as W, type OfferFigures } from "@/lib/fundi
 
 // The deal's offers side by side (Funding Task 25, spec §5.6): the lender's figures unchanged ("not stated" when missing) and one CRM
 // figure, "Total cost (computed)", labelled as such. A wide table scrolls inside its own region, never the page.
-export function OfferComparison({ offers }: { offers: { heading: string; figures: OfferFigures }[] }) {
+export function OfferComparison({ offers }: { offers: { id: number; heading: string; figures: OfferFigures }[] }) {
   const rows = comparisonRows(offers.map((o) => o.figures));
   return (
     <div className="flex flex-col gap-2">
@@ -19,7 +19,7 @@ export function OfferComparison({ offers }: { offers: { heading: string; figures
                 Figure
               </th>
               {offers.map((o) => (
-                <th key={o.heading} scope="col" className="p-2 font-medium">
+                <th key={o.id} scope="col" className="p-2 font-medium">
                   {o.heading}
                 </th>
               ))}
@@ -32,7 +32,7 @@ export function OfferComparison({ offers }: { offers: { heading: string; figures
                   {row.label}
                 </th>
                 {row.values.map((value, i) => (
-                  <td key={i} className="p-2 break-words">
+                  <td key={offers[i]!.id} className="p-2 break-words">
                     {value ?? LINK_COPY.notComputed}
                   </td>
                 ))}

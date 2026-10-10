@@ -53,18 +53,38 @@ export function comparisonRows(offers: OfferFigures[]): { label: string; values:
   ];
 }
 
-export type OfferView = { id: number; lender: string; hasDisclosure: boolean; figures: { label: string; value: string }[]; choice: "accepted" | "declined" | null };
+// `expired`: past its expiry date in the client's time zone (fix round 1, M8): the page says so, and the link takes no choice on it.
+export type OfferView = {
+  id: number;
+  lender: string;
+  hasDisclosure: boolean;
+  figures: { label: string; value: string }[];
+  choice: "accepted" | "declined" | null;
+  expired: boolean;
+};
 
 // A published offer as the link page shows it.
-export function offerView(o: OfferFigures & { id: number; lender: string; disclosure_document_id: number | null; client_choice: string | null }): OfferView {
+export function offerView(
+  o: OfferFigures & { id: number; lender: string; disclosure_document_id: number | null; client_choice: string | null; expired: boolean },
+): OfferView {
   return {
     id: o.id,
     lender: o.lender,
     hasDisclosure: o.disclosure_document_id !== null,
     figures: comparisonRows([o]).map((row) => ({ label: row.label, value: row.values[0] ?? LINK_COPY.notComputed })),
     choice: o.client_choice === "accepted" || o.client_choice === "declined" ? o.client_choice : null,
+    expired: o.expired,
   };
 }
+
+// The submission statuses whose offers have left the client's link (fix round 1, I1): the lender pulled the offer, or the file was
+// withdrawn. link_disclosure_key and link_offer_choice refuse them the same way.
+export const OFF_LINK_STATUSES: readonly string[] = ["declined", "withdrawn"];
+
+// The deal's offers as columns of the comparison: one per offer, keyed by its id and headed by its lender, when its submission was sent and
+// its place among that submission's offers, so two submissions to one lender never share a heading (fix round 1, M7).
+export const comparisonOffers = <F>(rows: { lender: string; sent: string | null; offers: { id: number; figures: F }[] }[]) =>
+  rows.flatMap((r) => r.offers.map((o, i) => ({ id: o.id, heading: `${r.lender}, sent ${r.sent ?? "not yet"}, offer ${i + 1}`, figures: o.figures })));
 
 // ---------------------------------------------------------------- the staff screens
 
@@ -141,6 +161,8 @@ export const OFFER_WORDS = {
   figuresHint: "Type each figure as the lender states it. Leave a figure blank when the lender does not state it.",
   draft: "Not shown to the client yet",
   published: "On the client's link",
+  offLink: "No longer on the client's link: the submission was declined or withdrawn",
+  closedSubmission: "This submission was declined or withdrawn: nothing more of it goes to the client.",
   chose: "The client chose this offer",
   turnedDown: "The client said it is not for them",
   publish: "Publish to the client",
@@ -152,7 +174,8 @@ export const OFFER_WORDS = {
   publishButton: "Publish",
   publishedDone: "Published. The client sees it on their link, and the message to send is a task on this deal.",
   compare: "Compare the offers",
-  computedHint: "Total cost (computed) is total repayment minus net disbursed, worked out here. Every other figure is the lender's, as stated.",
+  computedHint:
+    "Total cost (computed) is the total repayment or purchased amount minus the amount paid out to you (net disbursed), worked out here. Every other figure is the lender's, as stated.",
   basis: "Basis amount for the state rule",
   basisHint: "The amount the lender's disclosure rules use, never the client's request.",
   unsent: "It is on the client's link, but the task to send them the message was not added. Add that task on this deal yourself.",

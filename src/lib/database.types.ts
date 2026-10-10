@@ -1416,6 +1416,9 @@ isOneToOne: false
 "link_authorize":
 { Args: { "p_client_id": number,"p_ip": string,"p_request_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: number
                            },
+"link_disclosure_key":
+{ Args: { "p_client_id": number,"p_offer_id": number,"p_token_hash": string }; Returns: Json
+                           },
 "link_disclosure_open":
 { Args: { "p_client_id": number,"p_offer_id": number,"p_token_hash": string }; Returns: Json
                            },

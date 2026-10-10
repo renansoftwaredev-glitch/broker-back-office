@@ -19,7 +19,7 @@ import { type AuthKind, givenGrants } from "@/lib/funding/authorizations";
 import { dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
 import { programHref } from "@/lib/funding/lenders";
 import { matchLenders } from "@/lib/funding/match";
-import { clocks, declineWords, NO_DISCLOSURE_WORDS, stipDeletable } from "@/lib/funding/offers";
+import { clocks, comparisonOffers, declineWords, NO_DISCLOSURE_WORDS, stipDeletable } from "@/lib/funding/offers";
 import { READINESS_PIPELINES, READINESS_WORDS } from "@/lib/funding/readiness";
 import { CARD_PRODUCTS, chosenLender, matchRows, nextLenders, packageAnswers, packageDocuments, requiredDocuments } from "@/lib/funding/submissions";
 import { BUSINESS_CREDIT, type Bureau, TIER2_STAGE, tier2Lock, type TradelineType, verifiedCount } from "@/lib/funding/tradelines";
@@ -195,7 +195,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
       reason: no_disclosure_reason !== null && Object.hasOwn(NO_DISCLOSURE_WORDS, no_disclosure_reason) ? NO_DISCLOSURE_WORDS[no_disclosure_reason as keyof typeof NO_DISCLOSURE_WORDS] : null,
     })),
   }));
-  const comparison = submissionRows.flatMap((r) => r.offers.map((o, i) => ({ heading: `${r.lender}, offer ${i + 1}`, figures: o.figures })));
+  const comparison = comparisonOffers(submissionRows); // fix round 1, M7: keyed by offer, headed by the submission's send time too
   const readinessCard =
     readinessContact === null ? null : await loadReadiness(supabase, clientId, readinessContact, client.timezone, chosenLender(submissions, lenders, documents));
   const proposals = client.pack_key === "ai-agency" && canManageBilling(roles, client.agency_id);

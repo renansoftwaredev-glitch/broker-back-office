@@ -3,11 +3,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
 import type { AuthKind } from "@/lib/funding/authorizations";
 import { LINK_COPY } from "@/lib/funding/link-copy";
-import { type OfferFigures, type OfferView, offerView } from "@/lib/funding/offers";
+import { OFF_LINK_STATUSES, type OfferFigures, type OfferView, offerView } from "@/lib/funding/offers";
 import { LINK_MAX_BODY_BYTES } from "@/lib/funding/thresholds";
 import { formatMoney } from "@/lib/format";
 import { isLinkToken, tokenHash } from "@/lib/proposals/token";
 import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
+import { localDate } from "@/lib/time";
 
 // The client's document link, /d/<token> (Funding Task 12, spec §7). The link has no user: the page and its routes check the token, then
 // reach the database with the service role through scopedDb (ruling 54); the service-role client is passed in, never made here. Nothing
@@ -15,7 +16,7 @@ import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
 
 export const documentLinkPath = (token: string): string => `/d/${token}`;
 
-export type DocumentLink = { linkId: number; clientId: number; contactId: number; opportunityId: number | null; business: string };
+export type DocumentLink = { linkId: number; clientId: number; contactId: number; opportunityId: number | null; business: string; timeZone: string };
 
 // An error that carries the database's code, and nothing of its text, for the log.
 const failure = (what: string, code: string | undefined) => Object.assign(new Error(`Could not ${what}`), { code });
@@ -27,14 +28,21 @@ export async function resolveDocumentLink(admin: SupabaseClient<Database>, token
   if (!isLinkToken(token)) return null;
   const { data, error } = await admin
     .from("document_links")
-    .select("id, client_id, contact_id, opportunity_id, clients!inner(name)")
+    .select("id, client_id, contact_id, opportunity_id, clients!inner(name, timezone)")
     .eq("token_hash", tokenHash(token))
     .is("revoked_at", null)
     .gt("expires_at", new Date().toISOString())
     .maybeSingle();
   if (error) throw failure("read a document link", error.code);
   if (!data) return null;
-  return { linkId: data.id, clientId: data.client_id, contactId: data.contact_id, opportunityId: data.opportunity_id, business: data.clients.name };
+  return {
+    linkId: data.id,
+    clientId: data.client_id,
+    contactId: data.contact_id,
+    opportunityId: data.opportunity_id,
+    business: data.clients.name,
+    timeZone: data.clients.timezone, // the client's today decides when an offer has expired (fix round 1, M8)
+  };
 }
 
 // ---------------------------------------------------------------- an authorization's scope in words (ruling FR27)
@@ -142,7 +150,7 @@ type RequestRow = {
 // published text with its scope in words; then (Task 25) the published offers of the link's deal, each with whether a disclosure comes
 // first, the lender's figures and the client's choice (never the disclosure itself, its id or the offer's basis amount). Takes the
 // resolved link, whose business name it shows.
-export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" | "business" | "opportunityId">): Promise<LinkView> {
+export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" | "business" | "opportunityId" | "timeZone">): Promise<LinkView> {
   const { data, error } = await db
     .select("document_requests", "id, kind, status, reason, title, class, authorization_kind, scope, authorization_texts(title, body)")
     .eq("link_id", link.linkId)
@@ -170,19 +178,38 @@ export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" |
         scope: describeScope(r.scope, r.authorization_kind),
         done: r.status === "done",
       })),
-    offers: link.opportunityId === null ? [] : await linkOffers(db, link.opportunityId),
+    offers: link.opportunityId === null ? [] : await linkOffers(db, link.opportunityId, link.timeZone),
   };
 }
 
 const OFFER_COLUMNS =
-  "id, amount_cents, net_disbursed_cents, total_repayment_cents, term_months, payment_cents, payment_frequency, fees_text, prepayment_text, personal_guarantee, collateral_text, holdback_text, rate_text, expires_on, disclosure_document_id, client_choice, submissions!inner(lenders!inner(name))";
-type OfferRow = OfferFigures & { id: number; disclosure_document_id: number | null; client_choice: string | null; submissions: { lenders: { name: string } } };
+  "id, amount_cents, net_disbursed_cents, total_repayment_cents, term_months, payment_cents, payment_frequency, fees_text, prepayment_text, personal_guarantee, collateral_text, holdback_text, rate_text, expires_on, disclosure_document_id, client_choice, submissions!inner(status, lenders!inner(name))";
+type OfferRow = OfferFigures & { id: number; disclosure_document_id: number | null; client_choice: string | null; submissions: { status: string; lenders: { name: string } } };
 
-// The published offers of the deal, oldest first: the ones link_disclosure_open and link_offer_choice accept for this link.
-async function linkOffers(db: ScopedDb, opportunityId: number): Promise<OfferView[]> {
-  const { data, error } = await db.select("offers", OFFER_COLUMNS).eq("opportunity_id", opportunityId).not("published_at", "is", null).order("id");
+// The published offers of the deal that are still the client's to see, oldest first, in full: an offer of a declined or withdrawn
+// submission has left the link (fix round 1, I1, the rule of link_disclosure_key and link_offer_choice), and one past its expiry date in the
+// client's time zone is marked expired (M8).
+async function offerViews(db: ScopedDb, opportunityId: number, timeZone: string, offerId?: number): Promise<OfferView[]> {
+  let query = db.select("offers", OFFER_COLUMNS).eq("opportunity_id", opportunityId).not("published_at", "is", null);
+  if (offerId !== undefined) query = query.eq("id", offerId);
+  const { data, error } = await query.order("id");
   if (error) throw failure("read a document link's offers", error.code);
-  return ((data ?? []) as OfferRow[]).map(({ submissions, ...o }) => offerView({ ...o, lender: submissions.lenders.name }));
+  const today = localDate(new Date(), timeZone);
+  return ((data ?? []) as OfferRow[])
+    .filter((o) => !OFF_LINK_STATUSES.includes(o.submissions.status))
+    .map(({ submissions, ...o }) => offerView({ ...o, lender: submissions.lenders.name, expired: o.expires_on !== null && o.expires_on < today }));
+}
+
+// What the page gets. An offer with a disclosure carries no figures until the disclosure is opened (fix round 1, M10: the disclosure route
+// sends them), unless the client already chose: they opened it then (FR48).
+async function linkOffers(db: ScopedDb, opportunityId: number, timeZone: string): Promise<OfferView[]> {
+  return (await offerViews(db, opportunityId, timeZone)).map((o) => (o.hasDisclosure && o.choice === null ? { ...o, figures: [] } : o));
+}
+
+// One offer's figures, for the disclosure route to send once the open is logged; [] when the link no longer shows it.
+export async function linkOfferFigures(db: ScopedDb, link: Pick<DocumentLink, "opportunityId" | "timeZone">, offerId: number) {
+  if (link.opportunityId === null) return [];
+  return (await offerViews(db, link.opportunityId, link.timeZone, offerId))[0]?.figures ?? [];
 }
 
 // ---------------------------------------------------------------- the routes

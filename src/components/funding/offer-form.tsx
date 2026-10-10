@@ -24,17 +24,20 @@ export type OfferRow = {
 };
 export type Disclosure = { id: number; file_name: string };
 
-const state = (o: OfferRow) => (!o.published ? W.draft : o.choice === "accepted" ? W.chose : o.choice === "declined" ? W.turnedDown : W.published);
+// offLink: the submission was declined or withdrawn, so its offers left the client's link (fix round 1, I1)
+const state = (o: OfferRow, offLink: boolean) =>
+  !o.published ? W.draft : offLink ? W.offLink : o.choice === "accepted" ? W.chose : o.choice === "declined" ? W.turnedDown : W.published;
 
 // A sent submission's offers (Funding Task 25, spec §5.6): the lender's figures as stated, and while an offer is unpublished, its figures
 // to edit and the disclosure gate to publish it. Publishing puts it on the client's link (a new link, shown once here, when none is open).
-export function SubmissionOffers({ submissionId, lender, offers, disclosures, names, open }: {
+export function SubmissionOffers({ submissionId, lender, offers, disclosures, names, open, offLink }: {
   submissionId: number;
   lender: string;
   offers: OfferRow[];
   disclosures: Disclosure[]; // the deal's stored lender disclosures
   names: MessageNames;
   open: boolean; // the submission still takes answers
+  offLink: boolean; // the submission was declined or withdrawn
 }) {
   const [made, setMade] = useState<string | null>(null);
   const [status, setStatus] = useState("");
@@ -58,7 +61,7 @@ export function SubmissionOffers({ submissionId, lender, offers, disclosures, na
             <li key={offer.id} className="flex flex-col gap-2 border-t pt-2 first:border-t-0 first:pt-0">
               <div className="flex flex-wrap justify-between gap-x-3">
                 <span className="font-medium">{`Offer ${i + 1}`}</span>
-                <span>{state(offer)}</span>
+                <span>{state(offer, offLink)}</span>
               </div>
               <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-x-4 gap-y-1">
                 {comparisonRows([offer.figures]).map((row) => (

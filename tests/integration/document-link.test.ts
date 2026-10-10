@@ -160,7 +160,8 @@ test("a client uploads through the link: issue, encrypted upload, complete, and 
 
 test("the link never returns a file: the view has titles and statuses only", async () => {
   const resolved = await resolveDocumentLink(admin, link.token);
-  expect(resolved).toEqual({ linkId: link.id, clientId, contactId, opportunityId: null, business: `Link Bakery ${stamp}` });
+  // the client's time zone (Task 25 fix round 1, M8: an offer's expiry is the client's day); a new client's is UTC
+  expect(resolved).toEqual({ linkId: link.id, clientId, contactId, opportunityId: null, business: `Link Bakery ${stamp}`, timeZone: "UTC" });
   const view = await linkView(scopedDb(admin, clientId), resolved!);
   expect(view.documents).toEqual([
     { requestId: statements, title: "Bank statements", status: "received", reason: null, plainText: false },

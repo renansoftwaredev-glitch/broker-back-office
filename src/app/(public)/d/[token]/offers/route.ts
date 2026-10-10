@@ -4,7 +4,7 @@ import { tokenHash } from "@/lib/proposals/token";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { fromBase64, toBase64 } from "@/lib/vault/crypto";
 import { documentContext, type VaultClass } from "@/lib/vault/files";
-import { linkNotFound, linkReply, linkRoute, smallBody } from "@/lib/vault/link";
+import { linkNotFound, linkOfferFigures, linkReply, linkRoute, smallBody } from "@/lib/vault/link";
 import { openDataKey, signedDownload } from "@/lib/vault/server";
 
 const offerId = z.int().positive();
@@ -14,10 +14,11 @@ const body = z.discriminatedUnion("action", [
 ]);
 type Opened = { document_id: number; class: VaultClass; storage_path: string; wrapped_key: string; kek_version: string };
 
-// The client's offers on the link (Funding Task 25, rulings FR47, FR48), bound to the token's hash. "disclosure": the database logs the
-// open first (link_disclosure_open), then the browser gets a 60-second URL of the sealed file, its data key and the context it was sealed
-// under, and unseals and shows it before the figures. "choose": the client's choice once, with the browser's user agent
-// (link_offer_choice); acceptance itself happens with the lender. A refusal the client can act on is answered in the page's words (400);
+// The client's offers on the link (Funding Task 25, rulings FR47, FR48), bound to the token's hash. "disclosure": the disclosure's key is
+// read (link_disclosure_key), opened and its URL signed; then the open is logged (link_disclosure_open, FR48's "opened"), and only then
+// the browser gets a 60-second URL of the sealed file, its data key, the context it was sealed under and the offer's figures, which the page
+// shows after the disclosure (fix round 1: M1, a key that does not open logs no open; M10). "choose": the client's choice once, with the
+// browser's user agent (link_offer_choice); acceptance itself happens with the lender. A refusal the client can act on is answered in the page's words (400);
 // every other refusal, a dead link and a body that is not one of these is Not found.
 export async function POST(request: Request, { params }: RouteContext<"/d/[token]/offers">) {
   if (!smallBody(request)) return linkNotFound(); // before anything is read or looked up
@@ -26,13 +27,18 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     const input = body.safeParse(await request.json().catch(() => null));
     if (!input.success) return linkNotFound();
     if (input.data.action === "disclosure") {
-      const { data, error } = await db.rpc("link_disclosure_open", { p_token_hash: tokenHash(token), p_offer_id: input.data.offerId });
+      const args = { p_token_hash: tokenHash(token), p_offer_id: input.data.offerId };
+      const { data, error } = await db.rpc("link_disclosure_key", args);
       if (error?.code === "22023") return linkNotFound();
-      if (error) throw Object.assign(new Error("Could not open a disclosure"), { code: error.code });
+      if (error) throw Object.assign(new Error("Could not read a disclosure"), { code: error.code });
       const opened = data as Opened;
       const key = await openDataKey(fromBase64(opened.wrapped_key), opened.kek_version);
       const url = await signedDownload(link.clientId, opened.storage_path);
-      return linkReply({ url, key: toBase64(key), context: toBase64(documentContext(opened.document_id, opened.class)) });
+      const { error: logError } = await db.rpc("link_disclosure_open", args);
+      if (logError?.code === "22023") return linkNotFound(); // the offer left the link in between
+      if (logError) throw Object.assign(new Error("Could not log a disclosure"), { code: logError.code });
+      const figures = await linkOfferFigures(db, link, input.data.offerId);
+      return linkReply({ url, key: toBase64(key), context: toBase64(documentContext(opened.document_id, opened.class)), figures });
     }
     const { error } = await db.rpc("link_offer_choice", {
       p_token_hash: tokenHash(token),

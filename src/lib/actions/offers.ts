@@ -123,6 +123,7 @@ export async function deleteStip(input: { id: number }): Promise<ActionResult<{ 
 
 const STIP_REFUSALS = [
   "This condition was already asked of the client.",
+  OFFER_WORDS.closedSubmission,
   "Add a contact to this deal first: the client answers on a link.",
   "This link already asks for 50 items. Turn it off and ask again: a new link is made.",
 ] as const;
@@ -250,6 +251,7 @@ const publishSchema = z
 
 const PUBLISH_REFUSALS = [
   "This offer is already published.",
+  OFFER_WORDS.closedSubmission,
   "Add a contact to this deal first: the client sees the offer on a link.",
   "This link already asks for 50 items. Make a new link for the offer.",
 ] as const;

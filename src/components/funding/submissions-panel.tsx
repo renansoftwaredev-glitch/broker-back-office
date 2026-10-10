@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { setSubmissionStatus } from "@/lib/actions/offers";
 import { withdrawSubmission } from "@/lib/actions/submissions";
-import { DECISION_STATUSES, DECLINE_CODE_WORDS, DECLINE_CODES, OFFER_WORDS } from "@/lib/funding/offers";
+import { DECISION_STATUSES, DECLINE_CODE_WORDS, DECLINE_CODES, OFF_LINK_STATUSES, OFFER_WORDS } from "@/lib/funding/offers";
 import { channelWords, PACKAGE_WORDS, type PackageAnswer, type PackageDocument, SUBMISSION_STATUS_WORDS, statusWords, WITHDRAWABLE } from "@/lib/funding/submissions";
 
 export type SubmissionRow = {
@@ -114,7 +114,15 @@ function SubmissionItem({ row, business, answers, canOpen, disclosures, names }:
       {row.sent !== null && (
         <div className="flex flex-col gap-4 border-t pt-3">
           <StipsList submissionId={row.id} stips={row.stips} names={names} open={open} />
-          <SubmissionOffers submissionId={row.id} lender={row.lender} offers={row.offers} disclosures={disclosures} names={names} open={open} />
+          <SubmissionOffers
+            submissionId={row.id}
+            lender={row.lender}
+            offers={row.offers}
+            disclosures={disclosures}
+            names={names}
+            open={open}
+            offLink={OFF_LINK_STATUSES.includes(row.status)}
+          />
         </div>
       )}
     </li>

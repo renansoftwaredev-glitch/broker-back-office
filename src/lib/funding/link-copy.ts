@@ -76,7 +76,9 @@ export const LINK_COPY = {
   disclosureTab: "Open the disclosure in a new tab",
   disclosureFrame: "The lender's disclosure",
   disclosureFailed: "The disclosure could not be opened. Please try again.",
-  computedNote: "Total cost (computed) is the total repayment minus the amount paid out to you, worked out here. Every other figure is the lender's, as stated.",
+  computedNote:
+    "Total cost (computed) is the total repayment or purchased amount minus the amount paid out to you, worked out here. Every other figure is the lender's, as stated.",
+  offerExpired: "This offer has expired.",
   chosen: "You chose this offer.",
   declinedOffer: "You said this offer is not for you.",
   choiceFailed: "Your choice was not saved. Please try again.",

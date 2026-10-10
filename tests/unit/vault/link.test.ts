@@ -25,7 +25,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 const TOKEN = "Doc_link_fixture_token".padEnd(43, "0");
 const fake = new FakeSupabase();
 const client = () => fake.client() as unknown as SupabaseClient<Database>;
-const LIVE = { id: 3, client_id: 7, contact_id: 11, opportunity_id: 13, clients: { name: "Hartley Bakery" } };
+const LIVE = { id: 3, client_id: 7, contact_id: 11, opportunity_id: 13, clients: { name: "Hartley Bakery", timezone: "America/Chicago" } };
 
 beforeEach(() => {
   fake.reset();
@@ -58,7 +58,7 @@ test("resolveDocumentLink returns null for a malformed, wrong, expired or turned
 
 test("a live token gives the link, its contact and deal, and the business's name, from that one query", async () => {
   fake.ok("document_links.select", LIVE);
-  expect(await resolveDocumentLink(client(), TOKEN)).toEqual({ linkId: 3, clientId: 7, contactId: 11, opportunityId: 13, business: "Hartley Bakery" });
+  expect(await resolveDocumentLink(client(), TOKEN)).toEqual({ linkId: 3, clientId: 7, contactId: 11, opportunityId: 13, business: "Hartley Bakery", timeZone: "America/Chicago" });
   expect(fake.calls).toHaveLength(1);
 });
 
@@ -183,7 +183,7 @@ test("linkView gives titles and statuses, the published text of each authorizati
     { id: 26, kind: "authorization", status: "needed", reason: null, title: "Lenders", class: null, authorization_kind: "data_sharing", scope: { lender_ids: [4] }, authorization_texts: text("Sharing with named lenders") },
     { id: 27, kind: "offer", status: "needed", reason: null, title: null, class: null, authorization_kind: null, scope: {}, authorization_texts: null },
   ]);
-  const view = await linkView(scopedDb(client(), 7), { linkId: 3, business: "Hartley Bakery", opportunityId: null }); // offers: tests/unit/funding/offers.test.ts
+  const view = await linkView(scopedDb(client(), 7), { linkId: 3, business: "Hartley Bakery", opportunityId: null, timeZone: "America/Chicago" }); // offers: tests/unit/funding/offers.test.ts
   expect(view).toEqual({
     business: "Hartley Bakery",
     documents: [

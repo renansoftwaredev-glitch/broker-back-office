@@ -244,6 +244,7 @@ function AuthorizationBox({ box }: { box: LinkAuthorization }) {
 // in the page and in a new tab. "I choose this offer" or "Not for me" records the choice once; acceptance itself happens with the lender.
 function OfferItem({ offer }: { offer: OfferView }) {
   const [disclosure, setDisclosure] = useState<{ url: string; type: string } | null>(null);
+  const [figures, setFigures] = useState(offer.figures); // an offer with a disclosure gets them with the disclosure (fix round 1, M10)
   const [choice, setChoice] = useState(offer.choice);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -258,12 +259,13 @@ function OfferItem({ offer }: { offer: OfferView }) {
     try {
       const answer = await post("/offers", { offerId: offer.id, action: "disclosure" }, LINK_COPY.disclosureFailed);
       if (!answer.ok) return setError(answer.message);
-      const { url, key, context } = answer.data as { url: string; key: string; context: string };
+      const { url, key, context, figures: sent } = answer.data as { url: string; key: string; context: string; figures: OfferView["figures"] };
       const file = await fetch(url, { cache: "no-store" });
       if (!file.ok) return setError(LINK_COPY.disclosureFailed);
       const plain = await unseal(fromBase64(key), new Uint8Array(await file.arrayBuffer()), fromBase64(context));
       const type = sniffType(plain.subarray(0, 16)) ?? "application/octet-stream";
       setDisclosure({ url: URL.createObjectURL(new Blob([plain as Uint8Array<ArrayBuffer>], { type })), type });
+      setFigures(sent);
     } catch {
       setError(LINK_COPY.disclosureFailed); // never the network's or the crypto's own text
     } finally {
@@ -290,7 +292,9 @@ function OfferItem({ offer }: { offer: OfferView }) {
       <h3 ref={titleRef} id={`${id}-title`} tabIndex={-1} className="font-medium">
         {offer.lender}
       </h3>
-      {offer.hasDisclosure && (
+      {/* fix round 1, M8: an expired offer only says so; the link takes no choice on it */}
+      {offer.expired && <p className="text-sm">{LINK_COPY.offerExpired}</p>}
+      {!offer.expired && offer.hasDisclosure && (
         <div className="flex flex-col gap-2">
           <p className="text-sm">{LINK_COPY.offerDisclosureLead}</p>
           {disclosure ? (
@@ -314,13 +318,13 @@ function OfferItem({ offer }: { offer: OfferView }) {
           )}
         </div>
       )}
-      {figuresShown && (
+      {!offer.expired && figuresShown && (
         <>
-          <Lines lines={offer.figures} />
+          <Lines lines={figures} />
           <p className="meta">{LINK_COPY.computedNote}</p>
         </>
       )}
-      {figuresShown && choice === null && (
+      {!offer.expired && figuresShown && choice === null && (
         <form method="post" onSubmit={onChoose} noValidate className="flex flex-col gap-2">
           <p className="text-sm">{LINK_COPY.lenderAcceptance}</p>
           <div className="flex flex-wrap gap-3">
