@@ -37,7 +37,8 @@ const link = "underline underline-offset-4 hover:no-underline [overflow-wrap:any
 
 // One program on the hub (Funding Task 22, spec §5.2): what is missing in words, its source page and the day it was last verified, the
 // products the research lists for its lender (never claimed for the program's own page, Task 19 M3), the stated reply time or "not
-// stated", the application tracked as a deal, and the application pack. Its id is the anchor "see how to join" links to.
+// stated", the application tracked as a deal, and the application pack. Its id is the anchor "see how to join" links to; on the card
+// itself that link goes to its How to apply line (fix round 1, M7).
 export function ProgramCard({ clientId, timeZone, canOpen, kit, program: p }: { clientId: number; timeZone: string; canOpen: boolean; kit: { id: number; file_name: string }[]; program: ProgramCardData }) {
   const id = `program-${p.key}`;
   return (
@@ -46,7 +47,7 @@ export function ProgramCard({ clientId, timeZone, canOpen, kit, program: p }: { 
         {p.name}
       </h3>
       <p className="text-sm">
-        {p.lender}: <LenderStatusText status={p.lenderStatus} hasActiveAgreement={p.hasActiveAgreement} />
+        {p.lender}: <LenderStatusText status={p.lenderStatus} hasActiveAgreement={p.hasActiveAgreement} joinHref={`#${id}-apply`} />
       </p>
       {p.gaps.length > 0 && (
         <div className="flex flex-col gap-1 text-sm">
@@ -81,14 +82,14 @@ export function ProgramCard({ clientId, timeZone, canOpen, kit, program: p }: { 
             <>
               {" "}
               (
-              <a href={p.reply_source} rel="noopener noreferrer" className={link}>
+              <a href={p.reply_source} rel="noopener noreferrer" aria-label={`Reply time source for ${p.name}`} className={link}>
                 source
               </a>
               )
             </>
           )}
         </p>
-        <p>How to apply: {p.method ?? NOT_STATED}</p>
+        <p id={`${id}-apply`} className="scroll-mt-4">How to apply: {p.method ?? NOT_STATED}</p>
       </div>
       <Tracker clientId={clientId} timeZone={timeZone} program={p} />
       {p.answers.length > 0 && <ApplicationPack clientId={clientId} programKey={p.key} answers={p.answers} kit={kit} canOpen={canOpen} />}

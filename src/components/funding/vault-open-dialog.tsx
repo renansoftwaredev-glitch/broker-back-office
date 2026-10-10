@@ -11,8 +11,9 @@ import { documentContext } from "@/lib/vault/files";
 
 // One vault item to open: a document (downloaded) or a number (shown). `name` is the file name or the kind of number. An application
 // pack (Task 22) asks for `copy` (a Copy button beside the number) and, for a question about the last 4 SSN digits, `lastFour`: the server
-// opens the number as any open and sends back only its last 4 digits.
-export type VaultItem = { kind: "document" | "value"; id: number; name: string; lastFour?: boolean; copy?: boolean };
+// opens the number as any open and sends back only its last 4 digits. `defaultReason` starts the reason chosen (a pack: "submission");
+// the user can change it, and the server still requires one.
+export type VaultItem = { kind: "document" | "value"; id: number; name: string; lastFour?: boolean; copy?: boolean; defaultReason?: Reason };
 
 const REASONS = [
   ["review", "Review"],
@@ -43,7 +44,7 @@ function saveFile(bytes: Uint8Array, name: string, into: HTMLElement) {
 export function VaultOpenDialog({ item, onClose }: { item: VaultItem; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [step, setStep] = useState<"reason" | "code" | "done">("reason");
-  const [reason, setReason] = useState<Reason | null>(null);
+  const [reason, setReason] = useState<Reason | null>(item.defaultReason ?? null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");

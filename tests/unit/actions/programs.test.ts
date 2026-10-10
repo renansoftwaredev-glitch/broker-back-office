@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -15,7 +16,8 @@ import { ProgramCard, type ProgramCardData } from "@/components/funding/program-
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { type BrokerProfileInput, markProgramSubmitted, openLastFour, saveBrokerProfile, startProgram } from "@/lib/actions/programs";
 import { claimProblems } from "@/lib/funding/claims";
-import { FUNDED_30D_LABEL, figureWords, NOT_ON_FILE, PACK_FROM, packAnswers, PROGRAM_WORDS, PRODUCTS_HEADING, replyWords } from "@/lib/funding/lenders";
+import { FUNDED_30D_LABEL, figureWords, followUpWords, NOT_ON_FILE, PACK_FROM, packAnswers, PROGRAM_WORDS, PRODUCTS_HEADING, replyWords } from "@/lib/funding/lenders";
+import { NO_REPLY_BUSINESS_DAYS } from "@/lib/funding/thresholds";
 import { type BrokerFigures, DIRECTORY } from "@/lib/funding/programs";
 import { fake } from "./fake-supabase";
 
@@ -50,6 +52,22 @@ describe("markProgramSubmitted", () => {
     fake.fail("rpc.program_mark_submitted", failure("42501", "client not found"));
     expect(await markProgramSubmitted({ program_id: 3 })).toEqual({ ok: false, error: "You do not have access to this client. Sign in again with MFA and retry." });
     expect(await markProgramSubmitted({ program_id: 0 })).toMatchObject({ ok: false, fieldErrors: { program_id: "Invalid id" } });
+  });
+
+  test("a deal already past Submitted says so (fix round 1, I1)", async () => {
+    fake.fail("rpc.program_mark_submitted", failure("22023", "This application is already past Submitted."));
+    expect(await markProgramSubmitted({ program_id: 3 })).toEqual({ ok: false, error: "This application is already past Submitted." });
+  });
+
+  test("the hint's day count is the one the database uses (fix round 1, M4)", () => {
+    const dir = "supabase/migrations";
+    const last = readdirSync(dir)
+      .filter((f) => readFileSync(`${dir}/${f}`, "utf8").includes("function public.program_mark_submitted"))
+      .sort()
+      .at(-1)!;
+    const sql = readFileSync(`${dir}/${last}`, "utf8");
+    expect(sql).toContain(`else (private.add_business_days((now() at time zone v_tz)::date, ${NO_REPLY_BUSINESS_DAYS}) + time '17:00') at time zone v_tz`);
+    expect(followUpWords(null, null)).toContain(`due in ${NO_REPLY_BUSINESS_DAYS} business days, at 5 pm`);
   });
 });
 
@@ -261,9 +279,12 @@ const card = (p: (typeof DIRECTORY)[number], extra: Partial<ProgramCardData> = {
 describe("ProgramCard", () => {
   test("every word on a card passes the claims check, names no code, and lists the products as the research's, not the program page's", () => {
     const kit = [{ id: 40, file_name: "broker-kit-1.pdf" }, { id: 41, file_name: "broker-kit-2.pdf" }];
-    for (const p of DIRECTORY) {
-      const html = renderToStaticMarkup(createElement(ProgramCard, { clientId: 7, timeZone: "UTC", canOpen: true, kit, program: card(p, { gaps: ["needs 12 months in business; you have 7"] }) }));
+    // fix round 1, M5: before the application, and with its tracker deal at Applying (the Mark submitted line and its follow-up words)
+    const deals = [null, { id: 1, stageKey: "applying", stageName: "Applying" }];
+    for (const [p, deal] of DIRECTORY.flatMap((d) => deals.map((x) => [d, x] as const))) {
+      const html = renderToStaticMarkup(createElement(ProgramCard, { clientId: 7, timeZone: "UTC", canOpen: true, kit, program: card(p, { gaps: ["needs 12 months in business; you have 7"], deal }) }));
       const text = html.replace(/<[^>]+>/g, " ");
+      expect(text, p.key).toContain(deal ? PROGRAM_WORDS.markSubmitted : PROGRAM_WORDS.start);
       expect(claimProblems(text), p.key).toEqual([]);
       expect(text, p.key).not.toMatch(/vault:|funded_30d|submissions_30d|trade_references|months_in_business|prospect\b|_partner|\bnull\b|undefined/);
       expect(text, p.key).toContain(PRODUCTS_HEADING);
@@ -283,6 +304,17 @@ describe("ProgramCard", () => {
     expect(html).toContain('href="/clients/7/funding/profile"');
     expect(html).toContain(FUNDED_30D_LABEL);
     expect(html.match(/>Copy</g)?.length).toBe(6); // the six answers on file; none for the masked or missing ones
+    // fix round 1, M7: on the card itself, "see how to join" leads to its How to apply line
+    expect(html).toContain('href="#program-kapitus_sales_partner-apply"');
+    expect(html).toContain('id="program-kapitus_sales_partner-apply"');
+    // fix round 1, M8: the pack is named with its program, so two packs are two names
+    expect(html).toContain('aria-labelledby="program-kapitus_sales_partner-name program-kapitus_sales_partner-pack"');
+  });
+
+  test("the reply time's source link names its program (fix round 1, M8)", () => {
+    const greenbox = DIRECTORY.find((p) => p.key === "greenbox_capital_iso")!;
+    const html = renderToStaticMarkup(createElement(ProgramCard, { clientId: 7, timeZone: "UTC", canOpen: true, kit: [], program: card(greenbox) }));
+    expect(html).toContain('aria-label="Reply time source for Greenbox Capital ISO"');
   });
 
   test("Ameris: each kit file has its own download, and there is no zip", () => {

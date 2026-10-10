@@ -60,8 +60,9 @@ export function ApplicationPack({
   const listed = answers.filter((a) => a.kind !== "kit");
   const heading = `program-${programKey}-pack`;
 
+  // the region is named with its program as well ("Kapitus Sales Partner Application pack"), so two packs are not two landmarks of one name
   return (
-    <section aria-labelledby={heading} className="flex flex-col gap-3 border-t pt-3">
+    <section aria-labelledby={`program-${programKey}-name ${heading}`} className="flex flex-col gap-3 border-t pt-3">
       <h4 id={heading} className="font-medium">
         {PROGRAM_WORDS.pack}
       </h4>
@@ -87,7 +88,7 @@ export function ApplicationPack({
                       variant="outline"
                       size="sm"
                       aria-label={`Reveal ${a.label}`}
-                      onClick={show({ kind: "value", id: a.valueId, name: a.label, lastFour: a.lastFour, copy: true })}
+                      onClick={show({ kind: "value", id: a.valueId, name: a.label, lastFour: a.lastFour, copy: true, defaultReason: "submission" })}
                     >
                       Reveal
                     </Button>
@@ -113,7 +114,7 @@ export function ApplicationPack({
                   <li key={file.id} className="flex flex-wrap items-center gap-3">
                     <span className="break-all">{file.file_name}</span>
                     {canOpen && (
-                      <Button type="button" variant="outline" size="sm" aria-label={`Download ${file.file_name}`} onClick={show({ kind: "document", id: file.id, name: file.file_name })}>
+                      <Button type="button" variant="outline" size="sm" aria-label={`Download ${file.file_name}`} onClick={show({ kind: "document", id: file.id, name: file.file_name, defaultReason: "submission" })}>
                         Download
                       </Button>
                     )}

@@ -313,7 +313,7 @@ test.describe.serial("lender screens", () => {
 
     await ageMfa(page, owner.email); // signed in "long ago": the reveal must ask for a fresh code
     await open(page, `/clients/${clientId}/funding/programs`);
-    const pack = page.getByRole("article", { name: "Kapitus Sales Partner" }).getByRole("region", { name: "Application pack" });
+    const pack = page.getByRole("region", { name: "Kapitus Sales Partner Application pack" }); // fix round 1, M8: each pack has its own name
     const answer = (label: string) => pack.getByRole("listitem").filter({ has: page.getByText(label, { exact: true }) });
     await expect(answer("Last 4 digits of the owner's SSN")).toContainText("•••• 6789");
     await expect(answer("Owner date of birth").getByRole("link", { name: "broker profile" })).toHaveAttribute("href", `/clients/${clientId}/funding/profile`);
@@ -322,17 +322,32 @@ test.describe.serial("lender screens", () => {
     await expect(answer("Two industry references").getByRole("button", { name: "Copy" })).toBeVisible();
     await axe(page);
 
+    // fix round 1, M3: every answer to a POST to the app from here on (the server actions), so a full SSN sent to the browser fails the test
+    // even if the page never shows it
+    const bodies: string[] = [];
+    await page.route("**/clients/**", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const response = await route.fetch();
+      bodies.push(await response.text());
+      await route.fulfill({ response });
+    });
     await answer("Last 4 digits of the owner's SSN").getByRole("button", { name: "Reveal Last 4 digits of the owner's SSN" }).click();
     const dialog = page.getByRole("dialog", { name: "Reveal Last 4 digits of the owner's SSN" });
+    // fix round 1, M6: a pack open starts with "Submission to a lender"; a reason is still required
+    await expect(dialog.getByLabel("Submission to a lender")).toBeChecked();
+    await dialog.getByLabel("Other").check();
     await dialog.getByRole("button", { name: "Reveal", exact: true }).click();
-    await expect(dialog.getByText("Choose why you are opening it")).toBeVisible();
+    await expect(dialog.getByText("Say why you are opening it")).toBeVisible();
     await dialog.getByLabel("Submission to a lender").check();
     await dialog.getByRole("button", { name: "Reveal", exact: true }).click();
     await expect(dialog.getByLabel("6-digit code")).toBeFocused(); // the server said STEP_UP
     await stepUp(page, owner);
     await expect(dialog.getByText("6789", { exact: true })).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Copy" })).toBeVisible();
-    expect(await page.content()).not.toMatch(/123-?45-?6789/); // only the last 4 digits reached the browser
+    expect(await page.content()).not.toMatch(/123-?45-?6789/);
+    await page.unrouteAll({ behavior: "wait" });
+    expect(bodies.some((body) => body.includes("6789"))).toBe(true); // the reveal's own answer is among them
+    for (const body of bodies) expect(body).not.toMatch(/123-?45-?6789/); // only the last 4 digits reached the browser
     const [log] = localQuery<{ reason: string; item_kind: string; refusal: string | null }>(
       `select reason, item_kind, refusal from public.vault_access_log where client_id = ${clientId} order by id desc limit 1`,
     );
@@ -365,7 +380,7 @@ test.describe.serial("lender screens", () => {
 
     await ameris.getByRole("button", { name: "Download broker-kit-2.pdf" }).click();
     const dialog = page.getByRole("dialog", { name: "Open broker-kit-2.pdf" });
-    await dialog.getByLabel("Submission to a lender").check();
+    await expect(dialog.getByLabel("Submission to a lender")).toBeChecked(); // fix round 1, M6
     const download = page.waitForEvent("download");
     await dialog.getByRole("button", { name: "Open", exact: true }).click();
     expect((await download).suggestedFilename()).toBe("broker-kit-2.pdf");

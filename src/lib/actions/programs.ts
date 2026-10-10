@@ -16,6 +16,7 @@ import { openVaultItem } from "./vault";
 
 const PACK_ONLY = "Programs and the broker profile are for clients on the funding pack.";
 const SENSITIVE = CODE_MESSAGES.CR020!;
+const PAST_SUBMITTED = "This application is already past Submitted.";
 
 // ---------------------------------------------------------------- the broker profile
 
@@ -160,7 +161,8 @@ export async function markProgramSubmitted(input: { program_id: number }): Promi
   return attempt(async () => {
     const { data, supabase } = await begin(programOnly, input);
     const { data: taskId, error } = await supabase.rpc("program_mark_submitted", { p_program_id: data.program_id });
-    if (error?.code === "22023") throw fail("Start the application first.");
+    // both refusals are 22023; the function raises these two texts and no other (fix round 1, I1)
+    if (error?.code === "22023") throw fail(error.message === PAST_SUBMITTED ? PAST_SUBMITTED : "Start the application first.");
     if (error) throw dbFailure(error, "mark the program submitted");
     const { data: task, error: taskError } = await supabase.from("tasks").select("due_at").eq("id", taskId).maybeSingle();
     if (taskError) throw dbFailure(taskError, "read the follow-up task");

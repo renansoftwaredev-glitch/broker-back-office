@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(123);
+select plan(129);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -334,16 +334,22 @@ select is((select count(*) from lenders l where l.client_id = (select a from fx)
   0::bigint, 'the other agency reads nothing of A''s lenders');
 
 -- ---------------------------------------------------------------- Task 22: Mark submitted moves the tracker deal and adds its follow-up
--- Fixtures (superuser): A's lender programs pipeline (applying, submitted) and five prospect lenders, each with one program. Greenbox
--- states "1 business day", Fora 4 hours, OnDeck and Biz2Credit no reply time; each of those has a tracker deal at applying. Kapitus has no
--- tracker deal yet. A's time zone is UTC, so its local date is today in UTC. The expected dates are computed here, before any role
--- switch (FC2: authenticated has no usage on private).
+-- Fixtures (superuser): A's lender programs pipeline (applying 3, submitted 4, onboarding_call 5, declined 10, lost) and nine prospect
+-- lenders, each with one program. Greenbox states "1 business day", Fora 4 hours, Celtic Bank about 48 hours, the others no reply time.
+-- Tracker deals at applying: Greenbox, OnDeck (owned by M, so its follow-up goes to M), Fora, Biz2Credit and Lendflow. Celtic Bank's
+-- tracker deal is at Declined (lost, closed), T Bank's at Onboarding call (past Submitted), and Rapid's "tracker" is A's sales deal
+-- (another pipeline). Kapitus has none yet. A's time zone is UTC, so its local date is today in UTC. The expected dates are computed here,
+-- before any role switch (FC2: authenticated has no usage on private).
 reset role;
 insert into pipelines (client_id, key, name) select a, 'lender_programs', 'Lender programs' from fx;
-insert into pipeline_stages (client_id, pipeline_id, key, name, position)
-  select p.client_id, p.id, v.k, v.n, v.pos from pipelines p, (values ('applying', 'Applying', 3), ('submitted', 'Submitted', 4)) v (k, n, pos)
+insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind)
+  select p.client_id, p.id, v.k, v.n, v.pos, v.kind from pipelines p,
+    (values ('applying', 'Applying', 3, 'open'), ('submitted', 'Submitted', 4, 'open'), ('onboarding_call', 'Onboarding Call', 5, 'open'),
+            ('declined', 'Declined', 10, 'lost')) v (k, n, pos, kind)
   where p.key = 'lender_programs';
-insert into lenders (client_id, name, class) select a, v.n, 'mca' from fx, (values ('Greenbox Capital'), ('OnDeck'), ('Fora'), ('Biz2Credit'), ('Kapitus')) v (n);
+insert into lenders (client_id, name, class)
+  select a, v.n, 'mca' from fx,
+    (values ('Greenbox Capital'), ('OnDeck'), ('Fora'), ('Biz2Credit'), ('Kapitus'), ('Lendflow'), ('Celtic Bank'), ('T Bank'), ('Rapid Finance')) v (n);
 insert into lender_programs (client_id, lender_id, key, name, reply_hours, reply_text)
   select l.client_id, l.id, v.k, v.pn, v.h, v.t
   from lenders l
@@ -351,13 +357,22 @@ insert into lender_programs (client_id, lender_id, key, name, reply_hours, reply
                ('OnDeck', 'ondeck_partner', 'OnDeck partner program', null, null),
                ('Fora', 'fora_financial_broker', 'Fora Financial broker program', 4, '4 hours'),
                ('Biz2Credit', 'biz2credit_partner', 'Biz2Credit partner program', null, null),
-               ('Kapitus', 'kapitus_sales_partner', 'Kapitus Sales Partner', null, null)) v (n, k, pn, h, t) on v.n = l.name;
-insert into opportunities (client_id, pipeline_id, stage_id, name)
-  select p.client_id, s.pipeline_id, s.id, p.name
+               ('Kapitus', 'kapitus_sales_partner', 'Kapitus Sales Partner', null, null),
+               ('Lendflow', 'lendflow', 'Lendflow', null, null),
+               ('Celtic Bank', 'celtic_bank_referral', 'Celtic Bank referral', 48, 'about 48 hours'),
+               ('T Bank', 't_bank_broker_referral', 'T Bank broker referral', null, null),
+               ('Rapid Finance', 'rapid_finance_broker', 'Rapid Finance broker program', null, null)) v (n, k, pn, h, t) on v.n = l.name;
+insert into opportunities (client_id, pipeline_id, stage_id, name, owner_user_id, status, closed_at)
+  select p.client_id, s.pipeline_id, s.id, p.name,
+         case p.key when 'ondeck_partner' then '11111111-1111-1111-1111-111111111111'::uuid end,
+         s.kind, case when s.kind = 'open' then null else '2026-10-01 12:00+00'::timestamptz end
   from lender_programs p
-  join pipeline_stages s on s.client_id = p.client_id and s.key = 'applying'
-  where p.key in ('greenbox_capital_iso', 'ondeck_partner', 'fora_financial_broker', 'biz2credit_partner');
+  join pipeline_stages s on s.client_id = p.client_id
+   and s.key = case p.key when 'celtic_bank_referral' then 'declined' when 't_bank_broker_referral' then 'onboarding_call' else 'applying' end
+  where p.key in ('greenbox_capital_iso', 'ondeck_partner', 'fora_financial_broker', 'biz2credit_partner', 'lendflow', 'celtic_bank_referral',
+                  't_bank_broker_referral');
 update lender_programs p set opportunity_id = o.id from opportunities o where o.client_id = p.client_id and o.name = p.name;
+update lender_programs set opportunity_id = (select deal from fx) where key = 'rapid_finance_broker';
 
 create temp table pfx as
 select
@@ -365,17 +380,28 @@ select
   (select id from lender_programs where key = 'ondeck_partner') as ondeck,
   (select id from lender_programs where key = 'fora_financial_broker') as fora,
   (select id from lender_programs where key = 'biz2credit_partner') as biz2credit,
+  (select id from lender_programs where key = 'lendflow') as lendflow,
   (select id from lender_programs where key = 'kapitus_sales_partner') as kapitus,
+  (select id from lender_programs where key = 'celtic_bank_referral') as celtic,
+  (select id from lender_programs where key = 't_bank_broker_referral') as tbank,
+  (select id from lender_programs where key = 'rapid_finance_broker') as rapid,
   (select opportunity_id from lender_programs where key = 'greenbox_capital_iso') as greenbox_tracker,
-  (select opportunity_id from lender_programs where key = 'fora_financial_broker') as fora_tracker,
-  (select opportunity_id from lender_programs where key = 'biz2credit_partner') as biz2credit_tracker,
+  (select opportunity_id from lender_programs where key = 'celtic_bank_referral') as celtic_tracker,
+  (select opportunity_id from lender_programs where key = 't_bank_broker_referral') as tbank_tracker,
   private.add_business_days((now() at time zone 'UTC')::date, 1) as due1,
   private.add_business_days((now() at time zone 'UTC')::date, 3) as due3,
-  private.add_business_days((now() at time zone 'America/Chicago')::date, 3) as due3_chicago;
+  -- fix round 1, M1: UTC+14 and UTC-11; at any moment at least one of their dates differs from UTC's
+  private.add_business_days((now() at time zone 'Pacific/Kiritimati')::date, 3) as due3_kiritimati,
+  private.add_business_days((now() at time zone 'Pacific/Pago_Pago')::date, 3) as due3_pago;
 grant select on pfx to authenticated;
 -- each press's task id, written by its own statement: a query does not see rows a function it calls inserts (its snapshot is older)
 create temp table marked (program text primary key, task bigint);
 grant select, insert on marked to authenticated;
+-- fix round 1, I1: the two deals past Submitted as they were before any press
+create temp table before_presses as
+  select o.id, o.stage_id, o.status, o.closed_at, (select count(*) from tasks t where t.opportunity_id = o.id) as tasks
+  from opportunities o where o.id in ((select celtic_tracker from pfx), (select tbank_tracker from pfx));
+grant select on before_presses to authenticated;
 
 do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
 
@@ -390,7 +416,10 @@ select is((select s.key from opportunities o join pipeline_stages s on s.id = o.
   'the tracker deal moves to Submitted');
 select is((select array[due_at::text, title, assignee_user_id::text] from tasks where opportunity_id = (select greenbox_tracker from pfx)),
   array[(((select due1 from pfx) + time '17:00') at time zone 'UTC')::text, 'Follow up: Greenbox Capital ISO application', '44444444-4444-4444-4444-444444444444'],
-  'the follow-up is due at 17:00 client-local, names the program and goes to the deal''s owner, else to whoever marked it');
+  'the follow-up is due at 17:00 client-local, names the program and goes to whoever marked it when the deal has no owner');
+-- fix round 1, M2
+select is((select assignee_user_id::text from tasks where id = (select task from marked where program = 'ondeck')), '11111111-1111-1111-1111-111111111111',
+  'a deal with an owner: its follow-up goes to the owner, not to whoever marked it');
 select is((select due_at from tasks where id = (select task from marked where program = 'fora')), now() + interval '4 hours',
   'a reply time stated in hours: due that many hours from now (Fora, 4 hours)');
 select is(program_mark_submitted((select greenbox from pfx)), (select id from tasks where opportunity_id = (select greenbox_tracker from pfx)),
@@ -400,6 +429,17 @@ select is((select count(*) from tasks where opportunity_id = (select greenbox_tr
   '1:1', 'and adds no second task or stage change');
 select throws_ok($$select program_mark_submitted((select kapitus from pfx))$$, '22023', 'Start the application first.',
   'a program with no tracker deal is refused');
+select throws_ok($$select program_mark_submitted((select rapid from pfx))$$, '22023', 'Start the application first.',
+  'and so is one whose deal is not in the Lender programs pipeline (fix round 1, M2)');
+-- fix round 1, I1: a stale button or a direct call never moves a deal back to Submitted or reopens a closed one
+select throws_ok($$select program_mark_submitted((select celtic from pfx))$$, '22023', 'This application is already past Submitted.',
+  'a tracker deal at Declined (lost) is refused');
+select throws_ok($$select program_mark_submitted((select tbank from pfx))$$, '22023', 'This application is already past Submitted.',
+  'and so is one at a later open stage (Onboarding call)');
+select is((select array_agg(row(o.stage_id, o.status, o.closed_at, (select count(*) from tasks t where t.opportunity_id = o.id))::text order by o.id)
+           from opportunities o where o.id in ((select celtic_tracker from pfx), (select tbank_tracker from pfx))),
+  (select array_agg(row(b.stage_id, b.status, b.closed_at, b.tasks)::text order by b.id) from before_presses b),
+  'both keep their stage, status, closed date and tasks');
 
 do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal1'); end $$;
 select throws_ok($$select program_mark_submitted((select biz2credit from pfx))$$, '42501', null, 'without MFA staff cannot mark a program submitted');
@@ -408,12 +448,19 @@ select throws_ok($$select program_mark_submitted((select biz2credit from pfx))$$
   'the other agency''s owner cannot mark A''s program');
 select throws_ok($$select program_mark_submitted(999999999)$$, '42501', 'client not found', 'and gets the same answer for a program that does not exist');
 
+-- fix round 1, M1: "today" is the client's own date, and 17:00 is its own time
 reset role;
-update clients set timezone = 'America/Chicago' where id = (select a from fx);
+update clients set timezone = 'Pacific/Kiritimati' where id = (select a from fx);
 do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
 insert into marked select 'biz2credit', program_mark_submitted((select biz2credit from pfx));
 select is((select due_at from tasks where id = (select task from marked where program = 'biz2credit')),
-  ((select due3_chicago from pfx) + time '17:00') at time zone 'America/Chicago', 'in Chicago: 3 business days after today there, at 17:00 there');
+  ((select due3_kiritimati from pfx) + time '17:00') at time zone 'Pacific/Kiritimati', 'at UTC+14: 3 business days after today there, at 17:00 there');
+reset role;
+update clients set timezone = 'Pacific/Pago_Pago' where id = (select a from fx);
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+insert into marked select 'lendflow', program_mark_submitted((select lendflow from pfx));
+select is((select due_at from tasks where id = (select task from marked where program = 'lendflow')),
+  ((select due3_pago from pfx) + time '17:00') at time zone 'Pacific/Pago_Pago', 'at UTC-11: 3 business days after today there, at 17:00 there');
 
 -- ---------------------------------------------------------------- catalog
 reset role;
