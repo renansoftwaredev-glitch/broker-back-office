@@ -1,11 +1,52 @@
 # Pricing: what it costs us, what the market charges, what we propose
 
-Date: 2026-10-10. Status: draft for Renan's approval. Internal document (tool and vendor names are fine here; none of the wording below is customer copy).
+Date: 2026-10-10. Status: the packages, AI tiers, add-ons, services-only prices, option B prices, setup fees and annual prepay are **approved launch defaults** (Renan, FR72), editable on Plans and prices. Items priced after that approval (added locations, white-label, the branded app, option D, the private healthcare copy, one-time fees) are **proposals [A]** awaiting Renan (§11, decisions 15–25). Internal document (tool and vendor names are fine here; none of the wording below is customer copy).
 
 How to read it:
 - A linked figure is **sourced**. Outside prices were read on 2026-10-10 unless a date is given; figures marked "(research)" come from this repo's research files, which carry their own links.
 - **[A]** is an assumption, with its basis. **(vendor)** or **(agency)** means the source sells the thing it prices; **(third-party)** means someone else's estimate of a hidden price; **unverified** means not confirmed on the vendor's own page.
 - All prices are per location per month unless stated, US dollars, before tax.
+- Clients see the AI tiers as **AI Plus** (internal key `growth`, called "AI Growth" in older sections below) and **AI Pro** (`unlimited`, "AI Unlimited" below) (FR72).
+
+---
+
+## 0. Master price list
+
+Everything Trifecta sells. Our cost includes people time at $50 an hour and card fees; margin is on the monthly price unless marked "setup". **Approved** = launch default (FR72); **[A]** = proposal from this research. Details in the section named.
+
+| Item | Monthly (per location) | Setup / one-time | Our cost / month | Margin | Basis |
+|---|---|---|---|---|---|
+| **Starter** (everything GHL includes + industry pack + AI Plus) | $497 | $497–$1,497 by business type | $103 | 79% | Approved; cost [A] §2.7 |
+| **Growth** (+ AI Pro, tracking, money scan, 2 connections) | $997; $1,097 when an included connection is a gated system | $997–$2,997 | $380 ($408) | 62% (63%) | Approved; gated rule FR77 |
+| **Complete** (+ content, getting found, hiring, reactivation, 3 connections, 6 h) | $2,297 | $1,997–$4,997 | $1,083 | 53% | Approved |
+| Each added location: Starter · Growth · Complete | $422 · $847 · $2,067 | half the setup fee | $63 · $201 · $676 | 85% · 76% · 67% | [A] §5.2 |
+| **AI Plus · AI Pro** | $50 · $97 | none | $9 · $39 typical | 82% · 60% | Approved; GHL's $50 / $97 sourced |
+| AI receptionist (comes with an AI tier) | in the AI tier | $497 | in the AI tier | 40% (setup) | Approved |
+| Content studio, done for you | $497 | $197 | $205 | 59% | Approved |
+| Money-left-on-the-table scan | $197 | $297 | $58 | 71% | Approved |
+| Lead-to-paid-job tracking | $147 | $397 | $57 | 61% | Approved |
+| Getting found in Google and AI search | $497 | $497 | $231 | 53% | Approved |
+| Hiring pack | $97 | $297 | $31 | 68% | Approved |
+| Outside software connection, each (gated systems) | $97 ($197) | $497 | $30 ($58) | 69% (71%) | Approved |
+| Reactivation runs | $147 | $197 | $57 | 61% | Approved |
+| **White-label** (logo, colors, own web address, branded emails and links) | $49 | $297 | $15 | 70%; setup 49% | [A] §5.1 |
+| **Branded mobile app** (after the app ships; client pays Apple $99/yr, Google $25 once) | $197 | $1,497 | $91 | 54%; setup 50% | [A] §5.1 |
+| **Services only (C):** AI receptionist | $297 | $997 | $124 | 58% | Approved §6 C |
+| Services only: automations care · reviews · tracking · money scan · hiring | $197 · $147 · $197 · $197 · $147 | builds $997–$2,997 · $297 · $497 · $497 · $397 | $85 · $35 · $86 · $62 · $49 | 57% · 76% · 56% · 69% · 67% | Approved |
+| Services only: content · getting found | $497 · $497 | $197 · $497 | $209 · $236 | 58% · 53% | Approved |
+| Entry offers (C): restaurant "Regulars + catering" (one Square or Clover connection) · retail "repeat-buyer build" in the store's own Shopify or Klaviyo · martial-arts AI receptionist | $197 · none (care optional, $197) · $297 | $997 · $997 · $997 | $85 · — · $124 | 57% · 60% (build) · 58% | Approved prices; FR77, FR79 §6 |
+| **Build in the client's own GoHighLevel (B)**: light · Starter-level · Growth-level · Complete-level | — | $997 · $1,497 · $2,997 · $4,997 (+$1,000 heavy compliance) | — | 50% (build) | Approved §6 B |
+| GoHighLevel care plan: Care · Care Plus (client pays GHL directly) | $297 · $697 | — | $134 · $321 | 55% · 54% | Approved |
+| **Dedicated CRM (D) build**: small · standard · large | — | $2,497 · $7,497 · $19,997; beyond 160 h $125/h | — | 60% (build) | [A] §6 D |
+| **Dedicated CRM retainer**: Essential · Plus · Pro (client pays its own hosting, $70 · $170 · $225) | $1,497 · $2,997 · $5,997 | — | $490 · $1,112 · $2,615 | 67% · 63% · 56% | [A] §6 D |
+| **Private healthcare copy (HIPAA)**, on top of a D retainer (client pays BAA hosting, ~$1,444) | + $997 | + $4,997 | $329 | 67%; build 60% | [A] §6 D-H; hosting sourced; not sold until counsel's BAA template and policies (FR78) |
+| Data migration: up to 5,000 contacts · standard · large · beyond | — | included · $997 · $2,997 · $125/h | — | — · 60% · 58% | [A] §5.2 |
+| Training: extra live session · team onboarding pack | — | $125 an hour · $497 | — | 60% | [A] §5.2 |
+| A2P registration help | included | included (client pays Twilio's fees) | $50–$100 once, in setup | — | FR66 |
+| Rush build | — | +25% of the setup or build fee (half the time); +50% (under 72 hours) | same hours | 52–68% (setup or build) | [A] §5.2 |
+| Extra work beyond included hours | $125 an hour | — | $50 an hour | 60% | Approved (decision 8) |
+
+Terms for all of it: month-to-month, 30 days' notice; annual prepay 2 months free on monthly fees (approved); setup and build fees are not discounted.
 
 ---
 
@@ -18,7 +59,7 @@ How to read it:
 | What | Monthly | One-time setup | Our cost / month | Gross margin | Market reference |
 |---|---|---|---|---|---|
 | **Starter** (everything GHL includes + industry pack + AI Growth + 1.5 h changes) | **$497** | $497–$1,497 by business type | $103 | 79% | GHL resold $97–$297 with no service; review/text tools $299–$599; AI booking agents $450–$650 |
-| **Growth** (Starter + AI Unlimited + lead-to-paid-job tracking + money scan + 2 connections + 3 h) | **$997** | $997–$2,997 | $380 | 62% | HVAC retainers $1,000–$2,500; parts bought separately $1,082 |
+| **Growth** (Starter + AI Unlimited + lead-to-paid-job tracking + money scan + 2 connections + 3 h) | **$997** ($1,097 when an included connection is a gated system such as ABC or Mindbody, FR77) | $997–$2,997 | $380 ($408) | 62% (63%) | HVAC retainers $1,000–$2,500; parts bought separately $1,082 |
 | **Complete** (Growth + content + getting found + hiring + reactivation + 3 connections + 6 h done-for-you) | **$2,297** | $1,997–$4,997 | $1,083 | 53% | dental/med spa programs $2,500–$8,500; parts bought separately $2,417 |
 | AI Growth / AI Unlimited | $50 / $97 | none | $9 / $39 typical | 82% / 60% | GHL $50 / $97 |
 | AI receptionist (comes with an AI tier) | in the AI tier | $497 | in the AI tier | 40% on setup | agencies $300–$650/mo + $1,500–$4,000 setup |
@@ -29,7 +70,8 @@ How to read it:
 | Hiring pack | $97 | $297 | $31 | 68% | Breezy HR $157–$529 |
 | Outside software connection (each system) | $97 ($197 for gated systems) | $497 | $30 ($58) | 69% (71%) | Zapier $20–$104 do-it-yourself |
 | Reactivation runs (own past customers) | $147 | $197 | $57 | 61% | reference proposal $46.56 (unverified) |
-| White-label (the client's brand and web address in the app) | [A] — research before build | [A] — research before build | not costed | — | GHL: branded client-portal app $49/mo; white-label mobile app $497/mo (agency level) |
+| White-label (the client's brand, web address, emails and links) | $49 | $297 | $15 | 70% | WhatConverts $50 flat; GHL branded portal app $49 per account (§5.1) |
+| Branded mobile app (after our app ships; client pays Apple $99/yr and Google $25 once) | $197 | $1,497 | $91 | 54% | GHL white-label mobile app $497/mo at agency level (§5.1) |
 
 Margins include our people time at $50 an hour [A] and card fees. Healthy ranges: SaaS-plus-services companies run a 72% median gross margin, pure SaaS 82% ([SaasRise, June 2026](https://saasrise.com/blog/saas-benchmark-report-2026)); niche agencies 40–75% ([Revenue Memo, Apr 2026](https://www.revenuememo.com/p/marketing-agency-statistics)). Starter and Growth sit in the SaaS band; Complete sits in the agency band because most of it is people time.
 
@@ -40,7 +82,7 @@ Margins include our people time at $50 an hour [A] and card fees. Healthy ranges
 | **A. Trifecta CRM** | the packages above | its own Twilio (~$31/mo for a 5-truck HVAC shop [A]) and processor | 53–79% | the module it needs is live in our app |
 | **B. Client's own GoHighLevel** (we build and maintain inside it) | build $997–$5,997 once + optional care plan $297 or $697 | GHL directly: $97/mo plan, $50 or $97 AI, phone and email usage | 50% on builds, 54–55% on care | client is on GHL already, wants to own the platform, or needs a feature we have not shipped |
 | **C. Client keeps its own software** (services only) | each service: $147–$497/mo + $197–$997 setup | its own tools | 53–76% | client is locked into ServiceTitan, Mindbody, Clio, Toast and the like, or needs one fix |
-| **D. Dedicated CRM per client** (a private copy of our code on the client's own servers, customized; FR75) | build fee + monthly retainer: **[A] — research before selling** | its own Twilio and processor; hosting on its own accounts or passed through in the retainer [A] | not set until priced; our cost from about $265/mo before custom work [computed, §6 D] | a very large client, a client that needs its data kept apart or features built only for it, or (after the HIPAA set-up) healthcare |
+| **D. Dedicated CRM per client** (a private copy of our code on the client's own servers, customized; FR75) | build $2,497 / $7,497 / $19,997 + retainer $1,497 / $2,997 / $5,997 a month [A]; healthcare + $997 a month and + $4,997 once | its own Twilio and processor; its own Supabase and Vercel ($70–$225 a month; healthcare ~$1,444) | 56–67% monthly, 60% on builds | a very large client, a client that needs its data kept apart or features built only for it, or (after counsel's BAA template and policies, FR78) healthcare; only after the instance manager ships |
 
 ### Money (section 8)
 
@@ -57,7 +99,7 @@ Break-even: 8 clients cover $5,000 a month of overhead [A]; 15 cover $10,000. At
 
 **Important timing fact:** only the CRM is live today (`src/lib/proposals/modules.ts`); the inbox, calendar, website, campaigns, billing and AI receptionist are planned. Proposals already hide planned modules. Until they ship, sell option B or C; option A prices apply module by module as each goes live.
 
-**Open decisions: 15** (section 11), each with a recommended default.
+**Decisions:** 1–14 approved (FR72, as amended by FR77–FR79); **15–25 open** (section 11), each with a recommended default.
 
 ---
 
@@ -268,6 +310,7 @@ Every package includes the full list of what GHL includes for a client account: 
 
 - Starter + AI Unlimited, lead-to-paid-job tracking, the monthly money-left-on-the-table scan with a 30-minute review call, 2 outside software connections, 3 hours of changes a month.
 - Our cost $380, margin 62%.
+- On a gated system (ABC, Mindbody, ClubReady, Zen Planner, ServiceTitan, Open Dental, NexHealth and the like) used as one of the 2 included connections: **$1,097**, the $100 gated difference (FR77). Our cost $408, margin 63%.
 - **Why fair:** bought separately the parts cost $1,082 ($497 + $47 + $147 + $197 + 2 × $97), so Growth is 8% cheaper and adds 1.5 more hours. It sits at the bottom of the HVAC retainer band ($1,000–$2,500) without ad management, and below the research's Growth suggestion of $1,497 (`job-estimate/hvac.md` §4).
 
 ### Complete: $2,297/month, setup $1,997–$4,997
@@ -278,7 +321,7 @@ Every package includes the full list of what GHL includes for a client account: 
 
 ### Terms (all packages)
 
-Month-to-month, 30 days' notice (as `starter/README.md`). Annual prepay: 2 months free on the monthly fee; setup fees not discounted. Per location: a second location pays the package again; setup for added locations is half [A].
+Month-to-month, 30 days' notice (as `starter/README.md`). Annual prepay: 2 months free on the monthly fee; setup fees not discounted. Per location: each added location pays the added-location price in §5.2 [A] (the full package price until that is approved); setup for added locations is half.
 
 ---
 
@@ -296,11 +339,73 @@ Billed like GHL bills its paid items: a flat monthly price per location, no per-
 | **Lead-to-paid-job tracking** (call, form and ad source to booked job to paid invoice) | $147 | $397 (ads, field-service and QuickBooks links, tracking numbers on the client's Twilio; 4 h) | $57 | 61% | CallRail $50–$195; WhatConverts $30–$160 | under CallRail's $150 conversion plan, and it follows the lead to the paid invoice; basic lead-source reports stay free in every package |
 | **Getting found in Google and AI search** (profile posts, photos, Q&A, review replies, listings sync, AI-answer checks, FAQ and schema fixes, monthly report) | $497 | $497 (audit + first fixes; 5 h) | $231 (3 h + listing tool $54 + citations $10) | 53% | GBP management $300–$1,200; AI-search agencies $1,500–$5,000 | at the top of basic GBP management, with AI search included |
 | **Hiring pack** (applicant pipeline, application form, AI screening texts, interview booking) | $97 | $297 (3 h) | $31 | 68% | Breezy $157–$529 + $41 texting | under two-thirds of the cheapest paid applicant tool; texts ride on the client's Twilio. Employment-law review first (ROADMAP 3b) |
-| **Outside software connection** (each system: field service, booking, practice management, POS, accounting) | $97; $197 for gated systems (ServiceTitan, ABC, Encompass, Tekmetric) | $497 per system (5 h); gated systems quoted | $30; $58 | 69%; 71% | Zapier $20–$104 do-it-yourself | we build, watch and fix it; the client pays its own vendor's API tier directly |
+| **Outside software connection** (each system: field service, booking, practice management, POS, accounting) | $97; $197 for gated systems (ServiceTitan, ABC, Mindbody, ClubReady, Zen Planner, Encompass, Tekmetric, Open Dental, NexHealth; FR77, FR78) | $497 per system (5 h); gated systems quoted | $30; $58 ($73–$93 for Open Dental, whose API costs the developer $15–$35 per location a month: [Open Dental](https://opendental.com/site/apipermissions.html), via the dental research) | 69%; 71% (53–63% Open Dental) | Zapier $20–$104 do-it-yourself | we build, watch and fix it; the client pays its own vendor's API tier directly where the vendor allows. A gated system used as one of a package's included connections costs the $100 difference (FR77: Growth on ABC or Mindbody = $1,097) |
 | **Reactivation runs** (the client's own past customers, email first; texts only to consented contacts) | $147 | $197 (2 h) | $57 | 61% | reference proposal $46.56 reactivation + $84.84 outreach (unverified, §7.8) | no cold AI outreach (consent rules) |
-| **White-label** (the client's logo, colors and business name inside the app, its own web address such as crm.theirbusiness.com, branded emails and client links; a branded mobile app later; ROADMAP row WL, FR74) | [A] — research before build | [A] — research before build | not costed | — | GHL: branded client-portal app $49/mo per account; white-label mobile app $497/mo at agency level (GHL research §7) | it goes beyond what GHL includes for a client account (FR67), so it is a paid add-on; priced once domains, email sending and app-store costs are researched. A private copy (separate database and servers) is delivery option D (§6, FR75) |
+| **White-label** (the client's logo, colors and business name inside the app, its own web address such as crm.theirbusiness.com, branded emails and client links; ROADMAP row WL, FR74) | $49 | $297 (branding, domain, email records, tests; 3 h) | $15 | 70% (setup 49%) | WhatConverts $50 flat; GHL branded client-portal app $49 per account; Sendible $240–$349 | GHL's per-account branding price; details §5.1. A private copy (separate database and servers) is option D (§6) |
+| **Branded mobile app** (the client's own app in the App Store and Google Play, after our mobile app, ROADMAP #11, ships) | $197 | $1,497 (store listings, build, review; 15 h) | $91 | 54% (setup 50%) | GHL white-label mobile app $497/mo at agency level | 40% of GHL's agency app price; the client owns its store listing and pays Apple and Google directly (§5.1) |
 
 **GHL paid items we mirror later, at GHL's price, when built:** branded client-portal app $49/mo, WhatsApp $10/mo (Meta's usage paid by the client), HIPAA $297/mo (with the healthcare cell). **Not mirrored:** workflow premium actions and Workflow Pro (automations are whole in every package), dedicated email IP (email runs on the client's own sender), phone and email resale (bring-your-own).
+
+**GHL-included features that are on our roadmap, not add-ons (FR67, FR79):** course and membership content, communities, the affiliate manager, an online store and gift cards. GHL includes them for every account, so they will be in every package when they ship. Until then coaches use option B or connect Kajabi or Skool, and retail stores connect Shopify.
+
+### 5.1 White-label and the branded mobile app, in detail
+
+**What white-label covers and what each part costs us:**
+
+| Part | How it works | Our cost | Source |
+|---|---|---|---|
+| In-app branding (logo, colors, business name) | Built once on the brand kit (ROADMAP 1b); per client a setup task | setup time only | [A] |
+| Own web address (crm.theirbusiness.com) | The client adds one DNS record pointing to our Vercel project. Vercel issues a Let's Encrypt certificate for every added domain and renews it automatically; Pro allows unlimited domains per project (soft limit 100,000) | $0 (the client already owns its domain) | [Vercel SSL, updated 2026-09-16](https://vercel.com/docs/domains/working-with-ssl); [Vercel limits, updated 2026-09-16](https://vercel.com/docs/limits) |
+| Branded emails and client links (logins, alerts, links sent to the client's customers) | Sent from the client's domain: through the client's own connected sender (the bring-your-own default, FR66), or through Trifecta's Resend account with the client's domain verified. Resend Pro allows 10 sending domains, Scale ($90/mo for 100,000 emails) 1,000 | about $1 per client once we pass 9 white-label clients and move to Scale (+$70/mo shared) [A] | [resend.com/pricing](https://resend.com/pricing) |
+| Login domain of the shared app | Supabase's custom-domain add-on is $10/mo per project: one for the whole app, not per client [A] | shared | [supabase.com/pricing](https://supabase.com/pricing) |
+| Upkeep | domain and certificate checks are automatic; about 15 minutes a month per client [A] | $12.50 | [A] |
+
+**Branded mobile app** (after our mobile app, ROADMAP #11, ships; we assume it is built with Expo [A]):
+
+| Part | Price | Who pays | Source |
+|---|---|---|---|
+| Apple Developer Program | $99 a year; organizations need a D-U-N-S number (free in most places) | the client, in its own name, so it owns the listing | [Apple enrollment](https://developer.apple.com/help/account/membership/program-enrollment) |
+| Google Play developer account | $25 once | the client | [Google Play help](https://support.google.com/googleplay/android-developer/answer/6112435) |
+| Builds and over-the-air updates | Expo EAS Starter $19/mo ($45 build credit), Production $199/mo ($225 build credit, 50,000 update users) | Trifecta, shared across all branded apps (~$10 per app [A]) | [expo.dev/pricing](https://expo.dev/pricing) |
+| Release work | each app release and OS update means a rebuild and a store review per client app: about 1.5 hours a month [A] | Trifecta ($75) | [A] |
+| First publish | store listings, icons, screenshots, push set-up, review round trips: about 15 hours [A] | Trifecta ($750) | [A] |
+
+**Market:** WhatConverts sells white-label as a flat $50/mo add-on on its agency plans (logo, colors, domain) ([WhatConverts add-ons](https://www.whatconverts.com/help/docs/whatconverts-admin/pricing-and-plans/add-ons-pricing/)). GHL brands its agency desktop app from the $297 plan, charges $49/mo per account for a branded client-portal app and $497/mo for its white-label mobile app at agency level (GHL research §7). Sendible's white-label is a $240–$349/mo add-on, while Cloud Campaign includes it in $199–$299 plans (comparison blogs, unverified).
+
+**Prices [A]:**
+- **White-label: $49 per location a month + $297 setup.** Our cost $15 a month (margin 70%); setup 3 hours, $150 (49%). Fair: GHL's per-account branding price and WhatConverts' $50. GHL already includes client-portal branding with a custom domain for each account (GHL research §6), so the branding of what the client's own customers see when they log in stays included with client logins (#11); white-label is the staff app, emails and links.
+- **Branded mobile app: $197 per location a month + $1,497 setup;** the client pays Apple and Google directly. Our cost $91 a month (54%); setup 15 hours, $750 (50%). Fair: 40% of GHL's $497 agency app, and the client owns its store listing.
+
+### 5.2 One-time fees and added locations
+
+**Data migration** (our cost at $50 an hour; price at about the approved $125 billable rate):
+
+| Size | Scope | Hours [A] | Our cost | Price | Margin |
+|---|---|---|---|---|---|
+| Included | CSV or export, up to 5,000 contacts, no history | inside setup | — | in the setup fee | — |
+| Standard | up to 25,000 records with deals, notes and tasks, from GHL, HubSpot, Jobber, Housecall Pro, Mindbody and similar exports; deduplication | 8 | $400 | $997 | 60% |
+| Large | 25,000–200,000 records, history and attachments, several sources, cleanup; GHL conversation history (no native export, so it is pulled through the API, `starter/README.md`) | 25 | $1,250 | $2,997 | 58% |
+| Beyond | gated systems, custom objects, more records | quoted | $50/h | $125/h | 60% |
+
+Market: Import2 runs vendor-sponsored migrations free (up to 500,000 records), full migrations from $499, and professional services from $5,000 ([import2.com/pricing](https://www.import2.com/pricing)). HubSpot charges a required one-time onboarding fee of $1,500 (Sales Hub Professional) or $3,500 (Enterprise), and it is coaching, not migration ([CostBench, verified June 2026](https://costbench.com/software/sales-engagement/hubspot-sales-hub/hidden-costs/), third-party).
+
+**Training and onboarding:** every setup fee already includes a kickoff and one live training session [A]. Extras: a live session (one hour, up to 10 people, recorded) $125; a team onboarding pack (three sessions plus quick guides for the client's pack; 4 hours with preparation, $200 our cost) $497, margin 60%; on-site training $125 an hour plus travel at cost [A].
+
+**A2P registration help: stays included** (FR66). It costs us 1–2 hours ($50–$100) inside the setup. The client pays Twilio's registration and campaign fees directly (brand registration $4.50 and campaign vetting $15 once, then $1.50–$10 a month: secondary sources in `starter/FACT-CHECK.md` rows 44–46). No published agency A2P fee was found, so nothing argues for charging it; including it is a selling point.
+
+**Added locations** (FR73: everything is per location). Default: each added location pays a reduced package price, and half the setup fee (approved [A]):
+
+| Package | Added location | Our cost per added location [A] | Margin |
+|---|---|---|---|
+| Starter (15% off) | $422 | $63 (hosting $6, AI Plus $7.50, 0.75 h, card fee) | 85% |
+| Growth (15% off) | $847 | $201 (AI Pro $36, tools $9, 2.5 h, card fee) | 76% |
+| Complete (10% off; each location has its own Google profile and content) | $2,067 | $676 (9.75 h, tools $87, AI, card fee) | 67% |
+
+Add-ons and AI tiers stay at full price per location. Market: multi-location dental pays $500–$1,000 per location plus a $1,999–$3,500 central retainer (Redefine Web and RankAI, in `appointment-based/_shared.md`); the membership research expects discounts for added locations. Until Plans and prices gets an added-location price, record it as the client's fee ("Keep the current fee", spec §10).
+
+**Rush builds [A]:** +25% of the setup or build fee for go-live in half the normal time (Starter in 3–4 days instead of 7); +50% for go-live within 72 hours where the scope allows. Basis: web and app development rush premiums run 25–50%, up to 75–100% ([InvoiceQuickly, Feb 2026](https://invoicequickly.com/blog/invoice-for-rush-work), vendor). Carrier A2P review and app-store review cannot be rushed. Our cost is the same hours, moved ahead of other work.
+
+**Extra work beyond included hours: $125 an hour** (approved, decision 8). Market: US development agencies about $100–$150 an hour (Clutch 2026, via [IndiaNIC, June 2026](https://www.indianic.com/resources/cost-to-hire-a-dev-agency-2026), agency); North American mid-level developers $90–$149, senior $125–$250+ ([Keyhole Software, Jan 2026](https://keyholesoftware.com/cost-custom-software-development/), agency).
 
 ---
 
@@ -382,21 +487,97 @@ Standalone prices are higher than add-on prices because each carries its own con
 
 **One-time build [A]:** provision the copy, domain and branding, migrations, data import and the first custom features. Without custom features about 20 hours ($1,000 our cost) [A]; custom features by scope, charged at $125 an hour (§2.4).
 
-**Price: [A] — research before selling.** Research first: what instance-manager tooling costs to build and run, whether hosting sits on the client's accounts or ours, Supabase's backup and point-in-time-recovery add-on prices, and what dedicated-CRM agencies charge.
+**Prices [A]** (replacing "research before selling"). Default: the copy runs on the client's own Supabase and Vercel accounts and the client pays them directly, like its Twilio (FR66); Trifecta holds a deploying seat on the client's Vercel team. The cost table above counted hosting as ours; with hosting on the client's accounts, our cost is the people time, AI and tools in the retainer table below.
 
-**Against the gym reference proposal (§7.8):** its Option A charges $240 for hosting and $298.78 for engineering and support, **$538.78 per location per month**, before the $97.50 payment security and $112.50 training lines. Our cost for a dedicated copy is $265–$500 a month before custom work, so a retainer in the reference's range would leave little margin at the typical cost; option D is priced per client after research, not copied from it.
+**Hosting the client pays per copy:**
+
+| Retainer tier | Supabase | Vercel | Total / month |
+|---|---|---|---|
+| Essential | Pro $25 + Small compute $15 − $10 credit = $30; daily backups kept 7 days | $20 plan + $20 Trifecta seat = $40 | **$70** |
+| Plus | + point-in-time recovery, 7 days, $100 | $40 | **$170** |
+| Pro | Medium compute $60 − $10 credit, point-in-time recovery $100, custom API domain $10 | $40 | **$225** |
+
+Sources: point-in-time recovery $100 a month per 7 days, custom domain $10 per domain a month, daily backups 7 days on Pro and 14 on Team ([supabase.com/pricing](https://supabase.com/pricing)); point-in-time recovery needs at least Small compute ([Supabase HIPAA projects](https://supabase.com/docs/guides/platform/hipaa-projects)); Vercel Pro $20 including one deploying seat, more seats $20 each ([Vercel Pro plan, updated 2026-09-15](https://vercel.com/docs/plans/pro-plan)). Our own monitoring: Sentry Team $26 a month for 50,000 errors, shared across copies ([sentry.io/pricing](https://sentry.io/pricing/)); Better Stack free for 10 monitors, $29–$34 a month per responder seat ([betterstack.com/pricing](https://betterstack.com/pricing)).
+
+**Build (one-time; hours at our $50 cost, priced at the approved $125 billable rate):**
+
+| Size | Scope | Hours [A] | Our cost | Price | Margin |
+|---|---|---|---|---|---|
+| Small | copy, domain, branding, pack, data import up to 25,000 records; no custom features | 20 | $1,000 | **$2,497** | 60% |
+| Standard | + custom pipelines and automations, 2 connections, a few custom screens | 60 | $3,000 | **$7,497** | 60% |
+| Large | + custom modules, complex or gated integrations, large migration | 160 | $8,000 | **$19,997** | 60% |
+
+Beyond 160 hours: $125 an hour, quoted in writing. Market: a small custom app built from scratch costs $40,000–$120,000 over 2–4 months ([Keyhole Software, Jan 2026](https://keyholesoftware.com/cost-custom-software-development/), agency); a copy starts from our code, so the build is a fraction of that.
+
+**Monthly retainer:**
+
+| Tier | Includes | People hours [A] | Our cost | Price | Margin |
+|---|---|---|---|---|---|
+| **Essential** | every live module (no plan gating inside a private copy); AI Pro for one location; monthly update and migration rollout; daily backups; uptime and error monitoring; **4 custom-feature hours**; support next business day, production down within 4 business hours | 8 (3 upkeep, 4 features, 1 support) | $490 | **$1,497** | 67% |
+| **Plus** | + point-in-time recovery; **12 feature hours**; same-business-day support, production down within 1 business hour; monthly review call | 19 | $1,112 | **$2,997** | 63% |
+| **Pro** | + **30 feature hours**; quarterly security review; after-hours on-call for production down ($300 stipend [A]) | 41 | $2,615 | **$5,997** | 56% |
+
+Unused hours do not roll over [A]. Added locations pay the AI tier per location (FR73); done-for-you services (content, getting found, campaigns) are add-ons at their usual prices.
+
+Market: an application support retainer from $1,682 a month buys 42 engineering hours (about $40 an hour), with first response within 1 business hour for critical issues, 4 for high, next business day for normal, no rollover and 30 days' notice ([Leanware](https://leanware.co/services/application-support-and-maintenance), vendor). US development agencies bill about $100–$150 an hour (Clutch 2026, via [IndiaNIC](https://www.indianic.com/resources/cost-to-hire-a-dev-agency-2026)).
+
+**Why fair:** Essential costs the client $1,497 + $70 hosting = $1,567 a month: the software of every live module, AI, private infrastructure run for it, and 4 feature hours that alone are worth $500 at our billable rate. The included hours are worth $500 / $1,500 / $3,750 at $125 an hour; the rest pays for the licence, the AI and the operations.
+
+**Against the gym reference proposal (§7.8):** its software ($2,423.04) plus hosting, security, usage, training, engineering and support ($966.28) come to $3,389.32 per location a month. D Essential with hosting is $1,567 (54% less); D Plus with hosting is $3,167 (7% less) with 12 custom-feature hours. Its hosting and engineering lines alone ($240 + $298.78 = $538.78) are close to our whole Essential cost ($490).
+
+**Source-code handover** (default terms keep the code ours): quoted per deal, floor $25,000 [A] (basis: under the $40,000 bottom of a small custom build from scratch, Keyhole above).
+
+**Sell D only after the instance manager ships** (decision 15). Until then each copy's updates are manual, about 2 more hours a month per copy [A].
 
 **Recommend D when:** the client is very large or multi-location and wants its own system; it needs its data kept apart from other clients; it needs features built only for it; or it is a healthcare client once the HIPAA set-up exists. Otherwise option A is cheaper for the client and for us.
+
+### D-H. The private copy for healthcare (HIPAA)
+
+**Not for sale yet.** No healthcare build of any kind until counsel provides a BAA template and minimum HIPAA policies (FR78); until then healthcare clients get only content studio, getting found and audits from public data. This prices the copy for when that is in place.
+
+**Hosting that signs a BAA:**
+
+| Piece | What it takes | Monthly | Source |
+|---|---|---|---|
+| Supabase | Team plan $599 (HIPAA is a paid add-on on Team and Enterprise only); signed BAA; "High Compliance" project: point-in-time recovery (needs Small compute or bigger), SSL enforcement, network restrictions, connection logging | $599 + HIPAA add-on (price not on the page; ~$350, third-party) + $100 point-in-time recovery + $5 compute ≈ **$1,054** | [supabase.com/pricing](https://supabase.com/pricing); [Supabase HIPAA projects](https://supabase.com/docs/guides/platform/hipaa-projects); [JetAdmin](https://www.jetadmin.io/blog/supabase-pricing-2026-guide-to-plans-limits-and-real-world-costs/) (third-party, unverified) |
+| Vercel | Pro $20 + HIPAA BAA $350 a month + our seat $20; standard BAA only (changes need Enterprise) | **$390** | [Vercel Pro plan, updated 2026-09-15](https://vercel.com/docs/plans/pro-plan); [Vercel changelog, 2025-09-09](https://vercel.com/changelog/hipaa-baas-are-now-available-to-pro-teams) |
+| Alternative host | AWS and Google Cloud BAAs cost nothing to accept, PHI only in eligible services; moving off Vercel is engineering work [A] | — | `compliance-and-hosting.md` §1 |
+| AI | Anthropic API BAA: self-serve, organization-wide and permanent; Batch, Files and other features blocked, so a separate organization | no price listed | same |
+| AI receptionist | Retell signs a BAA on every account with no HIPAA fee; Deepgram and ElevenLabs only on enterprise plans | Retell ~$0.10–$0.13/min | same; `starter/delivery-stack.md` |
+| Texts and calls | the client's Twilio on its Security or Enterprise Edition (through Twilio sales) | client's cost | same |
+| Email, payments | Resend, SendGrid and Postmark sign no BAA: no PHI in email. Stripe: no PHI in any field | — | same |
+
+**Hosting floor the client pays: about $1,444 a month** ($1,054 + $390).
+
+**What else must be in place** (all from `docs/research/cross-cutting/compliance-and-hosting.md` §1):
+- A BAA between Trifecta and the client (Trifecta is its business associate), and BAAs with every subcontractor that touches PHI.
+- The Security Rule safeguards: risk analysis, unique user IDs, audit controls, integrity, authentication and MFA, TLS everywhere, encryption at rest, point-in-time backups, 6-year retention of policies and audit records ([45 CFR 164 Subpart C](https://www.ecfr.gov/api/renderer/v1/content/enhanced/current/title-45?part=164&subpart=C)).
+- Breach notification to the client within 60 days of discovery ([45 CFR 164 Subpart D](https://www.ecfr.gov/api/renderer/v1/content/enhanced/current/title-45?part=164&subpart=D)).
+- Build to the pending Security Rule update now: mandatory encryption and MFA, segmentation, 72-hour restore, annual penetration tests (proposed January 2025, not final).
+- Minimum necessary: no PHI in texts, email subjects, Stripe, logs or vendor metadata.
+
+**Costs the client carries outside our fee:** a security risk assessment, from $499 a year with software to $5,000–$15,000+ from a consultant ([Medcurity, 2026](https://medcurity.com/hipaa-sra-cost-2026/), vendor); a web-application penetration test, $5,000–$30,000, average $12,500 ([TCM Security, July 2024](https://tcm-sec.com/how-much-does-a-penetration-test-cost/), vendor); its own counsel.
+
+**Price [A]:** the D retainer and build, plus:
+- **HIPAA surcharge $997 a month:** about 4 hours of compliance work (access reviews, audit-log review, Security Advisor checks, vendor BAA tracking) and $100 of scanning tools [A]. Our cost $329; margin 67%.
+- **HIPAA build add-on $4,997:** about 40 hours (High Compliance set-up, PHI routing guard, audit logging, the BAA set, documentation). Our cost $2,000; margin 60%.
+- **Client total at Essential:** $1,497 + $997 + ~$1,444 hosting ≈ **$3,938 a month**, plus build ($2,497–$19,997 + $4,997), risk assessment and penetration test.
+
+**Why fair:** it sits inside what one dental office pays for a marketing program ($2,500–$8,000 a month, Redefine Web, in `appointment-based/_shared.md`) and delivers a private compliant system. For one small practice it is heavy, so a shared healthcare cell (ROADMAP) spreads the ~$1,444 floor across clients and should replace one-copy-per-practice once there are 3 or more healthcare clients [A]. GHL's own HIPAA add-on is $297 a month on its shared platform (GHL research §7).
 
 ### Per-industry delivery notes
 
 | Business types | Best delivery today | Why |
 |---|---|---|
 | HVAC, plumbing, roofing, law firm | B now, A as modules ship | ready packs; field-service or Clio stays connected |
-| Dental, med spa (medical), chiropractic and PT | B on the client's GHL with GHL's HIPAA add-on, or C for content and getting found only | no option A until the HIPAA cell; a receptionist hears patient details |
-| Gym, boutique studio, restaurant, auto repair, insurance, mortgage | C first | members, orders, repair orders and policies live in Mindbody, ABC, Toast, Tekmetric, AMS, Encompass |
-| Coaches, consultants, marketing agencies | B | they already use GHL |
-| Cleaning, retail, martial arts, solo real-estate agents | C (one service) | Starter at $497 is more than a quarter of their estimated monthly gain (§7.1) |
+| Dental, med spa (medical and cash-pay), chiropractic and PT | C only: content studio, getting found, audits from public data (FR78) | no option A until the HIPAA cell; no option B builds until counsel provides a BAA template and minimum HIPAA policies (FR78); a receptionist hears patient details |
+| Veterinary | A, B or C | not HIPAA (FR78); state vet-records rules apply |
+| Gym, boutique studio, auto repair, insurance, mortgage | C first; for an ABC gym, Starter + AI Pro + ABC connection $741 (FR77) | members, repair orders and policies live in ABC, Mindbody, Tekmetric, an AMS or Encompass |
+| Restaurant | C: "Regulars + catering" $197 + $997 setup with one Square or Clover connection; AI receptionist $297 only when the call log shows 60+ missed calls a month (FR79) | Starter is 33% of the conservative gain after food cost ($1,510) |
+| Retail | C: one-time "repeat-buyer build" $997 inside the store's own Shopify or Klaviyo; care plan optional (FR79) | Starter is 89% of the conservative gain after cost of goods ($560) |
+| Coaches, consultants, marketing agencies | B (or connect Kajabi or Skool) | they already use GHL; courses, communities and the affiliate manager are GHL-included and on our roadmap (FR79) |
+| Cleaning, martial-arts schools under ~155 students, solo real-estate agents | C (one service; martial arts: AI receptionist $297 + $997 setup, FR77) | Starter at $497 is more than a quarter of their estimated monthly gain (§7.1); Starter at $297 only after 10 such clients |
+| Solo stylists, barbers and booth renters | through the salon owner's account in booth-renter mode | no Starter for solo operators (FR78): $497 is more than a solo conservative gain of about $460; $297 self-serve only after 10 such clients |
 
 ---
 
@@ -415,7 +596,7 @@ Trifecta builds a custom CRM per business type: an industry pack (pipelines, fie
 
 The ready-pack Starter setup stays at $497 on purpose, so a pilot is an easy yes (`starter/README.md`). The first client of a new type also needs the overlay written from its research file, about 20–40 hours [A] that Trifecta carries once and reuses.
 
-**Fit rule [A]:** a package fits when its monthly price is at most a quarter of the research's conservative monthly gain for that type; "fits at base" means only at the research's base case. The gains are the research's monthly estimates for one typical location (`docs/research/industries/README.md`), built partly on vendor statistics; the real number comes from the client's own data.
+**Fit rule [A]:** a package fits when its monthly price is at most a quarter of the research's conservative monthly gain for that type; "fits at base" means only at the research's base case. The gains are the research's monthly estimates for one typical location (`docs/research/industries/README.md`), built partly on vendor statistics; the real number comes from the client's own data. Restaurants and retail are checked on the gain after food cost or cost of goods (FR79); appointment types use a missed-caller callback rate of 50% [A] (FR78).
 
 ### 7.2 Job and estimate (home and auto services)
 
@@ -436,11 +617,13 @@ What we build (`appointment-based/_shared.md`): new-client pipeline (inquiry →
 
 | Type | Extra build | Setup | Package fit | Software today | Gain / month |
 |---|---|---|---|---|---|
-| Dental | insurance check stage, treatment-plan follow-up, hygiene recall fed by the PMS | heavy (after HIPAA cell) | Starter + AI Unlimited; Growth and Complete at base | Weave from $199; NexHealth for PMS sync (paid API); full marketing $2,500–$8,000 ([Redefine Web](https://redefineweb.com/blog/dental-marketing-agency/), agency) | $3,780–$11,630 |
-| Med spa | consult-to-treatment with deposits, touch-up cadence, membership lifecycle | heavy (HIPAA if medical) | same as dental | Boulevard, Zenoti, Mindbody; programs $1,200–$8,500 (sources conflict) | $3,560–$10,310 |
-| Chiropractic and PT | plan-of-care dropout rescue, PI solicitation hold | heavy (after HIPAA cell) | Starter + AI Unlimited; Growth at base | ChiroTouch, Jane, WebPT; chiro agencies mostly $1,000–$2,500 ([WebTonic](https://www.webtonic.io/blog/best-chiropractic-marketing-companies), agency) | $2,360–$6,750 |
-| Veterinary | per-pet reminders, records request, estimate follow-up | base | Starter + AI Unlimited; Growth at base | Weave from $199; Cornerstone/ezyVet partner APIs | $3,510–$9,010 |
-| Salon and barber | rebook depth, booth-renter mode, Instagram DM agent | light | Starter fits; offer C (receptionist or reviews) | Vagaro, Booksy, Square (bundle reminders already) | $2,160–$6,220 |
+| Dental | insurance check stage, treatment-plan follow-up, hygiene recall fed by the PMS | heavy (after the HIPAA cell and counsel's BAA template, FR78) | Starter + AI Pro; Growth and Complete at base | Weave from $199; Open Dental API $15–$35 per location a month (we pay) and NexHealth (price unpublished), each sold as a $197 gated connection (FR78); full marketing $2,500–$8,000 ([Redefine Web](https://redefineweb.com/blog/dental-marketing-agency/), agency) | $3,850–$11,220 |
+| Med spa | consult-to-treatment with deposits, touch-up cadence, membership lifecycle | heavy (medical and cash-pay alike, FR78) | same as dental | Boulevard, Zenoti, Mindbody; programs $1,200–$8,500 (sources conflict) | $3,560–$10,310 |
+| Chiropractic and PT | plan-of-care dropout rescue, PI solicitation hold | heavy (after the HIPAA cell and counsel's BAA template, FR78) | Starter + AI Pro; Growth at base | ChiroTouch, Jane, WebPT; chiro agencies mostly $1,000–$2,500 ([WebTonic](https://www.webtonic.io/blog/best-chiropractic-marketing-companies), agency) | $2,550–$6,170 |
+| Veterinary | per-pet reminders, records request, estimate follow-up | base; not HIPAA, so A, B and C (FR78) | Starter + AI Pro; Growth at base | Weave from $199; Cornerstone/ezyVet partner APIs | $3,140–$7,460 |
+| Salon and barber | rebook depth, booth-renter mode, Instagram DM agent | light | Starter fits for a salon; no Starter for solo stylists, barbers or booth renters: reach them through the owner's account in booth-renter mode, $297 self-serve only after 10 such clients (FR78) | Vagaro, Booksy, Square (bundle reminders already) | $2,160–$6,220 |
+
+Gains for dental, chiropractic and PT, and veterinary follow the appointment research's update with the missed-caller callback rate unified at 50% [A] (FR78); healthcare types sell only content studio, getting found and public-data audits until counsel's BAA template and minimum HIPAA policies exist (FR78).
 
 ### 7.4 Membership
 
@@ -448,9 +631,9 @@ What we build (`membership/_shared.md`): lead → tour or trial → joined → o
 
 | Type | Extra build | Setup | Package fit | Software today | Gain / month |
 |---|---|---|---|---|---|
-| Gym / health club | personal-training upsell, corporate wellness, access sync by payment status | base | Starter + AI Unlimited; Growth at base | ABC (contract-locked API), ClubReady; agencies "a few thousand a month" ([Stackmatix](https://www.stackmatix.com/blog/gym-marketing-agency), agency) | $3,070–$7,430 |
+| Gym / health club | personal-training upsell, corporate wellness, access sync by payment status | base | lead offer Starter + AI Pro + ABC connection $741 (FR77); Growth at base, $1,097 on ABC | ABC (contract-locked API, $197 gated connection), ClubReady; agencies "a few thousand a month" ([Stackmatix](https://www.stackmatix.com/blog/gym-marketing-agency), agency) | $3,070–$7,430 |
 | Boutique studio | intro-offer funnel, class-pack upgrade, ClassPass convert | base | Starter; Growth at base | Mindbody, PushPress Grow $329, Zen Planner $198–$348 | $2,160–$5,810 |
-| Martial arts | rank progression, attendance rescue, family billing | light | Starter only at base; offer C or a $297 fee (decision 5) | Spark $199, Kicksite $49–$199 | $1,550–$3,570 |
+| Martial arts | rank progression, attendance rescue, family billing | light | under ~155 students: option C first (AI receptionist $297 + $997 setup); Starter at a recorded $297 only after 10 such clients (FR77); Starter fits at conservative gain from about 155 students | Spark $199, Kicksite $49–$199 | $1,550–$3,570 |
 
 ### 7.5 High-ticket consult
 
@@ -469,8 +652,8 @@ What we build (`hospitality-retail/_shared.md`): guest or customer lifecycle fro
 
 | Type | Extra build | Setup | Package fit | Software today | Gain / month |
 |---|---|---|---|---|---|
-| Restaurant | order and pay links by phone, catering and private-event pipelines, VIP pre-shift digest | base | Starter + AI Unlimited; Growth at base | Toast, OpenTable; agencies $1,500–$3,000 starter ([Stackmatix](https://www.stackmatix.com/blog/restaurant-marketing-agency), agency) | $2,250–$6,500 |
-| Retail | cart recovery, second-purchase flows, special-order and consignment pipelines | light | Starter only at base; offer C | Shopify, Klaviyo ~$30–$45; email agencies $2,500–$8,000 | $930–$2,500 |
+| Restaurant | order and pay links by phone, catering and private-event pipelines, VIP pre-shift digest | base | Starter only at base (33% of the conservative gain after food cost); lead with option C "Regulars + catering" $197 + $997 setup with one Square or Clover connection; receptionist $297 only at 60+ missed calls a month (FR79) | Toast, OpenTable; agencies $1,500–$3,000 starter ([Stackmatix](https://www.stackmatix.com/blog/restaurant-marketing-agency), agency) | $1,510–$4,040 after food cost (sales $2,250–$6,500) |
+| Retail | cart recovery, second-purchase flows, special-order and consignment pipelines | light | no package fits (Starter is 89% of the conservative gain after cost of goods); lead with a one-time "repeat-buyer build" $997 inside the store's own Shopify or Klaviyo, care plan optional (FR79). The online store and gift cards are GHL-included and on our roadmap (FR79) | Shopify, Klaviyo ~$30–$45; email agencies $2,500–$8,000 | $560–$1,480 after cost of goods (sales $930–$2,500) |
 
 ### 7.7 B2B and coaching
 
@@ -478,8 +661,8 @@ What we build (`b2b-coaching/_shared.md`): lead → application → qualified �
 
 | Type | Extra build | Setup | Package fit | Software today | Gain / month |
 |---|---|---|---|---|---|
-| Coach / course creator | program delivery and ascension pipelines, affiliate pipeline, GHL migration | base | Starter; Growth at base | GHL $97–$497, Kajabi $149–$399 (research) | $2,090–$6,400 |
-| Consultant | proposals with view tracking, retainer conversion, HoneyBook/Dubsado migration | base | Starter; Growth at base | HoneyBook, Dubsado (no API), PandaDoc | $2,070–$6,450 |
+| Coach / course creator | program delivery and ascension pipelines, affiliate pipeline, GHL migration | base | Starter; Growth at base | GHL $97–$497; Kajabi Basic $179, Growth $249, Pro $499 a month ($143 / $199 / $399 annual) ([kajabi.com/pricing](https://kajabi.com/pricing), via the coach research, FR79). Courses, communities and the affiliate manager are GHL-included and on our roadmap; until then option B or connect Kajabi or Skool | $2,090–$6,400 |
+| Consultant | proposals with view tracking, retainer conversion, HoneyBook/Dubsado migration | base | Starter; Growth at base | HoneyBook $36 / $59 / $129, Dubsado $35 / $55 (third-party, consultant research, FR79), PandaDoc $19–$65 a user | $2,070–$6,450 |
 | Marketing agency | its own sales and onboarding pipelines | base | Starter or Growth for its own use; a white-label partner plan needs a sub-account layer that is not on the roadmap | GHL $97–$497, Vendasta $99–$999 | $4,830–$13,760 |
 
 ### 7.8 The membership reference proposal (gym), priced against ours
@@ -505,9 +688,11 @@ Renan shared an AI agency owner's proposal from a social video. It is **unverifi
 | AI outreach $84.84, reactivation $46.56 | $131.40 | reactivation runs $147; no cold AI outreach (consent rules) |
 | Support, hosting, usage | $166.81 | in Starter |
 
-**Trifecta Option B (growth foundation):** Starter $497 + connection $97 + reactivation runs $147 = **$741/location/month**, setup $997 + $497 + $197 = $1,691. Our cost $190, margin 74%. **9% below the reference.**
+**Trifecta Option B (growth foundation):** Starter $497 + connection + reactivation runs $147: **$741/location/month on a self-serve gym system** (PushPress, Wodify, Kisi; $97 connection) and **$841 on ABC** ($197 gated connection, FR77). Setup $997 + $497 + $197 = $1,691 (ABC connection setup quoted). Our cost $190 ($218 on ABC), margin 74%. **9% below the reference; 3% above it on ABC.**
 
-**Against the gym's estimated gain** ($3,070–$7,430 a month, `membership/gym-health-club.md`): the reference A takes 63–152% of it; ours takes 32–76%; Option B takes 10–24%. For one gym, lead with Option B (or Growth); keep Complete for big clubs and multi-location groups. Our proposal generator's Option A / Option B per-location format fits both directly. The research's own gym tiers were $399 / $1,500 / $3,000.
+**Lead offer for a single ABC club (FR77):** Starter + AI Pro + ABC connection = $497 + $47 + $197 = **$741/location/month**, reactivation added later. Our cost $191, margin 74%; 9% below reference B. Setup $997 + receptionist $497 + ABC connection (quoted, from $497).
+
+**Against the gym's estimated gain** ($3,070–$7,430 a month, `membership/gym-health-club.md`): the reference A takes 63–152% of it; ours takes 32–76%; $741 takes 10–24% ($841: 11–27%). For one gym, lead with Starter + AI Pro + the ABC connection ($741, FR77); Growth on ABC is $1,097; keep Complete for big clubs and multi-location groups. Our proposal generator's Option A / Option B per-location format fits both directly. The research's own gym tiers were $399 / $1,500 / $3,000.
 
 ---
 
@@ -567,24 +752,38 @@ GoHighLevel: [pricing](https://www.gohighlevel.com/pricing) · [AI product prici
 
 Market: [Ciela](https://ciela.ai/blogs/how-much-to-charge-for-ai-voice-agent) · [AgentZap](https://agentzap.ai/blog/ai-receptionist-pricing-complete-cost-guide-2025) · [callrail.com/pricing](https://www.callrail.com/pricing) · [whatconverts.com/pricing](https://www.whatconverts.com/pricing/) · [brightlocal.com/pricing](https://www.brightlocal.com/pricing/) · [Colorado Web Impressions, Apr 2026](https://coloradowebimpressions.com/answers/how-much-does-google-business-profile-management-cost) · [Nutshell, Sep 2026](https://www.nutshell.com/blog/geo-costs) · [eClincher, Jan 2026](https://eclincher.com/articles/social-media-management-pricing-rates-and-costs-for-2026) · [breezy.hr/pricing](https://breezy.hr/pricing) · [zapier.com/pricing](https://zapier.com/pricing) · [getweave.com/pricing](https://www.getweave.com/pricing/) · [SaaS Hero](https://www.saashero.net/google-ppc/digital-marketing-field-service-agencies/) · [Don't Do It Yourself](https://ddiy.co/?p=504066) · industry and tool prices in `src/lib/proposals/software-prices.json`, `docs/research/pricing/software-prices-2026.md` (checked 2026-10-08) and `docs/research/industries/*/*.md` (their §12 source lists).
 
+White-label, dedicated copies and healthcare (added 2026-10-10): [Vercel Pro plan, updated 2026-09-15](https://vercel.com/docs/plans/pro-plan) · [Vercel SSL](https://vercel.com/docs/domains/working-with-ssl) · [Vercel limits](https://vercel.com/docs/limits) · [Vercel HIPAA changelog, 2025-09-09](https://vercel.com/changelog/hipaa-baas-are-now-available-to-pro-teams) · [Supabase HIPAA projects](https://supabase.com/docs/guides/platform/hipaa-projects) · [JetAdmin](https://www.jetadmin.io/blog/supabase-pricing-2026-guide-to-plans-limits-and-real-world-costs/) (third-party) · [Apple enrollment](https://developer.apple.com/help/account/membership/program-enrollment) · [Google Play fee](https://support.google.com/googleplay/android-developer/answer/6112435) · [expo.dev/pricing](https://expo.dev/pricing) · [WhatConverts add-ons](https://www.whatconverts.com/help/docs/whatconverts-admin/pricing-and-plans/add-ons-pricing/) · [sentry.io/pricing](https://sentry.io/pricing/) · [betterstack.com/pricing](https://betterstack.com/pricing) · [Leanware](https://leanware.co/services/application-support-and-maintenance) · [Keyhole Software, Jan 2026](https://keyholesoftware.com/cost-custom-software-development/) · [IndiaNIC, June 2026](https://www.indianic.com/resources/cost-to-hire-a-dev-agency-2026) · [import2.com/pricing](https://www.import2.com/pricing) · [CostBench on HubSpot onboarding](https://costbench.com/software/sales-engagement/hubspot-sales-hub/hidden-costs/) · [InvoiceQuickly, Feb 2026](https://invoicequickly.com/blog/invoice-for-rush-work) · [Medcurity, 2026](https://medcurity.com/hipaa-sra-cost-2026/) · [TCM Security, July 2024](https://tcm-sec.com/how-much-does-a-penetration-test-cost/) · [Open Dental API permissions](https://opendental.com/site/apipermissions.html) · [kajabi.com/pricing](https://kajabi.com/pricing) (via the coach research) · [45 CFR 164 Subparts C and D](https://www.ecfr.gov/api/renderer/v1/content/enhanced/current/title-45?part=164&subpart=C).
+
 Benchmarks: [SaasRise, June 2026](https://saasrise.com/blog/saas-benchmark-report-2026) · [Revenue Memo, Apr 2026](https://www.revenuememo.com/p/marketing-agency-statistics) · [Vena, Sep 2025](https://www.venasolutions.com/blog/saas-churn-rate) · [Monetizely](https://www.getmonetizely.com/faqs/what-kind-of-discount-should-we-offer-for-annual-prepayment-versus-monthly-is-the-typical-approach-to-give-2-months-free-about-16-17-off-or-do-some-companies-do-a-different-discount-for-yearly-plans).
 
 ---
 
-## 11. Open decisions for Renan
+## 11. Decisions for Renan
+
+Decisions 1–14 were approved as recommended on 2026-10-10 (FR72), as amended by FR77–FR79 below. Decisions 15–25 are open, each with a recommended default.
 
 1. **Starter stays $497 and includes AI Growth.** Recommended: yes. Call-heavy shops add AI Unlimited for $47 more.
 2. **Growth $997 and Complete $2,297** (replacing $1,497 and $2,997 in the Starter kit). Recommended: yes; each is cheaper than its parts.
 3. **AI Unlimited caps 5,000 replies and 1,500 receptionist minutes** instead of the spec's 10,000 and 2,000, which can cost $120 against a $97 price. Recommended: yes; review after three months of real use.
 4. **Customer-facing AI tier names.** "Growth" clashes with the Growth package and "Unlimited" has a cap. Recommended: show "AI Plus" and "AI Pro" to clients [A]; keep the internal keys.
-5. **Low-ticket types** (cleaning, martial arts, retail, insurance, mortgage, solo agents), where $497 is more than a quarter of the estimated gain. Recommended: sell option C single services first; allow Starter at a recorded $297 fee with self-serve setup only after 10 such clients show it pays.
-6. **Healthcare** (dental, medical med spa, chiropractic and PT). Recommended: no option A until the HIPAA cell; option B only on the client's GHL with GHL's HIPAA add-on and counsel's review; otherwise content and getting found only.
+5. **Low-ticket types** (cleaning, martial arts, retail, insurance, mortgage, solo agents), where $497 is more than a quarter of the estimated gain. Recommended: sell option C single services first; allow Starter at a recorded $297 fee with self-serve setup only after 10 such clients show it pays. *Amended:* martial-arts schools under ~155 students start with the AI receptionist ($297 + $997) (FR77); no Starter for solo stylists, barbers or booth renters, who are reached through the salon owner's account in booth-renter mode (FR78); restaurants lead with "Regulars + catering" ($197 + $997) and retail with the one-time $997 repeat-buyer build, checked on the gain after food cost or cost of goods (FR79).
+6. **Healthcare** (dental, medical and cash-pay med spa, chiropractic and PT). *Amended (FR78):* no option A until the HIPAA cell, and no option B builds until counsel provides a BAA template and minimum HIPAA policies; until then only content studio, getting found and audits from public data. Veterinary is not HIPAA: options A, B and C are allowed.
 7. **Annual prepay: 2 months free** on the monthly fee, setup not discounted. Recommended: yes.
 8. **People cost $50 an hour, and $125 an hour for work beyond included hours** [A]. Recommended: yes.
 9. **Ask clients to pay by ACH** (card fees cost about 2 points of margin). Recommended: ACH by default, card allowed.
 10. **Until modules ship, sell option B or C;** option A only module by module as each goes live. Recommended: yes (proposals already hide planned modules).
 11. **Standalone receptionist before ours ships:** build it in the client's GHL (option B) rather than buy a voice platform on our account. Recommended: option B.
-12. **The gym reference proposal:** do not match $4,660; quote $2,346 (full overhaul) and $741 (growth foundation), leading with $741 for single gyms. Recommended: yes.
+12. **The gym reference proposal:** do not match $4,660; quote $2,346 (full overhaul) and $741 (growth foundation), leading with $741 for single gyms. *Amended (FR77):* the growth foundation is $841 on ABC (gated $197 connection) and $741 only on a self-serve system; the lead offer for a single ABC club is Starter + AI Pro + ABC connection at $741; a gated system used as one of Growth's included connections costs the $100 difference (Growth on ABC or Mindbody $1,097).
 13. **First client of a new business type:** Trifecta carries the 20–40 hours of writing its overlay. Recommended: yes, building overlays in the research's rank order.
 14. **Gated vendor API fees** (ServiceTitan API add-on, NexHealth, Mindbody calls, ABC's monthly fee). Recommended: the client pays its vendor directly; where only a partner can pay, the cost goes into the $197 gated-connection price, never as a usage line.
-15. **Option D, the dedicated CRM per client** (approved as an option 2026-10-10, FR75): its build fee, retainer, terms and whether hosting sits on the client's accounts or is passed through. Recommended: no quote until the instance manager is specified and the research in §6 D is done; keep the default terms (we keep and license the code, the client owns and can export its data, source handover priced apart).
+15. **Option D prices** (§6 D): builds $2,497 / $7,497 / $19,997 and retainers $1,497 / $2,997 / $5,997 a month, with the copy on the client's own Supabase and Vercel accounts paid by the client ($70–$225 a month) and a Trifecta deploying seat. Recommended: yes, and sell only after the instance manager ships; keep the default terms (we keep and license the code, the client owns and can export its data).
+16. **White-label at $49 per location a month + $297 setup** (§5.1). Recommended: yes, per location as FR73 says, but charge at most 3 locations per brand, since the cost is per brand; the branding of what the client's own customers see when they log in stays included with client logins, as on GHL.
+17. **Branded mobile app at $197 a month + $1,497 setup**, published under the client's own Apple and Google developer accounts (the client pays Apple $99 a year and Google $25 once; Apple needs a D-U-N-S number). Recommended: yes, only after our mobile app ships.
+18. **Source-code handover** for a dedicated copy. Recommended: quoted per deal with a floor of $25,000 [A].
+19. **Private healthcare copy:** + $997 a month and + $4,997 once on top of option D, the client paying its BAA hosting (~$1,444 a month), risk assessment and penetration test. Recommended: price as shown, sell only after counsel's BAA template and policies (FR78), and switch to a shared healthcare cell once there are 3 or more healthcare clients.
+20. **Added locations:** 15% off Starter and Growth, 10% off Complete, half the setup fee; add-ons and AI tiers at full price per location. Recommended: yes, recorded as the client's fee until Plans and prices gets an added-location price field.
+21. **Data migration:** up to 5,000 contacts included in setup; standard $997; large $2,997; beyond at $125 an hour. Recommended: yes.
+22. **Training:** a kickoff and one live session included in every setup; extra sessions $125 an hour; a team onboarding pack $497. Recommended: yes.
+23. **Rush builds:** +25% of the setup or build fee for half the normal time, +50% under 72 hours; carrier and app-store reviews cannot be rushed. Recommended: yes.
+24. **The gated-connection difference in Complete** (FR77 names Growth): apply the same $100 to each gated system among Complete's 3 included connections. Recommended: yes.
+25. **AI in a dedicated copy:** AI Pro for one location runs on Trifecta's key inside the retainer, with the usual caps; added locations pay the AI tier per location; no bring-your-own AI key by default. Recommended: yes.
