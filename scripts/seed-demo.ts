@@ -17,7 +17,7 @@ import type { Database, Json } from "@/lib/database.types";
 import { type FieldDefinition, validateCustom } from "@/lib/fields/validate";
 import { loadAllPacks } from "@/lib/packs/load";
 import { DEMO_STAFF, type DemoClient, generateDemo } from "./demo-data";
-import { findUserByEmail, localServiceClient } from "./shared";
+import { findUserByEmail, localServiceClient, parseAppUrl, portOf } from "./shared";
 
 const OWNER_EMAIL = "demo-owner@trifecta.test";
 const AGENCY_NAME = "Trifecta Demo";
@@ -73,8 +73,9 @@ async function createDemoUser(db: Db, email: string): Promise<DemoUser> {
   return { email, userId: created.user.id, password, totpUri: factor.totp.uri, session };
 }
 
-function writeLogin(owner: DemoUser, staff: DemoUser): string {
+function writeLogin(owner: DemoUser, staff: DemoUser, appUrl: string): string {
   const file = resolve(LOGIN_FILE);
+  const port = portOf(appUrl);
   mkdirSync(resolve(".demo"), { recursive: true, mode: 0o700 });
   rmSync(file, { force: true }); // the mode below applies when a file is created, so a file from an earlier run must go first
   writeFileSync(
@@ -84,7 +85,7 @@ function writeLogin(owner: DemoUser, staff: DemoUser): string {
       "",
       "Local only. Written by `npm run demo:seed` and replaced by every `npm run demo:reset`. Never commit it (`/.demo/` is git-ignored).",
       "",
-      `Start the app with \`npm run dev\`, then sign in at ${process.env.APP_URL ?? "http://localhost:3000"}/login.`,
+      `Start the app with \`npm run dev${port === 3000 ? "" : ` -- -p ${port}`}\`, then sign in at ${appUrl}/login.`,
       "",
       ...(
         [
@@ -310,6 +311,7 @@ async function main() {
   if (process.argv.length > 3 || (arg !== undefined && arg !== "reset")) throw new Error("Usage: npm run demo:seed   or   npm run demo:reset");
   const reset = arg === "reset";
   const db = localServiceClient(); // stops here unless the Supabase URL is local
+  const appUrl = parseAppUrl(process.env.APP_URL, "http://localhost:3000"); // for the login note; checked before anything is written
 
   const { data: existing, error } = await db.from("agencies").select("id").eq("is_demo", true);
   if (error) throw error;
@@ -358,7 +360,7 @@ async function main() {
     "add the demo staff member",
   );
   console.log(`Demo staff member ${DEMO_STAFF.email}: ${DEMO_STAFF.clientKeys.length} clients`);
-  console.log(`Sign-in details: ${writeLogin(owner, staff)}`);
+  console.log(`Sign-in details: ${writeLogin(owner, staff, appUrl)}`);
 }
 
 main().catch((e) => {

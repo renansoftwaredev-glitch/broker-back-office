@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { defineConfig } from "@playwright/test";
-import { APP_URL } from "./tests/e2e/app-url"; // also loads .env.local (Supabase URL and keys for the app, global setup and tests)
+import { APP_PORT, APP_URL } from "./tests/e2e/app-url"; // also loads .env.local (Supabase URL and keys for the app, global setup and tests)
 import { GHL_MOCK_URL } from "./tests/e2e/mock-ghl";
 
 // The secret of POST /api/worker for this run: the app gets it through webServer.env, the specs read it from process.env. Workers load
@@ -21,10 +21,10 @@ export default defineConfig({
     command: "npm run dev",
     url: APP_URL,
     // Always its own server: the app's calls to GHL must go to the mock that the specs start, and a dev server
-    // that was started earlier keeps its own environment (it could send a test token to the real GHL). With its port taken (PORT,
-    // default 3000), the run stops with an error that says so: stop that server first.
+    // that was started earlier keeps its own environment (it could send a test token to the real GHL). With its port taken (APP_URL's,
+    // default 3000), the run stops with an error that says so: stop that server first. PORT is APP_URL's port, so the two cannot differ.
     reuseExistingServer: false,
-    env: { GHL_BASE_URL: GHL_MOCK_URL, WORKER_SECRET: process.env.WORKER_SECRET, VAULT_KEK_V1: process.env.VAULT_KEK_V1 },
+    env: { PORT: String(APP_PORT), GHL_BASE_URL: GHL_MOCK_URL, WORKER_SECRET: process.env.WORKER_SECRET, VAULT_KEK_V1: process.env.VAULT_KEK_V1 },
     timeout: 120_000,
   },
 });

@@ -27,6 +27,29 @@ export function isLocalUrl(url: string): boolean {
   }
 }
 
+// A port from the environment: `fallback` when the variable is unset or empty, else digits only from 1 to 65535. Anything else throws, so
+// a typo cannot quietly fall back to the port another checkout uses.
+export function parsePort(raw: string | undefined, fallback: number, name = "The port"): number {
+  if (raw === undefined || raw === "") return fallback;
+  const port = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  if (!(port >= 1 && port <= 65535)) throw new Error(`${name} must be a port number from 1 to 65535, not "${raw}"`);
+  return port;
+}
+
+// The app's address from the environment (APP_URL), as an origin: `fallback` when unset or empty, else an http(s) URL with a host, or
+// it throws.
+export function parseAppUrl(raw: string | undefined, fallback: string): string {
+  const url = raw === undefined || raw === "" ? fallback : raw;
+  const parsed = URL.canParse(url) ? new URL(url) : null;
+  if (!parsed || !["http:", "https:"].includes(parsed.protocol) || parsed.hostname === "") {
+    throw new Error(`APP_URL must be an http or https address with a host, not "${url}"`);
+  }
+  return parsed.origin;
+}
+
+// The port a URL points at, written out or the protocol's default.
+export const portOf = (url: string): number => Number(new URL(url).port || (new URL(url).protocol === "https:" ? 443 : 80));
+
 // The [api] port of supabase/config.toml, the port `supabase start` serves the API on; null when the setting is missing.
 export function apiPortOf(toml: string): number | null {
   let section = "";
