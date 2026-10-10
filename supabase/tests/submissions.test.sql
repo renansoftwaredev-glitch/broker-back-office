@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(157);
+select plan(165);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -392,15 +392,21 @@ select lives_ok($t$do $d$ declare x text; begin
       perform submission_set_status((select s1 from s), x, null);
     end loop; end $d$$t$, 'acknowledged, in underwriting, stips requested and back, then an offer');
 select is((select status || ':' || (decided_at = now()) from submissions where id = (select s1 from s)), 'offer:true', 'an offer is the first decision');
+select throws_ok($$select submission_set_status(s1, 'withdrawn', null) from s$$, '22023', 'A submission cannot go from offer to withdrawn.',
+  'an offer is not withdrawn: it is declined');
+select throws_ok($$select submission_set_status(s1, 'funded', null) from s$$, '22023', 'A submission cannot go from offer to funded.',
+  'funded only after the client''s choice is on record (accepted)');
 reset role;
 update submissions set decided_at = '2026-01-02 10:00+00' where id = (select s1 from s);
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
 select lives_ok($$select submission_set_status(s1, 'accepted', null) from s$$, 'the offer is accepted');
-select lives_ok($$select submission_set_status(s1, 'funded', null) from s$$, 'and funded');
+select lives_ok($$select submission_set_status(s1, 'funded', null) from s$$, 'accepted, then funded');
 select is((select status || ':' || (decided_at = '2026-01-02 10:00+00') from submissions where id = (select s1 from s)), 'funded:true',
   'decided_at keeps the first decision');
 select throws_ok($$select submission_set_status(s1, 'acknowledged', null) from s$$, '22023', 'A submission cannot go from funded to acknowledged.',
   'a funded submission does not go back');
+select throws_ok($$select submission_set_status(s1, 'declined', 'other') from s$$, '22023', 'A submission cannot go from funded to declined.',
+  'funded is final: it is not declined after');
 select lives_ok($t$do $d$ begin
     perform submission_set_status((select id from submissions where product = 'SBA'), 'offer', null);
     perform submission_set_status((select id from submissions where product = 'SBA'), 'declined', 'other');
@@ -415,6 +421,8 @@ select is((select status || ':' || (submitted_at is null) from submissions where
 select lives_ok($$select submission_package(deal, l1, 'Business credit card', 'Issuer B', 'portal', false) from fx$$, 'a card package for Issuer B');
 select throws_ok($$select submission_set_status(id, 'offer', null) from submissions where product = 'Business credit card'$$,
   '22023', null, 'a package not yet sent has no decision');
+select throws_ok($$select submission_set_status(id, 'declined', 'credit') from submissions where product = 'Business credit card'$$,
+  '22023', 'A submission cannot go from packaged to declined.', 'a package never sent is withdrawn, not declined');
 
 -- ---------------------------------------------------------------- offers: figures by members, publishing through offer_publish
 select lives_ok($$insert into offers (client_id, submission_id, opportunity_id, amount_cents, basis_amount_cents, rate_text, fees_text)
@@ -483,6 +491,8 @@ select lives_ok($$update offers set client_choice = 'accepted', chosen_at = now(
   'the link records the client''s choice on a published offer');
 select throws_ok($$update offers set client_choice = 'declined', chosen_at = now() where id = (select offer from o)$$, '42501', null,
   'the choice is recorded once');
+select throws_ok($$update offers set chosen_user_agent = 'Other browser' where id = (select offer from o)$$, '42501', null,
+  'and so is the browser it was made in');
 select throws_ok($$update offers set published_at = null where id = (select offer from o)$$, '42501', null, 'the service role cannot unpublish an offer');
 reset role;
 
@@ -549,6 +559,13 @@ select throws_ok($$delete from submission_stips where title = 'Lease copy'$$, '2
   'The client already sent a file for this condition. Mark it cleared instead.', 'a stip the client already answered cannot be deleted');
 select throws_ok($$update submission_stips set submission_id = (select s2 from s) where title = 'Lease copy'$$, '42501', null, 'a stip stays on its submission');
 select lives_ok($$update submission_stips set status = 'cleared' where title = 'Lease copy'$$, 'it is cleared instead');
+reset role;
+insert into submission_stips (client_id, submission_id, title) select a, s1, 'Bank letter' from fx, s;
+insert into document_requests (client_id, link_id, kind, position, title, class, stip_id, vault_document_id)
+  select a, link, 'stip', 16, 'Bank letter', 'business_document', (select id from submission_stips where title = 'Bank letter'), statement from fx;
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select throws_ok($$delete from submission_stips where title = 'Bank letter'$$, '22023', null,
+  'a stip whose file the client began to upload cannot be deleted either');
 
 -- ---------------------------------------------------------------- pausing a lender (FR45; the Task 21 carry)
 reset role;
@@ -574,6 +591,8 @@ select throws_ok($$delete from opportunities where id = (select deal_nostate fro
 reset role;
 insert into submissions (client_id, opportunity_id, lender_id, product, authorization_ids) select a, deal_pkg, l1, 'Term loan', '{}' from fx;
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select throws_ok($$delete from opportunities where id = (select deal_mo from fx)$$, '55000', null,
+  'a deal whose only submission was withdrawn before it was sent is kept too');
 select lives_ok($$delete from opportunities where id = (select deal_pkg from fx)$$, 'a deal with only a packaged submission can be deleted');
 select is((select count(*) from submissions where opportunity_id = (select deal_pkg from fx)), 0::bigint, '... and the package goes with it');
 
@@ -608,6 +627,13 @@ select throws_ok($$select offer_publish(999999999, null, 'small_provider')$$, '4
 
 -- ---------------------------------------------------------------- a client or agency delete still takes everything (I1)
 reset role;
+-- The requests' own client and link foreign keys are made again (rolled back with the file), so their cascades run after the stips'
+-- cascade: then the stip guard meets an answered request during a client or agency delete, and must let it through (R3). In the
+-- migrations' order the requests go first and the guard never sees one.
+alter table document_requests drop constraint document_requests_client_id_fkey,
+  add constraint document_requests_client_id_fkey foreign key (client_id) references clients (id) on delete cascade;
+alter table document_requests drop constraint document_requests_client_id_link_id_fkey,
+  add constraint document_requests_client_id_link_id_fkey foreign key (client_id, link_id) references document_links (client_id, id) on delete cascade;
 insert into clients (agency_id, name, pack_key, created_at) select id, 'B', 'funding', now() - interval '1 day' from agencies where name = 'agency-1';
 insert into contacts (client_id, first_name) select id, 'cB' from clients where name = 'B';
 insert into pipelines (client_id, key, name) select id, 'business_funding', 'Business funding' from clients where name = 'B';
@@ -622,10 +648,29 @@ insert into submissions (client_id, opportunity_id, lender_id, product, authoriz
   from opportunities o join lenders l on l.client_id = o.client_id join clients cl on cl.id = o.client_id where cl.name in ('B', 'C');
 insert into offers (client_id, submission_id, opportunity_id, published_at, no_disclosure_reason)
   select u.client_id, u.id, u.opportunity_id, now(), 'small_provider' from submissions u join clients cl on cl.id = u.client_id where cl.name in ('B', 'C');
+insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at)
+  select o.client_id, o.contact_id, o.id, sha256(convert_to('cascade-' || o.id, 'UTF8')), now() + interval '14 days'
+  from opportunities o join clients cl on cl.id = o.client_id where cl.name in ('B', 'C');
+insert into vault_documents (client_id, opportunity_id, class, file_name, mime, size_bytes, status, source, received_on, storage_path)
+  select o.client_id, o.id, 'business_document', 'business-document-1.pdf', 'application/pdf', 1, 'stored', 'link', '2026-10-01',
+         o.client_id || '/' || gen_random_uuid()
+  from opportunities o join clients cl on cl.id = o.client_id where cl.name in ('B', 'C');
+insert into submission_stips (client_id, submission_id, title)
+  select u.client_id, u.id, 'Voided check' from submissions u join clients cl on cl.id = u.client_id where cl.name in ('B', 'C');
+insert into document_requests (client_id, link_id, kind, position, title, class, stip_id, status, received_at, vault_document_id)
+  select t.client_id, l.id, 'stip', 1, 'Voided check', 'business_document', t.id, 'received', now(), d.id
+  from submission_stips t
+  join submissions u on u.id = t.submission_id
+  join document_links l on l.opportunity_id = u.opportunity_id
+  join vault_documents d on d.opportunity_id = u.opportunity_id and d.class = 'business_document'
+  join clients cl on cl.id = t.client_id
+  where cl.name in ('B', 'C');
 select lives_ok($$delete from clients where name = 'B'$$, 'a client delete still takes its deals, submissions and published offers');
 select lives_ok($$delete from agencies where name = 'agency-2'$$, 'an agency delete does too');
 select is((select count(*) from submissions where client_id not in (select id from clients))
           + (select count(*) from offers where client_id not in (select id from clients)), 0::bigint, 'nothing of theirs is left');
+select is((select count(*) from submission_stips where title = 'Voided check'), 0::bigint,
+  'their stips go too, answered ones included: the stip guard lets a client or agency delete through');
 
 select * from finish();
 rollback;
