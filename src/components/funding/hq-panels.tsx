@@ -30,7 +30,10 @@ export type Cell = { label: string; period: string | null; value: string; href: 
 // "$0": funded sums are never 0 once a file is funded (Mark funded refuses 0), and a fee or commission 0 is shown only when such rows exist.
 export function numberCells(clientId: number, tiles: ReturnType<typeof fundingTiles>, money: MoneyFigures | null): Cell[] {
   const base = `/clients/${clientId}/funding`;
-  const funded = { href: `${base}#funded`, action: "See the funded files" };
+  // The only list the page has for these tiles is this year's funded files. Fee and commission figures can come from deals funded in earlier
+  // years and the list shows no fees, so those tiles say what opens and that it does not itemize the figure.
+  const funded = { href: `${base}#funded`, action: "Go to the files funded this year" };
+  const notListed = { href: `${base}#funded`, action: "Go to the files funded this year; that list does not itemize this figure" };
   const amount = (cents: number) => (cents > 0 ? usd(cents) : NONE);
   const { complete, total } = tiles.completeDocs7d;
   const median = tiles.medianDaysToFund;
@@ -42,7 +45,7 @@ export function numberCells(clientId: number, tiles: ReturnType<typeof fundingTi
       period: "links made this month",
       value: total === 0 ? NONE : `${complete} of ${total}`,
       href: `${base}#stuck`,
-      action: "See the stuck files",
+      action: "Go to the stuck files; that list does not show these links",
     },
     {
       label: "Median days from application to funded",
@@ -56,12 +59,12 @@ export function numberCells(clientId: number, tiles: ReturnType<typeof fundingTi
   const commission = (cents: number) => (money.hasCommissions ? usd(cents) : NONE);
   return [
     ...cells,
-    { label: "Fees invoiced", period: "this month", value: fee(money.fees_invoiced_cents), ...funded },
-    { label: FEES_COLLECTED_LABEL, period: "this month", value: fee(money.fees_collected_cents), ...funded },
-    { label: "Fees outstanding", period: null, value: fee(money.fees_outstanding_cents), ...funded },
-    { label: "Commissions expected", period: "due this month", value: commission(money.commissions_expected_cents), ...funded },
-    { label: "Commissions received", period: "this month", value: commission(money.commissions_received_cents), ...funded },
-    { label: "Commissions late", period: null, value: money.hasCommissions ? formatCount(money.commissions_late) : NONE, ...funded },
+    { label: "Fees invoiced", period: "this month", value: fee(money.fees_invoiced_cents), ...notListed },
+    { label: FEES_COLLECTED_LABEL, period: "this month", value: fee(money.fees_collected_cents), ...notListed },
+    { label: "Fees outstanding", period: null, value: fee(money.fees_outstanding_cents), ...notListed },
+    { label: "Commissions expected", period: "due this month", value: commission(money.commissions_expected_cents), ...notListed },
+    { label: "Commissions received", period: "this month", value: commission(money.commissions_received_cents), ...notListed },
+    { label: "Commissions late", period: null, value: money.hasCommissions ? formatCount(money.commissions_late) : NONE, ...notListed },
   ];
 }
 
@@ -232,20 +235,31 @@ export function UpkeepList({ alerts }: { alerts: ReturnType<typeof upkeepAlerts>
   );
 }
 
-export type VaultBurst = { who: string; hour: string; opens: number };
+export type VaultBurst = { key: string; who: string; hour: string; opens: number };
+
+// A burst row as words. A null user is the client's links; a user no longer on the team, or one with no email, reads "Former team member".
+// The key is the user (or "link") and the hour, so two former members in the same hour stay two rows.
+export function vaultBursts(bursts: { user_id: string | null; hour: string; opens: number }[], emails: Map<string, string>): VaultBurst[] {
+  return bursts.map((b) => ({
+    key: `${b.user_id ?? "link"}-${b.hour}`,
+    who: b.user_id === null ? "Client link" : emails.get(b.user_id) || "Former team member",
+    hour: b.hour,
+    opens: b.opens,
+  }));
+}
 
 // Owners and admins only (the page decides): who opened the vault more than 20 times in one hour, when and how many times. What was
 // opened is never shown; vault_open_bursts does not return it.
 export function VaultAlerts({ bursts, timeZone }: { bursts: VaultBurst[]; timeZone: string }) {
   return (
     <Panel id="vault-alerts" title="Vault alerts">
-      <p className="meta">More than 20 vault opens by one person in one hour, in the last 24 hours.</p>
+      <p className="meta">More than 20 vault opens by one team member, or through client links, in one hour, in the last 24 hours.</p>
       {bursts.length === 0 ? (
         <p className="text-sm">None.</p>
       ) : (
         <ul className="list-disc pl-5 text-sm">
           {bursts.map((b) => (
-            <li key={`${b.who}-${b.hour}`}>
+            <li key={b.key}>
               {b.who}: {formatCount(b.opens)} opens in the hour from {formatDateTime(b.hour, timeZone)}
             </li>
           ))}

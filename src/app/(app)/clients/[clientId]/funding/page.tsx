@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import {
-  type FundedFile, FundingNumbers, FundedFiles, LenderScorecard, type MoneyFigures, numberCells, StuckFiles, type StuckFile, UpkeepList, VaultAlerts,
+  type FundedFile, FundingNumbers, FundedFiles, LenderScorecard, type MoneyFigures, numberCells, StuckFiles, type StuckFile, UpkeepList, VaultAlerts, vaultBursts,
 } from "@/components/funding/hq-panels";
 import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
@@ -75,19 +75,14 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
       days: f.created_on === null ? null : daysBetween(f.created_on, f.funded_on!),
     }));
   const emails = new Map(team.map((m) => [m.userId, m.email]));
-  const alerts = bursts
-    ? rows(bursts, "load the vault alerts").map((b) => ({
-        who: b.user_id === null ? "Client link" : (emails.get(b.user_id) ?? "Former team member"),
-        hour: b.hour,
-        opens: b.opens,
-      }))
-    : null;
+  const alerts = bursts ? vaultBursts(rows(bursts, "load the vault alerts"), emails) : null;
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <div>
         <h1 className="page-title">Funding HQ</h1>
         <p className="meta">As of {dayWords(today)}, in {client.name}&apos;s time zone.</p>
+        {files.length === 1000 && <p className="meta">Showing the first 1,000 files; some may be missing.</p>}
       </div>
       <FundingNumbers cells={numberCells(id, fundingTiles(files, today), money)} />
       <StuckFiles clientId={id} files={stuck} />

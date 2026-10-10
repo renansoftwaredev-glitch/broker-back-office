@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { FundingNumbers, LenderScorecard, type MoneyFigures, numberCells, StuckFiles, UpkeepList, VaultAlerts } from "@/components/funding/hq-panels";
+import { FundingNumbers, LenderScorecard, type MoneyFigures, numberCells, StuckFiles, UpkeepList, VaultAlerts, vaultBursts } from "@/components/funding/hq-panels";
 import { claimProblems } from "@/lib/funding/claims";
 import { FEES_COLLECTED_LABEL, type LenderStat, scorecardRows } from "@/lib/funding/hq";
 
@@ -48,8 +48,18 @@ describe("numberCells", () => {
   it("every tile is one link whose name holds its figure", () => {
     const html = renderToStaticMarkup(createElement(FundingNumbers, { cells: numberCells(7, tiles, money) }));
     expect(html.match(/<a /g)).toHaveLength(10);
-    expect(html).toContain('aria-label="Funded this month $50,000. See the funded files"');
+    expect(html).toContain('aria-label="Funded this month $50,000. Go to the files funded this year"');
     expect(html).toContain('href="/clients/7/funding#funded"');
+    expect(claimProblems(textOf(html))).toEqual([]);
+  });
+
+  it("a tile whose figure the list under its link does not itemize says so, and the documents tile names the stuck files", () => {
+    const [, , docs, , ...fees] = numberCells(7, tiles, money);
+    expect(docs).toMatchObject({ href: "/clients/7/funding#stuck", action: "Go to the stuck files; that list does not show these links" });
+    expect(fees).toHaveLength(6);
+    for (const cell of fees) expect(cell, cell.label).toMatchObject({ href: "/clients/7/funding#funded", action: expect.stringContaining("does not itemize this figure") });
+    const html = renderToStaticMarkup(createElement(FundingNumbers, { cells: [fees[2]!] }));
+    expect(html).toContain('aria-label="Fees outstanding $5,000. Go to the files funded this year; that list does not itemize this figure"');
     expect(claimProblems(textOf(html))).toEqual([]);
   });
 });
@@ -94,8 +104,22 @@ it("stuck files link to their deals with each reason; upkeep and vault alerts sa
   expect(textOf(renderToStaticMarkup(createElement(StuckFiles, { clientId: 7, files: [] })))).toContain("No file is stuck.");
   expect(textOf(renderToStaticMarkup(createElement(UpkeepList, { alerts: [] })))).toContain("Nothing to follow up on.");
   const vault = textOf(
-    renderToStaticMarkup(createElement(VaultAlerts, { bursts: [{ who: "dave@example.com", hour: "2026-10-10T19:00:00Z", opens: 21 }], timeZone: "America/Chicago" })),
+    renderToStaticMarkup(createElement(VaultAlerts, { bursts: [{ key: "u1-2026-10-10T19:00:00Z", who: "dave@example.com", hour: "2026-10-10T19:00:00Z", opens: 21 }], timeZone: "America/Chicago" })),
   );
   expect(vault).toContain("dave@example.com: 21 opens in the hour from Oct 10, 2026, 2:00 PM CDT");
+  expect(vault).toContain("More than 20 vault opens by one team member, or through client links, in one hour");
   expect(claimProblems(vault + stuck)).toEqual([]);
+});
+
+it("vault bursts: a link, a member, a former member and an empty email read in words, and each row has its own key", () => {
+  const hour = "2026-10-10T19:00:00Z";
+  const burst = (user_id: string | null, opens = 21) => ({ user_id, hour, opens });
+  const emails = new Map([["u1", "dave@example.com"], ["u3", ""]]);
+  const list = vaultBursts([burst(null), burst("u1"), burst("u2"), burst("u3"), burst("u4")], emails);
+  expect(list.map((b) => b.who)).toEqual(["Client link", "dave@example.com", "Former team member", "Former team member", "Former team member"]);
+  expect(new Set(list.map((b) => b.key)).size).toBe(5); // two former members in one hour do not collide
+  expect(list[0]!.key).toBe(`link-${hour}`);
+  const html = textOf(renderToStaticMarkup(createElement(VaultAlerts, { bursts: list, timeZone: "America/Chicago" })));
+  expect(html).toContain("Former team member: 21 opens");
+  expect(html).not.toMatch(/(^|\s): 21 opens/);
 });

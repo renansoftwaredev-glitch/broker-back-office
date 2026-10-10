@@ -19,7 +19,7 @@ export async function loadHq(): Promise<{ clients: HqListClient[]; tiles: HqTile
   const supabase = await createServerSupabase();
   const [summary, funding, roles, packs, agencies] = await Promise.all([
     supabase.rpc("agency_hq_summary"),
-    supabase.rpc("funding_files").eq("stage_kind", "open"),
+    supabase.rpc("funding_files").eq("stage_kind", "open").order("opportunity_id"), // a fixed order, so the 1,000-row cap drops the same rows each load
     getMemberRoles(),
     getPackNames(),
     supabase.from("clients").select("id, agency_id"),

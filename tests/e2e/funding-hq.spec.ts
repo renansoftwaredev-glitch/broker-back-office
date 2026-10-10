@@ -329,7 +329,10 @@ test.describe.serial("Funding HQ", () => {
       name: STALLED, stageKey: "docs_needed", pipelineKey: "business_funding", company: "Acme Bakery Two LLC", contactFirst: "Robin", contactLast: "Slow",
       ownerEmail: emails.owner, custom: {},
     });
-    localQuery(`update public.opportunities set created_at = now() - interval '10 days' where id = ${stalled} returning id`);
+    // noon on the Chicago calendar day 10 days back, so a daylight-saving change cannot make the gap 9 or 11 days
+    localQuery(
+      `update public.opportunities set created_at = ((now() at time zone 'America/Chicago')::date - 10 + time '12:00') at time zone 'America/Chicago' where id = ${stalled} returning id`,
+    );
     localQuery(
       `insert into public.vault_access_log (client_id, user_id, item_kind, item_id, action, reason) select ${clientId}, u.id, 'document', 1, 'download', 'review' from auth.users u cross join generate_series(1, 21) where u.email = '${emails.owner}' returning id`,
     );
