@@ -5,7 +5,6 @@ import { getMemberRoles, rows } from "@/lib/data/load";
 import { formatCount } from "@/lib/format";
 import { consumersText, noticeDeadlines } from "@/lib/funding/incidents";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { localDate } from "@/lib/time";
 
 export const metadata = { title: "Incidents" };
 
@@ -22,7 +21,7 @@ const dates = (value: unknown): Record<string, string> =>
 
 // The incident register (Funding Task 17; research CD §11.2 V9). Owners only: anyone else gets a 404, as for a page that does not exist,
 // and the database shows them no incident. Each incident lists the notices its counts call for, each due 30 days after discovery, with
-// the basis of each and the day it was sent.
+// the basis of each and the day it was sent. A notice the research gives no 30-day clock for shows what it does give instead.
 export default async function IncidentsPage() {
   const owner = (await getMemberRoles()).find((m) => m.role === "owner");
   if (!owner) notFound();
@@ -36,7 +35,6 @@ export default async function IncidentsPage() {
       .order("id", { ascending: false }),
     "load the incidents",
   );
-  const today = localDate(new Date(), "UTC");
 
   return (
     <div className="flex flex-col gap-6">
@@ -46,7 +44,7 @@ export default async function IncidentsPage() {
       </p>
       <div className="max-w-3xl">
         <Collapsible title="Record an incident">
-          <IncidentForm incident={null} today={today} />
+          <IncidentForm incident={null} />
         </Collapsible>
       </div>
       {incidents.length === 0 ? (
@@ -74,7 +72,7 @@ export default async function IncidentsPage() {
                     <caption className="sr-only">Notices due</caption>
                     <thead>
                       <tr>
-                        {["Recipient", "Due", "Sent", "Basis"].map((heading) => (
+                        {["Recipient", "Due (30 days after discovery)", "Sent", "Basis"].map((heading) => (
                           <th key={heading} scope="col">
                             {heading}
                           </th>
@@ -85,7 +83,7 @@ export default async function IncidentsPage() {
                       {due.map((notice) => (
                         <tr key={notice.recipient}>
                           <th scope="row">{notice.recipient}</th>
-                          <td className="whitespace-nowrap">{day(notice.due_on)}</td>
+                          <td className={notice.due_on ? "whitespace-nowrap" : undefined}>{notice.due_on ? day(notice.due_on) : notice.due_note}</td>
                           <td className="whitespace-nowrap">{sent[notice.recipient] ? `Sent ${day(sent[notice.recipient]!)}` : "Not sent"}</td>
                           <td className="min-w-64 text-sm">{notice.basis}</td>
                         </tr>
@@ -100,7 +98,7 @@ export default async function IncidentsPage() {
                 </Collapsible>
               )}
               <Collapsible flat title="Edit this incident">
-                <IncidentForm incident={incident} today={today} />
+                <IncidentForm incident={incident} />
               </Collapsible>
             </section>
           );

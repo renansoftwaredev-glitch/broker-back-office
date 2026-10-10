@@ -1,8 +1,8 @@
 "use server";
 
 import { z } from "zod";
-import type { Json } from "@/lib/database.types";
-import { parseConsumers } from "@/lib/funding/incidents";
+import { isFundingPack } from "@/lib/funding/authorizations";
+import { NOTICE_RECIPIENTS, parseConsumers } from "@/lib/funding/incidents";
 import { isState, REGISTRATION_KINDS, REGISTRATION_STATUSES, type RegistrationKind, type RegistrationStatus, STATE_RULES } from "@/lib/funding/rules";
 import { MAX_VALUE_CENTS, toCents } from "@/lib/money";
 import { attempt, begin, dbFailure, fail, recordId, requireAgencyAdmin, requireClientAdmin, type Supabase, writtenId } from "./common";
@@ -27,21 +27,21 @@ const state = z
 
 // ---------------------------------------------------------------- state rules
 
-// Loads the research's state rules into the caller's agency (owners and admins): new rules are added and the ones already there are set
-// back to the research's text, each with its source and the day it was verified. `added` counts the new ones.
+// Loads the research's state rules into the caller's agency (owners and admins). Only the states the agency has no rule for are added, each
+// with its source and the day it was verified; a rule already there (edited or not) is left as it is. `added` counts the new ones.
 export async function seedStateRules(): Promise<ActionResult<{ added: number }>> {
   return attempt(async () => {
     const { supabase, userId } = await begin(z.object({}), {});
     const { agencyId } = await requireAgencyAdmin(supabase, userId);
-    const { data: existing, error: readError } = await supabase.from("state_rules").select("state, law").eq("agency_id", agencyId);
-    if (readError) throw dbFailure(readError, "read the state rules");
-    const had = new Set((existing ?? []).map((r) => `${r.state}|${r.law}`));
-    const { error } = await supabase.from("state_rules").upsert(
-      STATE_RULES.map((rule) => ({ ...rule, agency_id: agencyId })),
-      { onConflict: "agency_id,state,law" },
-    );
+    const { data: added, error } = await supabase
+      .from("state_rules")
+      .upsert(
+        STATE_RULES.map((rule) => ({ ...rule, agency_id: agencyId })),
+        { onConflict: "agency_id,state", ignoreDuplicates: true },
+      )
+      .select("id");
     if (error) throw dbFailure(error, "load the state rules");
-    return { ok: true, data: { added: STATE_RULES.filter((r) => !had.has(`${r.state}|${r.law}`)).length } };
+    return { ok: true, data: { added: added?.length ?? 0 } };
   });
 }
 
@@ -85,10 +85,19 @@ const registrationSchema = z.object({
   bond_expires_on: day,
 });
 
+// Registrations are for funding and credit-repair clients only (ruling FR7; the database refuses the rest too). Checked before anything
+// else; a client the caller cannot see goes on to the role check, which refuses it.
+async function requireFundingClient(supabase: Supabase, clientId: number): Promise<void> {
+  const { data: client, error } = await supabase.from("clients").select("pack_key").eq("id", clientId).maybeSingle();
+  if (error) throw dbFailure(error, "check the client");
+  if (client && !isFundingPack(client.pack_key)) throw fail("Registrations are for clients on the funding or credit-repair packs.");
+}
+
 // Records a registration for the client, or saves one of its registrations (by id). Owners and admins.
 export async function saveRegistration(input: RegistrationInput): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(registrationSchema, input);
+    await requireFundingClient(supabase, data.client_id);
     await requireClientAdmin(supabase, userId, data.client_id);
     const fields = {
       state: data.state,
@@ -111,6 +120,7 @@ export async function saveRegistration(input: RegistrationInput): Promise<Action
 export async function removeRegistration(input: { client_id: number; id: number }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(z.object({ client_id: recordId(), id: recordId() }), input);
+    await requireFundingClient(supabase, data.client_id);
     await requireClientAdmin(supabase, userId, data.client_id);
     const { data: rows, error } = await supabase.from("registrations").delete().eq("client_id", data.client_id).eq("id", data.id).select("id");
     return writtenId(rows, error, "remove the registration", "Registration not found.");
@@ -162,25 +172,26 @@ export async function saveIncident(input: IncidentInput): Promise<ActionResult<{
 const noticesSchema = z.object({
   id: recordId(),
   // recipient → the day the notice was sent; blank clears it
-  sent: z.record(z.string().min(1).max(40), z.string().trim().refine((text) => text === "" || isDay(text), "Use a date")),
+  sent: z.partialRecord(
+    z.enum(NOTICE_RECIPIENTS, { error: "Not a recipient of this register" }),
+    z.string().trim().refine((text) => text === "" || isDay(text), "Use a date"),
+  ),
 });
 
-// Records the day each notice of an incident was sent. Owners only.
+// Records the day each notice of an incident was sent. Owners only. The merge happens in the database (save_incident_notices), so a save
+// changes only the recipients it names.
 export async function saveIncidentNotices(input: { id: number; sent: Record<string, string> }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(noticesSchema, input);
-    const agencyId = await requireAgencyOwner(supabase, userId);
-    const { data: incident, error: readError } = await supabase.from("security_incidents").select("notices").eq("agency_id", agencyId).eq("id", data.id).maybeSingle();
-    if (readError) throw dbFailure(readError, "read the incident");
-    if (!incident) throw fail("Incident not found.");
-    // ponytail: read, merge, write; one owner edits at a time. Move the merge into SQL if two owners ever save notices at once.
-    const stored = typeof incident.notices === "object" && incident.notices !== null && !Array.isArray(incident.notices) ? incident.notices : {};
-    const notices: { [key: string]: Json | undefined } = { ...stored };
-    for (const [recipient, sentOn] of Object.entries(data.sent)) {
-      if (sentOn) notices[recipient] = sentOn;
-      else delete notices[recipient];
-    }
-    const { data: rows, error } = await supabase.from("security_incidents").update({ notices }).eq("agency_id", agencyId).eq("id", data.id).select("id");
-    return writtenId(rows, error, "save the notices", "Incident not found.");
+    await requireAgencyOwner(supabase, userId);
+    const entries = Object.entries(data.sent);
+    const { data: id, error } = await supabase.rpc("save_incident_notices", {
+      p_id: data.id,
+      p_set: Object.fromEntries(entries.filter(([, sentOn]) => sentOn)),
+      p_cleared: entries.filter(([, sentOn]) => !sentOn).map(([recipient]) => recipient),
+    });
+    if (error) throw dbFailure(error, "save the notices");
+    if (id === null) throw fail("Incident not found.");
+    return { ok: true, data: { id } };
   });
 }

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { noticeDeadlines, parseConsumers } from "@/lib/funding/incidents";
+import { NOTICE_RECIPIENTS, noticeDeadlines, parseConsumers } from "@/lib/funding/incidents";
 import { capText, PRODUCTS, STATE_RULES, STATES } from "@/lib/funding/rules";
 
 // The state rules are the machine copy of the compliance research's §3.1 (Funding Task 17); every one keeps its source and basis.
@@ -23,7 +23,19 @@ describe("state rules", () => {
       // a cap and its inclusiveness come together; no cap, no inclusiveness
       expect(r.max_amount_cents === null, r.state).toBe(r.max_inclusive === null);
     }
-    expect(new Set(STATE_RULES.map((r) => `${r.state}|${r.law}`)).size).toBe(11);
+    expect(new Set(STATE_RULES.map((r) => r.state)).size).toBe(11); // one rule per state: the table's key with the agency
+  });
+
+  test("who discloses is the research's own words, except MO, whose cell points at another column", () => {
+    for (const r of STATE_RULES.filter((r) => r.state !== "MO")) expect(research, r.state).toContain(r.disclosure_by);
+    expect(research).toContain("Provider (more than 5 transactions a year) discloses at or before consummation, using labelled items. Broker registers (below).");
+    expect(rule("MO").disclosure_by).toBe("Provider (more than 5 transactions a year) discloses at or before consummation, using labelled items. Broker registers.");
+  });
+
+  test("what the research did not read, or read only second hand, is said in the basis", () => {
+    expect(rule("CA").notes).toMatch(/Fin\. Code 22800-22806 itself was not read/);
+    expect(rule("CA").notes).toMatch(/SB 362 rests on a third-party article \(V\/3P\) and a search excerpt \(S\) only/);
+    expect(rule("NY").notes).toMatch(/FSL 802 exemptions were read on FindLaw, a third-party mirror \(V\/3P\)/);
   });
 
   test("thresholds are CD §3.1's: CA 50000000 inclusive, NY 250000000, TX under 100000000, LA no cap", () => {
@@ -54,7 +66,7 @@ describe("incident notice clocks", () => {
 
   test("500 consumers trigger the FTC notice in 30 days; 499 do not", () => {
     expect(noticeDeadlines(incident({ OH: 300, WA: 200 }))).toEqual([
-      { recipient: "FTC", due_on: "2026-11-08", basis: expect.stringContaining("314.4(j)") },
+      { recipient: "FTC", due_on: "2026-11-08", basis: expect.stringContaining("as soon as possible and no later than 30 days") },
     ]);
     expect(noticeDeadlines(incident({ OH: 300, WA: 199 }))).toEqual([]);
   });
@@ -67,17 +79,37 @@ describe("incident notice clocks", () => {
     expect(recipients(incident({ TX: 250 }, false))).toEqual([]); // not a registrant
   });
 
-  test("Florida, California and New York residents each add a 30-day state notice", () => {
+  test("Florida, California and New York residents each add a 30-day state notice, and New York names DFS with no clock", () => {
     const due = noticeDeadlines(incident({ FL: 1, CA: 2, NY: 3, OH: 600 }, true));
-    expect(due.map((d) => [d.recipient, d.due_on])).toEqual([
+    expect(due.map((d) => [d.recipient, d.due_on ?? d.due_note])).toEqual([
       ["FTC", "2026-11-08"],
       ["Florida", "2026-11-08"],
       ["California", "2026-11-08"],
       ["New York", "2026-11-08"],
+      ["New York DFS", "Not stated in the research"],
     ]);
     // a basis whose source the research did not read says so
     expect(due.find((d) => d.recipient === "California")!.basis).toMatch(/search excerpt/);
     expect(recipients(incident({ FL: 0 }))).toEqual([]);
+  });
+
+  test("the separate recipients join at their own thresholds: Florida's department at 500, California's attorney general above 500", () => {
+    const due = (counts: Record<string, number>) => noticeDeadlines(incident(counts)).map((d) => [d.recipient, d.due_on ?? d.due_note]);
+    expect(due({ FL: 499 })).toEqual([["Florida", "2026-11-08"]]);
+    expect(due({ FL: 500 })).toEqual([
+      ["FTC", "2026-11-08"],
+      ["Florida", "2026-11-08"],
+      ["Florida Department of Legal Affairs", "2026-11-08"],
+    ]);
+    expect(due({ CA: 500 })).toEqual([["FTC", "2026-11-08"], ["California", "2026-11-08"]]);
+    expect(due({ CA: 501 })).toEqual([
+      ["FTC", "2026-11-08"],
+      ["California", "2026-11-08"],
+      ["California attorney general", "15 days after the resident notice"],
+    ]);
+    // every recipient a notice can name is one the database accepts as a key of `notices`
+    const all = noticeDeadlines(incident({ FL: 600, CA: 600, NY: 1, TX: 300 }, true)).map((d) => d.recipient);
+    expect(all).toEqual([...NOTICE_RECIPIENTS]);
   });
 
   test("consumer counts are read as state codes and whole numbers", () => {

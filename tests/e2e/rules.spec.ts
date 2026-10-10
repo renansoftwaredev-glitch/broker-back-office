@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { type Credentials, expand, hydrated, localQuery, loginWithMfa } from "./helpers";
-import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
+import { createClientAsAdmin, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
 
 // State rules, registrations and the incident register (Funding Task 17). This spec's own owner, admin and staff member (each with a TOTP
 // factor of their own) join the suite's single agency; the owner has a funding client. State rules and incidents belong to the agency, so
@@ -11,10 +11,12 @@ const ownerEmail = "e2e-rules-owner@example.com";
 const adminEmail = "e2e-rules-admin@example.com";
 const staffEmail = "e2e-rules-staff@example.com";
 const CLIENT = "E2E Rules";
+const PLAIN = "E2E Rules Plain";
 let owner: Credentials;
 let admin: Credentials;
 let staff: Credentials;
 let clientId = 0;
+let plainId = 0;
 
 async function axe(page: Page) {
   const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
@@ -38,15 +40,18 @@ const agencyNav = (page: Page) => page.getByRole("navigation", { name: "Main" })
 test.describe.serial("state rules, registrations and incidents", () => {
   test.beforeAll(async () => {
     await deleteClientsNamed(CLIENT); // left by an interrupted run
+    await deleteClientsNamed(PLAIN);
     clearAgencyRecords();
     owner = await member(ownerEmail, "owner");
     admin = await member(adminEmail, "admin");
     staff = await member(staffEmail, "staff");
     clientId = await createPackClient(owner, CLIENT, "funding");
+    plainId = await createClientAsAdmin(PLAIN);
   });
   test.afterAll(async () => {
     clearAgencyRecords();
     await deleteClientsNamed(CLIENT);
+    await deleteClientsNamed(PLAIN);
     for (const email of [ownerEmail, adminEmail, staffEmail]) await deleteUserByEmail(email);
   });
 
@@ -60,7 +65,7 @@ test.describe.serial("state rules, registrations and incidents", () => {
     await expect(page.getByText("No state rules loaded yet.")).toBeVisible();
     await hydrated(page);
     await page.getByRole("button", { name: "Load the rules from the research" }).click();
-    await expect(page.locator("main").getByRole("status")).toHaveText("Loaded 11 state rules from the research, 11 of them new.");
+    await expect(page.locator("main").getByRole("status")).toHaveText("11 added; 0 already loaded, left as they are.");
 
     const california = page.getByRole("region", { name: "California" });
     await expect(california).toContainText("$500,000 or less");
@@ -76,11 +81,15 @@ test.describe.serial("state rules, registrations and incidents", () => {
     await expect(page.locator("main").getByRole("alert")).toHaveCount(0);
     await axe(page);
 
-    // loading again changes nothing new
+    // a rule edited since (as counsel might) survives a second load: only missing rules are added, matched by state
+    localQuery("update public.state_rules set law = 'Fin. Code 22800-22806, as counsel reads it' where state = 'CA' returning id");
     await hydrated(page);
     await page.getByRole("button", { name: "Load the rules from the research" }).click();
-    await expect(page.locator("main").getByRole("status")).toHaveText("Loaded 11 state rules from the research, 0 of them new.");
+    await expect(page.locator("main").getByRole("status")).toHaveText("0 added; 11 already loaded, left as they are.");
     await expect(page.locator("main").getByRole("region")).toHaveCount(11);
+    await expect(california).toContainText("Fin. Code 22800-22806, as counsel reads it");
+    // Texas's transaction-file rule is outside the research's summary table, so the row says so instead of a number
+    await expect(page.getByRole("region", { name: "Texas" }).locator("dt", { hasText: "Disclosures kept" }).locator("+ dd")).toHaveText("Not in the summary table");
   });
 
   test("an owner adds a Missouri broker registration with its bond", async ({ page }) => {
@@ -118,6 +127,17 @@ test.describe.serial("state rules, registrations and incidents", () => {
     await expect(add.getByRole("alert")).toHaveText("That already exists.");
   });
 
+  test("a client on another pack has no Registrations tab and gets a 404 at its address (FR7)", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${plainId}/settings/locations`);
+    const tabs = page.getByRole("navigation", { name: "Settings pages" });
+    await expect(tabs.getByRole("link", { name: "Access", exact: true })).toBeVisible(); // the page loaded, for an owner
+    await expect(tabs.getByRole("link", { name: "Registrations", exact: true })).toHaveCount(0);
+    const response = await page.goto(`/clients/${plainId}/settings/registrations`);
+    expect(response?.status()).toBe(404);
+    await expect(page.getByText("This page could not be found.")).toBeVisible();
+  });
+
   test("an owner records an incident and sees each notice clock with its basis", async ({ page }) => {
     await loginWithMfa(page, owner);
     await page.goto("/hq");
@@ -128,6 +148,7 @@ test.describe.serial("state rules, registrations and incidents", () => {
     await hydrated(page);
 
     const form = await expand(page, "Record an incident");
+    await expect(form.getByLabel("Discovered on")).toHaveValue(""); // required, and never filled in for the user
     await form.getByLabel("Discovered on").fill("2026-10-09");
     await form.getByLabel("What happened").fill("Laptop stolen; SSN 123-45-6789 was on it");
     await form.getByLabel("Consumers affected, by state").fill("TX 300, FL 2");
@@ -142,6 +163,7 @@ test.describe.serial("state rules, registrations and incidents", () => {
     const incident = page.getByRole("region", { name: "Discovered Oct 9, 2026" });
     await expect(incident).toContainText("302 consumers: FL 2, TX 300");
     const clocks = incident.getByRole("table", { name: "Notices due" });
+    await expect(clocks.getByRole("columnheader", { name: "Due (30 days after discovery)" })).toBeVisible();
     await expect(clocks.getByRole("row")).toHaveCount(3); // the header, Florida and the Texas OCCC; 302 is under the FTC's 500
     await expect(clocks.getByRole("row", { name: /Florida/ })).toContainText("Nov 8, 2026");
     await expect(clocks.getByRole("row", { name: /Texas OCCC/ })).toContainText("Nov 8, 2026");

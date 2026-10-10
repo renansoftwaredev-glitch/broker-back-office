@@ -30,7 +30,7 @@ export function LoadStateRules() {
     setStatus("");
     const result = await submit(seedStateRules);
     if (!result) return;
-    setStatus(`Loaded ${STATE_RULES.length} state rules from the research, ${result.added} of them new.`);
+    setStatus(`${result.added} added; ${STATE_RULES.length - result.added} already loaded, left as they are.`);
     router.refresh();
   }
 
@@ -234,8 +234,8 @@ function RemoveRegistration({ clientId, id, name, onRemoved }: { clientId: numbe
 
 export type IncidentRow = { id: number; discovered_on: string; summary: string; consumers_by_state: Record<string, number>; texas_registrant: boolean };
 
-// Records an incident, or saves one (`incident`).
-export function IncidentForm({ incident: i, today }: { incident: IncidentRow | null; today: string }) {
+// Records an incident, or saves one (`incident`). A new incident starts with no date: the day of discovery is required, and none is guessed.
+export function IncidentForm({ incident: i }: { incident: IncidentRow | null }) {
   const router = useRouter();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [status, setStatus] = useState("");
@@ -265,7 +265,7 @@ export function IncidentForm({ incident: i, today }: { incident: IncidentRow | n
 
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
-      <TextField label="Discovered on" type="date" {...field("discovered_on")} defaultValue={i?.discovered_on ?? today} max={today} required />
+      <TextField label="Discovered on" type="date" {...field("discovered_on")} defaultValue={i?.discovered_on ?? ""} required />
       <TextAreaField
         label="What happened"
         {...field("summary")}

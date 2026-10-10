@@ -35,7 +35,7 @@ export default async function StateRulesPage() {
       <div className="flex max-w-3xl flex-col gap-3">
         <p className="text-sm">
           The state commercial financing disclosure laws from the compliance research, each with its source and the day it was last verified.
-          Loading them again sets every rule back to the research&apos;s text.
+          Loading adds the states not loaded yet; a rule already here is left as it is.
         </p>
         <LoadStateRules />
       </div>
@@ -49,7 +49,8 @@ export default async function StateRulesPage() {
             ["Products", rule.products.map((p) => PRODUCT_LABELS[p as Product] ?? p).join(", ")],
             ["Who discloses", rule.disclosure_by ?? "Not stated"],
             ["Brokers register", rule.broker_registration ? "Yes" : "No"],
-            ["Disclosures kept", rule.retention_years === null ? "Not stated" : `${rule.retention_years} years`],
+            // a keep period is in the research's summary table for CA and NY only (Texas's transaction-file rule sits outside it, CD §3.2)
+            ["Disclosures kept", rule.retention_years === null ? "Not in the summary table" : `${rule.retention_years} years`],
             ["Notes", rule.notes ?? "None"],
           ];
           return (

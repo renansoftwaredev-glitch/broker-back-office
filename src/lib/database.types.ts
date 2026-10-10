@@ -1148,6 +1148,9 @@ isOneToOne: false
 "remove_member":
 { Args: { "p_member_id": number }; Returns: undefined
                            },
+"save_incident_notices":
+{ Args: { "p_cleared": (string)[],"p_id": number,"p_set": Json }; Returns: number
+                           },
 "save_readiness_inputs":
 { Args: { "p_client_id": number,"p_contact_id": number,"p_inputs": Json }; Returns: number
                            },
