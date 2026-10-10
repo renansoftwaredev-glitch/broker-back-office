@@ -1,8 +1,8 @@
 // Every action the database writes to audit_log today, in plain words for the Audit log page: the team functions (member.*), the settings
 // trigger (settings.<table>.<insert|update|delete> and client.*), the agency_offer trigger (settings.agency_offer.<insert|update>),
 // ghl_connection_save (ghl.*), the client_grants trigger (grant.*), vault_legal_hold_set (vault.*), the authorization triggers
-// (authorization_text.*, authorization.*) and the tradeline removal trigger (tradeline.*, tradeline_report.*). A code without a label (a
-// later feature's) shows as the code itself.
+// (authorization_text.*, authorization.*), the tradeline removal trigger (tradeline.*, tradeline_report.*) and the incident register's trigger
+// (security_incident.*, read by owners only). A code without a label (a later feature's) shows as the code itself.
 const SETTINGS = {
   field_definitions: "a custom field",
   pipelines: "a pipeline",
@@ -31,6 +31,9 @@ export const AUDIT_LABELS: Record<string, string> = {
   "authorization.revoked": "Authorization revoked",
   "tradeline.removed": "Removed a tradeline",
   "tradeline_report.removed": "Removed a verified report",
+  "security_incident.created": "Recorded a security incident",
+  "security_incident.updated": "Changed a security incident",
+  "security_incident.deleted": "Deleted a security incident",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

@@ -86,6 +86,8 @@ insert into tradelines (client_id, opportunity_id, vendor, type) select client_i
 insert into tradeline_reports (client_id, tradeline_id, bureau, seen_on, source_note) select client_id, id, 'dnb', current_date, 'D&B file' from tradelines;
 -- the readiness checklist's inputs: one dated row per contact
 insert into readiness_inputs (client_id, contact_id) select client_id, id from contacts;
+-- a state registration per client (records only, FR36)
+insert into registrations (client_id, state, kind, status) select id, 'MO', 'commercial_broker', 'active' from clients;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',

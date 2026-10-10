@@ -12,6 +12,7 @@ const CODES = [
   "vault.legal_hold",
   "authorization_text.published", "authorization.granted", "authorization.revoked",
   "tradeline.removed", "tradeline_report.removed",
+  "security_incident.created", "security_incident.updated", "security_incident.deleted",
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {
@@ -29,6 +30,7 @@ test("every action code the database writes has a label in words, and no label i
   expect(auditLabel("authorization.revoked")).toBe("Authorization revoked");
   expect(auditLabel("tradeline.removed")).toBe("Removed a tradeline");
   expect(auditLabel("tradeline_report.removed")).toBe("Removed a verified report");
+  expect(auditLabel("security_incident.created")).toBe("Recorded a security incident");
 });
 
 test("a code without a label shows as itself, and the Settings area is settings, client and ghl", () => {

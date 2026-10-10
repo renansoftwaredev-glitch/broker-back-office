@@ -15,11 +15,11 @@ import { clientIdIn, monogram, showDemoBadge, type SidebarClient } from "@/lib/s
 
 // The neutral "Demo data" badge says in words that the page shows the demo workspace, so nobody takes the sample data for real
 // (showDemoBadge: the current client's agency on a client page; on HQ and the other agency pages, only when every listed client is demo).
-export function TopBar({ email, clients, offer }: { email: string; clients: SidebarClient[]; offer: boolean }) {
+export function TopBar({ email, clients, offer, owner }: { email: string; clients: SidebarClient[]; offer: boolean; owner: boolean }) {
   const demo = showDemoBadge(usePathname(), clients);
   return (
     <header className="flex h-16 shrink-0 items-center gap-3 border-b bg-card px-4 text-card-foreground md:px-8">
-      <MobileNav clients={clients} offer={offer} />
+      <MobileNav clients={clients} offer={offer} owner={owner} />
       <SearchEntry />
       <div className="ml-auto flex shrink-0 items-center gap-2">
         {demo && <StatusBadge status="Demo data" />}
@@ -31,7 +31,7 @@ export function TopBar({ email, clients, offer }: { email: string; clients: Side
 
 // Below 768 px the sidebar is not on the page; this button opens it as a sheet. A native modal <dialog> brings Escape, the focus trap and
 // the return of focus to this button. `open:flex` (never a plain display class) keeps the closed dialog out of the page.
-function MobileNav({ clients, offer }: { clients: SidebarClient[]; offer: boolean }) {
+function MobileNav({ clients, offer, owner }: { clients: SidebarClient[]; offer: boolean; owner: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const pathname = usePathname();
   useEffect(() => dialog.current?.close(), [pathname]);
@@ -66,7 +66,7 @@ function MobileNav({ clients, offer }: { clients: SidebarClient[]; offer: boolea
         >
           <X aria-hidden="true" />
         </Button>
-        <SidebarContent clients={clients} rail={false} offer={offer} />
+        <SidebarContent clients={clients} rail={false} offer={offer} owner={owner} />
       </dialog>
     </>
   );

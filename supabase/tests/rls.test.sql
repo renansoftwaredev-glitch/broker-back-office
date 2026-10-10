@@ -94,6 +94,11 @@ insert into tradeline_reports (client_id, tradeline_id, bureau, seen_on, source_
 -- the readiness checklist's inputs: one dated row per contact
 insert into readiness_inputs (client_id, contact_id, inputs)
   select client_id, id, '{"business": {"ein": {"value": true, "as_of": "2026-10-01"}}}' from contacts;
+-- state rules and the incident register belong to the agency (agency 1 here); registrations to a client
+insert into state_rules (agency_id, state, law, products, broker_registration, source_url, last_verified_on)
+  select id, 'LA', 'R.S. 9:3137.10', '{sales_based}', false, 'https://www.legis.la.gov/Legis/ViewDocument.aspx?d=1425126', '2026-10-08' from agencies where name = 'agency-1';
+insert into security_incidents (agency_id, discovered_on, summary) select id, '2026-10-01', 'incident' from agencies where name = 'agency-1';
+insert into registrations (client_id, state, kind, status) select id, 'MO', 'commercial_broker', 'active' from clients;
 
 create temp table fx as
 select
@@ -178,7 +183,7 @@ select is(
 select is(
   pg_temp.rows_of_client((select a from fx)),
   (select string_agg(tablename, ',' order by tablename) from pg_tables
-   where schemaname = 'public' and tablename not in ('agencies', 'agency_members', 'packs', 'agency_offer')),
+   where schemaname = 'public' and tablename not in ('agencies', 'agency_members', 'packs', 'agency_offer', 'state_rules', 'security_incidents')),
   'the same check finds the member''s own client in every client table');
 
 -- cross-tenant writes

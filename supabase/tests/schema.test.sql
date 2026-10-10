@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(30);
+select plan(31);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -74,6 +74,14 @@ select throws_ok(
   $$update readiness_inputs set inputs = '{"personal": {"score": {"value": {"score": 700, "bureau": "SSN 123-45-6789", "model": "x"}, "as_of": "2026-10-01"}}}'
     where contact_id = (select cb from fx)$$,
   'CR020', null, 'an SSN typed into the readiness inputs is refused');
+
+-- Registrations (Funding Task 17): the vault document of a registration is the same client's
+insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select b, 'broker_file', 'broker-file-1.pdf', 'application/pdf', 1, 'stored', 'staff', b || '/' || gen_random_uuid() from fx;
+select throws_ok(
+  $$insert into registrations (client_id, state, kind, status, vault_document_id)
+    select a, 'MO', 'commercial_broker', 'active', (select id from vault_documents where client_id = fx.b) from fx$$,
+  '23503', null, 'a registration cannot point at another client''s vault document');
 
 -- Contact delete: deals are unlinked, dependants cascade
 select lives_ok($$delete from contacts where id = (select ca from fx)$$, 'contact delete works');

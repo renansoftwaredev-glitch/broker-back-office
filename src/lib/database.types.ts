@@ -693,6 +693,52 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"registrations": {
+                  Row: {
+                    "bond_cents": number | null,"bond_expires_on": string | null,"client_id": number,"created_at": string,"id": number,"kind": string,"number": string | null,"renews_on": string | null,"state": string,"status": string,"updated_at": string,"vault_document_id": number | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "bond_cents"?: number | null,"bond_expires_on"?: string | null,"client_id": number,"created_at"?: string,"id"?: never,"kind": string,"number"?: string | null,"renews_on"?: string | null,"state": string,"status"?: string,"updated_at"?: string,"vault_document_id"?: number | null
+                  }
+                  Update: {
+                    "bond_cents"?: number | null,"bond_expires_on"?: string | null,"client_id"?: number,"created_at"?: string,"id"?: never,"kind"?: string,"number"?: string | null,"renews_on"?: string | null,"state"?: string,"status"?: string,"updated_at"?: string,"vault_document_id"?: number | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "registrations_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "registrations_client_id_vault_document_id_fkey"
+      columns: ["client_id","vault_document_id"]
+isOneToOne: false
+      referencedRelation: "vault_documents"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"security_incidents": {
+                  Row: {
+                    "agency_id": number,"consumers_by_state": NonNullable<Json>,"created_at": string,"discovered_on": string,"id": number,"notices": NonNullable<Json>,"summary": string,"texas_registrant": boolean,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "agency_id": number,"consumers_by_state"?: NonNullable<Json>,"created_at"?: string,"discovered_on": string,"id"?: never,"notices"?: NonNullable<Json>,"summary": string,"texas_registrant"?: boolean,"updated_at"?: string
+                  }
+                  Update: {
+                    "agency_id"?: number,"consumers_by_state"?: NonNullable<Json>,"created_at"?: string,"discovered_on"?: string,"id"?: never,"notices"?: NonNullable<Json>,"summary"?: string,"texas_registrant"?: boolean,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "security_incidents_agency_id_fkey"
+      columns: ["agency_id"]
+isOneToOne: false
+      referencedRelation: "agencies"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"segments": {
                   Row: {
                     "client_id": number,"created_at": string,"filter": NonNullable<Json>,"id": number,"key": string | null,"name": string,"updated_at": string
@@ -710,6 +756,26 @@ isOneToOne: false
       columns: ["client_id"]
 isOneToOne: false
       referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"state_rules": {
+                  Row: {
+                    "agency_id": number,"broker_registration": boolean,"created_at": string,"disclosure_by": string | null,"id": number,"last_verified_on": string,"law": string,"max_amount_cents": number | null,"max_inclusive": boolean | null,"notes": string | null,"products": (string)[],"retention_years": number | null,"source_url": string,"state": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "agency_id": number,"broker_registration": boolean,"created_at"?: string,"disclosure_by"?: string | null,"id"?: never,"last_verified_on": string,"law": string,"max_amount_cents"?: number | null,"max_inclusive"?: boolean | null,"notes"?: string | null,"products": (string)[],"retention_years"?: number | null,"source_url": string,"state": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "agency_id"?: number,"broker_registration"?: boolean,"created_at"?: string,"disclosure_by"?: string | null,"id"?: never,"last_verified_on"?: string,"law"?: string,"max_amount_cents"?: number | null,"max_inclusive"?: boolean | null,"notes"?: string | null,"products"?: (string)[],"retention_years"?: number | null,"source_url"?: string,"state"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "state_rules_agency_id_fkey"
+      columns: ["agency_id"]
+isOneToOne: false
+      referencedRelation: "agencies"
       referencedColumns: ["id"]
     }
                   ]

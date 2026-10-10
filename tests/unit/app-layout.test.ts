@@ -5,6 +5,7 @@ const read = vi.hoisted(() => ({
   clients: { data: null, error: { code: "XX000", message: 'permission denied for table "clients"' } } as { data: unknown[] | null; error: { code: string; message: string } | null },
   packs: { data: [] as unknown[], error: null as { code: string; message: string } | null },
   rolesFail: false,
+  role: "owner",
 }));
 
 vi.mock("@/lib/supabase/server", () => ({
@@ -15,7 +16,7 @@ vi.mock("@/lib/data/load", () => ({
   getPackNames: async () => read.packs,
   getMemberRoles: async () => {
     if (read.rolesFail) throw new Error("boom");
-    return [{ agency_id: 1, role: "owner" }];
+    return [{ agency_id: 1, role: read.role }];
   },
   canManageBilling: (roles: { role: string }[]) => roles.some((m) => m.role === "owner" || m.role === "admin"),
 }));
@@ -35,6 +36,7 @@ beforeEach(() => {
   read.clients = { data: null, error: { code: "XX000", message: 'permission denied for table "clients"' } };
   read.packs = { data: [], error: null };
   read.rolesFail = false;
+  read.role = "owner";
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -83,4 +85,18 @@ test("a failed roles read hides Plans and prices and still renders", async () =>
   expect(find(tree, TopBar)?.props.offer).toBe(false);
   read.rolesFail = false;
   expect(find(await AppLayout({ children: "page" }), AppSidebar)?.props.offer).toBe(true);
+});
+
+// `owner` shows the owners-only Incidents item (Funding Task 17); an admin keeps the `offer` items without it, and a failed read gives neither.
+test("the owner flag goes to the sidebar and the top bar for owners only", async () => {
+  read.clients = { data: [], error: null };
+  const flags = async () => {
+    const tree = await AppLayout({ children: "page" });
+    return [find(tree, AppSidebar)?.props.owner, find(tree, TopBar)?.props.owner, find(tree, AppSidebar)?.props.offer];
+  };
+  expect(await flags()).toEqual([true, true, true]);
+  read.role = "admin";
+  expect(await flags()).toEqual([false, false, true]);
+  read.rolesFail = true;
+  expect(await flags()).toEqual([false, false, false]);
 });
