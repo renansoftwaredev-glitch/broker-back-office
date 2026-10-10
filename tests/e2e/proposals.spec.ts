@@ -5,6 +5,7 @@ import { CATALOG } from "../../src/lib/proposals/catalog";
 import { OFFER_HELP } from "../../src/lib/proposals/offer";
 import { addDays, localDate } from "../../src/lib/time";
 import { draft, live, offer, roiPack } from "../fixtures/proposal";
+import { APP_URL } from "./app-url";
 import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
 import {
   addMemberToAgency,
@@ -317,7 +318,7 @@ test.describe.serial("proposals", () => {
       const pdf = (await page.pdf({ preferCSSPageSize: true, printBackground: true })).toString("latin1");
       expect(pdf.match(/\/Type\s*\/Page(?!s)/g)?.length ?? 0).toBeGreaterThanOrEqual(4);
       expect(pdf).not.toContain(seeded.token);
-      expect(pdf).not.toContain("localhost:3000/p/");
+      expect(pdf).not.toContain(`${new URL(APP_URL).host}/p/`);
     });
 
     test("the page passes an axe WCAG 2.2 AA scan, in the light theme even with the dark cookie", async ({ browser }) => {
@@ -325,7 +326,7 @@ test.describe.serial("proposals", () => {
       await plain.goto(`/p/${seeded.token}`);
       const light = await plain.locator("[data-proposal]").evaluate((e) => getComputedStyle(e).backgroundColor);
       const context = await browser.newContext();
-      await context.addCookies([{ name: "theme", value: "dark", url: "http://localhost:3000" }]);
+      await context.addCookies([{ name: "theme", value: "dark", url: APP_URL }]);
       const page = await context.newPage();
       await page.goto(`/p/${seeded.token}`);
       await expect(page.locator("html")).toHaveClass(/\bdark\b/); // the cookie took effect, so the light theme below is the page's own

@@ -84,7 +84,7 @@ function writeLogin(owner: DemoUser, staff: DemoUser): string {
       "",
       "Local only. Written by `npm run demo:seed` and replaced by every `npm run demo:reset`. Never commit it (`/.demo/` is git-ignored).",
       "",
-      "Start the app with `npm run dev`, then sign in at http://localhost:3000/login.",
+      `Start the app with \`npm run dev\`, then sign in at ${process.env.APP_URL ?? "http://localhost:3000"}/login.`,
       "",
       ...(
         [

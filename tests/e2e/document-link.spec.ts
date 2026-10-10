@@ -5,6 +5,7 @@ import { claimProblems } from "../../src/lib/funding/claims";
 import { LINK_COPY } from "../../src/lib/funding/templates";
 import { fromBase64, unseal, unwrapKey } from "../../src/lib/vault/crypto";
 import { documentContext } from "../../src/lib/vault/files";
+import { APP_URL } from "./app-url";
 import { type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa } from "./helpers";
 import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, expireDocumentLink, LINK_TEXTS, seedDocumentLink, vaultObject } from "./users";
 
@@ -13,6 +14,7 @@ import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, 
 // the deal page (Task 13), signed in once in a context of its own. The data sharing box is given and revoked here, so those
 // authorizations are removed as the superuser before the client is (FR26: deleteE2eAuthorizations, also run by global setup after a
 // crashed run).
+const APP_ORIGIN = new URL(APP_URL).origin;
 const ownerEmail = "e2e-document-link-owner@example.com";
 const CLIENT = "E2E Document Link";
 const TITLE = `${LINK_COPY.heading} ${CLIENT}`;
@@ -100,7 +102,7 @@ test.describe.serial("the document link", () => {
 
     // light even under a dark theme cookie
     const context = await browser.newContext();
-    await context.addCookies([{ name: "theme", value: "dark", url: "http://localhost:3000" }]);
+    await context.addCookies([{ name: "theme", value: "dark", url: APP_URL }]);
     const dark = await context.newPage();
     await dark.goto(`/d/${seeded.token}`);
     await expect(dark.locator("html")).toHaveClass(/\bdark\b/);
@@ -114,8 +116,8 @@ test.describe.serial("the document link", () => {
     const elsewhere: string[] = [];
     page.on("request", (r) => {
       const url = new URL(r.url());
-      if (r.method() === "POST" && url.origin === "http://localhost:3000") posts.push(url.pathname.replace(seeded.token, "<token>"));
-      if (url.origin !== "http://localhost:3000") elsewhere.push(url.origin);
+      if (r.method() === "POST" && url.origin === APP_ORIGIN) posts.push(url.pathname.replace(seeded.token, "<token>"));
+      if (url.origin !== APP_ORIGIN) elsewhere.push(url.origin);
     });
     await page.goto(`/d/${seeded.token}`);
     await hydrated(page);
@@ -247,7 +249,7 @@ test.describe.serial("the document link", () => {
 
     // the link once, and the reminder message to send from the owner's own email or phone
     madeUrl = await documents.getByLabel("Document link").inputValue();
-    expect(madeUrl).toMatch(/^http:\/\/localhost:3000\/d\/[A-Za-z0-9_-]{43}$/);
+    expect(madeUrl).toMatch(new RegExp(`^${APP_ORIGIN.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/d/[A-Za-z0-9_-]{43}$`));
     await expect(documents.getByLabel("Message to send from your own email or phone")).toHaveValue(
       `Hi Robin, ${CLIENT} still needs 2 of 2 documents for your file.\n\nYou can upload them here: ${madeUrl}`,
     );

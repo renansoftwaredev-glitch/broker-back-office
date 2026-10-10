@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { APP_URL } from "./app-url";
 import { expectColor } from "./helpers/color";
 import { type Credentials, hydrated, loginWithMfa, script, signIn } from "./helpers";
 import { createClientAsAdmin, createMember, createMemberInEmptyAgency, deleteAgency, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDesignData, seedImportedContact, seedLongContact } from "./users";
@@ -18,14 +19,14 @@ test("login page: Trifecta title and icons, Petrona loaded, theme from the cooki
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--font-petrona"))).toMatch(/Petrona/);
   // --background of the light theme, then of the dark theme (compared as colours, not as the text the CSS pipeline leaves).
   await expectColor(page.locator("body"), "background-color", "oklch(0.982 0.004 260)");
-  await context.addCookies([{ name: "theme", value: "dark", url: "http://localhost:3000" }]);
+  await context.addCookies([{ name: "theme", value: "dark", url: APP_URL }]);
   await page.reload();
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
   await expectColor(page.locator("body"), "background-color", "oklch(0.165 0.026 263)");
 });
 
 test("a tampered theme cookie falls back to light", async ({ page, context }) => {
-  await context.addCookies([{ name: "theme", value: '"><script>x</script>', url: "http://localhost:3000" }]);
+  await context.addCookies([{ name: "theme", value: '"><script>x</script>', url: APP_URL }]);
   await page.goto("/login");
   await expect(page.locator("html")).not.toHaveClass(/dark|script/);
   expect(await page.content()).not.toContain("<script>x</script>");
@@ -190,7 +191,7 @@ test.describe.serial("design pass", () => {
       dark: { won: ["oklch(0.78 0.12 158)", "oklch(0.27 0.045 158)"], lost: ["oklch(0.71 0.15 25)", "oklch(0.27 0.05 25)"], open: ["oklch(0.955 0.006 260)", "oklch(0.265 0.032 263)"] },
     } as const;
     for (const theme of ["light", "dark"] as const) {
-      await context.addCookies([{ name: "theme", value: theme, url: "http://localhost:3000" }]);
+      await context.addCookies([{ name: "theme", value: theme, url: APP_URL }]);
       await page.goto(`/clients/${clientA}/pipelines?view=list`);
       for (const [status, deal] of [["won", "Design won now"], ["lost", "Design lost"], ["open", "Design open A"]] as const) {
         const badge = page.getByRole("row").filter({ hasText: deal }).locator('[data-slot="status-badge"]');
@@ -772,7 +773,7 @@ test("auth pages show the logo without a slogan", async ({ page }) => {
 });
 
 test("auth pages show the white logo in the dark theme", async ({ page, context }) => {
-  await context.addCookies([{ name: "theme", value: "dark", url: "http://localhost:3000" }]);
+  await context.addCookies([{ name: "theme", value: "dark", url: APP_URL }]);
   await page.goto("/login");
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
   const logo = page.getByRole("img", { name: "Trifecta" });
@@ -846,7 +847,7 @@ test.describe("screenshots", () => {
     test(`screenshots, ${theme} theme`, async ({ page, context, browser }) => {
       test.setTimeout(240_000);
       mkdirSync(SHOTS_DIR, { recursive: true });
-      const themeCookie = { name: "theme", value: "dark", url: "http://localhost:3000" };
+      const themeCookie = { name: "theme", value: "dark", url: APP_URL };
       if (theme === "dark") await context.addCookies([themeCookie]);
       else await context.clearCookies({ name: "theme" }); // light is the default: no cookie
       const noSideways = (p: Page) => p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);

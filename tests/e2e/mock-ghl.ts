@@ -12,8 +12,8 @@
 // Every request needs `Authorization: Bearer <token>` and `Version: v3` (written out here, not imported: a change of the client's
 // header must be made on purpose). The mock keeps what it was sent in memory: `hits` (path and token), `calls` (everything) and `contacts`.
 import { createServer, type IncomingMessage, type Server } from "node:http";
+import { GHL_MOCK_PORT } from "./app-url"; // GHL_MOCK_PORT from the environment, default 4599
 
-export const GHL_MOCK_PORT = 4599;
 export const GHL_MOCK_URL = `http://127.0.0.1:${GHL_MOCK_PORT}`;
 
 export type MockCall = { method: string; path: string; body: unknown };
