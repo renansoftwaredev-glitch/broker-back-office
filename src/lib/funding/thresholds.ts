@@ -16,6 +16,8 @@ export const DOCS_REMINDER_DAYS = 2;
 export const DOCS_COMPLETE_DAYS = 7;
 // A readiness input older than 30 days shows "needs refresh" [A] (spec §8, §17 item 14).
 export const READINESS_REFRESH_DAYS = 30;
+// Readiness: total and per-card utilization are ready at or below 30% (Experian, BC §3.1, V; spec §8).
+export const READINESS_MAX_UTILIZATION = 0.3;
 // An offer expiring within 2 days makes the file stuck [A] (spec §9.3).
 export const OFFER_EXPIRING_DAYS = 2;
 // Lender upkeep: last contact more than 30 days ago [A] (spec §9.3).

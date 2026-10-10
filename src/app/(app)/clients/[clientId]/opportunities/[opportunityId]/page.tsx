@@ -4,6 +4,7 @@ import { ChecklistButton } from "@/components/checklist-button";
 import { TaskForm } from "@/components/contact-forms";
 import { Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { LinkPanel } from "@/components/funding/link-panel";
+import { ReadinessCard } from "@/components/funding/readiness-card";
 import { type TradelineRow, TradelinesPanel } from "@/components/funding/tradelines-panel";
 import { VaultPanel } from "@/components/funding/vault-panel";
 import { MoveStageForm } from "@/components/move-stage-form";
@@ -12,8 +13,10 @@ import { ProposalSection } from "@/components/proposal-section";
 import { StatusBadge } from "@/components/status-badge";
 import { checklistOf } from "@/lib/checklists";
 import { type AuthKind, givenGrants } from "@/lib/funding/authorizations";
+import { READINESS_PIPELINES, READINESS_WORDS } from "@/lib/funding/readiness";
 import { BUSINESS_CREDIT, type Bureau, TIER2_STAGE, tier2Lock, type TradelineType, verifiedCount } from "@/lib/funding/tradelines";
 import { canManageBilling, getClient, getClientPowers, getMemberRoles, getUserId, one, parseId, row, rows } from "@/lib/data/load";
+import { loadReadiness } from "@/lib/data/readiness";
 import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { contactName, formatDateTime, formatMoney } from "@/lib/format";
@@ -90,7 +93,10 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const vault = client.pack_key === "funding" || client.pack_key === "credit-repair";
   // Tradelines live on the funding pack's business credit deals (Task 14)
   const businessCredit = client.pack_key === "funding" && one(deal.pipelines)?.key === BUSINESS_CREDIT;
-  const [powers, team, link, tradelineRows] = vault
+  // The readiness checklist of the deal's contact, on personal funding, business credit and credit repair deals (Task 15)
+  const pipelineKey = one(deal.pipelines)?.key ?? "";
+  const readinessContact = vault && (READINESS_PIPELINES as readonly string[]).includes(pipelineKey) ? deal.contact_id : null;
+  const [powers, team, link, tradelineRows, readinessCard] = vault
     ? await Promise.all([
         getClientPowers(clientId),
         getClientTeam(clientId),
@@ -105,8 +111,9 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
               .order("id")
               .then((result) => rows(result, "load the tradelines"))
           : [],
+        readinessContact === null ? null : loadReadiness(supabase, clientId, readinessContact, client.timezone),
       ])
-    : [null, [], null, []];
+    : [null, [], null, [], null];
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const stages = rows(stageRows, "load the stages").filter((s) => s.pipeline_id === deal.pipeline_id);
   const stageNames = new Map(stages.map((s) => [s.id, s.name]));
@@ -172,6 +179,12 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
           {fieldDefs.length > 0 && (
             <Section id="fields" title="Custom fields">
               <CustomFields defs={fieldDefs} values={custom} />
+            </Section>
+          )}
+
+          {readinessContact !== null && readinessCard && (
+            <Section id="readiness" title={READINESS_WORDS.title}>
+              <ReadinessCard clientId={clientId} contactId={readinessContact} {...readinessCard} />
             </Section>
           )}
 

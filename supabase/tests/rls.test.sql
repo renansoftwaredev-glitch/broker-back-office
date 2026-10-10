@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(66);
+select plan(69);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -91,6 +91,9 @@ insert into document_requests (client_id, link_id, kind, position, title, class)
 -- business credit: a tradeline per deal (not approved, so no file-check task), and a verified report of it
 insert into tradelines (client_id, opportunity_id, vendor, type) select client_id, id, 'Uline', 'net_terms' from opportunities;
 insert into tradeline_reports (client_id, tradeline_id, bureau, seen_on, source_note) select client_id, id, 'dnb', current_date, 'D&B file' from tradelines;
+-- the readiness checklist's inputs: one dated row per contact
+insert into readiness_inputs (client_id, contact_id, inputs)
+  select client_id, id, '{"business": {"ein": {"value": true, "as_of": "2026-10-01"}}}' from contacts;
 
 create temp table fx as
 select
@@ -206,6 +209,14 @@ select isnt_empty(
   $$delete from contacts where first_name = 'tmp' returning id$$,
   'member can delete their own client''s contact');
 
+-- readiness inputs are saved in the signed-in member's name
+select throws_ok(
+  $$update readiness_inputs set inputs = '{}', updated_by = '22222222-2222-2222-2222-222222222222' where contact_id = (select ca from fx)$$,
+  '42501', null, 'a member cannot save readiness inputs in someone else''s name');
+select lives_ok(
+  $$update readiness_inputs set inputs = '{}', updated_by = '11111111-1111-1111-1111-111111111111' where contact_id = (select ca from fx)$$,
+  'a member saves their own client''s readiness inputs in their own name');
+
 -- clients table (keyed by id and agency_id, not client_id)
 select lives_ok(
   $$insert into clients (agency_id, name) select a.id, v.n from agencies a, (values ('A2'), ('A3')) v (n) where a.name = 'agency-1'$$,
@@ -279,6 +290,9 @@ set local role authenticated;
 select is_empty(
   $$delete from clients where name = 'A2' returning id$$,
   'staff cannot delete a client');
+select isnt_empty(
+  $$update readiness_inputs set updated_by = '44444444-4444-4444-4444-444444444444' where contact_id = (select ca from fx) returning id$$,
+  'assigned staff save readiness inputs on their client');
 
 reset role;
 set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';

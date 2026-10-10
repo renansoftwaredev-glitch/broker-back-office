@@ -1,0 +1,61 @@
+// What the readiness checklist (Funding Task 15, spec §8) reads from the database for one contact, through row-level security. Not a
+// "use server" file: these take the caller's Supabase client, and an export there would be callable from the browser.
+import type { Supabase } from "@/lib/actions/common";
+import { inForce } from "@/lib/funding/authorizations";
+import { BUREAU_SCORE_FIELDS, type ReadinessFacts, type ReadinessInputs, readiness, readinessInputsSchema } from "@/lib/funding/readiness";
+import { BUSINESS_CREDIT, verifiedCount } from "@/lib/funding/tradelines";
+import { localDate } from "@/lib/time";
+import { one, row, rows } from "./load";
+
+const PERSONAL_FUNDING = "personal_funding";
+const fields = (custom: unknown): Record<string, unknown> => (typeof custom === "object" && custom !== null && !Array.isArray(custom) ? (custom as Record<string, unknown>) : {});
+const cents = (value: unknown) => (Number.isSafeInteger(value) ? (value as number) : null);
+
+// The facts the inputs do not hold: the verified tradelines on the contact's business credit deals (a tradeline with a tradeline_reports
+// row), a business bureau score on one of them, an in-force soft-pull authorization (FR25), and the stated income and monthly debts of the
+// contact's newest personal funding deal. `documentsReady` stays null until a chosen lender lists its documents (Task 24).
+export async function loadReadinessFacts(supabase: Supabase, clientId: number, contactId: number, lender: ReadinessFacts["lender"]): Promise<ReadinessFacts> {
+  const [dealResult, grantResult] = await Promise.all([
+    supabase.from("opportunities").select("id, created_at, custom, pipelines(key)").match({ client_id: clientId, contact_id: contactId }),
+    supabase
+      .from("authorizations")
+      .select("id, contact_id, kind, status, revokes_id, captured_at, scope")
+      .match({ client_id: clientId, contact_id: contactId, kind: "credit_pull" }),
+  ]);
+  const deals = rows(dealResult, "load the contact's deals");
+  const grants = rows(grantResult, "load the authorizations");
+  const credit = deals.filter((d) => one(d.pipelines)?.key === BUSINESS_CREDIT);
+  const tradelines =
+    credit.length === 0
+      ? []
+      : rows(await supabase.from("tradelines").select("tradeline_reports(id)").eq("client_id", clientId).in("opportunity_id", credit.map((d) => d.id)), "load the tradelines");
+  const personal = fields(
+    deals
+      .filter((d) => one(d.pipelines)?.key === PERSONAL_FUNDING)
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id)[0]?.custom,
+  );
+  return {
+    verifiedTradelines: verifiedCount(tradelines),
+    bureauScorePresent: credit.some((d) => BUREAU_SCORE_FIELDS.some((key) => typeof fields(d.custom)[key] === "number")),
+    softPullAuthorized: grants.some((g) => fields(g.scope).pull_type === "soft" && inForce(g, grants)),
+    documentsReady: null,
+    lender,
+    annualIncomeCents: cents(personal.annual_income_stated),
+    monthlyDebtCents: cents(personal.monthly_debt_stated),
+  };
+}
+
+// The contact's stored inputs; none yet is {}.
+export async function loadReadinessInputs(supabase: Supabase, clientId: number, contactId: number): Promise<ReadinessInputs> {
+  const stored = row(await supabase.from("readiness_inputs").select("inputs").match({ client_id: clientId, contact_id: contactId }).maybeSingle(), "load the readiness inputs");
+  const parsed = readinessInputsSchema.safeParse(stored?.inputs ?? {});
+  return parsed.success ? parsed.data : {};
+}
+
+// The card's data for the contact and deal pages: the stored inputs and the checklist on the client's today. No lender is chosen on these
+// pages yet, so debt-to-income, minimum income and documents wait for one (lenders arrive in Task 18; Task 24 passes the chosen one).
+export async function loadReadiness(supabase: Supabase, clientId: number, contactId: number, timeZone: string) {
+  const [inputs, facts] = await Promise.all([loadReadinessInputs(supabase, clientId, contactId), loadReadinessFacts(supabase, clientId, contactId, null)]);
+  const today = localDate(new Date(), timeZone);
+  return { today, inputs, result: readiness(inputs, facts, today) };
+}

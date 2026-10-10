@@ -1,0 +1,323 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
+vi.mock("@/lib/supabase/server", async () => {
+  const { fake } = await import("../actions/fake-supabase");
+  return { createServerSupabase: async () => fake.client() };
+});
+
+import { saveReadinessInputs } from "@/lib/actions/readiness";
+import { loadReadinessFacts } from "@/lib/data/readiness";
+import { claimProblems } from "@/lib/funding/claims";
+import { type Lane, laneText, READINESS_LABEL, READINESS_WORDS, readiness, type ReadinessFacts, type ReadinessInputs } from "@/lib/funding/readiness";
+import { fake } from "../actions/fake-supabase";
+
+const TODAY = "2026-10-09";
+const at = (as_of: string) => <T>(value: T) => ({ value, as_of });
+const now = at(TODAY);
+const facts: ReadinessFacts = {
+  verifiedTradelines: 0,
+  bureauScorePresent: false,
+  softPullAuthorized: false,
+  documentsReady: null,
+  lender: null,
+  annualIncomeCents: null,
+  monthlyDebtCents: null,
+};
+// every input entered today, every sourced rule met
+const allReady: ReadinessInputs = {
+  personal: {
+    total_utilization: now(0.3),
+    max_card_utilization: now(0.3),
+    open_negative_items: now(0),
+    report_reviewed_on: now("2026-10-01"),
+    open_errors: now(0),
+    hard_inquiries_12m: now(3),
+    recent_accounts: now(1),
+    score: now({ score: 712, bureau: "Experian", model: "FICO 8" }),
+  },
+  business: {
+    entity: now(true),
+    ein: now(true),
+    bank_account: now(true),
+    address_phone_consistent: now(true),
+    duns_issued: now(true),
+    payments_past_terms: now(0),
+    years_in_business: now(2.5),
+  },
+};
+const lender = { name: "Discover", max_dti_bp: 3600, min_annual_income_cents: 2_500_000 };
+const readyFacts: ReadinessFacts = { ...facts, verifiedTradelines: 2, bureauScorePresent: true, softPullAuthorized: true, documentsReady: true, lender, annualIncomeCents: 12_000_000, monthlyDebtCents: 300_000 };
+const labels = (lane: Lane) => lane.shown.map((s) => s.label);
+
+test("the label is the spec's text, word for word", () =>
+  expect(READINESS_LABEL).toBe(
+    "Trifecta readiness checklist. An internal Trifecta convention. It is not a credit score, not a lender or issuer score, and not a prediction or promise of approval.",
+  ));
+
+test("with every rule met, each lane is all ready and the lane text is N of M", () => {
+  const result = readiness(allReady, readyFacts, TODAY);
+  expect(result.label).toBe(READINESS_LABEL);
+  expect(result.personal).toMatchObject({ ready: 8, total: 8, blockers: [], notYet: [], stale: [] });
+  expect(result.business).toMatchObject({ ready: 8, total: 8, blockers: [], notYet: [], stale: [] });
+  expect(laneText("Personal", result.personal)).toBe("Personal: 8 of 8 ready");
+  expect(laneText("Business", readiness({}, facts, TODAY).business)).toBe("Business: 0 of 8 ready");
+});
+
+test("utilization is ready at 30% and a blocker at 31%", () => {
+  const personal = (total: number, card: number) =>
+    readiness({ personal: { ...allReady.personal, total_utilization: now(total), max_card_utilization: now(card) } }, readyFacts, TODAY).personal;
+  expect(personal(0.3, 0.3)).toMatchObject({ ready: 8, blockers: [] });
+  expect(personal(0.31, 0.3)).toMatchObject({ ready: 7, total: 8, blockers: ["Total utilization is 31%, above 30%"] });
+  expect(personal(0.3, 0.31)).toMatchObject({ ready: 7, blockers: ["Highest card utilization is 31%, above 30%"] });
+});
+
+test("negative items, report errors, the soft-pull authorization and the lender's documents are blockers in words", () => {
+  const personal = readiness(
+    { personal: { ...allReady.personal, open_negative_items: now(2), open_errors: now(1) } },
+    { ...readyFacts, softPullAuthorized: false, documentsReady: false },
+    TODAY,
+  ).personal;
+  expect(personal.blockers).toEqual(["2 open late or collection items", "1 report error still open", "Documents for Discover are not all on file", "No soft-pull authorization on file"]);
+  expect(personal.ready).toBe(4);
+});
+
+test("hard inquiries, recent accounts, score and years show without pass or fail", () => {
+  const result = readiness(allReady, readyFacts, TODAY);
+  expect(result.personal.shown).toEqual([
+    { label: "Hard inquiries in the last 12 months", value: "3 (as of Oct 9, 2026)" },
+    { label: "Accounts opened recently", value: "1 (as of Oct 9, 2026)" },
+    { label: "Score on file", value: "712, Experian, FICO 8 (as of Oct 9, 2026)" },
+  ]);
+  expect(result.business.shown).toEqual([{ label: "Years in business", value: "2.5 (as of Oct 9, 2026)" }]);
+  // not in ready or total: the counts are the same with or without them
+  const without = readiness(
+    { personal: { ...allReady.personal, hard_inquiries_12m: undefined, recent_accounts: undefined, score: undefined }, business: { ...allReady.business, years_in_business: undefined } },
+    readyFacts,
+    TODAY,
+  );
+  expect([without.personal.ready, without.personal.total, without.business.ready, without.business.total]).toEqual([8, 8, 8, 8]);
+  expect(labels(without.personal)).toEqual([]);
+  expect(labels(without.business)).toEqual([]);
+});
+
+test("an input 31 days old needs refresh and is not ready", () => {
+  const old = at("2026-09-08"); // 31 days before TODAY
+  const edge = at("2026-09-09"); // 30 days: still fresh
+  const result = readiness(
+    { personal: { ...allReady.personal, total_utilization: old(0.1), max_card_utilization: edge(0.1) }, business: { ...allReady.business, ein: old(true), years_in_business: old(3) } },
+    readyFacts,
+    TODAY,
+  );
+  expect(result.personal).toMatchObject({ ready: 7, total: 8, blockers: [], stale: ["Total utilization: needs refresh"] });
+  expect(result.business).toMatchObject({ ready: 7, total: 8, stale: ["EIN: needs refresh", "Years in business: needs refresh"] });
+  // a stale input is not judged, even when its value would be a blocker
+  expect(readiness({ personal: { total_utilization: old(0.9) } }, facts, TODAY).personal.blockers).not.toContain("Total utilization is 90%, above 30%");
+  // the refresh age is a setting
+  expect(readiness({ personal: { total_utilization: old(0.1) } }, facts, TODAY, { minVerified: 2, refreshDays: 31 }).personal.stale).toEqual([]);
+});
+
+test("an input not entered yet is not judged", () => {
+  const { personal, business } = readiness({}, facts, TODAY);
+  expect(personal.notYet).toEqual([
+    "Total utilization: not entered yet",
+    "Highest card utilization: not entered yet",
+    "Open late or collection items: not entered yet",
+    "Report reviewed and errors disputed: not entered yet",
+    "Documents for the lender: needs a chosen lender",
+    "Debt-to-income: needs a chosen lender",
+    "Minimum income: needs a chosen lender",
+  ]);
+  expect(personal.blockers).toEqual(["No soft-pull authorization on file"]);
+  expect(business.blockers).toEqual(["0 verified tradelines, 2 needed", "No business bureau score on file yet"]);
+  expect(business.notYet).toHaveLength(6);
+});
+
+test("debt-to-income waits for a chosen lender, then compares with its stored maximum", () => {
+  const income = { annualIncomeCents: 12_000_000 }; // $10,000 a month
+  const dti = (monthlyDebtCents: number, chosen: ReadinessFacts["lender"]) => readiness(allReady, { ...readyFacts, ...income, monthlyDebtCents, lender: chosen }, TODAY).personal;
+  expect(dti(300_000, null).notYet).toContain("Debt-to-income: needs a chosen lender");
+  expect(dti(300_000, lender)).toMatchObject({ ready: 8, blockers: [] }); // 3,000 / 10,000 = 30%, at or below 36%
+  expect(dti(360_000, lender)).toMatchObject({ ready: 8, blockers: [] }); // 36%: at the maximum
+  expect(dti(400_000, lender).blockers).toEqual(["Debt-to-income is 40%, above Discover's stated maximum of 36%"]); // 4,000 / 10,000
+  expect(dti(300_000, { ...lender, max_dti_bp: null }).notYet).toEqual(["Debt-to-income: Discover states no maximum"]);
+  expect(readiness(allReady, { ...readyFacts, monthlyDebtCents: null }, TODAY).personal.notYet).toEqual(["Debt-to-income: needs the client's stated income and monthly debts"]);
+});
+
+test("minimum income compares only with the chosen lender's stored minimum", () => {
+  const income = (annualIncomeCents: number | null, chosen: ReadinessFacts["lender"] = lender) => readiness(allReady, { ...readyFacts, annualIncomeCents, monthlyDebtCents: 0, lender: chosen }, TODAY).personal;
+  expect(income(2_500_000)).toMatchObject({ ready: 8, blockers: [] });
+  expect(income(2_000_000).blockers).toEqual(["Stated annual income of $20,000.00 is below Discover's stated minimum of $25,000.00"]);
+  expect(income(2_000_000, { ...lender, min_annual_income_cents: null }).notYet).toEqual(["Minimum income: Discover states no minimum"]);
+  expect(income(null).notYet).toEqual(["Debt-to-income: needs the client's stated income and monthly debts", "Minimum income: needs the client's stated income"]);
+});
+
+test("business: two verified tradelines are ready, one is a blocker", () => {
+  const business = (verifiedTradelines: number, minVerified?: number) =>
+    readiness(allReady, { ...readyFacts, verifiedTradelines }, TODAY, minVerified === undefined ? undefined : { minVerified, refreshDays: 30 }).business;
+  expect(business(2)).toMatchObject({ ready: 8, blockers: [] });
+  expect(business(1)).toMatchObject({ ready: 7, blockers: ["1 verified tradeline, 2 needed"] });
+  expect(business(2, 3).blockers).toEqual(["2 verified tradelines, 3 needed"]); // the count is a setting
+});
+
+test("business: entity, EIN, bank account, address and phone, D-U-N-S, a bureau score and payments past terms", () => {
+  const business = readiness(
+    {
+      business: {
+        entity: now(false),
+        ein: now(false),
+        bank_account: now(false),
+        address_phone_consistent: now(false),
+        duns_issued: now(false),
+        payments_past_terms: now(1),
+      },
+    },
+    { ...readyFacts, bureauScorePresent: false },
+    TODAY,
+  ).business;
+  expect(business.blockers).toEqual([
+    "No business entity yet",
+    "No EIN yet",
+    "No business bank account yet",
+    "Address and phone are not consistent everywhere yet",
+    "No D-U-N-S number issued yet",
+    "No business bureau score on file yet",
+    "1 payment past terms",
+  ]);
+  expect(business).toMatchObject({ ready: 1, total: 8 }); // the verified tradelines
+});
+
+test("the result is counts and words, never a number out of 100", () => {
+  expect(JSON.stringify(readiness({}, facts, TODAY))).not.toMatch(/"score":\s*\d|percent/);
+  const full = JSON.stringify(readiness(allReady, readyFacts, TODAY));
+  expect(full).not.toMatch(/"score":\s*\d|percent|out of 100|\/100/i);
+  const result = readiness(allReady, readyFacts, TODAY);
+  expect(Object.keys(result).sort()).toEqual(["business", "label", "personal"]);
+  expect(Object.keys(result.personal).sort()).toEqual(["blockers", "notYet", "ready", "shown", "stale", "total"]);
+});
+
+test("every word the card shows passes the claims check", () => {
+  const results = [
+    readiness({}, facts, TODAY),
+    readiness(allReady, readyFacts, TODAY),
+    readiness({ personal: { ...allReady.personal, total_utilization: at("2026-01-01")(0.5) } }, { ...readyFacts, lender: { ...lender, max_dti_bp: null } }, TODAY),
+  ];
+  const words = [READINESS_LABEL, ...Object.values(READINESS_WORDS), ...results.flatMap((r) => [r.personal, r.business].flatMap((l) => [...l.blockers, ...l.notYet, ...l.stale, ...l.shown.flatMap((s) => [s.label, s.value])]))];
+  expect(words.filter((w) => claimProblems(w).length > 0)).toEqual([]);
+});
+
+// ---------------------------------------------------------------- saveReadinessInputs
+
+describe("saveReadinessInputs", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-09T03:30:00Z")); // 22:30 on Oct 8 in Chicago
+    fake.reset();
+    fake.ok("clients.select", { timezone: "America/Chicago" });
+    fake.ok("readiness_inputs.select", { inputs: { personal: { total_utilization: { value: 0.5, as_of: "2026-09-01" }, open_errors: { value: 2, as_of: "2026-09-01" } } } });
+    fake.ok("readiness_inputs.upsert", [{ contact_id: 5 }]);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const save = (inputs: unknown) => saveReadinessInputs({ client_id: 7, contact_id: 5, inputs });
+
+  test("merges the entered inputs over the stored ones, one row per contact, in the signed-in user's name", async () => {
+    const entered = { personal: { total_utilization: { value: 0.2, as_of: "2026-10-08" } }, business: { ein: { value: true, as_of: "2026-10-08" } } };
+    expect(await save(entered)).toEqual({ ok: true, data: { contact_id: 5 } });
+    const call = fake.one("readiness_inputs.upsert");
+    expect(call.payload).toEqual({
+      client_id: 7,
+      contact_id: 5,
+      updated_by: "user-1",
+      inputs: {
+        personal: { total_utilization: { value: 0.2, as_of: "2026-10-08" }, open_errors: { value: 2, as_of: "2026-09-01" } },
+        business: { ein: { value: true, as_of: "2026-10-08" } },
+      },
+    });
+    expect(call.options).toEqual({ onConflict: "client_id,contact_id" });
+    expect(fake.one("readiness_inputs.select").filters).toEqual(expect.arrayContaining([["match", { client_id: 7, contact_id: 5 }]]));
+  });
+
+  test("a first save has nothing to merge with", async () => {
+    fake.ok("readiness_inputs.select", null);
+    await save({ business: { duns_issued: { value: false, as_of: "2026-10-08" } } });
+    expect(fake.one("readiness_inputs.upsert").payload).toMatchObject({ inputs: { business: { duns_issued: { value: false, as_of: "2026-10-08" } } } });
+  });
+
+  test("validates every input before any call: ranges, whole numbers, dates and unknown keys", async () => {
+    const bad = async (inputs: unknown) => {
+      const result = await save(inputs);
+      expect(result.ok).toBe(false);
+      return result.ok ? {} : (result.fieldErrors ?? {});
+    };
+    expect(await bad({ personal: { total_utilization: { value: 1.2, as_of: "2026-10-08" } } })).toEqual({ "inputs.personal.total_utilization.value": "Enter a number from 0 to 100" });
+    expect(await bad({ personal: { open_errors: { value: 1.5, as_of: "2026-10-08" } } })).toEqual({ "inputs.personal.open_errors.value": "Enter a whole number, 0 or more" });
+    expect(await bad({ personal: { open_errors: { value: 1, as_of: "Oct 8" } } })).toEqual({ "inputs.personal.open_errors.as_of": "Use a date" });
+    expect(Object.keys(await bad({ personal: { credit_score_out_of_100: { value: 70, as_of: "2026-10-08" } } }))).toEqual(["inputs.personal"]);
+    expect(Object.keys(await bad({ personal: { score: { value: { score: 712, bureau: "", model: "FICO 8" }, as_of: "2026-10-08" } } }))).toEqual(["inputs.personal.score.value.bureau"]);
+    expect(fake.calls).toEqual([]);
+  });
+
+  test("an input dated after the client's today is refused", async () => {
+    const result = await save({ business: { ein: { value: true, as_of: "2026-10-09" } } }); // still Oct 8 in Chicago
+    expect(result).toMatchObject({ ok: false, fieldErrors: { as_of: "Use today or an earlier date" } });
+    expect(fake.all("readiness_inputs.upsert")).toEqual([]);
+  });
+
+  test("nothing entered is refused", async () => {
+    expect(await save({ personal: {} })).toEqual({ ok: false, error: "Enter at least one input to save." });
+    expect(fake.calls).toEqual([]);
+  });
+
+  test("database refusals are plain words", async () => {
+    fake.fail("readiness_inputs.upsert", { code: "23503", message: "raw" });
+    expect(await save({ business: { ein: { value: true, as_of: "2026-10-08" } } })).toEqual({ ok: false, error: "A linked record does not exist for this client." });
+    fake.fail("readiness_inputs.upsert", { code: "CR020", message: "raw" });
+    expect(await save({ business: { ein: { value: true, as_of: "2026-10-08" } } })).toEqual({ ok: false, error: "Sensitive number: store it in the vault" });
+    fake.ok("clients.select", null);
+    expect(await save({ business: { ein: { value: true, as_of: "2026-10-08" } } })).toEqual({ ok: false, error: "Client not found." });
+  });
+});
+
+// ---------------------------------------------------------------- loadReadinessFacts
+
+describe("loadReadinessFacts", () => {
+  beforeEach(() => fake.reset());
+  const deal = (id: number, key: string, created_at: string, custom: Record<string, unknown> = {}) => ({ id, created_at, custom, pipelines: { key } });
+  const grant = (id: number, status: string, captured_at: string, scope: Record<string, unknown>, revokes_id: number | null = null) =>
+    ({ id, contact_id: 5, kind: "credit_pull", status, revokes_id, captured_at, scope });
+
+  test("reads the contact's deals, verified tradelines, a business bureau score, an in-force soft-pull authorization and the newest personal figures", async () => {
+    fake.ok("opportunities.select", [
+      deal(1, "business_credit", "2026-09-01T00:00:00Z", { paydex: 80 }),
+      deal(2, "business_credit", "2026-09-02T00:00:00Z"),
+      deal(3, "personal_funding", "2026-09-01T00:00:00Z", { annual_income_stated: 9_000_000, monthly_debt_stated: 100_000 }),
+      deal(4, "personal_funding", "2026-10-01T00:00:00Z", { annual_income_stated: 12_000_000, monthly_debt_stated: 300_000 }),
+      deal(5, "business_funding", "2026-10-02T00:00:00Z", { annual_income_stated: 1 }),
+    ]);
+    fake.ok("tradelines.select", [{ tradeline_reports: [{ id: 1 }] }, { tradeline_reports: [] }, { tradeline_reports: [{ id: 2 }, { id: 3 }] }]);
+    fake.ok("authorizations.select", [grant(10, "granted", "2026-09-01T00:00:00Z", { pull_type: "soft" })]);
+    const supabase = fake.client() as never;
+    expect(await loadReadinessFacts(supabase, 7, 5, null)).toEqual({
+      verifiedTradelines: 2,
+      bureauScorePresent: true,
+      softPullAuthorized: true,
+      documentsReady: null,
+      lender: null,
+      annualIncomeCents: 12_000_000,
+      monthlyDebtCents: 300_000,
+    });
+    expect(fake.one("opportunities.select").filters).toEqual(expect.arrayContaining([["match", { client_id: 7, contact_id: 5 }]]));
+    expect(fake.one("tradelines.select").filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["in", "opportunity_id", [1, 2]]]));
+    expect(fake.one("authorizations.select").filters).toEqual(expect.arrayContaining([["match", { client_id: 7, contact_id: 5, kind: "credit_pull" }]]));
+  });
+
+  test("a hard-pull or revoked authorization is not a soft-pull authorization; no business credit deal reads no tradelines", async () => {
+    fake.ok("opportunities.select", []);
+    const supabase = fake.client() as never;
+    fake.ok("authorizations.select", [grant(10, "granted", "2026-09-01T00:00:00Z", { pull_type: "hard" })]);
+    expect(await loadReadinessFacts(supabase, 7, 5, null)).toMatchObject({ verifiedTradelines: 0, bureauScorePresent: false, softPullAuthorized: false, annualIncomeCents: null });
+    fake.ok("authorizations.select", [grant(10, "granted", "2026-09-01T00:00:00Z", { pull_type: "soft" }), grant(11, "revoked", "2026-09-02T00:00:00Z", {}, 10)]);
+    expect((await loadReadinessFacts(supabase, 7, 5, lender)).softPullAuthorized).toBe(false);
+    expect(fake.all("tradelines.select")).toEqual([]);
+  });
+});

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(25);
+select plan(30);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -29,6 +29,7 @@ insert into tasks (client_id, contact_id, title) select client_id, id, 'task' fr
 insert into activities (client_id, contact_id, type) select client_id, id, 'note' from contacts;
 insert into consents (client_id, contact_id, channel, purpose, status)
   select client_id, id, 'sms', 'marketing', 'granted' from contacts;
+insert into readiness_inputs (client_id, contact_id) select client_id, id from contacts;
 
 create temp table fx as
 select
@@ -59,6 +60,21 @@ select throws_ok(
     select a, pa, sa, 'x', 'bogus' from fx$$,
   '23514', null, 'deal status must be open, won or lost');
 
+-- Readiness inputs (Funding Task 15): one row per contact of the same client, at most 20 KB, no sensitive number
+select throws_ok(
+  $$insert into readiness_inputs (client_id, contact_id) select a, cb from fx$$,
+  '23503', null, 'readiness inputs cannot name another client''s contact');
+select throws_ok(
+  $$insert into readiness_inputs (client_id, contact_id) select a, ca from fx$$,
+  '23505', null, 'one readiness row per contact');
+select throws_ok(
+  $$update readiness_inputs set inputs = jsonb_build_object('note', repeat('x', 20480)) where contact_id = (select cb from fx)$$,
+  '23514', null, 'readiness inputs are at most 20 KB');
+select throws_ok(
+  $$update readiness_inputs set inputs = '{"personal": {"score": {"value": {"score": 700, "bureau": "SSN 123-45-6789", "model": "x"}, "as_of": "2026-10-01"}}}'
+    where contact_id = (select cb from fx)$$,
+  'CR020', null, 'an SSN typed into the readiness inputs is refused');
+
 -- Contact delete: deals are unlinked, dependants cascade
 select lives_ok($$delete from contacts where id = (select ca from fx)$$, 'contact delete works');
 select is((select client_id from opportunities where name = 'deal-of-cA'), (select a from fx), 'deal keeps client_id after contact delete');
@@ -68,6 +84,7 @@ select is(
         + (select count(*) from activities where client_id = (select a from fx))
         + (select count(*) from consents where client_id = (select a from fx))),
   0::bigint, 'tasks, activities and consents cascade on contact delete');
+select is((select count(*) from readiness_inputs where client_id = (select a from fx)), 0::bigint, 'readiness inputs cascade on contact delete');
 
 -- Client delete removes everything (used to roll back a failed client setup)
 select lives_ok($$delete from clients where id = (select b from fx)$$, 'client delete cascades through deals, contacts and pipelines');

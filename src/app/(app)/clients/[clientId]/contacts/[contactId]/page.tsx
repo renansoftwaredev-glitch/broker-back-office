@@ -5,12 +5,15 @@ import { Collapsible, CustomFields, Details, Section, TaskList, Timeline } from 
 import { DeleteContactButton } from "@/components/delete-contact-button";
 import { EditContact } from "@/components/edit-contact";
 import { AuthorizationsGiven } from "@/components/funding/link-panel";
+import { ReadinessCard } from "@/components/funding/readiness-card";
 import { VaultPanel } from "@/components/funding/vault-panel";
 import { OpportunityForm, type StageGroup } from "@/components/opportunity-form";
 import { StatusBadge } from "@/components/status-badge";
 import { consentsInForce } from "@/lib/consents";
 import { getClient, getClientPowers, getUserId, parseId, row, rows } from "@/lib/data/load";
 import { givenGrants } from "@/lib/funding/authorizations";
+import { READINESS_WORDS } from "@/lib/funding/readiness";
+import { loadReadiness } from "@/lib/data/readiness";
 import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { contactName, formatDateTime, formatMoney, formatPhone } from "@/lib/format";
@@ -50,13 +53,15 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   // the client's team.
   const vault = client.pack_key === "funding" || client.pack_key === "credit-repair";
   // Every authorization the contact gave, so each can be revoked while in force, whatever deal it was given on (FR25)
-  const [powers, team, authorizations] = vault
+  // and the contact's readiness checklist (Task 15)
+  const [powers, team, authorizations, readinessCard] = vault
     ? await Promise.all([
         getClientPowers(clientId),
         getClientTeam(clientId),
         supabase.from("authorizations").select("id, contact_id, opportunity_id, kind, status, revokes_id, captured_at").match({ ...mine, contact_id: contactId }),
+        loadReadiness(supabase, clientId, contactId, client.timezone),
       ])
-    : [null, [], null];
+    : [null, [], null, null];
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const when = (iso: string) => formatDateTime(iso, client.timezone);
   const name = contactName(contact);
@@ -113,6 +118,12 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
           {fieldDefs.length > 0 && (
             <Section id="fields" title="Custom fields">
               <CustomFields defs={fieldDefs} values={custom} />
+            </Section>
+          )}
+
+          {readinessCard && (
+            <Section id="readiness" title={READINESS_WORDS.title}>
+              <ReadinessCard clientId={clientId} contactId={contactId} {...readinessCard} />
             </Section>
           )}
 

@@ -667,6 +667,32 @@ isOneToOne: true
       referencedColumns: ["client_id","id"]
     }
                   ]
+                },"readiness_inputs": {
+                  Row: {
+                    "client_id": number,"contact_id": number,"created_at": string,"id": number,"inputs": NonNullable<Json>,"updated_at": string,"updated_by": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"contact_id": number,"created_at"?: string,"id"?: never,"inputs"?: NonNullable<Json>,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Update: {
+                    "client_id"?: number,"contact_id"?: number,"created_at"?: string,"id"?: never,"inputs"?: NonNullable<Json>,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "readiness_inputs_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: true
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "readiness_inputs_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"segments": {
                   Row: {
                     "client_id": number,"created_at": string,"filter": NonNullable<Json>,"id": number,"key": string | null,"name": string,"updated_at": string
