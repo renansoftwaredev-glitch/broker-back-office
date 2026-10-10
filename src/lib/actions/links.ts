@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { AUTH_KIND_LABELS, type AuthKind, DATA_CLASS_WORDS, FUNDING_PRODUCTS, inForce, LENDER_CLASS_WORDS } from "@/lib/funding/authorizations";
 import { claimProblems } from "@/lib/funding/claims";
+import { CARD_PRODUCTS } from "@/lib/funding/submissions";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS, LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
 import { MAX_VALUE_CENTS } from "@/lib/money";
 import { newLinkToken } from "@/lib/proposals/token";
@@ -44,13 +45,31 @@ const cents = z
   .min(0, "Enter an amount of 0 or more")
   .max(MAX_VALUE_CENTS, "Enter a smaller amount");
 
+// Task 24 (carry 5): a lender-sharing box may name the client's own lenders, by id and by the name the client reads, one name per id
+// (the database checks each is that lender's name; createDocumentLink checks it first). Both or neither.
+const LENDERS_AGAIN = "Choose the lenders again: one is not a lender of this client.";
+const named = {
+  lender_ids: z.array(recordId(LENDERS_AGAIN), { error: LENDERS_AGAIN }).min(1, LENDERS_AGAIN).max(LINK_MAX_ITEMS).optional(),
+  lender_names: z.array(z.string().min(1).max(200), { error: LENDERS_AGAIN }).optional(),
+};
+type Named = { lender_ids?: number[]; lender_names?: string[] };
+const pairs = (v: Named, ctx: z.RefinementCtx) => {
+  if ((v.lender_ids === undefined) !== (v.lender_names === undefined) || (v.lender_ids && v.lender_ids.length !== v.lender_names!.length)) {
+    ctx.addIssue({ code: "custom", path: ["lender_ids"], message: LENDERS_AGAIN });
+  }
+};
+
 const SCOPES = {
   e_records: scope({}),
   data_sharing: scope({
-    lender_classes: chosen(LENDER_CLASS_WORDS, "Choose at least one kind of lender"),
+    lender_classes: chosen(LENDER_CLASS_WORDS, "Choose at least one kind of lender").optional(),
     data_classes: chosen(DATA_CLASS_WORDS, "Choose what is shared").optional(),
+    ...named,
+  }).superRefine((v, ctx) => {
+    pairs(v, ctx);
+    if (!v.lender_classes && !v.lender_ids) ctx.addIssue({ code: "custom", path: ["lender_classes"], message: "Choose at least one lender or kind of lender" });
   }),
-  credit_pull: scope({ pull_type: z.enum(["soft", "hard"], { error: "Choose a soft or a hard pull" }) }),
+  credit_pull: scope({ pull_type: z.enum(["soft", "hard"], { error: "Choose a soft or a hard pull" }), ...named }).superRefine(pairs),
   application: scope({
     // FR29: the client reads the issuer as typed, so it passes the claims check; it may name any product (FR36, FR37)
     issuer: z
@@ -58,11 +77,20 @@ const SCOPES = {
       .trim()
       .min(1, "Enter who receives the application")
       .max(120, "Use 120 characters or fewer")
-      .superRefine(claims),
+      .superRefine(claims)
+      .optional(),
     product: z.enum(FUNDING_PRODUCTS, { error: "Choose the product from the list" }),
     attested: scope({ monthly_revenue_stated: cents.optional(), annual_income_stated: cents.optional(), monthly_debt_stated: cents.optional() })
       .refine((figures) => Object.keys(figures).length > 0, "Enter at least one figure, or leave them all blank")
       .optional(),
+    ...named,
+  }).superRefine((v, ctx) => {
+    pairs(v, ctx);
+    // the package check matches a card's application on its issuer (one per issuer)
+    const card = CARD_PRODUCTS.includes(v.product);
+    if (!v.issuer && (!v.lender_ids || card)) {
+      ctx.addIssue({ code: "custom", path: ["issuer"], message: card ? "Enter the card issuer: one application per issuer" : "Enter who receives the application" });
+    }
   }),
   fee_terms: scope({}),
   texts: scope({}),
@@ -137,6 +165,18 @@ export async function createDocumentLink(input: {
         published.has(item.kind) ? [] : [[`authorizations.${i}.kind`, `Publish the ${AUTH_KIND_LABELS[item.kind]} text first, under Settings, Authorizations.`]],
       );
       if (missing.length > 0) throw invalid(Object.fromEntries(missing));
+    }
+    // the lenders a box names are this client's, under the names they have now (the database checks the same, 22023)
+    const naming = data.authorizations.flatMap((item, i) => ("lender_ids" in item.scope && item.scope.lender_ids ? [{ i, ids: item.scope.lender_ids, given: item.scope.lender_names! }] : []));
+    if (naming.length > 0) {
+      const { data: lenders, error } = await supabase.from("lenders").select("id, name").eq("client_id", data.client_id).in("id", [...new Set(naming.flatMap((n) => n.ids))]);
+      if (error) throw dbFailure(error, "check the lenders");
+      const names = new Map((lenders ?? []).map((l) => [l.id, l.name]));
+      for (const { i, ids, given } of naming) {
+        const field = `authorizations.${i}.scope.lender_ids`;
+        if (ids.some((id) => !names.has(id))) throw invalid({ [field]: LENDERS_AGAIN });
+        if (ids.some((id, n) => names.get(id) !== given[n])) throw invalid({ [field]: "Choose the lenders again: a name has changed." });
+      }
     }
     for (const [i, item] of data.authorizations.entries()) {
       if (item.kind !== "share_summary") continue;

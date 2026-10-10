@@ -46,11 +46,12 @@ const words = (value: unknown) =>
   Array.isArray(value) && value.length > 0 && value.every((v) => typeof v === "string" && v.trim() !== "") ? value.join(", ") : null;
 const text = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value : null);
 
-// Each scope key the page can say, in the order it says them. A key that is not here cannot be said, so its box cannot be ticked:
-// lender_ids, until the lenders table gives their names (Tasks 18, 23). target_client_id is said by target_name, the receiving
-// business's name as it was when the link was made (ruling FR28: the database checks it equals that client's name), so the page reads
-// no other client.
+// Each scope key the page can say, in the order it says them. A key that is not here cannot be said, so its box cannot be ticked.
+// target_client_id is said by target_name, the receiving business's name as it was when the link was made (ruling FR28: the database
+// checks it equals that client's name), and lender_ids by lender_names, one name per id (the database checks each is that lender's name,
+// Task 18), so the page reads no other client and no lender.
 const DETAILS: [key: string, label: string, say: (value: unknown) => string | null][] = [
+  ["lender_names", LINK_COPY.scopeLenderNames, words],
   ["data_classes", LINK_COPY.scopeDataClasses, words],
   ["lender_classes", LINK_COPY.scopeLenderClasses, words],
   ["pull_type", LINK_COPY.scopePull, (v) => (v === "soft" ? LINK_COPY.pullSoft : v === "hard" ? LINK_COPY.pullHard : null)],
@@ -71,8 +72,13 @@ const dollars = (cents: unknown) => (Number.isSafeInteger(cents) && (cents as nu
 // said in full, never a blank line.
 export function describeScope(scope: unknown): ScopeView | null {
   if (!isObject(scope)) return null;
+  const ids = scope.lender_ids;
+  const namedIds = Array.isArray(ids) && ids.length > 0 && ids.every((id) => Number.isSafeInteger(id) && id > 0) && Array.isArray(scope.lender_names) && scope.lender_names.length === ids.length;
   const said = (key: string) =>
-    key === "attested" || DETAILS.some(([known]) => known === key) || (key === "target_client_id" && Object.hasOwn(scope, "target_name"));
+    key === "attested" ||
+    DETAILS.some(([known]) => known === key) ||
+    (key === "target_client_id" && Object.hasOwn(scope, "target_name")) ||
+    (key === "lender_ids" && namedIds);
   if (!Object.keys(scope).every(said)) return null;
   const details: ScopeLine[] = [];
   for (const [key, label, say] of DETAILS) {

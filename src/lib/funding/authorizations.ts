@@ -31,10 +31,12 @@ export const isFundingPack = (packKey: string | null): boolean => packKey === "f
 
 // The scope keys a request of each kind may hold (FR27), a copy of public.authorization_scope_keys, and the ones it must hold, a copy of
 // public.authorization_scope_required: no box without its recipient (Task 13). tests/integration/document-link.test.ts ties both to SQL.
+// A data-sharing or application box may name its recipient by lender instead (lender_ids and lender_names, Tasks 18, 23, 24), and a
+// credit pull may name the lenders that check (Task 24).
 export const AUTH_SCOPE_KEYS: Readonly<Record<AuthKind, readonly string[]>> = {
   e_records: [],
   data_sharing: ["data_classes", "lender_classes", "lender_ids", "lender_names"],
-  credit_pull: ["pull_type"],
+  credit_pull: ["lender_ids", "lender_names", "pull_type"],
   application: ["attested", "issuer", "lender_ids", "lender_names", "product"],
   fee_terms: [],
   texts: [],

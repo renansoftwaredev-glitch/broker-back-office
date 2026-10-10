@@ -76,6 +76,7 @@ export type ReadinessFacts = {
   bureauScorePresent: boolean;
   softPullAuthorized: boolean;
   documentsReady: boolean | null;
+  missingDocuments?: string[]; // the chosen lender's document classes with no stored file on the deal, by label (Task 24)
   lender: { name: string; max_dti_bp: number | null; min_annual_income_cents: number | null } | null;
   annualIncomeCents: number | null;
   monthlyDebtCents: number | null;
@@ -152,7 +153,7 @@ export function readiness(
       ? notYet(lender ? `Documents for the lender: needs ${lender.name}'s document list` : "Documents for the lender: needs a chosen lender")
       : facts.documentsReady
         ? READY
-        : blocker(`Documents for ${lender?.name ?? "the lender"} are not all on file`),
+        : blocker(`Documents for ${lender?.name ?? "the lender"} are not all on file${facts.missingDocuments?.length ? `: ${facts.missingDocuments.join(", ")}` : ""}`),
   );
   item(personal, "Soft-pull authorization", [], () => (facts.softPullAuthorized ? READY : blocker("No soft-pull authorization on file")));
   item(personal, "Debt-to-income", [], () => {

@@ -9,7 +9,7 @@ import { FormError, SelectField, TextField } from "@/components/text-field";
 import { useSubmit } from "@/components/use-submit";
 import { Button } from "@/components/ui/button";
 import { saveVaultValue } from "@/lib/actions/vault";
-import { VALUE_KINDS, type ValueKind, type VaultClass } from "@/lib/vault/files";
+import { VALUE_KINDS, VALUE_LABELS, type ValueKind, type VaultClass } from "@/lib/vault/files";
 
 export type VaultDocumentRow = {
   id: number;
@@ -22,7 +22,7 @@ export type VaultDocumentRow = {
 };
 export type VaultValueRow = { id: number; kind: ValueKind; last4: string; received_on: string | null; retain_until: string | null; disposed: boolean };
 
-const KIND_LABELS: Record<ValueKind, string> = { ssn: "SSN", itin: "ITIN", ein: "EIN", dob: "Date of birth", account_number: "Account number" };
+const KIND_LABELS = VALUE_LABELS;
 const STATUS_LABELS: Record<string, string> = { pending: "Not finished", stored: "Stored", disposed: "Disposed of" };
 const masked = (last4: string) => (last4 ? `•••• ${last4}` : "••••");
 const day = (date: string | null, none: string) => (date ? <time dateTime={date}>{date}</time> : none);

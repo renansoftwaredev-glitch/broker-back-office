@@ -63,6 +63,8 @@ export function checklistRequests(titles: string[]): { title: string; class: Vau
 
 export const VALUE_KINDS = ["ssn", "itin", "ein", "dob", "account_number"] as const;
 export type ValueKind = (typeof VALUE_KINDS)[number];
+// What each kind of number is called (the vault panel, the lender packages).
+export const VALUE_LABELS: Record<ValueKind, string> = { ssn: "SSN", itin: "ITIN", ein: "EIN", dob: "Date of birth", account_number: "Account number" };
 
 export const UPLOAD_TYPES = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/heic": "heic" } as const;
 

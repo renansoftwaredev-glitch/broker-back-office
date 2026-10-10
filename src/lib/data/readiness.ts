@@ -13,8 +13,16 @@ const cents = (value: unknown) => (Number.isSafeInteger(value) ? (value as numbe
 
 // The facts the inputs do not hold: the verified tradelines on the contact's business credit deals (a tradeline with a tradeline_reports
 // row), a business bureau score on one of them, an in-force soft-pull authorization (FR25), and the stated income and monthly debts of the
-// contact's newest personal funding deal. `documentsReady` stays null until a chosen lender lists its documents (Task 24).
-export async function loadReadinessFacts(supabase: Supabase, clientId: number, contactId: number, lender: ReadinessFacts["lender"]): Promise<ReadinessFacts> {
+// contact's newest personal funding deal. `lender` and `documents` are the chosen lender's (the deal's open submission, Task 24):
+// `documents.ready` is null until a chosen lender lists its documents.
+export type ChosenDocuments = { ready: boolean | null; missing: string[] };
+export async function loadReadinessFacts(
+  supabase: Supabase,
+  clientId: number,
+  contactId: number,
+  lender: ReadinessFacts["lender"],
+  documents: ChosenDocuments = { ready: null, missing: [] },
+): Promise<ReadinessFacts> {
   const [dealResult, grantResult] = await Promise.all([
     supabase.from("opportunities").select("id, created_at, custom, pipelines(key)").match({ client_id: clientId, contact_id: contactId }),
     supabase
@@ -38,7 +46,8 @@ export async function loadReadinessFacts(supabase: Supabase, clientId: number, c
     verifiedTradelines: verifiedCount(tradelines),
     bureauScorePresent: credit.some((d) => BUREAU_SCORE_FIELDS.some((key) => typeof fields(d.custom)[key] === "number")),
     softPullAuthorized: grants.some((g) => fields(g.scope).pull_type === "soft" && inForce(g, grants)),
-    documentsReady: null,
+    documentsReady: documents.ready,
+    ...(documents.missing.length > 0 ? { missingDocuments: documents.missing } : {}),
     lender,
     annualIncomeCents: cents(personal.annual_income_stated),
     monthlyDebtCents: cents(personal.monthly_debt_stated),
@@ -52,10 +61,19 @@ export async function loadReadinessInputs(supabase: Supabase, clientId: number, 
   return parsed.success ? parsed.data : {};
 }
 
-// The card's data for the contact and deal pages: the stored inputs and the checklist on the client's today. No lender is chosen on these
-// pages yet, so debt-to-income, minimum income and documents wait for one (lenders arrive in Task 18; Task 24 passes the chosen one).
-export async function loadReadiness(supabase: Supabase, clientId: number, contactId: number, timeZone: string) {
-  const [inputs, facts] = await Promise.all([loadReadinessInputs(supabase, clientId, contactId), loadReadinessFacts(supabase, clientId, contactId, null)]);
+// The card's data for the contact and deal pages: the stored inputs and the checklist on the client's today. Debt-to-income, minimum
+// income and documents wait for a chosen lender: a funding deal's open submission passes its lender (Task 24); the contact page has none.
+export async function loadReadiness(
+  supabase: Supabase,
+  clientId: number,
+  contactId: number,
+  timeZone: string,
+  chosen: { lender: NonNullable<ReadinessFacts["lender"]>; documents: ChosenDocuments } | null = null,
+) {
+  const [inputs, facts] = await Promise.all([
+    loadReadinessInputs(supabase, clientId, contactId),
+    loadReadinessFacts(supabase, clientId, contactId, chosen?.lender ?? null, chosen?.documents),
+  ]);
   const today = localDate(new Date(), timeZone);
   return { today, inputs, result: readiness(inputs, facts, today) };
 }

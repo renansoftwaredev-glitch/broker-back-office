@@ -1,0 +1,178 @@
+// The words and contents of the matching panel, the per-lender packages and the send log on a funding deal (Funding Task 24, spec §5.4,
+// §5.5). Pure: the deal page and its panels import it. Every fixed string passes claimProblems (tests). A status, a channel or a vault
+// class never reaches the screen as its code; a vault number reaches it only masked (its last 4), until Reveal opens it with a reason.
+import { contactName, formatCustomValue, formatPhone } from "@/lib/format";
+import { CLASS_LABELS, VALUE_LABELS, type ValueKind, type VaultClass } from "@/lib/vault/files";
+import { CLOSED_STATUSES } from "./deal-facts";
+import type { LenderMatch } from "./match";
+
+export const SUBMISSION_STATUS_WORDS: Record<string, string> = {
+  packaged: "Packaged, not sent yet",
+  submitted: "Submitted",
+  acknowledged: "Acknowledged by the lender",
+  in_underwriting: "In underwriting",
+  stips_requested: "Conditions requested",
+  offer: "Offer received",
+  declined: "Declined",
+  accepted: "Offer accepted",
+  funded: "Funded",
+  withdrawn: "Withdrawn",
+};
+export const statusWords = (status: string) => SUBMISSION_STATUS_WORDS[status] ?? "Status not known";
+
+// FR46, as submission_set_status allows it: withdrawn from packaged up to conditions requested, and final.
+export const WITHDRAWABLE: readonly string[] = ["packaged", "submitted", "acknowledged", "in_underwriting", "stips_requested"];
+
+// A package goes by the lender's portal or by email from the person's own mailbox; an API submission is not offered (spec §2: no lender
+// API is verified, DL §3.1).
+export const PACKAGE_CHANNELS = ["portal", "email"] as const;
+export type PackageChannel = (typeof PACKAGE_CHANNELS)[number];
+export const PACKAGE_CHANNEL_LABELS: Record<PackageChannel, string> = { portal: "Lender portal", email: "Email" };
+export const channelWords = (channel: string) => PACKAGE_CHANNEL_LABELS[channel as PackageChannel] ?? "Another channel";
+
+// Card products need one application authorization per issuer (package_check), so their package names the issuer.
+export const CARD_PRODUCTS: readonly string[] = ["Business credit card", "0% card"];
+
+// The vault classes a lender reads: what a client gives through the document link, apart from dispute letters.
+const LENDER_CLASSES: readonly VaultClass[] = ["identity", "bank_statement", "tax_return", "credit_report", "business_document"];
+
+export const MATCH_WORDS = {
+  heading: "Which lenders fit",
+  lead: "Each lender's stated rules, checked against this deal's fields. A fit is not a decision: the lender decides.",
+  fits: "Fits",
+  unknown: "Unknown",
+  excluded: "Excluded",
+  none: "None.",
+  meets: "Meets",
+  missing: "Missing",
+  onlyUnchecked: "Only rules this page cannot check are entered",
+  next: "Next lenders that fit",
+  nextNone: "No other lender fits yet.",
+  declined: "Declined this deal",
+  open: "Open submission",
+  noProduct: "Choose the deal's product first: lenders and packages are per product.",
+  channel: "How it goes to the lender",
+  issuer: "Card issuer",
+  issuerHint: "One package per issuer.",
+  stacking: "Stacking",
+  acknowledge: "I acknowledge",
+  ackNeeded: "Tick I acknowledge to package this lender with the stacking above.",
+  checkFailed: "Not ready to package yet. Each item is also a task on this deal:",
+  make: "Make the package",
+  packaged: "Packaged. Open it under Submissions to send it.",
+} as const;
+
+export const PACKAGE_WORDS = {
+  heading: "Submissions",
+  empty: "No submissions on this deal yet. Package one from the lenders that fit.",
+  open: "Open the package",
+  answers: "Answers to type into the lender's portal",
+  documents: "Documents to upload, each its own download (every download is recorded)",
+  emailDocuments: "Documents to attach from your own mailbox, each its own download (every download is recorded)",
+  notOnFile: "Not on file yet",
+  noDocuments: "No stored documents on this deal yet.",
+  coverNote: "Cover note",
+  coverHint: "Copy it into an email from your own mailbox and attach the files yourself. Nothing is sent or attached from here.",
+  copyNote: "Copy the cover note",
+  used: "Used in this submission",
+  markSubmitted: "Mark submitted",
+  markHint: "Records the documents and answers ticked as used, and adds the follow-up task.",
+  marked: "Marked submitted. Its follow-up task is on the deal.",
+  withdraw: "Withdraw",
+  withdrawHint: "Tell the lender yourself. A withdrawn submission stays on record and cannot be reopened.",
+  withdrawButton: "Withdraw for good",
+  withdrawn: "Withdrawn.",
+  secureCopy: "see the secure copy",
+} as const;
+
+// The reason text of a vault open from a package: the access log names the lender (Task 8, reason "submission").
+export const submissionReason = (lender: string) => `Submission to ${lender}`;
+
+// ---------------------------------------------------------------- the matching panel
+
+export type MatchRow = LenderMatch & {
+  hasActiveAgreement: boolean;
+  joinHref: string | null; // a prospect's program card on the hub
+  channel: PackageChannel; // the package's default: the lender's own channel when it is one of these
+  openStatus: string | null; // the words of its open submission on this deal
+  declined: boolean; // it declined this deal
+};
+
+// Each match with what the panel needs besides: the lender's channel and join link, and its submissions on this deal (newest first).
+export function matchRows(
+  matches: LenderMatch[],
+  lenders: ReadonlyMap<number, { channel: string | null; hasActiveAgreement: boolean; joinHref: string | null }>,
+  submissions: { lender_id: number; status: string }[],
+): MatchRow[] {
+  return matches.map((m) => {
+    const l = lenders.get(m.lenderId);
+    const mine = submissions.filter((s) => s.lender_id === m.lenderId);
+    const open = mine.find((s) => !CLOSED_STATUSES.includes(s.status));
+    return {
+      ...m,
+      hasActiveAgreement: l?.hasActiveAgreement ?? false,
+      joinHref: l?.joinHref ?? null,
+      channel: l?.channel === "email" ? "email" : "portal",
+      openStatus: open ? statusWords(open.status) : null,
+      declined: mine.some((s) => s.status === "declined"),
+    };
+  });
+}
+
+// ---------------------------------------------------------------- the package
+
+export type PackageAnswer =
+  | { kind: "text"; key: string; label: string; text: string }
+  | { kind: "vault"; key: string; label: string; valueId: number; last4: string };
+export type PackageDocument = { id: number; label: string; file_name: string };
+
+// The answers a lender's form asks for, from the client's records and the deal's fields, each with the key "Mark submitted" records:
+// the business and the contact, every deal field with a value (by its label), then the contact's numbers in the vault (masked).
+export function packageAnswers(p: {
+  business: string | null;
+  contact: { first_name: string | null; last_name: string | null; email: string | null; phone: string | null } | null;
+  fields: { key: string; label: string; type: string }[];
+  custom: Record<string, unknown>;
+  values: { id: number; kind: string; last4: string; disposed_at: string | null }[];
+}): PackageAnswer[] {
+  const text = (key: string, label: string, value: string | null | undefined): PackageAnswer[] => (value ? [{ kind: "text", key, label, text: value }] : []);
+  const c = p.contact;
+  return [
+    ...text("business_name", "Business name", p.business),
+    ...(c ? [...text("contact_name", "Contact name", contactName(c)), ...text("contact_email", "Contact email", c.email), ...text("contact_phone", "Contact phone", formatPhone(c.phone))] : []),
+    ...p.fields.flatMap((f) => text(f.key, f.label, formatCustomValue(f.type, p.custom[f.key]))),
+    ...p.values
+      .filter((v) => v.disposed_at === null && Object.hasOwn(VALUE_LABELS, v.kind))
+      .map((v): PackageAnswer => ({ kind: "vault", key: `vault:${v.kind}`, label: VALUE_LABELS[v.kind as ValueKind], valueId: v.id, last4: v.last4 })),
+  ];
+}
+
+// The deal's stored files a lender reads, by label, and the lender's required classes (lender_criteria.required_documents for the product)
+// with no stored file, by label.
+export function packageDocuments(stored: { id: number; class: string; file_name: string; status: string }[], required: readonly string[]) {
+  const label = (cls: string) => (Object.hasOwn(CLASS_LABELS, cls) ? CLASS_LABELS[cls as VaultClass] : null);
+  const onFile = stored.filter((d) => d.status === "stored" && ((LENDER_CLASSES as readonly string[]).includes(d.class) || required.includes(d.class)));
+  return {
+    documents: onFile.flatMap((d): PackageDocument[] => {
+      const name = label(d.class);
+      return name ? [{ id: d.id, label: name, file_name: d.file_name }] : [];
+    }),
+    missing: [...new Set(required)].filter((cls) => !onFile.some((d) => d.class === cls)).flatMap((cls) => label(cls) ?? []),
+  };
+}
+
+// The cover note of an email package, fixed text: the documents by label and the answers by question label; a vault number never, only
+// "see the secure copy". The person copies it into their own mailbox and attaches the files there (spec §5.5: the CRM attaches nothing).
+export function coverNote(p: { lender: string; business: string; product: string; answers: PackageAnswer[]; documents: PackageDocument[] }): string {
+  return [
+    `Subject: Submission for ${p.business}: ${p.product}`,
+    "",
+    `Hello ${p.lender} team,`,
+    "",
+    `Please find our submission for ${p.business}: ${p.product}.`,
+    ...(p.documents.length > 0 ? ["", "Documents:", ...p.documents.map((d) => `- ${d.label} (${d.file_name})`)] : []),
+    ...(p.answers.length > 0 ? ["", "Answers:", ...p.answers.map((a) => `- ${a.label}: ${a.kind === "vault" ? PACKAGE_WORDS.secureCopy : a.text}`)] : []),
+    "",
+    "Thank you.",
+  ].join("\n");
+}

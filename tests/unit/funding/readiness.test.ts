@@ -81,6 +81,11 @@ test("negative items, report errors, the soft-pull authorization and the lender'
   expect(personal.ready).toBe(4);
 });
 
+test("Task 24: the chosen lender's missing documents are named by their labels", () => {
+  const personal = readiness(allReady, { ...readyFacts, documentsReady: false, missingDocuments: ["Bank statement", "Tax return"] }, TODAY).personal;
+  expect(personal.blockers).toEqual(["Documents for Discover are not all on file: Bank statement, Tax return"]);
+});
+
 test("hard inquiries, recent accounts, score and years show without pass or fail", () => {
   const result = readiness(allReady, readyFacts, TODAY);
   expect(result.personal.shown).toEqual([
@@ -350,5 +355,13 @@ describe("loadReadinessFacts", () => {
     fake.ok("authorizations.select", [grant(10, "granted", "2026-09-01T00:00:00Z", { pull_type: "soft" }), grant(11, "revoked", "2026-09-02T00:00:00Z", {}, 10)]);
     expect((await loadReadinessFacts(supabase, 7, 5, lender)).softPullAuthorized).toBe(false);
     expect(fake.all("tradelines.select")).toEqual([]);
+  });
+
+  test("Task 24: the chosen lender's documents verdict and missing labels pass through", async () => {
+    fake.ok("opportunities.select", []);
+    fake.ok("authorizations.select", []);
+    const supabase = fake.client() as never;
+    expect(await loadReadinessFacts(supabase, 7, 5, lender, { ready: false, missing: ["Tax return"] })).toMatchObject({ lender, documentsReady: false, missingDocuments: ["Tax return"] });
+    expect(await loadReadinessFacts(supabase, 7, 5, lender, { ready: true, missing: [] })).toMatchObject({ documentsReady: true });
   });
 });

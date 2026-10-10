@@ -693,6 +693,80 @@ export async function seedFundedDeal(clientId: number, cents: number): Promise<n
   return must(await admin.from("opportunities").insert(row).select("id").single(), "make the funded deal").id;
 }
 
+// ---- submissions (Funding Task 24)
+
+// Published texts of the four kinds the package check reads, each with a title of its own (the link names each box by it).
+export const SUBMISSION_TEXTS = {
+  data_sharing: { title: "Sharing your file with lenders", body: "I agree that my application and bank statements may be shared with the lenders named here." },
+  credit_pull: { title: "Credit check", body: "I agree that the lenders named here may check my credit in the way named here." },
+  application: { title: "Your application", body: "I agree that my application for the product named here may be sent to the lenders named here." },
+  fee_terms: { title: "Fee terms", body: "I agree to the fee terms I was given before this page." },
+} as const;
+
+export async function publishAuthorizationTexts(clientId: number, texts: Record<string, { title: string; body: string }>): Promise<void> {
+  const sha256 = (body: string) => `\\x${createHash("sha256").update(body, "utf8").digest("hex")}`;
+  must(
+    await adminClient()
+      .from("authorization_texts")
+      .insert(Object.entries(texts).map(([kind, t]) => ({ client_id: clientId, kind, title: t.title, body: t.body, body_sha256: sha256(t.body) })))
+      .select("id"),
+    "publish the texts",
+  );
+}
+
+// Three more fictional lenders of a funding client, beside seedFundingLenders' two, with criteria sourced "Demo data, not a real lender":
+// "Third Lender (Demo)" (active, signed; merchant cash advances from 24 months in business), "Fourth Lender (Demo)" (not applied yet, with
+// a program on the hub; merchant cash advances from a 650 score) and "Personal Lender (Demo)" (active, signed; personal loans to 40%
+// debt-to-income and $60,000 a year in income, with a bank statement and a tax return). Example Capital's merchant cash advances get a
+// stated soft pull, so its package check can pass. Service role. Returns the three new lenders' ids.
+export async function seedSubmissionLenders(clientId: number): Promise<{ third: number; fourth: number; personal: number }> {
+  const admin = adminClient();
+  const demo = { source: "Demo data, not a real lender", verified_on: "2026-10-01" };
+  const lenders = must(
+    await admin
+      .from("lenders")
+      .insert([
+        { client_id: clientId, name: "Third Lender (Demo)", class: "mca", status: "active" },
+        { client_id: clientId, name: "Fourth Lender (Demo)", class: "mca", status: "prospect" },
+        { client_id: clientId, name: "Personal Lender (Demo)", class: "personal", status: "active" },
+      ])
+      .select("id, name"),
+    "make the lenders",
+  );
+  const id = (name: string) => lenders.find((l) => l.name === name)!.id;
+  const [third, fourth, personal] = [id("Third Lender (Demo)"), id("Fourth Lender (Demo)"), id("Personal Lender (Demo)")];
+  must(
+    await admin
+      .from("lender_criteria")
+      .insert([
+        { client_id: clientId, lender_id: third, product: "Merchant cash advance", min_months: 24, sources: { min_months: demo } },
+        { client_id: clientId, lender_id: fourth, product: "Merchant cash advance", min_score: 650, sources: { min_score: demo } },
+        {
+          client_id: clientId, lender_id: personal, product: "Personal loan", max_dti_bp: 4000, min_annual_income_cents: 6_000_000, required_documents: ["bank_statement", "tax_return"],
+          pull_type: "soft", sources: { max_dti_bp: demo, min_annual_income_cents: demo, required_documents: demo, pull_type: demo },
+        },
+      ])
+      .select("id"),
+    "enter the criteria",
+  );
+  must(await admin.from("lender_agreements").insert([third, personal].map((lender_id) => ({ client_id: clientId, lender_id, signed_on: "2026-10-01" }))).select("id"), "record the agreements");
+  must(await admin.from("lender_programs").insert({ client_id: clientId, lender_id: fourth, key: "fourth_demo", name: "Fourth Lender partner program (Demo)" }).select("id"), "add the program");
+  const example = must(await admin.from("lenders").select("id").match({ client_id: clientId, name: "Example Capital (Demo)" }).single(), "find Example Capital");
+  const criteria = must(
+    await admin.from("lender_criteria").select("id, sources").match({ client_id: clientId, lender_id: example.id, product: "Merchant cash advance" }).single(),
+    "find its criteria",
+  );
+  must(
+    await admin
+      .from("lender_criteria")
+      .update({ pull_type: "soft", sources: { ...(criteria.sources as Record<string, Json>), pull_type: demo } })
+      .eq("id", criteria.id)
+      .select("id"),
+    "state its pull type",
+  );
+  return { third, fourth, personal };
+}
+
 // ---- local mail catcher (Mailpit, same API on the Inbucket port)
 
 const mailUrl = () => process.env.MAILPIT_URL ?? "http://127.0.0.1:54324";

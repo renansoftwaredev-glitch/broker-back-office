@@ -3,8 +3,10 @@ import { AppLink } from "@/components/app-link";
 import { ChecklistButton } from "@/components/checklist-button";
 import { TaskForm } from "@/components/contact-forms";
 import { Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
+import { LenderMatchPanel } from "@/components/funding/lender-match-panel";
 import { LinkPanel } from "@/components/funding/link-panel";
 import { ReadinessCard } from "@/components/funding/readiness-card";
+import { SubmissionsPanel } from "@/components/funding/submissions-panel";
 import { type TradelineRow, TradelinesPanel } from "@/components/funding/tradelines-panel";
 import { VaultPanel } from "@/components/funding/vault-panel";
 import { MoveStageForm } from "@/components/move-stage-form";
@@ -13,8 +15,13 @@ import { ProposalSection } from "@/components/proposal-section";
 import { StatusBadge } from "@/components/status-badge";
 import { checklistOf } from "@/lib/checklists";
 import { type AuthKind, givenGrants } from "@/lib/funding/authorizations";
+import { CLOSED_STATUSES, dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
+import { programHref } from "@/lib/funding/lenders";
+import { matchLenders, nextAfterDecline } from "@/lib/funding/match";
 import { READINESS_PIPELINES, READINESS_WORDS } from "@/lib/funding/readiness";
+import { CARD_PRODUCTS, matchRows, packageAnswers, packageDocuments } from "@/lib/funding/submissions";
 import { BUSINESS_CREDIT, type Bureau, TIER2_STAGE, tier2Lock, type TradelineType, verifiedCount } from "@/lib/funding/tradelines";
+import { loadDealLenders } from "@/lib/data/lenders";
 import { canManageBilling, getClient, getClientPowers, getMemberRoles, getUserId, one, parseId, row, rows } from "@/lib/data/load";
 import { loadReadiness } from "@/lib/data/readiness";
 import { getClientTeam } from "@/lib/data/team";
@@ -62,6 +69,8 @@ async function linkData(supabase: Supabase, clientId: number, dealId: number, co
 }
 
 const HISTORY_LIMIT = 100;
+// The funding pack's deal pipelines that go to lenders: their deals show the Lenders section (Task 24).
+const LENDER_PIPELINES = ["business_funding", "personal_funding"];
 
 export default async function OpportunityPage({ params }: PageProps<"/clients/[clientId]/opportunities/[opportunityId]">) {
   const route = await params;
@@ -77,7 +86,9 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     getMemberRoles(),
     supabase
       .from("opportunities")
-      .select("id, name, value_cents, status, closed_at, created_at, custom, pipeline_id, stage_id, contact_id, pipelines(name, key), contacts(first_name, last_name, email, phone)")
+      .select(
+        "id, name, value_cents, status, closed_at, created_at, custom, pipeline_id, stage_id, contact_id, pipelines(name, key), contacts(first_name, last_name, email, phone), companies(name)",
+      )
       .match({ ...mine, id })
       .maybeSingle(),
     supabase.from("pipeline_stages").select("id, name, key, pipeline_id, checklist").match(mine).order("position").order("id"),
@@ -96,7 +107,9 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   // The readiness checklist of the deal's contact, on personal funding, business credit and credit repair deals (Task 15)
   const pipelineKey = one(deal.pipelines)?.key ?? "";
   const readinessContact = vault && (READINESS_PIPELINES as readonly string[]).includes(pipelineKey) ? deal.contact_id : null;
-  const [powers, team, link, tradelineRows, readinessCard] = vault
+  // Matching, packages and the send log, on business and personal funding deals (Task 24)
+  const lenderDeal = client.pack_key === "funding" && LENDER_PIPELINES.includes(pipelineKey);
+  const [powers, team, link, tradelineRows, dealLenders] = vault
     ? await Promise.all([
         getClientPowers(clientId),
         getClientTeam(clientId),
@@ -111,7 +124,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
               .order("id")
               .then((result) => rows(result, "load the tradelines"))
           : [],
-        readinessContact === null ? null : loadReadiness(supabase, clientId, readinessContact, client.timezone),
+        lenderDeal ? loadDealLenders(supabase, clientId, id, deal.contact_id) : null,
       ])
     : [null, [], null, [], null];
   const emails = new Map(team.map((m) => [m.userId, m.email]));
@@ -139,6 +152,55 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const fieldDefs = toFieldDefs(rows(defs, "load the custom fields"));
   const custom = typeof deal.custom === "object" && !Array.isArray(deal.custom) ? deal.custom : {};
   const when = (iso: string) => formatDateTime(iso, client.timezone);
+
+  // The Lenders section: every listed lender matched against the deal's fields (FR37(b)), the next lenders that fit after a decline, and
+  // the send log with each packaged submission's package. The newest open submission is the chosen lender the readiness card judges
+  // debt-to-income, minimum income and documents against (Task 15 carry).
+  const lenders = dealLenders?.lenders ?? [];
+  const submissions = dealLenders?.submissions ?? [];
+  const { open, declined } = submissionLenderIds(submissions);
+  const facts = dealFacts(custom, open, declined);
+  const matches = matchLenders(facts, lenders);
+  const matchList = matchRows(
+    matches,
+    new Map(lenders.map((l) => [l.id, { channel: l.channel, hasActiveAgreement: l.hasActiveAgreement, joinHref: l.status === "prospect" && l.programKey ? programHref(clientId, l.programKey) : null }])),
+    submissions,
+  );
+  const required = (lenderId: number, product: string) => lenders.find((l) => l.id === lenderId)?.criteria.find((c) => c.product === product)?.required_documents ?? [];
+  const business = one(deal.companies)?.name ?? (contact ? contactName(contact) : deal.name);
+  const answers = packageAnswers({ business, contact, fields: fieldDefs, custom, values: dealLenders?.values ?? [] });
+  const submissionRows = submissions.map((s) => ({
+    id: s.id,
+    lender: lenders.find((l) => l.id === s.lender_id)?.name ?? "A lender",
+    product: s.product,
+    channel: s.channel,
+    status: s.status,
+    packaged: when(s.packaged_at),
+    sent: s.submitted_at ? when(s.submitted_at) : null,
+    // a package by portal or email; no other channel is packaged here (an API one is not shown)
+    pack: s.status === "packaged" && (s.channel === "portal" || s.channel === "email") ? packageDocuments(documents, required(s.lender_id, s.product)) : null,
+  }));
+  const chosen = submissions.find((s) => !CLOSED_STATUSES.includes(s.status));
+  const chosenLender = chosen && lenders.find((l) => l.id === chosen.lender_id);
+  const chosenRule = chosen && chosenLender?.criteria.find((c) => c.product === chosen.product);
+  const chosenRequired = chosen ? required(chosen.lender_id, chosen.product) : [];
+  const chosenMissing = packageDocuments(documents, chosenRequired).missing;
+  const readinessCard =
+    readinessContact === null
+      ? null
+      : await loadReadiness(
+          supabase,
+          clientId,
+          readinessContact,
+          client.timezone,
+          chosenLender
+            ? {
+                lender: { name: chosenLender.name, max_dti_bp: chosenRule?.max_dti_bp ?? null, min_annual_income_cents: chosenRule?.min_annual_income_cents ?? null },
+                // no document list stated: not judged ("needs <lender>'s document list"); else every listed class has a stored file
+                documents: { ready: chosenRequired.length === 0 ? null : chosenMissing.length === 0, missing: chosenMissing },
+              }
+            : null,
+        );
   const proposals = client.pack_key === "ai-agency" && canManageBilling(roles, client.agency_id);
   const proposal = row(proposalResult, "load the proposal");
   const values = {
@@ -188,6 +250,19 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
             </Section>
           )}
 
+          {dealLenders && (
+            <Section id="lenders" title="Lenders">
+              <SubmissionsPanel business={business} answers={answers} canOpen={!!powers?.vault} rows={submissionRows} />
+              <LenderMatchPanel
+                opportunityId={id}
+                product={facts.product}
+                card={(facts.product !== null && CARD_PRODUCTS.includes(facts.product)) || custom.card_product === true}
+                rows={matchList}
+                next={declined.length > 0 ? nextAfterDecline(matches, declined).map((m) => m.name) : null}
+              />
+            </Section>
+          )}
+
           {businessCredit && (
             <Section id="tradelines" title="Tradelines">
               <TradelinesPanel
@@ -227,6 +302,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                   requests: l.document_requests,
                 }))}
                 grants={link.grants.map((grant) => ({ ...grant, given: when(grant.captured_at) }))}
+                lenders={lenders.filter((l) => l.status !== "offboarded").map((l) => ({ id: l.id, name: l.name }))}
               />
               <VaultPanel
                 clientId={clientId}

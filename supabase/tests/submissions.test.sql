@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(165);
+select plan(172);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -176,6 +176,8 @@ select is(
    from unnest(array['private.lender_class_words(text)', 'private.product_kind(text)', 'private.offers_guard()']) f,
         unnest(array['anon', 'authenticated']) r),
   array[false, false, false, false, false, false], 'no API role executes the private helpers');
+select is(public.authorization_scope_keys('credit_pull'), array['lender_ids', 'lender_names', 'pull_type'],
+  'a credit-pull request may name the lenders that check (Task 24, carry 5)');
 
 -- ---------------------------------------------------------------- owner M (MFA done): the check
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
@@ -230,6 +232,31 @@ select is((select package_check(deal, l1, 'Term loan') -> 'problems' -> 0 ->> 'm
 select is((select package_check(deal, l1, 'Equipment') -> 'problems' -> 0 from fx),
   '{"code": "credit_pull", "message": "Enter Example Capital (Demo)''s credit pull type for Equipment first"}'::jsonb,
   'a lender with no stated pull type for the product: enter it first, never a guess');
+
+-- Task 24 (carry 5): a credit-pull grant may name its lenders. One naming other lenders does not count; one naming this lender by id, or
+-- by name (naming no ids), does. Each is revoked after its case (revokes_id), so the grants below are the ones the later cases rely on.
+reset role;
+select pg_temp.grant_auth('cp_l2', 'credit_pull', (select jsonb_build_object('pull_type', 'soft', 'lender_ids', jsonb_build_array(l2),
+  'lender_names', '["Sample Funding (Demo)"]'::jsonb) from fx));
+select pg_temp.grant_auth('cp_n2', 'credit_pull', '{"pull_type": "soft", "lender_names": ["Sample Funding (Demo)"]}');
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select is((select package_check(deal, l1, 'Term loan') -> 'problems' -> 0 ->> 'code' from fx), 'credit_pull',
+  'a soft-pull authorization naming another lender, by id or by name, does not count');
+reset role;
+select pg_temp.grant_auth('cp_l1', 'credit_pull', (select jsonb_build_object('pull_type', 'soft', 'lender_ids', jsonb_build_array(l1),
+  'lender_names', '["Example Capital (Demo)"]'::jsonb) from fx));
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select is((select pg_temp.codes(package_check(deal, l1, 'Term loan')) from fx), array['application', 'fee_terms'],
+  'a soft-pull authorization naming the lender by id counts');
+select is((select package_check(deal, l1, 'Term loan') -> 'authorization_ids' from fx) @> (select to_jsonb(id) from g where name = 'cp_l1'), true,
+  '... and is the grant the check relies on');
+select lives_ok($$select authorization_revoke((select id from g where name = 'cp_l1'), null)$$, 'the client revokes the one naming the lender by id');
+reset role;
+select pg_temp.grant_auth('cp_n1', 'credit_pull', '{"pull_type": "soft", "lender_names": ["Example Capital (Demo)"]}');
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select is((select pg_temp.codes(package_check(deal, l1, 'Term loan')) from fx), array['application', 'fee_terms'],
+  'a soft-pull authorization naming the lender by name counts');
+select lives_ok($$select authorization_revoke((select id from g where name = 'cp_n1'), null)$$, 'the client revokes that one too');
 
 reset role;
 select pg_temp.grant_auth('cp_soft', 'credit_pull', '{"pull_type": "soft"}');

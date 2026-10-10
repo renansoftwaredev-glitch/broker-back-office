@@ -140,7 +140,12 @@ test.each([
   ["a lender class as a code", { kind: "data_sharing", scope: { lender_classes: ["mca"] } }, "authorizations.0.scope.lender_classes.0"],
   ["a data class off the list", { kind: "data_sharing", scope: { lender_classes: ["Card issuers"], data_classes: ["bank_statement"] } }, "authorizations.0.scope.data_classes.0"],
   ["an empty list of lenders", { kind: "data_sharing", scope: { lender_classes: [] } }, "authorizations.0.scope.lender_classes"],
-  ["lender ids, which the page cannot name yet", { kind: "data_sharing", scope: { lender_classes: ["Card issuers"], lender_ids: [4] } }, "authorizations.0.scope"],
+  ["lender ids with no names to say them by", { kind: "data_sharing", scope: { lender_classes: ["Card issuers"], lender_ids: [4] } }, "authorizations.0.scope.lender_ids"],
+  ["lender names with no ids", { kind: "data_sharing", scope: { lender_names: ["Example Capital (Demo)"] } }, "authorizations.0.scope.lender_ids"],
+  ["more lender ids than names", { kind: "credit_pull", scope: { pull_type: "soft", lender_ids: [4, 5], lender_names: ["Example Capital (Demo)"] } }, "authorizations.0.scope.lender_ids"],
+  ["no recipient on a data-sharing box", { kind: "data_sharing", scope: { data_classes: ["Bank statements"] } }, "authorizations.0.scope.lender_classes"],
+  ["no issuer and no lender on an application", { kind: "application", scope: { product: "Term loan" } }, "authorizations.0.scope.issuer"],
+  ["a card application with lenders but no issuer", { kind: "application", scope: { product: "0% card", lender_ids: [4], lender_names: ["Example Capital (Demo)"] } }, "authorizations.0.scope.issuer"],
   ["a product as a code", { kind: "application", scope: { issuer: "First Street Bank", product: "mca" } }, "authorizations.0.scope.product"],
   ["a product with an underscore", { kind: "application", scope: { issuer: "First Street Bank", product: "Term_loan" } }, "authorizations.0.scope.product"],
   ["an issuer that promises", { kind: "application", scope: { issuer: "Guaranteed Approval Bank", product: "Term loan" } }, "authorizations.0.scope.issuer"],
@@ -358,13 +363,41 @@ test("FR36, FR37: the kinds of lender include merchant cash advance and revenue-
   expect(LENDER_CLASS_WORDS).toEqual(expect.arrayContaining(["Merchant cash advance providers", "Revenue-based financing providers"]));
 });
 
+// Task 24 carry 5: a box may name the client's own lenders (ids and the names the client reads); the names are the lenders' names now.
+const NAMED = { lender_ids: [4, 5], lender_names: ["Example Capital (Demo)", "Sample Funding (Demo)"] };
+
+test("carry 5: data sharing, credit pull and application may name the client's lenders, by the names the database holds now", async () => {
+  fake.ok("lenders.select", [{ id: 4, name: "Example Capital (Demo)" }, { id: 5, name: "Sample Funding (Demo)" }]);
+  const boxes = [
+    { kind: "data_sharing" as const, scope: { ...NAMED } },
+    { kind: "credit_pull" as const, scope: { pull_type: "soft", ...NAMED } },
+    { kind: "application" as const, scope: { product: "Merchant cash advance", ...NAMED } },
+  ];
+  expect(await link({ authorizations: boxes })).toMatchObject({ ok: true });
+  expect((fake.one("rpc.document_link_create").payload as { p_items: unknown[] }).p_items).toEqual(
+    expect.arrayContaining(boxes.map((b) => ({ kind: "authorization", authorization_kind: b.kind, scope: b.scope }))),
+  );
+  expect(fake.all("lenders.select")[0]!.filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["in", "id", [4, 5]]]));
+});
+
+test("carry 5: a lender of another client, or one renamed since the form was opened, is a field error before the link is made", async () => {
+  const sharing = [{ kind: "data_sharing" as const, scope: { ...NAMED } }];
+  fake.ok("lenders.select", [{ id: 4, name: "Example Capital (Demo)" }]); // 5 is not this client's
+  expect(await link({ authorizations: sharing })).toEqual(invalidOnly({ "authorizations.0.scope.lender_ids": "Choose the lenders again: one is not a lender of this client." }));
+  fake.ok("lenders.select", [{ id: 4, name: "Example Capital (Demo)" }, { id: 5, name: "Sample Funding LLC" }]);
+  expect(await link({ authorizations: sharing })).toEqual(invalidOnly({ "authorizations.0.scope.lender_ids": "Choose the lenders again: a name has changed." }));
+  expect(fake.all("rpc.document_link_create")).toEqual([]);
+});
+
 test("M6: every key of a fully filled scope is on its kind's allow-list, and the action takes it", async () => {
+  fake.ok("lenders.select", [{ id: 4, name: "Example Capital (Demo)" }, { id: 5, name: "Sample Funding (Demo)" }]);
   const full: Record<string, Record<string, unknown>> = {
-    data_sharing: { lender_classes: ["Banks and SBA lenders"], data_classes: ["Bank statements", "Tax returns"] },
-    credit_pull: { pull_type: "soft" },
+    data_sharing: { lender_classes: ["Banks and SBA lenders"], data_classes: ["Bank statements", "Tax returns"], ...NAMED },
+    credit_pull: { pull_type: "soft", ...NAMED },
     application: {
       issuer: "First Street Bank",
       product: "Term loan",
+      ...NAMED,
       attested: { monthly_revenue_stated: 4500000, annual_income_stated: 9000000, monthly_debt_stated: 125050 },
     },
     share_summary: summary({ reports: true }).scope,

@@ -106,10 +106,40 @@ test("describeScope says every key of each kind in words; the attested figures a
   });
 });
 
+// Task 24 carry 12: the lenders a box names are said by their names, stored with the request (the database checked each against the
+// lender of the same id); the ids themselves are never shown.
+test("every scope key of a fully filled lender-sharing scope renders in words", () => {
+  const lenders = { lender_ids: [4, 5], lender_names: ["Example Capital (Demo)", "Sample Funding (Demo)"] };
+  const named = { label: LINK_COPY.scopeLenderNames, value: "Example Capital (Demo), Sample Funding (Demo)" };
+  const full: Record<string, Record<string, unknown>> = {
+    data_sharing: { ...lenders, lender_classes: ["Term loan lenders"], data_classes: ["Bank statements"] },
+    credit_pull: { ...lenders, pull_type: "soft" },
+    application: { ...lenders, issuer: "First Street Bank", product: "Term loan", attested: { monthly_revenue_stated: 4000000 } },
+  };
+  for (const [kind, scope] of Object.entries(full)) {
+    const view = describeScope(scope);
+    expect(view, kind).not.toBeNull();
+    expect(view!.details, kind).toContainEqual(named);
+    const said = [...view!.details, ...view!.figures].map((line) => line.value).join(" ");
+    for (const [key, value] of Object.entries(scope)) {
+      if (key === "lender_ids") continue; // said by lender_names
+      if (key === "attested") expect(view!.figures, kind).toEqual([{ label: LINK_COPY.figureMonthlyRevenue, value: "$40,000.00" }]);
+      else if (key === "pull_type") expect(said, kind).toContain(LINK_COPY.pullSoft);
+      else for (const word of [value].flat()) expect(said, `${kind}.${key}`).toContain(String(word));
+    }
+  }
+  expect(describeScope({ lender_names: ["Example Capital (Demo)"] })).toEqual({ details: [{ label: LINK_COPY.scopeLenderNames, value: "Example Capital (Demo)" }], figures: [] });
+  expect(LINK_COPY.scopeLenderNames).toBe("Share my file with");
+});
+
 test("describeScope fails closed: a key it cannot say in words, or a value of the wrong shape, gives null (the box cannot be ticked)", () => {
   const closed: unknown[] = [
-    { lender_ids: [4] }, // lenders by name need the lenders table (Task 18)
+    { lender_ids: [4] }, // no names to say them by: the page reads no lender (ruling 54)
     { lender_ids: [4], product: "Term loan" },
+    { lender_ids: [4, 5], lender_names: ["Example Capital (Demo)"] }, // a lender left unsaid
+    { lender_ids: "4", lender_names: ["Example Capital (Demo)"] },
+    { lender_names: [] },
+    { lender_names: ["Example Capital (Demo)", " "] },
     { target_client_id: 9 }, // no name to say it by: the page reads no other client (ruling 54, FR28)
     { target_client_id: 9, target_name: " " },
     { target_client_id: 9, target_name: 9 },

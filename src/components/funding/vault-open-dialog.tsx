@@ -12,8 +12,9 @@ import { documentContext } from "@/lib/vault/files";
 // One vault item to open: a document (downloaded) or a number (shown). `name` is the file name or the kind of number. An application
 // pack (Task 22) asks for `copy` (a Copy button beside the number) and, for a question about the last 4 SSN digits, `lastFour`: the server
 // opens the number as any open and sends back only its last 4 digits. `defaultReason` starts the reason chosen (a pack: "submission");
-// the user can change it, and the server still requires one.
-export type VaultItem = { kind: "document" | "value"; id: number; name: string; lastFour?: boolean; copy?: boolean; defaultReason?: Reason };
+// the user can change it, and the server still requires one. `reasonText` goes with that reason to the access log (a lender package,
+// Task 24: "Submission to <lender>"); another reason sends its own text.
+export type VaultItem = { kind: "document" | "value"; id: number; name: string; lastFour?: boolean; copy?: boolean; defaultReason?: Reason; reasonText?: string };
 
 const REASONS = [
   ["review", "Review"],
@@ -86,7 +87,7 @@ export function VaultOpenDialog({ item, onClose }: { item: VaultItem; onClose: (
     let result: Awaited<ReturnType<typeof openVaultItem | typeof openLastFour>>;
     try {
       // no reason chosen: the server answers with "Choose why you are opening it"
-      const why = { reason: reason as Reason, reason_text: reason === "other" ? text : "" };
+      const why = { reason: reason as Reason, reason_text: reason === "other" ? text : reason === item.defaultReason ? (item.reasonText ?? "") : "" };
       result = item.lastFour ? await openLastFour({ id: item.id, ...why }) : await openVaultItem({ kind: item.kind, id: item.id, ...why });
     } catch {
       return stop("Could not reach the server. Check your connection and try again.");

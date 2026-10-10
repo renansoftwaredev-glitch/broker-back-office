@@ -4,6 +4,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { dbFailure, fail } from "@/lib/actions/common";
 import type { Database } from "@/lib/database.types";
+import type { LenderStatus } from "@/lib/funding/match";
 import { type BrokerFigures, brokerFigures, DIRECTORY, type DirectoryProgram } from "@/lib/funding/programs";
 import { addDays } from "@/lib/time";
 
@@ -74,6 +75,40 @@ export async function loadBroker(db: SupabaseClient<Database>, clientId: number,
     activeLenders: (active.data ?? []).map((l) => l.name),
     values: values.data ?? [], // disposed ones too: the profile lists them as disposed of; the packs skip them
     kit: kit.data ?? [],
+  };
+}
+
+// What a funding deal's Lenders section reads (Task 24): every lender of the client with its criteria rows, whether an agreement is
+// active, and its first program by name (where "see how to join" leads); the deal's submissions, newest first; and the deal contact's
+// vault numbers as metadata only (id, kind, last 4), which a package shows masked.
+export async function loadDealLenders(db: SupabaseClient<Database>, clientId: number, dealId: number, contactId: number | null) {
+  const mine = { client_id: clientId };
+  const [lenders, submissions, values] = await Promise.all([
+    db
+      .from("lenders")
+      .select("id, name, status, channel, bans_double_funding, lender_agreements(status), lender_criteria(*), lender_programs!lender_programs_client_id_lender_id_fkey(key, name)")
+      .match(mine)
+      .order("name"),
+    db.from("submissions").select("id, lender_id, product, channel, status, packaged_at, submitted_at").match({ ...mine, opportunity_id: dealId }).order("id", { ascending: false }),
+    contactId === null
+      ? Promise.resolve({ data: [], error: null })
+      : db.from("vault_values").select("id, kind, last4, disposed_at").match({ ...mine, contact_id: contactId }).order("id"),
+  ]);
+  const failed = [lenders, submissions, values].find((result) => result.error);
+  if (failed?.error) {
+    console.error("could not load the deal's lenders", { code: failed.error.code }); // the code only: a message can carry row values
+    throw new Error("Could not load the deal's lenders.");
+  }
+  return {
+    lenders: (lenders.data ?? []).map(({ lender_agreements, lender_criteria, lender_programs, ...l }) => ({
+      ...l,
+      status: l.status as LenderStatus,
+      hasActiveAgreement: lender_agreements.some((a) => a.status === "active"),
+      criteria: lender_criteria,
+      programKey: lender_programs.toSorted((a, b) => a.name.localeCompare(b.name, "en"))[0]?.key ?? null,
+    })),
+    submissions: submissions.data ?? [],
+    values: values.data ?? [],
   };
 }
 

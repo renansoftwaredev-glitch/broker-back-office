@@ -18,6 +18,7 @@ export type LinkRequestRow = { id: number; kind: string; title: string | null; s
 export type LinkRow = { id: number; made: string; expires: string; state: "active" | "off" | "expired"; requests: LinkRequestRow[] };
 export type GrantRow = { id: number; kind: AuthKind; given: string; inForce: boolean };
 type Figure = "monthly_revenue_stated" | "annual_income_stated" | "monthly_debt_stated";
+type Lender = { id: number; name: string };
 
 const STATUS: Record<string, string> = { needed: "Needed", received: "Received", accepted: "Accepted", replace: "Asked to replace", done: "Given" };
 const FIGURES: [Figure, string][] = [
@@ -45,6 +46,7 @@ export function LinkPanel(props: {
   canReview: boolean; // FR32: owners, admins and staff with the vault grant, who can open the files
   links: LinkRow[];
   grants: GrantRow[];
+  lenders?: Lender[]; // the client's lenders a lender-sharing box may name (Task 24)
 }) {
   const [made, setMade] = useState<{ path: string; documents: number } | null>(null);
   return (
@@ -160,6 +162,7 @@ function RequestForm({
   targets,
   figures,
   product,
+  lenders = [],
   onMade,
 }: {
   clientId: number;
@@ -170,6 +173,7 @@ function RequestForm({
   targets: { id: number; name: string }[];
   figures: Partial<Record<Figure, number>>;
   product: string | null;
+  lenders?: Lender[];
   onMade: (made: { path: string; documents: number }) => void;
 }) {
   const router = useRouter();
@@ -192,13 +196,20 @@ function RequestForm({
 
   function scopeOf(kind: AuthKind, data: FormData): Record<string, unknown> {
     const text = (name: string) => String(data.get(name) ?? "");
+    // the chosen lenders, by id and by the name the client reads, in one order
+    const named = () => {
+      const ids = data.getAll(`link_named_${kind}`).map(Number);
+      const chosen = lenders.filter((l) => ids.includes(l.id));
+      return chosen.length > 0 ? { lender_ids: chosen.map((l) => l.id), lender_names: chosen.map((l) => l.name) } : {};
+    };
     switch (kind) {
       case "data_sharing": {
         const shared = data.getAll("link_shared").map(String);
-        return { lender_classes: data.getAll("link_lenders").map(String), ...(shared.length > 0 ? { data_classes: shared } : {}) };
+        const classes = data.getAll("link_lenders").map(String);
+        return { ...named(), ...(classes.length > 0 ? { lender_classes: classes } : {}), ...(shared.length > 0 ? { data_classes: shared } : {}) };
       }
       case "credit_pull":
-        return { pull_type: text("link_pull") };
+        return { pull_type: text("link_pull"), ...named() };
       case "application": {
         const attested = Object.fromEntries(
           FIGURES.flatMap(([key]) => {
@@ -206,7 +217,8 @@ function RequestForm({
             return cents === undefined ? [] : [[key, cents]];
           }),
         );
-        return { issuer: text("link_issuer"), product: text("link_product"), ...(Object.keys(attested).length > 0 ? { attested } : {}) };
+        const issuer = text("link_issuer").trim();
+        return { ...named(), ...(issuer ? { issuer } : {}), product: text("link_product"), ...(Object.keys(attested).length > 0 ? { attested } : {}) };
       }
       case "share_summary": {
         const target = targets.find((t) => String(t.id) === text("link_target"));
@@ -289,7 +301,7 @@ function RequestForm({
             </label>
             {kinds.includes(kind) && (
               <div className="ml-6 flex flex-col gap-3">
-                <ScopeFields kind={kind} targets={targets} figures={figures} product={product} errorFor={(field) => kindError(kind, field)} />
+                <ScopeFields kind={kind} targets={targets} figures={figures} product={product} lenders={lenders} errorFor={(field) => kindError(kind, field)} />
                 <FormError id={`link-${kind}-error`} message={kindLevelError(kind)} />
               </div>
             )}
@@ -316,39 +328,55 @@ function ScopeFields({
   targets,
   figures,
   product,
+  lenders,
   errorFor,
 }: {
   kind: AuthKind;
   targets: { id: number; name: string }[];
   figures: Partial<Record<Figure, number>>;
   product: string | null;
+  lenders: Lender[];
   errorFor: (field: string) => string | null;
 }) {
+  // the client reads each chosen lender's name before ticking (Task 24); none to offer on a client without lenders
+  const named = (legend: string) =>
+    lenders.length > 0 && <LenderChoices legend={legend} name={`link_named_${kind}`} lenders={lenders} error={errorFor("lender_ids")} />;
   switch (kind) {
     case "data_sharing":
       return (
         <>
+          {named("Lenders it may go to")}
           <Choices legend="Kinds of lender it may go to" name="link_lenders" words={LENDER_CLASS_WORDS} error={errorFor("lender_classes")} />
           <Choices legend="What is shared (optional)" name="link_shared" words={DATA_CLASS_WORDS} error={errorFor("data_classes")} />
         </>
       );
     case "credit_pull":
       return (
-        <fieldset className="flex flex-col gap-1">
-          <legend className="text-sm font-medium">Kind of credit check</legend>
-          {(["soft", "hard"] as const).map((pull) => (
-            <label key={pull} className={choice}>
-              <input type="radio" name="link_pull" value={pull} defaultChecked={pull === "soft"} className={box} />
-              {pull === "soft" ? "Soft pull" : "Hard pull"}
-            </label>
-          ))}
-          <FormError id="link_pull-error" message={errorFor("pull_type")} />
-        </fieldset>
+        <>
+          <fieldset className="flex flex-col gap-1">
+            <legend className="text-sm font-medium">Kind of credit check</legend>
+            {(["soft", "hard"] as const).map((pull) => (
+              <label key={pull} className={choice}>
+                <input type="radio" name="link_pull" value={pull} defaultChecked={pull === "soft"} className={box} />
+                {pull === "soft" ? "Soft pull" : "Hard pull"}
+              </label>
+            ))}
+            <FormError id="link_pull-error" message={errorFor("pull_type")} />
+          </fieldset>
+          {named("Lenders that may check (optional)")}
+        </>
       );
     case "application":
       return (
         <>
-          <TextField label="Who receives the application" id="link_issuer" maxLength={120} hint="The lender or card issuer, as the client knows it." error={errorFor("issuer")} />
+          {named("Lenders that receive the application")}
+          <TextField
+            label="Who receives the application"
+            id="link_issuer"
+            maxLength={120}
+            hint="The card issuer, or a lender not listed above, as the client knows it."
+            error={errorFor("issuer")}
+          />
           <SelectField
             label="Product"
             id="link_product"
@@ -403,6 +431,23 @@ function Choices({ legend, name, words, error }: { legend: string; name: string;
         <label key={word} className={choice}>
           <input type="checkbox" name={name} value={word} aria-invalid={error ? true : undefined} aria-describedby={error ? errorId : undefined} className={box} />
           {word}
+        </label>
+      ))}
+      <FormError id={errorId} message={error} />
+    </fieldset>
+  );
+}
+
+// The client's lenders by name; the ids go with the names, in the same order.
+function LenderChoices({ legend, name, lenders, error }: { legend: string; name: string; lenders: Lender[]; error: string | null }) {
+  const errorId = `${name}-error`;
+  return (
+    <fieldset className="flex flex-col gap-1">
+      <legend className="text-sm font-medium">{legend}</legend>
+      {lenders.map((lender) => (
+        <label key={lender.id} className={choice}>
+          <input type="checkbox" name={name} value={lender.id} aria-invalid={error ? true : undefined} aria-describedby={error ? errorId : undefined} className={box} />
+          {lender.name}
         </label>
       ))}
       <FormError id={errorId} message={error} />

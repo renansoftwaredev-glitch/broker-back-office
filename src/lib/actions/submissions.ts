@@ -1,0 +1,104 @@
+"use server";
+
+import { z } from "zod";
+import { FUNDING_PRODUCTS } from "@/lib/funding/authorizations";
+import { CARD_PRODUCTS, PACKAGE_CHANNELS } from "@/lib/funding/submissions";
+import { attempt, begin, dbFailure, fail, recordId } from "./common";
+import type { ActionResult } from "./result";
+
+// Packaging a funding deal for a lender and recording it as sent (Funding Task 24, spec §5.4, §5.5). The database decides: package_check
+// names what is missing (each also a task on the deal), submission_package refuses a package the check does not pass, or a stacking
+// situation without the acknowledgement (CR022), and submission_mark_sent runs the check again at the send. Nothing here sends anything
+// to a lender: the person submits on the lender's portal or from their own mailbox, then marks it submitted.
+
+const ALREADY_SENT = "This submission was already sent.";
+
+const target = z
+  .object({
+    opportunity_id: recordId(),
+    lender_id: recordId(),
+    product: z.enum(FUNDING_PRODUCTS, { error: "Choose the product from the list" }),
+    issuer: z.string().trim().max(120, "Use 120 characters or fewer").nullish().transform((v) => v || null),
+  })
+  // one application authorization per card issuer (package_check matches it), so a card package names its issuer
+  .refine((v) => !CARD_PRODUCTS.includes(v.product) || v.issuer !== null, { path: ["issuer"], message: "Enter the card issuer: one package per issuer" });
+
+const packageSchema = target.and(
+  z.object({
+    channel: z.enum(PACKAGE_CHANNELS, { error: "Choose the lender portal or email" }),
+    stacking_ack: z.boolean({ error: "Say whether you acknowledge the stacking" }),
+  }),
+);
+
+const target22023 = (error: { code?: string }, what: string) =>
+  error.code === "22023" ? fail("Choose one of this client's lenders and a funding product.") : dbFailure(error, what);
+
+type CheckInput = { opportunity_id: number; lender_id: number; product: string; issuer: string | null };
+type Problem = { code: string; message: string };
+
+// What is missing before this deal goes to this lender, in words (the database adds one open task per problem).
+export async function checkPackage(input: CheckInput): Promise<ActionResult<{ ok: boolean; problems: Problem[] }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(target, input);
+    const { data: check, error } = await supabase.rpc("package_check", {
+      p_opportunity_id: data.opportunity_id,
+      p_lender_id: data.lender_id,
+      p_product: data.product,
+      p_issuer: data.issuer as string, // the generated type cannot say a text argument may be null
+    });
+    if (error) throw target22023(error, "check the package");
+    const result = check as { ok: boolean; problems: Problem[] };
+    return { ok: true, data: { ok: result.ok, problems: result.problems.map(({ code, message }) => ({ code, message })) } };
+  });
+}
+
+// Packages the submission: CR022 (the check did not pass, or a stacking situation was not acknowledged) shows its own message.
+export async function packageSubmission(input: CheckInput & { channel: "portal" | "email"; stacking_ack: boolean }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(packageSchema, input);
+    const { data: id, error } = await supabase.rpc("submission_package", {
+      p_opportunity_id: data.opportunity_id,
+      p_lender_id: data.lender_id,
+      p_product: data.product,
+      p_issuer: data.issuer as string,
+      p_channel: data.channel,
+      p_stacking_ack: data.stacking_ack,
+    });
+    if (error) throw target22023(error, "make the package");
+    return { ok: true, data: { id } };
+  });
+}
+
+const sentSchema = z.object({
+  submission_id: recordId(),
+  document_ids: z.array(recordId("Choose a stored document")).max(100, "Use 100 documents or fewer"),
+  field_keys: z.array(z.string().trim().min(1, "Not an answer").max(100, "Not an answer")).max(200, "Use 200 answers or fewer"),
+});
+
+// Records the package as sent, with exactly the documents and answers used: the database checks again, sets the follow-up and moves the
+// deal to Submitted.
+export async function markSubmissionSent(input: { submission_id: number; document_ids: number[]; field_keys: string[] }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(sentSchema, input);
+    const { error } = await supabase.rpc("submission_mark_sent", {
+      p_submission_id: data.submission_id,
+      p_document_ids: data.document_ids,
+      p_field_keys: data.field_keys,
+    });
+    // the function raises these two 22023 texts and no other
+    if (error?.code === "22023") throw fail(error.message === ALREADY_SENT ? ALREADY_SENT : "A document is no longer on file. Reload the page and choose again.");
+    if (error) throw dbFailure(error, "mark the submission sent");
+    return { ok: true, data: { id: data.submission_id } };
+  });
+}
+
+// Withdraws a submission while its status allows it (FR46: from packaged up to conditions requested; final).
+export async function withdrawSubmission(input: { submission_id: number }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(z.object({ submission_id: recordId() }), input);
+    const { error } = await supabase.rpc("submission_set_status", { p_submission_id: data.submission_id, p_status: "withdrawn", p_decline_code: null as unknown as string });
+    if (error?.code === "22023") throw fail("This submission can no longer be withdrawn.");
+    if (error) throw dbFailure(error, "withdraw the submission");
+    return { ok: true, data: { id: data.submission_id } };
+  });
+}
