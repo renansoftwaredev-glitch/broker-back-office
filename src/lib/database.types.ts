@@ -1025,14 +1025,14 @@ isOneToOne: false
                   ]
                 },"submissions": {
                   Row: {
-                    "authorization_ids": (number)[],"channel": string,"client_id": number,"created_at": string,"decided_at": string | null,"decline_code": string | null,"document_ids": (number)[],"field_keys": (string)[],"follow_up_due_at": string | null,"follow_up_task_id": number | null,"id": number,"issuer": string | null,"lender_id": number,"opportunity_id": number,"packaged_at": string,"product": string,"stacking_ack_at": string | null,"stacking_ack_by": string | null,"status": string,"submitted_at": string | null,"submitted_by": string | null,"updated_at": string
+                    "authorization_ids": (number)[],"channel": string,"client_id": number,"created_at": string,"decided_at": string | null,"decline_code": string | null,"document_ids": (number)[],"field_keys": (string)[],"follow_up_due_at": string | null,"follow_up_task_id": number | null,"funded_at": string | null,"id": number,"issuer": string | null,"lender_id": number,"offer_at": string | null,"opportunity_id": number,"packaged_at": string,"product": string,"stacking_ack_at": string | null,"stacking_ack_by": string | null,"status": string,"submitted_at": string | null,"submitted_by": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "authorization_ids": (number)[],"channel"?: string,"client_id": number,"created_at"?: string,"decided_at"?: string | null,"decline_code"?: string | null,"document_ids"?: (number)[],"field_keys"?: (string)[],"follow_up_due_at"?: string | null,"follow_up_task_id"?: number | null,"id"?: never,"issuer"?: string | null,"lender_id": number,"opportunity_id": number,"packaged_at"?: string,"product": string,"stacking_ack_at"?: string | null,"stacking_ack_by"?: string | null,"status"?: string,"submitted_at"?: string | null,"submitted_by"?: string | null,"updated_at"?: string
+                    "authorization_ids": (number)[],"channel"?: string,"client_id": number,"created_at"?: string,"decided_at"?: string | null,"decline_code"?: string | null,"document_ids"?: (number)[],"field_keys"?: (string)[],"follow_up_due_at"?: string | null,"follow_up_task_id"?: number | null,"funded_at"?: string | null,"id"?: never,"issuer"?: string | null,"lender_id": number,"offer_at"?: string | null,"opportunity_id": number,"packaged_at"?: string,"product": string,"stacking_ack_at"?: string | null,"stacking_ack_by"?: string | null,"status"?: string,"submitted_at"?: string | null,"submitted_by"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "authorization_ids"?: (number)[],"channel"?: string,"client_id"?: number,"created_at"?: string,"decided_at"?: string | null,"decline_code"?: string | null,"document_ids"?: (number)[],"field_keys"?: (string)[],"follow_up_due_at"?: string | null,"follow_up_task_id"?: number | null,"id"?: never,"issuer"?: string | null,"lender_id"?: number,"opportunity_id"?: number,"packaged_at"?: string,"product"?: string,"stacking_ack_at"?: string | null,"stacking_ack_by"?: string | null,"status"?: string,"submitted_at"?: string | null,"submitted_by"?: string | null,"updated_at"?: string
+                    "authorization_ids"?: (number)[],"channel"?: string,"client_id"?: number,"created_at"?: string,"decided_at"?: string | null,"decline_code"?: string | null,"document_ids"?: (number)[],"field_keys"?: (string)[],"follow_up_due_at"?: string | null,"follow_up_task_id"?: number | null,"funded_at"?: string | null,"id"?: never,"issuer"?: string | null,"lender_id"?: number,"offer_at"?: string | null,"opportunity_id"?: number,"packaged_at"?: string,"product"?: string,"stacking_ack_at"?: string | null,"stacking_ack_by"?: string | null,"status"?: string,"submitted_at"?: string | null,"submitted_by"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -1416,6 +1416,9 @@ isOneToOne: false
 "link_authorize":
 { Args: { "p_client_id": number,"p_ip": string,"p_request_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: number
                            },
+"link_disclosure_open":
+{ Args: { "p_client_id": number,"p_offer_id": number,"p_token_hash": string }; Returns: Json
+                           },
 "link_document_begin":
 { Args: { "p_client_id": number,"p_kek_version": string,"p_mime": string,"p_request_id": number,"p_size": number,"p_token_hash": string,"p_wrapped_key": string }; Returns: {
               "class": string,"id": number,"storage_path": string
@@ -1424,11 +1427,14 @@ isOneToOne: false
 "link_document_complete":
 { Args: { "p_client_id": number,"p_document_id": number,"p_token_hash": string }; Returns: undefined
                            },
+"link_offer_choice":
+{ Args: { "p_choice": string,"p_client_id": number,"p_offer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: undefined
+                           },
 "move_opportunity":
 { Args: { "p_opportunity_id": number,"p_stage_id": number }; Returns: undefined
                            },
 "offer_publish":
-{ Args: { "p_disclosure_document_id": number,"p_no_disclosure_reason": string,"p_offer_id": number }; Returns: undefined
+{ Args: { "p_disclosure_document_id": number,"p_expires_at"?: string,"p_no_disclosure_reason": string,"p_offer_id": number,"p_token_hash"?: string }; Returns: boolean
                            },
 "package_check":
 { Args: { "p_issuer"?: string,"p_lender_id": number,"p_opportunity_id": number,"p_product": string }; Returns: Json
@@ -1461,6 +1467,9 @@ isOneToOne: false
                            },
 "set_member_role":
 { Args: { "p_client_ids"?: (number)[],"p_member_id": number,"p_role": string }; Returns: undefined
+                           },
+"stip_ask_client":
+{ Args: { "p_due_at": string,"p_expires_at": string,"p_stip_id": number,"p_token_hash": string }; Returns: boolean
                            },
 "submission_mark_sent":
 { Args: { "p_document_ids": (number)[],"p_field_keys": (string)[],"p_submission_id": number }; Returns: undefined

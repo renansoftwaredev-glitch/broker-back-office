@@ -15,13 +15,13 @@ test("the ten module keys are exactly the ones the packs use", () => {
   expect(MODULE_KEYS.at(-1)).toBe("lender_hub");
 });
 
-test("the lender hub is planned until lender matching ships", () => {
-  expect(MODULES.lender_hub).toEqual({ name: "Lender matching, submissions and commissions", roadmap: "lender matching", status: "planned", delivered_on: null, evidence: null });
-  expect(moduleStatusText(MODULES.lender_hub)).toBe("Coming with lender matching");
+test("the lender hub is live once lender matching ships (Funding Task 25), delivered by Trifecta with the matcher as evidence", () => {
+  expect(MODULES.lender_hub).toEqual({ name: "Lender matching, submissions and commissions", roadmap: "lender matching", status: "live", delivered_on: "trifecta", evidence: "src/lib/funding/match.ts" });
+  expect(moduleStatusText(MODULES.lender_hub)).toBe("Live");
 });
 
-test("only crm is live at the start, delivered by Trifecta", () => {
-  expect(MODULE_KEYS.filter((k) => MODULES[k].status === "live")).toEqual(["crm"]);
+test("only crm and the lender hub are live, delivered by Trifecta", () => {
+  expect(MODULE_KEYS.filter((k) => MODULES[k].status === "live")).toEqual(["crm", "lender_hub"]);
   expect(MODULES.crm.delivered_on).toBe("trifecta");
 });
 

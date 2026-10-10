@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useId, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { Collapsible } from "@/components/collapsible";
 import { LenderStatusText } from "@/components/funding/lender-form";
 import { FormError, TextField } from "@/components/text-field";
@@ -110,6 +110,12 @@ function PackageForm({ row, opportunityId, product, card, onPackaged }: { row: M
   const [ackError, setAckError] = useState<string | null>(null);
   const problemsRef = useRef<HTMLDivElement>(null);
   const ackRef = useRef<HTMLInputElement>(null);
+  // The list takes focus once React has put it on the page. A requestAnimationFrame from the submit handler could run before React
+  // commits the update (its scheduler posts the work as a task, and a frame may come first), and then there was nothing to focus yet: the
+  // e2e failure of Task 24 and the Task 25 gate, reproduced by delaying the scheduler.
+  useEffect(() => {
+    if (problems.length > 0) problemsRef.current?.focus();
+  }, [problems]);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -127,7 +133,6 @@ function PackageForm({ row, opportunityId, product, card, onPackaged }: { row: M
     if (!check) return;
     if (!check.ok) {
       setProblems(check.problems.map((p) => p.message));
-      requestAnimationFrame(() => problemsRef.current?.focus());
       return;
     }
     const channel = String(data.get(`${id}-channel`) ?? "portal") as PackageChannel;

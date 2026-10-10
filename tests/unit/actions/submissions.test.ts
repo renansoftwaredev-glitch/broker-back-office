@@ -7,6 +7,7 @@ vi.mock("@/lib/supabase/server", async () => {
   return { createServerSupabase: async () => fake.client() };
 });
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
+vi.mock("server-only", () => ({})); // the stips list shows a new link with the link panel's box, whose actions reach link.ts
 // The vault's open (Task 8) needs the KEK and Storage; the panels only name it.
 vi.mock("@/lib/actions/vault", () => ({ openVaultItem: vi.fn() }));
 
@@ -244,7 +245,7 @@ describe("the chosen lender and the next lenders", () => {
   test("the newest open submission's lender, with its rules for that product; documents judged against its list", () => {
     const subs = [{ lender_id: 7, product: "Personal loan", status: "packaged" }, { lender_id: 8, product: "Personal loan", status: "submitted" }];
     expect(chosenLender(subs, lenders, [statement])).toEqual({
-      lender: { name: "Personal Lender (Demo)", max_dti_bp: 4000, min_annual_income_cents: 6_000_000 },
+      lender: { id: 7, name: "Personal Lender (Demo)", max_dti_bp: 4000, min_annual_income_cents: 6_000_000 }, // the id: the soft pull it names (Task 25 carry 11)
       documents: { ready: false, missing: ["Tax return"] },
     });
     expect(chosenLender(subs, lenders, [statement, taxReturn])?.documents).toEqual({ ready: true, missing: [] });
@@ -253,7 +254,7 @@ describe("the chosen lender and the next lenders", () => {
 
   test("a lender that lists no documents leaves them not judged (null), never ready; closed submissions choose no lender", () => {
     expect(chosenLender([{ lender_id: 8, product: "Personal loan", status: "submitted" }], lenders, [])).toEqual({
-      lender: { name: "Plain Lender (Demo)", max_dti_bp: 3600, min_annual_income_cents: null },
+      lender: { id: 8, name: "Plain Lender (Demo)", max_dti_bp: 3600, min_annual_income_cents: null },
       documents: { ready: null, missing: [] },
     });
     const closed = ["declined", "funded", "withdrawn"].map((status) => ({ lender_id: 7, product: "Personal loan", status }));
@@ -397,10 +398,10 @@ describe("the package", () => {
 describe("SubmissionsPanel", () => {
   const row = (o: Partial<SubmissionRow>): SubmissionRow => ({
     id: 61, lender: "Example Capital (Demo)", product: "Merchant cash advance", channel: "portal", status: "packaged", packaged: "Oct 10, 2026, 9:00 AM CDT", sent: null,
-    pack: null, ...o,
+    pack: null, decline: null, clocks: [], stips: [], offers: [], ...o, // Task 25: tests/unit/funding/offers.test.ts
   });
   const render = (rows: SubmissionRow[]) =>
-    renderToStaticMarkup(createElement(SubmissionsPanel, { business: "Acme Bakery LLC", answers, canOpen: true, rows }));
+    renderToStaticMarkup(createElement(SubmissionsPanel, { business: "Acme Bakery LLC", answers, canOpen: true, rows, disclosures: [], names: { business: "Trifecta Funding", firstName: "Robin" } }));
 
   test("each submission's status in words, and Withdraw only while the status allows it (FR46)", () => {
     const statuses = Object.keys(SUBMISSION_STATUS_WORDS);

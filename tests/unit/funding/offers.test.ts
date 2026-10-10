@@ -1,0 +1,475 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+// Decisions, stips and offers on a funding deal, and the client's offers on the link (Funding Task 25, spec §5.6, §7; rulings FR47, FR48).
+vi.mock("server-only", () => ({}));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
+vi.mock("@/lib/supabase/server", async () => {
+  const { fake } = await import("../actions/fake-supabase");
+  return { createServerSupabase: async () => fake.client() };
+});
+const admin = vi.hoisted(() => ({ client: null as unknown }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => admin.client }));
+// The vault's KEK and Storage: the route only asks them for the data key and a signed URL.
+vi.mock("@/lib/vault/server", () => ({
+  openDataKey: vi.fn(async () => new Uint8Array(32).fill(7)),
+  signedDownload: vi.fn(async (clientId: number, path: string) => `https://storage.test/${clientId}/${path.split("/")[1]}?signed`),
+}));
+
+import { POST as offersRoute } from "@/app/(public)/d/[token]/offers/route";
+import { LinkPage } from "@/components/funding/link-page";
+import { askClientForStip, deleteStip, publishOffer, saveOffer, saveStip, setSubmissionStatus } from "@/lib/actions/offers";
+import { CODE_MESSAGES } from "@/lib/actions/common";
+import { claimProblems } from "@/lib/funding/claims";
+import {
+  CHOICE_FIRST, clocks, comparisonRows, computedTotalCost, DECLINE_CODE_WORDS, NO_DISCLOSURE_WORDS, OFFER_WORDS, type OfferFigures, offerView,
+  STIP_STATUS_WORDS, stipDeletable,
+} from "@/lib/funding/offers";
+import { LINK_COPY } from "@/lib/funding/templates";
+import { isLinkToken, tokenHash } from "@/lib/proposals/token";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { toBase64 } from "@/lib/vault/crypto";
+import { documentContext } from "@/lib/vault/files";
+import { linkView } from "@/lib/vault/link";
+import type { Database } from "@/lib/database.types";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { fake, FakeSupabase } from "../actions/fake-supabase";
+
+const NONE: OfferFigures = {
+  amount_cents: null, net_disbursed_cents: null, total_repayment_cents: null, term_months: null, payment_cents: null, payment_frequency: null, fees_text: null,
+  prepayment_text: null, personal_guarantee: null, collateral_text: null, holdback_text: null, rate_text: null, expires_on: null,
+};
+// a merchant cash advance as a lender states it: no term, a factor and a holdback in its own words
+const MCA: OfferFigures = {
+  ...NONE, amount_cents: 5_000_000, net_disbursed_cents: 4_850_000, total_repayment_cents: 6_000_000, payment_frequency: "Daily, business days",
+  holdback_text: "10% of daily card sales", rate_text: "1.20 factor", fees_text: "Origination 3%", personal_guarantee: true, expires_on: "2026-10-30",
+};
+const textOf = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/\s+/g, " ");
+
+beforeEach(() => {
+  fake.reset();
+  vi.restoreAllMocks();
+});
+
+// ---------------------------------------------------------------- the figures (pure)
+
+test("total cost is computed from the lender's figures and labelled computed", () =>
+  expect(computedTotalCost({ total_repayment_cents: 6_000_000, net_disbursed_cents: 4_850_000 } as OfferFigures)).toEqual({ value: 1_150_000, label: "computed" }));
+
+test("no total cost unless both figures it needs are stated", () => {
+  expect(computedTotalCost({ ...MCA, net_disbursed_cents: null })).toBeNull();
+  expect(computedTotalCost({ ...MCA, total_repayment_cents: null })).toBeNull();
+  expect(computedTotalCost({ ...NONE, total_repayment_cents: 0, net_disbursed_cents: 0 })).toEqual({ value: 0, label: "computed" });
+});
+
+test("the comparison keeps the lender's text unchanged and says not stated for a missing figure", () => {
+  const rows = comparisonRows([MCA, NONE]);
+  const at = (label: string) => rows.find((r) => r.label === label)!;
+  expect(at(LINK_COPY.figureHoldback).values).toEqual(["10% of daily card sales", LINK_COPY.notStated]);
+  expect(at(LINK_COPY.figureRate).values).toEqual(["1.20 factor", LINK_COPY.notStated]);
+  expect(at(LINK_COPY.figureFees).values).toEqual(["Origination 3%", LINK_COPY.notStated]);
+  expect(at(LINK_COPY.figureAmount).values).toEqual(["$50,000.00", LINK_COPY.notStated]);
+  expect(at(LINK_COPY.figureTotalRepayment).values).toEqual(["$60,000.00", LINK_COPY.notStated]);
+  expect(at(LINK_COPY.figureTerm).values).toEqual([LINK_COPY.notStated, LINK_COPY.notStated]); // an MCA states no term: never filled in
+  expect(at(LINK_COPY.figureGuarantee).values).toEqual([LINK_COPY.yes, LINK_COPY.notStated]);
+  expect(at(LINK_COPY.figureExpires).values).toEqual(["Oct 30, 2026", LINK_COPY.notStated]);
+  expect(comparisonRows([{ ...NONE, term_months: 1 }, { ...NONE, term_months: 18, personal_guarantee: false }]).find((r) => r.label === LINK_COPY.figureTerm)!.values).toEqual([
+    `1 ${LINK_COPY.monthUnit}`,
+    `18 ${LINK_COPY.monthsUnit}`,
+  ]);
+});
+
+test("Total cost (computed) is the only computed row, last, and nothing computes an APR or a rate the lender did not state", () => {
+  const rows = comparisonRows([MCA, NONE]);
+  expect(rows.filter((r) => r.computed)).toEqual([{ label: LINK_COPY.figureTotalCost, values: ["$11,500.00", null], computed: true }]);
+  expect(rows.at(-1)!.computed).toBe(true);
+  expect(LINK_COPY.figureTotalCost).toBe("Total cost (computed)");
+  const words = JSON.stringify(rows);
+  expect(words).not.toMatch(/APR|annual percentage|interest/i);
+  expect(rows.find((r) => r.label === LINK_COPY.figureRate)!.values).toEqual(["1.20 factor", LINK_COPY.notStated]); // as stated, never worked out
+});
+
+test("every figure label comes from LINK_COPY, and each passes the claims check", () => {
+  const labels = new Set<string>(Object.values(LINK_COPY));
+  for (const row of comparisonRows([MCA])) {
+    expect(labels.has(row.label), row.label).toBe(true);
+    expect(claimProblems(row.label)).toEqual([]);
+  }
+});
+
+test("offerView: the lender, whether a disclosure comes first, the figures in order and the client's choice", () => {
+  const view = offerView({ ...MCA, id: 9, lender: "Example Capital (Demo)", disclosure_document_id: 31, client_choice: null });
+  expect(view).toMatchObject({ id: 9, lender: "Example Capital (Demo)", hasDisclosure: true, choice: null });
+  expect(view.figures.map((f) => f.label)).toEqual(comparisonRows([MCA]).map((r) => r.label));
+  expect(view.figures.at(-1)).toEqual({ label: LINK_COPY.figureTotalCost, value: "$11,500.00" });
+  expect(offerView({ ...NONE, id: 2, lender: "L", disclosure_document_id: null, client_choice: "declined" })).toMatchObject({
+    hasDisclosure: false,
+    choice: "declined",
+    figures: expect.arrayContaining([{ label: LINK_COPY.figureTotalCost, value: LINK_COPY.notComputed }]),
+  });
+});
+
+// ---------------------------------------------------------------- clocks (carry 10)
+
+test("clocks: submit to decision and offer to funded in whole days from the stored times; a closed span never reads today", () => {
+  const now = new Date("2027-06-01T00:00:00Z"); // long after: a closed span must not grow with it
+  const closed = { status: "funded", submitted_at: "2026-10-01T15:00:00Z", decided_at: "2026-10-04T14:59:00Z", offer_at: "2026-10-04T14:59:00Z", funded_at: "2026-10-11T16:00:00Z" };
+  expect(clocks(closed, now)).toEqual(["Submit to decision: 2 days", "Offer to funded: 7 days"]);
+  const open = { status: "offer", submitted_at: "2026-10-01T15:00:00Z", decided_at: "2026-10-02T15:00:00Z", offer_at: "2026-10-02T15:00:00Z", funded_at: null };
+  expect(clocks(open, new Date("2026-10-03T16:00:00Z"))).toEqual(["Submit to decision: 1 day", "Offer to funded: 1 day so far"]);
+  expect(clocks({ ...open, status: "in_underwriting", decided_at: null, offer_at: null }, new Date("2026-10-01T16:00:00Z"))).toEqual(["Submit to decision: 0 days so far"]);
+  // nothing for a package never sent, and no running clock once a submission is closed without the end time
+  expect(clocks({ ...open, status: "packaged", submitted_at: null, decided_at: null, offer_at: null }, now)).toEqual([]);
+  expect(clocks({ ...open, status: "withdrawn", decided_at: null, offer_at: null }, now)).toEqual([]);
+  expect(clocks({ ...open, status: "declined" }, now)).toEqual(["Submit to decision: 1 day"]);
+});
+
+test("every word the staff screens show for stips, declines, reasons and offers passes the claims check", () => {
+  for (const list of [STIP_STATUS_WORDS, DECLINE_CODE_WORDS, NO_DISCLOSURE_WORDS, OFFER_WORDS]) for (const words of Object.values(list)) expect(claimProblems(words), words).toEqual([]);
+  expect(CHOICE_FIRST).toBe("Record the client's choice first: they choose the offer on their link.");
+});
+
+test("a stip may be deleted only while its request is still only asked (the database's rule, Task 23 M2)", () => {
+  expect(stipDeletable(null)).toBe(true);
+  expect(stipDeletable({ status: "needed", vault_document_id: null })).toBe(true);
+  expect(stipDeletable({ status: "needed", vault_document_id: 4 })).toBe(false); // a file begun
+  for (const status of ["received", "accepted", "replace"]) expect(stipDeletable({ status, vault_document_id: 4 })).toBe(false);
+});
+
+// ---------------------------------------------------------------- the actions
+
+const funding = () => fake.ok("clients.select", { pack_key: "funding" });
+const failure = (code: string, message = `raw database text for ${code}`) => ({ code, message });
+
+describe("setSubmissionStatus", () => {
+  test("a decline needs its reason code before anything is called; only a decline sends one", async () => {
+    expect(await setSubmissionStatus({ submission_id: 61, status: "declined", decline_code: null })).toMatchObject({
+      ok: false,
+      fieldErrors: { decline_code: "Choose why the lender declined" },
+    });
+    expect(fake.calls).toEqual([]);
+    fake.ok("submissions.select", { client_id: 7, status: "submitted" });
+    funding();
+    expect(await setSubmissionStatus({ submission_id: 61, status: "declined", decline_code: "credit" })).toEqual({ ok: true, data: { id: 61 } });
+    expect(fake.one("rpc.submission_set_status").payload).toEqual({ p_submission_id: 61, p_status: "declined", p_decline_code: "credit" });
+    fake.reset();
+    fake.ok("submissions.select", { client_id: 7, status: "submitted" });
+    funding();
+    await setSubmissionStatus({ submission_id: 61, status: "offer", decline_code: "credit" });
+    expect(fake.one("rpc.submission_set_status").payload).toEqual({ p_submission_id: 61, p_status: "offer", p_decline_code: null });
+  });
+
+  test("FR47: accepted before the client's choice says so; any other refused move is said in status words, never the database's text", async () => {
+    fake.ok("submissions.select", { client_id: 7, status: "offer" });
+    funding();
+    fake.fail("rpc.submission_set_status", failure("22023", CHOICE_FIRST));
+    expect(await setSubmissionStatus({ submission_id: 61, status: "accepted", decline_code: null })).toEqual({ ok: false, error: CHOICE_FIRST });
+    fake.fail("rpc.submission_set_status", failure("22023", "A submission cannot go from offer to funded."));
+    expect(await setSubmissionStatus({ submission_id: 61, status: "funded", decline_code: null })).toEqual({
+      ok: false,
+      error: "This submission cannot go from Offer received to Funded.",
+    });
+  });
+
+  test("a submission the caller cannot see, or of another pack, is refused before the function is called", async () => {
+    fake.ok("submissions.select", null);
+    expect(await setSubmissionStatus({ submission_id: 61, status: "offer", decline_code: null })).toEqual({ ok: false, error: "Submission not found." });
+    fake.ok("submissions.select", { client_id: 7, status: "submitted" });
+    fake.ok("clients.select", { pack_key: "credit-repair" });
+    expect(await setSubmissionStatus({ submission_id: 61, status: "offer", decline_code: null })).toEqual({
+      ok: false,
+      error: "Lender submissions are for deals of clients on the funding pack.",
+    });
+    expect(fake.all("rpc.submission_set_status")).toEqual([]);
+  });
+});
+
+describe("stips", () => {
+  test("saveStip adds a stip to the submission's client, and an edit sends only its own fields", async () => {
+    fake.ok("submissions.select", { client_id: 7, status: "stips_requested" });
+    funding();
+    fake.ok("submission_stips.insert", [{ id: 5 }]);
+    expect(await saveStip({ submission_id: 61, title: "  Voided check ", due_on: "2026-10-15" })).toEqual({ ok: true, data: { id: 5 } });
+    expect(fake.one("submission_stips.insert").payload).toEqual({ client_id: 7, submission_id: 61, title: "Voided check", due_on: "2026-10-15" });
+    fake.ok("submission_stips.update", [{ id: 5 }]);
+    expect(await saveStip({ submission_id: 61, id: 5, title: "Voided check", due_on: "", status: "cleared" })).toEqual({ ok: true, data: { id: 5 } });
+    expect(fake.one("submission_stips.update").payload).toEqual({ title: "Voided check", due_on: null, status: "cleared" });
+    expect(fake.one("submission_stips.update").filters).toEqual(expect.arrayContaining([["eq", "id", 5], ["eq", "submission_id", 61]]));
+  });
+
+  test("saveStip refuses a blank title and a status only the link sets", async () => {
+    expect(await saveStip({ submission_id: 61, title: " ", due_on: "" })).toMatchObject({ ok: false, fieldErrors: { title: "Enter what the lender asks for" } });
+    expect(await saveStip({ submission_id: 61, id: 5, title: "Voided check", due_on: "", status: "asked_of_client" as never })).toMatchObject({ ok: false, fieldErrors: { status: expect.any(String) } });
+    expect(fake.calls).toEqual([]);
+  });
+
+  test("deleteStip: an answered stip says to clear it instead, in words", async () => {
+    fake.ok("submission_stips.select", { client_id: 7 });
+    funding();
+    fake.fail("submission_stips.delete", failure("22023", "The client already sent a file for this condition. Mark it cleared instead."));
+    expect(await deleteStip({ id: 5 })).toEqual({ ok: false, error: "The client already sent a file for this condition. Mark it cleared instead." });
+    fake.ok("submission_stips.delete", [{ id: 5 }]);
+    expect(await deleteStip({ id: 5 })).toEqual({ ok: true, data: { id: 5 } });
+  });
+});
+
+describe("askClientForStip", () => {
+  const stip = (title = "Voided check") => ({
+    id: 5, client_id: 7, title, status: "requested", clients: { name: "Trifecta Funding" },
+    submissions: { opportunity_id: 21, opportunities: { contact_id: 11, owner_user_id: "owner-1" } },
+  });
+
+  test("the title the client will read passes the claims check before anything is written (FC32)", async () => {
+    fake.ok("submission_stips.select", stip("The report from our AI"));
+    funding();
+    expect(await askClientForStip({ stip_id: 5 })).toEqual({ ok: false, error: 'The client reads this title. "AI" names a tool. Client copy names only the business.' });
+    expect(fake.all("rpc.stip_ask_client")).toEqual([]);
+    expect(fake.all("tasks.insert")).toEqual([]);
+  });
+
+  test("on the newest open link: no new link, and the stip message is queued for the deal", async () => {
+    fake.ok("submission_stips.select", stip());
+    funding();
+    fake.ok("rpc.stip_ask_client", false);
+    expect(await askClientForStip({ stip_id: 5 })).toEqual({ ok: true, data: { link: null, unsent: null } });
+    const { payload } = fake.one("rpc.stip_ask_client") as { payload: Record<string, unknown> };
+    expect(payload).toMatchObject({ p_stip_id: 5, p_token_hash: expect.stringMatching(/^\\x[0-9a-f]{64}$/) });
+    expect(Date.parse(String(payload.p_expires_at)) - Date.now()).toBeGreaterThan(13 * 86_400_000);
+    expect(fake.one("tasks.insert").payload).toMatchObject({
+      client_id: 7, contact_id: 11, opportunity_id: 21, assignee_user_id: "owner-1", title: "Send the client: Trifecta Funding needs one more item: Voided check",
+    });
+  });
+
+  test("FC44: with no open link a new one is made, and its path is returned this once; its token is the hash sent", async () => {
+    fake.ok("submission_stips.select", stip());
+    funding();
+    fake.ok("rpc.stip_ask_client", true);
+    const result = await askClientForStip({ stip_id: 5 });
+    if (!result.ok || !result.data.link) throw new Error("expected a new link");
+    const token = result.data.link.replace(/^\/d\//, "");
+    expect(isLinkToken(token)).toBe(true);
+    expect((fake.one("rpc.stip_ask_client").payload as Record<string, unknown>).p_token_hash).toBe(tokenHash(token));
+    expect(JSON.stringify(fake.calls)).not.toContain(token);
+  });
+
+  test("its refusals are said in words; a failed message task after a new link keeps the link and says the task is missing", async () => {
+    fake.ok("submission_stips.select", stip());
+    funding();
+    fake.fail("rpc.stip_ask_client", failure("22023", "This condition was already asked of the client."));
+    expect(await askClientForStip({ stip_id: 5 })).toEqual({ ok: false, error: "This condition was already asked of the client." });
+    fake.fail("rpc.stip_ask_client", failure("22023", "something else"));
+    expect(await askClientForStip({ stip_id: 5 })).toEqual({ ok: false, error: "Could not ask the client. Reload the page and try again." });
+
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    fake.ok("rpc.stip_ask_client", true);
+    fake.fail("tasks.insert", failure("XX000"));
+    const kept = await askClientForStip({ stip_id: 5 });
+    expect(kept).toMatchObject({ ok: true, data: { link: expect.stringMatching(/^\/d\//), unsent: OFFER_WORDS.unsent } });
+    fake.ok("rpc.stip_ask_client", false);
+    expect(await askClientForStip({ stip_id: 5 })).toEqual({ ok: false, error: OFFER_WORDS.unsent });
+  });
+});
+
+describe("offers", () => {
+  const blank = {
+    submission_id: 61, amount: "", net_disbursed: "", total_repayment: "", term_months: "", payment: "", payment_frequency: "", fees_text: "", prepayment_text: "",
+    personal_guarantee: "" as const, collateral_text: "", holdback_text: "", rate_text: "", expires_on: "", basis_amount: "",
+  };
+
+  test("saveOffer stores the lender's figures as typed: dollars as cents, blank as not stated", async () => {
+    fake.ok("submissions.select", { client_id: 7, opportunity_id: 21, status: "offer" });
+    funding();
+    fake.ok("offers.insert", [{ id: 9 }]);
+    const typed = { ...blank, amount: "$50,000", net_disbursed: "48,500.50", total_repayment: "60000", holdback_text: " 10% of daily card sales ", rate_text: "1.20 factor", personal_guarantee: "yes" as const, term_months: "12", basis_amount: "50000" };
+    expect(await saveOffer(typed)).toEqual({ ok: true, data: { id: 9 } });
+    expect(fake.one("offers.insert").payload).toEqual({
+      client_id: 7, submission_id: 61, opportunity_id: 21, amount_cents: 5_000_000, net_disbursed_cents: 4_850_050, total_repayment_cents: 6_000_000, term_months: 12,
+      payment_cents: null, payment_frequency: null, fees_text: null, prepayment_text: null, personal_guarantee: true, collateral_text: null, holdback_text: "10% of daily card sales",
+      rate_text: "1.20 factor", expires_on: null, basis_amount_cents: 5_000_000,
+    });
+  });
+
+  test("saveOffer: a published offer's figures do not change, and a number that is not an amount is a field error", async () => {
+    expect(await saveOffer({ ...blank, amount: "fifty" })).toMatchObject({ ok: false, fieldErrors: { amount: "Enter an amount like 5000 or 5000.50" } });
+    fake.ok("submissions.select", { client_id: 7, opportunity_id: 21, status: "offer" });
+    funding();
+    fake.ok("offers.update", []);
+    expect(await saveOffer({ ...blank, id: 9 })).toEqual({ ok: false, error: "This offer is published: its figures no longer change." });
+  });
+
+  const offerRow = (over: Record<string, unknown> = {}) => ({
+    client_id: 7, opportunity_id: 21, ...MCA, submissions: { lenders: { name: "Example Capital (Demo)" }, opportunities: { contact_id: 11, owner_user_id: null } }, ...over,
+  });
+
+  test("publishOffer: CR023 shows its own message, and nothing is queued", async () => {
+    fake.ok("offers.select", offerRow());
+    funding();
+    fake.fail("rpc.offer_publish", failure("CR023"));
+    expect(await publishOffer({ offer_id: 9, disclosure_document_id: null, no_disclosure_reason: null })).toEqual({ ok: false, error: CODE_MESSAGES.CR023 });
+    expect(fake.all("tasks.insert")).toEqual([]);
+  });
+
+  test("publishOffer: a disclosure and a reason together is a field error; the lender's name and words the client reads pass the claims check", async () => {
+    expect(await publishOffer({ offer_id: 9, disclosure_document_id: 31, no_disclosure_reason: "small_provider" })).toMatchObject({ ok: false, fieldErrors: { no_disclosure_reason: expect.any(String) } });
+    fake.ok("offers.select", offerRow({ submissions: { lenders: { name: "Instant Approval AI Capital" }, opportunities: { contact_id: 11, owner_user_id: null } } }));
+    funding();
+    expect(await publishOffer({ offer_id: 9, disclosure_document_id: 31, no_disclosure_reason: null })).toEqual({
+      ok: false,
+      error: 'The client reads this offer. Lender: "AI" names a tool. Client copy names only the business.',
+    });
+    fake.ok("offers.select", offerRow({ fees_text: "Guaranteed lowest fees" }));
+    expect(await publishOffer({ offer_id: 9, disclosure_document_id: 31, no_disclosure_reason: null })).toMatchObject({ ok: false, error: expect.stringContaining(`${LINK_COPY.figureFees}: "guaranteed" promises a result.`) });
+    expect(fake.all("rpc.offer_publish")).toEqual([]);
+  });
+
+  test("publishOffer: published onto the newest open link (none made) or a new one shown once (carry 3), then the offer message is queued", async () => {
+    fake.ok("offers.select", offerRow());
+    funding();
+    fake.ok("rpc.offer_publish", false);
+    expect(await publishOffer({ offer_id: 9, disclosure_document_id: 31, no_disclosure_reason: null })).toEqual({ ok: true, data: { link: null, unsent: null } });
+    expect(fake.one("rpc.offer_publish").payload).toMatchObject({ p_offer_id: 9, p_disclosure_document_id: 31, p_no_disclosure_reason: null });
+    expect(fake.one("tasks.insert").payload).toMatchObject({ client_id: 7, contact_id: 11, opportunity_id: 21, assignee_user_id: "user-1", title: "Send the client: Your offer is ready to review" });
+
+    fake.reset();
+    fake.ok("offers.select", offerRow());
+    funding();
+    fake.ok("rpc.offer_publish", true);
+    const made = await publishOffer({ offer_id: 9, disclosure_document_id: null, no_disclosure_reason: "small_provider" });
+    if (!made.ok || !made.data.link) throw new Error("expected a new link");
+    expect((fake.one("rpc.offer_publish").payload as Record<string, unknown>).p_token_hash).toBe(tokenHash(made.data.link.slice(3)));
+  });
+
+  test("carry 9: a failed message task leaves the offer published and says so in plain words", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    fake.ok("offers.select", offerRow());
+    funding();
+    fake.ok("rpc.offer_publish", false);
+    fake.fail("tasks.insert", failure("XX000"));
+    expect(await publishOffer({ offer_id: 9, disclosure_document_id: 31, no_disclosure_reason: null })).toEqual({ ok: false, error: OFFER_WORDS.unsent });
+    expect(OFFER_WORDS.unsent).toMatch(/^It is on the client's link, but the task to send them the message was not added/); // the offer stays published
+  });
+});
+
+// ---------------------------------------------------------------- the link: its view, its page and its route
+
+const TOKEN = "Offer_link_fixture_token".padEnd(43, "0");
+const LIVE = { id: 3, client_id: 7, contact_id: 11, opportunity_id: 13, clients: { name: "Hartley Bakery" } };
+const adminFake = new FakeSupabase();
+const asAdmin = () => adminFake.client() as unknown as SupabaseClient<Database>;
+
+test("linkView.offers: the published offers of the link's deal, the disclosure first, the lender's figures and the choice", async () => {
+  adminFake.reset();
+  adminFake.ok("document_requests.select", []);
+  adminFake.ok("offers.select", [
+    { id: 9, ...MCA, disclosure_document_id: 31, client_choice: null, submissions: { lenders: { name: "Example Capital (Demo)" } } },
+    { id: 10, ...NONE, disclosure_document_id: null, client_choice: "accepted", submissions: { lenders: { name: "Sample Funding (Demo)" } } },
+  ]);
+  const view = await linkView(scopedDb(asAdmin(), 7), { linkId: 3, business: "Hartley Bakery", opportunityId: 13 });
+  expect(view.offers.map((o) => [o.id, o.lender, o.hasDisclosure, o.choice])).toEqual([[9, "Example Capital (Demo)", true, null], [10, "Sample Funding (Demo)", false, "accepted"]]);
+  const { filters } = adminFake.one("offers.select");
+  expect(filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "opportunity_id", 13], ["not", "published_at", "is", null]]));
+  expect(JSON.stringify(view)).not.toMatch(/disclosure_document_id|storage|basis/);
+
+  adminFake.reset();
+  adminFake.ok("document_requests.select", []);
+  expect((await linkView(scopedDb(asAdmin(), 7), { linkId: 3, business: "Hartley Bakery", opportunityId: null })).offers).toEqual([]);
+  expect(adminFake.all("offers.select")).toEqual([]); // a link with no deal has no offers
+});
+
+describe("the link page's offers", () => {
+  const offers = [
+    offerView({ ...MCA, id: 9, lender: "Example Capital (Demo)", disclosure_document_id: 31, client_choice: null }),
+    offerView({ ...MCA, id: 10, lender: "Sample Funding (Demo)", disclosure_document_id: null, client_choice: null }),
+    offerView({ ...MCA, id: 11, lender: "Third Lender (Demo)", disclosure_document_id: null, client_choice: "accepted" }),
+  ];
+  const html = renderToStaticMarkup(createElement(LinkPage, { documents: [], authorizations: [], offers }));
+  const article = (lender: string) => html.match(new RegExp(`<article[^>]*>(?:(?!</article>).)*${lender.replace(/[()]/g, "\\$&")}(?:(?!</article>).)*</article>`, "s"))?.[0] ?? "";
+
+  test("Your offers: an offer with a disclosure shows the disclosure first and its figures only after it is opened", () => {
+    expect(html).toContain(`>${LINK_COPY.offers}</h2>`);
+    const first = textOf(article("Example Capital (Demo)"));
+    expect(first).toContain(LINK_COPY.offerDisclosureLead);
+    expect(first).toContain(LINK_COPY.openDisclosure);
+    expect(first).not.toContain("$50,000.00");
+    expect(first).not.toContain(LINK_COPY.chooseOffer);
+  });
+
+  test("an offer with no disclosure shows the lender's figures, the computed total cost, the two choices and that acceptance happens with the lender", () => {
+    const second = textOf(article("Sample Funding (Demo)"));
+    for (const words of ["$50,000.00", "10% of daily card sales", "1.20 factor", LINK_COPY.figureTotalCost, "$11,500.00", LINK_COPY.computedNote, LINK_COPY.chooseOffer, LINK_COPY.declineOffer, LINK_COPY.lenderAcceptance]) {
+      expect(second, words).toContain(words);
+    }
+    expect(article("Sample Funding (Demo)")).toMatch(/<form[^>]*method="post"/);
+  });
+
+  test("a recorded choice is shown, and it cannot be made again", () => {
+    const third = textOf(article("Third Lender (Demo)"));
+    expect(third).toContain(LINK_COPY.chosen);
+    expect(third).not.toContain(LINK_COPY.declineOffer);
+  });
+
+  test("the offers' words pass the claims check", () => expect(claimProblems(textOf(html))).toEqual([]));
+});
+
+describe("POST /d/[token]/offers", () => {
+  const posted = (body: unknown, headers: Record<string, string> = {}) => {
+    const text = typeof body === "string" ? body : JSON.stringify(body);
+    return offersRoute(new Request(`http://localhost:3000/d/${TOKEN}/offers`, { method: "POST", body: text, headers: { "content-length": String(Buffer.byteLength(text)), ...headers } }), {
+      params: Promise.resolve({ token: TOKEN }),
+    });
+  };
+  beforeEach(() => {
+    adminFake.reset();
+    admin.client = adminFake.client();
+  });
+
+  test("disclosure: the open is logged by the database first, then a short-lived URL, the data key and the sealed file's context", async () => {
+    adminFake.ok("document_links.select", LIVE);
+    adminFake.ok("rpc.link_disclosure_open", { document_id: 31, class: "lender_disclosure", storage_path: "7/0b0c0d0e-0000-4000-8000-000000000000", wrapped_key: "d3JhcHBlZA==", kek_version: "v1" });
+    const response = await posted({ offerId: 9, action: "disclosure" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({
+      url: "https://storage.test/7/0b0c0d0e-0000-4000-8000-000000000000?signed",
+      key: toBase64(new Uint8Array(32).fill(7)),
+      context: toBase64(documentContext(31, "lender_disclosure")),
+    });
+    expect(adminFake.one("rpc.link_disclosure_open").payload).toEqual({ p_client_id: 7, p_token_hash: tokenHash(TOKEN), p_offer_id: 9 });
+  });
+
+  test("choose: the choice with the browser's user agent; the database's refusals are the page's own words or Not found", async () => {
+    adminFake.ok("document_links.select", LIVE);
+    adminFake.ok("rpc.link_offer_choice", null);
+    const response = await posted({ offerId: 9, action: "choose", choice: "accepted" }, { "user-agent": "Test browser 1.0" });
+    expect(await response.json()).toEqual({ ok: true });
+    expect(adminFake.one("rpc.link_offer_choice").payload).toEqual({ p_client_id: 7, p_token_hash: tokenHash(TOKEN), p_offer_id: 9, p_choice: "accepted", p_user_agent: "Test browser 1.0" });
+
+    adminFake.fail("rpc.link_offer_choice", failure("22023", "Open the disclosure first."));
+    let refused = await posted({ offerId: 9, action: "choose", choice: "declined" });
+    expect([refused.status, await refused.json()]).toEqual([400, { error: LINK_COPY.choiceFirst }]);
+    adminFake.fail("rpc.link_offer_choice", failure("22023", "This offer's choice is already recorded."));
+    refused = await posted({ offerId: 9, action: "choose", choice: "declined" });
+    expect([refused.status, await refused.json()]).toEqual([400, { error: LINK_COPY.choiceOnce }]);
+    adminFake.fail("rpc.link_offer_choice", failure("22023", "offer not found"));
+    refused = await posted({ offerId: 9, action: "choose", choice: "declined" });
+    expect([refused.status, await refused.json()]).toEqual([404, { error: "Not found" }]);
+  });
+
+  test("a body that is not an offer action, a dead link, an offer the database refuses, or a body too large: Not found, and nothing logs the token", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    adminFake.ok("document_links.select", LIVE);
+    for (const body of [{ offerId: 9 }, { offerId: "9", action: "disclosure" }, { offerId: 9, action: "choose", choice: "maybe" }, { offerId: 0, action: "disclosure" }, "x"]) {
+      expect((await posted(body)).status, JSON.stringify(body)).toBe(404);
+    }
+    adminFake.fail("rpc.link_disclosure_open", failure("22023", "offer not found"));
+    expect((await posted({ offerId: 9, action: "disclosure" })).status).toBe(404);
+    adminFake.ok("document_links.select", null);
+    expect((await posted({ offerId: 9, action: "disclosure" })).status).toBe(404);
+    adminFake.reset();
+    const big = JSON.stringify({ offerId: 9, action: "disclosure", padding: "x".repeat(5000) });
+    expect((await posted(big)).status).toBe(404);
+    expect(adminFake.calls).toEqual([]); // not even looked up
+    expect(JSON.stringify(log.mock.calls)).not.toContain(TOKEN);
+  });
+});

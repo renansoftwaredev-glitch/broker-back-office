@@ -5,6 +5,7 @@ import { TaskForm } from "@/components/contact-forms";
 import { Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { LenderMatchPanel } from "@/components/funding/lender-match-panel";
 import { LinkPanel } from "@/components/funding/link-panel";
+import { OfferComparison } from "@/components/funding/offer-comparison";
 import { ReadinessCard } from "@/components/funding/readiness-card";
 import { SubmissionsPanel } from "@/components/funding/submissions-panel";
 import { type TradelineRow, TradelinesPanel } from "@/components/funding/tradelines-panel";
@@ -18,6 +19,7 @@ import { type AuthKind, givenGrants } from "@/lib/funding/authorizations";
 import { dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
 import { programHref } from "@/lib/funding/lenders";
 import { matchLenders } from "@/lib/funding/match";
+import { clocks, declineWords, NO_DISCLOSURE_WORDS, stipDeletable } from "@/lib/funding/offers";
 import { READINESS_PIPELINES, READINESS_WORDS } from "@/lib/funding/readiness";
 import { CARD_PRODUCTS, chosenLender, matchRows, nextLenders, packageAnswers, packageDocuments, requiredDocuments } from "@/lib/funding/submissions";
 import { BUSINESS_CREDIT, type Bureau, TIER2_STAGE, tier2Lock, type TradelineType, verifiedCount } from "@/lib/funding/tradelines";
@@ -26,7 +28,7 @@ import { canManageBilling, getClient, getClientPowers, getMemberRoles, getUserId
 import { loadReadiness } from "@/lib/data/readiness";
 import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
-import { contactName, formatDateTime, formatMoney } from "@/lib/format";
+import { contactName, formatCustomValue, formatDateTime, formatMoney } from "@/lib/format";
 import type { Supabase } from "@/lib/actions/common";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
@@ -168,6 +170,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   );
   const business = one(deal.companies)?.name ?? (contact ? contactName(contact) : deal.name);
   const answers = packageAnswers({ business, contact, fields: fieldDefs, custom, values: dealLenders?.values ?? [] });
+  // Task 25: the clocks read the stored times (a span still open reads now, said "so far"); an offer's disclosure by its file name
+  const now = new Date();
   const submissionRows = submissions.map((s) => ({
     id: s.id,
     lender: lenders.find((l) => l.id === s.lender_id)?.name ?? "A lender",
@@ -178,7 +182,20 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     sent: s.submitted_at ? when(s.submitted_at) : null,
     // a package by portal or email; no other channel is packaged here (an API one is not shown)
     pack: s.status === "packaged" && (s.channel === "portal" || s.channel === "email") ? packageDocuments(documents, requiredDocuments(lenders, s.lender_id, s.product)) : null,
+    decline: declineWords(s.decline_code),
+    clocks: clocks(s, now),
+    stips: s.submission_stips.map(({ document_requests, ...t }) => ({ ...t, deletable: document_requests.every(stipDeletable) })),
+    offers: s.offers.map(({ id, basis_amount_cents, published_at, client_choice, disclosure_document_id, no_disclosure_reason, ...figures }) => ({
+      id,
+      figures,
+      basis_amount_cents,
+      published: published_at !== null,
+      choice: client_choice,
+      disclosure: disclosure_document_id === null ? null : (fileNames.get(disclosure_document_id) ?? "a saved disclosure"),
+      reason: no_disclosure_reason !== null && Object.hasOwn(NO_DISCLOSURE_WORDS, no_disclosure_reason) ? NO_DISCLOSURE_WORDS[no_disclosure_reason as keyof typeof NO_DISCLOSURE_WORDS] : null,
+    })),
   }));
+  const comparison = submissionRows.flatMap((r) => r.offers.map((o, i) => ({ heading: `${r.lender}, offer ${i + 1}`, figures: o.figures })));
   const readinessCard =
     readinessContact === null ? null : await loadReadiness(supabase, clientId, readinessContact, client.timezone, chosenLender(submissions, lenders, documents));
   const proposals = client.pack_key === "ai-agency" && canManageBilling(roles, client.agency_id);
@@ -207,6 +224,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                 ["Status", <StatusBadge key="status" status={deal.status} />], // key: the tuple is an array literal to the lint rule
                 ["Value", formatMoney(deal.value_cents)],
                 ["Contact", contact && deal.contact_id ? <AppLink href={`/clients/${clientId}/contacts/${deal.contact_id}`}>{contactName(contact)}</AppLink> : null],
+                // the Closing stage (spec §4.1): its checklist is the stage's; the date is the funding pack's field
+                ...(stage?.key === "closing" ? [["Expected funding date", formatCustomValue("date", custom.expected_funding_on) || "Not set yet"] as [string, string]] : []),
                 ["Closed", deal.closed_at ? when(deal.closed_at) : "Still open"],
                 ["Added", when(deal.created_at)],
               ]}
@@ -232,7 +251,15 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
 
           {dealLenders && (
             <Section id="lenders" title="Lenders">
-              <SubmissionsPanel business={business} answers={answers} canOpen={!!powers?.vault} rows={submissionRows} />
+              <SubmissionsPanel
+                business={business}
+                answers={answers}
+                canOpen={!!powers?.vault}
+                rows={submissionRows}
+                disclosures={documents.filter((d) => d.class === "lender_disclosure" && d.status === "stored").map(({ id, file_name }) => ({ id, file_name }))}
+                names={{ business: client.name, firstName: contact?.first_name ?? "" }}
+              />
+              {comparison.length > 1 && <OfferComparison offers={comparison} />}
               <LenderMatchPanel
                 opportunityId={id}
                 product={facts.product}

@@ -113,6 +113,15 @@ export const inForce = (grant: AuthorizationRow, rows: AuthorizationRow[]): bool
       (r.revokes_id === grant.id || (r.contact_id === grant.contact_id && r.kind === grant.kind && Date.parse(r.captured_at) > Date.parse(grant.captured_at))),
   );
 
+// Whether a credit-pull grant's scope covers this lender, as package_check reads it (credit_pull_recipients): it names the lender by id,
+// or by name when it names no ids, or names no lender at all. With no lender chosen, any grant covers (Task 25 carry 11).
+export function pullCoversLender(scope: Record<string, unknown>, lender: { id: number; name: string } | null): boolean {
+  if (lender === null) return true;
+  if (Object.hasOwn(scope, "lender_ids")) return Array.isArray(scope.lender_ids) && scope.lender_ids.includes(lender.id);
+  if (Object.hasOwn(scope, "lender_names")) return Array.isArray(scope.lender_names) && scope.lender_names.includes(lender.name);
+  return true;
+}
+
 export type GivenGrant = { id: number; kind: AuthKind; captured_at: string; inForce: boolean };
 
 // The grants to list, newest first, each in force or not (FR25) over all of the contact's rows. On a deal (dealId): its own grants and

@@ -134,8 +134,8 @@ test("the editor's switches cover what the builder renders: every money estimate
   expect(readFileSync("src/components/proposal-editor.tsx", "utf8")).toMatch(/const assumed = renderedEstimates\(pack\?\.roi\.estimates \?\? \[\]\)/);
 });
 
-test("lender_hub estimates are planned until F2 ships: listed, never counted", () => {
-  for (const modules of [MODULES, allButLenderHub]) {
+test("lender_hub estimates are listed, never counted, while the lender hub is planned", () => {
+  for (const modules of [live("crm"), allButLenderHub]) {
     const c = content({ pack: funding, draft: fundingDraft, modules });
     expect(c.money.counted, "counted").toEqual([]);
     expect(c.money.planned.map((e) => [e.key, e.conservative.value, e.base.value, e.base.kind])).toEqual([["partner_share_kept", 250_000, 250_000, "computed"]]); // 10 × $2,000 × 25% × 50%
@@ -145,9 +145,11 @@ test("lender_hub estimates are planned until F2 ships: listed, never counted", (
     expect(c.modules.find((m) => m.key === "lender_hub")).toEqual({ key: "lender_hub", name: "Lender matching, submissions and commissions", status: "planned", delivered_on: null, roadmap: "lender matching" });
     expect(factsCheck(c)).toEqual([]);
   }
-  // Once the lender hub is live (F2), the same estimate is counted.
-  const shipped = content({ pack: funding, draft: fundingDraft, modules: live(...MODULE_KEYS) });
-  expect([shipped.money.counted.map((e) => e.key), shipped.money.total!.base.value, shipped.time!.planned]).toEqual([["partner_share_kept"], 250_000, false]);
+  // The lender hub is live (Funding Task 25): with the real registry the same estimate is counted.
+  for (const modules of [MODULES, live(...MODULE_KEYS)]) {
+    const shipped = content({ pack: funding, draft: fundingDraft, modules });
+    expect([shipped.money.counted.map((e) => e.key), shipped.money.total!.base.value, shipped.time!.planned]).toEqual([["partner_share_kept"], 250_000, false]);
+  }
 });
 
 test("funding's time section is its first time estimate, a product of three inputs that reads Assumption (FC24)", () => {

@@ -4,14 +4,15 @@ import { type FormEvent, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { LINK_MAX_FILE_BYTES } from "@/lib/funding/thresholds";
-import { fromBase64, seal } from "@/lib/vault/crypto";
+import type { OfferView } from "@/lib/funding/offers";
+import { fromBase64, seal, unseal } from "@/lib/vault/crypto";
 import { documentContext, isPlainText, sniffType, type VaultClass } from "@/lib/vault/files";
 import type { LinkAuthorization, LinkDocument, LinkView, ScopeLine } from "@/lib/vault/link";
 
 // The client's half of the document link (/d/<token>, Funding Task 12): what is needed, with an upload for each open item, and each
 // authorization as its own box. Every word comes from LINK_COPY or the records (FC32): a failure, Storage's and the network's included,
 // shows one of the page's own strings, never the error's text. The routes are posted to under the page's own path, so the token is not
-// a prop. Uploaded files are never shown back.
+// a prop. Uploaded files are never shown back; the one file the page shows is an offer's disclosure (Task 25), opened from the vault.
 
 const COPY = new Set<unknown>(Object.values(LINK_COPY));
 
@@ -238,7 +239,110 @@ function AuthorizationBox({ box }: { box: LinkAuthorization }) {
   );
 }
 
-export function LinkPage({ documents, authorizations }: Pick<LinkView, "documents" | "authorizations">) {
+// One published offer (Task 25, FR48): an offer with a disclosure shows the disclosure first, and its figures and the choice only once
+// the client opened it (the database also refuses a choice before that). The disclosure is unsealed here, from a 60-second URL, and shown
+// in the page and in a new tab. "I choose this offer" or "Not for me" records the choice once; acceptance itself happens with the lender.
+function OfferItem({ offer }: { offer: OfferView }) {
+  const [disclosure, setDisclosure] = useState<{ url: string; type: string } | null>(null);
+  const [choice, setChoice] = useState(offer.choice);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const picked = useRef<"accepted" | "declined">("accepted");
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const id = `offer-${offer.id}`;
+  const figuresShown = !offer.hasDisclosure || disclosure !== null || choice !== null;
+
+  async function openDisclosure() {
+    setBusy(true);
+    setError(null);
+    try {
+      const answer = await post("/offers", { offerId: offer.id, action: "disclosure" }, LINK_COPY.disclosureFailed);
+      if (!answer.ok) return setError(answer.message);
+      const { url, key, context } = answer.data as { url: string; key: string; context: string };
+      const file = await fetch(url, { cache: "no-store" });
+      if (!file.ok) return setError(LINK_COPY.disclosureFailed);
+      const plain = await unseal(fromBase64(key), new Uint8Array(await file.arrayBuffer()), fromBase64(context));
+      const type = sniffType(plain.subarray(0, 16)) ?? "application/octet-stream";
+      setDisclosure({ url: URL.createObjectURL(new Blob([plain as Uint8Array<ArrayBuffer>], { type })), type });
+    } catch {
+      setError(LINK_COPY.disclosureFailed); // never the network's or the crypto's own text
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onChoose(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    const answer = await post("/offers", { offerId: offer.id, action: "choose", choice: picked.current }, LINK_COPY.choiceFailed).catch(() => ({
+      ok: false as const,
+      message: LINK_COPY.choiceFailed,
+    }));
+    setBusy(false);
+    if (!answer.ok) return setError(answer.message);
+    setChoice(picked.current);
+    titleRef.current?.focus(); // the form goes away with the button that had focus
+  }
+
+  return (
+    <article aria-labelledby={`${id}-title`} className="card flex min-w-0 flex-col gap-3 p-4">
+      <h3 ref={titleRef} id={`${id}-title`} tabIndex={-1} className="font-medium">
+        {offer.lender}
+      </h3>
+      {offer.hasDisclosure && (
+        <div className="flex flex-col gap-2">
+          <p className="text-sm">{LINK_COPY.offerDisclosureLead}</p>
+          {disclosure ? (
+            <>
+              {disclosure.type === "application/pdf" && <iframe src={disclosure.url} title={LINK_COPY.disclosureFrame} className="h-[70vh] w-full rounded-md border" />}
+              {(disclosure.type === "image/jpeg" || disclosure.type === "image/png") && (
+                // eslint-disable-next-line @next/next/no-img-element -- a blob of the unsealed file: there is nothing for the image optimizer to fetch
+                <img src={disclosure.url} alt={LINK_COPY.disclosureFrame} className="max-w-full rounded-md border" />
+              )}
+              <a href={disclosure.url} target="_blank" rel="noopener" className="w-fit text-sm font-medium underline underline-offset-4">
+                {LINK_COPY.disclosureTab}
+              </a>
+            </>
+          ) : (
+            <div>
+              <Button type="button" disabled={busy} onClick={openDisclosure}>
+                {LINK_COPY.openDisclosure}
+                <span className="sr-only">{`: ${offer.lender}`}</span>
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+      {figuresShown && (
+        <>
+          <Lines lines={offer.figures} />
+          <p className="meta">{LINK_COPY.computedNote}</p>
+        </>
+      )}
+      {figuresShown && choice === null && (
+        <form method="post" onSubmit={onChoose} noValidate className="flex flex-col gap-2">
+          <p className="text-sm">{LINK_COPY.lenderAcceptance}</p>
+          <div className="flex flex-wrap gap-3">
+            <Button type="submit" disabled={busy} onClick={() => (picked.current = "accepted")}>
+              {LINK_COPY.chooseOffer}
+              <span className="sr-only">{`: ${offer.lender}`}</span>
+            </Button>
+            <Button type="submit" variant="outline" disabled={busy} onClick={() => (picked.current = "declined")}>
+              {LINK_COPY.declineOffer}
+              <span className="sr-only">{`: ${offer.lender}`}</span>
+            </Button>
+          </div>
+        </form>
+      )}
+      <p role="status" className={error ? "text-sm text-destructive" : "text-sm font-medium"}>
+        {error ?? (choice === "accepted" ? LINK_COPY.chosen : choice === "declined" ? LINK_COPY.declinedOffer : "")}
+      </p>
+    </article>
+  );
+}
+
+export function LinkPage({ documents, authorizations, offers }: Pick<LinkView, "documents" | "authorizations" | "offers">) {
   return (
     <div className="mt-8 flex flex-col gap-10">
       {documents.length > 0 && (
@@ -261,6 +365,16 @@ export function LinkPage({ documents, authorizations }: Pick<LinkView, "document
           <p className="text-sm">{LINK_COPY.authorizationLead}</p>
           {authorizations.map((box) => (
             <AuthorizationBox key={box.requestId} box={box} />
+          ))}
+        </section>
+      )}
+      {offers.length > 0 && (
+        <section aria-labelledby="link-offers" className="flex flex-col gap-4">
+          <h2 id="link-offers" className="section-title">
+            {LINK_COPY.offers}
+          </h2>
+          {offers.map((offer) => (
+            <OfferItem key={offer.id} offer={offer} />
           ))}
         </section>
       )}

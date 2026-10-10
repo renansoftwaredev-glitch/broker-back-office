@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(175);
+select plan(226);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -167,7 +167,7 @@ select is(
   (select count(*) from pg_proc p
    where p.oid in ('public.package_check(bigint, bigint, text, text)'::regprocedure, 'public.submission_package(bigint, bigint, text, text, text, boolean)'::regprocedure,
                    'public.submission_mark_sent(bigint, bigint[], text[])'::regprocedure, 'public.submission_set_status(bigint, text, text)'::regprocedure,
-                   'public.offer_publish(bigint, bigint, text)'::regprocedure)
+                   'public.offer_publish(bigint, bigint, text, bytea, timestamptz)'::regprocedure)
      and p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig @> array['search_path=""'] and p.provolatile = 'v'
      and not has_function_privilege('anon', p.oid, 'execute') and has_function_privilege('authenticated', p.oid, 'execute')),
   5::bigint, 'the five submission functions are volatile security definer, owned by postgres, with an empty search_path, for members only');
@@ -178,6 +178,24 @@ select is(
   array[false, false, false, false, false, false], 'no API role executes the private helpers');
 select is(public.authorization_scope_keys('credit_pull'), array['lender_ids', 'lender_names', 'pull_type'],
   'a credit-pull request may name the lenders that check (Task 24, carry 5)');
+-- Task 25
+select is(
+  (select count(*) from pg_proc p
+   where p.oid in ('public.link_disclosure_open(bigint, bytea, bigint)'::regprocedure, 'public.link_offer_choice(bigint, bytea, bigint, text, text)'::regprocedure)
+     and p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig @> array['search_path=""'] and p.provolatile = 'v'
+     and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')
+     and has_function_privilege('service_role', p.oid, 'execute')),
+  2::bigint, 'the link''s offer functions are volatile postgres-owned definers (FC1: they read the vault''s keys), for the link''s service role only');
+select ok((select not p.prosecdef and p.proconfig @> array['search_path=""'] and not has_function_privilege('anon', p.oid, 'execute')
+                  and has_function_privilege('authenticated', p.oid, 'execute')
+           from pg_proc p where p.oid = 'public.stip_ask_client(bigint, bytea, timestamptz, timestamptz)'::regprocedure),
+  'stip_ask_client is a member invoker with an empty search_path: it writes only what members may write');
+select is(to_regprocedure('public.offer_publish(bigint, bigint, text)'), null, 'offer_publish always takes the token of a link it may make (carry 3)');
+select is(
+  (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
+   from unnest(array['private.stip_request_received()', 'private.document_link_reminder_sync()']) f,
+        unnest(array['anon', 'authenticated', 'service_role']) r),
+  array[false, false, false, false, false, false], 'no API role executes the stip and reminder triggers');
 
 -- ---------------------------------------------------------------- owner M (MFA done): the check
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
@@ -443,10 +461,20 @@ select throws_ok($$select submission_set_status(s1, 'funded', null) from s$$, '2
 reset role;
 update submissions set decided_at = '2026-01-02 10:00+00' where id = (select s1 from s);
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
-select lives_ok($$select submission_set_status(s1, 'accepted', null) from s$$, 'the offer is accepted');
+-- FR47 (Task 25): the client's choice comes first; the link records it (link_offer_choice, at the end of this file), as the superuser here
+select throws_ok($$select submission_set_status(s1, 'accepted', null) from s$$, '22023',
+  'Record the client''s choice first: they choose the offer on their link.', 'accepted needs the client''s choice on record first (FR47)');
+reset role;
+insert into offers (client_id, submission_id, opportunity_id, published_at, no_disclosure_reason, client_choice, chosen_at)
+  select a, s1, deal, now(), 'small_provider', 'accepted', now() from fx, s;
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select lives_ok($$select submission_set_status(s1, 'accepted', null) from s$$, 'the offer is accepted once the client chose it');
 select lives_ok($$select submission_set_status(s1, 'funded', null) from s$$, 'accepted, then funded');
 select is((select status || ':' || (decided_at = '2026-01-02 10:00+00') from submissions where id = (select s1 from s)), 'funded:true',
   'decided_at keeps the first decision');
+select is((select (offer_at = now()) || ':' || (funded_at = now()) || ':' || (submitted_at = now())
+           from submissions where id = (select s1 from s)), 'true:true:true',
+  'the clocks keep when it was sent, when the offer came and when it was funded (Task 25, carry 10)');
 select throws_ok($$select submission_set_status(s1, 'acknowledged', null) from s$$, '22023', 'A submission cannot go from funded to acknowledged.',
   'a funded submission does not go back');
 select throws_ok($$select submission_set_status(s1, 'declined', 'other') from s$$, '22023', 'A submission cannot go from funded to declined.',
@@ -715,6 +743,184 @@ select is((select count(*) from submissions where client_id not in (select id fr
           + (select count(*) from offers where client_id not in (select id from clients)), 0::bigint, 'nothing of theirs is left');
 select is((select count(*) from submission_stips where title = 'Voided check'), 0::bigint,
   'their stips go too, answered ones included: the stip guard lets a client or agency delete through');
+
+-- ---------------------------------------------------------------- Task 25: stips to the link, offers on it, the client's choice
+-- (rulings FR47, FR48; carries 3 to 6). Fixtures, as the superuser: deal_t25 of A (contact ca, no link) with a submission to L1 at Offer,
+-- a stored lender disclosure with its wrapped key, and three unpublished offers ($40,000 for the disclosure, $41,000 for a reason, $42,000
+-- left unpublished); deal_nocontact with no contact; deal_rem (a link comes below) and deal_new (no link), each with a submission at
+-- Offer and stips. Client D, also of agency 1, has a published offer.
+reset role;
+insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, custom)
+  select o.client_id, o.pipeline_id, o.stage_id, case when v.n = 'deal_nocontact' then null else o.contact_id end, v.n, '{"state": "CA", "product": "Term loan"}'
+  from opportunities o, (values ('deal_t25'), ('deal_nocontact'), ('deal_rem'), ('deal_new')) v (n)
+  where o.id = (select deal from fx);
+insert into submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, submitted_at)
+  select o.client_id, o.id, (select l1 from fx), 'Term loan', '{}', 'offer', now() from opportunities o where o.name in ('deal_t25', 'deal_nocontact', 'deal_rem', 'deal_new');
+insert into vault_documents (client_id, opportunity_id, class, file_name, mime, size_bytes, status, source, received_on, storage_path)
+  select client_id, id, 'lender_disclosure', 'lender-disclosure-1.pdf', 'application/pdf', 1, 'stored', 'staff', '2026-10-01', client_id || '/' || gen_random_uuid()
+  from opportunities where name = 'deal_t25';
+-- the data keys of deal_t25's disclosure and of deal's (the other deal's published offer), so only the deal tells them apart
+insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version)
+  select d.client_id, d.id, '\x0102'::bytea, 'v1' from vault_documents d join opportunities o on o.id = d.opportunity_id
+  where o.name = 'deal_t25' or d.id = (select disclosure from fx);
+insert into offers (client_id, submission_id, opportunity_id, amount_cents, net_disbursed_cents, total_repayment_cents)
+  select u.client_id, u.id, u.opportunity_id, v.amount, 3800000, 4800000
+  from submissions u join opportunities o on o.id = u.opportunity_id, (values (4000000), (4100000), (4200000)) v (amount)
+  where o.name = 'deal_t25';
+-- the unpublished one names the disclosure (as the superuser): only its publication is missing
+update offers set disclosure_document_id = (select d.id from vault_documents d join opportunities o on o.id = d.opportunity_id where o.name = 'deal_t25')
+where amount_cents = 4200000;
+insert into offers (client_id, submission_id, opportunity_id, amount_cents)
+  select u.client_id, u.id, u.opportunity_id, 4300000 from submissions u join opportunities o on o.id = u.opportunity_id where o.name = 'deal_nocontact';
+insert into submission_stips (client_id, submission_id, title)
+  select u.client_id, u.id, v.t from submissions u join opportunities o on o.id = u.opportunity_id, (values ('Stip one'), ('Stip two')) v (t) where o.name = 'deal_rem';
+insert into submission_stips (client_id, submission_id, title)
+  select u.client_id, u.id, 'Stip new' from submissions u join opportunities o on o.id = u.opportunity_id where o.name = 'deal_new';
+insert into clients (agency_id, name, pack_key, created_at) select id, 'D', 'funding', now() - interval '1 day' from agencies where name = 'agency-1';
+insert into contacts (client_id, first_name) select id, 'cD' from clients where name = 'D';
+insert into pipelines (client_id, key, name) select id, 'business_funding', 'Business funding' from clients where name = 'D';
+insert into pipeline_stages (client_id, pipeline_id, key, name)
+  select p.client_id, p.id, 'matching', 'Matching' from pipelines p join clients c on c.id = p.client_id where c.name = 'D';
+insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
+  select p.client_id, p.id, s.id, k.id, 'deal_d'
+  from pipelines p join clients c on c.id = p.client_id and c.name = 'D' join pipeline_stages s on s.pipeline_id = p.id join contacts k on k.client_id = c.id;
+insert into lenders (client_id, name, class) select id, 'Lender D (Demo)', 'term' from clients where name = 'D';
+insert into submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, submitted_at)
+  select o.client_id, o.id, l.id, 'Term loan', '{}', 'offer', now() from opportunities o join lenders l on l.client_id = o.client_id where o.name = 'deal_d';
+insert into vault_documents (client_id, opportunity_id, class, file_name, mime, size_bytes, status, source, received_on, storage_path)
+  select client_id, id, 'lender_disclosure', 'lender-disclosure-1.pdf', 'application/pdf', 1, 'stored', 'staff', '2026-10-01', client_id || '/' || gen_random_uuid()
+  from opportunities where name = 'deal_d';
+insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version)
+  select d.client_id, d.id, '\x0102'::bytea, 'v1' from vault_documents d join opportunities o on o.id = d.opportunity_id where o.name = 'deal_d';
+insert into offers (client_id, submission_id, opportunity_id, amount_cents, published_at, disclosure_document_id, disclosure_sent_at)
+  select u.client_id, u.id, u.opportunity_id, 4400000, now(), d.id, now()
+  from submissions u join vault_documents d on d.opportunity_id = u.opportunity_id
+  where u.opportunity_id = (select id from opportunities where name = 'deal_d');
+
+create temp table t as
+select
+  (select id from opportunities where name = 'deal_t25') as deal,
+  (select id from opportunities where name = 'deal_rem') as deal_rem,
+  (select id from opportunities where name = 'deal_new') as deal_new,
+  (select id from submissions where opportunity_id = (select id from opportunities where name = 'deal_t25')) as sub,
+  (select d.id from vault_documents d join opportunities o on o.id = d.opportunity_id where o.name = 'deal_t25') as disclosure,
+  (select d.storage_path from vault_documents d join opportunities o on o.id = d.opportunity_id where o.name = 'deal_t25') as path,
+  (select id from offers where amount_cents = 4000000) as with_disclosure,
+  (select id from offers where amount_cents = 4100000) as with_reason,
+  (select id from offers where amount_cents = 4200000) as unpublished,
+  (select id from offers where amount_cents = 4300000) as no_contact,
+  (select id from offers where amount_cents = 4400000) as other_client,
+  (select offer from o) as other_deal,
+  (select id from submission_stips where title = 'Stip one') as stip1,
+  (select id from submission_stips where title = 'Stip two') as stip2,
+  (select id from submission_stips where title = 'Stip new') as stip_new,
+  sha256(convert_to('t25-link', 'UTF8')) as token;
+grant select on t to authenticated, service_role;
+grant select on fx to service_role;
+
+-- carry 3: publishing makes the deal's link when none is open, on the caller's token, and says so
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select is((select offer_publish(with_disclosure, disclosure, null, token, now() + interval '14 days') from t), true,
+  'with no open link on the deal, publishing makes one from the token given, and says so (carry 3)');
+select is((select count(*) || ':' || bool_and(l.created_by = '11111111-1111-1111-1111-111111111111' and l.contact_id = (select ca from fx)
+                                                  and l.reminder_task_id is null and l.token_hash = (select token from t))
+           from document_links l where l.opportunity_id = (select deal from t)), '1:true',
+  'the new link is the caller''s, for the deal''s contact, with no reminder: it asks for no document');
+select is((select r.kind || ':' || r.position from document_requests r where r.offer_id = (select with_disclosure from t)), 'offer:1',
+  'the offer is the new link''s first request');
+select is((select offer_publish(with_reason, null, 'small_provider', sha256(convert_to('t25-unused', 'UTF8')), now() + interval '14 days') from t), false,
+  'with a link open, publishing makes none ...');
+select is((select count(*) from document_links where opportunity_id = (select deal from t)), 1::bigint, '... and the token given is not used');
+select throws_ok($$select offer_publish(no_contact, null, 'small_provider', sha256(convert_to('t25-none', 'UTF8')), now() + interval '14 days') from t$$, '22023',
+  'Add a contact to this deal first: the client sees the offer on a link.', 'a deal with no contact and no open link cannot get one ...');
+select is((select published_at from offers where id = (select no_contact from t)), null, '... and its offer stays unpublished');
+
+-- FR47: the client's choice first
+select throws_ok($$select submission_set_status(sub, 'accepted', null) from t$$, '22023',
+  'Record the client''s choice first: they choose the offer on their link.', 'no client choice yet: the submission cannot be accepted (FR47)');
+
+-- the link (service role): no oracle (carry 5), disclosure first (FR48), once (carry 6). A staff download of the disclosure is on file first.
+reset role;
+insert into vault_access_log (client_id, user_id, item_kind, item_id, action, reason)
+  select a, '11111111-1111-1111-1111-111111111111', 'document', (select disclosure from t), 'download', 'review' from fx;
+set local request.jwt.claims = '';
+set local role service_role;
+select throws_ok($$select link_offer_choice(a, token, unpublished, 'accepted', 'ua') from fx, t$$, '22023', 'offer not found', 'an unpublished offer cannot be chosen');
+select throws_ok($$select link_offer_choice(a, token, other_deal, 'accepted', 'ua') from fx, t$$, '22023', 'offer not found', 'nor an offer of another deal ...');
+select throws_ok($$select link_offer_choice(a, token, other_client, 'accepted', 'ua') from fx, t$$, '22023', 'offer not found', '... nor of another client ...');
+select throws_ok($$select link_offer_choice(a, token, 999999999, 'accepted', 'ua') from fx, t$$, '22023', 'offer not found', '... exactly as an offer that does not exist');
+select throws_ok($$select link_offer_choice(a, sha256(convert_to('t25-dead', 'UTF8')), with_reason, 'accepted', 'ua') from fx, t$$, '22023', 'offer not found',
+  'a token that is not a live link chooses nothing');
+select throws_ok($$select link_disclosure_open(a, token, unpublished) from fx, t$$, '22023', 'offer not found', 'an unpublished offer''s disclosure is not opened');
+select throws_ok($$select link_disclosure_open(a, token, other_deal) from fx, t$$, '22023', 'offer not found', 'nor another deal''s ...');
+select throws_ok($$select link_disclosure_open(a, token, other_client) from fx, t$$, '22023', 'offer not found', '... nor another client''s ...');
+select throws_ok($$select link_disclosure_open(a, token, 999999999) from fx, t$$, '22023', 'offer not found', '... exactly as an offer that does not exist');
+select throws_ok($$select link_disclosure_open(a, token, with_reason) from fx, t$$, '22023', 'offer not found', 'an offer with no disclosure has none to open');
+select throws_ok($$select link_offer_choice(a, token, with_disclosure, 'accepted', 'ua') from fx, t$$, '22023', 'Open the disclosure first.',
+  'an offer with a disclosure cannot be chosen until the client opened it through the link; a staff download does not count (FR48)');
+select ok((select x ->> 'storage_path' = (select path from t) and x ->> 'wrapped_key' = 'AQI=' and x ->> 'kek_version' = 'v1'
+                  and (x ->> 'document_id')::bigint = (select disclosure from t) and x ->> 'class' = 'lender_disclosure'
+           from (select link_disclosure_open(a, token, with_disclosure) as x from fx, t) opened),
+  'the link opens the disclosure: its path, wrapped key, key version, id and class');
+select is((select action from vault_access_log order by id desc limit 1), 'download', 'opening the disclosure through the link is logged');
+select is((select coalesce(user_id::text, 'no user') || ':' || item_id from vault_access_log order by id desc limit 1),
+  'no user:' || (select disclosure from t), '... with no user, for the disclosure');
+select throws_ok($$select link_offer_choice(a, token, with_disclosure, 'maybe', 'ua') from fx, t$$, '22023', null, 'a choice is accepted or declined');
+select lives_ok($$select link_offer_choice(a, token, with_disclosure, 'accepted', repeat('u', 400)) from fx, t$$, 'the client chooses a published offer');
+select is((select client_choice || ':' || (chosen_at = now()) || ':' || char_length(chosen_user_agent) from offers where id = (select with_disclosure from t)),
+  'accepted:true:300', 'the choice is recorded with its time and the browser, cut to 300 characters (carry 6)');
+select throws_ok($$select link_offer_choice(a, token, with_disclosure, 'declined', 'ua') from fx, t$$, '22023', null, 'a choice is recorded once');
+select lives_ok($$select link_offer_choice(a, token, with_reason, 'declined', null) from fx, t$$, 'an offer with no disclosure is chosen without one');
+select is((select status from submissions where id = (select sub from t)), 'offer',
+  'the client''s choice leaves the submission as it was: acceptance happens with the lender (FR47)');
+reset role;
+
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select lives_ok($$select submission_set_status(sub, 'accepted', null) from t$$, 'with the client''s choice on the link, the submission is accepted (FR47)');
+
+-- stips asked of the client; carry 4: the link's reminder follows a stip request added or deleted
+select lives_ok($$select document_link_create(a, ca, deal_rem, sha256(convert_to('t25-rem', 'UTF8')), now() + interval '14 days',
+  '[{"kind": "document", "title": "Bank statements", "class": "bank_statement"}]', now() + interval '2 days') from fx, t$$,
+  'a link on deal_rem asks for one document, with its reminder');
+reset role;
+create temp table rem as select l.id as link, l.reminder_task_id as task from document_links l where l.opportunity_id = (select deal_rem from t);
+grant select on rem to authenticated;
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select is((select stip_ask_client(stip1, null, null, null) from t), false, 'asking for a stip uses the deal''s open link');
+select is((select r.kind || ':' || r.position || ':' || r.title || ':' || r.class || ':' || (r.link_id = (select link from rem))
+           from document_requests r where r.stip_id = (select stip1 from t)), 'stip:2:Stip one:business_document:true',
+  'the stip is the link''s next request, with its title');
+select is((select status from submission_stips where id = (select stip1 from t)), 'asked_of_client', '... and is marked asked of the client');
+select is((select title from tasks where id = (select task from rem)), 'Documents still missing: 2 of 2', 'the link''s reminder counts the added stip');
+select throws_ok($$select stip_ask_client(stip1, null, null, null) from t$$, '22023', 'This condition was already asked of the client.', 'a stip is asked once');
+select lives_ok($$delete from submission_stips where id = (select stip1 from t)$$, 'a stip only asked is deleted, with its request');
+select is((select title from tasks where id = (select task from rem)), 'Documents still missing: 1 of 1', 'the reminder counts the deleted stip out');
+reset role;
+update document_requests set status = 'received', received_at = now() where link_id = (select link from rem);
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select is((select title || ':' || (done_at is not null) from tasks where id = (select task from rem)), 'Documents still missing: 0 of 1:true',
+  'with everything received the reminder is done');
+select is((select stip_ask_client(stip2, null, null, null) from t), false, 'another stip asked on the same link ...');
+select is((select title || ':' || (done_at is null) from tasks where id = (select task from rem)), 'Documents still missing: 1 of 2:true',
+  '... opens the reminder again');
+reset role;
+update document_requests set status = 'received', received_at = now() where stip_id = (select stip2 from t);
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select is((select status from submission_stips where id = (select stip2 from t)), 'received', 'the client''s file for a stip marks the stip received');
+
+-- a stip with no open link: a new link on the caller's token, with its reminder
+select is((select stip_ask_client(stip_new, sha256(convert_to('t25-stip', 'UTF8')), now() + interval '14 days', '2026-12-01 17:00+00') from t), true,
+  'with no open link, asking for a stip makes one from the token given, and says so');
+select is((select (l.token_hash = sha256(convert_to('t25-stip', 'UTF8'))) || ':' || r.position || ':' || k.title || ':' || (k.due_at = '2026-12-01 17:00+00')
+           from document_links l join document_requests r on r.link_id = l.id join tasks k on k.id = l.reminder_task_id
+           where l.opportunity_id = (select deal_new from t)), 'true:1:Documents still missing: 1 of 1:true',
+  'the new link asks for the stip first, and its reminder is due when given');
+
+-- no oracle: another agency's member gets the same answer for a real stip and one that does not exist
+do $$ begin perform pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2'); end $$;
+select throws_ok($$select stip_ask_client(stip2, null, null, null) from t$$, '42501', 'stip not found', 'stip_ask_client: another agency''s real stip ...');
+select throws_ok($$select stip_ask_client(999999999, null, null, null)$$, '42501', 'stip not found', '... and one that does not exist give the same answer');
+reset role;
 
 select * from finish();
 rollback;

@@ -23,7 +23,7 @@ export default async function DocumentLinkPage({ params }: PageProps<"/d/[token]
   return (
     <main className="mx-auto w-full max-w-[72ch] px-4 py-10 [overflow-wrap:anywhere] sm:px-6">
       <h1 className="page-title">{`${LINK_COPY.heading} ${view.business}`}</h1>
-      <LinkPage documents={view.documents} authorizations={view.authorizations} />
+      <LinkPage documents={view.documents} authorizations={view.authorizations} offers={view.offers} />
     </main>
   );
 }

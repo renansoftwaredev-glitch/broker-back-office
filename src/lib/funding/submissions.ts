@@ -146,7 +146,7 @@ export function chosenLender(
   const required = requiredDocuments(lenders, open.lender_id, open.product);
   const { missing } = packageDocuments(stored, required);
   return {
-    lender: { name: lender.name, max_dti_bp: rule?.max_dti_bp ?? null, min_annual_income_cents: rule?.min_annual_income_cents ?? null },
+    lender: { id: lender.id, name: lender.name, max_dti_bp: rule?.max_dti_bp ?? null, min_annual_income_cents: rule?.min_annual_income_cents ?? null },
     documents: { ready: required.length === 0 ? null : missing.length === 0, missing },
   };
 }

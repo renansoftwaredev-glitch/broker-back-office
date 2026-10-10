@@ -89,7 +89,16 @@ export async function loadDealLenders(db: SupabaseClient<Database>, clientId: nu
       .select("id, name, status, channel, bans_double_funding, lender_agreements(status), lender_criteria(*), lender_programs!lender_programs_client_id_lender_id_fkey(key, name)")
       .match(mine)
       .order("name"),
-    db.from("submissions").select("id, lender_id, product, channel, status, packaged_at, submitted_at").match({ ...mine, opportunity_id: dealId }).order("id", { ascending: false }),
+    // Task 25: each with its clocks, decline, stips (and whether the client answered them) and offers
+    db
+      .from("submissions")
+      .select(
+        "id, lender_id, product, channel, status, decline_code, packaged_at, submitted_at, decided_at, offer_at, funded_at, submission_stips(id, title, requested_on, due_on, status, document_requests(status, vault_document_id)), offers(id, amount_cents, net_disbursed_cents, total_repayment_cents, term_months, payment_cents, payment_frequency, fees_text, prepayment_text, personal_guarantee, collateral_text, holdback_text, rate_text, expires_on, basis_amount_cents, published_at, client_choice, disclosure_document_id, no_disclosure_reason)",
+      )
+      .match({ ...mine, opportunity_id: dealId })
+      .order("id", { ascending: false })
+      .order("id", { referencedTable: "submission_stips" })
+      .order("id", { referencedTable: "offers" }),
     contactId === null
       ? Promise.resolve({ data: [], error: null })
       : db.from("vault_values").select("id, kind, last4, disposed_at").match({ ...mine, contact_id: contactId }).order("id"),

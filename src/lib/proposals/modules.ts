@@ -26,8 +26,9 @@ const registry: Record<ModuleKey, ModuleEntry> = {
   calendar: { name: "Calendar and booking", roadmap: "calendar and booking", status: "planned", delivered_on: null, evidence: null },
   billing: { name: "Memberships and billing", roadmap: "memberships and billing", status: "planned", delivered_on: null, evidence: null },
   integrations: { name: "Connections to your other tools", roadmap: "vendor integrations", status: "planned", delivered_on: null, evidence: null },
-  // Ships with the funding work's lender phase (F2). Phase labels and "pack" are internal words, so they stay out of `roadmap`.
-  lender_hub: { name: "Lender matching, submissions and commissions", roadmap: "lender matching", status: "planned", delivered_on: null, evidence: null },
+  // Shipped with the funding work's lender phase (F2, Funding Task 25). Phase labels and "pack" are internal words, so they stay out of
+  // `roadmap`.
+  lender_hub: { name: "Lender matching, submissions and commissions", roadmap: "lender matching", status: "live", delivered_on: "trifecta", evidence: "src/lib/funding/match.ts" },
 };
 for (const entry of Object.values(registry)) Object.freeze(entry);
 

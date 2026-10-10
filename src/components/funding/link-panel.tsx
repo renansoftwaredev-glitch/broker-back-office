@@ -94,13 +94,18 @@ export function AuthorizationsGiven({ grants }: { grants: GrantRow[] }) {
 // ---------------------------------------------------------------- the new link, shown once
 
 function NewLink({ path, documents, business, firstName }: { path: string; documents: number; business: string; firstName: string }) {
+  const message = (url: string) =>
+    renderTemplate("documents_missing", { first_name: firstName || "there", business, missing: String(documents), total: String(documents), link: url }).body;
+  return <LinkShownOnce path={path} message={documents > 0 ? message : null} />;
+}
+
+// A new link's path, shown this once with Copy (only its hash is kept), and the message to send with it, built from its full URL. Also
+// shown when asking for a stip or publishing an offer makes the deal's link (Task 25).
+export function LinkShownOnce({ path, message: compose }: { path: string; message: ((url: string) => string) | null }) {
   const id = useId();
   const [copied, setCopied] = useState("");
   const url = `${window.location.origin}${path}`; // rendered only after the action returned the path, so always in the browser
-  const message =
-    documents > 0
-      ? renderTemplate("documents_missing", { first_name: firstName || "there", business, missing: String(documents), total: String(documents), link: url }).body
-      : null;
+  const message = compose?.(url) ?? null;
 
   async function copy(text: string, what: string) {
     try {
@@ -469,7 +474,7 @@ function LinkItem({ link, canReview }: { link: LinkRow; canReview: boolean }) {
     router.refresh();
   }
 
-  const documents = link.requests.filter((r) => r.kind !== "authorization");
+  const documents = link.requests.filter((r) => r.kind === "document" || r.kind === "stip"); // an offer is under the deal's Lenders (Task 25)
   const authorizations = link.requests.filter((r) => r.kind === "authorization");
   return (
     <li className="flex flex-col gap-3 rounded-md border p-3">

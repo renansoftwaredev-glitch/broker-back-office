@@ -2,7 +2,8 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { AUTH_KIND_LABELS } from "../../src/lib/funding/authorizations";
 import { claimProblems } from "../../src/lib/funding/claims";
-import { MATCH_WORDS, PACKAGE_WORDS } from "../../src/lib/funding/submissions";
+import { CHOICE_FIRST, DECLINE_CODE_WORDS, OFFER_WORDS, STIP_STATUS_WORDS } from "../../src/lib/funding/offers";
+import { MATCH_WORDS, PACKAGE_WORDS, SUBMISSION_STATUS_WORDS } from "../../src/lib/funding/submissions";
 import { LINK_COPY } from "../../src/lib/funding/templates";
 import { ageMfa, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, stepUp } from "./helpers";
 import {
@@ -15,6 +16,8 @@ import {
 // (seedFundingLenders, seedSubmissionLenders), a business funding deal with figures and a personal funding deal. The client gives the four
 // authorizations the package check reads through the document link, so those authorizations are removed as the superuser before the
 // client is (FR26: deleteE2eAuthorizations, also run by global setup after a crashed run). No step sets a legal hold (FR22).
+// Task 25 goes on with the same deal: stips asked of the client on the link, an offer behind its disclosure (FR48), the client's choice
+// before the lender's acceptance (FR47), and a decline with its reason and the next lenders that fit.
 const ownerEmail = "e2e-submissions-owner@example.com";
 const CLIENT = "E2E Submissions";
 const EXAMPLE = "Example Capital (Demo)";
@@ -25,9 +28,10 @@ let dealId = 0;
 let personalId = 0;
 let lenders: { active: number; paused: number };
 let staff: Page | null = null;
+let linkUrl = ""; // the deal's link made in test 2, still open for Task 25's tests
 
-async function axe(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+async function axe(page: Page, ...exclude: string[]) {
+  const { violations } = await exclude.reduce((builder, selector) => builder.exclude(selector), new AxeBuilder({ page }).exclude("nextjs-portal")).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
   expect(violations.map((v) => v.id)).toEqual([]);
 }
 
@@ -131,6 +135,7 @@ test.describe.serial("matching, packaging and submit", () => {
     await form.getByRole("button", { name: "Make the link" }).click();
     await expect(form.getByRole("status")).toHaveText("Link made. Copy it from the box above: it is shown only once.");
     const url = await staff!.getByRole("region", { name: "Documents" }).getByLabel("Document link").inputValue();
+    linkUrl = url;
 
     // the client reads the lenders by name before each tick, agrees to all four and uploads the statement
     const client = await (await browser.newContext()).newPage();
@@ -306,5 +311,203 @@ test.describe.serial("matching, packaging and submit", () => {
       { status: "withdrawn" },
       { status: "packaged" },
     ]);
+  });
+
+  // ---------------------------------------------------------------- Task 25: stips to the client's link, offers, the lender's answers
+
+  // the open submission of Example Capital, by its status words, and a block of it (a <details> by its summary)
+  const sentItem = (section: ReturnType<Page["getByRole"]>, status = "Submitted") => logItem(section, status);
+  const block = (item: ReturnType<Page["getByRole"]>, summary: string) =>
+    item.locator("details", { has: staff!.locator("summary", { hasText: new RegExp(`^${summary.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
+  async function addStip(item: ReturnType<Page["getByRole"]>, title: string) {
+    const add = block(item, OFFER_WORDS.addStip);
+    await add.locator("summary").click();
+    await add.getByLabel(OFFER_WORDS.stipTitle).fill(title);
+    await add.getByRole("button", { name: OFFER_WORDS.saveStip }).click();
+    const stip = item.getByRole("list", { name: OFFER_WORDS.stips }).getByRole("listitem").filter({ hasText: title });
+    await expect(stip).toContainText(STIP_STATUS_WORDS.requested);
+    return stip;
+  }
+  const reminder = () =>
+    localQuery<{ title: string; done: boolean }>(
+      `select t.title, t.done_at is not null as done from public.tasks t join public.document_links l on l.reminder_task_id = t.id where l.opportunity_id = ${dealId} and l.revoked_at is null`,
+    );
+
+  test("a stip asked of the client appears on their link and its upload marks it received", async ({ browser }) => {
+    // the paused lender is made active again, and its email package was sent (as the superuser: the send itself is test 3)
+    await staff!.goto(`/clients/${clientId}/funding/lenders/${lenders.active}`);
+    await hydrated(staff!);
+    const lenderStatus = staff!.getByRole("region", { name: "Status" });
+    await lenderStatus.getByRole("button", { name: "Mark as active", exact: true }).click();
+    await expect(lenderStatus.getByRole("status").filter({ hasText: "Status changed." })).toBeVisible();
+    localQuery(`update public.submissions set status = 'submitted', submitted_at = now() where opportunity_id = ${dealId} and status = 'packaged' returning id`);
+    let section = await dealPage();
+    const stip = await addStip(sentItem(section), "Voided business check");
+    await stip.getByRole("button", { name: `${OFFER_WORDS.askClient}: Voided business check` }).click();
+    await expect(stip.getByRole("status")).toHaveText(OFFER_WORDS.asked);
+    await expect(stip).toContainText(STIP_STATUS_WORDS.asked_of_client);
+    await expect(section.getByLabel("Document link")).toHaveCount(0); // the deal's open link (test 2's) took it: no new link
+    expect(reminder()).toEqual([{ title: "Documents still missing: 1 of 2", done: false }]); // carry 4: the stip reopens the reminder
+    await expect(staff!.getByRole("region", { name: "Tasks" })).toContainText(`Send the client: ${CLIENT} needs one more item: Voided business check`);
+    await axe(staff!);
+
+    // the client sees it on their link, and uploads it
+    const client = await (await browser.newContext()).newPage();
+    await client.goto(linkUrl);
+    await hydrated(client);
+    const item = client.getByRole("listitem").filter({ has: client.getByRole("heading", { name: "Voided business check" }) });
+    await item.getByLabel(LINK_COPY.uploadLabel).setInputFiles({ name: "check.pdf", mimeType: "application/pdf", buffer: PDF });
+    await item.getByRole("button", { name: /^Upload/ }).click();
+    await expect(item.getByRole("status")).toHaveText(LINK_COPY.uploaded);
+    await client.context().close();
+
+    section = await dealPage();
+    await expect(sentItem(section).getByRole("list", { name: OFFER_WORDS.stips }).getByRole("listitem").filter({ hasText: "Voided business check" })).toContainText(
+      STIP_STATUS_WORDS.received,
+    );
+    expect(reminder()).toEqual([{ title: "Documents still missing: 0 of 2", done: true }]);
+  });
+
+  test("asking for a stip with no open link shows the new link once", async ({ browser }) => {
+    localQuery(`update public.document_links set revoked_at = now() where opportunity_id = ${dealId} and revoked_at is null returning id`);
+    const section = await dealPage();
+    const stip = await addStip(sentItem(section), "Signed lease");
+    await stip.getByRole("button", { name: `${OFFER_WORDS.askClient}: Signed lease` }).click();
+    const url = await section.getByLabel("Document link").inputValue();
+    expect(url).toMatch(/\/d\/[A-Za-z0-9_-]{43}$/);
+    const message = await section.getByLabel("Message to send from your own email or phone").inputValue();
+    expect(message).toContain(`${CLIENT} needs one more item for your file: Signed lease`);
+    expect(message).toContain(url);
+    expect(reminder()).toEqual([{ title: "Documents still missing: 1 of 1", done: false }]); // the new link's own reminder
+
+    const client = await (await browser.newContext()).newPage();
+    await client.goto(url);
+    await hydrated(client);
+    await expect(client.getByRole("heading", { name: "Signed lease" })).toBeVisible();
+    await client.context().close();
+
+    // shown once: the token is in no page after this one
+    await dealPage();
+    await expect(staff!.getByRole("region", { name: "Lenders", exact: true })).toBeVisible();
+    expect(await staff!.content()).not.toContain(url.slice(-43));
+  });
+
+  test("an offer without its disclosure cannot reach the client; with it, the client sees the disclosure first and chooses", async ({ browser }) => {
+    test.setTimeout(120_000);
+    localQuery(`update public.document_links set revoked_at = now() where opportunity_id = ${dealId} and revoked_at is null returning id`); // carry 3
+    let section = await dealPage();
+    let sent = sentItem(section);
+    const add = block(sent, OFFER_WORDS.addOffer);
+    await add.locator("summary").click();
+    await add.getByLabel("Amount", { exact: true }).fill("50000");
+    await add.getByLabel("Net disbursed", { exact: true }).fill("48500");
+    await add.getByLabel("Total repayment or purchased amount", { exact: true }).fill("60000");
+    await add.getByLabel("Holdback, as stated", { exact: true }).fill("10% of daily card sales");
+    await add.getByLabel("Rate or factor, as stated", { exact: true }).fill("1.20 factor");
+    await add.getByLabel(OFFER_WORDS.basis, { exact: true }).fill("50000");
+    await add.getByRole("button", { name: OFFER_WORDS.saveOffer }).click();
+    const offers = sent.getByRole("list", { name: `${OFFER_WORDS.offers}: ${EXAMPLE}` });
+    await expect(offers.getByRole("listitem")).toHaveCount(1);
+    await expect(offers).toContainText(OFFER_WORDS.draft);
+    await expect(offers).toContainText("$11,500.00"); // total cost (computed): $60,000.00 minus $48,500.00
+
+    // no disclosure and no reason: CR023, and the client has no link to see it on
+    const publish = block(sent, `${OFFER_WORDS.publish}: offer 1`);
+    await publish.locator("summary").click();
+    await publish.getByRole("button", { name: OFFER_WORDS.publishButton }).click();
+    await expect(publish.getByRole("alert")).toHaveText("Attach the lender's disclosure, or choose why none is needed, before the client sees this offer.");
+    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.offers where opportunity_id = ${dealId} and published_at is not null`)).toEqual([{ n: 0 }]);
+    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.document_links where opportunity_id = ${dealId} and revoked_at is null`)).toEqual([{ n: 0 }]);
+
+    // the lender's disclosure goes to the vault, and publishes the offer onto a new link, shown once (carry 3)
+    const documents = staff!.getByRole("region", { name: "Documents" });
+    await documents.getByText("Upload a document", { exact: true }).click();
+    await documents.getByLabel("Document type").selectOption({ label: "Lender disclosure" });
+    await documents.getByLabel("File", { exact: true }).setInputFiles({ name: "Example disclosure.pdf", mimeType: "application/pdf", buffer: PDF });
+    await documents.getByRole("button", { name: "Upload" }).click();
+    await expect(documents.getByRole("status").filter({ hasText: "File saved to the vault." })).toBeVisible();
+    section = await dealPage();
+    sent = sentItem(section);
+    const gate = block(sent, `${OFFER_WORDS.publish}: offer 1`);
+    await gate.locator("summary").click();
+    await gate.getByLabel(OFFER_WORDS.disclosure).selectOption({ label: "lender-disclosure-1.pdf" });
+    await gate.getByRole("button", { name: OFFER_WORDS.publishButton }).click();
+    await expect(sent.getByRole("status").filter({ hasText: OFFER_WORDS.publishedDone })).toBeVisible();
+    const url = await section.getByLabel("Document link").inputValue();
+    expect(await section.getByLabel("Message to send from your own email or phone").inputValue()).toContain(`${CLIENT} has an offer for you to review.`);
+    await expect(sent.getByRole("list", { name: `${OFFER_WORDS.offers}: ${EXAMPLE}` })).toContainText(OFFER_WORDS.published);
+
+    // FR47: the lender's acceptance waits for the client's choice
+    const answer = block(sent, OFFER_WORDS.answer);
+    await answer.locator("summary").click();
+    await answer.getByLabel(OFFER_WORDS.answerLabel).selectOption({ label: SUBMISSION_STATUS_WORDS.accepted! });
+    await answer.getByRole("button", { name: `${OFFER_WORDS.saveAnswer}: ${EXAMPLE}` }).click();
+    await expect(answer.getByRole("alert")).toHaveText(CHOICE_FIRST);
+
+    // the client: the disclosure first, then the lender's figures, then the choice
+    const client = await (await browser.newContext()).newPage();
+    await client.goto(url);
+    await hydrated(client);
+    const offer = client.getByRole("article", { name: EXAMPLE });
+    await expect(client.getByRole("heading", { level: 2, name: LINK_COPY.offers })).toBeVisible();
+    await expect(offer).toContainText(LINK_COPY.offerDisclosureLead);
+    await expect(offer).not.toContainText("$50,000.00");
+    await expect(offer.getByRole("button", { name: new RegExp(`^${LINK_COPY.chooseOffer}`) })).toHaveCount(0);
+    await offer.getByRole("button", { name: new RegExp(`^${LINK_COPY.openDisclosure}`) }).click();
+    await expect(offer.locator(`iframe[title="${LINK_COPY.disclosureFrame}"]`)).toHaveAttribute("src", /^blob:/);
+    await expect(offer.getByRole("link", { name: LINK_COPY.disclosureTab })).toHaveAttribute("href", /^blob:/);
+    for (const words of ["$50,000.00", "10% of daily card sales", "1.20 factor", LINK_COPY.figureTotalCost, "$11,500.00", LINK_COPY.lenderAcceptance]) await expect(offer).toContainText(words);
+    expect(claimProblems(await offer.innerText())).toEqual([]);
+    await axe(client, "iframe"); // the disclosure itself is the lender's PDF in the browser's own viewer
+    await offer.getByRole("button", { name: new RegExp(`^${LINK_COPY.chooseOffer}`) }).click();
+    await expect(offer.getByRole("status")).toHaveText(LINK_COPY.chosen);
+    await client.context().close();
+    expect(
+      localQuery<{ choice: string; agent: boolean; opened: number }>(
+        `select o.client_choice as choice, o.chosen_user_agent is not null as agent, (select count(*)::int from public.vault_access_log g where g.item_id = o.disclosure_document_id and g.action = 'download' and g.user_id is null) as opened from public.offers o where o.opportunity_id = ${dealId}`,
+      ),
+    ).toEqual([{ choice: "accepted", agent: true, opened: 1 }]);
+
+    // with the client's choice on record, the lender's acceptance is recorded
+    section = await dealPage();
+    sent = sentItem(section);
+    await expect(sent.getByRole("list", { name: `${OFFER_WORDS.offers}: ${EXAMPLE}` })).toContainText(OFFER_WORDS.chose);
+    const accept = block(sent, OFFER_WORDS.answer);
+    await accept.locator("summary").click();
+    await accept.getByLabel(OFFER_WORDS.answerLabel).selectOption({ label: SUBMISSION_STATUS_WORDS.accepted! });
+    await accept.getByRole("button", { name: `${OFFER_WORDS.saveAnswer}: ${EXAMPLE}` }).click();
+    await expect(sentItem(section, SUBMISSION_STATUS_WORDS.accepted).getByRole("status").filter({ hasText: OFFER_WORDS.answerSaved })).toBeFocused();
+    await expect(sentItem(section, SUBMISSION_STATUS_WORDS.accepted)).toContainText("Submit to decision: 0 days");
+    await axe(staff!);
+  });
+
+  test("a decline needs a reason code and lists the next lenders that fit", async () => {
+    // Third Lender also had the file (sent, as the superuser); it declines
+    localQuery(
+      `insert into public.submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, submitted_at) select client_id, ${dealId}, id, 'Merchant cash advance', '{}', 'submitted', now() from public.lenders where client_id = ${clientId} and name = 'Third Lender (Demo)' returning id`,
+    );
+    const section = await dealPage();
+    await expect(section.getByRole("heading", { name: MATCH_WORDS.next })).toHaveCount(0); // no decline yet
+    const third = section
+      .getByRole("list", { name: PACKAGE_WORDS.heading })
+      .getByRole("listitem")
+      .filter({ has: staff!.getByRole("heading", { name: "Third Lender (Demo): Merchant cash advance" }) });
+    const answer = block(third, OFFER_WORDS.answer);
+    await answer.locator("summary").click();
+    await answer.getByLabel(OFFER_WORDS.answerLabel).selectOption({ label: SUBMISSION_STATUS_WORDS.declined! });
+    await answer.getByRole("button", { name: `${OFFER_WORDS.saveAnswer}: Third Lender (Demo)` }).click();
+    const reason = answer.getByLabel(OFFER_WORDS.declineLabel);
+    await expect(reason).toBeFocused();
+    await expect(answer.getByText("Choose why the lender declined")).toBeVisible();
+    await reason.selectOption({ label: DECLINE_CODE_WORDS.time_in_business });
+    await answer.getByRole("button", { name: `${OFFER_WORDS.saveAnswer}: Third Lender (Demo)` }).click();
+    await expect(third).toContainText(`${OFFER_WORDS.declined}: ${DECLINE_CODE_WORDS.time_in_business}`);
+    await expect(third).toContainText("Declined · Lender portal");
+    expect(localQuery<{ code: string }>(`select s.decline_code as code from public.submissions s join public.lenders l on l.id = s.lender_id where l.client_id = ${clientId} and l.name = 'Third Lender (Demo)'`)).toEqual([
+      { code: "time_in_business" },
+    ]);
+    const next = section.getByRole("heading", { name: MATCH_WORDS.next }).locator("..");
+    await expect(next.getByRole("listitem")).toHaveText([EXAMPLE]);
+    await axe(staff!);
   });
 });

@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/database.types";
 import type { AuthKind } from "@/lib/funding/authorizations";
 import { LINK_COPY } from "@/lib/funding/link-copy";
+import { type OfferFigures, type OfferView, offerView } from "@/lib/funding/offers";
 import { LINK_MAX_BODY_BYTES } from "@/lib/funding/thresholds";
 import { formatMoney } from "@/lib/format";
 import { isLinkToken, tokenHash } from "@/lib/proposals/token";
@@ -123,7 +124,6 @@ export type LinkDocument = { requestId: number; title: string; status: "needed" 
 // `scope` null: the page cannot say every key of it, so the box shows its text and no tick (FR27). The title and body are the published
 // text's (authorization_texts), never the request's.
 export type LinkAuthorization = { requestId: number; kind: AuthKind; title: string; body: string; scope: ScopeView | null; done: boolean };
-export type OfferView = never; // Task 25
 export type LinkView = { business: string; documents: LinkDocument[]; authorizations: LinkAuthorization[]; offers: OfferView[] };
 
 type RequestRow = {
@@ -139,8 +139,10 @@ type RequestRow = {
 };
 
 // What the link's page shows, in the order staff asked: titles and statuses (a reason only for "Please replace"), and each authorization's
-// published text with its scope in words. Takes the resolved link, whose business name it shows.
-export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" | "business">): Promise<LinkView> {
+// published text with its scope in words; then (Task 25) the published offers of the link's deal, each with whether a disclosure comes
+// first, the lender's figures and the client's choice (never the disclosure itself, its id or the offer's basis amount). Takes the
+// resolved link, whose business name it shows.
+export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" | "business" | "opportunityId">): Promise<LinkView> {
   const { data, error } = await db
     .select("document_requests", "id, kind, status, reason, title, class, authorization_kind, scope, authorization_texts(title, body)")
     .eq("link_id", link.linkId)
@@ -168,8 +170,19 @@ export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" |
         scope: describeScope(r.scope, r.authorization_kind),
         done: r.status === "done",
       })),
-    offers: [],
+    offers: link.opportunityId === null ? [] : await linkOffers(db, link.opportunityId),
   };
+}
+
+const OFFER_COLUMNS =
+  "id, amount_cents, net_disbursed_cents, total_repayment_cents, term_months, payment_cents, payment_frequency, fees_text, prepayment_text, personal_guarantee, collateral_text, holdback_text, rate_text, expires_on, disclosure_document_id, client_choice, submissions!inner(lenders!inner(name))";
+type OfferRow = OfferFigures & { id: number; disclosure_document_id: number | null; client_choice: string | null; submissions: { lenders: { name: string } } };
+
+// The published offers of the deal, oldest first: the ones link_disclosure_open and link_offer_choice accept for this link.
+async function linkOffers(db: ScopedDb, opportunityId: number): Promise<OfferView[]> {
+  const { data, error } = await db.select("offers", OFFER_COLUMNS).eq("opportunity_id", opportunityId).not("published_at", "is", null).order("id");
+  if (error) throw failure("read a document link's offers", error.code);
+  return ((data ?? []) as OfferRow[]).map(({ submissions, ...o }) => offerView({ ...o, lender: submissions.lenders.name }));
 }
 
 // ---------------------------------------------------------------- the routes

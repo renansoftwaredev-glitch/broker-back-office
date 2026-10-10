@@ -1,0 +1,186 @@
+// Decisions, stips and offers on a funding deal, and the client's offers on the link (Funding Task 25, spec §5.6, §7). Pure: the deal page,
+// its panels, the link's view and the link page share it. Every figure label comes from LINK_COPY (claims-checked with the rest of it), and
+// the lender's figures are shown as stated: a missing one is "not stated", never filled in, and nothing works out an APR or a rate. The
+// one figure computed here, total cost, says so in its label.
+import type { Tables } from "@/lib/database.types";
+import { formatMoney } from "@/lib/format";
+import { LINK_COPY } from "./link-copy";
+
+export type OfferFigures = Pick<
+  Tables<"offers">,
+  | "amount_cents" | "net_disbursed_cents" | "total_repayment_cents" | "term_months" | "payment_cents" | "payment_frequency" | "fees_text"
+  | "prepayment_text" | "personal_guarantee" | "collateral_text" | "holdback_text" | "rate_text" | "expires_on"
+>;
+
+// Total repayment minus net disbursed, when the lender states both (spec §5.6).
+export const computedTotalCost = (o: OfferFigures): { value: number; label: "computed" } | null =>
+  o.total_repayment_cents === null || o.net_disbursed_cents === null ? null : { value: o.total_repayment_cents - o.net_disbursed_cents, label: "computed" };
+
+const dayFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+const money = (cents: number | null) => (cents === null ? LINK_COPY.notStated : formatMoney(cents));
+const text = (value: string | null) => (value === null || value.trim() === "" ? LINK_COPY.notStated : value);
+
+// The lender's figures in the order a client reads an offer: what it is, what it costs, its terms.
+const FIGURES: [label: string, say: (o: OfferFigures) => string][] = [
+  [LINK_COPY.figureAmount, (o) => money(o.amount_cents)],
+  [LINK_COPY.figureNetDisbursed, (o) => money(o.net_disbursed_cents)],
+  [LINK_COPY.figureTotalRepayment, (o) => money(o.total_repayment_cents)],
+  [LINK_COPY.figureTerm, (o) => (o.term_months === null ? LINK_COPY.notStated : `${o.term_months} ${o.term_months === 1 ? LINK_COPY.monthUnit : LINK_COPY.monthsUnit}`)],
+  [LINK_COPY.figurePayment, (o) => money(o.payment_cents)],
+  [LINK_COPY.figurePaymentFrequency, (o) => text(o.payment_frequency)],
+  [LINK_COPY.figureHoldback, (o) => text(o.holdback_text)],
+  [LINK_COPY.figureRate, (o) => text(o.rate_text)],
+  [LINK_COPY.figureFees, (o) => text(o.fees_text)],
+  [LINK_COPY.figurePrepayment, (o) => text(o.prepayment_text)],
+  [LINK_COPY.figureGuarantee, (o) => (o.personal_guarantee === null ? LINK_COPY.notStated : o.personal_guarantee ? LINK_COPY.yes : LINK_COPY.no)],
+  [LINK_COPY.figureCollateral, (o) => text(o.collateral_text)],
+  [LINK_COPY.figureExpires, (o) => (o.expires_on === null ? LINK_COPY.notStated : dayFormat.format(Date.parse(`${o.expires_on}T00:00:00Z`)))],
+];
+
+// One row per figure, one value per offer: the lender's figures unchanged ("not stated" when missing), then "Total cost (computed)",
+// null for an offer that does not state both figures it needs.
+export function comparisonRows(offers: OfferFigures[]): { label: string; values: (string | null)[]; computed: boolean }[] {
+  return [
+    ...FIGURES.map(([label, say]) => ({ label, values: offers.map(say), computed: false })),
+    {
+      label: LINK_COPY.figureTotalCost,
+      values: offers.map((o) => {
+        const cost = computedTotalCost(o);
+        return cost === null ? null : formatMoney(cost.value);
+      }),
+      computed: true,
+    },
+  ];
+}
+
+export type OfferView = { id: number; lender: string; hasDisclosure: boolean; figures: { label: string; value: string }[]; choice: "accepted" | "declined" | null };
+
+// A published offer as the link page shows it.
+export function offerView(o: OfferFigures & { id: number; lender: string; disclosure_document_id: number | null; client_choice: string | null }): OfferView {
+  return {
+    id: o.id,
+    lender: o.lender,
+    hasDisclosure: o.disclosure_document_id !== null,
+    figures: comparisonRows([o]).map((row) => ({ label: row.label, value: row.values[0] ?? LINK_COPY.notComputed })),
+    choice: o.client_choice === "accepted" || o.client_choice === "declined" ? o.client_choice : null,
+  };
+}
+
+// ---------------------------------------------------------------- the staff screens
+
+// The lender's answers staff record (submission_set_status; Submitted is Mark submitted's, withdrawn is Withdraw's).
+export const DECISION_STATUSES = ["acknowledged", "in_underwriting", "stips_requested", "offer", "declined", "accepted", "funded"] as const;
+export const DECLINE_CODES = ["credit", "cash_flow", "time_in_business", "industry", "state", "stacking", "incomplete", "other"] as const;
+export const DECLINE_CODE_WORDS: Record<(typeof DECLINE_CODES)[number], string> = {
+  credit: "Credit",
+  cash_flow: "Cash flow",
+  time_in_business: "Time in business",
+  industry: "Industry",
+  state: "State",
+  stacking: "Stacking",
+  incomplete: "Incomplete file",
+  other: "Other",
+};
+export const declineWords = (code: string | null) => (code !== null && Object.hasOwn(DECLINE_CODE_WORDS, code) ? DECLINE_CODE_WORDS[code as keyof typeof DECLINE_CODE_WORDS] : null);
+
+export const STIP_STATUSES = ["requested", "asked_of_client", "received", "sent_to_lender", "cleared"] as const;
+export const STIP_STATUS_WORDS: Record<(typeof STIP_STATUSES)[number], string> = {
+  requested: "Requested",
+  asked_of_client: "Asked of the client",
+  received: "Received",
+  sent_to_lender: "Sent to the lender",
+  cleared: "Cleared",
+};
+// The statuses staff set by hand; "asked of the client" is set by asking (stip_ask_client).
+export const STIP_SET_STATUSES = ["requested", "received", "sent_to_lender", "cleared"] as const;
+export const stipWords = (status: string) => (Object.hasOwn(STIP_STATUS_WORDS, status) ? STIP_STATUS_WORDS[status as keyof typeof STIP_STATUS_WORDS] : "Status not known");
+
+// A stip may be deleted while its request is only asked: the database refuses it once the client answered or began a file (Task 23 M2).
+export const stipDeletable = (request: { status: string; vault_document_id: number | null } | null) =>
+  request === null || (request.status === "needed" && request.vault_document_id === null);
+
+// Why an offer reaches the client with no disclosure attached (offer_publish checks each against the state rules).
+export const NO_DISCLOSURE_REASONS = ["bank_financer", "over_threshold", "small_provider", "no_state_rule"] as const;
+export const NO_DISCLOSURE_WORDS: Record<(typeof NO_DISCLOSURE_REASONS)[number], string> = {
+  bank_financer: "The lender is a bank, which the state rule exempts",
+  over_threshold: "Over the state rule's amount, on the lender's basis amount",
+  small_provider: "The lender's small-provider exemption",
+  no_state_rule: "No state rule covers this product in the deal's state",
+};
+
+// FR47, as submission_set_status says it.
+export const CHOICE_FIRST = "Record the client's choice first: they choose the offer on their link.";
+
+export const OFFER_WORDS = {
+  answer: "Record the lender's answer",
+  answerLabel: "The lender's answer",
+  declineLabel: "Why the lender declined",
+  declineNone: "Not declined",
+  saveAnswer: "Save the answer",
+  answerSaved: "Saved.",
+  declined: "Declined for",
+  stips: "Conditions",
+  stipsEmpty: "No conditions yet.",
+  addStip: "Add a condition",
+  stipTitle: "What the lender asks for",
+  stipDue: "Due on",
+  saveStip: "Save the condition",
+  stipStatus: "Status",
+  changeStip: "Change",
+  askClient: "Ask the client",
+  asked: "Added to the client's link. The message to send is a task on this deal.",
+  deleteStip: "Delete",
+  requestedOn: "Requested",
+  dueOn: "due",
+  offers: "Offers",
+  offersEmpty: "No offers yet.",
+  addOffer: "Record an offer",
+  editOffer: "Edit the figures",
+  saveOffer: "Save the offer",
+  saved: "Saved.",
+  figuresHint: "Type each figure as the lender states it. Leave a figure blank when the lender does not state it.",
+  draft: "Not shown to the client yet",
+  published: "On the client's link",
+  chose: "The client chose this offer",
+  turnedDown: "The client said it is not for them",
+  publish: "Publish to the client",
+  publishHint: "The client sees the disclosure first, then the lender's figures. Attach the lender's disclosure, or choose why none is needed.",
+  disclosure: "The lender's disclosure",
+  noDisclosure: "No disclosure attached",
+  reason: "Why no disclosure is needed",
+  noReason: "A disclosure is attached",
+  publishButton: "Publish",
+  publishedDone: "Published. The client sees it on their link, and the message to send is a task on this deal.",
+  compare: "Compare the offers",
+  computedHint: "Total cost (computed) is total repayment minus net disbursed, worked out here. Every other figure is the lender's, as stated.",
+  basis: "Basis amount for the state rule",
+  basisHint: "The amount the lender's disclosure rules use, never the client's request.",
+  unsent: "It is on the client's link, but the task to send them the message was not added. Add that task on this deal yourself.",
+} as const;
+
+// ---------------------------------------------------------------- clocks (carry 10)
+
+const DAY_MS = 86_400_000;
+const days = (from: string, to: number) => {
+  const n = Math.floor((to - Date.parse(from)) / DAY_MS);
+  return `${n} ${n === 1 ? "day" : "days"}`;
+};
+
+// Submit to decision and offer to funded, in whole days from the stored times. A closed span reads its two stored times only; a span still
+// open reads today and says "so far"; a submission closed without the end time (withdrawn, or declined after an offer) shows no clock.
+export function clocks(
+  s: { status: string; submitted_at: string | null; decided_at: string | null; offer_at: string | null; funded_at: string | null },
+  now: Date,
+): string[] {
+  const open = !["declined", "funded", "withdrawn"].includes(s.status);
+  const lines: string[] = [];
+  if (s.submitted_at !== null) {
+    if (s.decided_at !== null) lines.push(`Submit to decision: ${days(s.submitted_at, Date.parse(s.decided_at))}`);
+    else if (open) lines.push(`Submit to decision: ${days(s.submitted_at, now.getTime())} so far`);
+  }
+  if (s.offer_at !== null) {
+    if (s.funded_at !== null) lines.push(`Offer to funded: ${days(s.offer_at, Date.parse(s.funded_at))}`);
+    else if (open) lines.push(`Offer to funded: ${days(s.offer_at, now.getTime())} so far`);
+  }
+  return lines;
+}

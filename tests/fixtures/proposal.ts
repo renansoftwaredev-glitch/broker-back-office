@@ -10,8 +10,14 @@ export const roiPack = (key: string): RoiPack => {
   const p = loadAllPacks().find((x) => x.key === key)!;
   return { key: p.key, name: p.name, version: p.version, roi: p.roi! };
 };
+// Exactly these modules live, every other one planned, whatever the real registry says today (the lender hub is live since Funding Task 25).
 export const live = (...keys: ModuleKey[]): ModuleRegistry =>
-  Object.fromEntries(MODULE_KEYS.map((k) => [k, { ...MODULES[k], ...(keys.includes(k) ? { status: "live", delivered_on: "trifecta", evidence: "src/x" } : {}) }])) as ModuleRegistry;
+  Object.fromEntries(
+    MODULE_KEYS.map((k) => [
+      k,
+      { ...MODULES[k], ...(keys.includes(k) ? { status: "live", delivered_on: "trifecta", evidence: "src/x" } : { status: "planned", delivered_on: null, evidence: null }) },
+    ]),
+  ) as ModuleRegistry;
 export const own = (typed: Record<string, string>): Record<string, OwnFigure> => Object.fromEntries(Object.entries(typed).map(([k, value]) => [k, { value, basis: "business" }]));
 
 type FormPlan = OfferFormValues["plans"]["starter"];

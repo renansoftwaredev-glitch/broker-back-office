@@ -1,7 +1,7 @@
 // What the readiness checklist (Funding Task 15, spec §8) reads from the database for one contact, through row-level security. Not a
 // "use server" file: these take the caller's Supabase client, and an export there would be callable from the browser.
 import type { Supabase } from "@/lib/actions/common";
-import { inForce } from "@/lib/funding/authorizations";
+import { inForce, pullCoversLender } from "@/lib/funding/authorizations";
 import { BUREAU_SCORE_FIELDS, type ReadinessFacts, type ReadinessInputs, readiness, readinessInputsSchema } from "@/lib/funding/readiness";
 import { BUSINESS_CREDIT, verifiedCount } from "@/lib/funding/tradelines";
 import { localDate } from "@/lib/time";
@@ -14,13 +14,14 @@ const cents = (value: unknown) => (Number.isSafeInteger(value) ? (value as numbe
 // The facts the inputs do not hold: the verified tradelines on the contact's business credit deals (a tradeline with a tradeline_reports
 // row), a business bureau score on one of them, an in-force soft-pull authorization (FR25), and the stated income and monthly debts of the
 // contact's newest personal funding deal. `lender` and `documents` are the chosen lender's (the deal's open submission, Task 24):
-// `documents.ready` is null until a chosen lender lists its documents.
+// `documents.ready` is null until a chosen lender lists its documents. Once a lender is chosen, only a soft pull that names it, or names
+// no lender, counts (Task 25 carry 11, the package check's rule).
 export type ChosenDocuments = { ready: boolean | null; missing: string[] };
 export async function loadReadinessFacts(
   supabase: Supabase,
   clientId: number,
   contactId: number,
-  lender: ReadinessFacts["lender"],
+  lender: (NonNullable<ReadinessFacts["lender"]> & { id?: number }) | null,
   documents: ChosenDocuments = { ready: null, missing: [] },
 ): Promise<ReadinessFacts> {
   const [dealResult, grantResult] = await Promise.all([
@@ -45,7 +46,9 @@ export async function loadReadinessFacts(
   return {
     verifiedTradelines: verifiedCount(tradelines),
     bureauScorePresent: credit.some((d) => BUREAU_SCORE_FIELDS.some((key) => typeof fields(d.custom)[key] === "number")),
-    softPullAuthorized: grants.some((g) => fields(g.scope).pull_type === "soft" && inForce(g, grants)),
+    softPullAuthorized: grants.some(
+      (g) => fields(g.scope).pull_type === "soft" && pullCoversLender(fields(g.scope), lender?.id === undefined ? null : { id: lender.id, name: lender.name }) && inForce(g, grants),
+    ),
     documentsReady: documents.ready,
     ...(documents.missing.length > 0 ? { missingDocuments: documents.missing } : {}),
     lender,
@@ -68,7 +71,7 @@ export async function loadReadiness(
   clientId: number,
   contactId: number,
   timeZone: string,
-  chosen: { lender: NonNullable<ReadinessFacts["lender"]>; documents: ChosenDocuments } | null = null,
+  chosen: { lender: NonNullable<ReadinessFacts["lender"]> & { id: number }; documents: ChosenDocuments } | null = null,
 ) {
   const [inputs, facts] = await Promise.all([
     loadReadinessInputs(supabase, clientId, contactId),

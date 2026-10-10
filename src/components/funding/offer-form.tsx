@@ -1,0 +1,239 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { type FormEvent, useState } from "react";
+import { Collapsible, useCloseCollapsible } from "@/components/collapsible";
+import { LinkShownOnce } from "@/components/funding/link-panel";
+import type { MessageNames } from "@/components/funding/stips-list";
+import { FormError, SelectField, TextField } from "@/components/text-field";
+import { Button } from "@/components/ui/button";
+import { useSubmit } from "@/components/use-submit";
+import { type OfferInput, publishOffer, saveOffer } from "@/lib/actions/offers";
+import { LINK_COPY } from "@/lib/funding/link-copy";
+import { comparisonRows, NO_DISCLOSURE_REASONS, NO_DISCLOSURE_WORDS, OFFER_WORDS as W, type OfferFigures } from "@/lib/funding/offers";
+import { renderTemplate } from "@/lib/funding/templates";
+
+export type OfferRow = {
+  id: number;
+  figures: OfferFigures;
+  basis_amount_cents: number | null;
+  published: boolean;
+  choice: string | null; // the client's, on the link
+  disclosure: string | null; // the attached disclosure's file name
+  reason: string | null; // why none is needed, in words
+};
+export type Disclosure = { id: number; file_name: string };
+
+const state = (o: OfferRow) => (!o.published ? W.draft : o.choice === "accepted" ? W.chose : o.choice === "declined" ? W.turnedDown : W.published);
+
+// A sent submission's offers (Funding Task 25, spec §5.6): the lender's figures as stated, and while an offer is unpublished, its figures
+// to edit and the disclosure gate to publish it. Publishing puts it on the client's link (a new link, shown once here, when none is open).
+export function SubmissionOffers({ submissionId, lender, offers, disclosures, names, open }: {
+  submissionId: number;
+  lender: string;
+  offers: OfferRow[];
+  disclosures: Disclosure[]; // the deal's stored lender disclosures
+  names: MessageNames;
+  open: boolean; // the submission still takes answers
+}) {
+  const [made, setMade] = useState<string | null>(null);
+  const [status, setStatus] = useState("");
+  const published = (done: { link: string | null; unsent: string | null }) => {
+    if (done.link) setMade(done.link);
+    setStatus(done.unsent ?? W.publishedDone); // the form goes away with the refresh; this line stays
+  };
+  const message = (url: string) => renderTemplate("offer_ready", { first_name: names.firstName || "there", business: names.business, link: url }).body;
+  return (
+    <div className="flex flex-col gap-2">
+      <h5 className="font-medium">{W.offers}</h5>
+      {made && <LinkShownOnce path={made} message={message} />}
+      <p role="status" className="min-h-5 text-sm">
+        {status}
+      </p>
+      {offers.length === 0 ? (
+        <p className="meta">{W.offersEmpty}</p>
+      ) : (
+        <ul aria-label={`${W.offers}: ${lender}`} className="flex flex-col gap-3">
+          {offers.map((offer, i) => (
+            <li key={offer.id} className="flex flex-col gap-2 border-t pt-2 first:border-t-0 first:pt-0">
+              <div className="flex flex-wrap justify-between gap-x-3">
+                <span className="font-medium">{`Offer ${i + 1}`}</span>
+                <span>{state(offer)}</span>
+              </div>
+              <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-x-4 gap-y-1">
+                {comparisonRows([offer.figures]).map((row) => (
+                  <div key={row.label} className="contents">
+                    <dt className="text-muted-foreground">{row.label}</dt>
+                    <dd className="min-w-0 break-words">{row.values[0] ?? LINK_COPY.notComputed}</dd>
+                  </div>
+                ))}
+              </dl>
+              {offer.published && <p className="meta">{offer.disclosure ? `${W.disclosure}: ${offer.disclosure}` : `${W.noDisclosure}: ${offer.reason ?? ""}`}</p>}
+              {!offer.published && open && (
+                <>
+                  <Collapsible flat title={`${W.editOffer}: offer ${i + 1}`}>
+                    <OfferForm submissionId={submissionId} offer={offer} />
+                  </Collapsible>
+                  <Collapsible flat title={`${W.publish}: offer ${i + 1}`}>
+                    <PublishForm offerId={offer.id} disclosures={disclosures} onPublished={published} />
+                  </Collapsible>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {open && (
+        <Collapsible flat title={W.addOffer}>
+          <OfferForm submissionId={submissionId} offer={null} />
+        </Collapsible>
+      )}
+    </div>
+  );
+}
+
+const dollars = (cents: number | null) => (cents === null ? "" : (cents / 100).toFixed(2));
+// The form's fields: the offers columns as the lender states them (null is blank, "not stated").
+const MONEY = [
+  ["amount", "Amount", "amount_cents"],
+  ["net_disbursed", "Net disbursed", "net_disbursed_cents"],
+  ["total_repayment", "Total repayment or purchased amount", "total_repayment_cents"],
+  ["payment", "Payment amount", "payment_cents"],
+] as const;
+const TEXT = [
+  ["payment_frequency", "Payment frequency", 60],
+  ["holdback_text", "Holdback, as stated", 2000],
+  ["rate_text", "Rate or factor, as stated", 2000],
+  ["fees_text", "Fees, as stated", 2000],
+  ["prepayment_text", "Prepayment terms, as stated", 2000],
+  ["collateral_text", "Collateral or UCC, as stated", 2000],
+] as const;
+
+export function OfferForm({ submissionId, offer }: { submissionId: number; offer: OfferRow | null }) {
+  const router = useRouter();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const close = useCloseCollapsible();
+  const [status, setStatus] = useState("");
+  const p = offer ? `offer-${offer.id}-` : `offer-new-${submissionId}-`;
+  const f = offer?.figures;
+  const field = (name: string) => ({ id: `${p}${name}`, error: fieldErrors[name] ?? null });
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const text = (name: string) => String(data.get(`${p}${name}`) ?? "");
+    const input: OfferInput = {
+      submission_id: submissionId,
+      ...(offer ? { id: offer.id } : {}),
+      amount: text("amount"),
+      net_disbursed: text("net_disbursed"),
+      total_repayment: text("total_repayment"),
+      term_months: text("term_months"),
+      payment: text("payment"),
+      payment_frequency: text("payment_frequency"),
+      fees_text: text("fees_text"),
+      prepayment_text: text("prepayment_text"),
+      personal_guarantee: text("personal_guarantee") as "yes" | "no" | "",
+      collateral_text: text("collateral_text"),
+      holdback_text: text("holdback_text"),
+      rate_text: text("rate_text"),
+      expires_on: text("expires_on"),
+      basis_amount: text("basis_amount"),
+    };
+    if (!(await submit(() => saveOffer(input)))) return;
+    if (!offer) form.reset();
+    setStatus(W.saved);
+    close();
+    router.refresh();
+  }
+
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+      <p className="meta">{W.figuresHint}</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {MONEY.map(([name, label, column]) => (
+          <TextField key={name} label={label} inputMode="decimal" {...field(name)} defaultValue={dollars(f?.[column] ?? null)} hint="In dollars" />
+        ))}
+        <TextField label="Term in months" inputMode="numeric" {...field("term_months")} defaultValue={f?.term_months?.toString() ?? ""} />
+        <TextField label="Offer expires on" type="date" {...field("expires_on")} defaultValue={f?.expires_on ?? ""} />
+        <SelectField label="Personal guarantee" {...field("personal_guarantee")} defaultValue={f?.personal_guarantee === true ? "yes" : f?.personal_guarantee === false ? "no" : ""}>
+          <option value="">Not stated</option>
+          <option value="yes">Yes</option>
+          <option value="no">No</option>
+        </SelectField>
+        <TextField label={W.basis} inputMode="decimal" {...field("basis_amount")} defaultValue={dollars(offer?.basis_amount_cents ?? null)} hint={W.basisHint} />
+      </div>
+      {TEXT.map(([name, label, max]) => (
+        <TextField key={name} label={label} {...field(name)} defaultValue={f?.[name] ?? ""} maxLength={max} />
+      ))}
+      <FormError id={`${p}error`} message={error} />
+      <p role="status" className="min-h-5 text-sm">
+        {status}
+      </p>
+      <div>
+        <Button type="submit" disabled={busy}>
+          {W.saveOffer}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+// The disclosure gate (spec §5.6): the lender's disclosure on file, or why none is needed. The database decides (CR023 shows its message).
+function PublishForm({ offerId, disclosures, onPublished }: {
+  offerId: number;
+  disclosures: Disclosure[];
+  onPublished: (done: { link: string | null; unsent: string | null }) => void;
+}) {
+  const router = useRouter();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const close = useCloseCollapsible();
+  const p = `publish-${offerId}-`;
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const document = String(data.get(`${p}disclosure`) ?? "");
+    const reason = String(data.get(`${p}reason`) ?? "");
+    const done = await submit(() =>
+      publishOffer({
+        offer_id: offerId,
+        disclosure_document_id: document ? Number(document) : null,
+        no_disclosure_reason: (reason || null) as (typeof NO_DISCLOSURE_REASONS)[number] | null,
+      }),
+    );
+    if (!done) return;
+    onPublished(done);
+    close();
+    router.refresh();
+  }
+
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+      <p className="meta">{W.publishHint}</p>
+      <SelectField label={W.disclosure} id={`${p}disclosure`} defaultValue="" error={fieldErrors.disclosure_document_id ?? null}>
+        <option value="">{W.noDisclosure}</option>
+        {disclosures.map((d) => (
+          <option key={d.id} value={d.id}>
+            {d.file_name}
+          </option>
+        ))}
+      </SelectField>
+      <SelectField label={W.reason} id={`${p}reason`} defaultValue="" error={fieldErrors.no_disclosure_reason ?? null}>
+        <option value="">{W.noReason}</option>
+        {NO_DISCLOSURE_REASONS.map((r) => (
+          <option key={r} value={r}>
+            {NO_DISCLOSURE_WORDS[r]}
+          </option>
+        ))}
+      </SelectField>
+      <FormError id={`${p}error`} message={fieldErrors.no_disclosure_reason || fieldErrors.disclosure_document_id ? null : error} />
+      <div>
+        <Button type="submit" disabled={busy}>
+          {W.publishButton}
+        </Button>
+      </div>
+    </form>
+  );
+}

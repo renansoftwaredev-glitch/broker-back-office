@@ -183,7 +183,7 @@ test("linkView gives titles and statuses, the published text of each authorizati
     { id: 26, kind: "authorization", status: "needed", reason: null, title: "Lenders", class: null, authorization_kind: "data_sharing", scope: { lender_ids: [4] }, authorization_texts: text("Sharing with named lenders") },
     { id: 27, kind: "offer", status: "needed", reason: null, title: null, class: null, authorization_kind: null, scope: {}, authorization_texts: null },
   ]);
-  const view = await linkView(scopedDb(client(), 7), { linkId: 3, business: "Hartley Bakery" });
+  const view = await linkView(scopedDb(client(), 7), { linkId: 3, business: "Hartley Bakery", opportunityId: null }); // offers: tests/unit/funding/offers.test.ts
   expect(view).toEqual({
     business: "Hartley Bakery",
     documents: [
@@ -206,7 +206,8 @@ test("linkView gives titles and statuses, the published text of each authorizati
 
 // ---------------------------------------------------------------- the page
 
-const sample: Pick<LinkView, "documents" | "authorizations"> = {
+const sample: Pick<LinkView, "documents" | "authorizations" | "offers"> = {
+  offers: [], // Task 25: tests/unit/funding/offers.test.ts
   documents: [
     { requestId: 21, title: "Bank statements", status: "needed", reason: null, plainText: false },
     { requestId: 22, title: "Voided check", status: "replace", reason: "The page is cut off", plainText: false },

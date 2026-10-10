@@ -357,6 +357,28 @@ describe("loadReadinessFacts", () => {
     expect(fake.all("tradelines.select")).toEqual([]);
   });
 
+  test("Task 25 carry 11: once a lender is chosen, a soft pull counts only when it names that lender, or names no lender", async () => {
+    fake.ok("opportunities.select", []);
+    const supabase = fake.client() as never;
+    const chosen = { ...lender, id: 8 };
+    const at = "2026-09-01T00:00:00Z";
+    const cases: [Record<string, unknown>, boolean][] = [
+      [{ pull_type: "soft" }, true],
+      [{ pull_type: "soft", lender_ids: [8], lender_names: ["Discover"] }, true],
+      [{ pull_type: "soft", lender_names: ["Discover"] }, true],
+      [{ pull_type: "soft", lender_ids: [9], lender_names: ["Discover"] }, false], // by id: another lender, whatever its name was
+      [{ pull_type: "soft", lender_names: ["Chase"] }, false],
+      [{ pull_type: "hard", lender_ids: [8], lender_names: ["Discover"] }, false],
+    ];
+    for (const [scope, counts] of cases) {
+      fake.ok("authorizations.select", [grant(10, "granted", at, scope)]);
+      expect((await loadReadinessFacts(supabase, 7, 5, chosen)).softPullAuthorized, JSON.stringify(scope)).toBe(counts);
+    }
+    // the contact page chooses no lender: any soft pull in force counts there
+    fake.ok("authorizations.select", [grant(10, "granted", at, { pull_type: "soft", lender_names: ["Chase"] })]);
+    expect((await loadReadinessFacts(supabase, 7, 5, null)).softPullAuthorized).toBe(true);
+  });
+
   test("Task 24: the chosen lender's documents verdict and missing labels pass through", async () => {
     fake.ok("opportunities.select", []);
     fake.ok("authorizations.select", []);
