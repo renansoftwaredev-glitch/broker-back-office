@@ -465,7 +465,7 @@ const defaultPlan = (key: PlanKey, name: string, setup_cents: number, usage: str
   const line: OfferLine = {
     module: "crm",
     title: "Your CRM, set up for your business type",
-    what: "Contacts, pipelines and automations built from your industry pack, kept up to date by us.",
+    what: "Contacts and pipelines built from your industry pack, kept up to date by us.", // PL5: only what is live; automations join when the engine ships
     why: "Every lead and job in one place, without setting it up yourself.",
     monthly_cents: monthly_cents ?? 0, // always set in DEFAULT_SETUP
   };
@@ -504,7 +504,7 @@ export function offerSaveProblems(offer: AgencyOffer, registry: ModuleRegistry):
     const covered = new Set([...includes, ...(ai_tier === null ? [] : setup.ai[ai_tier].includes)]);
     return offer.plans[key].groups
       .flatMap((group) => group.lines)
-      .filter((line) => registry[line.module].status === "live" && !isCore(line.module) && !covered.has(line.module))
+      .filter((line) => isLive(registry, [line.module]) && !isCore(line.module) && !covered.has(line.module))
       .map((line) => ({
         path: ["plans", key, "includes"],
         message: `This plan has a line on ${registry[line.module].name} but does not include it. Tick it under What this plan includes, or remove the line.`,

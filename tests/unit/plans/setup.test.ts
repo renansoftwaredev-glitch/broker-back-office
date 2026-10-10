@@ -77,7 +77,7 @@ test("DEFAULT_OFFER carries the approved launch prices and passes the offer sche
     expect(p.ai_tier).toBe(PINNED.plans[key].ai_tier);
     expect(p.term).toBe("Month-to-month, 30 days' notice. Annual prepay: 2 months free; setup is not discounted.");
     expect(p.groups).toEqual([
-      { title: "Your platform", lines: [{ module: "crm", title: "Your CRM, set up for your business type", what: "Contacts, pipelines and automations built from your industry pack, kept up to date by us.", why: "Every lead and job in one place, without setting it up yourself.", monthly_cents: p.monthly_cents }] },
+      { title: "Your platform", lines: [{ module: "crm", title: "Your CRM, set up for your business type", what: "Contacts and pipelines built from your industry pack, kept up to date by us.", why: "Every lead and job in one place, without setting it up yourself.", monthly_cents: p.monthly_cents }] },
     ]);
   }
   expect([DEFAULT_OFFER.plans.starter.usage, DEFAULT_OFFER.plans.growth.usage, DEFAULT_OFFER.plans.complete.usage]).toEqual([

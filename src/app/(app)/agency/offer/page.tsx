@@ -13,7 +13,7 @@ export default async function OfferPage() {
   // ponytail: one agency per user today, so the first owner (else admin) membership is the agency; an agency picker comes with multi-agency users.
   const role = roles.find((m) => m.role === "owner") ?? roles.find((m) => m.role === "admin");
   if (!role) notFound();
-  // No row yet, or one that does not pass: the defaults, with no prices. A row that does not pass says so, never silently.
+  // No row yet, or one that does not pass: the defaults, with the FR72 launch prices. A row that does not pass says so, never silently.
   const { offer, unreadable } = await loadOfferState(await createServerSupabase(), role.agency_id);
   const readOnly = role.role !== "owner";
   return (
