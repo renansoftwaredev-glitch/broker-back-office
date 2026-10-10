@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(66);
+select plan(80);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -18,7 +18,8 @@ end $$;
 -- A has pipeline sales (stages new, won). Its enabled published workflows: wc (contact.created, filter source = Google), wt (tag vip,
 -- after_end), wn (tag new, never), wq (tag queue, queue), ws (tag self), wd (daily 07:00, due), m1, m2, m3, wr (manual), wg (goal
 -- payment.received, stop on reply) and wg2; off (disabled), nover (on, never published), wbadf (a filter on a field that does not
--- exist). w2, wwon and wother are made later, so the first events cannot start them. P has wp (contact.created).
+-- exist), wbadid (kind probe.bad, a trigger id the runs table refuses), wgood (probe.good), wd4 (daily 08:00, due later). w2, wwon
+-- and wother are made later, so the first events cannot start them. P has wp (contact.created). Z (agency 1) has wz (daily, due later).
 -- Every node list is n_first1 (add a tag) then n_second (exit).
 insert into auth.users (id) values
   ('11111111-1111-1111-1111-111111111111'),
@@ -29,7 +30,7 @@ insert into agency_members (agency_id, user_id, role)
   from agencies a
   cross join (values ('11111111-1111-1111-1111-111111111111', 'owner'), ('44444444-4444-4444-4444-444444444444', 'staff')) v (u, r);
 insert into clients (agency_id, name, timezone, created_at)
-  select a.id, v.n, 'America/Chicago', now() - interval '1 day' from agencies a cross join (values ('A'), ('P')) v (n);
+  select a.id, v.n, 'America/Chicago', now() - interval '1 day' from agencies a cross join (values ('A'), ('P'), ('Z')) v (n);
 insert into client_assignments (agency_id, client_id, user_id)
   select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'A';
 
@@ -113,6 +114,11 @@ select
   pg_temp.wf('A', 'wbadf', pg_temp.def('[{"id": "t_created1", "kind": "contact.created", "params": {},
                                           "filter": {"all": [{"field": "custom.gone", "op": "eq", "value": "x"}]}}]')) as wbadf,
   pg_temp.wf('P', 'wp', pg_temp.def('[{"id": "t_created1", "kind": "contact.created", "params": {}}]')) as wp,
+  pg_temp.wf('A', 'wbadid', pg_temp.def('[{"id": "bad", "kind": "probe.bad", "params": {}}]')) as wbadid,
+  pg_temp.wf('A', 'wgood', pg_temp.def('[{"id": "t_good001", "kind": "probe.good", "params": {}}]')) as wgood,
+  pg_temp.wf('A', 'wd4', pg_temp.def('[{"id": "t_daily04", "kind": "schedule", "params": {"daily_at": "08:00"}}]', '{"subject": "client"}')) as wd4,
+  pg_temp.wf('Z', 'wz', pg_temp.def('[{"id": "t_daily0z", "kind": "schedule", "params": {"daily_at": "08:00"}}]', '{"subject": "client"}')) as wz,
+  (select id from clients where name = 'Z') as z, null::bigint as pdeal,
   null::bigint as nover, null::bigint as w2, null::bigint as wwon, null::bigint as wother,
   null::bigint as g, null::bigint as imported, null::bigint as referral, null::bigint as p2, null::bigint as d, null::bigint as d2,
   null::bigint as r, null::text as caused, null::bigint as waiting, null::bigint as goal_run, null::bigint as cond_run,
@@ -239,6 +245,8 @@ update contacts set tags = '{new}' where id = (select n1 from fx);
 update contacts set tags = '{queue}' where id = (select q1 from fx);
 update contacts set tags = '{bulk}' where id = (select k from fx);
 update contacts set tags = '{bulk,vip}' where id = (select k from fx);
+update contacts set tags = '{bulk}' where id = (select k from fx);   -- refused twice: one history line per live run (m7)
+update contacts set tags = '{bulk,vip}' where id = (select k from fx);
 select pg_temp.match();
 select is((select count(*) from enrollments where workflow_id = (select wn from fx)), 1::bigint, 'reentry never: a later event after the run ended starts nothing');
 select is((select array_agg(reason_code) from enrollment_events where workflow_id = (select wn from fx) and kind = 'blocked'), array['REENTRY_NEVER'],
@@ -287,6 +295,25 @@ select is((select next_run_at <= now() from enrollments where id = (select cond_
 select is((select next_run_at > now() and wait = '{}' from enrollments where id = (select calm_run from fx)), true, 'a run that waits for none of it is left alone');
 select is((select payload from private.automation_events where id = (select hook_event from fx)), '{"match": {"endpoint_id": 7}}', 'a processed event keeps only its match keys');
 
+-- ---------------------------------------------------------------- one bad event does not stop the batch (m4); subjects of the client (m6)
+insert into private.automation_events (client_id, kind, source, external_id, subject_type, subject_id, contact_id, payload)
+  select a, v.kind, 'test', v.ext, 'contact', x3, x3, '{"match": {}}' from fx cross join (values ('probe.bad', 'bad-1'), ('probe.good', 'good-1')) v (kind, ext);
+-- a deal of client P named as the subject of an event of client A
+set local engine.bulk = on;
+insert into pipelines (client_id, key, name) select p, 'sales', 'Sales' from fx;
+insert into pipeline_stages (client_id, pipeline_id, key, name, kind) select client_id, id, 'won', 'Won', 'won' from pipelines where client_id = (select p from fx);
+insert into opportunities (client_id, pipeline_id, stage_id, name)
+  select s.client_id, s.pipeline_id, s.id, 'pdeal' from pipeline_stages s where s.client_id = (select p from fx);
+set local engine.bulk = off;
+update fx set pdeal = (select id from opportunities where name = 'pdeal');
+select engine_event_add(a, 'opportunity.stage_entered', 'test', 'cross-1', 'opportunity', pdeal, null, '{"match": {"pipeline_key": "sales", "stage_key": "won", "stage_kind": "won"}}') from fx;
+select is(pg_temp.match(), 1, 'one bad event does not stop the batch');
+select is((select error_code || ':' || (processed_at is not null) from private.automation_events where external_id = 'bad-1'), '23514:true',
+  'an event no run can be made from is marked processed with the reason');
+select is((select count(*) from enrollments where workflow_id in ((select wbadid from fx), (select wgood from fx))), 1::bigint, 'and the next event starts its run');
+select is((select count(*) from enrollments where workflow_id = (select wwon from fx) and subject_id = (select pdeal from fx)), 0::bigint,
+  'an event naming another client''s deal starts nothing');
+
 -- ---------------------------------------------------------------- schedules
 select is((select count(*) from engine_fire_schedules(10)), 1::bigint, 'a due schedule starts one run');
 select is((select next_fire_at from workflows where id = (select wd from fx)),
@@ -299,6 +326,35 @@ select is((select count(*) from engine_fire_schedules(10)), 0::bigint, 'a schedu
 update workflows set next_fire_at = now() - interval '1 minute' where id = (select wd from fx);
 select is((select count(*) from engine_fire_schedules(10)), 0::bigint, 'a schedule due while its run is live starts no second run');
 select is((select next_fire_at > now() from workflows where id = (select wd from fx)), true, 'and moves on to its next time');
+-- a fire keeps updated_at (Task 13's builder compares it); a person's switch or publish still moves it (EN36)
+update workflows set updated_at = '2000-01-01', next_fire_at = now() - interval '1 minute' where id = (select wd from fx);
+select engine_fire_schedules(10);
+select is((select updated_at from workflows where id = (select wd from fx)), '2000-01-01'::timestamptz, 'a schedule fire keeps the workflow''s updated_at');
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local role authenticated;
+select workflow_set_enabled((select wd from fx), false);
+reset role;
+select is((select updated_at > '2000-01-01' from workflows where id = (select wd from fx)), true, 'switching it off still moves it');
+set local role authenticated;
+select workflow_set_enabled((select wd from fx), true);
+reset role;
+update workflows set updated_at = '2000-01-01' where id = (select wd from fx);
+set local role authenticated;
+select workflow_publish((select wd from fx), '2000-01-01', '{}');
+reset role;
+select is((select updated_at > '2000-01-01' from workflows where id = (select wd from fx)), true, 'and so does publishing');
+-- one schedule whose client zone cannot be read (a row from before the zone check) does not stop the others (m4)
+alter table clients disable trigger clients_timezone_check;
+update clients set timezone = 'Mars/Base' where id = (select z from fx);
+alter table clients enable trigger clients_timezone_check;
+update workflows set next_fire_at = now() - interval '1 minute' where id in ((select wd4 from fx), (select wz from fx));
+select is((select count(*) from engine_fire_schedules(10)), 1::bigint, 'a schedule that cannot be computed does not stop the others');
+select is((select array_agg(w.name || ':' || (w.next_fire_at is null) || ':' || (select count(*) from enrollments e where e.workflow_id = w.id) order by w.name)
+           from workflows w where w.id in ((select wd4 from fx), (select wz from fx))),
+  array['wd4:false:1', 'wz:true:0'], 'it starts nothing and stops firing until it is published or switched on again');
+alter table clients disable trigger clients_timezone_check;
+update clients set timezone = 'America/Chicago' where id = (select z from fx);
+alter table clients enable trigger clients_timezone_check;
 select is(private.next_fire('{"daily_at": "07:00"}', 'America/Chicago', '2026-10-31 13:00Z'), '2026-11-01 13:00:00+00', 'across fall-back, 07:00 local is still 07:00');
 
 -- ---------------------------------------------------------------- claim
@@ -337,6 +393,29 @@ insert into enrollments (client_id, workflow_id, version_id, contact_id, subject
   from fx f cross join lateral (values (f.cl2, false), (f.k, true)) v (c, test) join workflows w on w.id = f.off;
 select is((select array_agg(test) from engine_claim(25)), array[true], 'a run of a workflow that is off is not claimed; a test run is');
 
+-- ---------------------------------------------------------------- GHL import writes (EN35)
+select is(pg_temp.events_from($$
+  select sync_import_opportunity(f.a, jsonb_build_object('pipeline_id', s.pipeline_id, 'stage_id', s.id, 'contact_id', f.k, 'name', 'GHL deal', 'value_cents', 100,
+                                                         'status', 'won', 'closed_at', '2026-09-01T10:00:00Z'))
+  from fx f join pipeline_stages s on s.client_id = f.a and s.key = 'won';
+  select set_config('engine.bulk', 'off', true);  -- each function must turn it on itself
+  select sync_import_task(a, jsonb_build_object('contact_id', k, 'title', 'GHL task', 'done_at', '2026-09-01T10:00:00Z')) from fx;
+  select set_config('engine.bulk', 'off', true);
+  select sync_update_contact(a, k, '{"tags": ["bulk", "vip", "ghl"], "first_name": "Kay"}') from fx$$), 0,
+  'a GHL import''s deals, tasks and contact changes start no automations');
+set local engine.bulk = off;  -- each sync function turns it on for the rest of its transaction (one request each)
+select is((select array[(select row(o.value_cents, o.status, o.closed_at is not null)::text from opportunities o where o.name = 'GHL deal'),
+                        (select (done_at is not null)::text from tasks where title = 'GHL task'),
+                        (select row(c.first_name, c.tags)::text from contacts c, fx f where c.id = f.k)]),
+  array['(100,won,t)', 'true', '(Kay,"{bulk,vip,ghl}")'], 'and they write what they are given');
+select throws_ok($$select sync_import_task((select a from fx), '{"title": "SSN 123-45-6789"}')$$, 'CR020', null,
+  'a sensitive number is still refused (the import strips it first)');
+set local engine.bulk = off;
+select is((select array_agg(has_function_privilege('service_role', oid, 'execute') and not has_function_privilege('authenticated', oid, 'execute')
+                            and not has_function_privilege('anon', oid, 'execute') and proconfig = array['search_path=""'] order by proname)
+           from pg_proc where pronamespace = 'public'::regnamespace and proname in ('sync_import_opportunity', 'sync_import_task', 'sync_update_contact')),
+  array[true, true, true], 'the import''s write functions are for the service role only, with an empty search_path');
+
 -- ---------------------------------------------------------------- who may call what
 select is((select count(*) from pg_proc where proname in ('engine_event_add','engine_match_events','engine_fire_schedules','engine_claim','engine_contact_matches') and has_function_privilege('authenticated', oid, 'execute')), 0::bigint, 'engine functions are for the service role only');
 select is((select array_agg(has_function_privilege('service_role', oid, 'execute') and not has_function_privilege('anon', oid, 'execute') and prosecdef
@@ -358,6 +437,11 @@ select is((select array_agg(p.proname::text || ':' || (p.prosecdef and p.proowne
              and p.proname in ('engine_contact_events', 'engine_opportunity_events', 'engine_task_events', 'redact_engine_json')),
   array['engine_contact_events:true', 'engine_opportunity_events:true', 'engine_task_events:true', 'redact_engine_json:true'],
   'the capture and masking triggers are postgres-owned definers no API role calls');
+
+-- one claimer and one matcher at a time (m1, m2): this transaction has claimed and matched, so it holds both keys
+select ok(array[hashtext('engine_claim')::bigint, hashtext('engine_match')::bigint]
+          <@ array(select (classid::bigint << 32) | objid::bigint from pg_locks where locktype = 'advisory' and pid = pg_backend_pid() and objsubid = 1),
+  'the claim and the match each hold their own lock to the end of the transaction');
 
 select * from finish();
 rollback;

@@ -158,8 +158,10 @@ export function createSyncStore(db: ScopedDb, jobId: number): SyncStore {
       return (data as Tables<"contacts"> | null) ?? null;
     },
 
+    // The deal, task and contact writes go through functions that keep them from starting automations (engine Task 6, EN35), as
+    // import_contacts does.
     async updateContact(id, changes) {
-      const { error } = await db.update("contacts", changes).eq("id", id);
+      const { error } = await db.rpc("sync_update_contact", { p_contact_id: id, p_changes: changes as unknown as Json });
       if (error) throw failed("update a contact", error);
     },
 
@@ -173,10 +175,12 @@ export function createSyncStore(db: ScopedDb, jobId: number): SyncStore {
       return savedId(await db.insert("pipeline_stages", stage).select("id").single(), "a pipeline stage");
     },
     async insertOpportunity(opportunity) {
-      return savedId(await db.insert("opportunities", opportunity).select("id").single(), "a deal");
+      const { data, error } = await db.rpc("sync_import_opportunity", { p_row: opportunity as unknown as Json });
+      return savedId({ data: { id: data }, error }, "a deal");
     },
     async insertTask(task) {
-      return savedId(await db.insert("tasks", task).select("id").single(), "a task");
+      const { data, error } = await db.rpc("sync_import_task", { p_row: task as unknown as Json });
+      return savedId({ data: { id: data }, error }, "a task");
     },
     async insertNote({ contact_id, text, created_at }) {
       const row = { contact_id, type: "note", body: { text }, ...(created_at ? { created_at } : {}) };

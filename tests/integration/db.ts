@@ -102,6 +102,12 @@ export class Fixture {
     return ok(await this.admin.from("sync_jobs").insert({ client_id: client.id, direction, mode }).select("id").single(), "queue a job").id;
   }
 
+  /** How many automation events a client has queued (engine Task 6; the queue is in schema private, which no API role reads). */
+  automationEvents(client: TestClient): number {
+    const [row] = superuserQuery(`select count(*)::int as n from private.automation_events where client_id = ${Number(client.id)}`) as { n: number }[];
+    return row!.n;
+  }
+
   async jobRow(id: number): Promise<Tables<"sync_jobs">> {
     return ok(await this.admin.from("sync_jobs").select("*").eq("id", id).single(), "read a job");
   }

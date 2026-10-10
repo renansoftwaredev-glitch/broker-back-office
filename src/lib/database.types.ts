@@ -1908,6 +1908,15 @@ isOneToOne: false
 "submission_set_status":
 { Args: { "p_decline_code": string,"p_status": string,"p_submission_id": number }; Returns: undefined
                            },
+"sync_import_opportunity":
+{ Args: { "p_client_id": number,"p_row": Json }; Returns: number
+                           },
+"sync_import_task":
+{ Args: { "p_client_id": number,"p_row": Json }; Returns: number
+                           },
+"sync_update_contact":
+{ Args: { "p_changes": Json,"p_client_id": number,"p_contact_id": number }; Returns: undefined
+                           },
 "vault_dispose_claim":
 { Args: Record<PropertyKey, never>; Returns: string
                            },

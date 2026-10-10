@@ -35,8 +35,12 @@ test("getContact and updateContact work on one contact of this client", async ()
   fake.ok("contacts.select", null);
   expect(await store.getContact(6)).toBeNull();
 
+  // through sync_update_contact, which keeps the change from starting automations (engine Task 6)
   await store.updateContact(5, { first_name: "Ann", tags: ["a"] });
-  expect(fake.one("contacts.update")).toMatchObject({ payload: { first_name: "Ann", tags: ["a"] }, filters: [["eq", "client_id", 7], ["eq", "id", 5]] });
+  expect(fake.one("rpc.sync_update_contact").payload).toEqual({ p_contact_id: 5, p_changes: { first_name: "Ann", tags: ["a"] }, p_client_id: 7 });
+
+  fake.fail("rpc.sync_update_contact", { code: "CR020", message: "Sensitive number (a@x.com)" });
+  await expect(store.updateContact(5, { custom: { note: "x" } })).rejects.toBeInstanceOf(RecordError);
 });
 
 test("the inserts put the row in this client and return its id", async () => {
@@ -44,8 +48,8 @@ test("the inserts put the row in this client and return its id", async () => {
   fake.ok("field_definitions.insert", { id: 11 });
   fake.ok("pipelines.insert", { id: 12 });
   fake.ok("pipeline_stages.insert", { id: 13 });
-  fake.ok("opportunities.insert", { id: 14 });
-  fake.ok("tasks.insert", { id: 15 });
+  fake.ok("rpc.sync_import_opportunity", 14);
+  fake.ok("rpc.sync_import_task", 15);
   fake.ok("activities.insert", { id: 16 });
 
   expect(await store.insertFieldDefinition({ object: "contact", key: "plan", label: "Plan", type: "dropdown", options: ["A"], position: 0 })).toBe(11);
@@ -59,14 +63,18 @@ test("the inserts put the row in this client and return its id", async () => {
   expect(fake.one("field_definitions.insert").payload).toEqual([{ object: "contact", key: "plan", label: "Plan", type: "dropdown", options: ["A"], position: 0, client_id: 7 }]);
   expect(fake.one("pipelines.insert").payload).toEqual([{ key: "sales", name: "Sales", position: 0, client_id: 7 }]);
   expect(fake.one("pipeline_stages.insert").payload).toMatchObject([{ pipeline_id: 12, kind: "open", client_id: 7 }]);
-  expect(fake.one("opportunities.insert").payload).toMatchObject([{ pipeline_id: 12, stage_id: 13, value_cents: 100, client_id: 7 }]);
-  expect(fake.one("tasks.insert").payload).toEqual([{ contact_id: 5, title: "Call", due_at: null, done_at: null, client_id: 7 }]);
+  // deals and tasks go through functions that keep them from starting automations (engine Task 6)
+  expect(fake.one("rpc.sync_import_opportunity").payload).toEqual({
+    p_row: { pipeline_id: 12, stage_id: 13, contact_id: 5, name: "Roof", value_cents: 100, status: "open", closed_at: null },
+    p_client_id: 7,
+  });
+  expect(fake.one("rpc.sync_import_task").payload).toEqual({ p_row: { contact_id: 5, title: "Call", due_at: null, done_at: null }, p_client_id: 7 });
   expect(fake.all("activities.insert").map((c) => c.payload)).toEqual([
     [{ contact_id: 5, type: "note", body: { text: "Hi" }, created_at: "2026-09-30T12:00:00.000Z", client_id: 7 }],
     [{ contact_id: 5, type: "note", body: { text: "No date" }, client_id: 7 }],
   ]);
 
-  fake.fail("tasks.insert", { code: "23503", message: "key (contact_id)=(5) is not present (a@x.com)" });
+  fake.fail("rpc.sync_import_task", { code: "23503", message: "key (contact_id)=(5) is not present (a@x.com)" });
   await expect(store.insertTask({ contact_id: 5, title: "x", due_at: null, done_at: null })).rejects.toThrow("Could not save a task (database error 23503)");
 });
 
@@ -82,13 +90,13 @@ test("a CR020 refusal is a RecordError, which fails one record; other database e
   fake.fail("rpc.import_contacts", { code: "CR020", message: "Sensitive number: store it in the vault" });
   await expect(store.importContacts([row])).rejects.toBeInstanceOf(RecordError);
 
-  fake.fail("tasks.insert", { code: "23503", message: "key (contact_id)=(5) is not present" });
+  fake.fail("rpc.sync_import_task", { code: "23503", message: "key (contact_id)=(5) is not present" });
   await expect(store.insertTask({ contact_id: 5, title: "x", due_at: null, done_at: null })).rejects.not.toBeInstanceOf(RecordError);
 });
 
 test("a CR021 refusal (attested figures) is a RecordError too", async () => {
   const { fake, store } = setup();
-  fake.fail("opportunities.insert", { code: "CR021", message: "attested" });
+  fake.fail("rpc.sync_import_opportunity", { code: "CR021", message: "attested" });
   await expect(store.insertOpportunity({ pipeline_id: 1, stage_id: 1, name: "x" })).rejects.toBeInstanceOf(RecordError);
 });
 

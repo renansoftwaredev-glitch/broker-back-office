@@ -97,6 +97,32 @@ test("runs an import job through the import", async () => {
   expect(data).toEqual([{ first_name: "Gail" }]);
 });
 
+// Engine Task 6 (EN35): an import's contacts, deals, tasks and the tags a later import fills in start no automations.
+test("a GHL import, and a later one that adds a contact's tags, queue no automation events", async () => {
+  const { client, id } = await jobFor(0, { direction: "import", mode: "full" });
+  importFake.pipelines = [{ id: "gp1", name: "Sales", stages: [{ id: "gs1", name: "Lead", position: 0 }, { id: "gs2", name: "Won", position: 1 }] }];
+  importFake.contacts = [{ id: "g1", firstName: "Gail", email: "gail@example.com", tags: ["vip"] }];
+  importFake.opportunities = [{ id: "go1", name: "Roof", contactId: "g1", pipelineId: "gp1", pipelineStageId: "gs1", monetaryValue: 10, status: "open" }];
+  importFake.tasks = [{ id: "gt1", contactId: "g1", title: "Call Gail", completed: true }];
+  try {
+    expect(await runWorker(deps({}, () => importFake))).toEqual({ processed: 1 });
+    expect(await fx.jobRow(id)).toMatchObject({ status: "done", counts: { contacts: { created: 1 }, opportunities: { created: 1 }, tasks_notes: { created: 1 } } });
+
+    importFake.contacts = [{ id: "g1", firstName: "Gail", email: "gail@example.com", tags: ["vip", "hot"] }];
+    const again = await fx.job(client, { direction: "import", mode: "full" });
+    expect(await runWorker(deps({}, () => importFake))).toEqual({ processed: 1 });
+    expect(await fx.jobRow(again)).toMatchObject({ status: "done", counts: { contacts: { updated: 1 } } });
+    const { data } = await fx.admin.from("contacts").select("tags").eq("client_id", client.id);
+    expect(data).toEqual([{ tags: ["vip", "hot"] }]);
+
+    expect(fx.automationEvents(client)).toBe(0);
+  } finally {
+    importFake.pipelines = [];
+    importFake.opportunities = [];
+    importFake.tasks = [];
+  }
+});
+
 // Funding Task 2: the database refuses a card number in a note (CR020); the import strips it first, so the note and the job go through.
 test("a GHL note with a card number is imported without it and the job logs it", async () => {
   const { client, id } = await jobFor(0, { direction: "import", mode: "full" });
