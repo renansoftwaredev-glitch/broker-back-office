@@ -54,3 +54,6 @@ next-env.d.ts
 
 # Demo workspace sign-in details (npm run demo:seed writes the password here)
 /.demo/
+
+# agent worktrees made by the coding tool
+.claude/worktrees/
