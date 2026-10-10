@@ -305,6 +305,56 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"commissions": {
+                  Row: {
+                    "basis": string | null,"clawback_ends_on": string | null,"clawback_reason": string | null,"clawback_task_id": number | null,"clawed_back_cents": number | null,"clawed_back_on": string | null,"client_id": number,"created_at": string,"due_on": string | null,"expected_cents": number | null,"id": number,"late_on": string | null,"late_task_id": number | null,"lender_id": number,"opportunity_id": number,"rate_bp": number | null,"received_cents": number | null,"received_on": string | null,"returned_cents": number | null,"returned_on": string | null,"rule_id": number | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "basis"?: string | null,"clawback_ends_on"?: string | null,"clawback_reason"?: string | null,"clawback_task_id"?: number | null,"clawed_back_cents"?: number | null,"clawed_back_on"?: string | null,"client_id": number,"created_at"?: string,"due_on"?: string | null,"expected_cents"?: number | null,"id"?: never,"late_on"?: string | null,"late_task_id"?: number | null,"lender_id": number,"opportunity_id": number,"rate_bp"?: number | null,"received_cents"?: number | null,"received_on"?: string | null,"returned_cents"?: number | null,"returned_on"?: string | null,"rule_id"?: number | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "basis"?: string | null,"clawback_ends_on"?: string | null,"clawback_reason"?: string | null,"clawback_task_id"?: number | null,"clawed_back_cents"?: number | null,"clawed_back_on"?: string | null,"client_id"?: number,"created_at"?: string,"due_on"?: string | null,"expected_cents"?: number | null,"id"?: never,"late_on"?: string | null,"late_task_id"?: number | null,"lender_id"?: number,"opportunity_id"?: number,"rate_bp"?: number | null,"received_cents"?: number | null,"received_on"?: string | null,"returned_cents"?: number | null,"returned_on"?: string | null,"rule_id"?: number | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "commissions_client_id_clawback_task_id_fkey"
+      columns: ["client_id","clawback_task_id"]
+isOneToOne: false
+      referencedRelation: "tasks"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "commissions_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "commissions_client_id_late_task_id_fkey"
+      columns: ["client_id","late_task_id"]
+isOneToOne: false
+      referencedRelation: "tasks"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "commissions_client_id_lender_id_fkey"
+      columns: ["client_id","lender_id"]
+isOneToOne: false
+      referencedRelation: "lenders"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "commissions_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: true
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "commissions_client_id_rule_id_fkey"
+      columns: ["client_id","rule_id"]
+isOneToOne: false
+      referencedRelation: "lender_commission_rules"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"companies": {
                   Row: {
                     "client_id": number,"created_at": string,"custom": NonNullable<Json>,"domain": string | null,"id": number,"name": string,"updated_at": string
@@ -380,6 +430,32 @@ isOneToOne: false
       columns: ["client_id","location_id"]
 isOneToOne: false
       referencedRelation: "locations"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"deal_fees": {
+                  Row: {
+                    "amount_cents": number | null,"base_cents": number,"client_id": number,"created_at": string,"created_by": string | null,"id": number,"invoice_ref": string | null,"invoiced_on": string | null,"opportunity_id": number,"paid_cents": number | null,"paid_on": string | null,"rate_bp": number,"status": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "amount_cents"?: never,"base_cents": number,"client_id": number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"invoice_ref"?: string | null,"invoiced_on"?: string | null,"opportunity_id": number,"paid_cents"?: number | null,"paid_on"?: string | null,"rate_bp"?: number,"status"?: string,"updated_at"?: string
+                  }
+                  Update: {
+                    "amount_cents"?: never,"base_cents"?: number,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"invoice_ref"?: string | null,"invoiced_on"?: string | null,"opportunity_id"?: number,"paid_cents"?: number | null,"paid_on"?: string | null,"rate_bp"?: number,"status"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "deal_fees_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "deal_fees_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: true
+      referencedRelation: "opportunities"
       referencedColumns: ["client_id","id"]
     }
                   ]
@@ -1351,6 +1427,15 @@ isOneToOne: false
               "admin": boolean,"money": boolean,"vault": boolean
             }[]
                            },
+"commission_clawback":
+{ Args: { "p_cents": number,"p_commission_id": number,"p_on": string,"p_reason": string }; Returns: undefined
+                           },
+"commission_record":
+{ Args: { "p_commission_id": number,"p_received_cents": number,"p_received_on": string }; Returns: undefined
+                           },
+"commission_returned":
+{ Args: { "p_cents": number,"p_commission_id": number,"p_on": string }; Returns: undefined
+                           },
 "contacts_in_segment":
 { Args: { "p_client_id": number,"p_filter": Json }; Returns: {
               "client_id": number,
@@ -1378,11 +1463,17 @@ isOneToOne: false
 "create_client_with_pack":
 { Args: { "p_agency_id": number,"p_location": Json,"p_name": string,"p_pack_key": string,"p_pack_version": number,"p_timezone": string }; Returns: number
                            },
+"deal_mark_funded":
+{ Args: { "p_funded_cents": number,"p_funded_on": string,"p_lender_id": number,"p_net_disbursed_cents": number,"p_opportunity_id": number }; Returns: Json
+                           },
 "document_link_create":
 { Args: { "p_client_id": number,"p_contact_id": number,"p_due_at": string,"p_expires_at": string,"p_items": Json,"p_opportunity_id": number,"p_token_hash": string }; Returns: number
                            },
 "document_request_review":
 { Args: { "p_reason": string,"p_request_id": number,"p_status": string }; Returns: undefined
+                           },
+"fee_update":
+{ Args: { "p_fee_id": number,"p_invoice_ref": string,"p_invoiced_on": string,"p_paid_cents": number,"p_paid_on": string,"p_rate_bp": number,"p_status": string }; Returns: undefined
                            },
 "find_shared_contact":
 { Args: { "p_client_id": number,"p_email"?: string,"p_exclude": number,"p_phone"?: string }; Returns: number

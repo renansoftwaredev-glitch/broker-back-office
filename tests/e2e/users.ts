@@ -1,5 +1,5 @@
 // Test-only helpers: service-role access to the local Supabase and its mail catcher. Never import from app code.
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { Secret, TOTP } from "otpauth";
 import type { Database, Json } from "../../src/lib/database.types";
@@ -474,9 +474,10 @@ export async function enrollTotp(email: string, password: string) {
 
 // ---- proposals (Task 11)
 
-// A client built from the newest version of `packKey`, created the way the New client form does: by the member (signed in with the
-// publishable key, then TOTP to aal2) through create_client_with_pack, in the member's agency. Returns the client's id.
-export async function createPackClient(member: { email: string; password: string; totpSecret: string }, name: string, packKey: string): Promise<number> {
+type Member = { email: string; password: string; totpSecret: string };
+
+// The member signed in with the publishable key, then TOTP to aal2: what the app's own calls run as.
+async function memberSession(member: Member) {
   const user = createClient<Database>(localSupabaseUrl(), need("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"), options);
   const signIn = await user.auth.signInWithPassword({ email: member.email, password: member.password });
   if (signIn.error) throw signIn.error;
@@ -486,8 +487,15 @@ export async function createPackClient(member: { email: string; password: string
   if (!factor) throw new Error(`${member.email} has no TOTP factor`);
   const { error: mfaError } = await user.auth.mfa.challengeAndVerify({ factorId: factor.id, code: totp(member.totpSecret).generate() });
   if (mfaError) throw mfaError;
+  return { user, userId: signIn.data.user.id };
+}
+
+// A client built from the newest version of `packKey`, created the way the New client form does: by the member (signed in with the
+// publishable key, then TOTP to aal2) through create_client_with_pack, in the member's agency. Returns the client's id.
+export async function createPackClient(member: Member, name: string, packKey: string): Promise<number> {
+  const { user, userId } = await memberSession(member);
   const admin = adminClient();
-  const membership = must(await admin.from("agency_members").select("agency_id").eq("user_id", signIn.data.user.id).single(), "find the member's agency");
+  const membership = must(await admin.from("agency_members").select("agency_id").eq("user_id", userId).single(), "find the member's agency");
   const pack = must(await admin.from("packs").select("version").eq("key", packKey).order("version", { ascending: false }).limit(1).single(), `find pack ${packKey}`);
   const { data: clientId, error } = await user.rpc("create_client_with_pack", {
     p_agency_id: membership.agency_id, p_name: name, p_timezone: "America/Chicago", p_location: { name: "Main office" }, p_pack_key: packKey, p_pack_version: pack.version,
@@ -679,18 +687,35 @@ export async function seedFundingLenders(clientId: number): Promise<{ active: nu
   return { active, paused };
 }
 
-// A funded deal of `cents`: in the client's business funding pipeline at Funded (won), with the funding pack's funded_on (today in the
-// client's time zone) and funded_amount as Mark funded will write them (Task 26). The broker figures count it (Task 22).
-export async function seedFundedDeal(clientId: number, cents: number): Promise<number> {
+// A deal of `cents` funded today (in the client's time zone) by `lenderId`, as the app funds one (Task 26): a direct deal at Closing in the
+// client's business funding pipeline with its funding confirmation stored (service role), then Mark funded as `member`, which moves it to
+// Funded and writes funded_on and funded_amount. No API role may insert a funding deal already won (CR024). The broker figures count it
+// (Task 22).
+export async function seedFundedDeal(member: Member, clientId: number, lenderId: number, cents: number): Promise<number> {
   const admin = adminClient();
   const client = must(await admin.from("clients").select("timezone").eq("id", clientId).single(), "find the client");
   const pipeline = must(await admin.from("pipelines").select("id").match({ client_id: clientId, key: "business_funding" }).single(), "find the business funding pipeline");
-  const stage = must(await admin.from("pipeline_stages").select("id").match({ pipeline_id: pipeline.id, key: "funded" }).single(), "find the Funded stage");
-  const row = {
-    client_id: clientId, pipeline_id: pipeline.id, stage_id: stage.id, name: "Funded deal (Demo)", status: "won", closed_at: new Date().toISOString(),
-    custom: { funded_on: localDate(new Date(), client.timezone), funded_amount: cents },
-  };
-  return must(await admin.from("opportunities").insert(row).select("id").single(), "make the funded deal").id;
+  const stage = must(await admin.from("pipeline_stages").select("id").match({ pipeline_id: pipeline.id, key: "closing" }).single(), "find the Closing stage");
+  const deal = must(
+    await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline.id, stage_id: stage.id, name: "Funded deal (Demo)" }).select("id").single(),
+    "make the deal",
+  );
+  must(
+    await admin
+      .from("vault_documents")
+      .insert({
+        client_id: clientId, opportunity_id: deal.id, class: "funding_confirmation", file_name: "funding-confirmation-1.pdf", mime: "application/pdf", size_bytes: 1,
+        status: "stored", source: "demo", storage_path: `${clientId}/${randomUUID()}`,
+      })
+      .select("id"),
+    "store the funding confirmation",
+  );
+  const { user } = await memberSession(member);
+  const { error } = await user.rpc("deal_mark_funded", {
+    p_opportunity_id: deal.id, p_lender_id: lenderId, p_funded_on: localDate(new Date(), client.timezone), p_funded_cents: cents, p_net_disbursed_cents: cents,
+  });
+  if (error) throw error;
+  return deal.id;
 }
 
 // ---- submissions (Funding Task 24)

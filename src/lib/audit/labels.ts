@@ -2,7 +2,8 @@
 // trigger (settings.<table>.<insert|update|delete> and client.*), the agency_offer trigger (settings.agency_offer.<insert|update>),
 // ghl_connection_save (ghl.*), the client_grants trigger (grant.*), vault_legal_hold_set (vault.*), the authorization triggers
 // (authorization_text.*, authorization.*), the tradeline removal trigger (tradeline.*, tradeline_report.*), the incident register's trigger
-// (security_incident.*, read by owners only) and lender_set_status (lender.*). A code without a label (a later feature's) shows as the code itself.
+// (security_incident.*, read by owners only), lender_set_status (lender.*) and the money audit trigger on fees, commissions and commission
+// rules (money.*). A code without a label (a later feature's) shows as the code itself.
 const SETTINGS = {
   field_definitions: "a custom field",
   pipelines: "a pipeline",
@@ -35,6 +36,11 @@ export const AUDIT_LABELS: Record<string, string> = {
   "security_incident.updated": "Changed a security incident",
   "security_incident.deleted": "Deleted a security incident",
   "lender.status_changed": "Changed a lender's status",
+  "money.deal_fees.update": "Changed a fee",
+  "money.commissions.update": "Changed a commission",
+  "money.lender_commission_rules.insert": "Added a commission rule",
+  "money.lender_commission_rules.update": "Changed a commission rule",
+  "money.lender_commission_rules.delete": "Removed a commission rule",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

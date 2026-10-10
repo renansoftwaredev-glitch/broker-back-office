@@ -1,0 +1,95 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { CODE_MESSAGES } from "@/lib/actions/common";
+import { claimProblems } from "@/lib/funding/claims";
+import { commissionVariance, feeCents, NO_FEE_TEXT, type NoFeeReason, noFeeReason, payoutState } from "@/lib/funding/money";
+import { DEFAULT_FEE_BP, PAYOUT_LATE_BUSINESS_DAYS } from "@/lib/funding/thresholds";
+
+// Task 26 (spec §9.1, §9.2; plan Review Focus 4): the client fee and the lender's commission, in integer cents.
+
+test("FB's $50,000 deal gives a $5,000.00 fee at 10%", () => expect(feeCents(5_000_000, 1000)).toBe(500_000));
+test("$123,456.78 at 9.99% is $12,333.33", () => expect(feeCents(12_345_678, 999)).toBe(1_233_333));
+test("$10.05 at 10% rounds half up to $1.01", () => expect(feeCents(1005, 1000)).toBe(101));
+test("a fee rounds down below the half cent and is whole cents at the largest deal", () => {
+  expect(feeCents(1004, 1000)).toBe(100); // $10.04 at 10% is 100.4 cents: $1.00
+  expect(feeCents(100_000_000_000, 5000)).toBe(50_000_000_000);
+  expect(feeCents(5_000_000, 0)).toBe(0);
+});
+
+const none = { submitted: true, sba: false, card: false, lenderBarsFee: false };
+
+test("no fee line on SBA, card products, a lender that bars it, or a deal never submitted", () => {
+  expect(noFeeReason(none)).toBeNull();
+  expect(noFeeReason({ ...none, lenderBarsFee: null })).toBeNull(); // not stated does not bar the fee
+  expect(noFeeReason({ ...none, submitted: false })).toBe("never_submitted");
+  expect(noFeeReason({ ...none, sba: true })).toBe("sba");
+  expect(noFeeReason({ ...none, card: true })).toBe("card_product");
+  expect(noFeeReason({ ...none, lenderBarsFee: true })).toBe("lender_bars_fee");
+  // the order: never submitted, SBA, card, the lender's agreement
+  expect(noFeeReason({ submitted: false, sba: true, card: true, lenderBarsFee: true })).toBe("never_submitted");
+  expect(noFeeReason({ submitted: true, sba: true, card: true, lenderBarsFee: true })).toBe("sba");
+  expect(noFeeReason({ submitted: true, sba: false, card: true, lenderBarsFee: true })).toBe("card_product");
+  expect(NO_FEE_TEXT).toEqual({
+    never_submitted: "No fee line: the deal was never submitted to a lender.",
+    sba: "No fee line: SBA deals carry no automatic fee.",
+    card_product: "No fee line: card products carry no automatic fee until the fee basis is set.",
+    lender_bars_fee: "No fee line: the lender's agreement bars an extra client fee.",
+  } satisfies Record<NoFeeReason, string>);
+});
+
+test("a payout is late after its late date, received ends it, not stated stays not stated", () => {
+  const c = { expected_cents: 150_000, due_on: "2026-11-09", late_on: "2026-11-17", received_on: null };
+  expect(payoutState(c, "2026-11-08")).toBe("not_due");
+  expect(payoutState(c, "2026-11-09")).toBe("due");
+  expect(payoutState(c, "2026-11-17")).toBe("due"); // the late date itself is the last day of grace
+  expect(payoutState(c, "2026-11-18")).toBe("late");
+  expect(payoutState({ ...c, received_on: "2026-12-01" }, "2026-12-20")).toBe("received");
+  expect(payoutState({ ...c, expected_cents: null }, "2026-12-20")).toBe("not_stated");
+  expect(payoutState({ ...c, expected_cents: null, received_on: "2026-12-01" }, "2026-12-20")).toBe("received");
+  // a rate with no payout days: the timing is not stated, so the payout is never called due or late
+  expect(payoutState({ ...c, due_on: null, late_on: null }, "2027-06-01")).toBe("not_stated");
+});
+
+test("the variance is what was received minus what was expected, and unknown when either is not on file", () => {
+  expect(commissionVariance(150_000, 150_000)).toBe(0);
+  expect(commissionVariance(150_000, 120_000)).toBe(-30_000);
+  expect(commissionVariance(150_000, 151_000)).toBe(1_000);
+  expect(commissionVariance(null, 120_000)).toBeNull();
+  expect(commissionVariance(150_000, null)).toBeNull();
+});
+
+// Carry 8: the no-fee sentences and every task title deal_mark_funded writes pass the claims check, name the deal or the lender, and
+// carry no code. The titles are read from the migration, with the format() argument each %s takes.
+const dir = join("supabase", "migrations");
+const migration = readdirSync(dir).find((f) => f.endsWith("_funding_money.sql"));
+const sql = migration ? readFileSync(join(dir, migration), "utf8") : "";
+const titles = [...sql.matchAll(/format\('((?:Check|Clawback|Set)[^']*%s[^']*)'/g)].map((m) => m[1]!);
+
+test("the no-fee sentences and the task titles pass the claims check and carry no code", () => {
+  for (const text of Object.values(NO_FEE_TEXT)) expect(claimProblems(text), text).toEqual([]);
+  expect(titles.sort()).toEqual([
+    "Check renewal for %s",
+    "Check the commission from %s arrived",
+    "Clawback window ends for %s",
+    "Set the renewal check date for %s",
+  ]);
+  for (const title of titles) {
+    const text = title.replace("%s", "Example Capital (Demo)");
+    expect(claimProblems(text), text).toEqual([]);
+    expect(text, text).not.toMatch(/[a-z]+_[a-z]+|CR0|\b[0-9]{3,}\b/);
+  }
+});
+
+test("the database computes with the same expression and thresholds as TypeScript", () => {
+  expect(sql).toMatch(/amount_cents bigint generated always as \(\(base_cents \* rate_bp \+ 5000\) \/ 10000\) stored/);
+  expect(sql).toContain(`rate_bp int not null default ${DEFAULT_FEE_BP} check`);
+  expect(sql).toContain(`v_late := private.add_business_days(v_due, ${PAYOUT_LATE_BUSINESS_DAYS}); -- PAYOUT_LATE_BUSINESS_DAYS`);
+});
+
+test("CODE_MESSAGES holds CR024 and CR025 with their exact text", () => {
+  expect(CODE_MESSAGES).toMatchObject({
+    CR024: "Use Mark funded to close a funding deal.",
+    CR025: "Save the lender's funding confirmation in the vault first.",
+  });
+});

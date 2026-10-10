@@ -2,7 +2,8 @@ import { expect, test } from "vitest";
 import { AUDIT_LABELS, auditLabel, SETTINGS_ACTION } from "@/lib/audit/labels";
 
 // Every action code the database writes today: the team functions, ghl_connection_save, the settings trigger on its six tables, the
-// agency_offer trigger (insert and update only), the client_grants trigger and vault_legal_hold_set.
+// agency_offer trigger (insert and update only), the client_grants trigger and vault_legal_hold_set, and later features' triggers and
+// functions (authorizations, tradelines, incidents, lender status, and the money audit trigger: money.*).
 const CODES = [
   "member.invited", "member.role_changed", "member.assignments_changed", "member.removed", "ghl.connection_saved",
   "client.created", "client.updated", "client.deleted",
@@ -14,6 +15,8 @@ const CODES = [
   "tradeline.removed", "tradeline_report.removed",
   "security_incident.created", "security_incident.updated", "security_incident.deleted",
   "lender.status_changed",
+  "money.deal_fees.update", "money.commissions.update",
+  "money.lender_commission_rules.insert", "money.lender_commission_rules.update", "money.lender_commission_rules.delete",
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {
@@ -33,6 +36,11 @@ test("every action code the database writes has a label in words, and no label i
   expect(auditLabel("tradeline_report.removed")).toBe("Removed a verified report");
   expect(auditLabel("security_incident.created")).toBe("Recorded a security incident");
   expect(auditLabel("lender.status_changed")).toBe("Changed a lender's status");
+  expect(auditLabel("money.deal_fees.update")).toBe("Changed a fee");
+  expect(auditLabel("money.commissions.update")).toBe("Changed a commission");
+  expect(auditLabel("money.lender_commission_rules.insert")).toBe("Added a commission rule");
+  expect(auditLabel("money.lender_commission_rules.update")).toBe("Changed a commission rule");
+  expect(auditLabel("money.lender_commission_rules.delete")).toBe("Removed a commission rule");
 });
 
 test("a code without a label shows as itself, and the Settings area is settings, client and ghl", () => {

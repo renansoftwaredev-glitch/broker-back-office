@@ -214,7 +214,7 @@ test.describe.serial("lender screens", () => {
   // ---------------------------------------------------------------- Task 22: the program hub and the broker profile
 
   test("the hub groups programs and shows Kapitus's gap in words", async ({ page }) => {
-    await seedFundedDeal(clientId, 12_000_000); // $120,000 funded today
+    await seedFundedDeal(owner, clientId, lenders.active, 12_000_000); // $120,000 funded today
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}`);
     const nav = page.getByRole("navigation", { name: "Main" });
