@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(109);
+select plan(157);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -50,6 +50,8 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, c
   from (values ('A', 'deal', 'matching', '{"state": "CA", "product": "Term loan", "positions": 0}'),
                ('A', 'deal_mo', 'matching', '{"state": "MO", "product": "Term loan"}'),
                ('A', 'deal_sba', 'decisions_in', '{"state": "CA", "product": "SBA", "sba_deal": true}'),
+               ('A', 'deal_nostate', 'matching', '{"product": "Term loan"}'),
+               ('A', 'deal_pkg', 'matching', '{"state": "CA", "product": "Term loan"}'),
                ('C', 'deal_c', 'matching', '{"state": "CA"}')) v (cn, n, stage, custom)
   join clients cl on cl.name = v.cn
   join pipelines p on p.client_id = cl.id
@@ -84,7 +86,12 @@ insert into vault_documents (client_id, opportunity_id, class, file_name, mime, 
   select o.client_id, o.id, v.class, v.f, 'application/pdf', 1, 'stored', 'staff', '2026-10-01', o.client_id || '/' || gen_random_uuid()
   from opportunities o
   join (values ('deal', 'lender_disclosure', 'lender-disclosure-1.pdf'), ('deal', 'bank_statement', 'bank-statement-1.pdf'),
-               ('deal_c', 'bank_statement', 'bank-statement-1.pdf')) v (deal, class, f) on v.deal = o.name;
+               ('deal_mo', 'lender_disclosure', 'lender-disclosure-1.pdf'), ('deal_c', 'bank_statement', 'bank-statement-1.pdf')) v (deal, class, f)
+    on v.deal = o.name;
+-- a lender disclosure on deal whose upload never finished
+insert into vault_documents (client_id, opportunity_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select o.client_id, o.id, 'lender_disclosure', 'lender-disclosure-2.pdf', 'application/pdf', 1, 'pending', 'staff', o.client_id || '/' || gen_random_uuid()
+  from opportunities o where o.name = 'deal';
 
 create temp table fx as
 select
@@ -95,13 +102,19 @@ select
   (select id from opportunities where name = 'deal_mo') as deal_mo,
   (select id from opportunities where name = 'deal_sba') as deal_sba,
   (select id from opportunities where name = 'deal_c') as deal_c,
+  (select id from opportunities where name = 'deal_nostate') as deal_nostate,
+  (select id from opportunities where name = 'deal_pkg') as deal_pkg,
   (select id from lenders where name = 'Example Capital (Demo)') as l1,
   (select id from lenders where name = 'Sample Funding (Demo)') as l2,
   (select id from lenders where name = 'Third Lender (Demo)') as l3,
   (select id from lenders where name = 'Lender C (Demo)') as lc,
   (select a.id from lender_agreements a join lenders l on l.id = a.lender_id where l.name = 'Example Capital (Demo)') as agr,
   (select id from document_links) as link,
-  (select d.id from vault_documents d join opportunities o on o.id = d.opportunity_id where o.name = 'deal' and d.class = 'lender_disclosure') as disclosure,
+  (select d.id from vault_documents d join opportunities o on o.id = d.opportunity_id
+   where o.name = 'deal' and d.class = 'lender_disclosure' and d.status = 'stored') as disclosure,
+  (select d.id from vault_documents d join opportunities o on o.id = d.opportunity_id
+   where o.name = 'deal' and d.class = 'lender_disclosure' and d.status = 'pending') as disclosure_pending,
+  (select d.id from vault_documents d join opportunities o on o.id = d.opportunity_id where o.name = 'deal_mo' and d.class = 'lender_disclosure') as disclosure_mo,
   (select d.id from vault_documents d join opportunities o on o.id = d.opportunity_id where o.name = 'deal' and d.class = 'bank_statement') as statement,
   (select d.id from vault_documents d join opportunities o on o.id = d.opportunity_id where o.name = 'deal_c') as doc_c,
   (select s.id from pipeline_stages s join clients cl on cl.id = s.client_id where cl.name = 'A' and s.key = 'submitted') as submitted_stage,
@@ -174,6 +187,13 @@ select is((select pg_temp.codes(package_check(deal, l1, 'Term loan')) from fx), 
   'every missing record is named, in order');
 select is((select count(*) from tasks where title like 'Get the client''s authorization to share%'), 1::bigint, 'a second check adds no second task');
 select is((select count(*) from tasks where opportunity_id = (select deal from fx) and done_at is null), 4::bigint, 'each problem has one open task on the deal');
+reset role;
+update tasks set done_at = now() where title = 'Get the client''s authorization to share their file with Example Capital (Demo)';
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select lives_ok($$select package_check(deal, l1, 'Term loan') from fx$$, 'the check runs again once the data-sharing task is done');
+select is((select count(*) filter (where done_at is null) || ':' || count(*) from tasks
+           where title = 'Get the client''s authorization to share their file with Example Capital (Demo)'), '1:2',
+  'a done task does not hold back the problem: it gets one new open task');
 
 reset role;
 select pg_temp.grant_auth('ds_l2', 'data_sharing', (select jsonb_build_object('lender_ids', jsonb_build_array(l2), 'lender_names', '["Sample Funding (Demo)"]'::jsonb) from fx));
@@ -220,6 +240,8 @@ select is((select package_check(deal, l1, 'Business credit card', 'Issuer A') ->
   'cards need one application authorization per issuer');
 select is((select package_check(deal, l1, 'Business credit card', 'Issuer B') -> 'ok' from fx), 'true'::jsonb,
   'the issuer the client authorized counts, and a card deal carries no client fee');
+select is((select pg_temp.codes(package_check(deal, l1, 'Business credit card')) from fx), array['application'],
+  'a card package with no issuer matches no application authorization');
 
 reset role;
 select pg_temp.grant_auth('app_term', 'application', (select jsonb_build_object('opportunity_id', deal, 'lender_ids', jsonb_build_array(l1),
@@ -289,6 +311,22 @@ select
   (select id from submissions where channel = 'email') as s2;
 grant select on s to authenticated;
 
+-- the stacking rule's other branch: another lender's open submission on the deal (positions 0 here)
+insert into submissions (client_id, opportunity_id, lender_id, product, authorization_ids) select a, deal, l2, 'Term loan', '{}' from fx;
+update lenders set bans_double_funding = true where id = (select l1 from fx);
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select throws_ok($$select submission_package(deal, l1, 'Term loan', null, 'api', false) from fx$$, 'CR022', null,
+  'another lender''s open submission on the deal is a stacking situation too');
+reset role;
+update submissions set status = 'withdrawn' where lender_id = (select l2 from fx);
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select lives_ok($$select submission_package(deal, l1, 'Term loan', null, 'api', false) from fx$$,
+  'a withdrawn submission is closed, and the lender''s own open submissions do not count');
+reset role;
+update lenders set bans_double_funding = null where id = (select l1 from fx);
+create temp table s3 as select (select id from submissions where channel = 'api') as id;
+grant select on s3 to authenticated;
+
 -- ---------------------------------------------------------------- marking sent
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
 
@@ -317,6 +355,20 @@ do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); 
 select lives_ok($$select submission_mark_sent(s2, '{}', '{}') from s$$, 'an email package with nothing to upload is marked sent');
 select is((select follow_up_due_at from submissions where id = (select s2 from s)), now() + interval '4 hours', 'a stated turn time: the follow-up is due that many hours later');
 
+-- the check runs again at the send (M1)
+select lives_ok($$select authorization_revoke((select id from g where name = 'ds_name'), null)$$, 'the client revokes data sharing after packaging');
+select throws_ok($$select submission_mark_sent(id, '{}', '{}') from s3$$, 'CR022', null, 'a consent revoked after packaging stops the send');
+reset role;
+select pg_temp.grant_auth('ds_name2', 'data_sharing', '{"lender_names": ["Example Capital (Demo)"]}');
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select lives_ok($$select lender_set_status(l1, 'paused') from fx$$, 'the owner pauses Example Capital after packaging');
+select throws_ok($$select submission_mark_sent(id, '{}', '{}') from s3$$, 'CR022', null, 'a lender paused after packaging stops the send');
+select lives_ok($$select lender_set_status(l1, 'active') from fx$$, 'and resumes it');
+select lives_ok($$select submission_mark_sent(id, '{}', '{}') from s3$$, 'with the consent given again and the lender active, the package is sent');
+select is((select authorization_ids from submissions where id = (select id from s3)),
+  (select array_agg(id order by id) from g where name in ('ds_name2', 'cp_soft', 'app_term', 'fee')),
+  'the send records the grants in force when it was sent');
+
 -- a deal already past Submitted is never moved back
 reset role;
 update opportunities set custom = custom || '{"sba_form_159_done_on": "2026-10-01"}' where id = (select deal_sba from fx);
@@ -332,12 +384,34 @@ select throws_ok($$select submission_set_status(s2, 'submitted', null) from s$$,
 select lives_ok($$select submission_set_status(s2, 'declined', 'stacking') from s$$, 'a decline with its code is recorded');
 select is((select status || ':' || decline_code || ':' || (decided_at = now()) from submissions where id = (select s2 from s)), 'declined:stacking:true',
   'the decline, its code and the decision time');
+select throws_ok($$select submission_set_status(s2, 'offer', null) from s$$, '22023', 'A submission cannot go from declined to offer.',
+  'a decline is final (FR46)');
+-- the happy path (FR46): forward only, stips_requested back to in_underwriting, a step may be skipped
+select lives_ok($t$do $d$ declare x text; begin
+    foreach x in array array['acknowledged', 'in_underwriting', 'stips_requested', 'in_underwriting', 'offer'] loop
+      perform submission_set_status((select s1 from s), x, null);
+    end loop; end $d$$t$, 'acknowledged, in underwriting, stips requested and back, then an offer');
+select is((select status || ':' || (decided_at = now()) from submissions where id = (select s1 from s)), 'offer:true', 'an offer is the first decision');
 reset role;
-update submissions set decided_at = '2026-01-02 10:00+00' where id = (select s2 from s);
+update submissions set decided_at = '2026-01-02 10:00+00' where id = (select s1 from s);
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
-select lives_ok($$select submission_set_status(s2, 'in_underwriting', null) from s$$, 'a reconsidered file goes back to underwriting');
-select is((select coalesce(decline_code, 'none') || ':' || (decided_at = '2026-01-02 10:00+00') from submissions where id = (select s2 from s)), 'none:true',
-  'the code goes with the decline, and decided_at keeps the first decision');
+select lives_ok($$select submission_set_status(s1, 'accepted', null) from s$$, 'the offer is accepted');
+select lives_ok($$select submission_set_status(s1, 'funded', null) from s$$, 'and funded');
+select is((select status || ':' || (decided_at = '2026-01-02 10:00+00') from submissions where id = (select s1 from s)), 'funded:true',
+  'decided_at keeps the first decision');
+select throws_ok($$select submission_set_status(s1, 'acknowledged', null) from s$$, '22023', 'A submission cannot go from funded to acknowledged.',
+  'a funded submission does not go back');
+select lives_ok($t$do $d$ begin
+    perform submission_set_status((select id from submissions where product = 'SBA'), 'offer', null);
+    perform submission_set_status((select id from submissions where product = 'SBA'), 'declined', 'other');
+  end $d$$t$, 'an offer can still end in a decline');
+select lives_ok($$select submission_set_status(id, 'withdrawn', null) from s3$$, 'a sent submission can be withdrawn');
+select throws_ok($$select submission_set_status(id, 'acknowledged', null) from s3$$, '22023', 'A submission cannot go from withdrawn to acknowledged.',
+  'a withdrawal is final');
+select lives_ok($$select submission_set_status(submission_package(deal_mo, l1, 'Term loan', null, 'portal', false), 'withdrawn', null) from fx$$,
+  'a package never sent can be withdrawn');
+select is((select status || ':' || (submitted_at is null) from submissions where opportunity_id = (select deal_mo from fx)), 'withdrawn:true',
+  '... and has no send time');
 select lives_ok($$select submission_package(deal, l1, 'Business credit card', 'Issuer B', 'portal', false) from fx$$, 'a card package for Issuer B');
 select throws_ok($$select submission_set_status(id, 'offer', null) from submissions where product = 'Business credit card'$$,
   '22023', null, 'a package not yet sent has no decision');
@@ -350,7 +424,7 @@ select throws_ok($$insert into offers (client_id, submission_id, opportunity_id,
 select throws_ok($$update offers set no_disclosure_reason = 'small_provider'$$, '42501', null, 'a member cannot set the disclosure fields directly');
 select throws_ok($$update offers set fees_text = 'SSN 123-45-6789'$$, 'CR020', null, 'an offer''s text refuses a sensitive number');
 
-create temp table o as select (select id from offers) as offer;
+create temp table o as select (select id from offers where basis_amount_cents = 30000000) as offer;
 grant select on o to authenticated;
 
 select throws_ok($$select offer_publish(offer, null, null) from o$$, 'CR023', null, 'an offer needs a disclosure or a reason');
@@ -358,6 +432,21 @@ select throws_ok($$select offer_publish(offer, null, 'over_threshold') from o$$,
 select throws_ok($$select offer_publish(offer, null, 'no_state_rule') from o$$, 'CR023', null, 'CA has a rule for commercial loans: no_state_rule is refused');
 select throws_ok($$select offer_publish(offer, statement, null) from o, fx$$, 'CR023', null, 'a bank statement is not a lender disclosure');
 select throws_ok($$select offer_publish(offer, disclosure, 'small_provider') from o, fx$$, '22023', null, 'a disclosure or a reason, not both');
+select throws_ok($$select offer_publish(offer, disclosure_mo, null) from o, fx$$, 'CR023', null, 'the disclosure is one on the offer''s own deal');
+select throws_ok($$select offer_publish(offer, disclosure_pending, null) from o, fx$$, 'CR023', null, 'the disclosure is a stored file');
+select lives_ok($$insert into offers (client_id, submission_id, opportunity_id, amount_cents) select a, s1, deal, 1234 from fx, s$$,
+  'an offer with no basis amount stated');
+select throws_ok($$select offer_publish(id, null, 'over_threshold') from offers where amount_cents = 1234$$, 'CR023', null,
+  'with no basis amount, over_threshold cannot be true');
+reset role;
+insert into submissions (client_id, opportunity_id, lender_id, product, authorization_ids) select a, deal_nostate, l1, 'Term loan', '{}' from fx;
+insert into offers (client_id, submission_id, opportunity_id, amount_cents)
+  select client_id, id, opportunity_id, 2000000 from submissions where opportunity_id = (select deal_nostate from fx);
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select throws_ok($$select offer_publish(id, null, 'no_state_rule') from offers where opportunity_id = (select deal_nostate from fx)$$, 'CR023', null,
+  'a term loan on a deal with no state: no_state_rule is refused');
+select lives_ok($$select offer_publish(id, null, 'small_provider') from offers where opportunity_id = (select deal_nostate from fx)$$,
+  'a staff statement is recorded as given');
 select throws_ok($$insert into document_requests (client_id, link_id, kind, position, offer_id) select a, link, 'offer', 9, offer from fx, o$$,
   '42501', null, 'a member cannot put an offer on the link');
 
@@ -384,6 +473,37 @@ select lives_ok($$insert into offers (client_id, submission_id, opportunity_id, 
   select u.client_id, u.id, u.opportunity_id, 1000000 from submissions u where u.product = 'Business credit card'$$, 'a card offer');
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
 select lives_ok($$select offer_publish(id, null, 'no_state_rule') from offers where amount_cents = 1000000$$, 'no state rule covers a card: no_state_rule is accepted');
+
+-- the link's service role (Task 25) records the client's choice, once, and nothing else (M5)
+reset role;
+grant select on o to service_role;
+set local request.jwt.claims = '';
+set local role service_role;
+select lives_ok($$update offers set client_choice = 'accepted', chosen_at = now(), chosen_user_agent = 'Demo browser' where id = (select offer from o)$$,
+  'the link records the client''s choice on a published offer');
+select throws_ok($$update offers set client_choice = 'declined', chosen_at = now() where id = (select offer from o)$$, '42501', null,
+  'the choice is recorded once');
+select throws_ok($$update offers set published_at = null where id = (select offer from o)$$, '42501', null, 'the service role cannot unpublish an offer');
+reset role;
+
+-- the deal's newest open link gets the offer; a cap that is not inclusive (TX-style) is passed at exactly the cap; a full link refuses
+insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at)
+  select a, ca, deal, sha256(convert_to('submissions-second', 'UTF8')), now() + interval '14 days' from fx;
+update state_rules set max_inclusive = false where state = 'CA';
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select lives_ok($$select offer_publish(id, null, 'over_threshold') from offers where basis_amount_cents = 50000000$$,
+  'under a cap that is not inclusive, an offer at exactly the cap is over it');
+select is((select (l.token_hash = sha256(convert_to('submissions-second', 'UTF8'))) || ':' || r.position
+           from document_requests r join document_links l on l.id = r.link_id
+           join offers f on f.id = r.offer_id where f.basis_amount_cents = 50000000), 'true:1', 'the offer goes on the deal''s newest open link');
+reset role;
+insert into document_requests (client_id, link_id, kind, position, title, class)
+  select l.client_id, l.id, 'document', n, 'Document ' || n, 'business_document'
+  from document_links l, generate_series(2, 50) n where l.token_hash = sha256(convert_to('submissions-second', 'UTF8'));
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select throws_ok($$select offer_publish(id, null, 'small_provider') from offers where amount_cents = 1234$$, '22023', null,
+  'a link that already asks for 50 items refuses the offer ...');
+select is((select published_at from offers where amount_cents = 1234), null, '... and the offer stays unpublished');
 
 -- ---------------------------------------------------------------- the request guard: recipients and stips
 reset role;
@@ -417,6 +537,18 @@ select throws_ok($$insert into document_requests (client_id, link_id, kind, posi
 select throws_ok($$insert into document_requests (client_id, link_id, kind, position, title, class, stip_id)
   select fx.a, fx.link, 'document', 14, 'Voided check', 'business_document', (select id from submission_stips where title = 'Voided check') from fx$$,
   '23514', null, 'only a stip request names a stip');
+select lives_ok($$delete from submission_stips where title = 'Voided check'$$, 'a stip only asked of the client can be deleted');
+select is((select count(*) from document_requests where stip_id is not null), 0::bigint, '... and its request goes with it');
+reset role;
+insert into submission_stips (client_id, submission_id, title) select a, s1, 'Lease copy' from fx, s;
+insert into document_requests (client_id, link_id, kind, position, title, class, stip_id, status, received_at, vault_document_id)
+  select a, link, 'stip', 15, 'Lease copy', 'business_document', (select id from submission_stips where title = 'Lease copy'), 'received', now(), statement
+  from fx;
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select throws_ok($$delete from submission_stips where title = 'Lease copy'$$, '22023',
+  'The client already sent a file for this condition. Mark it cleared instead.', 'a stip the client already answered cannot be deleted');
+select throws_ok($$update submission_stips set submission_id = (select s2 from s) where title = 'Lease copy'$$, '42501', null, 'a stip stays on its submission');
+select lives_ok($$update submission_stips set status = 'cleared' where title = 'Lease copy'$$, 'it is cleared instead');
 
 -- ---------------------------------------------------------------- pausing a lender (FR45; the Task 21 carry)
 reset role;
@@ -433,8 +565,21 @@ select lives_ok($$select lender_set_status(l3, 'offboarded') from fx$$, 'the own
 select is((select package_check(deal, l3, 'Business credit card', 'Issuer B') -> 'problems' -> 0 ->> 'message' from fx), 'Third Lender (Demo) is offboarded.',
   'an offboarded lender is named as such');
 
+-- ---------------------------------------------------------------- a deal with a send record stays (I1)
+select throws_ok($$delete from opportunities where id = (select deal_sba from fx)$$, '55000',
+  'This deal has submissions or a published offer on record and cannot be deleted. Move it to a closed stage instead.',
+  'the owner cannot delete a deal whose submission was sent, with no offer');
+select throws_ok($$delete from opportunities where id = (select deal_nostate from fx)$$, '55000', null,
+  'nor one with a published offer on a package never sent');
+reset role;
+insert into submissions (client_id, opportunity_id, lender_id, product, authorization_ids) select a, deal_pkg, l1, 'Term loan', '{}' from fx;
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select lives_ok($$delete from opportunities where id = (select deal_pkg from fx)$$, 'a deal with only a packaged submission can be deleted');
+select is((select count(*) from submissions where opportunity_id = (select deal_pkg from fx)), 0::bigint, '... and the package goes with it');
+
 -- ---------------------------------------------------------------- staff, and no oracle (C1 pattern)
 do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+select throws_ok($$delete from opportunities where id = (select deal from fx)$$, '55000', null, 'staff cannot delete a deal with sent submissions and published offers');
 select is((select package_check(deal_mo, l1, 'Term loan') -> 'problems' -> 0 ->> 'code' from fx), 'lender', 'assigned staff run the check too');
 select throws_ok($$select package_check(deal, lc, 'Term loan') from fx$$, '22023', 'lender not found', 'another agency''s real lender is not found ...');
 select throws_ok($$select package_check(deal, 999999999, 'Term loan') from fx$$, '22023', 'lender not found', '... exactly as a lender that does not exist');
@@ -460,6 +605,27 @@ grant select on o2 to authenticated;
 do $$ begin perform pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2'); end $$;
 select throws_ok($$select offer_publish(unpublished, null, 'small_provider') from o2$$, '42501', 'client not found', 'offer_publish: another agency''s real offer ...');
 select throws_ok($$select offer_publish(999999999, null, 'small_provider')$$, '42501', 'client not found', '... and one that does not exist give the same answer');
+
+-- ---------------------------------------------------------------- a client or agency delete still takes everything (I1)
+reset role;
+insert into clients (agency_id, name, pack_key, created_at) select id, 'B', 'funding', now() - interval '1 day' from agencies where name = 'agency-1';
+insert into contacts (client_id, first_name) select id, 'cB' from clients where name = 'B';
+insert into pipelines (client_id, key, name) select id, 'business_funding', 'Business funding' from clients where name = 'B';
+insert into pipeline_stages (client_id, pipeline_id, key, name)
+  select p.client_id, p.id, 'matching', 'Matching' from pipelines p join clients cl on cl.id = p.client_id where cl.name = 'B';
+insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
+  select p.client_id, p.id, s.id, c.id, 'deal_b'
+  from pipelines p join clients cl on cl.id = p.client_id and cl.name = 'B' join pipeline_stages s on s.pipeline_id = p.id join contacts c on c.client_id = cl.id;
+insert into lenders (client_id, name, class) select id, 'Lender B (Demo)', 'term' from clients where name = 'B';
+insert into submissions (client_id, opportunity_id, lender_id, product, authorization_ids, status, submitted_at)
+  select o.client_id, o.id, l.id, 'Term loan', '{}', 'submitted', now()
+  from opportunities o join lenders l on l.client_id = o.client_id join clients cl on cl.id = o.client_id where cl.name in ('B', 'C');
+insert into offers (client_id, submission_id, opportunity_id, published_at, no_disclosure_reason)
+  select u.client_id, u.id, u.opportunity_id, now(), 'small_provider' from submissions u join clients cl on cl.id = u.client_id where cl.name in ('B', 'C');
+select lives_ok($$delete from clients where name = 'B'$$, 'a client delete still takes its deals, submissions and published offers');
+select lives_ok($$delete from agencies where name = 'agency-2'$$, 'an agency delete does too');
+select is((select count(*) from submissions where client_id not in (select id from clients))
+          + (select count(*) from offers where client_id not in (select id from clients)), 0::bigint, 'nothing of theirs is left');
 
 select * from finish();
 rollback;
