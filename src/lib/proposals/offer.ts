@@ -27,7 +27,7 @@ export const OFFER_HELP = {
   intro: [
     "This is your price list. Every proposal's \"Your options\" section is built from it: Option A is Growth or Complete, whichever you pick in the proposal editor, and Option B is always Starter.",
     "Saving here changes the proposals you send from now on. A proposal already sent keeps a frozen copy of the prices it was sent with; sending it again sends a new version with the prices saved here.",
-    "Sending a proposal with options stays off until Starter and the Option A plan have a monthly and a setup fee and the booking link and reply email are set; a breakdown needs only the booking link.",
+    "Sending a proposal with options stays off until Starter and the Option A plan have a monthly and a setup fee and the booking link and reply email are set and saved; a breakdown needs only the booking link.",
   ],
   starter: "Always Option B on a proposal. The prospect sees its name, fees, lines, usage and term on the option card, as in the preview.",
   optionA: "Option A on a proposal when you pick it in the proposal editor. The prospect sees its name, fees, lines, usage and term on the option card, as in the preview.",
@@ -510,6 +510,17 @@ export function offerSaveProblems(offer: AgencyOffer, registry: ModuleRegistry):
         message: `This plan has a line on ${registry[line.module].name} but does not include it. Tick it under What this plan includes, or remove the line.`,
       }));
   });
+}
+
+// A save check beside it: an AI module (one an AI tier includes) comes with the tier, so it may have a setup fee as an add-on but no monthly
+// price of its own. One entry per such price, at the form field that holds it.
+export function addonPriceProblems(offer: AgencyOffer): { path: (string | number)[]; message: string }[] {
+  const { ai } = offerSetup(offer);
+  const inTier = new Set(AI_TIERS.flatMap((tier) => ai[tier].includes));
+  return MODULE_KEYS.filter((key) => inTier.has(key) && (offer.addons.modules[key]?.monthly_cents ?? null) !== null).map((key) => ({
+    path: ["addon_prices", key, "monthly"],
+    message: "This comes with an AI tier, not on its own. Clear its monthly price; its setup fee can stay.",
+  }));
 }
 
 const dollarsOrBlank = (value: number | null): string => (value === null ? "" : centsToText(value));

@@ -7,6 +7,9 @@ import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Plans and prices" };
 
+// With no saved offer the form shows the launch prices, but a proposal with options is sent only from saved ones.
+const SAVE_FIRST = "Save your plans and prices first. Nothing is saved yet, so the launch prices are shown, and proposals with options cannot be sent until an owner saves them.";
+
 // Owners edit; admins read, because they build proposals; anyone else gets a 404. The database enforces the same rule (spec §7).
 export default async function OfferPage() {
   const roles = await getMemberRoles();
@@ -25,6 +28,7 @@ export default async function OfferPage() {
           <p key={text} className="text-sm">{text}</p>
         ))}
       </section>
+      {offer === null && !unreadable && <p className="card max-w-3xl p-4 text-sm font-medium">{SAVE_FIRST}</p>}
       {unreadable && (
         <p className="card max-w-3xl p-4 text-sm font-medium">
           {`Your saved plans could not be read, so the defaults are shown.${readOnly ? "" : " Saving replaces them."}`}
