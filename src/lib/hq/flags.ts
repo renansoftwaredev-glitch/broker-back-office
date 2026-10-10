@@ -20,13 +20,14 @@ export const BILLING_STATUSES = ["active", "past_due", "paused", "canceled"] as 
 export type BillingStatus = (typeof BILLING_STATUSES)[number];
 export const isBillingStatus = (value: string): value is BillingStatus => BILLING_STATUSES.some((status) => status === value);
 
-// The six flags, in the order they are shown.
-export type FlagKey = "no_leads" | "overdue_work" | "sync_failed" | "payment_problem" | "renewal_due" | "onboarding_slow";
+// The seven flags, in the order they are shown.
+export type FlagKey = "no_leads" | "overdue_work" | "sync_failed" | "funding_stuck" | "payment_problem" | "renewal_due" | "onboarding_slow";
 
 export const FLAG_LABELS: Record<FlagKey, string> = {
   no_leads: "No new leads",
   overdue_work: "Overdue work",
   sync_failed: "Sync failed",
+  funding_stuck: "Funding files stuck",
   payment_problem: "Payment problem",
   renewal_due: "Renewal due",
   onboarding_slow: "Onboarding slow",
@@ -39,6 +40,8 @@ export type FlagInput = {
   last_lead_on: string | null;
   oldest_overdue_on: string | null;
   last_sync_status: string | null;
+  // Open funding files with at least one stuck reason (src/lib/funding/hq.ts stuckReasons); a count only, never money (spec §9.3)
+  funding_stuck: number;
   billing_status: BillingStatus | null;
   term_ends_on: string | null;
   started_on: string | null;
@@ -74,6 +77,7 @@ export function clientFlags(summary: FlagInput, today: string): FlagKey[] {
   }
   if (summary.oldest_overdue_on !== null && daysBetween(summary.oldest_overdue_on, today) > OVERDUE_DAYS) flags.push("overdue_work");
   if (summary.last_sync_status === "failed") flags.push("sync_failed");
+  if (summary.funding_stuck > 0) flags.push("funding_stuck");
   if (billing === "past_due") flags.push("payment_problem");
 
   if (billing !== null && summary.term_ends_on !== null) {

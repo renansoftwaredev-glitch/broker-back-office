@@ -247,6 +247,7 @@ describe.each(NOWS.map((now) => [now.toISOString(), now] as const))("dates, rela
       last_lead_on: leads.at(-1) ?? null,
       oldest_overdue_on: overdue[0] ?? null,
       last_sync_status: null,
+      funding_stuck: 0, // the plan seeds no funding pipeline deal
       billing_status: c.billing?.status ?? null,
       term_ends_on: c.billing?.termEndsOn ?? null,
       started_on: c.billing?.startedOn ?? null,

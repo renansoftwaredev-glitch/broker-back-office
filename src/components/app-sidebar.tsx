@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  BadgeCheck, Building2, Check, ChevronsUpDown, Compass, Gauge, HandCoins, Landmark, LayoutDashboard, ListChecks, type LucideIcon, Package, ScrollText, Settings, ShieldAlert, SquareKanban, Tags,
+  BadgeCheck, Building2, ChartNoAxesCombined, Check, ChevronsUpDown, Compass, Gauge, HandCoins, Landmark, LayoutDashboard, ListChecks, type LucideIcon, Package, ScrollText, Settings, ShieldAlert, SquareKanban, Tags,
   UserCog, Users,
 } from "lucide-react";
 import Image from "next/image";
@@ -53,6 +53,8 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
     id === undefined
       ? []
       : [
+          // a funding client's Funding HQ comes first (Funding Task 29, spec §9.3)
+          ...(client?.packKey === "funding" ? [{ href: `${base}/funding`, label: "Funding HQ", icon: ChartNoAxesCombined, current: mark(`${base}/funding`) }] : []),
           { href: base, label: "Dashboard", icon: LayoutDashboard, current: mark(base) },
           { href: `${base}/contacts`, label: "Contacts", icon: Users, current: mark(`${base}/contacts`, true) },
           { href: `${base}/pipelines`, label: "Pipelines", icon: SquareKanban, current: mark(`${base}/pipelines`, true) },

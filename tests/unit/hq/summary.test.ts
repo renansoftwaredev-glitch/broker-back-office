@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BillingStatus } from "@/lib/hq/flags";
-import { billableClientIds, filterHq, type HqRow, parseShow, summarizeHq, toHqRows } from "@/lib/hq/summary";
+import type { FundingFile } from "@/lib/funding/hq";
+import { billableClientIds, filterHq, type HqRow, parseShow, summarizeHq, toHqRows, withFundingStuck } from "@/lib/hq/summary";
 
 let nextId = 1;
 const row = (over: Partial<HqRow> = {}): HqRow => ({
@@ -19,6 +20,7 @@ const row = (over: Partial<HqRow> = {}): HqRow => ({
   overdue_tasks: 0,
   oldest_overdue_on: null,
   last_sync_status: "done",
+  funding_stuck: 0,
   billing_status: null,
   monthly_fee_cents: null,
   term_ends_on: null,
@@ -157,10 +159,51 @@ describe("parseShow", () => {
 });
 
 describe("toHqRows", () => {
+  it("starts every row with no stuck funding files (loadHq counts them from funding_files)", () => {
+    expect(toHqRows([row({ funding_stuck: 4 })])[0]!.funding_stuck).toBe(0);
+  });
+
   it("keeps a known billing status, and reads an unknown one or none as no billing record", () => {
     const raw = (billing_status: string | null) => ({ ...row(), billing_status });
     expect(toHqRows([raw("past_due"), raw("active"), raw("frozen"), raw("")]).map((r) => r.billing_status)).toEqual(["past_due", "active", null, null]);
     expect(toHqRows([raw(null)])[0]!.billing_status).toBeNull();
+  });
+});
+
+describe("withFundingStuck", () => {
+  // A Business funding file in Docs Needed since `entered` (Chicago, today 2026-10-08): 9 days there is stuck (more than 7), 3 is not.
+  const file = (client_id: number, over: Partial<FundingFile> = {}): FundingFile => ({
+    client_id, opportunity_id: nextId++, name: "File", pipeline_key: "business_funding", stage_name: "Docs Needed", stage_kind: "open", created_on: "2026-09-01",
+    closed_on: null, entered_stage_at: "2026-09-29T15:00:00Z", today: "2026-10-08", follow_up_due_at: null, decided: false, link_created_at: null,
+    docs_requested: 0, docs_received: 0, docs_complete_at: null, overdue_stips: 0, offer_expires_on: null, offer_chosen: false, funded_cents: null,
+    funded_on: null, time_zone: "America/Chicago", ...over,
+  });
+  const now = new Date("2026-10-08T17:00:00Z");
+
+  it("counts each client's stuck files; a client with none, or with only closed or fresh files, gets 0", () => {
+    const [a, b, c] = [row({ name: "A" }), row({ name: "B" }), row({ name: "C" })];
+    const files = [
+      file(a.client_id),
+      file(a.client_id, { overdue_stips: 1, entered_stage_at: "2026-10-05T15:00:00Z" }),
+      file(a.client_id, { entered_stage_at: "2026-10-05T15:00:00Z" }), // 3 days: not stuck
+      file(b.client_id, { stage_kind: "won", stage_name: "Funded" }), // closed: never stuck
+    ];
+    expect(withFundingStuck([a, b, c], files, now).map((r) => [r.name, r.funding_stuck])).toEqual([["A", 2], ["B", 0], ["C", 0]]);
+    expect(summarizeHq(withFundingStuck([a], files, now), false).clients[0]!.flags).toEqual(["funding_stuck"]);
+  });
+
+  it("a file whose dates cannot be read is not counted and is logged by error name only; the others still count", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const a = row({ name: "A" });
+      const out = withFundingStuck([a], [file(a.client_id, { time_zone: "Nowhere/Secret" }), file(a.client_id)], now);
+      expect(out[0]!.funding_stuck).toBe(1);
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(log.mock.calls)).not.toMatch(/Nowhere|Secret|File/);
+      expect(log.mock.calls[0]![1]).toEqual({ code: "RangeError" });
+    } finally {
+      log.mockRestore();
+    }
   });
 });
 

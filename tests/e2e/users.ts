@@ -813,11 +813,20 @@ export async function seedSubmissionLenders(clientId: number): Promise<{ third: 
   );
   must(await admin.from("lender_agreements").insert([third, personal].map((lender_id) => ({ client_id: clientId, lender_id, signed_on: "2026-10-01" }))).select("id"), "record the agreements");
   must(await admin.from("lender_programs").insert({ client_id: clientId, lender_id: fourth, key: "fourth_demo", name: "Fourth Lender partner program (Demo)" }).select("id"), "add the program");
+  await stateExampleSoftPull(clientId);
+  return { third, fourth, personal };
+}
+
+// Example Capital's merchant cash advances (seedFundingLenders) get a stated soft pull, sourced "Demo data, not a real lender", so its
+// package check can pass (Task 24). Service role.
+export async function stateExampleSoftPull(clientId: number): Promise<void> {
+  const admin = adminClient();
   const example = must(await admin.from("lenders").select("id").match({ client_id: clientId, name: "Example Capital (Demo)" }).single(), "find Example Capital");
   const criteria = must(
     await admin.from("lender_criteria").select("id, sources").match({ client_id: clientId, lender_id: example.id, product: "Merchant cash advance" }).single(),
     "find its criteria",
   );
+  const demo = { source: "Demo data, not a real lender", verified_on: "2026-10-01" };
   must(
     await admin
       .from("lender_criteria")
@@ -826,7 +835,6 @@ export async function seedSubmissionLenders(clientId: number): Promise<{ third: 
       .select("id"),
     "state its pull type",
   );
-  return { third, fourth, personal };
 }
 
 // ---- local mail catcher (Mailpit, same API on the Inbucket port)

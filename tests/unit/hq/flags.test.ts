@@ -7,6 +7,7 @@ const base: FlagInput = {
   last_lead_on: TODAY,
   oldest_overdue_on: null,
   last_sync_status: "done",
+  funding_stuck: 0,
   billing_status: null,
   term_ends_on: null,
   started_on: null,
@@ -52,6 +53,13 @@ describe("clientFlags", () => {
   it("sync failed only when the newest job failed", () => {
     expect(clientFlags({ ...base, last_sync_status: "failed" }, TODAY)).toEqual(["sync_failed"]);
     for (const s of ["cancelled", "running", "queued", null]) expect(clientFlags({ ...base, last_sync_status: s }, TODAY)).toEqual([]);
+  });
+
+  it("funding files stuck fires when any file is stuck, after sync failed in the fixed order", () => {
+    expect(clientFlags({ ...base, funding_stuck: 1 }, TODAY)).toEqual(["funding_stuck"]);
+    expect(clientFlags({ ...base, funding_stuck: 0 }, TODAY)).toEqual([]);
+    const live = { ...base, went_live_on: "2026-01-01", billing_status: "past_due" as const };
+    expect(clientFlags({ ...live, last_sync_status: "failed", funding_stuck: 3 }, TODAY)).toEqual(["sync_failed", "funding_stuck", "payment_problem"]);
   });
 
   it("payment problem on past_due only", () => {
@@ -103,26 +111,28 @@ describe("clientFlags", () => {
   it("a canceled client has no flags at all, whatever else is wrong", () => {
     const canceled = { ...base, billing_status: "canceled" as const, went_live_on: "2026-01-01" };
     expect(clientFlags({ ...canceled, last_lead_on: null, oldest_overdue_on: "2026-10-03" }, TODAY)).toEqual([]);
-    expect(clientFlags({ ...canceled, last_sync_status: "failed", term_ends_on: "2026-10-20" }, TODAY)).toEqual([]);
+    expect(clientFlags({ ...canceled, last_sync_status: "failed", term_ends_on: "2026-10-20", funding_stuck: 2 }, TODAY)).toEqual([]);
   });
 
   it("billing flags never fire without a billing record", () =>
     expect(clientFlags({ ...base, billing_status: null, term_ends_on: "2026-10-10", started_on: "2026-01-01" }, TODAY)).toEqual([]));
 
   it("several flags come in the fixed order, FLAG_LABELS order", () => {
-    // no_leads needs a go-live date and onboarding_slow needs none, so no client has all six at once; two clients between them have all six.
-    const trouble = { ...base, billing_status: "past_due" as const, last_lead_on: null, oldest_overdue_on: "2026-09-01", last_sync_status: "failed", term_ends_on: "2026-10-20" };
+    // no_leads needs a go-live date and onboarding_slow needs none, so no client has all seven at once; two clients between them have all seven.
+    const trouble = {
+      ...base, billing_status: "past_due" as const, last_lead_on: null, oldest_overdue_on: "2026-09-01", last_sync_status: "failed", funding_stuck: 2, term_ends_on: "2026-10-20",
+    };
     const live = clientFlags({ ...trouble, started_on: "2026-07-01", went_live_on: "2026-08-01" }, TODAY);
     const onboarding = clientFlags({ ...trouble, started_on: "2026-09-01", went_live_on: null }, TODAY);
-    expect(live).toEqual(["no_leads", "overdue_work", "sync_failed", "payment_problem", "renewal_due"]);
-    expect(onboarding).toEqual(["overdue_work", "sync_failed", "payment_problem", "renewal_due", "onboarding_slow"]);
+    expect(live).toEqual(["no_leads", "overdue_work", "sync_failed", "funding_stuck", "payment_problem", "renewal_due"]);
+    expect(onboarding).toEqual(["overdue_work", "sync_failed", "funding_stuck", "payment_problem", "renewal_due", "onboarding_slow"]);
     expect([...new Set([...live, ...onboarding])]).toEqual(Object.keys(FLAG_LABELS));
   });
 });
 
 describe("FLAG_LABELS", () => {
   it("names each flag in words, in output order", () =>
-    expect(Object.values(FLAG_LABELS)).toEqual(["No new leads", "Overdue work", "Sync failed", "Payment problem", "Renewal due", "Onboarding slow"]));
+    expect(Object.values(FLAG_LABELS)).toEqual(["No new leads", "Overdue work", "Sync failed", "Funding files stuck", "Payment problem", "Renewal due", "Onboarding slow"]));
 });
 
 it("isBillingStatus accepts the four statuses and nothing else", () => {

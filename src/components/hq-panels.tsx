@@ -1,4 +1,4 @@
-import { AlarmClock, ArrowUpRight, CalendarClock, CreditCard, Hourglass, type LucideIcon, RefreshCwOff, TrendingDown } from "lucide-react";
+import { AlarmClock, ArrowUpRight, CalendarClock, CreditCard, FileClock, Hourglass, type LucideIcon, RefreshCwOff, TrendingDown } from "lucide-react";
 import Link from "next/link";
 import { AppLink } from "@/components/app-link";
 import { StatusBadge } from "@/components/status-badge";
@@ -53,6 +53,7 @@ const FLAG_ICONS: Record<FlagKey, LucideIcon> = {
   no_leads: TrendingDown,
   overdue_work: AlarmClock,
   sync_failed: RefreshCwOff,
+  funding_stuck: FileClock,
   payment_problem: CreditCard,
   renewal_due: CalendarClock,
   onboarding_slow: Hourglass,
