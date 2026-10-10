@@ -33,9 +33,9 @@ export const isFundingPack = (packKey: string | null): boolean => packKey === "f
 // public.authorization_scope_required: no box without its recipient (Task 13). tests/integration/document-link.test.ts ties both to SQL.
 export const AUTH_SCOPE_KEYS: Readonly<Record<AuthKind, readonly string[]>> = {
   e_records: [],
-  data_sharing: ["data_classes", "lender_classes", "lender_ids"],
+  data_sharing: ["data_classes", "lender_classes", "lender_ids", "lender_names"],
   credit_pull: ["pull_type"],
-  application: ["attested", "issuer", "lender_ids", "product"],
+  application: ["attested", "issuer", "lender_ids", "lender_names", "product"],
   fee_terms: [],
   texts: [],
   privacy_notice: [],
@@ -66,6 +66,16 @@ export const LENDER_CLASS_WORDS = [
   "Card issuers",
   "Personal loan lenders",
 ] as const;
+// lenders.class (Task 18) in those words (FR36, FR37). A class code never appears in client-facing text: show its label.
+export const LENDER_CLASS_LABELS = {
+  mca: "Merchant cash advance providers",
+  revenue_based: "Revenue-based financing providers",
+  term: "Term loan lenders",
+  equipment: "Equipment finance lenders",
+  bank_sba: "Banks and SBA lenders",
+  card_issuer: "Card issuers",
+  personal: "Personal loan lenders",
+} as const satisfies Record<string, (typeof LENDER_CLASS_WORDS)[number]>;
 export const DATA_CLASS_WORDS = ["Application", "Bank statements", "Tax returns", "Business documents", "ID documents", "Credit reports"] as const;
 
 // FR29: the funding pack's product options (packs/overlays/funding.json, opportunity field "product"), in order, as

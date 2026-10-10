@@ -1,0 +1,253 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+select plan(59);
+
+-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
+-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
+  delete from public.agencies;
+end $$;
+
+-- Lender tables (Funding Task 18, spec §5.3): lenders, their programs and agreements (every term nullable: "not stated"), commission
+-- rules under the money rule, criteria that each name their source, and the broker profile. An agreement's end date keeps its vault
+-- document 5 more years, and no vault recompute shortens that date (Task 7 carry).
+-- Fixtures (superuser; rolled back at the end). Agency 1 has client A, agency 2 has client C, both on the funding pack and back-dated a
+-- day. Each has a contact and a deal holding two stored vault documents: a lender agreement and a bank statement. A also has a backup
+-- contact. Each client has one lender, and that lender one program; A's lender has an agreement (its document A's lender agreement) and
+-- one commission rule.
+-- M = owner of agency 1   S = staff (assigned to A, no grant)   G = staff (assigned to A, money grant on A)   M2 = owner of agency 2
+insert into auth.users (id) values
+  ('11111111-1111-1111-1111-111111111111'),
+  ('22222222-2222-2222-2222-222222222222'),
+  ('44444444-4444-4444-4444-444444444444'),
+  ('66666666-6666-6666-6666-666666666666');
+insert into agencies (name) values ('agency-1'), ('agency-2');
+insert into agency_members (agency_id, user_id, role)
+  select a.id, v.u::uuid, v.r
+  from agencies a
+  join (values
+    ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'),
+    ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'),
+    ('agency-1', '66666666-6666-6666-6666-666666666666', 'staff'),
+    ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r) on v.n = a.name;
+insert into clients (agency_id, name, pack_key, created_at)
+  select a.id, v.n, 'funding', now() - interval '1 day'
+  from agencies a join (values ('agency-1', 'A'), ('agency-2', 'C')) v (an, n) on v.an = a.name;
+insert into client_assignments (agency_id, client_id, user_id)
+  select agency_id, id, u.u::uuid from clients, (values ('44444444-4444-4444-4444-444444444444'), ('66666666-6666-6666-6666-666666666666')) u (u)
+  where name = 'A';
+insert into client_grants (client_id, user_id, kind) select id, '66666666-6666-6666-6666-666666666666', 'money' from clients where name = 'A';
+insert into contacts (client_id, first_name) select id, 'c' || name from clients;
+insert into contacts (client_id, first_name) select id, 'backup' from clients where name = 'A';
+insert into pipelines (client_id, key, name) select id, 'sales', 'Sales' from clients;
+insert into pipeline_stages (client_id, pipeline_id, key, name, kind)
+  select p.client_id, p.id, v.k, v.k, v.k from pipelines p, (values ('open'), ('won')) v (k);
+insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
+  select p.client_id, p.id, s.id, c.id, 'deal'
+  from pipelines p
+  join pipeline_stages s on s.pipeline_id = p.id and s.kind = 'open'
+  join contacts c on c.client_id = p.client_id and c.first_name like 'c_';
+insert into vault_documents (client_id, opportunity_id, class, file_name, mime, size_bytes, status, source, received_on, storage_path)
+  select o.client_id, o.id, v.class, v.f, 'application/pdf', 1, 'stored', 'staff', '2026-10-01', o.client_id || '/' || gen_random_uuid()
+  from opportunities o, (values ('lender_agreement', 'lender-agreement-1.pdf'), ('bank_statement', 'bank-statement-1.pdf')) v (class, f);
+insert into lenders (client_id, name, class, status, manager_contact_id)
+  select c.client_id, case cl.name when 'A' then 'Fora Financial' else 'Lender C' end, 'term', 'active', c.id
+  from contacts c join clients cl on cl.id = c.client_id where c.first_name like 'c_';
+insert into lender_programs (client_id, lender_id, key, name, type, products) select client_id, id, 'fora_iso', 'ISO program', 'iso', '{Term loan}' from lenders;
+insert into lender_agreements (client_id, lender_id, program_id, vault_document_id)
+  select l.client_id, l.id, p.id, d.id
+  from lenders l
+  join lender_programs p on p.lender_id = l.id
+  join vault_documents d on d.client_id = l.client_id and d.class = 'lender_agreement'
+  where l.name = 'Fora Financial';
+insert into lender_commission_rules (client_id, agreement_id, product, position, rate_bp, basis)
+  select client_id, id, 'Term loan', 1, 300, 'funded_amount' from lender_agreements;
+
+create temp table fx as
+select
+  (select id from clients where name = 'A') as a,
+  (select id from clients where name = 'C') as c,
+  (select id from lenders where name = 'Fora Financial') as l,
+  (select id from lender_agreements) as agr,
+  (select d.id from vault_documents d join clients cl on cl.id = d.client_id where cl.name = 'A' and d.class = 'lender_agreement') as agr_doc,
+  (select d.id from vault_documents d join clients cl on cl.id = d.client_id where cl.name = 'A' and d.class = 'bank_statement') as statement,
+  (select d.id from vault_documents d join clients cl on cl.id = d.client_id where cl.name = 'C' and d.class = 'lender_agreement') as doc_c,
+  (select o.id from opportunities o join clients cl on cl.id = o.client_id where cl.name = 'A') as deal,
+  (select s.id from pipeline_stages s join clients cl on cl.id = s.client_id where cl.name = 'A' and s.kind = 'open') as open_stage,
+  (select s.id from pipeline_stages s join clients cl on cl.id = s.client_id where cl.name = 'A' and s.kind = 'won') as won,
+  (select id from contacts where first_name = 'backup') as backup,
+  (select id from contacts where first_name = 'cC') as cc;
+grant select on fx to authenticated;
+
+-- as(user, aal): the user's JWT claims, and role authenticated (`reset role` afterwards keeps the claims for superuser calls).
+create function pg_temp.as(p_user uuid, p_aal text) returns void language plpgsql as $$
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', p_aal)::text, true);
+  perform set_config('role', 'authenticated', true);
+end $$;
+
+-- ---------------------------------------------------------------- staff S (assigned to A, no grant; MFA done)
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+
+-- the money rule: commission rules are hidden from staff without the money grant (spec §13)
+select is((select count(*) from lender_commission_rules), 0::bigint, 'staff without the money grant read no commission rule');
+select throws_ok($$insert into lender_commission_rules (client_id, agreement_id, rate_bp) select a, agr, 300 from fx$$, '42501', null,
+  'nor write one');
+select is((select count(*) from lenders) + (select count(*) from lender_programs) + (select count(*) from lender_agreements), 3::bigint,
+  'staff read their client''s lender, program and agreement');
+
+-- criteria: every stated criterion names its source and the day it was verified (spec §5.3, DL §9.3)
+select throws_ok($$insert into lender_criteria (client_id, lender_id, product, min_months) select a, l, 'Term loan', 6 from fx$$, '23514', null, 'a stated criterion needs its source');
+select lives_ok($$insert into lender_criteria (client_id, lender_id, product, min_months, sources) select a, l, 'Term loan', 6, '{"min_months": {"source": "https://www.forafinancial.com/requirements/", "verified_on": "2026-10-08"}}' from fx$$, 'a criterion with its source is accepted');
+select throws_ok($$insert into lender_criteria (client_id, lender_id, product, min_months, sources)
+  select a, l, 'Line of credit', 6, '{"min_months": {"source": "Relationship manager"}}' from fx$$, '23514', null, 'a source names the day it was verified');
+select throws_ok($$insert into lender_criteria (client_id, lender_id, product, min_months, sources)
+  select a, l, 'Line of credit', 6, '{"min_months": {"source": "Relationship manager", "verified_on": "2026-02-30"}}' from fx$$, '23514', null,
+  'the verified day is a real day');
+select throws_ok($$insert into lender_criteria (client_id, lender_id, product, min_months, sources)
+  select a, l, 'Line of credit', 6, '{"min_months": {"source": " ", "verified_on": "2026-10-08"}}' from fx$$, '23514', null, 'a source is not blank');
+select throws_ok($$update lender_criteria set min_score = 570 where product = 'Term loan'$$, '23514', null,
+  'each stated criterion needs its own source');
+select lives_ok($$update lender_criteria set min_score = 570, score_model = null,
+  sources = sources || '{"min_score": {"source": "https://www.forafinancial.com/requirements/", "verified_on": "2026-10-08"}}' where product = 'Term loan'$$,
+  'a second criterion with its source is accepted');
+select throws_ok($$insert into lender_criteria (client_id, lender_id, product) select a, l, 'Term loan' from fx$$, '23505', null,
+  'one criteria row per lender and product');
+select throws_ok($$insert into lender_criteria (client_id, lender_id, product) select a, l, 'Factoring' from fx$$, '23514', null,
+  'the product is one of the funding pack''s (FR29)');
+select throws_ok($$insert into lender_criteria (client_id, lender_id, product, excluded_states, sources)
+  select a, l, 'SBA', '{nv}', '{"excluded_states": {"source": "Relationship manager", "verified_on": "2026-10-08"}}' from fx$$, '23514', null,
+  'an excluded state is its two capital letters');
+select throws_ok($$insert into lender_criteria (client_id, lender_id, product, required_documents, sources)
+  select a, l, 'SBA', '{payslip}', '{"required_documents": {"source": "Relationship manager", "verified_on": "2026-10-08"}}' from fx$$, '23514', null,
+  'a required document is a vault class');
+
+-- lenders: where the login is kept, never the password (spec §2, DL §9.1)
+select throws_ok($$update lenders set credentials_location = 'password: hunter2'$$, '23514', null, 'a password is not a location');
+select throws_ok($$update lenders set credentials_location = 'Shared vault, PASSWORD : x'$$, '23514', null, 'in any case and spacing');
+select lives_ok($$update lenders set credentials_location = '1Password, entry "Fora portal"'$$, 'a password manager''s name is a location');
+select throws_ok($$update lenders set conduct_notes = 'Owner SSN 123-45-6789 on file'$$, 'CR020', null,
+  'an SSN typed into the conduct notes is refused (CR020)');
+select lives_ok($$insert into lenders (client_id, name, class, status)
+  select a, 'Status ' || s, 'term', s from fx, unnest(array['prospect', 'applying', 'active', 'paused', 'offboarded']) s$$,
+  'every relationship status is held: prospect, applying, active, paused, offboarded (FR37)');
+select lives_ok($$insert into lenders (client_id, name, class)
+  select a, 'Class ' || k, k from fx, unnest(array['mca', 'revenue_based', 'term', 'equipment', 'bank_sba', 'card_issuer', 'personal']) k$$,
+  'every lender class is held (FR36, FR37)');
+select throws_ok($$insert into lenders (client_id, name, class) select a, 'Payday', 'payday' from fx$$, '23514', null, 'no other class');
+select throws_ok($$insert into lenders (client_id, name, class) select a, 'Fora Financial', 'term' from fx$$, '23505', null,
+  'a lender''s name is unique for the client');
+select throws_ok($$update lenders set backup_contact_id = (select cc from fx) where id = (select l from fx)$$, '23503', null,
+  'the backup contact is the same client''s');
+select lives_ok($$update lenders set backup_contact_id = (select backup from fx) where id = (select l from fx)$$, 'staff name the backup contact');
+select lives_ok($$delete from contacts where id = (select backup from fx)$$, 'the backup contact is deleted');
+select is((select backup_contact_id from lenders where id = (select l from fx)), null, 'and the lender keeps no pointer to it');
+
+-- programs
+select throws_ok($$insert into lender_programs (client_id, lender_id, key, name) select a, l, 'fora_iso', 'Again' from fx$$, '23505', null,
+  'a program key is unique for the client');
+select throws_ok($$insert into lender_programs (client_id, lender_id, key, name, products) select a, l, 'fora_x', 'X', '{Factoring}' from fx$$,
+  '23514', null, 'a program''s products are the funding pack''s');
+select throws_ok($$insert into lender_programs (client_id, lender_id, key, name, url) select a, l, 'fora_y', 'Y', 'javascript:alert(1)' from fx$$,
+  '23514', null, 'a program URL is a web address');
+
+-- agreements: every term may be unstated; the document is the same client's lender agreement (FC1)
+select throws_ok($$insert into lender_agreements (client_id, lender_id, vault_document_id) select a, l, doc_c from fx$$, '23503', null,
+  'an agreement cannot point at another client''s vault document');
+select throws_ok($$insert into lender_agreements (client_id, lender_id, vault_document_id) select a, l, statement from fx$$, '22023', null,
+  'an agreement''s document is a lender agreement');
+select lives_ok($$insert into lender_agreements (client_id, lender_id) select a, l from fx$$, 'an agreement with no term stated is accepted');
+select is((select num_nonnulls(signed_on, ends_on, term_months, auto_renew, notice_days, renewal_check_days, clawback_days,
+                               clawback_returns_after_repayment, extra_client_fee_allowed, non_circumvention, prospect_protection, exclusivity,
+                               insurance_duty, data_security_duty, volume_minimum_cents, section_refs, counsel_reviewed_on)
+           from lender_agreements where vault_document_id is null), 0, 'each of its terms is null: "not stated"');
+select throws_ok($$update lender_agreements set signed_on = '2026-10-01', ends_on = '2026-09-30' where id = (select agr from fx)$$, '23514', null,
+  'an agreement does not end before it is signed');
+select throws_ok($$update lender_agreements set exclusivity = 'Exclusive for 4111 1111 1111 1111' where id = (select agr from fx)$$, 'CR020', null,
+  'a card number typed into a term is refused (CR020)');
+select lives_ok($$update lender_agreements set ends_on = '2027-12-31' where id = (select agr from fx)$$, 'staff set the agreement''s end date');
+select ok((select retain_until = '2032-12-31' from vault_documents where id = (select agr_doc from fx)), 'an ended agreement keeps its document 5 more years');
+
+-- Task 7 carry: the vault's own recomputes never clear or shorten that date
+reset role;
+update vault_documents set received_on = '2026-10-05' where id = (select agr_doc from fx);
+select is((select retain_until from vault_documents where id = (select agr_doc from fx)), '2032-12-31'::date,
+  'the document''s recompute (vault_documents_retain) keeps the agreement''s date');
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+update opportunities set stage_id = (select won from fx), status = 'won', closed_at = now() where id = (select deal from fx);
+select isnt((select retain_until from vault_documents where id = (select statement from fx)), null,
+  'closing the deal dates the bank statement on it (the deal recompute ran)');
+select is((select retain_until from vault_documents where id = (select agr_doc from fx)), '2032-12-31'::date,
+  'and keeps the agreement''s date');
+update opportunities set stage_id = (select open_stage from fx), status = 'open', closed_at = null where id = (select deal from fx);
+select is((select array[retain_until, (select retain_until from vault_documents where id = (select agr_doc from fx))]
+           from vault_documents where id = (select statement from fx)),
+  array[null, '2032-12-31']::date[], 'reopening the deal clears the statement''s date and keeps the agreement''s');
+select lives_ok($$update lender_agreements set ends_on = '2027-06-30' where id = (select agr from fx)$$, 'the end date is moved earlier');
+select is((select retain_until from vault_documents where id = (select agr_doc from fx)), '2032-12-31'::date, 'and the document keeps the later date');
+select lives_ok($$update lender_agreements set ends_on = '2028-12-31' where id = (select agr from fx)$$, 'the end date is moved later');
+select is((select retain_until from vault_documents where id = (select agr_doc from fx)), '2033-12-31'::date, 'and the document is kept longer');
+
+-- ---------------------------------------------------------------- staff G (assigned to A, money grant on A; MFA done)
+do $$ begin perform pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2'); end $$;
+
+select is((select count(*) from lender_commission_rules), 1::bigint, 'staff with the money grant read it');
+select lives_ok($$insert into lender_commission_rules (client_id, agreement_id, product, position, rate_bp, basis, renewal_rate_bp)
+  select a, agr, 'Merchant cash advance', 2, 800, 'funded_amount', 400 from fx$$, 'and write one');
+select throws_ok($$insert into lender_commission_rules (client_id, agreement_id, rate_bp) select a, agr, 10001 from fx$$, '23514', null,
+  'a rate is at most 10000 basis points');
+select throws_ok($$insert into lender_commission_rules (client_id, agreement_id, basis) select a, agr, 'gross' from fx$$, '23514', null,
+  'the basis is the funded amount, the net disbursed or other');
+do $$ begin perform pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal1'); end $$;
+select is((select count(*) from lender_commission_rules), 0::bigint, 'without MFA the money grant reads nothing');
+
+-- ---------------------------------------------------------------- owner M (MFA done)
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+
+select is((select count(*) from lender_commission_rules), 2::bigint, 'an owner reads every commission rule of the agency''s clients');
+select lives_ok($$insert into broker_profiles (client_id, legal_name, website, phone, states_served, trade_references)
+  select a, 'Trifecta Funding LLC', 'https://trifectafunding.com', '+15555550100', '{FL,NY}', '[{"name": "A lender"}]' from fx$$,
+  'the broker profile is entered');
+select throws_ok($$insert into broker_profiles (client_id) select a from fx$$, '23505', null, 'one broker profile per client');
+select throws_ok($$update broker_profiles set address = '1 Main St, owner SSN 123-45-6789'$$, 'CR020', null, 'an SSN typed into the address is refused (CR020)');
+select throws_ok($$update broker_profiles set phone = '555-1234'$$, '23514', null, 'the phone is E.164');
+
+-- ---------------------------------------------------------------- owner M2 of the other agency (MFA done)
+do $$ begin perform pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2'); end $$;
+
+select is((select count(*) from lenders l where l.client_id = (select a from fx))
+          + (select count(*) from lender_programs where client_id = (select a from fx))
+          + (select count(*) from lender_agreements where client_id = (select a from fx))
+          + (select count(*) from lender_commission_rules where client_id = (select a from fx))
+          + (select count(*) from lender_criteria where client_id = (select a from fx))
+          + (select count(*) from broker_profiles where client_id = (select a from fx)),
+  0::bigint, 'the other agency reads nothing of A''s lenders');
+
+-- ---------------------------------------------------------------- catalog
+reset role;
+
+select ok((select p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig @> array['search_path=""']
+                  and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')
+                  and not has_function_privilege('service_role', p.oid, 'execute')
+           from pg_proc p where p.oid = 'private.lender_agreement_retain()'::regprocedure),
+  'the agreement''s retention trigger is a postgres-owned definer that no API role may call (FC1)');
+select is((select array_agg(has_function_privilege(r, 'public.lender_criteria_sourced(jsonb, jsonb)', 'execute') order by r)
+           from unnest(array['anon', 'authenticated', 'service_role']) r),
+  array[false, true, true], 'the source check is executable by members and the service role, whose writes it checks');
+select is(array(select g.col from (select c.relname || '.' || substring(pg_get_triggerdef(t.oid) from 'reject_sensitive\(''([a-z_]+)''\)') as col
+                                   from pg_trigger t join pg_class c on c.oid = t.tgrelid
+                                   where c.relnamespace = 'public'::regnamespace and c.relname ~ '^(lender|broker)'
+                                     and t.tgfoid = 'private.reject_sensitive()'::regprocedure) g
+                order by g.col collate "C"),
+  array['broker_profiles.address', 'lender_agreements.data_security_duty', 'lender_agreements.exclusivity', 'lender_agreements.insurance_duty',
+        'lender_agreements.non_circumvention', 'lender_agreements.prospect_protection', 'lender_criteria.hard_pull_when', 'lender_programs.reply_text',
+        'lenders.conduct_notes', 'lenders.credentials_location', 'lenders.support_desk'],
+  'every free-text column of the lender tables refuses a sensitive number');
+
+select * from finish();
+rollback;

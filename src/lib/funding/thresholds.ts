@@ -1,6 +1,7 @@
 // Every TypeScript threshold of the funding and credit-repair pack, each beside its basis (spec §17 Decision 14). [A] marks a value the
 // CRM chose where no source gives one (spec §11: the more careful default); the others cite their source. Values the database enforces
-// live in their migrations, with a comment naming them the same way: VAULT_MFA_SECONDS = 300 and VAULT_BURST_PER_HOUR = 20.
+// live in their migrations, with a comment naming them the same way: VAULT_MFA_SECONDS = 300, VAULT_BURST_PER_HOUR = 20 and
+// LENDER_AGREEMENT_RETAIN_YEARS = 5.
 
 // Stuck files on Funding HQ: more than 7 days in one open stage [A] (spec §9.3, §17 item 14).
 export const STUCK_STAGE_DAYS = 7;

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(31);
+select plan(32);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -82,6 +82,11 @@ select throws_ok(
   $$insert into registrations (client_id, state, kind, status, vault_document_id)
     select a, 'MO', 'commercial_broker', 'active', (select id from vault_documents where client_id = fx.b) from fx$$,
   '23503', null, 'a registration cannot point at another client''s vault document');
+
+-- Broker profile (Funding Task 18): EIN, owner date of birth and SSN are vault values (contact_id null), never a column
+select is((select array[count(*) filter (where column_name ~ '(ein|ssn|birth)'), least(count(*), 1)]
+           from information_schema.columns where table_schema = 'public' and table_name = 'broker_profiles'),
+  array[0, 1]::bigint[], 'the broker profile has no EIN, SSN or birth date column');
 
 -- Contact delete: deals are unlinked, dependants cascade
 select lives_ok($$delete from contacts where id = (select ca from fx)$$, 'contact delete works');

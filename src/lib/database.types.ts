@@ -193,6 +193,26 @@ isOneToOne: false
       referencedColumns: ["client_id","id","kind","body_sha256"]
     }
                   ]
+                },"broker_profiles": {
+                  Row: {
+                    "address": string | null,"client_id": number,"created_at": string,"dba": string | null,"email": string | null,"entity_type": string | null,"formed_on": string | null,"id": number,"insurance_carrier": string | null,"insurance_expires_on": string | null,"legal_name": string | null,"phone": string | null,"privacy_policy_url": string | null,"sales_staff": number | null,"states_served": (string)[] | null,"trade_references": Json | null,"updated_at": string,"website": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "address"?: string | null,"client_id": number,"created_at"?: string,"dba"?: string | null,"email"?: string | null,"entity_type"?: string | null,"formed_on"?: string | null,"id"?: never,"insurance_carrier"?: string | null,"insurance_expires_on"?: string | null,"legal_name"?: string | null,"phone"?: string | null,"privacy_policy_url"?: string | null,"sales_staff"?: number | null,"states_served"?: (string)[] | null,"trade_references"?: Json | null,"updated_at"?: string,"website"?: string | null
+                  }
+                  Update: {
+                    "address"?: string | null,"client_id"?: number,"created_at"?: string,"dba"?: string | null,"email"?: string | null,"entity_type"?: string | null,"formed_on"?: string | null,"id"?: never,"insurance_carrier"?: string | null,"insurance_expires_on"?: string | null,"legal_name"?: string | null,"phone"?: string | null,"privacy_policy_url"?: string | null,"sales_staff"?: number | null,"states_served"?: (string)[] | null,"trade_references"?: Json | null,"updated_at"?: string,"website"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "broker_profiles_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: true
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"client_assignments": {
                   Row: {
                     "agency_id": number,"client_id": number,"created_at": string,"id": number,"updated_at": string,"user_id": string
@@ -483,6 +503,160 @@ isOneToOne: false
 isOneToOne: true
       referencedRelation: "clients"
       referencedColumns: ["id"]
+    }
+                  ]
+                },"lender_agreements": {
+                  Row: {
+                    "auto_renew": boolean | null,"clawback_days": number | null,"clawback_returns_after_repayment": boolean | null,"client_id": number,"counsel_reviewed_on": string | null,"created_at": string,"data_security_duty": string | null,"ends_on": string | null,"exclusivity": string | null,"extra_client_fee_allowed": boolean | null,"id": number,"insurance_duty": string | null,"lender_id": number,"non_circumvention": string | null,"notice_days": number | null,"program_id": number | null,"prospect_protection": string | null,"renewal_check_days": number | null,"section_refs": Json | null,"signed_on": string | null,"status": string,"term_months": number | null,"updated_at": string,"vault_document_id": number | null,"volume_minimum_cents": number | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "auto_renew"?: boolean | null,"clawback_days"?: number | null,"clawback_returns_after_repayment"?: boolean | null,"client_id": number,"counsel_reviewed_on"?: string | null,"created_at"?: string,"data_security_duty"?: string | null,"ends_on"?: string | null,"exclusivity"?: string | null,"extra_client_fee_allowed"?: boolean | null,"id"?: never,"insurance_duty"?: string | null,"lender_id": number,"non_circumvention"?: string | null,"notice_days"?: number | null,"program_id"?: number | null,"prospect_protection"?: string | null,"renewal_check_days"?: number | null,"section_refs"?: Json | null,"signed_on"?: string | null,"status"?: string,"term_months"?: number | null,"updated_at"?: string,"vault_document_id"?: number | null,"volume_minimum_cents"?: number | null
+                  }
+                  Update: {
+                    "auto_renew"?: boolean | null,"clawback_days"?: number | null,"clawback_returns_after_repayment"?: boolean | null,"client_id"?: number,"counsel_reviewed_on"?: string | null,"created_at"?: string,"data_security_duty"?: string | null,"ends_on"?: string | null,"exclusivity"?: string | null,"extra_client_fee_allowed"?: boolean | null,"id"?: never,"insurance_duty"?: string | null,"lender_id"?: number,"non_circumvention"?: string | null,"notice_days"?: number | null,"program_id"?: number | null,"prospect_protection"?: string | null,"renewal_check_days"?: number | null,"section_refs"?: Json | null,"signed_on"?: string | null,"status"?: string,"term_months"?: number | null,"updated_at"?: string,"vault_document_id"?: number | null,"volume_minimum_cents"?: number | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "lender_agreements_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "lender_agreements_client_id_lender_id_fkey"
+      columns: ["client_id","lender_id"]
+isOneToOne: false
+      referencedRelation: "lenders"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "lender_agreements_client_id_lender_id_program_id_fkey"
+      columns: ["client_id","lender_id","program_id"]
+isOneToOne: false
+      referencedRelation: "lender_programs"
+      referencedColumns: ["client_id","lender_id","id"]
+    },{
+      foreignKeyName: "lender_agreements_client_id_vault_document_id_fkey"
+      columns: ["client_id","vault_document_id"]
+isOneToOne: false
+      referencedRelation: "vault_documents"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"lender_commission_rules": {
+                  Row: {
+                    "agreement_id": number,"basis": string | null,"client_id": number,"created_at": string,"id": number,"payout_days": number | null,"payout_timing": string | null,"position": number | null,"product": string | null,"rate_bp": number | null,"renewal_rate_bp": number | null,"section_ref": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "agreement_id": number,"basis"?: string | null,"client_id": number,"created_at"?: string,"id"?: never,"payout_days"?: number | null,"payout_timing"?: string | null,"position"?: number | null,"product"?: string | null,"rate_bp"?: number | null,"renewal_rate_bp"?: number | null,"section_ref"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "agreement_id"?: number,"basis"?: string | null,"client_id"?: number,"created_at"?: string,"id"?: never,"payout_days"?: number | null,"payout_timing"?: string | null,"position"?: number | null,"product"?: string | null,"rate_bp"?: number | null,"renewal_rate_bp"?: number | null,"section_ref"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "lender_commission_rules_client_id_agreement_id_fkey"
+      columns: ["client_id","agreement_id"]
+isOneToOne: false
+      referencedRelation: "lender_agreements"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "lender_commission_rules_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"lender_criteria": {
+                  Row: {
+                    "bankruptcy_rule": string | null,"client_id": number,"created_at": string,"entity_types": (string)[] | null,"excluded_industries": (string)[] | null,"excluded_states": (string)[] | null,"hard_pull_when": string | null,"id": number,"lender_id": number,"max_amount_cents": number | null,"max_dti_bp": number | null,"max_negative_days_90d": number | null,"max_nsfs_90d": number | null,"max_positions": number | null,"max_term_months": number | null,"min_amount_cents": number | null,"min_annual_income_cents": number | null,"min_avg_daily_balance_cents": number | null,"min_avg_deposits_cents": number | null,"min_monthly_revenue_cents": number | null,"min_months": number | null,"min_score": number | null,"min_term_months": number | null,"product": string,"pull_type": string | null,"required_documents": (string)[] | null,"score_model": string | null,"sources": NonNullable<Json>,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "bankruptcy_rule"?: string | null,"client_id": number,"created_at"?: string,"entity_types"?: (string)[] | null,"excluded_industries"?: (string)[] | null,"excluded_states"?: (string)[] | null,"hard_pull_when"?: string | null,"id"?: never,"lender_id": number,"max_amount_cents"?: number | null,"max_dti_bp"?: number | null,"max_negative_days_90d"?: number | null,"max_nsfs_90d"?: number | null,"max_positions"?: number | null,"max_term_months"?: number | null,"min_amount_cents"?: number | null,"min_annual_income_cents"?: number | null,"min_avg_daily_balance_cents"?: number | null,"min_avg_deposits_cents"?: number | null,"min_monthly_revenue_cents"?: number | null,"min_months"?: number | null,"min_score"?: number | null,"min_term_months"?: number | null,"product": string,"pull_type"?: string | null,"required_documents"?: (string)[] | null,"score_model"?: string | null,"sources"?: NonNullable<Json>,"updated_at"?: string
+                  }
+                  Update: {
+                    "bankruptcy_rule"?: string | null,"client_id"?: number,"created_at"?: string,"entity_types"?: (string)[] | null,"excluded_industries"?: (string)[] | null,"excluded_states"?: (string)[] | null,"hard_pull_when"?: string | null,"id"?: never,"lender_id"?: number,"max_amount_cents"?: number | null,"max_dti_bp"?: number | null,"max_negative_days_90d"?: number | null,"max_nsfs_90d"?: number | null,"max_positions"?: number | null,"max_term_months"?: number | null,"min_amount_cents"?: number | null,"min_annual_income_cents"?: number | null,"min_avg_daily_balance_cents"?: number | null,"min_avg_deposits_cents"?: number | null,"min_monthly_revenue_cents"?: number | null,"min_months"?: number | null,"min_score"?: number | null,"min_term_months"?: number | null,"product"?: string,"pull_type"?: string | null,"required_documents"?: (string)[] | null,"score_model"?: string | null,"sources"?: NonNullable<Json>,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "lender_criteria_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "lender_criteria_client_id_lender_id_fkey"
+      columns: ["client_id","lender_id"]
+isOneToOne: false
+      referencedRelation: "lenders"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"lender_programs": {
+                  Row: {
+                    "client_id": number,"created_at": string,"gates": NonNullable<Json>,"id": number,"key": string,"lender_id": number,"method": string | null,"name": string,"opportunity_id": number | null,"products": (string)[],"questions": NonNullable<Json>,"reply_hours": number | null,"reply_source": string | null,"reply_text": string | null,"type": string | null,"updated_at": string,"url": string | null,"verified_on": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"gates"?: NonNullable<Json>,"id"?: never,"key": string,"lender_id": number,"method"?: string | null,"name": string,"opportunity_id"?: number | null,"products"?: (string)[],"questions"?: NonNullable<Json>,"reply_hours"?: number | null,"reply_source"?: string | null,"reply_text"?: string | null,"type"?: string | null,"updated_at"?: string,"url"?: string | null,"verified_on"?: string | null
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"gates"?: NonNullable<Json>,"id"?: never,"key"?: string,"lender_id"?: number,"method"?: string | null,"name"?: string,"opportunity_id"?: number | null,"products"?: (string)[],"questions"?: NonNullable<Json>,"reply_hours"?: number | null,"reply_source"?: string | null,"reply_text"?: string | null,"type"?: string | null,"updated_at"?: string,"url"?: string | null,"verified_on"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "lender_programs_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "lender_programs_client_id_lender_id_fkey"
+      columns: ["client_id","lender_id"]
+isOneToOne: false
+      referencedRelation: "lenders"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "lender_programs_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"lenders": {
+                  Row: {
+                    "backup_contact_id": number | null,"bans_double_funding": boolean | null,"channel": string | null,"class": string,"client_id": number,"conduct_notes": string | null,"created_at": string,"credentials_location": string | null,"id": number,"manager_contact_id": number | null,"name": string,"next_review_on": string | null,"portal_url": string | null,"status": string,"support_desk": string | null,"turn_time_hours": number | null,"turn_time_source": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "backup_contact_id"?: number | null,"bans_double_funding"?: boolean | null,"channel"?: string | null,"class": string,"client_id": number,"conduct_notes"?: string | null,"created_at"?: string,"credentials_location"?: string | null,"id"?: never,"manager_contact_id"?: number | null,"name": string,"next_review_on"?: string | null,"portal_url"?: string | null,"status"?: string,"support_desk"?: string | null,"turn_time_hours"?: number | null,"turn_time_source"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "backup_contact_id"?: number | null,"bans_double_funding"?: boolean | null,"channel"?: string | null,"class"?: string,"client_id"?: number,"conduct_notes"?: string | null,"created_at"?: string,"credentials_location"?: string | null,"id"?: never,"manager_contact_id"?: number | null,"name"?: string,"next_review_on"?: string | null,"portal_url"?: string | null,"status"?: string,"support_desk"?: string | null,"turn_time_hours"?: number | null,"turn_time_source"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "lenders_client_id_backup_contact_id_fkey"
+      columns: ["client_id","backup_contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "lenders_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "lenders_client_id_manager_contact_id_fkey"
+      columns: ["client_id","manager_contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
     }
                   ]
                 },"locations": {
@@ -1124,6 +1298,9 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_fill_only"?: boolean,"p_rows": Json }; Returns: {
               "contact_id": number,"created": boolean,"idx": number,"tags_dropped": number
             }[]
+                           },
+"lender_criteria_sourced":
+{ Args: { "p_sources": Json,"p_stated": Json }; Returns: boolean
                            },
 "link_authorize":
 { Args: { "p_client_id": number,"p_ip": string,"p_request_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: number

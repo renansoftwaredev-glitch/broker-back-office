@@ -88,6 +88,14 @@ insert into tradeline_reports (client_id, tradeline_id, bureau, seen_on, source_
 insert into readiness_inputs (client_id, contact_id) select client_id, id from contacts;
 -- a state registration per client (records only, FR36)
 insert into registrations (client_id, state, kind, status) select id, 'MO', 'commercial_broker', 'active' from clients;
+-- lenders: a lender per client with a program, criteria and an agreement (no document), its commission rule (money rule); the broker
+-- profile
+insert into lenders (client_id, name, class) select id, 'Lender', 'term' from clients;
+insert into lender_programs (client_id, lender_id, key, name) select client_id, id, 'program', 'Program' from lenders;
+insert into lender_criteria (client_id, lender_id, product) select client_id, id, 'Term loan' from lenders;
+insert into lender_agreements (client_id, lender_id) select client_id, id from lenders;
+insert into lender_commission_rules (client_id, agreement_id, rate_bp) select client_id, id, 300 from lender_agreements;
+insert into broker_profiles (client_id) select id from clients;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',
@@ -149,7 +157,8 @@ $$;
 -- the client tables only owners and admins read (assigned staff do not), as far as they exist yet
 create function pg_temp.admin_only() returns text[] language sql as $$
   select coalesce(array_agg(t order by t collate "C"), '{}')
-  from unnest(array['audit_log', 'client_billing', 'client_grants', 'contact_merges', 'proposal_versions', 'proposals', 'vault_access_log']) t
+  from unnest(array['audit_log', 'client_billing', 'client_grants', 'contact_merges', 'lender_commission_rules', 'proposal_versions', 'proposals',
+                    'vault_access_log']) t
   where to_regclass('public.' || t) is not null
 $$;
 

@@ -99,6 +99,13 @@ insert into state_rules (agency_id, state, law, products, broker_registration, s
   select id, 'LA', 'R.S. 9:3137.10', '{sales_based}', false, 'https://www.legis.la.gov/Legis/ViewDocument.aspx?d=1425126', '2026-10-08' from agencies where name = 'agency-1';
 insert into security_incidents (agency_id, discovered_on, summary) select id, '2026-10-01', 'incident' from agencies where name = 'agency-1';
 insert into registrations (client_id, state, kind, status) select id, 'MO', 'commercial_broker', 'active' from clients;
+-- lenders: a lender per client with a program, criteria and an agreement (no document), its commission rule; the broker profile
+insert into lenders (client_id, name, class) select id, 'Lender', 'term' from clients;
+insert into lender_programs (client_id, lender_id, key, name) select client_id, id, 'program', 'Program' from lenders;
+insert into lender_criteria (client_id, lender_id, product) select client_id, id, 'Term loan' from lenders;
+insert into lender_agreements (client_id, lender_id) select client_id, id from lenders;
+insert into lender_commission_rules (client_id, agreement_id, rate_bp) select client_id, id, 300 from lender_agreements;
+insert into broker_profiles (client_id) select id from clients;
 
 create temp table fx as
 select

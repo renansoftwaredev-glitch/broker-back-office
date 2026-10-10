@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(215);
+select plan(225);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -47,6 +47,14 @@ insert into pipeline_stages (client_id, pipeline_id, key, name) select client_id
 insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, custom)
   select p.client_id, p.id, s.id, c.id, 'deal-' || c.first_name, '{"monthly_revenue_stated": 4000000}'
   from pipelines p join pipeline_stages s on s.pipeline_id = p.id join contacts c on c.client_id = p.client_id;
+-- Task 18: a scope's lender ids are the client's own lenders (FR28). A's are 7, 8 and 100000001 to 100000600 (the scope-size checks
+-- below), each named "Lender <id>"; C's is 9.
+insert into lenders (id, client_id, name, class) overriding system value
+  select v.id, c.id, 'Lender ' || v.id, 'term'
+  from clients c
+  join (select 'A' as n, g as id from generate_series(7, 8) g
+        union all select 'A', g from generate_series(100000001, 100000600) g
+        union all select 'C', 9) v on v.n = c.name;
 -- Dee (no deal): a name and an email longer than a signer holds (fix round 1, minor 2)
 insert into contacts (client_id, first_name, email) select id, repeat('n', 300), repeat('e', 400) || '@example.com' from clients where name = 'A';
 -- Eve (no deal): the largest signer, 4-byte characters in a name and an email past their caps (fix round 2, item 4)
@@ -197,7 +205,7 @@ select throws_ok($$insert into document_requests (client_id, link_id, kind, posi
   '23514', null, 'the database holds a link to 50 requests, also for a direct insert');
 -- fix round 1: the scope keys a grant may record (FR27), an empty attestation, the expiry ceiling, MFA
 select throws_ok($$select document_link_create(a, ca, deal, sha256('x15'::bytea), now() + interval '14 days',
-  '[{"kind":"authorization","authorization_kind":"data_sharing","scope":{"lender_names":["Lender X"]}}]', null) from fx$$,
+  '[{"kind":"authorization","authorization_kind":"data_sharing","scope":{"recipients":["Lender X"]}}]', null) from fx$$,
   '22023', null, 'a scope key outside its kind''s allow-list is refused');
 select throws_ok($$select document_link_create(a, ca, deal, sha256('x16'::bytea), now() + interval '14 days',
   '[{"kind":"authorization","authorization_kind":"texts","scope":{"lender_ids":[7]}}]', null) from fx$$,
@@ -282,6 +290,21 @@ select throws_ok(pg_temp.bad_scope('data_sharing', '{"data_classes": ["Bank stat
 select throws_ok(pg_temp.bad_scope('data_sharing', '{"lender_classes": []}'), '22023', null, 'an empty list of lenders names no one');
 select throws_ok(pg_temp.bad_scope('application', '{"product": "Term loan"}'), '23514', null, 'an application names who receives it');
 select throws_ok(pg_temp.bad_scope('application', '{"issuer": " ", "product": "Term loan"}'), '22023', null, 'an issuer is not blank');
+-- Task 18, FR28: lender ids are this client's lenders, and lender names are theirs as the client is shown them (22023)
+select throws_ok(pg_temp.bad_scope('data_sharing', '{"lender_classes": ["Banks and SBA lenders"], "lender_ids": [7, 9]}'), '22023', null,
+  'a lender id of another client is refused');
+select throws_ok(pg_temp.bad_scope('data_sharing', '{"lender_classes": ["Banks and SBA lenders"], "lender_ids": [7, 8], "lender_names": ["Lender 8", "Lender 7"]}'),
+  '22023', null, 'each lender name is its lender id''s, position by position');
+select throws_ok(pg_temp.bad_scope('data_sharing', '{"lender_classes": ["Banks and SBA lenders"], "lender_ids": [7, 8], "lender_names": ["Lender 7"]}'),
+  '22023', null, 'every lender id has its name');
+select throws_ok(pg_temp.bad_scope('application', '{"issuer": "First Bank", "lender_names": ["Lender 9"]}'), '22023', null,
+  'without ids, each name is one of this client''s lenders');
+select throws_ok(pg_temp.bad_scope('application', '{"issuer": "First Bank", "lender_names": []}'), '22023', null, 'a list of lender names is never empty');
+select throws_ok(pg_temp.bad_scope('application', '{"issuer": "First Bank", "lender_names": "Lender 7"}'), '22023', null, 'lender_names is a list');
+select lives_ok(pg_temp.bad_scope('data_sharing', '{"lender_classes": ["Banks and SBA lenders"], "lender_ids": [7, 8], "lender_names": ["Lender 7", "Lender 8"]}'),
+  'lender ids with their own names pass');
+select lives_ok(pg_temp.bad_scope('application', '{"issuer": "First Bank", "product": "Term loan", "lender_names": ["Lender 8"]}'),
+  'the name of one of this client''s lenders passes without ids');
 -- fix round 1, FR29: the product is one of the funding pack's. Task 14b, FR36 and FR37: merchant cash advances and revenue-based
 -- financing are on, as products and in an issuer's name (rule 8 is gone)
 select throws_ok(pg_temp.bad_scope('application', '{"issuer": "First Bank", "product": "Factoring"}'), '22023', null,
@@ -769,7 +792,10 @@ select ok((select p.prosecdef and p.proowner = 'postgres'::regrole and p.proconf
 select is((select array_agg(has_function_privilege(r, 'public.authorization_scope_keys(text)', 'execute') order by r)
            from unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, true, true], 'the scope allow-list is readable by members and the service role, whose writes its check runs for');
-select is(public.authorization_scope_keys('application'), array['attested', 'issuer', 'lender_ids', 'product'], 'the application allow-list');
+select is(public.authorization_scope_keys('application'), array['attested', 'issuer', 'lender_ids', 'lender_names', 'product'],
+  'the application allow-list (lender_names: Task 18, FR28)');
+select is(public.authorization_scope_keys('data_sharing'), array['data_classes', 'lender_classes', 'lender_ids', 'lender_names'],
+  'the data sharing allow-list (lender_names: Task 18, FR28)');
 -- fix round 1
 select is((select array_agg(has_function_privilege(r, 'public.funding_product_options()', 'execute') order by r)
            from unnest(array['anon', 'authenticated', 'service_role']) r),
@@ -801,8 +827,9 @@ select is(array[has_table_privilege('service_role', 'public.document_links', 'de
 select ok((select p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig @> array['search_path=""']
                   and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')
                   and not has_function_privilege('service_role', p.oid, 'execute')
-           from pg_proc p where p.oid = 'private.authorization_scope_valid(jsonb)'::regprocedure),
+           from pg_proc p where p.oid = 'private.authorization_scope_valid(jsonb, bigint)'::regprocedure),
   'the scope value check is a postgres-owned definer that no API role may call');
+select is(to_regprocedure('private.authorization_scope_valid(jsonb)'), null, 'the scope value check always takes the request''s client (Task 18)');
 
 select * from finish();
 rollback;
