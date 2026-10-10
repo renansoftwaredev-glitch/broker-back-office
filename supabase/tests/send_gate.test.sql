@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(106);
+select plan(109);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -19,7 +19,7 @@ end $$;
 --   A: texts through Twilio, A2P approved for Twilio; a yearly closed range Dec 31 - Jan 1; workflows W (contact.created) and
 --      WC (call.ended). Contacts k (Chicago; SMS for both purposes and transactional email granted), u (no zone), ak (no zone, a 907
 --      number), k2 (texted STOP; deleted and re-created below), n (no consent at all), guam / pr / uk (no zone; Guam, Puerto Rico
---      and UK numbers), np (no phone number).
+--      and UK numbers), ca / jm / us2 (no zone; Toronto, Jamaica and Chicago numbers), np (no phone number).
 --   F: pack funding, texts through GHL, A2P approved for GHL; fk (a deal) and fn (no deal).
 --   R: pack credit-repair, texts through Twilio, A2P approved for Twilio; rk (a deal).
 --   X: scratch client for status_only_sms, no sending rules saved; xk.
@@ -49,6 +49,9 @@ insert into contacts (client_id, first_name, phone, timezone)
     ('A', 'guam', '+16715550101', null),
     ('A', 'pr', '+17875550102', null),
     ('A', 'uk', '+442079460958', null),
+    ('A', 'ca', '+14165550103', null),
+    ('A', 'jm', '+18765550104', null),
+    ('A', 'us2', '+13125550105', null),
     ('A', 'np', null, 'America/Chicago'),
     ('F', 'fk', '+12125550201', 'America/Chicago'),
     ('F', 'fn', '+12125550202', 'America/Chicago'),
@@ -164,6 +167,12 @@ select is(pg_temp.gate((select a from fx), (select id from contacts where first_
   'an unknown zone with a Puerto Rico number holds for a zone (EN30)');
 select is(pg_temp.gate((select a from fx), (select id from contacts where first_name = 'uk'), 'sms', '2026-10-14 18:00Z') ->> 'reason', 'ZONE_NEEDED',
   'an unknown zone with a number outside +1 holds for a zone (EN30)');
+select is(pg_temp.gate((select a from fx), (select id from contacts where first_name = 'ca'), 'sms', '2026-10-14 18:00Z') ->> 'reason', 'ZONE_NEEDED',
+  'an unknown zone with a Canadian number holds for a zone (EN33)');
+select is(pg_temp.gate((select a from fx), (select id from contacts where first_name = 'jm'), 'sms', '2026-10-14 18:00Z') ->> 'reason', 'ZONE_NEEDED',
+  'an unknown zone with a Jamaican number holds for a zone (EN33)');
+select is(pg_temp.gate((select a from fx), (select id from contacts where first_name = 'us2'), 'sms', '2026-10-14 15:59Z') ->> 'until', '2026-10-14 16:00:00+00',
+  'an unknown zone with a US mainland number still gets the shared window');
 select is(pg_temp.gate((select a from fx), (select id from contacts where first_name = 'np'), 'sms', '2026-10-14 15:00Z') - 'first_sms',
   '{"decision": "block", "reason": "NO_PHONE", "fallback": "email"}', 'a text to a contact with no phone number blocks and offers email');
 
@@ -423,8 +432,8 @@ select is((select array_agg(has_function_privilege(r, p.oid, 'execute'))
            where p.pronamespace = 'private'::regnamespace
              and p.proname in ('send_gate', 'sms_open_at', 'quiet_until', 'closed_until', 'status_only_sms', 'phone_hash', 'redact_text',
                                'mask_sensitive', 'regexp_tokens', 'gate_result', 'redact_message', 'delete_connection_secret', 'connection_secret_name_check',
-                               'consents_captured_at_check', 'check_contact_timezone')),
-  array_fill(false, array[45]), 'the gate, its helpers and the trigger functions are executable by no API role');
+                               'consents_captured_at_check', 'check_contact_timezone', 'zone_needed')),
+  array_fill(false, array[48]), 'the gate, its helpers and the trigger functions are executable by no API role');
 select is((select count(*) from pg_proc p
            where p.pronamespace = 'private'::regnamespace and p.proname in ('redact_message', 'delete_connection_secret')
              and p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig @> array['search_path=""']),
