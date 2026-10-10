@@ -4,7 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { fromBase64, unseal, unwrapKey } from "../../src/lib/vault/crypto";
 import { documentContext } from "../../src/lib/vault/files";
 import { ageMfa, type Credentials, hydrated, localQuery, loginWithMfa, stepUp } from "./helpers";
-import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDeal, vaultObject } from "./users";
+import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, grantAccess, seedDeal, vaultObject } from "./users";
 
 // The vault in the app (Funding Task 8). This spec's own owner and staff member (each with a TOTP factor of their own) join the suite's
 // single agency; the staff member is assigned to this spec's funding client, with no vault grant. Files are sealed in the browser and
@@ -161,5 +161,45 @@ test.describe.serial("the vault", () => {
     await expect(page.getByRole("button", { name: /^Reveal/ })).toHaveCount(0);
     await page.getByText("Save a number", { exact: true }).click();
     await expect(page.getByLabel("Kind of number").locator("option", { hasText: "SSN" })).toHaveCount(0);
+  });
+
+  // Task 36 (FR58): the access log, for owners and admins only (the log's own policy): who, when, which item by class and number, the
+  // action and the reason, newest first; never a file name, a value or a stored path
+  test("an owner reads the vault access log from Funding HQ; staff, even with the vault grant, get a 404", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${clientId}/funding`);
+    await page.getByRole("region", { name: "Vault alerts" }).getByRole("link", { name: "See the full vault access log" }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/settings/vault-log$`));
+    await expect(page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Vault log", exact: true })).toHaveAttribute("aria-current", "page");
+    const log = page.getByRole("table", { name: "Vault access log" });
+    const rows = log.getByRole("row").filter({ hasNot: page.getByRole("columnheader") });
+    // the newest; each row also names the deal or contact the item belongs to (fix round 1, M1)
+    await expect(rows.first()).toContainText(`${ownerEmail}SSN 1Contact: Robin VaultRevealedOther: The lender asked to confirm it`);
+    // the reason with the number in it: refused, and the number never kept
+    await expect(rows.filter({ hasText: "SSN 1" }).filter({ hasText: "Refused: the reason was missing or not accepted" })).toHaveCount(1);
+    await expect(rows.filter({ hasText: "Uploaded" }).filter({ hasText: "SSN 1" })).toHaveCount(1);
+    await expect(rows.filter({ hasText: "Bank statement 1" }).filter({ hasText: "DownloadedReview" })).toHaveCount(1);
+    await expect(rows.filter({ hasText: "Bank statement 1" }).filter({ hasText: "Refused: a fresh sign-in code was needed" })).toHaveCount(1);
+    await expect(rows.last()).toContainText(`${ownerEmail}Bank statement 1Deal: Vault dealUploaded`); // the oldest
+    await expect(rows).toHaveCount(6);
+    const [stored] = localQuery<{ storage_path: string }>(
+      `select d.storage_path from public.vault_documents d join public.clients c on c.id = d.client_id where c.name = '${CLIENT}'`,
+    );
+    const html = await page.content();
+    for (const leak of ["bank-statement-1.pdf", "Chase statement", "123456789", "123-45-6789", stored!.storage_path]) expect(html, leak).not.toContain(leak);
+    await axe(page);
+    // fix round 1, M2: a page number past any offset the log can have shows no rows, not an error page
+    const far = await page.goto(`/clients/${clientId}/settings/vault-log?page=9999999999`);
+    expect(far?.status()).toBe(200);
+    await expect(page.getByText("No older entries.")).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Vault access log pages" }).getByRole("link", { name: "Newer entries" })).toBeVisible();
+
+    for (const grant of [false, true]) {
+      if (grant) await grantAccess(clientId, staffEmail, ["vault"]); // the vault grant opens items, not the log
+      await switchTo(page, staff);
+      const response = await page.goto(`/clients/${clientId}/settings/vault-log`);
+      expect(response?.status(), `vault grant: ${grant}`).toBe(404);
+      await expect(page.getByRole("table", { name: "Vault access log" })).toHaveCount(0);
+    }
   });
 });

@@ -103,10 +103,13 @@ it("stuck files link to their deals with each reason; upkeep and vault alerts sa
   expect(textOf(stuck)).toContain("9 days in Docs Needed 1 lender condition overdue");
   expect(textOf(renderToStaticMarkup(createElement(StuckFiles, { clientId: 7, files: [] })))).toContain("No file is stuck.");
   expect(textOf(renderToStaticMarkup(createElement(UpkeepList, { alerts: [] })))).toContain("Nothing to follow up on.");
-  const vault = textOf(
-    renderToStaticMarkup(createElement(VaultAlerts, { bursts: [{ key: "u1-2026-10-10T19:00:00Z", who: "dave@example.com", hour: "2026-10-10T19:00:00Z", opens: 21 }], timeZone: "America/Chicago" })),
+  const vaultHtml = renderToStaticMarkup(
+    createElement(VaultAlerts, { clientId: 7, bursts: [{ key: "u1-2026-10-10T19:00:00Z", who: "dave@example.com", hour: "2026-10-10T19:00:00Z", opens: 21 }], timeZone: "America/Chicago" }),
   );
+  const vault = textOf(vaultHtml);
   expect(vault).toContain("dave@example.com: 21 opens in the hour from Oct 10, 2026, 2:00 PM CDT");
+  // Task 36 (FR58): the alerts open the full access log
+  expect(vaultHtml).toMatch(/<a [^>]*href="\/clients\/7\/settings\/vault-log"[^>]*>See the full vault access log<\/a>/);
   expect(vault).toContain("More than 20 vault opens by one team member, or through client links, in one hour");
   expect(claimProblems(vault + stuck)).toEqual([]);
 });
@@ -119,7 +122,7 @@ it("vault bursts: a link, a member, a former member and an empty email read in w
   expect(list.map((b) => b.who)).toEqual(["Client link", "dave@example.com", "Former team member", "Former team member", "Former team member"]);
   expect(new Set(list.map((b) => b.key)).size).toBe(5); // two former members in one hour do not collide
   expect(list[0]!.key).toBe(`link-${hour}`);
-  const html = textOf(renderToStaticMarkup(createElement(VaultAlerts, { bursts: list, timeZone: "America/Chicago" })));
+  const html = textOf(renderToStaticMarkup(createElement(VaultAlerts, { clientId: 7, bursts: list, timeZone: "America/Chicago" })));
   expect(html).toContain("Former team member: 21 opens");
   expect(html).not.toMatch(/(^|\s): 21 opens/);
 });

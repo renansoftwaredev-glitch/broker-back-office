@@ -123,6 +123,7 @@ test("a failed read of the deal or the stage is a plain message and writes nothi
 
 // Funding Task 14: the Tier 2 checklist of a business credit deal opens once TIER2_MIN_VERIFIED of its tradelines are verified on file.
 test("the Tier 2 checklist of a business credit deal is refused until 2 of its tradelines are verified on file", async () => {
+  fake.ok("opportunities.select", { ...deal, clients: { timezone: "America/Chicago", pack_key: "funding" } });
   fake.ok("pipeline_stages.select", { checklist, key: "tier_2", pipelines: { key: "business_credit" } });
   fake.ok("tradelines.select", [{ id: 1, tradeline_reports: [{ id: 9 }] }, { id: 2, tradeline_reports: [] }]);
   expect(await addStageChecklist(21, 40)).toEqual({ ok: false, error: "Tier 2 opens after 2 verified tradelines (1 so far)" });
@@ -138,5 +139,14 @@ test("other stages, and a stage named tier_2 in another pipeline, need no verifi
     fake.ok("pipeline_stages.select", { checklist, ...stage });
     expect(await addStageChecklist(21, 40)).toEqual({ ok: true, data: { added: 2 } });
   }
+  expect(fake.all("tradelines.select")).toHaveLength(0);
+});
+
+// Final review I1: the Tier 2 lock is the funding pack's rule. A client on another pack may have a pipeline keyed business_credit (Settings,
+// the GHL import) and a stage keyed tier_2; its checklist needs no tradelines.
+test("a client on another pack: tier_2 of a business_credit pipeline needs no verified tradelines", async () => {
+  fake.ok("opportunities.select", { ...deal, clients: { timezone: "America/Chicago", pack_key: "b2b" } });
+  fake.ok("pipeline_stages.select", { checklist, key: "tier_2", pipelines: { key: "business_credit" } });
+  expect(await addStageChecklist(21, 40)).toEqual({ ok: true, data: { added: 2 } });
   expect(fake.all("tradelines.select")).toHaveLength(0);
 });

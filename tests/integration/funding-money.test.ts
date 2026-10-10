@@ -24,6 +24,8 @@ let owner: SupabaseClient<Database>;
 beforeAll(async () => {
   fx = await Fixture.create(admin);
   clientId = (await fx.client(`Money Bakery ${stamp}`, { connect: false })).id;
+  // a funding client: Mark funded and the won-stage guard hold for the funding pack only (final review I1)
+  ok(await admin.from("clients").update({ pack_key: "funding" }).eq("id", clientId).select("id"), "put the client on the funding pack");
   timeZone = ok(await admin.from("clients").select("timezone").eq("id", clientId).single(), "read the time zone").timezone;
 
   const password = randomBytes(12).toString("hex");

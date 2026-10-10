@@ -491,6 +491,8 @@ test.describe.serial("design pass", () => {
     const items = await page.getByRole("menuitem").allTextContents();
     expect(items.length).toBeGreaterThanOrEqual(2);
     const selected = page.locator('[role="menuitem"]:focus');
+    // The reopened menu takes focus a moment after it shows; a key pressed before that goes to the trigger, which ignores End.
+    await expect(selected).toHaveCount(1);
     await page.keyboard.press("End");
     await expect(selected).toHaveText(items.at(-1)!);
     await page.keyboard.press("ArrowUp");

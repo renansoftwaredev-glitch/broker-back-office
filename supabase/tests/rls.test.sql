@@ -128,6 +128,8 @@ insert into client_closed_days (client_id, label, starts_on, ends_on) select id,
 insert into messages (client_id, contact_id, channel, direction, purpose, status, body) select client_id, id, 'sms', 'out', 'transactional', 'sent', 'Hi' from contacts;
 insert into connections (client_id, provider) select id, 'google' from clients;
 insert into messaging_settings (client_id) select id from clients;
+-- the default client fee (Task 36, FR59; written by client_fee_default_set only, read under the money rule): one per client
+insert into client_fee_defaults (client_id, fee_bp) select id, 1200 from clients;
 
 create temp table fx as
 select
@@ -420,7 +422,7 @@ select is(
          <> case
               when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'audit_log', 'client_grants',
                                  'vault_documents', 'vault_values', 'vault_access_log', 'authorizations', 'submissions', 'deal_fees', 'commissions',
-                                 'commission_events', 'workflow_versions', 'enrollments', 'step_runs', 'enrollment_events', 'messages',
+                                 'commission_events', 'client_fee_defaults', 'workflow_versions', 'enrollments', 'step_runs', 'enrollment_events', 'messages',
                                  'connections') then 'SELECT'
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows',

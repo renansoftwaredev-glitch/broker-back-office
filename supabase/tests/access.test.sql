@@ -117,6 +117,8 @@ insert into client_closed_days (client_id, label, starts_on, ends_on) select id,
 insert into messages (client_id, contact_id, channel, direction, purpose, status, body) select client_id, id, 'sms', 'out', 'transactional', 'sent', 'Hi' from contacts;
 insert into connections (client_id, provider) select id, 'google' from clients;
 insert into messaging_settings (client_id) select id from clients;
+-- the default client fee (Task 36, FR59; written by client_fee_default_set only, read under the money rule): one per client
+insert into client_fee_defaults (client_id, fee_bp) select id, 1200 from clients;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',
@@ -178,7 +180,7 @@ $$;
 -- the client tables only owners and admins read (assigned staff do not), as far as they exist yet
 create function pg_temp.admin_only() returns text[] language sql as $$
   select coalesce(array_agg(t order by t collate "C"), '{}')
-  from unnest(array['audit_log', 'client_billing', 'client_grants', 'commission_events', 'commissions', 'contact_merges', 'deal_fees', 'lender_commission_rules', 'proposal_versions',
+  from unnest(array['audit_log', 'client_billing', 'client_fee_defaults', 'client_grants', 'commission_events', 'commissions', 'contact_merges', 'deal_fees', 'lender_commission_rules', 'proposal_versions',
                     'proposals', 'vault_access_log']) t
   where to_regclass('public.' || t) is not null
 $$;

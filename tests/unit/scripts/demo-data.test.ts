@@ -1,10 +1,18 @@
 import { describe, expect, test } from "vitest";
 import { normalizePhone } from "@/lib/contacts/phone";
 import { type FieldDefinition, validateCustom } from "@/lib/fields/validate";
+import { claimProblems } from "@/lib/funding/claims";
+import { type FundingFile, stuckReasons } from "@/lib/funding/hq";
+import { feeCents, noFeeReason } from "@/lib/funding/money";
+import { readinessInputsSchema } from "@/lib/funding/readiness";
+import { CARD_PRODUCTS } from "@/lib/funding/submissions";
+import { DEFAULT_FEE_BP } from "@/lib/funding/thresholds";
 import { clientFlags, type FlagInput } from "@/lib/hq/flags";
 import { loadAllPacks } from "@/lib/packs/load";
 import { addDays, daysBetween, localDate, localPeriod } from "@/lib/time";
-import { DEMO_STAFF, type DemoClient, generateDemo } from "../../../scripts/demo-data";
+import { generateDataKey, unseal } from "@/lib/vault/crypto";
+import { documentContext, sniffType } from "@/lib/vault/files";
+import { DEMO_SOURCE, DEMO_STAFF, type DemoClient, demoKek, generateDemo, placeholderPdf, sealPlaceholder } from "../../../scripts/demo-data";
 
 const packs = loadAllPacks();
 const DAY = 86_400_000;
@@ -28,13 +36,14 @@ const ms = (iso: string) => Date.parse(iso);
 describe("the plan", () => {
   const clients = plan(NOWS[0]!);
 
-  test("has the five demo clients, each marked (Demo), in their own time zones and packs", () => {
+  test("has the six demo clients, each marked (Demo), in their own time zones and packs", () => {
     expect(clients.map((c) => [c.name, c.packKey, c.timezone])).toEqual([
       ["Northside Heating & Air (Demo)", "hvac", "America/Chicago"],
       ["Clearflow Plumbing (Demo)", "plumbing", "America/Chicago"],
       ["Summit Roofing (Demo)", "roofing", "America/Denver"],
       ["Hartley & Cole Law (Demo)", "law-firm", "America/New_York"],
       ["Trifecta (Demo)", "ai-agency", "America/Chicago"],
+      ["Trifecta Funding (Demo)", "funding", "America/New_York"],
     ]);
     for (const c of clients) expect(c.name).toContain("(Demo)");
   });
@@ -88,10 +97,10 @@ describe("the plan", () => {
     }
   });
 
-  test("puts deals in every open stage of the first pipeline (Trifecta: Sales and Onboarding), with sample values", () => {
+  test("puts deals in every open stage of the first pipeline (Trifecta: Sales and Onboarding; Trifecta Funding: Business funding), with sample values", () => {
     for (const c of clients) {
       const pack = packs.find((p) => p.key === c.packKey)!;
-      const pipelines = c.key === "trifecta" ? ["sales", "delivery"] : [pack.pipelines[0]!.key];
+      const pipelines = c.key === "trifecta" ? ["sales", "delivery"] : c.key === "funding" ? ["business_funding"] : [pack.pipelines[0]!.key];
       for (const key of pipelines) {
         const open = pack.pipelines.find((p) => p.key === key)!.stages.filter((s) => s.kind === "open").map((s) => s.key);
         const used = new Set(c.deals.filter((d) => d.pipeline === key && d.status === "open").map((d) => d.stage));
@@ -156,6 +165,119 @@ describe("the plan", () => {
       new Set(["supplement_needed", "photos_sent", "adjuster_reviewing", "approved", "denied"]),
     );
     expect(clients.filter((c) => c.customBuild)).toHaveLength(1);
+  });
+
+  test("funding demo: a $50,000 funded deal with a $5,000 fee, a stuck deal, a paused lender, every lender marked (Demo)", () => {
+    expect(clients.filter((c) => c.funding).map((c) => c.key)).toEqual(["funding"]);
+    const funding = client(clients, "funding");
+    const f = funding.funding!;
+    const today = localDate(NOWS[0]!, funding.timezone);
+
+    // three fictional lenders inserted with their final status (the status guard refuses a later direct write); criteria per product, each
+    // value sourced as demo data
+    expect(DEMO_SOURCE).toBe("Demo data, not a real lender");
+    expect(f.lenders.map((l) => [l.name, l.status])).toEqual([
+      ["Example Capital (Demo)", "active"],
+      ["Sample Funding (Demo)", "active"],
+      ["Placeholder Bank (Demo)", "paused"],
+    ]);
+    expect(f.lenders.filter((l) => l.bansDoubleFunding).map((l) => l.name)).toEqual(["Sample Funding (Demo)"]);
+    for (const l of f.lenders) {
+      expect(l.criteria.length, l.name).toBeGreaterThan(0);
+      expect(new Set(l.criteria.map((c) => c.product)).size, `${l.name}: one row per product (FR41)`).toBe(l.criteria.length);
+      for (const c of l.criteria) expect(Object.keys(c.values).length).toBeGreaterThan(0);
+      expect(l.agreement.signedOn <= today).toBe(true);
+    }
+    expect(f.verifiedOn <= today).toBe(true);
+
+    // the funded deal: business funding, through an active lender with its signed agreement on file (FR45), a product with a fee line
+    const deal = funding.deals[f.funded.deal]!;
+    const lender = f.lenders.find((l) => l.name === f.funded.lender)!;
+    expect([deal.pipeline, deal.status, deal.custom.product, deal.custom.amount_requested]).toEqual(["business_funding", "open", f.funded.product, 50_000]);
+    expect([lender.status, lender.agreement.signedFile]).toEqual(["active", true]);
+    expect(lender.criteria.find((c) => c.product === f.funded.product)?.values.pull_type, "the pull type the package check reads").toBe("soft");
+    // the agreement leaves the extra-fee and clawback terms unstated, so the screens show "not stated" and the fee is not barred
+    expect(lender.agreement.terms).not.toHaveProperty("extra_client_fee_allowed");
+    expect(lender.agreement.terms).not.toHaveProperty("clawback_days");
+    expect(noFeeReason({ submitted: true, sba: f.funded.product === "SBA", card: CARD_PRODUCTS.includes(f.funded.product), lenderBarsFee: null })).toBeNull();
+    expect([f.funded.fundedCents, f.funded.netDisbursedCents, feeCents(f.funded.netDisbursedCents, DEFAULT_FEE_BP)]).toEqual([5_000_000, 5_000_000, 500_000]);
+    expect(lender.agreement.commission, "an expected commission").toMatchObject({ product: f.funded.product, basis: "funded_amount" });
+    expect([f.funded.offer.amount_cents, f.funded.offer.net_disbursed_cents]).toEqual([5_000_000, 5_000_000]);
+    expect(f.funded.offer.expires_on > today).toBe(true);
+    expect(f.funded.documents.map((d) => d.class)).toEqual(["bank_statement"]);
+
+    // readiness inputs on the personal funding deal's contact (FR38), and two verified tradelines with a date and a source (FR34) on the
+    // business credit deal at Tier 2
+    const personal = funding.deals.filter((d) => d.pipeline === "personal_funding").map((d) => d.contact);
+    expect(f.readiness.some((r) => personal.includes(r.contact))).toBe(true);
+    for (const r of f.readiness) expect(readinessInputsSchema.safeParse(r.inputs).success).toBe(true);
+    const credit = funding.deals[f.tradelines.deal]!;
+    expect([credit.pipeline, credit.stage]).toEqual(["business_credit", "tier_2"]);
+    expect(f.tradelines.rows).toHaveLength(2);
+    for (const t of f.tradelines.rows) {
+      expect(t.vendor).toContain("(Demo)");
+      expect(t.approvedOn <= t.seenOn && t.seenOn <= today).toBe(true);
+      expect(t.source).toMatch(/^Demo data/);
+    }
+
+    // no figure promised; won funding deals come only from Mark funded (CR024), so the plan has none
+    expect(funding.deals.filter((d) => ["business_funding", "personal_funding"].includes(d.pipeline) && d.status === "won")).toEqual([]);
+    expect(funding.billing).toBeNull();
+  });
+
+  test("no demo text names a tool or makes a claim the check refuses", () => {
+    const funding = client(clients, "funding");
+    const texts: string[] = [];
+    const walk = (value: unknown) => {
+      if (typeof value === "string") texts.push(value);
+      else if (value && typeof value === "object") Object.values(value).forEach(walk);
+    };
+    // other seeds too, so every note, task and field value the plan can pick is read, not only the ones seed 2026 picks
+    for (const seed of [2026, 1, 2, 3, 4, 5, 6, 7, 8, 9]) walk(client(plan(NOWS[0]!, seed), "funding"));
+    expect(texts.length).toBeGreaterThan(2000);
+    for (const text of texts) expect(claimProblems(text), text).toEqual([]);
+    // what the client reads on the link: the five authorization texts (FC52: title and body read together), the lender's name and the offer
+    const f = funding.funding!;
+    expect(Object.keys(f.texts)).toEqual(["e_records", "data_sharing", "credit_pull", "application", "fee_terms"]);
+    for (const t of Object.values(f.texts)) expect(claimProblems(`${t.title}\n${t.body}`)).toEqual([]);
+    expect(claimProblems(f.funded.offer.rate_text, { lenderDocument: true })).toEqual([]);
+  });
+});
+
+describe("the vault's placeholder documents", () => {
+  test("a placeholder is a one-page PDF that reads Demo placeholder, with a cross-reference table that points at each object", () => {
+    const pdf = placeholderPdf();
+    expect(sniffType(pdf)).toBe("application/pdf");
+    const text = new TextDecoder().decode(pdf);
+    expect(text).toContain("(Demo placeholder) Tj");
+    expect(text.match(/\/Type \/Page\b/g)).toHaveLength(1);
+    const xref = Number(/startxref\n(\d+)\n%%EOF\n$/.exec(text)![1]);
+    expect(text.slice(xref, xref + 4)).toBe("xref");
+    const offsets = [...text.slice(xref).matchAll(/^(\d{10}) 00000 n $/gm)].map((m) => Number(m[1]));
+    expect(offsets).toHaveLength(5);
+    offsets.forEach((offset, i) => expect(text.slice(offset).startsWith(`${i + 1} 0 obj`), `object ${i + 1}`).toBe(true));
+  });
+
+  test("sealed under one row's context, a placeholder opens on that row only (ruling FR19)", async () => {
+    const key = generateDataKey();
+    const sealed = await sealPlaceholder(key, 41, "funding_confirmation");
+    expect(await unseal(key, sealed, documentContext(41, "funding_confirmation"))).toEqual(placeholderPdf());
+    await expect(unseal(key, sealed, documentContext(42, "funding_confirmation"))).rejects.toThrow("cannot decrypt");
+    await expect(unseal(key, sealed, documentContext(41, "lender_disclosure"))).rejects.toThrow("cannot decrypt");
+  });
+
+  test("the seed stops without a 32-byte VAULT_KEK_V1, and the message never carries the value", () => {
+    const message = "Set VAULT_KEK_V1 in .env.local to seed vault documents";
+    const short = Buffer.alloc(16, 7).toString("base64");
+    for (const raw of [undefined, "", short, "not base64!"]) {
+      expect(() => demoKek(raw)).toThrow(message);
+      try {
+        demoKek(raw);
+      } catch (error) {
+        expect((error as Error).message).toBe(message);
+      }
+    }
+    expect(demoKek(Buffer.alloc(32, 7).toString("base64"))).toEqual(new Uint8Array(32).fill(7));
   });
 });
 
@@ -236,6 +358,30 @@ describe.each(NOWS.map((now) => [now.toISOString(), now] as const))("dates, rela
     }
   });
 
+  // What stuckReasons (src/lib/funding/hq.ts) says of the plan's open funding deals, as funding_files() reads them: the stage entered at the
+  // newest stage change, else when the deal was made. The seed adds links and submissions to the funded deal only, which leaves Matching.
+  const stuckTexts = (c: DemoClient): string[][] => {
+    const pack = packs.find((p) => p.key === c.packKey)!;
+    return c.deals.flatMap((d) => {
+      if (d.pipeline !== "business_funding" && d.pipeline !== "personal_funding") return [];
+      const stage = pack.pipelines.find((p) => p.key === d.pipeline)!.stages.find((s) => s.key === d.stage)!;
+      const file: FundingFile = {
+        client_id: 1, opportunity_id: 1, name: d.name, pipeline_key: d.pipeline, stage_name: stage.name, stage_kind: stage.kind, created_on: null, closed_on: null,
+        entered_stage_at: d.moves.at(-1)?.at ?? d.createdAt, today: localDate(now, c.timezone), follow_up_due_at: null, decided: false, link_created_at: null,
+        docs_requested: 0, docs_received: 0, docs_complete_at: null, overdue_stips: 0, offer_expires_on: null, offer_chosen: false, funded_cents: null, funded_on: null,
+        time_zone: c.timezone,
+      };
+      const reasons = stuckReasons(file, now);
+      return reasons.length > 0 ? [reasons.map((r) => r.text)] : [];
+    });
+  };
+
+  test("one funding file is stuck, 8 days in Docs Needed; every other open funding file entered its stage within the week", () => {
+    expect(clients.map(stuckTexts)).toEqual([[], [], [], [], [], [["8 days in Docs Needed"]]]);
+    // whatever the random draws: other seeds give the same one stuck file
+    for (const seed of [1, 2, 3, 4, 5]) expect(stuckTexts(client(plan(now, seed), "funding")), `seed ${seed}`).toEqual([["8 days in Docs Needed"]]);
+  });
+
   // The HQ rules themselves (src/lib/hq/flags.ts), fed what agency_hq_summary would read from this plan.
   const flagsOf = (c: DemoClient) => {
     const today = localDate(now, c.timezone);
@@ -247,7 +393,7 @@ describe.each(NOWS.map((now) => [now.toISOString(), now] as const))("dates, rela
       last_lead_on: leads.at(-1) ?? null,
       oldest_overdue_on: overdue[0] ?? null,
       last_sync_status: null,
-      funding_stuck: 0, // the plan seeds no funding pipeline deal
+      funding_stuck: stuckTexts(c).length,
       billing_status: c.billing?.status ?? null,
       term_ends_on: c.billing?.termEndsOn ?? null,
       started_on: c.billing?.startedOn ?? null,
@@ -256,13 +402,15 @@ describe.each(NOWS.map((now) => [now.toISOString(), now] as const))("dates, rela
     return clientFlags(input, today);
   };
 
-  test("the billing rows make the HQ flags show: one past due, one renewal in 20 days, one onboarding slow, the rest healthy", () => {
-    const [northside, clearflow, summit, hartley, trifecta] = ["northside", "clearflow", "summit", "hartley", "trifecta"].map((key) => client(clients, key));
+  test("the billing rows and the stuck funding file make the HQ flags show: past due, renewal in 20 days, onboarding slow, funding files stuck", () => {
+    const [northside, clearflow, summit, hartley, trifecta, funding] = ["northside", "clearflow", "summit", "hartley", "trifecta", "funding"].map((key) => client(clients, key));
     expect(flagsOf(northside!)).toEqual([]);
     expect(flagsOf(clearflow!)).toEqual(["overdue_work", "payment_problem"]);
     expect(flagsOf(summit!)).toEqual(["renewal_due"]);
     expect(flagsOf(hartley!)).toEqual(["onboarding_slow"]);
     expect(flagsOf(trifecta!)).toEqual([]);
+    expect(flagsOf(funding!)).toEqual(["funding_stuck"]);
+    expect(funding!.billing).toBeNull();
 
     const billed = clients.filter((c) => c.billing);
     expect(billed.filter((c) => c.billing!.status === "past_due").map((c) => c.key)).toEqual(["clearflow"]);

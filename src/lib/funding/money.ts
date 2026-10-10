@@ -72,6 +72,14 @@ export const MONEY_WORDS = {
   funded: "Funded amount",
   net: "Net disbursed",
   netHint: "What the lender paid out to the client. The client fee is figured on this amount.",
+  // the client fee percent (Task 36, FR59): the client's default, set in Settings, and the rate typed at Mark funded
+  feeInput: "Client fee (%)",
+  feeInputHint: "A percent of the net disbursed, from 0 to 50. It starts at this client's default; the fee line can still be changed later.",
+  feeDefault: "Client fee (% of the net disbursed)",
+  feeDefaultHint:
+    "Used when a deal is marked funded, unless another rate is typed there; 10 when none is set. From 0 to 50, up to 2 decimals. Each deal's fee line can still be changed afterwards.",
+  feeDefaultSave: "Save the client fee",
+  feeDefaultSaved: "Client fee saved.",
   marked: "Marked funded.",
   already: "Already marked funded.",
   feeMade: "A fee line was made, to invoice.",
@@ -125,6 +133,9 @@ export const MONEY_WORDS = {
   events: "Clawbacks and returns",
   noEvents: "None recorded.",
 } as const;
+
+// A rate in basis points as the percent typed: 1000 is "10", 1250 is "12.5", 999 is "9.99".
+export const feePercent = (bp: number): string => String(bp / 100);
 
 export const FEE_STATUSES = ["to_invoice", "invoiced", "paid", "void"] as const;
 export const FEE_STATUS_WORDS: Record<(typeof FEE_STATUSES)[number], string> = { to_invoice: "To invoice", invoiced: "Invoiced", paid: "Paid", void: "Void" };

@@ -150,7 +150,7 @@ type RequestRow = {
 // published text with its scope in words; then (Task 25) the published offers of the link's deal, each with whether a disclosure comes
 // first, the lender's figures and the client's choice (never the disclosure itself, its id or the offer's basis amount). Takes the
 // resolved link, whose business name it shows.
-export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" | "business" | "opportunityId" | "timeZone">): Promise<LinkView> {
+export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" | "business" | "contactId" | "opportunityId" | "timeZone">): Promise<LinkView> {
   const { data, error } = await db
     .select("document_requests", "id, kind, status, reason, title, class, authorization_kind, scope, authorization_texts(title, body)")
     .eq("link_id", link.linkId)
@@ -178,19 +178,23 @@ export async function linkView(db: ScopedDb, link: Pick<DocumentLink, "linkId" |
         scope: describeScope(r.scope, r.authorization_kind),
         done: r.status === "done",
       })),
-    offers: link.opportunityId === null ? [] : await linkOffers(db, link.opportunityId, link.timeZone),
+    offers: link.opportunityId === null ? [] : await linkOffers(db, link.opportunityId, link.contactId, link.timeZone),
   };
 }
 
 const OFFER_COLUMNS =
-  "id, amount_cents, net_disbursed_cents, total_repayment_cents, term_months, payment_cents, payment_frequency, fees_text, prepayment_text, personal_guarantee, collateral_text, holdback_text, rate_text, expires_on, disclosure_document_id, client_choice, submissions!inner(status, lenders!inner(name))";
+  "id, amount_cents, net_disbursed_cents, total_repayment_cents, term_months, payment_cents, payment_frequency, fees_text, prepayment_text, personal_guarantee, collateral_text, holdback_text, rate_text, expires_on, disclosure_document_id, client_choice, submissions!inner(status, lenders!inner(name), opportunities!inner(contact_id))";
 type OfferRow = OfferFigures & { id: number; disclosure_document_id: number | null; client_choice: string | null; submissions: { status: string; lenders: { name: string } } };
 
-// The published offers of the deal that are still the client's to see, oldest first, in full: an offer of a declined or withdrawn
-// submission has left the link (fix round 1, I1, the rule of link_disclosure_key and link_offer_choice), and one past its expiry date in the
-// client's time zone is marked expired (M8).
-async function offerViews(db: ScopedDb, opportunityId: number, timeZone: string, offerId?: number): Promise<OfferView[]> {
-  let query = db.select("offers", OFFER_COLUMNS).eq("opportunity_id", opportunityId).not("published_at", "is", null);
+// The published offers of the deal that are still the client's to see, oldest first, in full: only while the deal is still the link's
+// contact's (final review M1, as link_disclosure_key and link_offer_choice check); an offer of a declined or withdrawn submission has left
+// the link (fix round 1, I1, the rule of those two functions), and one past its expiry date in the client's time zone is marked expired (M8).
+async function offerViews(db: ScopedDb, opportunityId: number, contactId: number, timeZone: string, offerId?: number): Promise<OfferView[]> {
+  let query = db
+    .select("offers", OFFER_COLUMNS)
+    .eq("opportunity_id", opportunityId)
+    .eq("submissions.opportunities.contact_id", contactId)
+    .not("published_at", "is", null);
   if (offerId !== undefined) query = query.eq("id", offerId);
   const { data, error } = await query.order("id");
   if (error) throw failure("read a document link's offers", error.code);
@@ -202,14 +206,14 @@ async function offerViews(db: ScopedDb, opportunityId: number, timeZone: string,
 
 // What the page gets. An offer with a disclosure carries no figures until the disclosure is opened (fix round 1, M10: the disclosure route
 // sends them), unless the client already chose: they opened it then (FR48).
-async function linkOffers(db: ScopedDb, opportunityId: number, timeZone: string): Promise<OfferView[]> {
-  return (await offerViews(db, opportunityId, timeZone)).map((o) => (o.hasDisclosure && o.choice === null ? { ...o, figures: [] } : o));
+async function linkOffers(db: ScopedDb, opportunityId: number, contactId: number, timeZone: string): Promise<OfferView[]> {
+  return (await offerViews(db, opportunityId, contactId, timeZone)).map((o) => (o.hasDisclosure && o.choice === null ? { ...o, figures: [] } : o));
 }
 
 // One offer's figures, for the disclosure route to send once the open is logged; [] when the link no longer shows it.
-export async function linkOfferFigures(db: ScopedDb, link: Pick<DocumentLink, "opportunityId" | "timeZone">, offerId: number) {
+export async function linkOfferFigures(db: ScopedDb, link: Pick<DocumentLink, "contactId" | "opportunityId" | "timeZone">, offerId: number) {
   if (link.opportunityId === null) return [];
-  return (await offerViews(db, link.opportunityId, link.timeZone, offerId))[0]?.figures ?? [];
+  return (await offerViews(db, link.opportunityId, link.contactId, link.timeZone, offerId))[0]?.figures ?? [];
 }
 
 // ---------------------------------------------------------------- the routes

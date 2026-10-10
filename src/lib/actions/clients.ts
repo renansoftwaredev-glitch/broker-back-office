@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { HELD_PACKS } from "@/lib/packs/schema";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { timeZone } from "./common";
 import type { ActionResult } from "./result";
@@ -15,7 +16,10 @@ const createClientSchema = z.object({
     // Same format as the locations.phone check: E.164, or blank.
     phone: z.string().trim().regex(/^(\+[1-9][0-9]{1,14})?$/, "Use international format, for example +14155550123").optional(),
   }),
-  packKey: z.string().regex(/^[a-z0-9_-]+$/, "Choose a pack"),
+  packKey: z
+    .string()
+    .regex(/^[a-z0-9_-]+$/, "Choose a pack")
+    .refine((key) => !HELD_PACKS.includes(key), "Choose a pack"), // FR56: not offered while on hold
   packVersion: z.number().int("Choose a pack version").min(1, "Choose a pack version"),
 });
 

@@ -14,7 +14,7 @@ import { LENDER_CLASS_LABELS } from "@/lib/funding/authorizations";
 import { CHANNEL_LABELS, type Channel, CRITERIA_COLUMNS, dayWords, type LenderClass, NOT_STATED, programHref, turnTimeWords, yesNo } from "@/lib/funding/lenders";
 import type { LenderStatus } from "@/lib/funding/match";
 import { createServerSupabase } from "@/lib/supabase/server";
-import type { VaultClass } from "@/lib/vault/files";
+import { type VaultClass, vaultActor } from "@/lib/vault/files";
 
 export const metadata = { title: "Lender" };
 
@@ -195,7 +195,7 @@ export default async function LenderPage({ params }: PageProps<"/clients/[client
                 documents={files.map((d) => ({
                   ...d,
                   class: d.class as VaultClass,
-                  uploaded_by: d.uploaded_by === null ? "Client link" : (emails.get(d.uploaded_by) ?? "Former team member"),
+                  uploaded_by: vaultActor(d.uploaded_by, emails),
                 }))}
               />
             </div>

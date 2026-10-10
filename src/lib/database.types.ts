@@ -279,6 +279,26 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"client_fee_defaults": {
+                  Row: {
+                    "client_id": number,"created_at": string,"fee_bp": number,"id": number,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"fee_bp": number,"id"?: never,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"fee_bp"?: number,"id"?: never,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "client_fee_defaults_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: true
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"client_grants": {
                   Row: {
                     "client_id": number,"created_at": string,"created_by": string | null,"id": number,"kind": string,"updated_at": string,"user_id": string
@@ -1664,6 +1684,9 @@ isOneToOne: false
         isOneToOne: false
         isSetofReturn: true
       } },
+"client_fee_default_set":
+{ Args: { "p_client_id": number,"p_fee_bp": number }; Returns: undefined
+                           },
 "client_powers":
 { Args: { "p_client_id": number }; Returns: {
               "admin": boolean,"money": boolean,"vault": boolean
@@ -1713,7 +1736,7 @@ isOneToOne: false
 { Args: { "p_agency_id": number,"p_location": Json,"p_name": string,"p_pack_key": string,"p_pack_version": number,"p_timezone": string }; Returns: number
                            },
 "deal_mark_funded":
-{ Args: { "p_funded_cents": number,"p_funded_on": string,"p_lender_id": number,"p_net_disbursed_cents": number,"p_opportunity_id": number }; Returns: Json
+{ Args: { "p_fee_bp"?: number,"p_funded_cents": number,"p_funded_on": string,"p_lender_id": number,"p_net_disbursed_cents": number,"p_opportunity_id": number }; Returns: Json
                            },
 "document_link_create":
 { Args: { "p_client_id": number,"p_contact_id": number,"p_due_at": string,"p_expires_at": string,"p_items": Json,"p_opportunity_id": number,"p_token_hash": string }; Returns: number
@@ -1934,6 +1957,11 @@ isOneToOne: false
                            },
 "sync_update_contact":
 { Args: { "p_changes": Json,"p_client_id": number,"p_contact_id": number }; Returns: undefined
+                           },
+"vault_access_page":
+{ Args: { "p_client_id": number,"p_limit": number,"p_offset": number }; Returns: {
+              "action": string,"contact_name": string,"created_at": string,"deal_name": string,"id": number,"item_class": string,"item_kind": string,"item_number": number,"reason": string,"reason_text": string,"refusal": string,"user_id": string
+            }[]
                            },
 "vault_dispose_claim":
 { Args: Record<PropertyKey, never>; Returns: string

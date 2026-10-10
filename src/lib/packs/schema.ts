@@ -286,3 +286,7 @@ export type PackOverlay = z.infer<typeof overlaySchema>;
 
 // FR33. A stored definition is not trusted: only internal: true counts.
 export const isInternalPack = (definition: unknown): boolean => (definition as { internal?: unknown } | null)?.internal === true;
+
+// FR56: packs the New client form does not offer, and its action refuses, while their product is on hold (credit repair, FR55). The packs
+// and their overlays stay as they are.
+export const HELD_PACKS: readonly string[] = ["credit-repair"];

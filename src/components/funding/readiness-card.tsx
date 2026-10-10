@@ -7,7 +7,7 @@ import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { saveReadinessInputs } from "@/lib/actions/readiness";
-import { type Dated, formatDay, type Lane, laneText, READINESS_LABEL, READINESS_WORDS as W, type ReadinessInputs } from "@/lib/funding/readiness";
+import { type Dated, formatDay, type Lane, laneText, READINESS_LABEL, READINESS_WORDS as W, type ReadinessInputs, type ReadinessLane } from "@/lib/funding/readiness";
 
 type Result = { personal: Lane; business: Lane };
 type Personal = NonNullable<ReadinessInputs["personal"]>;
@@ -59,15 +59,23 @@ function valueOf(kind: Kind, text: string): unknown {
 
 // The funding-readiness checklist of one contact (Funding Task 15, spec §8): the label first, then each lane as "N of M ready" with its
 // blockers, the inputs not judged yet, the ones that need a refresh and the ones shown without a pass or fail. Counts and words only.
-export function ReadinessCard({ clientId, contactId, today, result, inputs }: { clientId: number; contactId: number; today: string; result: Result; inputs: ReadinessInputs }) {
+// `lanes` picks the lanes shown, and the inputs asked for: a business funding deal shows the business lane only (Task 36).
+export function ReadinessCard({ clientId, contactId, today, result, inputs, lanes = ["personal", "business"] }: {
+  clientId: number;
+  contactId: number;
+  today: string;
+  result: Result;
+  inputs: ReadinessInputs;
+  lanes?: readonly ReadinessLane[];
+}) {
   const p = `readiness-${contactId}`;
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm">{READINESS_LABEL}</p>
-      <LaneView id={`${p}-personal`} name="Personal" lane={result.personal} />
-      <LaneView id={`${p}-business`} name="Business" lane={result.business} />
+      {lanes.includes("personal") && <LaneView id={`${p}-personal`} name="Personal" lane={result.personal} />}
+      {lanes.includes("business") && <LaneView id={`${p}-business`} name="Business" lane={result.business} />}
       <Collapsible flat title={W.update}>
-        <ReadinessForm clientId={clientId} contactId={contactId} today={today} inputs={inputs} />
+        <ReadinessForm clientId={clientId} contactId={contactId} today={today} inputs={inputs} lanes={lanes} />
       </Collapsible>
     </div>
   );
@@ -105,7 +113,7 @@ function LaneView({ id, name, lane }: { id: string; name: string; lane: Lane }) 
   );
 }
 
-function ReadinessForm({ clientId, contactId, today, inputs }: { clientId: number; contactId: number; today: string; inputs: ReadinessInputs }) {
+function ReadinessForm({ clientId, contactId, today, inputs, lanes }: { clientId: number; contactId: number; today: string; inputs: ReadinessInputs; lanes: readonly ReadinessLane[] }) {
   const router = useRouter();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [status, setStatus] = useState("");
@@ -181,35 +189,39 @@ function ReadinessForm({ clientId, contactId, today, inputs }: { clientId: numbe
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="@container flex flex-col gap-4">
       <p className="text-sm text-muted-foreground">{W.updateHint}</p>
       <TextField label={W.asOf} type="date" id={`${p}as_of`} defaultValue={today} max={today} error={asOfError} />
-      <fieldset className="flex min-w-0 flex-col gap-3">
-        <legend className="mb-2 text-sm font-medium">Personal</legend>
-        <div className="grid gap-3 @lg:grid-cols-2">
-          {PERSONAL.map((f) => field("personal", f, personal[f.key]))}
-          <div className="flex min-w-0 flex-col gap-1">
-            <TextField
-              label="Score"
-              id={`${p}personal-score`}
-              inputMode="numeric"
-              error={errorFor("personal.score.value.score")}
-              hint={personal.score ? `Saved: ${personal.score.value.score}, ${personal.score.value.bureau}, ${personal.score.value.model} (as of ${formatDay(personal.score.as_of)})` : "Not entered yet"}
-            />
-            {personal.score && clearBox(`${p}personal-score`, "Score")}
+      {lanes.includes("personal") && (
+        <fieldset className="flex min-w-0 flex-col gap-3">
+          <legend className="mb-2 text-sm font-medium">Personal</legend>
+          <div className="grid gap-3 @lg:grid-cols-2">
+            {PERSONAL.map((f) => field("personal", f, personal[f.key]))}
+            <div className="flex min-w-0 flex-col gap-1">
+              <TextField
+                label="Score"
+                id={`${p}personal-score`}
+                inputMode="numeric"
+                error={errorFor("personal.score.value.score")}
+                hint={personal.score ? `Saved: ${personal.score.value.score}, ${personal.score.value.bureau}, ${personal.score.value.model} (as of ${formatDay(personal.score.as_of)})` : "Not entered yet"}
+              />
+              {personal.score && clearBox(`${p}personal-score`, "Score")}
+            </div>
+            <SelectField label="Score bureau" id={`${p}personal-score_bureau`} defaultValue="" error={errorFor("personal.score.value.bureau")}>
+              <option value="">Choose a bureau</option>
+              {SCORE_BUREAUS.map((bureau) => (
+                <option key={bureau} value={bureau}>
+                  {bureau}
+                </option>
+              ))}
+            </SelectField>
+            <TextField label="Score model" id={`${p}personal-score_model`} maxLength={40} hint="For example: FICO 8" error={errorFor("personal.score.value.model")} />
           </div>
-          <SelectField label="Score bureau" id={`${p}personal-score_bureau`} defaultValue="" error={errorFor("personal.score.value.bureau")}>
-            <option value="">Choose a bureau</option>
-            {SCORE_BUREAUS.map((bureau) => (
-              <option key={bureau} value={bureau}>
-                {bureau}
-              </option>
-            ))}
-          </SelectField>
-          <TextField label="Score model" id={`${p}personal-score_model`} maxLength={40} hint="For example: FICO 8" error={errorFor("personal.score.value.model")} />
-        </div>
-      </fieldset>
-      <fieldset className="flex min-w-0 flex-col gap-3">
-        <legend className="mb-2 text-sm font-medium">Business</legend>
-        <div className="grid gap-3 @lg:grid-cols-2">{BUSINESS.map((f) => field("business", f, business[f.key]))}</div>
-      </fieldset>
+        </fieldset>
+      )}
+      {lanes.includes("business") && (
+        <fieldset className="flex min-w-0 flex-col gap-3">
+          <legend className="mb-2 text-sm font-medium">Business</legend>
+          <div className="grid gap-3 @lg:grid-cols-2">{BUSINESS.map((f) => field("business", f, business[f.key]))}</div>
+        </fieldset>
+      )}
       <FormError id={`${p}error`} message={error} />
       <p role="status" className="min-h-5 text-sm">
         {status}

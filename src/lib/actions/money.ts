@@ -58,6 +58,7 @@ const markSchema = z
     funded_on: day("Enter the funded date"),
     funded: dollars,
     net_disbursed: dollars,
+    fee: percent.optional(), // FR59: typed by money holders only; left out, the database uses the client's default
   })
   .refine((v) => !(v.funded > 0 && v.net_disbursed > v.funded), { path: ["net_disbursed"], message: "The net disbursed cannot be more than the funded amount" });
 
@@ -70,6 +71,7 @@ export async function markFunded(input: {
   funded_on: string;
   funded: string;
   net_disbursed: string;
+  fee?: string;
 }): Promise<ActionResult<MarkFundedSummary>> {
   return attempt(async () => {
     const { data, supabase } = await begin(markSchema, input);
@@ -84,9 +86,23 @@ export async function markFunded(input: {
       p_funded_on: data.funded_on,
       p_funded_cents: data.funded,
       p_net_disbursed_cents: data.net_disbursed,
+      ...(data.fee === undefined ? {} : { p_fee_bp: data.fee }),
     });
     if (error) throw failure(error, "mark the deal funded");
     return { ok: true, data: summary as MarkFundedSummary };
+  });
+}
+
+const feeDefaultSchema = z.object({ client_id: recordId(), fee: percent });
+
+// The funding client's default fee rate (FR59), typed in percent: owners and admins with the money power (the database checks both and
+// audits every change); 22023 sentences come back as written, CR007 for staff.
+export async function setClientFeeDefault(input: { client_id: number; fee: string }): Promise<ActionResult<{ fee_bp: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(feeDefaultSchema, input);
+    const { error } = await supabase.rpc("client_fee_default_set", { p_client_id: data.client_id, p_fee_bp: data.fee });
+    if (error) throw failure(error, "save the client fee");
+    return { ok: true, data: { fee_bp: data.fee } };
   });
 }
 

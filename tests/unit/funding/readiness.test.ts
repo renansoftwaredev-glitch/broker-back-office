@@ -1,14 +1,18 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 vi.mock("@/lib/supabase/server", async () => {
   const { fake } = await import("../actions/fake-supabase");
   return { createServerSupabase: async () => fake.client() };
 });
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
 
 import { saveReadinessInputs } from "@/lib/actions/readiness";
 import { loadReadinessFacts } from "@/lib/data/readiness";
 import { claimProblems } from "@/lib/funding/claims";
-import { type Lane, laneText, READINESS_LABEL, READINESS_WORDS, readiness, type ReadinessFacts, type ReadinessInputs } from "@/lib/funding/readiness";
+import { ReadinessCard } from "@/components/funding/readiness-card";
+import { type Lane, laneText, READINESS_LABEL, READINESS_WORDS, readiness, type ReadinessFacts, type ReadinessInputs, type ReadinessLane, readinessLanes } from "@/lib/funding/readiness";
 import { fake } from "../actions/fake-supabase";
 
 const TODAY = "2026-10-09";
@@ -385,5 +389,37 @@ describe("loadReadinessFacts", () => {
     const supabase = fake.client() as never;
     expect(await loadReadinessFacts(supabase, 7, 5, lender, { ready: false, missing: ["Tax return"] })).toMatchObject({ lender, documentsReady: false, missingDocuments: ["Tax return"] });
     expect(await loadReadinessFacts(supabase, 7, 5, lender, { ready: true, missing: [] })).toMatchObject({ documentsReady: true });
+  });
+});
+
+// Task 36 (FR58): the checklist on a business funding deal judges the business lane; the label stays word for word.
+describe("readiness on the deal page", () => {
+  const result = readiness(allReady, facts, TODAY);
+  const card = (lanes?: readonly ReadinessLane[]) =>
+    renderToStaticMarkup(createElement(ReadinessCard, { clientId: 3, contactId: 7, today: TODAY, result, inputs: {}, ...(lanes ? { lanes } : {}) }));
+
+  test("the deals that show it, and their lanes: business funding judges the business", () => {
+    expect(readinessLanes("business_funding")).toEqual(["business"]);
+    for (const key of ["personal_funding", "business_credit", "credit_repair"]) expect(readinessLanes(key), key).toEqual(["personal", "business"]);
+    for (const key of ["sales", "", "toString", "__proto__"]) expect(readinessLanes(key), key).toBeNull();
+  });
+
+  test("a business-lane card shows the label and the business lane, and asks only for the business inputs", () => {
+    const html = card(["business"]);
+    expect(html).toContain(READINESS_LABEL);
+    expect(html).toContain(laneText("Business", result.business));
+    expect(html).not.toContain("Personal:");
+    expect(html).toContain(">Business</legend>");
+    expect(html).not.toContain(">Personal</legend>");
+    expect(html).not.toContain("Total utilization (%)");
+    expect(html).toContain("D-U-N-S number issued");
+    expect(html).toMatch(/<form[^>]*method="post"/);
+  });
+
+  test("with no lanes given the card shows both, as before", () => {
+    const html = card();
+    expect(html).toContain(laneText("Personal", result.personal));
+    expect(html).toContain(laneText("Business", result.business));
+    expect(html).toContain(">Personal</legend>");
   });
 });

@@ -140,11 +140,16 @@ as $$ select pg_temp.gate((select f from fx), contact, 'email', p_at, purpose, k
 create function pg_temp.gr(p_at timestamptz, purpose text default 'transactional', kind text default null, send_anyway boolean default false)
 returns jsonb language sql
 as $$ select pg_temp.gate((select r from fx), (select rk from fx), 'sms', p_at, purpose, kind, send_anyway, null, 'status') $$;
--- status_only_for_pack: puts the scratch client X on a pack and asks private.status_only_sms about it
+-- status_only_for_pack: makes a scratch client on a pack, like X, and asks private.status_only_sms about it (one client per pack: a
+-- client on the funding or credit repair pack can never leave it, CR035)
 create function pg_temp.status_only_for_pack(p_key text) returns boolean language plpgsql as $$
+declare
+  v_id bigint;
 begin
-  update public.clients set pack_key = p_key where id = (select x from fx);
-  return private.status_only_sms((select x from fx));
+  insert into public.clients (agency_id, name, timezone, pack_key)
+    select c.agency_id, 'X ' || p_key, c.timezone, p_key from public.clients c where c.id = (select x from fx)
+    returning id into v_id;
+  return private.status_only_sms(v_id);
 end $$;
 
 -- ---------------------------------------------------------------- the quiet window

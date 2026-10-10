@@ -11,8 +11,17 @@ import { READINESS_MAX_UTILIZATION, READINESS_REFRESH_DAYS, TIER2_MIN_VERIFIED }
 export const READINESS_LABEL =
   "Trifecta readiness checklist. An internal Trifecta convention. It is not a credit score, not a lender or issuer score, and not a prediction or promise of approval.";
 
-// The pipelines whose deals show the checklist (packs/overlays/funding.json and credit-repair.json).
-export const READINESS_PIPELINES = ["personal_funding", "business_credit", "credit_repair"] as const;
+// The pipelines whose deals show the checklist (packs/overlays/funding.json and credit-repair.json), and the lanes each shows: a business
+// funding deal is judged on the business (Task 36, FR58); the others show both.
+export type ReadinessLane = "personal" | "business";
+const READINESS_LANES: Record<string, readonly ReadinessLane[]> = {
+  personal_funding: ["personal", "business"],
+  business_credit: ["personal", "business"],
+  credit_repair: ["personal", "business"],
+  business_funding: ["business"],
+};
+export const readinessLanes = (pipelineKey: string): readonly ReadinessLane[] | null =>
+  Object.hasOwn(READINESS_LANES, pipelineKey) ? READINESS_LANES[pipelineKey]! : null;
 // The funding pack's business bureau score fields on a business credit deal (PAYDEX, Intelliscore Plus, Equifax; BC §2.2).
 export const BUREAU_SCORE_FIELDS = ["paydex", "intelliscore", "equifax_business_score"] as const;
 

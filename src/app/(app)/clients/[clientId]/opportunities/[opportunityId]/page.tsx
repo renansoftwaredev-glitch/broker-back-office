@@ -21,9 +21,10 @@ import { type AuthKind, givenGrants } from "@/lib/funding/authorizations";
 import { dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
 import { programHref } from "@/lib/funding/lenders";
 import { matchLenders } from "@/lib/funding/match";
-import { markFundedState } from "@/lib/funding/money";
+import { feePercent, markFundedState } from "@/lib/funding/money";
+import { DEFAULT_FEE_BP } from "@/lib/funding/thresholds";
 import { clocks, comparisonOffers, declineWords, NO_DISCLOSURE_WORDS, stipDeletable } from "@/lib/funding/offers";
-import { READINESS_PIPELINES, READINESS_WORDS } from "@/lib/funding/readiness";
+import { READINESS_WORDS, readinessLanes } from "@/lib/funding/readiness";
 import { CARD_PRODUCTS, chosenLender, matchRows, nextLenders, packageAnswers, packageDocuments, requiredDocuments } from "@/lib/funding/submissions";
 import { BUSINESS_CREDIT, type Bureau, TIER2_STAGE, tier2Lock, type TradelineType, verifiedCount } from "@/lib/funding/tradelines";
 import { loadDealLenders } from "@/lib/data/lenders";
@@ -35,7 +36,7 @@ import { contactName, formatCustomValue, formatDateTime, formatMoney } from "@/l
 import type { Supabase } from "@/lib/actions/common";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
-import type { VaultClass } from "@/lib/vault/files";
+import { type VaultClass, vaultActor } from "@/lib/vault/files";
 
 export const metadata = { title: "Opportunity" };
 
@@ -109,9 +110,11 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const vault = client.pack_key === "funding" || client.pack_key === "credit-repair";
   // Tradelines live on the funding pack's business credit deals (Task 14)
   const businessCredit = client.pack_key === "funding" && one(deal.pipelines)?.key === BUSINESS_CREDIT;
-  // The readiness checklist of the deal's contact, on personal funding, business credit and credit repair deals (Task 15)
+  // The readiness checklist of the deal's contact, on personal funding, business credit and credit repair deals (Task 15), and its business
+  // lane on business funding deals (Task 36)
   const pipelineKey = one(deal.pipelines)?.key ?? "";
-  const readinessContact = vault && (READINESS_PIPELINES as readonly string[]).includes(pipelineKey) ? deal.contact_id : null;
+  const lanes = vault ? readinessLanes(pipelineKey) : null;
+  const readinessContact = lanes ? deal.contact_id : null;
   // Matching, packages and the send log, on business and personal funding deals (Task 24)
   const lenderDeal = client.pack_key === "funding" && LENDER_PIPELINES.includes(pipelineKey);
   const [powers, team, link, tradelineRows, dealLenders] = vault
@@ -143,6 +146,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
             .match({ ...mine, opportunity_id: id })
             .maybeSingle(),
           supabase.from("commission_events").select("id, kind, cents, on_date, reason, commissions!inner(opportunity_id)").match({ ...mine, "commissions.opportunity_id": id }).order("id"),
+          supabase.from("client_fee_defaults").select("fee_bp").match(mine).maybeSingle(), // Task 36: Mark funded starts from it (FR59)
         ])
       : null;
   const emails = new Map(team.map((m) => [m.userId, m.email]));
@@ -218,6 +222,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const fee = money && row(money[0], "load the fee line");
   const commission = money && row(money[1], "load the commission");
   const events = money ? rows(money[2], "load the clawbacks and returns").map(({ id, kind, cents, on_date, reason }) => ({ id, kind, cents, on_date, reason })) : [];
+  // the client fee Mark funded offers money holders, in percent: the client's default, else 10% (FR59); nobody else gets the field
+  const feeDefault = money ? feePercent(row(money[3], "load the client fee")?.fee_bp ?? DEFAULT_FEE_BP) : null;
   const readinessCard =
     readinessContact === null ? null : await loadReadiness(supabase, clientId, readinessContact, client.timezone, chosenLender(submissions, lenders, documents));
   const proposals = client.pack_key === "ai-agency" && canManageBilling(roles, client.agency_id);
@@ -252,9 +258,9 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                 ["Added", when(deal.created_at)],
               ]}
             />
-            <MoveStageForm id={id} stages={stages.map(({ id, name, kind }) => ({ id, name, kind }))} current={deal.stage_id} wonByMarkFunded={LENDER_PIPELINES.includes(pipelineKey)} />
+            <MoveStageForm id={id} stages={stages.map(({ id, name, kind }) => ({ id, name, kind }))} current={deal.stage_id} wonByMarkFunded={lenderDeal} />
             {lenderDeal && (
-              <MarkFundedForm opportunityId={id} state={mark.state} lenders={mark.lenders} preselected={mark.preselected} today={today} />
+              <MarkFundedForm opportunityId={id} state={mark.state} lenders={mark.lenders} preselected={mark.preselected} today={today} fee={feeDefault} />
             )}
           </Section>
 
@@ -270,7 +276,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
 
           {readinessContact !== null && readinessCard && (
             <Section id="readiness" title={READINESS_WORDS.title}>
-              <ReadinessCard clientId={clientId} contactId={readinessContact} {...readinessCard} />
+              <ReadinessCard clientId={clientId} contactId={readinessContact} lanes={lanes ?? undefined} {...readinessCard} />
             </Section>
           )}
 
@@ -355,7 +361,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                 documents={documents.map((d) => ({
                   ...d,
                   class: d.class as VaultClass,
-                  uploaded_by: d.uploaded_by === null ? "Client link" : (emails.get(d.uploaded_by) ?? "Former team member"),
+                  uploaded_by: vaultActor(d.uploaded_by, emails),
                 }))}
               />
             </Section>

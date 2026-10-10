@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(56);
+select plan(58);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -326,6 +326,24 @@ select is(
    from funding_files() where opportunity_id = (select deal_fb from fx)),
   array['none', 'none', (now() - interval '3 days')::text, 'none', (select today_b from fx)::text],
   'bad figures, a stage change dated infinity and an offer expiring at infinity read as nothing, not as an error');
+
+-- final review I1: a client on another pack may key a pipeline business_funding (Settings, the GHL import); its deals are no funding files.
+-- Client K (pack b2b) has one open deal there; it is removed again after these tests.
+reset role;
+insert into clients (agency_id, name, pack_key, timezone, created_at)
+  select agency_id, 'K', 'b2b', 'UTC', now() - interval '1 day' from clients where name = 'A';
+insert into pipelines (client_id, key, name) select id, 'business_funding', 'Business funding' from clients where name = 'K';
+insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind)
+  select p.client_id, p.id, 'docs_needed', 'Docs Needed', 1, 'open' from pipelines p join clients cl on cl.id = p.client_id where cl.name = 'K';
+insert into opportunities (client_id, pipeline_id, stage_id, name)
+  select s.client_id, s.pipeline_id, s.id, 'K file' from pipeline_stages s join clients cl on cl.id = s.client_id where cl.name = 'K';
+create temp table fk as select id as k from clients where name = 'K';
+grant select on fk to authenticated;
+select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
+select is((select count(*) from funding_files()), 7::bigint, 'I1: a b2b client''s Business funding deal is not a funding file ...');
+select is((select count(*) from funding_files((select k from fk))), 0::bigint, '... not even when that client is asked for by id');
+reset role;
+delete from clients where id = (select k from fk);
 
 select pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2');
 select is((select count(*) from funding_files()), 0::bigint, 'another agency''s owner reads no file');
