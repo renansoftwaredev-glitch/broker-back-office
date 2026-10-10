@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(63);
+select plan(69);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -247,6 +247,28 @@ select is(
   array['security_incident.created', 'security_incident.updated', 'security_incident.updated', 'security_incident.updated',
         'security_incident.updated', 'security_incident.deleted'],
   'every incident write is audited');
+
+-- a notice value is a real day written YYYY-MM-DD, never month or day 00 (which Postgres would normalize) or an array (which lax jsonpath
+-- would unwrap)
+select throws_ok(
+  $$insert into security_incidents (agency_id, discovered_on, summary, notices) select agency1, '2026-10-09', 'x', '{"FTC": "2026-00-10"}' from fx$$,
+  '23514', null, 'month 00 is not a date');
+select throws_ok(
+  $$insert into security_incidents (agency_id, discovered_on, summary, notices) select agency1, '2026-10-09', 'x', '{"FTC": "2026-01-00"}' from fx$$,
+  '23514', null, 'day 00 is not a date');
+select throws_ok(
+  $$insert into security_incidents (agency_id, discovered_on, summary, notices) select agency1, '2026-10-09', 'x', '{"FTC": ["2026-10-20"]}' from fx$$,
+  '23514', null, 'a date inside an array is not a notice value');
+select throws_ok(
+  $$insert into security_incidents (agency_id, discovered_on, summary, notices) select agency1, '2026-10-09', 'x', '{"FTC": []}' from fx$$,
+  '23514', null, 'an empty array is not a notice value');
+select lives_ok(
+  $$insert into security_incidents (agency_id, discovered_on, summary, notices)
+    select agency1, '2026-10-09', 'x', '{"FTC": "2026-10-20", "New York DFS": "2024-02-29", "Texas OCCC": "2026-12-31"}' from fx$$,
+  'real dates are accepted, February 29 of a leap year among them');
+select lives_ok(
+  $$insert into security_incidents (agency_id, discovered_on, summary, notices) select agency1, '2026-10-09', 'x', '{}' from fx$$,
+  'no notice sent yet is accepted');
 
 -- ---------------------------------------------------------------- catalog and cascade
 reset role;
