@@ -11,7 +11,7 @@ export const fieldDef = (o: Pick<Tables<"field_definitions">, "id" | "key" | "la
   ({ ...base, object: "contact", options: null, required: false, position: 0, ...o });
 export const company = (o: Pick<Tables<"companies">, "id" | "name">): Tables<"companies"> => ({ ...base, domain: null, custom: {}, ...o });
 export const contact = (o: Pick<Tables<"contacts">, "id"> & Partial<Tables<"contacts">>): Tables<"contacts"> =>
-  ({ ...base, location_id: null, company_id: null, first_name: null, last_name: null, email: null, phone: null, source: null, owner_user_id: null, tags: [], custom: {}, imported_at: null, ...o });
+  ({ ...base, location_id: null, company_id: null, first_name: null, last_name: null, email: null, phone: null, source: null, owner_user_id: null, tags: [], custom: {}, imported_at: null, timezone: null, ...o });
 export const pipeline = (o: Pick<Tables<"pipelines">, "id" | "name">): Tables<"pipelines"> => ({ ...base, key: o.name.toLowerCase(), position: 0, ...o });
 export const stage = (o: Pick<Tables<"pipeline_stages">, "id" | "pipeline_id" | "name"> & Partial<Tables<"pipeline_stages">>): StageRow =>
   ({ ...base, key: o.name.toLowerCase(), position: 0, kind: "open", checklist: null, ...o });
@@ -20,7 +20,7 @@ export const opportunity = (
 ): Tables<"opportunities"> =>
   ({ ...base, location_id: null, contact_id: null, company_id: null, value_cents: 0, status: "open", owner_user_id: null, custom: {}, closed_at: null, ...o });
 export const task = (o: Pick<Tables<"tasks">, "id" | "title"> & Partial<Tables<"tasks">>): Tables<"tasks"> =>
-  ({ ...base, contact_id: null, opportunity_id: null, due_at: null, assignee_user_id: null, done_at: null, checklist_stage_id: null, checklist_item: null, ...o });
+  ({ ...base, contact_id: null, opportunity_id: null, due_at: null, assignee_user_id: null, done_at: null, checklist_stage_id: null, checklist_item: null, engine_key: null, ...o });
 export const note = (o: Pick<Tables<"activities">, "id"> & { text: string } & Partial<Tables<"activities">>): Tables<"activities"> => {
   const { text, ...rest } = o;
   return { ...base, contact_id: null, opportunity_id: null, type: "note", body: { text }, actor_user_id: null, ...rest };

@@ -132,11 +132,11 @@ select is((select is_demo from agencies where name = 'new'), false, 'a new agenc
 -- Catalog guards over every public table
 select is(
   (select count(*) from pg_class c
-   where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and not c.relrowsecurity),
+   where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p') and not c.relrowsecurity),
   0::bigint, 'RLS is enabled on every public table');
 select is(
   (select count(*) from pg_class c
-   where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+   where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')
      and (not exists (select 1 from pg_trigger t where t.tgrelid = c.oid and t.tgname = 'set_updated_at' and not t.tgisinternal)
        or (select count(*) from pg_attribute a where a.attrelid = c.oid and a.attname in ('created_at', 'updated_at') and not a.attisdropped) <> 2)),
   0::bigint, 'every public table has created_at, updated_at and the updated_at trigger');
@@ -148,16 +148,17 @@ select is(
   0::bigint, 'every foreign key is covered by an index');
 select is(
   (select count(*) from pg_class c
-   where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+   where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')
      and (select coalesce(string_agg(g.rolname || ':' || x.privilege_type, ',' order by g.rolname, x.privilege_type), '')
           from aclexplode(c.relacl) x join pg_roles g on g.oid = x.grantee
           where g.rolname in ('anon', 'authenticated', 'service_role'))
          <> case
               when c.relname in ('audit_log', 'vault_access_log') then 'authenticated:SELECT,service_role:SELECT'
-              when c.relname = 'authorizations' then 'authenticated:SELECT,service_role:INSERT,service_role:SELECT'
+              when c.relname in ('authorizations', 'enrollment_events') then 'authenticated:SELECT,service_role:INSERT,service_role:SELECT'
               when c.relname = 'authorization_texts' then 'authenticated:INSERT,authenticated:SELECT,service_role:INSERT,service_role:SELECT'
               when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'client_grants',
-                                 'vault_documents', 'vault_values', 'submissions', 'deal_fees', 'commissions', 'commission_events')
+                                 'vault_documents', 'vault_values', 'submissions', 'deal_fees', 'commissions', 'commission_events',
+                                 'workflows', 'workflow_versions', 'enrollments', 'step_runs')
                 then 'authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
               when c.relname in ('sync_jobs', 'proposal_versions')
                 then 'authenticated:INSERT,authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
@@ -169,7 +170,7 @@ select is(
                 then 'authenticated:DELETE,authenticated:INSERT,authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
               else 'authenticated:DELETE,authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
             end),
-  0::bigint, 'grant matrix: audit_log and vault_access_log select-only for authenticated and service_role (append-only); authorizations append-only (service_role inserts) and authorization_texts insert-only (published versions never change); otherwise service_role full; authenticated read-only on tenancy and system tables, client_assignments, client_grants, vault_documents, vault_values, submissions, deal_fees, commissions and commission_events (written by definer functions), select and insert on sync_jobs and proposal_versions, select, insert and update on client_billing, agency_offer, proposals and offers, and on document_links and document_requests (which not even the service role deletes); tradeline_reports never updated by members (a report is removed and recorded again); anon nothing');
+  0::bigint, 'grant matrix: audit_log and vault_access_log select-only for authenticated and service_role (append-only); authorizations and enrollment_events append-only (service_role inserts) and authorization_texts insert-only (published versions never change); otherwise service_role full; authenticated read-only on tenancy and system tables, client_assignments, client_grants, vault_documents, vault_values, submissions, deal_fees, commissions, commission_events, workflow_versions, enrollments and step_runs (written by definer functions and the engine), and workflows (members write only through column grants), select and insert on sync_jobs and proposal_versions, select, insert and update on client_billing, agency_offer, proposals and offers, and on document_links and document_requests (which not even the service role deletes); tradeline_reports never updated by members (a report is removed and recorded again); anon nothing');
 select is(
   (select has_schema_privilege('anon', 'private', 'usage') or has_schema_privilege('authenticated', 'private', 'usage')),
   false, 'private schema is closed to API roles');

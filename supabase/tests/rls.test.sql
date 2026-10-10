@@ -115,6 +115,15 @@ insert into offers (client_id, submission_id, opportunity_id) select client_id, 
 insert into deal_fees (client_id, opportunity_id, base_cents) select client_id, id, 5000000 from opportunities;
 insert into commissions (client_id, opportunity_id, lender_id) select o.client_id, o.id, l.id from opportunities o join lenders l on l.client_id = o.client_id;
 insert into commission_events (client_id, commission_id, kind, cents, on_date, reason) select client_id, id, 'clawback', 100, '2026-10-01', 'Fixture' from commissions;
+-- the engine (Task 3): a workflow with a version, a run with a step run and a run event (written by the engine and definer functions
+-- only), and a closed day
+insert into workflows (client_id, name, draft) select id, 'W', '{}' from clients;
+insert into workflow_versions (client_id, workflow_id, version, definition) select client_id, id, 1, '{}' from workflows;
+insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id)
+  select v.client_id, v.workflow_id, v.id, k.id, 'contact', k.id from workflow_versions v join contacts k on k.client_id = v.client_id;
+insert into step_runs (client_id, enrollment_id, node_id, visit_no, status) select client_id, id, 'n_abc123', 1, 'done' from enrollments;
+insert into enrollment_events (client_id, enrollment_id, workflow_id, version, kind) select client_id, id, workflow_id, 1, 'started' from enrollments;
+insert into client_closed_days (client_id, label, starts_on, ends_on) select id, 'Closed', '2026-12-25', '2026-12-25' from clients;
 
 create temp table fx as
 select
@@ -395,21 +404,22 @@ select is(
   0::bigint, 'every policy is scoped to authenticated');
 select is(
   (select count(*) from pg_class c
-   where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+   where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')
      and not exists (select 1 from pg_policies p
                      where p.schemaname = 'public' and p.tablename = c.relname and p.cmd = 'SELECT')),
   0::bigint, 'every public table has a select policy');
 select is(
   (select count(*) from pg_class c
-   where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+   where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')
      and (select coalesce(string_agg(distinct p.cmd, ',' order by p.cmd), '')
           from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname)
          <> case
               when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'audit_log', 'client_grants',
                                  'vault_documents', 'vault_values', 'vault_access_log', 'authorizations', 'submissions', 'deal_fees', 'commissions',
-                                 'commission_events') then 'SELECT'
+                                 'commission_events', 'workflow_versions', 'enrollments', 'step_runs', 'enrollment_events') then 'SELECT'
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts') then 'INSERT,SELECT'
-              when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers') then 'INSERT,SELECT,UPDATE'
+              when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows')
+                then 'INSERT,SELECT,UPDATE'
               when c.relname = 'tradeline_reports' then 'DELETE,INSERT,SELECT'
               else 'DELETE,INSERT,SELECT,UPDATE'
             end),

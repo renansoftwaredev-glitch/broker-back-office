@@ -259,6 +259,26 @@ isOneToOne: true
       referencedColumns: ["id"]
     }
                   ]
+                },"client_closed_days": {
+                  Row: {
+                    "client_id": number,"created_at": string,"ends_on": string,"id": number,"label": string,"repeats_yearly": boolean,"starts_on": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"ends_on": string,"id"?: never,"label": string,"repeats_yearly"?: boolean,"starts_on": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"ends_on"?: string,"id"?: never,"label"?: string,"repeats_yearly"?: boolean,"starts_on"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "client_closed_days_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"client_grants": {
                   Row: {
                     "client_id": number,"created_at": string,"created_by": string | null,"id": number,"kind": string,"updated_at": string,"user_id": string
@@ -287,14 +307,14 @@ isOneToOne: false
                   ]
                 },"clients": {
                   Row: {
-                    "agency_id": number,"created_at": string,"id": number,"name": string,"pack_key": string | null,"pack_version": number | null,"status": string,"tag_options": (string)[],"timezone": string,"updated_at": string
+                    "agency_id": number,"booking_url": string | null,"created_at": string,"id": number,"name": string,"pack_key": string | null,"pack_version": number | null,"review_url": string | null,"status": string,"tag_options": (string)[],"timezone": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "agency_id": number,"created_at"?: string,"id"?: never,"name": string,"pack_key"?: string | null,"pack_version"?: number | null,"status"?: string,"tag_options"?: (string)[],"timezone"?: string,"updated_at"?: string
+                    "agency_id": number,"booking_url"?: string | null,"created_at"?: string,"id"?: never,"name": string,"pack_key"?: string | null,"pack_version"?: number | null,"review_url"?: string | null,"status"?: string,"tag_options"?: (string)[],"timezone"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "agency_id"?: number,"created_at"?: string,"id"?: never,"name"?: string,"pack_key"?: string | null,"pack_version"?: number | null,"status"?: string,"tag_options"?: (string)[],"timezone"?: string,"updated_at"?: string
+                    "agency_id"?: number,"booking_url"?: string | null,"created_at"?: string,"id"?: never,"name"?: string,"pack_key"?: string | null,"pack_version"?: number | null,"review_url"?: string | null,"status"?: string,"tag_options"?: (string)[],"timezone"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -429,14 +449,14 @@ isOneToOne: false
                   ]
                 },"contacts": {
                   Row: {
-                    "client_id": number,"company_id": number | null,"created_at": string,"custom": NonNullable<Json>,"email": string | null,"first_name": string | null,"id": number,"imported_at": string | null,"last_name": string | null,"location_id": number | null,"owner_user_id": string | null,"phone": string | null,"source": string | null,"tags": (string)[],"updated_at": string
+                    "client_id": number,"company_id": number | null,"created_at": string,"custom": NonNullable<Json>,"email": string | null,"first_name": string | null,"id": number,"imported_at": string | null,"last_name": string | null,"location_id": number | null,"owner_user_id": string | null,"phone": string | null,"source": string | null,"tags": (string)[],"timezone": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"company_id"?: number | null,"created_at"?: string,"custom"?: NonNullable<Json>,"email"?: string | null,"first_name"?: string | null,"id"?: never,"imported_at"?: string | null,"last_name"?: string | null,"location_id"?: number | null,"owner_user_id"?: string | null,"phone"?: string | null,"source"?: string | null,"tags"?: (string)[],"updated_at"?: string
+                    "client_id": number,"company_id"?: number | null,"created_at"?: string,"custom"?: NonNullable<Json>,"email"?: string | null,"first_name"?: string | null,"id"?: never,"imported_at"?: string | null,"last_name"?: string | null,"location_id"?: number | null,"owner_user_id"?: string | null,"phone"?: string | null,"source"?: string | null,"tags"?: (string)[],"timezone"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "client_id"?: number,"company_id"?: number | null,"created_at"?: string,"custom"?: NonNullable<Json>,"email"?: string | null,"first_name"?: string | null,"id"?: never,"imported_at"?: string | null,"last_name"?: string | null,"location_id"?: number | null,"owner_user_id"?: string | null,"phone"?: string | null,"source"?: string | null,"tags"?: (string)[],"updated_at"?: string
+                    "client_id"?: number,"company_id"?: number | null,"created_at"?: string,"custom"?: NonNullable<Json>,"email"?: string | null,"first_name"?: string | null,"id"?: never,"imported_at"?: string | null,"last_name"?: string | null,"location_id"?: number | null,"owner_user_id"?: string | null,"phone"?: string | null,"source"?: string | null,"tags"?: (string)[],"timezone"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -576,6 +596,64 @@ isOneToOne: false
       columns: ["client_id","stip_id"]
 isOneToOne: false
       referencedRelation: "submission_stips"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"enrollment_events": {
+                  Row: {
+                    "actor_user_id": string | null,"client_id": number,"created_at": string,"detail": NonNullable<Json>,"enrollment_id": number | null,"id": number,"kind": string,"node_id": string | null,"reason_code": string | null,"test": boolean,"updated_at": string,"version": number | null,"workflow_id": number | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "actor_user_id"?: string | null,"client_id": number,"created_at"?: string,"detail"?: NonNullable<Json>,"enrollment_id"?: number | null,"id"?: never,"kind": string,"node_id"?: string | null,"reason_code"?: string | null,"test"?: boolean,"updated_at"?: string,"version"?: number | null,"workflow_id"?: number | null
+                  }
+                  Update: {
+                    "actor_user_id"?: string | null,"client_id"?: number,"created_at"?: string,"detail"?: NonNullable<Json>,"enrollment_id"?: number | null,"id"?: never,"kind"?: string,"node_id"?: string | null,"reason_code"?: string | null,"test"?: boolean,"updated_at"?: string,"version"?: number | null,"workflow_id"?: number | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "enrollment_events_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"enrollments": {
+                  Row: {
+                    "attempt": number,"caused_by_event_id": number | null,"client_id": number,"contact_id": number | null,"created_at": string,"ended_at": string | null,"error_code": string | null,"first_failed_at": string | null,"goto_counts": NonNullable<Json>,"id": number,"job_id": number | null,"locked_until": string | null,"next_run_at": string | null,"node_id": string | null,"reentry_pending": boolean,"started_at": string,"started_by": string | null,"status": string,"subject_id": number,"subject_type": string,"test": boolean,"trigger_id": string | null,"updated_at": string,"vars": NonNullable<Json>,"version_id": number | null,"visit_no": number,"wait": NonNullable<Json>,"workflow_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "attempt"?: number,"caused_by_event_id"?: number | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"error_code"?: string | null,"first_failed_at"?: string | null,"goto_counts"?: NonNullable<Json>,"id"?: never,"job_id"?: number | null,"locked_until"?: string | null,"next_run_at"?: string | null,"node_id"?: string | null,"reentry_pending"?: boolean,"started_at"?: string,"started_by"?: string | null,"status"?: string,"subject_id": number,"subject_type": string,"test"?: boolean,"trigger_id"?: string | null,"updated_at"?: string,"vars"?: NonNullable<Json>,"version_id"?: number | null,"visit_no"?: number,"wait"?: NonNullable<Json>,"workflow_id": number
+                  }
+                  Update: {
+                    "attempt"?: number,"caused_by_event_id"?: number | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"error_code"?: string | null,"first_failed_at"?: string | null,"goto_counts"?: NonNullable<Json>,"id"?: never,"job_id"?: number | null,"locked_until"?: string | null,"next_run_at"?: string | null,"node_id"?: string | null,"reentry_pending"?: boolean,"started_at"?: string,"started_by"?: string | null,"status"?: string,"subject_id"?: number,"subject_type"?: string,"test"?: boolean,"trigger_id"?: string | null,"updated_at"?: string,"vars"?: NonNullable<Json>,"version_id"?: number | null,"visit_no"?: number,"wait"?: NonNullable<Json>,"workflow_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "enrollments_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "enrollments_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "enrollments_client_id_version_id_fkey"
+      columns: ["client_id","version_id"]
+isOneToOne: false
+      referencedRelation: "workflow_versions"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "enrollments_client_id_workflow_id_fkey"
+      columns: ["client_id","workflow_id"]
+isOneToOne: false
+      referencedRelation: "workflows"
       referencedColumns: ["client_id","id"]
     }
                   ]
@@ -1099,6 +1177,32 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"step_runs": {
+                  Row: {
+                    "attempt": number,"client_id": number,"created_at": string,"enrollment_id": number,"error_code": string | null,"id": number,"message_id": number | null,"node_id": string,"provider": string | null,"provider_ref": string | null,"status": string,"updated_at": string,"visit_no": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "attempt"?: number,"client_id": number,"created_at"?: string,"enrollment_id": number,"error_code"?: string | null,"id"?: never,"message_id"?: number | null,"node_id": string,"provider"?: string | null,"provider_ref"?: string | null,"status": string,"updated_at"?: string,"visit_no": number
+                  }
+                  Update: {
+                    "attempt"?: number,"client_id"?: number,"created_at"?: string,"enrollment_id"?: number,"error_code"?: string | null,"id"?: never,"message_id"?: number | null,"node_id"?: string,"provider"?: string | null,"provider_ref"?: string | null,"status"?: string,"updated_at"?: string,"visit_no"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "step_runs_client_id_enrollment_id_fkey"
+      columns: ["client_id","enrollment_id"]
+isOneToOne: false
+      referencedRelation: "enrollments"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "step_runs_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"submission_stips": {
                   Row: {
                     "client_id": number,"created_at": string,"due_on": string | null,"id": number,"requested_on": string,"status": string,"submission_id": number,"title": string,"updated_at": string
@@ -1231,14 +1335,14 @@ isOneToOne: false
                   ]
                 },"tasks": {
                   Row: {
-                    "assignee_user_id": string | null,"checklist_item": number | null,"checklist_stage_id": number | null,"client_id": number,"contact_id": number | null,"created_at": string,"done_at": string | null,"due_at": string | null,"id": number,"opportunity_id": number | null,"title": string,"updated_at": string
+                    "assignee_user_id": string | null,"checklist_item": number | null,"checklist_stage_id": number | null,"client_id": number,"contact_id": number | null,"created_at": string,"done_at": string | null,"due_at": string | null,"engine_key": string | null,"id": number,"opportunity_id": number | null,"title": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "assignee_user_id"?: string | null,"checklist_item"?: number | null,"checklist_stage_id"?: number | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"done_at"?: string | null,"due_at"?: string | null,"id"?: never,"opportunity_id"?: number | null,"title": string,"updated_at"?: string
+                    "assignee_user_id"?: string | null,"checklist_item"?: number | null,"checklist_stage_id"?: number | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"done_at"?: string | null,"due_at"?: string | null,"engine_key"?: string | null,"id"?: never,"opportunity_id"?: number | null,"title": string,"updated_at"?: string
                   }
                   Update: {
-                    "assignee_user_id"?: string | null,"checklist_item"?: number | null,"checklist_stage_id"?: number | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"done_at"?: string | null,"due_at"?: string | null,"id"?: never,"opportunity_id"?: number | null,"title"?: string,"updated_at"?: string
+                    "assignee_user_id"?: string | null,"checklist_item"?: number | null,"checklist_stage_id"?: number | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"done_at"?: string | null,"due_at"?: string | null,"engine_key"?: string | null,"id"?: never,"opportunity_id"?: number | null,"title"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -1397,6 +1501,52 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"workflow_versions": {
+                  Row: {
+                    "client_id": number,"created_at": string,"definition": NonNullable<Json>,"id": number,"needs": (string)[],"published_at": string,"published_by": string | null,"updated_at": string,"version": number,"workflow_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"definition": NonNullable<Json>,"id"?: never,"needs"?: (string)[],"published_at"?: string,"published_by"?: string | null,"updated_at"?: string,"version": number,"workflow_id": number
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"definition"?: NonNullable<Json>,"id"?: never,"needs"?: (string)[],"published_at"?: string,"published_by"?: string | null,"updated_at"?: string,"version"?: number,"workflow_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "workflow_versions_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "workflow_versions_client_id_workflow_id_fkey"
+      columns: ["client_id","workflow_id"]
+isOneToOne: false
+      referencedRelation: "workflows"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"workflows": {
+                  Row: {
+                    "alerted_on": string | null,"client_id": number,"created_at": string,"created_by": string | null,"current_version_id": number | null,"deleted_at": string | null,"draft": NonNullable<Json>,"enabled": boolean,"folder": string | null,"id": number,"key": string | null,"name": string,"next_fire_at": string | null,"trigger_kinds": (string)[],"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "alerted_on"?: string | null,"client_id": number,"created_at"?: string,"created_by"?: string | null,"current_version_id"?: number | null,"deleted_at"?: string | null,"draft": NonNullable<Json>,"enabled"?: boolean,"folder"?: string | null,"id"?: never,"key"?: string | null,"name": string,"next_fire_at"?: string | null,"trigger_kinds"?: (string)[],"updated_at"?: string
+                  }
+                  Update: {
+                    "alerted_on"?: string | null,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"current_version_id"?: number | null,"deleted_at"?: string | null,"draft"?: NonNullable<Json>,"enabled"?: boolean,"folder"?: string | null,"id"?: never,"key"?: string | null,"name"?: string,"next_fire_at"?: string | null,"trigger_kinds"?: (string)[],"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "workflows_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 }
           }
           Views: {
@@ -1478,6 +1628,7 @@ isOneToOne: false
 "phone": string | null,
 "source": string | null,
 "tags": (string)[],
+"timezone": string | null,
 "updated_at": string
             }[]
                           SetofOptions: {
