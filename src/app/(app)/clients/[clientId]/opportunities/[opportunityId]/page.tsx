@@ -21,7 +21,7 @@ import { type AuthKind, givenGrants } from "@/lib/funding/authorizations";
 import { dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
 import { programHref } from "@/lib/funding/lenders";
 import { matchLenders } from "@/lib/funding/match";
-import { MARK_FUNDED_STAGES } from "@/lib/funding/money";
+import { markFundedState } from "@/lib/funding/money";
 import { clocks, comparisonOffers, declineWords, NO_DISCLOSURE_WORDS, stipDeletable } from "@/lib/funding/offers";
 import { READINESS_PIPELINES, READINESS_WORDS } from "@/lib/funding/readiness";
 import { CARD_PRODUCTS, chosenLender, matchRows, nextLenders, packageAnswers, packageDocuments, requiredDocuments } from "@/lib/funding/submissions";
@@ -142,6 +142,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
             .select("id, lender_id, expected_cents, due_on, late_on, received_cents, received_on, clawback_ends_on, clawed_back_cents, clawed_back_on, clawback_reason, returned_cents, returned_on, fee_reason")
             .match({ ...mine, opportunity_id: id })
             .maybeSingle(),
+          supabase.from("commission_events").select("id, kind, cents, on_date, reason, commissions!inner(opportunity_id)").match({ ...mine, "commissions.opportunity_id": id }).order("id"),
         ])
       : null;
   const emails = new Map(team.map((m) => [m.userId, m.email]));
@@ -211,16 +212,12 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     })),
   }));
   const comparison = comparisonOffers(submissionRows); // fix round 1, M7: keyed by offer, headed by the submission's send time too
-  // Mark funded (Task 27) at the marking stage of an open deal: the lender of the accepted submission (or of one already funded, for a
-  // deal moved off Funded and marked again: the database counts both), else any lender for a deal never submitted; a deal whose
-  // submissions have none accepted waits for the client's choice (FR46b, FR47).
-  const chosen = submissions.filter((s) => s.status === "accepted" || s.status === "funded"); // newest first
-  const markState =
-    !lenderDeal || deal.status !== "open" || stage?.key !== MARK_FUNDED_STAGES[pipelineKey] ? "hidden" : submissions.length > 0 && chosen.length === 0 ? "waiting" : "form";
-  const markLenders = (chosen.length > 0 ? lenders.filter((l) => chosen.some((s) => s.lender_id === l.id)) : lenders).map(({ id, name }) => ({ id, name }));
+  // Mark funded (Task 27) at the marking stage of an open funding deal (markFundedState says with which lenders)
+  const mark = markFundedState({ pipelineKey, stageKey: stage?.key ?? null, status: deal.status, submissions, lenders });
   const today = localDate(new Date(), client.timezone);
   const fee = money && row(money[0], "load the fee line");
   const commission = money && row(money[1], "load the commission");
+  const events = money ? rows(money[2], "load the clawbacks and returns").map(({ id, kind, cents, on_date, reason }) => ({ id, kind, cents, on_date, reason })) : [];
   const readinessCard =
     readinessContact === null ? null : await loadReadiness(supabase, clientId, readinessContact, client.timezone, chosenLender(submissions, lenders, documents));
   const proposals = client.pack_key === "ai-agency" && canManageBilling(roles, client.agency_id);
@@ -257,13 +254,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
             />
             <MoveStageForm id={id} stages={stages.map(({ id, name, kind }) => ({ id, name, kind }))} current={deal.stage_id} wonByMarkFunded={LENDER_PIPELINES.includes(pipelineKey)} />
             {lenderDeal && (
-              <MarkFundedForm
-                opportunityId={id}
-                state={markState}
-                lenders={markLenders}
-                preselected={chosen[0]?.lender_id ?? null}
-                today={today}
-              />
+              <MarkFundedForm opportunityId={id} state={mark.state} lenders={mark.lenders} preselected={mark.preselected} today={today} />
             )}
           </Section>
 
@@ -309,6 +300,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
               <MoneySection
                 fee={fee}
                 commission={{ ...commission, lender: lenders.find((l) => l.id === commission.lender_id)?.name ?? "A lender" }}
+                events={events}
                 today={today}
               />
             </Section>

@@ -305,6 +305,32 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"commission_events": {
+                  Row: {
+                    "cents": number,"client_id": number,"commission_id": number,"created_at": string,"created_by": string | null,"id": number,"kind": string,"on_date": string,"reason": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "cents": number,"client_id": number,"commission_id": number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"kind": string,"on_date": string,"reason"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "cents"?: number,"client_id"?: number,"commission_id"?: number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"kind"?: string,"on_date"?: string,"reason"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "commission_events_client_id_commission_id_fkey"
+      columns: ["client_id","commission_id"]
+isOneToOne: false
+      referencedRelation: "commissions"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "commission_events_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"commissions": {
                   Row: {
                     "basis": string | null,"clawback_ends_on": string | null,"clawback_reason": string | null,"clawback_task_id": number | null,"clawed_back_cents": number | null,"clawed_back_on": string | null,"client_id": number,"created_at": string,"due_on": string | null,"expected_cents": number | null,"fee_reason": string | null,"id": number,"late_on": string | null,"late_task_id": number | null,"lender_id": number,"opportunity_id": number,"rate_bp": number | null,"received_cents": number | null,"received_on": string | null,"returned_cents": number | null,"returned_on": string | null,"rule_id": number | null,"updated_at": string

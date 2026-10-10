@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { FEE_STATUSES, type MarkFundedSummary } from "@/lib/funding/money";
 import { MAX_VALUE_CENTS, toCents } from "@/lib/money";
-import { cleanFigure } from "@/lib/proposals/figure";
+import { cleanFigure, typedCents } from "@/lib/proposals/figure";
 import { addDays, localDate } from "@/lib/time";
 import { attempt, BEFORE_2200, begin, dbFailure, fail, invalid, isDay, optionalDay, recordId, requiredText } from "./common";
 import type { ActionResult } from "./result";
@@ -16,15 +16,15 @@ import type { ActionResult } from "./result";
 
 // Dollars as typed ("$50,000.00") to integer cents, read from the digits (no float drift): at most 2 decimals, above zero.
 const AMOUNT = "Enter an amount above zero, like 50000 or 50,000.00";
-const typedCents = (t: string) => {
-  const cents = toCents(cleanFigure(t, "money"));
+const boundedCents = (t: string) => {
+  const cents = typedCents(t);
   return cents !== null && cents >= 1 && cents <= MAX_VALUE_CENTS ? cents : null;
 };
 const dollars = z
   .string()
   .trim()
   .transform((t, ctx) => {
-    const cents = typedCents(t);
+    const cents = boundedCents(t);
     if (cents === null) ctx.issues.push({ code: "custom", message: AMOUNT, input: t });
     return cents ?? 0;
   });
@@ -33,7 +33,7 @@ const optionalDollars = z
   .string()
   .trim()
   .transform((t, ctx) => {
-    const cents = t === "" ? null : typedCents(t);
+    const cents = t === "" ? null : boundedCents(t);
     if (t !== "" && cents === null) ctx.issues.push({ code: "custom", message: AMOUNT, input: t });
     return cents;
   });

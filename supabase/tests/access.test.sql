@@ -104,6 +104,7 @@ insert into offers (client_id, submission_id, opportunity_id) select client_id, 
 -- money (written by deal_mark_funded and the money functions only, FR49; read under the money rule): a fee line and a commission per deal
 insert into deal_fees (client_id, opportunity_id, base_cents) select client_id, id, 5000000 from opportunities;
 insert into commissions (client_id, opportunity_id, lender_id) select o.client_id, o.id, l.id from opportunities o join lenders l on l.client_id = o.client_id;
+insert into commission_events (client_id, commission_id, kind, cents, on_date, reason) select client_id, id, 'clawback', 100, '2026-10-01', 'Fixture' from commissions;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',
@@ -165,7 +166,7 @@ $$;
 -- the client tables only owners and admins read (assigned staff do not), as far as they exist yet
 create function pg_temp.admin_only() returns text[] language sql as $$
   select coalesce(array_agg(t order by t collate "C"), '{}')
-  from unnest(array['audit_log', 'client_billing', 'client_grants', 'commissions', 'contact_merges', 'deal_fees', 'lender_commission_rules', 'proposal_versions',
+  from unnest(array['audit_log', 'client_billing', 'client_grants', 'commission_events', 'commissions', 'contact_merges', 'deal_fees', 'lender_commission_rules', 'proposal_versions',
                     'proposals', 'vault_access_log']) t
   where to_regclass('public.' || t) is not null
 $$;

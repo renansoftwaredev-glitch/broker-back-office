@@ -3,12 +3,13 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Collapsible, useCloseCollapsible } from "@/components/collapsible";
-import { FocusedError } from "@/components/funding/mark-funded-form";
+import { FocusedError } from "@/components/focused-error";
 import { SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { recordClawback, recordCommission, recordReturned, updateFee } from "@/lib/actions/money";
 import type { ActionResult } from "@/lib/actions/result";
+import { dayWords } from "@/lib/funding/lenders";
 import { FEE_STATUS_WORDS, FEE_STATUSES, MONEY_WORDS, NO_FEE_TEXT, type NoFeeReason, payoutWords, varianceWords } from "@/lib/funding/money";
 import { pct, usd } from "@/lib/proposals/figure";
 
@@ -39,10 +40,15 @@ export type CommissionLine = {
   returned_on: string | null;
   fee_reason: string | null;
 };
+// One clawback or one return (FR53), oldest first.
+export type CommissionEvent = { id: number; kind: string; cents: number; on_date: string; reason: string | null };
 
 const NOT_STATED = MONEY_WORDS.notStated;
 const money = (cents: number | null) => (cents === null ? NOT_STATED : usd(cents));
-const on = (cents: number | null, day: string | null, more = "") => (cents === null ? NOT_STATED : `${usd(cents)} on ${day ?? NOT_STATED}${more}`);
+const day = (date: string | null) => (date === null ? NOT_STATED : dayWords(date));
+const on = (cents: number | null, date: string | null) => (cents === null ? NOT_STATED : `${usd(cents)} on ${day(date)}`);
+const eventWords = (e: CommissionEvent) =>
+  `${e.kind === "clawback" ? MONEY_WORDS.clawedBack : "Returned"} ${on(e.cents, e.on_date)}${e.reason ? `: ${e.reason}` : ""}`;
 const feeStatus = (status: string) => FEE_STATUS_WORDS[status as keyof typeof FEE_STATUS_WORDS] ?? "Status not known";
 
 function Facts({ label, items }: { label: string; items: [string, ReactNode][] }) {
@@ -59,10 +65,11 @@ function Facts({ label, items }: { label: string; items: [string, ReactNode][] }
 }
 
 // The deal's money (Funding Task 27, spec §9.1, §9.2), for holders of the money power only: the page loads none of it for anyone else.
-// The fee line, or why there is none; the lender's commission with its payout, variance, clawback window, clawback and return. Every
-// amount in dollars, every unset value "not stated", every state in words. Each form calls one money definer; the result line below
-// stays when a form closes.
-export function MoneySection({ fee, commission, today }: { fee: FeeLine | null; commission: CommissionLine; today: string }) {
+// The fee line, or why there is none; the lender's commission with its payout, variance, clawback window, the clawed-back and returned
+// totals and every clawback and return as its own line (FR53). Every amount in dollars, every day in words, every unset value "not
+// stated", every state in words. Each form calls one money definer; the result line below stays when a form closes, and is cleared when
+// any form inside is sent, so the same result is announced again (fix round 1, M5).
+export function MoneySection({ fee, commission, events, today }: { fee: FeeLine | null; commission: CommissionLine; events: CommissionEvent[]; today: string }) {
   const router = useRouter();
   const [message, setMessage] = useState("");
   const statusRef = useRef<HTMLParagraphElement>(null);
@@ -76,7 +83,7 @@ export function MoneySection({ fee, commission, today }: { fee: FeeLine | null; 
   const reason = commission.fee_reason !== null && Object.hasOwn(NO_FEE_TEXT, commission.fee_reason) ? NO_FEE_TEXT[commission.fee_reason as NoFeeReason] : null;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4" onSubmitCapture={() => setMessage("")}>
       <div className="flex flex-col gap-2">
         <h3 className="font-medium">{MONEY_WORDS.fee}</h3>
         {fee ? (
@@ -89,7 +96,7 @@ export function MoneySection({ fee, commission, today }: { fee: FeeLine | null; 
                 [MONEY_WORDS.amountFee, money(fee.amount_cents)],
                 [MONEY_WORDS.status, feeStatus(fee.status)],
                 [MONEY_WORDS.invoiceRef, fee.invoice_ref ?? NOT_STATED],
-                [MONEY_WORDS.invoicedOn, fee.invoiced_on ?? NOT_STATED],
+                [MONEY_WORDS.invoicedOn, day(fee.invoiced_on)],
                 [MONEY_WORDS.paid, on(fee.paid_cents, fee.paid_on)],
               ]}
             />
@@ -112,29 +119,44 @@ export function MoneySection({ fee, commission, today }: { fee: FeeLine | null; 
           items={[
             [MONEY_WORDS.lender, commission.lender],
             [MONEY_WORDS.expected, money(commission.expected_cents)],
-            [MONEY_WORDS.due, commission.due_on ?? NOT_STATED],
+            [MONEY_WORDS.due, day(commission.due_on)],
             [MONEY_WORDS.payout, payoutWords(commission, today)],
             [MONEY_WORDS.received, on(commission.received_cents, commission.received_on)],
             [MONEY_WORDS.variance, varianceWords(commission.expected_cents, commission.received_cents)],
-            [MONEY_WORDS.clawbackEnds, commission.clawback_ends_on ?? NOT_STATED],
-            [MONEY_WORDS.clawedBack, on(commission.clawed_back_cents, commission.clawed_back_on, commission.clawback_reason ? `: ${commission.clawback_reason}` : "")],
-            [MONEY_WORDS.returned, on(commission.returned_cents, commission.returned_on)],
+            [MONEY_WORDS.clawbackEnds, day(commission.clawback_ends_on)],
+            [MONEY_WORDS.clawedBack, money(commission.clawed_back_cents)],
+            [MONEY_WORDS.returned, money(commission.returned_cents)],
           ]}
         />
+        <h4 className="text-sm font-medium">{MONEY_WORDS.events}</h4>
+        {events.length === 0 ? (
+          <p className="text-sm">{MONEY_WORDS.noEvents}</p>
+        ) : (
+          <ul aria-label={MONEY_WORDS.events} className="flex list-disc flex-col gap-1 pl-5 text-sm">
+            {events.map((e) => (
+              <li key={e.id} className="break-words">
+                {eventWords(e)}
+              </li>
+            ))}
+          </ul>
+        )}
         <Collapsible flat title={MONEY_WORDS.recordPayout}>
           <PayoutForm id={commission.id} today={today} onDone={() => done(MONEY_WORDS.payoutSaved)} />
         </Collapsible>
-        <Collapsible flat title={MONEY_WORDS.recordClawback}>
-          <ConfirmedForm
-            today={today}
-            withReason
-            button={MONEY_WORDS.clawbackButton}
-            question={MONEY_WORDS.clawbackConfirm}
-            send={(f) => recordClawback({ commission_id: commission.id, amount: f.amount, on: f.on, reason: f.reason })}
-            onDone={() => done(MONEY_WORDS.clawbackSaved)}
-          />
-        </Collapsible>
-        {commission.clawed_back_cents !== null && (
+        {/* the database refuses a clawback above what was received, and a return above what was clawed back */}
+        {commission.received_cents !== null && (
+          <Collapsible flat title={MONEY_WORDS.recordClawback}>
+            <ConfirmedForm
+              today={today}
+              withReason
+              button={MONEY_WORDS.clawbackButton}
+              question={MONEY_WORDS.clawbackConfirm}
+              send={(f) => recordClawback({ commission_id: commission.id, amount: f.amount, on: f.on, reason: f.reason })}
+              onDone={() => done(MONEY_WORDS.clawbackSaved)}
+            />
+          </Collapsible>
+        )}
+        {(commission.returned_cents ?? 0) < (commission.clawed_back_cents ?? 0) && (
           <Collapsible flat title={MONEY_WORDS.recordReturned}>
             <ConfirmedForm
               today={today}
@@ -258,7 +280,7 @@ function ConfirmedForm({ today, withReason = false, button, question, send, onDo
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!confirming) {
-      setConfirming(true); // Enter in a field asks first too
+      setConfirming(true);
       return;
     }
     const data = new FormData(event.currentTarget);
@@ -282,7 +304,8 @@ function ConfirmedForm({ today, withReason = false, button, question, send, onDo
       </div>
       <FocusedError id={`${p}error`} message={Object.keys(fieldErrors).length > 0 ? null : error} />
       <div>
-        <Button ref={askRef} type="button" variant={confirming ? "outline" : "default"} disabled={busy} aria-expanded={confirming} onClick={() => setConfirming(true)}>
+        {/* a submit button while not confirming: a click or Enter in a field asks first (onSubmit), then the confirm button sends */}
+        <Button ref={askRef} type={confirming ? "button" : "submit"} variant={confirming ? "outline" : "default"} disabled={busy} aria-expanded={confirming}>
           {button}
         </Button>
       </div>

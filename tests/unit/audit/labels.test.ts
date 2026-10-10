@@ -15,7 +15,7 @@ const CODES = [
   "tradeline.removed", "tradeline_report.removed",
   "security_incident.created", "security_incident.updated", "security_incident.deleted",
   "lender.status_changed",
-  "money.deal_fees.update", "money.commissions.update",
+  "money.deal_fees.update", "money.commissions.update", "money.commission_events.insert",
   "money.lender_commission_rules.insert", "money.lender_commission_rules.update", "money.lender_commission_rules.delete",
 ];
 
@@ -38,6 +38,7 @@ test("every action code the database writes has a label in words, and no label i
   expect(auditLabel("lender.status_changed")).toBe("Changed a lender's status");
   expect(auditLabel("money.deal_fees.update")).toBe("Changed a fee");
   expect(auditLabel("money.commissions.update")).toBe("Changed a commission");
+  expect(auditLabel("money.commission_events.insert")).toBe("Recorded a clawback or a return");
   expect(auditLabel("money.lender_commission_rules.insert")).toBe("Added a commission rule");
   expect(auditLabel("money.lender_commission_rules.update")).toBe("Changed a commission rule");
   expect(auditLabel("money.lender_commission_rules.delete")).toBe("Removed a commission rule");

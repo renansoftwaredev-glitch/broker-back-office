@@ -3,25 +3,12 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { Collapsible } from "@/components/collapsible";
-import { FormError, SelectField, TextField } from "@/components/text-field";
+import { FocusedError } from "@/components/focused-error";
+import { SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { markFunded } from "@/lib/actions/money";
 import { markFundedWords, MONEY_WORDS } from "@/lib/funding/money";
-
-// A form-level error that takes focus once React has put it on the page (useEffect, never requestAnimationFrame: the Task 24 race), so
-// focus stays in the form after a refusal. Field errors are focused by useSubmit itself.
-export function FocusedError({ id, message }: { id: string; message: string | null }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (message) ref.current?.focus();
-  }, [message]);
-  return (
-    <div ref={ref} tabIndex={-1}>
-      <FormError id={id} message={message} />
-    </div>
-  );
-}
 
 // Mark funded (Funding Task 27, spec §9): at the marking stage (Closing), the lender and the funding figures from the lender's
 // confirmation. The lender of the accepted submission is preselected; a deal never submitted (a direct deal) picks its lender. A deal whose

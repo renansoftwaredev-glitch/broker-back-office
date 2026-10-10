@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(150);
+select plan(161);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -542,17 +542,37 @@ select is((select done_at is not null from tasks where id = (select late_task_id
 select throws_ok($$select commission_record((select id from commissions where opportunity_id = (select deal from fx)), 0, '2026-11-20')$$, '22023', null,
   'a payout is more than zero');
 select throws_ok($$select commission_clawback((select id from commissions where opportunity_id = (select deal from fx)), 150001, '2026-12-01', 'Client defaulted')$$,
-  '22023', 'A clawback cannot be more than the commission received.', 'a clawback cannot be more than was received');
+  '22023', 'Clawbacks cannot add up to more than the commission received.', 'a clawback cannot be more than was received');
 select lives_ok($$select commission_clawback((select id from commissions where opportunity_id = (select deal from fx)), 50000, '2026-12-01', 'Client defaulted')$$,
   'a clawback is recorded');
 select throws_ok($$select commission_record((select id from commissions where opportunity_id = (select deal from fx)), 40000, '2026-11-20')$$,
   '22023', 'The amount received cannot be less than the clawback.', 'a payout below the clawback is refused in words (m10)');
 select throws_ok($$select commission_returned((select id from commissions where opportunity_id = (select deal from fx)), 50001, '2027-02-01')$$,
-  '22023', 'The amount returned cannot be more than the clawback.', 'a return cannot be more than was clawed back');
+  '22023', 'Returns cannot add up to more than the clawbacks.', 'a return cannot be more than was clawed back');
 select lives_ok($$select commission_returned((select id from commissions where opportunity_id = (select deal from fx)), 50000, '2027-02-01')$$,
   'a return after repayment is recorded');
 select is((select array[received_cents, clawed_back_cents, returned_cents] from commissions where opportunity_id = (select deal from fx)),
   array[150000, 50000, 50000]::bigint[], 'the payout, the clawback and the return are in cents');
+-- FR53 (Task 27 fix round 1): every clawback and return is its own event; the commission keeps the totals, the newest date and reason
+select lives_ok($$select commission_clawback((select id from commissions where opportunity_id = (select deal from fx)), 30000, '2026-12-15', 'Second default')$$,
+  'a second clawback is recorded');
+select is((select array_agg(array[kind, cents::text, on_date::text, coalesce(reason, 'null')] order by id) from commission_events
+           where commission_id = (select id from commissions where opportunity_id = (select deal from fx))),
+  array[array['clawback', '50000', '2026-12-01', 'Client defaulted'], array['returned', '50000', '2027-02-01', 'null'],
+        array['clawback', '30000', '2026-12-15', 'Second default']],
+  'two clawbacks keep both events, with their amounts, dates and reasons');
+select is((select array[clawed_back_cents::text, clawed_back_on::text, clawback_reason, returned_cents::text] from commissions where opportunity_id = (select deal from fx)),
+  array['80000', '2026-12-15', 'Second default', '50000'], 'the commission holds the clawed-back total and the newest clawback');
+select throws_ok($$select commission_clawback((select id from commissions where opportunity_id = (select deal from fx)), 70001, '2026-12-20', 'Third default')$$,
+  '22023', 'Clawbacks cannot add up to more than the commission received.', 'clawbacks cannot add up to more than was received');
+select throws_ok($$select commission_returned((select id from commissions where opportunity_id = (select deal from fx)), 30001, '2027-03-01')$$,
+  '22023', 'Returns cannot add up to more than the clawbacks.', 'a return over the clawed-back total is refused');
+select throws_ok($$select commission_clawback((select id from commissions where opportunity_id = (select deal from fx)), 1, '2026-12-20', 'SSN 123-45-6789')$$,
+  'CR020', null, 'a clawback reason refuses a sensitive number');
+select throws_ok($$insert into commission_events (client_id, commission_id, kind, cents, on_date, reason)
+                   select client_id, id, 'clawback', 1, '2026-12-20', 'Direct' from commissions where opportunity_id = (select deal from fx)$$,
+  '42501', null, 'staff with the money grant cannot insert an event directly (FR49)');
+select throws_ok($$update commission_events set cents = 1$$, '42501', null, '... nor change one');
 select throws_ok($$delete from commissions$$, '42501', null, 'nobody deletes a commission');
 
 -- ---------------------------------------------------------------- commission rules, audited (FR4)
@@ -572,6 +592,7 @@ select is(
   array[array['money.commissions.update', '{"received_cents": null}', '{"received_cents": 150000}', '66666666-6666-6666-6666-666666666666'],
         array['money.commissions.update', '{"clawed_back_cents": null}', '{"clawed_back_cents": 50000}', '66666666-6666-6666-6666-666666666666'],
         array['money.commissions.update', '{"returned_cents": null}', '{"returned_cents": 50000}', '66666666-6666-6666-6666-666666666666'],
+        array['money.commissions.update', '{"clawed_back_cents": 50000}', '{"clawed_back_cents": 80000}', '66666666-6666-6666-6666-666666666666'],
         array['money.lender_commission_rules.insert', 'null',
               '{"basis": "funded_amount", "rate_bp": 250, "payout_days": null, "payout_timing": "changed", "renewal_rate_bp": null}',
               '66666666-6666-6666-6666-666666666666'],
@@ -596,6 +617,18 @@ update commissions set rate_bp = 250, expected_cents = 125000 where opportunity_
 select is((select array[action, before::text, after::text] from audit_log order by id desc limit 1),
   array['money.commissions.update', '{"rate_bp": 300, "expected_cents": 150000}', '{"rate_bp": 250, "expected_cents": 125000}'],
   'a change of the commission''s rate and amount is audited');
+
+-- FR53: one audit row per event, the reason as "changed"; events follow the money rule
+select is((select array_agg(array[after::text, actor_user_id::text] order by id) from audit_log where action = 'money.commission_events.insert'),
+  array[array['{"kind": "clawback", "cents": 50000, "reason": "changed", "on_date": "2026-12-01"}', '66666666-6666-6666-6666-666666666666'],
+        array['{"kind": "returned", "cents": 50000, "reason": null, "on_date": "2027-02-01"}', '66666666-6666-6666-6666-666666666666'],
+        array['{"kind": "clawback", "cents": 30000, "reason": "changed", "on_date": "2026-12-15"}', '66666666-6666-6666-6666-666666666666']],
+  'every clawback and return writes its own audit row');
+select pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2');
+select is((select count(*) from commission_events), 0::bigint, 'staff without the money grant read no events');
+select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
+select is((select count(*) from commission_events), 3::bigint, 'staff with the money grant read them');
+reset role;
 
 -- the Task 18 M4 cascade: an admin removing an agreement removes its rules, and each removal is audited
 select pg_temp.as('55555555-5555-5555-5555-555555555555', 'aal2');

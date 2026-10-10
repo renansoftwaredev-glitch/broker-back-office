@@ -20,6 +20,13 @@ export function MoveStageForm({ id, stages, current, wonByMarkFunded = false }: 
   const { busy, error, submit } = useSubmit();
   const [chosen, setChosen] = useState(String(current));
   const [moved, setMoved] = useState<string | null>(null);
+  // The deal moved (this form, Mark funded, another tab): the choice starts again on its new stage, so Move cannot send it back by
+  // mistake (fix round 1, M1). Set while rendering, not by remounting, so the "Moved to" line stays.
+  const [shown, setShown] = useState(current);
+  if (shown !== current) {
+    setShown(current);
+    setChosen(String(current));
+  }
   const offered = wonByMarkFunded ? stages.filter((s) => s.kind !== "won" || s.id === current) : stages;
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {

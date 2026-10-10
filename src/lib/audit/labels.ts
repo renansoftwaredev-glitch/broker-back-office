@@ -2,8 +2,8 @@
 // trigger (settings.<table>.<insert|update|delete> and client.*), the agency_offer trigger (settings.agency_offer.<insert|update>),
 // ghl_connection_save (ghl.*), the client_grants trigger (grant.*), vault_legal_hold_set (vault.*), the authorization triggers
 // (authorization_text.*, authorization.*), the tradeline removal trigger (tradeline.*, tradeline_report.*), the incident register's trigger
-// (security_incident.*, read by owners only), lender_set_status (lender.*) and the money audit trigger on fees, commissions and commission
-// rules (money.*). A code without a label (a later feature's) shows as the code itself.
+// (security_incident.*, read by owners only), lender_set_status (lender.*) and the money audit trigger on fees, commissions, commission
+// events and commission rules (money.*). A code without a label (a later feature's) shows as the code itself.
 const SETTINGS = {
   field_definitions: "a custom field",
   pipelines: "a pipeline",
@@ -38,6 +38,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   "lender.status_changed": "Changed a lender's status",
   "money.deal_fees.update": "Changed a fee",
   "money.commissions.update": "Changed a commission",
+  "money.commission_events.insert": "Recorded a clawback or a return",
   "money.lender_commission_rules.insert": "Added a commission rule",
   "money.lender_commission_rules.update": "Changed a commission rule",
   "money.lender_commission_rules.delete": "Removed a commission rule",

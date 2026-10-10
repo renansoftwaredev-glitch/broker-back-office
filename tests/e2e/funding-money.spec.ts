@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { claimProblems } from "../../src/lib/funding/claims";
+import { dayWords } from "../../src/lib/funding/lenders";
 import { MONEY_WORDS, NO_FEE_TEXT } from "../../src/lib/funding/money";
 import { localDate } from "../../src/lib/time";
 import { type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa } from "./helpers";
@@ -88,6 +89,12 @@ test.describe.serial("money on the deal", () => {
     expect(funding).not.toContain("Funded");
     await dealPage("owner", deals.credit);
     expect(await stageOptions(page)).toContain("Fundable");
+    // a move keeps its result line once the page has refreshed onto the new stage (fix round 1, M1)
+    await page.getByLabel("Move to stage").selectOption({ label: "Entity and EIN" });
+    await page.getByRole("button", { name: "Move", exact: true }).click();
+    await expect(page.getByRole("region", { name: "History" })).toContainText("Moved from Intake to Entity and EIN");
+    await expect(page.getByRole("region", { name: "Details" }).getByRole("status")).toHaveText("Moved to Entity and EIN.");
+    await expect(page.getByRole("button", { name: "Move", exact: true })).toBeDisabled();
   });
 
   test("Mark funded at Closing creates the To invoice fee of $5,000.00 on a $50,000 deal", async () => {
@@ -105,6 +112,9 @@ test.describe.serial("money on the deal", () => {
     await expect(done).toBeFocused();
     await expect(page.getByRole("region", { name: "Details" })).toContainText("Funded");
     await expect(page.locator("summary", { hasText: MONEY_WORDS.markFunded })).toHaveCount(0); // the deal is won: no form
+    // fix round 1, M1: the move form follows the deal to Funded, so one click cannot send it back to Closing
+    await expect(page.getByLabel("Move to stage").locator("option:checked")).toHaveText("Funded");
+    await expect(page.getByRole("button", { name: "Move", exact: true })).toBeDisabled();
 
     const money = page.getByRole("region", { name: MONEY_WORDS.section });
     for (const words of ["Fee rate10%", "Base (net disbursed)$50,000", "Fee$5,000", "StatusTo invoice", `Lender${EXAMPLE}`, "Expected$1,500", "PayoutNot due yet", MONEY_WORDS.invoiceTool]) {
@@ -160,9 +170,16 @@ test.describe.serial("money on the deal", () => {
     const status = money.getByRole("status");
     await expect(status).toHaveText(MONEY_WORDS.payoutSaved);
     await expect(status).toBeFocused();
-    await expect(money).toContainText(`Payout${`Received ${today}`}`);
+    await expect(money).toContainText(`PayoutReceived ${dayWords(today)}`);
     await expect(money).toContainText("Variance$50 less than expected");
     expect(task()).toEqual([{ done: true }]);
+    // fix round 1, M5: a corrected payout says the same words, and they are announced again
+    await expand(page, MONEY_WORDS.recordPayout);
+    await payout.getByLabel(MONEY_WORDS.amountReceived).fill("1,500");
+    await payout.getByRole("button", { name: MONEY_WORDS.savePayout }).click();
+    await expect(money).toContainText("VarianceAs expected");
+    await expect(status).toHaveText(MONEY_WORDS.payoutSaved);
+    await expect(status).toBeFocused();
 
     // a clawback asks first
     const clawback = await expand(page, MONEY_WORDS.recordClawback);
@@ -175,7 +192,21 @@ test.describe.serial("money on the deal", () => {
     await expect(clawback).toContainText(MONEY_WORDS.clawbackConfirm);
     await yes.click();
     await expect(status).toHaveText(MONEY_WORDS.clawbackSaved);
-    await expect(money).toContainText(`Clawed back$100 on ${today}: The client paid off early`);
+    // FR53: a second clawback is its own event (fix round 1, M6: Enter in a field asks first too)
+    await expand(page, MONEY_WORDS.recordClawback);
+    await clawback.getByLabel(MONEY_WORDS.amount, { exact: true }).fill("200");
+    await clawback.getByLabel(MONEY_WORDS.reason).fill("The rest, in one go");
+    await clawback.getByLabel(MONEY_WORDS.reason).press("Enter");
+    await expect(yes).toBeFocused();
+    await yes.click();
+    await expect(status).toHaveText(MONEY_WORDS.clawbackSaved);
+    await expect(status).toBeFocused();
+    const events = money.getByRole("list", { name: MONEY_WORDS.events }).getByRole("listitem");
+    await expect(events).toHaveText([
+      `Clawed back $100 on ${dayWords(today)}: The client paid off early`,
+      `Clawed back $200 on ${dayWords(today)}: The rest, in one go`,
+    ]);
+    await expect(money).toContainText("Clawed back$300");
 
     const returned = await expand(page, MONEY_WORDS.recordReturned);
     await returned.getByLabel(MONEY_WORDS.amount, { exact: true }).fill("100");
@@ -183,7 +214,14 @@ test.describe.serial("money on the deal", () => {
     await returned.getByRole("button", { name: MONEY_WORDS.returnedButton }).click();
     await returned.getByRole("button", { name: MONEY_WORDS.confirm }).click();
     await expect(status).toHaveText(MONEY_WORDS.returnedSaved);
-    await expect(money).toContainText(`Returned after repayment$100 on ${today}`);
+    await expect(events).toHaveCount(3);
+    await expect(events.nth(2)).toHaveText(`Returned $100 on ${dayWords(today)}`);
+    await expect(money).toContainText("Returned after repayment$100");
+    expect(localQuery<{ kind: string; cents: number }>(`select e.kind, e.cents from public.commission_events e join public.commissions m on m.id = e.commission_id where m.opportunity_id = ${deals.bakery} order by e.id`)).toEqual([
+      { kind: "clawback", cents: 10_000 },
+      { kind: "clawback", cents: 20_000 },
+      { kind: "returned", cents: 10_000 },
+    ]);
 
     // the rate is typed in percent
     const feeForm = await expand(page, MONEY_WORDS.editFee);

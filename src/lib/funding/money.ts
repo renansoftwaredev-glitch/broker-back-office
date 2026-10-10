@@ -3,6 +3,7 @@
 // the same rules for the screens. Pure: client pages may import it.
 import { usd } from "@/lib/proposals/figure";
 import { addDays } from "@/lib/time";
+import { dayWords } from "./lenders";
 
 // Half up to the cent: deal_fees.amount_cents is generated with the same expression, and deal_mark_funded rounds a commission so too.
 export const feeCents = (baseCents: number, rateBp: number): number => Math.floor((baseCents * rateBp + 5000) / 10000);
@@ -33,6 +34,30 @@ export const NO_FEE_TEXT: Record<NoFeeReason, string> = {
 // The stage at which a funding deal is marked funded (Task 27): Closing; the personal funding pipeline has no Closing stage, so its last
 // open stage before Funded.
 export const MARK_FUNDED_STAGES: Record<string, string> = { business_funding: "closing", personal_funding: "decisions_in" };
+
+// Whether the deal page offers Mark funded, and with which lenders (Task 27, fix round 1 M2, M3): only on an open funding deal at its
+// marking stage. The lenders of its accepted submissions (a funded one counts too, as deal_mark_funded counts it: a deal moved off Funded
+// and marked again), the newest preselected; none accepted among its submissions: wait for the client's choice (FR46b, FR47); never
+// submitted (a direct deal): every lender that is not offboarded.
+export function markFundedState(d: {
+  pipelineKey: string;
+  stageKey: string | null;
+  status: string;
+  submissions: { lender_id: number; status: string }[]; // newest first
+  lenders: { id: number; name: string; status: string }[];
+}): { state: "form" | "waiting" | "hidden"; lenders: { id: number; name: string }[]; preselected: number | null } {
+  const chosen = d.submissions.filter((s) => s.status === "accepted" || s.status === "funded");
+  const lenders = (chosen.length > 0 ? d.lenders.filter((l) => chosen.some((s) => s.lender_id === l.id)) : d.lenders.filter((l) => l.status !== "offboarded")).map(
+    ({ id, name }) => ({ id, name }),
+  );
+  const state =
+    d.status !== "open" || !Object.hasOwn(MARK_FUNDED_STAGES, d.pipelineKey) || d.stageKey !== MARK_FUNDED_STAGES[d.pipelineKey]
+      ? "hidden"
+      : d.submissions.length > 0 && chosen.length === 0
+        ? "waiting"
+        : "form";
+  return { state, lenders, preselected: chosen[0]?.lender_id ?? null };
+}
 
 // The words of Mark funded and the deal's Money section (Task 27). Every one passes claimProblems (tests/unit/actions/money.test.ts).
 export const MONEY_WORDS = {
@@ -88,7 +113,7 @@ export const MONEY_WORDS = {
   clawbackButton: "Record the clawback",
   clawbackConfirm: "Record this clawback? It lowers the commission income on record.",
   clawbackSaved: "Clawback recorded.",
-  recordReturned: "Record a return after repayment",
+  recordReturned: "Record money returned",
   returnedButton: "Record the return",
   returnedConfirm: "Record this return? It adds back to the commission income on record.",
   returnedSaved: "Return recorded.",
@@ -97,6 +122,8 @@ export const MONEY_WORDS = {
   reason: "Reason",
   confirm: "Yes, record it",
   cancel: "Cancel",
+  events: "Clawbacks and returns",
+  noEvents: "None recorded.",
 } as const;
 
 export const FEE_STATUSES = ["to_invoice", "invoiced", "paid", "void"] as const;
@@ -110,11 +137,11 @@ export function varianceWords(expected: number | null, received: number | null):
   return `${usd(Math.abs(variance))} ${variance > 0 ? "more" : "less"} than expected`;
 }
 
-// The payout in words. Late counts from the day after late_on (payoutState).
+// The payout in words, days as "Nov 9, 2026". Late counts from the day after late_on (payoutState).
 export function payoutWords(c: Parameters<typeof payoutState>[0], today: string): string {
   const state = payoutState(c, today);
-  if (state === "received") return `Received ${c.received_on}`;
-  if (state === "late") return `Late since ${addDays(c.late_on!, 1)}`;
+  if (state === "received") return `Received ${dayWords(c.received_on!)}`;
+  if (state === "late") return `Late since ${dayWords(addDays(c.late_on!, 1))}`;
   return { not_stated: "Not stated", not_due: "Not due yet", due: "Due" }[state];
 }
 
