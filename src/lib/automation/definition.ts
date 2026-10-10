@@ -9,6 +9,10 @@ import { SUBJECT_TYPES, type SubjectType } from "./registry";
 // Spec section 3 and the amendments [A].
 export const LIMITS = { steps: 100, branches: 10, depth: 5, goals: 5, triggers: 10, waitDefaultDays: 90, waitMaxDays: 365, gotoDefault: 3, gotoMax: 20 } as const;
 
+// The largest draft or version the database stores (EN26; workflows_draft_check, workflow_versions_definition_check): 512 KB of the
+// database's text of the JSON, which puts a space after every ":" and ",", so it is longer than JSON.stringify's.
+export const DEFINITION_MAX_BYTES = 512 * 1024;
+
 // The events a goal or an event wait may name. Each task that adds an event appends it here.
 export const GOAL_EVENTS: readonly string[] = ["message.replied", "payment.received", "appointment.booked", "link.clicked", "review.received", "opportunity.stage_entered"];
 

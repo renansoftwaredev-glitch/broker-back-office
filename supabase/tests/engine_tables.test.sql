@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(37);
+select plan(46);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -43,6 +43,11 @@ insert into enrollments (client_id, workflow_id, version_id, contact_id, subject
   select v.client_id, v.workflow_id, v.id, k.id, 'contact', k.id, 't_abc123' from workflow_versions v join contacts k on k.client_id = v.client_id;
 insert into step_runs (client_id, enrollment_id, node_id, visit_no, status) select client_id, id, 'n_abc123', 1, 'done' from enrollments;
 insert into enrollment_events (client_id, enrollment_id, workflow_id, version, kind) select client_id, id, workflow_id, 1, 'started' from enrollments;
+-- a task the engine made (EN25: only the engine sets engine_key)
+insert into tasks (client_id, title, engine_key) select id, 'Engine task', 'zone:9' from clients where name = 'A';
+-- stands for an engine definer a member calls (Tasks 4, 7): owned by postgres, so current_user inside it is postgres
+create function pg_temp.engine_task(p_client bigint) returns void language sql security definer set search_path = ''
+as $$ insert into public.tasks (client_id, title, engine_key) values (p_client, 'Made by a definer', 'definer:1') $$;
 
 create temp table fx as
 select
@@ -73,6 +78,17 @@ select throws_ok($$insert into workflow_versions (client_id, workflow_id, versio
   'nobody adds a version through the API');
 select throws_ok($$insert into client_closed_days (client_id, label, starts_on, ends_on) select a, 'Xmas', '2026-12-25', '2026-12-25' from fx$$, '42501', null,
   'staff cannot add a closed day');
+-- EN26: a draft is a JSON object of at most 512 KB, measured as the database's text of it ({"n": "<x>"} is 9 bytes plus the x's)
+select throws_ok($$update workflows set draft = jsonb_build_object('n', repeat('x', 524280)) where name = 'Draft'$$, '23514', null,
+  'a draft one byte over 512 KB is refused');
+select lives_ok($$update workflows set draft = jsonb_build_object('n', repeat('x', 524279)) where name = 'Draft'$$, 'a draft of exactly 512 KB is saved');
+select throws_ok($$update workflows set draft = '[]' where name = 'Draft'$$, '23514', null, 'a draft is a JSON object');
+-- EN25: engine task keys are set by the engine only
+select throws_ok($$insert into tasks (client_id, title, engine_key) select a, 'Mine', 'approval:1:1' from fx$$, '42501', null,
+  'a member cannot make a task with an engine key');
+select throws_ok($$update tasks set engine_key = 'mine' where engine_key = 'zone:9'$$, '42501', null, 'a member cannot change an engine task''s key');
+select isnt_empty($$update tasks set done_at = now() where engine_key = 'zone:9' returning id$$, 'a member marks an engine task done');
+select lives_ok($$select pg_temp.engine_task((select a from fx))$$, 'an engine definer a member calls sets a key');
 
 -- ---------------------------------------------------------------- admin D
 reset role;
@@ -121,12 +137,15 @@ set local role service_role;
 
 select lives_ok($$insert into enrollment_events (client_id, enrollment_id, workflow_id, version, kind) select a, r, w, 1, 'step_done' from fx$$,
   'the engine role appends run history');
+select lives_ok($$insert into tasks (client_id, title, engine_key) select a, 'From the engine', 'zone:2' from fx$$, 'the engine role makes a task with a key');
 select throws_ok($$update enrollment_events set reason_code = 'x'$$, '42501', null, 'the engine role cannot edit run history');
 select throws_ok($$delete from enrollment_events$$, '42501', null, 'the engine role cannot delete run history either');
 
 -- ---------------------------------------------------------------- superuser
 reset role;
 
+-- the partitions exist from now on, however long ago the database was reset (the nightly maintenance makes them, Task 10)
+do $$ begin perform private.ensure_event_partitions(); end $$;
 insert into enrollment_events (client_id, kind, created_at) select a, 'started', now() + interval '1 month' from fx;
 select is((select tableoid::regclass::text from enrollment_events where created_at > now() + interval '20 days' limit 1),
   'private.enrollment_events_' || to_char(now() + interval '1 month', 'YYYY_MM'), 'next month''s events land in next month''s private partition');
@@ -148,6 +167,8 @@ select throws_ok($$insert into enrollments (client_id, workflow_id, version_id, 
   '23505', null, 'one live run per workflow and subject');
 select lives_ok($$insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, test) select a, w, v, k, 'contact', k, true from fx$$,
   'a test run never conflicts with a live run');
+select throws_ok($$insert into enrollments (client_id, workflow_id, subject_type, subject_id) select a, w, 'client', a from fx$$,
+  '23514', null, 'a live run has a version (only a test run of a draft may lack one)');
 select throws_ok($$insert into enrollments (client_id, workflow_id, version_id, subject_type, subject_id, test, trigger_id) select a, w, v, 'contact', k, true, 'lead' from fx$$,
   '23514', null, 'a run records a trigger id of the definition''s form (t_ and 6 to 16 letters or digits)');
 select throws_ok($$insert into enrollments (client_id, workflow_id, version_id, subject_type, subject_id, test) select a, w, v, 'deal', k, true from fx$$,
