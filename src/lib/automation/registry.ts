@@ -1,0 +1,75 @@
+// The shapes of the automation engine's actions and triggers. No server imports: client components (the builder) read this file too.
+import type { z } from "zod";
+
+// Each connector task appends its key (its specs go in catalog.ts with one spread line).
+export const CONNECTOR_KEYS = ["core", "webhooks"] as const;
+export type ConnectorKey = (typeof CONNECTOR_KEYS)[number];
+
+// What happens when a step runs twice (spec 4.3): messages and calendar events are never re-sent, Stripe and payment creates carry an
+// idempotency key, an outbound webhook is re-sent with the same webhook-id.
+export type Delivery = "internal" | "at_most_once" | "idempotent_key" | "same_id_resend";
+
+export const SUBJECT_TYPES = ["contact", "opportunity", "invoice", "appointment", "client"] as const;
+// `client` is the subject of schedule workflows such as the digest.
+export type SubjectType = (typeof SUBJECT_TYPES)[number];
+
+export type Needs = "email_provider" | "sms_provider" | "payment_provider" | "calendar_provider" | "esign_provider" | ConnectorKey;
+
+// What a failed step does without a path of its own: the run stops, goes on, or a staff task is made. (A path needs steps, so it is never a default.)
+export type OnFailMode = "stop" | "continue" | "task";
+
+// The builder draws a step's form from `fields`, so a connector's action needs no UI code.
+export type ParamField = {
+  key: string;
+  label: string;
+  input: "text" | "textarea" | "number" | "select" | "checkbox" | "stage" | "tag" | "field" | "endpoint" | "user";
+  options?: string[];
+  help?: string;
+};
+
+export type ActionSpec = {
+  kind: string;
+  connector: ConnectorKey;
+  group: "Messages" | "Records" | "Payments" | "Calendar" | "AI" | "Hand-off";
+  label: string;
+  params: z.ZodType;
+  delivery: Delivery;
+  sends?: "sms" | "email";
+  needs?: Needs;
+  defaultOnFail: OnFailMode;
+  // Params that may hold {{placeholders}}; the publish check reads them.
+  textFields?: string[];
+  fields: ParamField[];
+  // A sentence in plain words for the step card. Safe on any params, including a half-filled draft.
+  describe(params: unknown): string;
+};
+
+export type TriggerSpec = {
+  kind: string;
+  connector: ConnectorKey;
+  label: string;
+  subjects: SubjectType[];
+  params: z.ZodType;
+  // A call-event trigger (compliance gate 1).
+  call?: true;
+  // The values its events carry for {{event.<name>}}.
+  vars?: string[];
+  fields: ParamField[];
+  describe(params: unknown): string;
+};
+
+type Typed<S extends { params: z.ZodType; describe(params: unknown): string }, P> = Omit<S, "params" | "describe"> & {
+  params: z.ZodType<P>;
+  describe(params: P): string;
+};
+
+// A spec's `describe` is written for valid params (P). Whatever a draft holds, the spec we return answers with the label instead of throwing.
+const safeDescribe = <P>(spec: { label: string; params: z.ZodType<P>; describe(params: P): string }) =>
+  (raw: unknown): string => {
+    const parsed = spec.params.safeParse(raw);
+    return parsed.success ? spec.describe(parsed.data) : spec.label;
+  };
+
+// The helpers carry the params type into `describe`, so a spec is written without casts.
+export const defineAction = <P>(spec: Typed<ActionSpec, P>): ActionSpec => ({ ...spec, describe: safeDescribe(spec) });
+export const defineTrigger = <P>(spec: Typed<TriggerSpec, P>): TriggerSpec => ({ ...spec, describe: safeDescribe(spec) });

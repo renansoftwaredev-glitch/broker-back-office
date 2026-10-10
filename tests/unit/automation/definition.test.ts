@@ -1,0 +1,354 @@
+import { describe, expect, test } from "vitest";
+import {
+  findNode,
+  firstNodeId,
+  GOAL_EVENTS,
+  LIMITS,
+  newNodeId,
+  newTriggerId,
+  nextNodeId,
+  parseDefinition,
+  walkNodes,
+} from "@/lib/automation/definition";
+
+let seq = 0;
+const nid = () => `n_a${String(++seq).padStart(5, "0")}`;
+const a = (kind: string, params: unknown = {}, extra: Record<string, unknown> = {}) => ({ id: nid(), type: "action", kind, params, ...extra });
+const trig = (id = "t_new001", kind = "contact.created", params: unknown = {}) => ({ id, kind, params });
+// A workflow with one contact.created trigger (id t_new001); `extra` overrides any top-level key.
+const wf = (nodes: unknown[], extra: Record<string, unknown> = {}) => ({ schema: 1, triggers: [trig()], goals: [], nodes, ...extra });
+const tag = (name = "x") => a("add_tag", { tag: name });
+const ifElse = (id: string, branches: unknown[], elseNodes: unknown[] = []) => ({ id, type: "if_else", branches, else: elseNodes });
+const branch = (nodes: unknown[] = [], label = "B") => ({ label, when: { all: [] }, nodes });
+const errorsOf = (r: ReturnType<typeof parseDefinition>) => (r.ok ? [] : r.errors);
+
+describe("parseDefinition", () => {
+  test("a linear workflow with a wait and two actions parses strictly", () =>
+    expect(
+      parseDefinition(wf([a("add_tag", { tag: "new" }), { id: "n_wait01", type: "wait", wait: { kind: "duration", minutes: 15 } }, a("create_task", { title: "Call", due_in_hours: 1 })]), "strict").ok,
+    ).toBe(true));
+
+  test("settings default to contact, after_end, no stop on reply, no pause on closed days", () => {
+    const r = parseDefinition(wf([]), "strict");
+    expect(r.ok && r.def.settings).toEqual({ subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false });
+  });
+
+  test("settings take the values they are given and refuse unknown ones", () => {
+    const set = { subject: "opportunity", reentry: "queue", stop_on_reply: true, pause_on_closed_days: true };
+    const r = parseDefinition(wf([], { settings: set }), "strict");
+    expect(r.ok && r.def.settings).toEqual(set);
+    expect(parseDefinition(wf([], { settings: { subject: "company" } }), "draft").ok).toBe(false);
+    expect(parseDefinition(wf([], { settings: { reentry: "always" } }), "draft").ok).toBe(false);
+  });
+
+  test("the else list is required, even when empty", () => {
+    expect(parseDefinition(wf([{ id: "n_if0001", type: "if_else", branches: [branch([], "VIP")] }]), "draft").ok).toBe(false);
+    expect(parseDefinition(wf([ifElse("n_if0001", [branch([], "VIP")])]), "draft").ok).toBe(true);
+  });
+
+  test("an if_else needs one to ten branches", () => {
+    expect(parseDefinition(wf([ifElse("n_if0001", [])]), "draft").ok).toBe(false);
+    expect(parseDefinition(wf([ifElse("n_if0001", Array.from({ length: LIMITS.branches }, () => branch()))]), "strict").ok).toBe(true);
+  });
+
+  test("go_to max defaults to 3 and may not exceed 20", () => {
+    const parse = (extra: Record<string, unknown>) => parseDefinition(wf([tag(), { id: "n_goto01", type: "go_to", target: "n_a00001", ...extra }]), "strict");
+    const r = parse({});
+    expect(r.ok && r.def.nodes[1]).toMatchObject({ type: "go_to", max: 3 });
+    expect(parse({ max: 20 }).ok).toBe(true);
+    expect(parse({ max: 21 }).ok).toBe(false);
+    expect(parse({ max: 0 }).ok).toBe(false);
+  });
+
+  test("every wait gets max_days 90 by default and refuses more than 365", () => {
+    const parse = (extra: Record<string, unknown>) => parseDefinition(wf([{ id: "n_wait01", type: "wait", wait: { kind: "duration", minutes: 15 }, ...extra }]), "strict");
+    const r = parse({});
+    expect(r.ok && r.def.nodes[0]).toMatchObject({ type: "wait", max_days: 90 });
+    expect(parse({ max_days: 365 }).ok).toBe(true);
+    expect(parse({ max_days: 366 }).ok).toBe(false);
+    expect(parse({ max_days: 0 }).ok).toBe(false);
+  });
+
+  test("the four wait kinds parse and a made-up one does not", () => {
+    const wait = (w: unknown) => parseDefinition(wf([{ id: "n_wait01", type: "wait", wait: w, if_passed: "skip" }]), "strict").ok;
+    expect(wait({ kind: "until", at: "2026-12-01T09:00:00Z" })).toBe(true);
+    expect(wait({ kind: "record", field: "appointment.starts_at", offset_minutes: -1440 })).toBe(true);
+    expect(wait({ kind: "record", field: "invoice.due_on", offset_minutes: 60 })).toBe(true);
+    expect(wait({ kind: "record", field: "contact.created_at", offset_minutes: 0 })).toBe(false);
+    expect(wait({ kind: "event", event: "message.replied", on_timeout: [tag()] })).toBe(true);
+    expect(wait({ kind: "event", event: "message.replied" })).toBe(false);
+    expect(wait({ kind: "forever" })).toBe(false);
+  });
+
+  test("an approval takes a role or a person, one to 168 hours, and a timeout list", () => {
+    const approval = (extra: Record<string, unknown>) =>
+      parseDefinition(wf([{ id: "n_appr01", type: "approval", approver: { role: "owner_or_admin" }, reviews: ["reply"], timeout_hours: 24, on_timeout: [], ...extra }]), "strict").ok;
+    expect(approval({})).toBe(true);
+    expect(approval({ approver: { user_id: "5f0b1c52-0000-4000-8000-000000000001" } })).toBe(true);
+    expect(approval({ approver: { role: "staff" } })).toBe(false);
+    expect(approval({ timeout_hours: 169 })).toBe(false);
+    expect(approval({ timeout_hours: 0 })).toBe(false);
+    expect(approval({ on_timeout: undefined })).toBe(false);
+  });
+
+  test("exit and go_to nodes parse", () => expect(parseDefinition(wf([tag(), { id: "n_exit01", type: "exit" }]), "strict").ok).toBe(true));
+
+  test("an action's on_fail takes stop, continue, task or a path of steps", () => {
+    const onFail = (on_fail: unknown) => parseDefinition(wf([a("add_tag", { tag: "x" }, { on_fail })]), "strict").ok;
+    expect(onFail({ mode: "stop" })).toBe(true);
+    expect(onFail({ mode: "continue" })).toBe(true);
+    expect(onFail({ mode: "task" })).toBe(true);
+    expect(onFail({ mode: "task", title: "Check this" })).toBe(true);
+    expect(onFail({ mode: "path", nodes: [tag("y")] })).toBe(true);
+    expect(onFail({ mode: "path" })).toBe(false);
+    expect(onFail({ mode: "retry" })).toBe(false);
+  });
+
+  test.each([
+    ["101 steps", () => wf(Array.from({ length: LIMITS.steps + 1 }, () => tag())), "TOO_MANY_STEPS"],
+    ["11 branches", () => wf([ifElse("n_if0001", Array.from({ length: LIMITS.branches + 1 }, () => branch()))]), undefined],
+    ["depth 6", () => wf(nested(LIMITS.depth + 1)), "TOO_DEEP"],
+    ["6 goals", () => wf([], { goals: Array.from({ length: LIMITS.goals + 1 }, () => ({ on: "payment.received", then: { exit: true } })) }), "TOO_MANY_GOALS"],
+  ])("strict refuses %s", (_name, build, code) => {
+    const r = parseDefinition(build(), "strict");
+    expect(r.ok).toBe(false);
+    if (code) expect(errorsOf(r)[0]?.code).toBe(code);
+  });
+
+  test("strict accepts exactly the limits", () => {
+    expect(parseDefinition(wf(Array.from({ length: LIMITS.steps }, () => tag())), "strict").ok).toBe(true);
+    expect(parseDefinition(wf(nested(LIMITS.depth)), "strict").ok).toBe(true);
+    expect(parseDefinition(wf([], { goals: Array.from({ length: LIMITS.goals }, () => ({ on: "payment.received", then: { exit: true } })) }), "strict").ok).toBe(true);
+  });
+
+  test("steps are counted across branches, not only at the top", () => {
+    const sixty = () => Array.from({ length: 60 }, () => tag());
+    expect(parseDefinition(wf([...sixty(), ifElse("n_if0001", [branch(sixty())])]), "strict").ok).toBe(false);
+  });
+
+  test("draft does not check limits", () => expect(parseDefinition(wf(Array.from({ length: LIMITS.steps + 1 }, () => tag())), "draft").ok).toBe(true));
+
+  test("an unknown action or trigger kind is refused and names the node", () => {
+    const action = parseDefinition(wf([{ id: "n_bad001", type: "action", kind: "teleport", params: {} }]), "strict");
+    expect(errorsOf(action)[0]).toMatchObject({ nodeId: "n_bad001", code: "UNKNOWN_KIND" });
+    const trigger = parseDefinition(wf([], { triggers: [trig("t_bad001", "moon.landed")] }), "strict");
+    expect(errorsOf(trigger)[0]).toMatchObject({ nodeId: "t_bad001", code: "UNKNOWN_KIND" });
+    expect(parseDefinition(wf([{ id: "n_bad001", type: "action", kind: "teleport", params: {} }], { triggers: [trig("t_bad001", "moon.landed")] }), "draft").ok).toBe(true);
+  });
+
+  test("action params are checked by the registered schema in strict mode only", () => {
+    const def = wf([{ id: "n_tag0001", type: "action", kind: "add_tag", params: { tag: "" } }]);
+    expect(parseDefinition(def, "draft").ok).toBe(true);
+    const r = parseDefinition(def, "strict");
+    expect(errorsOf(r)).toHaveLength(1);
+    expect(errorsOf(r)[0]).toMatchObject({ nodeId: "n_tag0001", code: "INVALID_PARAMS" });
+    expect(errorsOf(r)[0]?.message).toBeTruthy();
+  });
+
+  test("a half-filled step is storable as a draft", () => {
+    expect(parseDefinition(wf([{ id: "n_half001", type: "action", kind: "", params: undefined }]), "draft").ok).toBe(true);
+    expect(parseDefinition(wf([{ id: "n_half001", type: "action", kind: "send_email", params: { subject: "Hi" } }]), "draft").ok).toBe(true);
+    expect(parseDefinition(wf([{ id: "n_half001", type: "action", kind: "send_email", params: { subject: "Hi" } }]), "strict").ok).toBe(false);
+  });
+
+  test("trigger params are checked by the registered schema in strict mode only", () => {
+    const def = wf([], { triggers: [trig("t_stage01", "opportunity.stage_entered", {})] });
+    expect(parseDefinition(def, "draft").ok).toBe(true);
+    expect(errorsOf(parseDefinition(def, "strict"))[0]).toMatchObject({ nodeId: "t_stage01", code: "INVALID_PARAMS" });
+    expect(parseDefinition(wf([], { triggers: [trig("t_stage01", "opportunity.stage_entered", { pipeline_key: "sales", stage_key: "won" })] }), "strict").ok).toBe(true);
+  });
+
+  test("node ids are unique across the whole tree", () => {
+    const def = wf([{ id: "n_dup0001", type: "action", kind: "add_tag", params: { tag: "x" } }, ifElse("n_if0001", [branch([{ id: "n_dup0001", type: "exit" }])])]);
+    for (const mode of ["draft", "strict"] as const) {
+      const r = parseDefinition(def, mode);
+      expect(errorsOf(r)).toEqual([expect.objectContaining({ nodeId: "n_dup0001", code: "DUPLICATE_ID" })]);
+    }
+  });
+
+  test("a node id must look like n_ and 6 to 16 lowercase letters or digits", () => {
+    for (const id of ["n_abc", "x_abcdef", "n_ABCDEF", "n_abcdefghijklmnopq", "n_abc-def"]) {
+      expect(parseDefinition(wf([{ id, type: "exit" }]), "draft").ok).toBe(false);
+    }
+    expect(parseDefinition(wf([{ id: "n_abcdef", type: "exit" }, { id: "n_abcdefghijklmnop", type: "exit" }]), "draft").ok).toBe(true);
+  });
+
+  test("content_class takes only F's four classes", () => {
+    for (const content_class of ["status", "document", "stip", "appointment"]) {
+      expect(parseDefinition(wf([a("send_sms", { body: "Hi" }, { content_class, purpose: "transactional" })]), "draft").ok).toBe(true);
+    }
+    expect(parseDefinition(wf([a("send_sms", { body: "Hi" }, { content_class: "promo" })]), "draft").ok).toBe(false);
+  });
+
+  test("purpose is marketing or transactional", () => {
+    expect(parseDefinition(wf([a("send_sms", { body: "Hi" }, { purpose: "marketing", send_anyway: true })]), "draft").ok).toBe(true);
+    expect(parseDefinition(wf([a("send_sms", { body: "Hi" }, { purpose: "internal" })]), "draft").ok).toBe(false);
+  });
+
+  test("two triggers parse; an 11th is refused; a second schedule trigger is ONE_SCHEDULE", () => {
+    const two = [trig("t_one0001"), trig("t_two0001", "contact.tag_added", { tag: "vip" })];
+    expect(parseDefinition(wf([], { triggers: two }), "strict").ok).toBe(true);
+    const eleven = Array.from({ length: LIMITS.triggers + 1 }, (_, i) => trig(`t_many${String(i).padStart(3, "0")}`));
+    expect(parseDefinition(wf([], { triggers: eleven }), "strict").ok).toBe(false);
+    expect(parseDefinition(wf([], { triggers: eleven.slice(0, LIMITS.triggers) }), "strict").ok).toBe(true);
+    expect(parseDefinition(wf([], { triggers: [] }), "draft").ok).toBe(false);
+    const schedules = [trig("t_sched01", "schedule", { daily_at: "07:00" }), trig("t_sched02", "schedule", { monthly_day: 1, at: "08:30" })];
+    const r = parseDefinition(wf([], { triggers: schedules }), "strict");
+    expect(errorsOf(r)[0]).toMatchObject({ code: "ONE_SCHEDULE", message: "A workflow can have one schedule." });
+    expect(parseDefinition(wf([], { triggers: schedules }), "draft").ok).toBe(true);
+    expect(parseDefinition(wf([], { triggers: [schedules[0], trig()] }), "strict").ok).toBe(true);
+  });
+
+  test("a schedule trigger takes a daily time or a monthly day from 1 to 28", () => {
+    const schedule = (params: unknown) => parseDefinition(wf([], { triggers: [trig("t_sched01", "schedule", params)] }), "strict").ok;
+    expect(schedule({ daily_at: "07:00" })).toBe(true);
+    expect(schedule({ daily_at: "23:59" })).toBe(true);
+    expect(schedule({ monthly_day: 28, at: "00:00" })).toBe(true);
+    expect(schedule({ daily_at: "7:00" })).toBe(false);
+    expect(schedule({ daily_at: "24:00" })).toBe(false);
+    expect(schedule({ monthly_day: 29, at: "07:00" })).toBe(false);
+    expect(schedule({ monthly_day: 0, at: "07:00" })).toBe(false);
+    expect(schedule({ monthly_day: 1 })).toBe(false);
+    expect(schedule({})).toBe(false);
+  });
+
+  test("a trigger may carry a filter in the segment grammar", () => {
+    const filtered = (filter: unknown) => parseDefinition(wf([], { triggers: [{ ...trig(), filter }] }), "strict").ok;
+    expect(filtered({ all: [{ field: "source", op: "eq", value: "web" }] })).toBe(true);
+    expect(filtered({ all: [{ field: "nonsense", op: "eq", value: "x" }] })).toBe(false);
+  });
+
+  test("trigger ids are unique and newTriggerId makes ids the schema accepts", () => {
+    const dup = parseDefinition(wf([], { triggers: [trig("t_same001"), trig("t_same001", "contact.tag_added")] }), "draft");
+    expect(errorsOf(dup)).toEqual([expect.objectContaining({ nodeId: "t_same001", code: "DUPLICATE_ID" })]);
+    expect(newTriggerId(() => 0.5)).toMatch(/^t_[a-z0-9]{6,16}$/);
+    expect(parseDefinition(wf([], { triggers: [trig(newTriggerId(() => 0.25))] }), "draft").ok).toBe(true);
+    expect(parseDefinition(wf([], { triggers: [trig("n_notatrigger")] }), "draft").ok).toBe(false);
+  });
+
+  test("goals name an event and then exit or go to a step", () => {
+    const goals = (g: unknown) => parseDefinition(wf([tag()], { goals: g }), "strict").ok;
+    expect(goals([{ on: "payment.received", then: { exit: true } }, { on: "message.replied", then: { go_to: "n_a00001" } }])).toBe(true);
+    expect(goals([{ on: "payment.received", then: { exit: false } }])).toBe(false);
+    expect(goals([{ on: "payment.received" }])).toBe(false);
+  });
+
+  test("a goal or event wait may name the goal events", () => {
+    expect(GOAL_EVENTS).toEqual(["message.replied", "payment.received", "appointment.booked", "link.clicked", "review.received", "opportunity.stage_entered"]);
+  });
+
+  test("unknown keys, a wrong schema number and non-objects are refused", () => {
+    expect(parseDefinition(wf([], { schema: 2 }), "draft").ok).toBe(false);
+    expect(parseDefinition(wf([], { surprise: true }), "draft").ok).toBe(false);
+    expect(parseDefinition(wf([{ id: "n_exit01", type: "exit", surprise: 1 }]), "draft").ok).toBe(false);
+    for (const junk of [null, undefined, 7, "workflow", [], {}]) expect(parseDefinition(junk, "draft").ok).toBe(false);
+  });
+
+  test("a structure error names the step it sits in", () => {
+    const r = parseDefinition(wf([ifElse("n_if0001", [branch([{ id: "n_inner01", type: "go_to", target: "n_a00001", max: 99 }])])]), "draft");
+    expect(errorsOf(r)[0]).toMatchObject({ nodeId: "n_inner01", code: "INVALID_STRUCTURE" });
+  });
+
+  test("it never throws, and caps the errors it returns", () => {
+    let deep: unknown = [];
+    for (let i = 0; i < 50_000; i++) deep = [{ id: "n_deep001", type: "if_else", branches: [{ label: "B", when: { all: [] }, nodes: deep }], else: [] }];
+    expect(() => parseDefinition(wf(deep as unknown[]), "draft")).not.toThrow();
+    const many = Array.from({ length: 500 }, () => ({ id: "bad", type: "exit" }));
+    expect(errorsOf(parseDefinition(wf(many), "draft")).length).toBeLessThanOrEqual(50);
+  });
+
+  test("the parsed definition keeps params exactly as given", () => {
+    const params = { tag: "vip", extra: "kept for the executor to refuse" };
+    const r = parseDefinition(wf([{ id: "n_keep001", type: "action", kind: "add_tag", params }]), "draft");
+    expect(r.ok && r.def.nodes[0]).toMatchObject({ params });
+  });
+});
+
+describe("tree helpers", () => {
+  // a1, an if_else (branch [x1, x2], else [e1]), a2 (on_fail path [p1, p2]), an event wait (on_timeout [t1]), an approval (on_timeout [q1]), last
+  const tree = () => {
+    const def = parseDefinition(
+      wf([
+        { id: "n_aone001", type: "action", kind: "add_tag", params: { tag: "a" } },
+        ifElse("n_if00001", [branch([{ id: "n_xone001", type: "exit" }, { id: "n_xtwo001", type: "exit" }], "One")], [{ id: "n_eone001", type: "exit" }]),
+        { id: "n_atwo001", type: "action", kind: "add_tag", params: { tag: "b" }, on_fail: { mode: "path", nodes: [{ id: "n_pone001", type: "exit" }, { id: "n_ptwo001", type: "exit" }] } },
+        { id: "n_wait001", type: "wait", wait: { kind: "event", event: "message.replied", on_timeout: [{ id: "n_tone001", type: "exit" }] } },
+        { id: "n_appr001", type: "approval", approver: { role: "owner_or_admin" }, reviews: [], timeout_hours: 24, on_timeout: [{ id: "n_qone001", type: "exit" }] },
+        { id: "n_last001", type: "exit" },
+      ]),
+      "draft",
+    );
+    if (!def.ok) throw new Error(JSON.stringify(def.errors));
+    return def.def;
+  };
+
+  test("nextNodeId: a branch rejoins after its if_else, an on_fail path rejoins after its action, the last node ends", () => {
+    const def = tree();
+    const next = (id: string) => nextNodeId(def, id);
+    expect(next("n_aone001")).toBe("n_if00001");
+    expect(next("n_if00001")).toBe("n_atwo001");
+    expect(next("n_xone001")).toBe("n_xtwo001");
+    expect(next("n_xtwo001")).toBe("n_atwo001");
+    expect(next("n_eone001")).toBe("n_atwo001");
+    expect(next("n_atwo001")).toBe("n_wait001");
+    expect(next("n_pone001")).toBe("n_ptwo001");
+    expect(next("n_ptwo001")).toBe("n_wait001");
+    expect(next("n_tone001")).toBe("n_appr001");
+    expect(next("n_qone001")).toBe("n_last001");
+    expect(next("n_last001")).toBeNull();
+    expect(next("n_missing1")).toBeNull();
+  });
+
+  test("nextNodeId: a branch at the end of a nested list climbs to the next node that exists", () => {
+    const r = parseDefinition(wf([ifElse("n_out0001", [branch([ifElse("n_in00001", [branch([{ id: "n_leaf001", type: "exit" }])])])])]), "draft");
+    if (!r.ok) throw new Error("fixture");
+    expect(nextNodeId(r.def, "n_leaf001")).toBeNull();
+    const r2 = parseDefinition(wf([ifElse("n_out0001", [branch([ifElse("n_in00001", [branch([{ id: "n_leaf001", type: "exit" }])])])]), { id: "n_after01", type: "exit" }]), "draft");
+    if (!r2.ok) throw new Error("fixture");
+    expect(nextNodeId(r2.def, "n_leaf001")).toBe("n_after01");
+  });
+
+  test("walkNodes lists every node in document order with its depth and list", () => {
+    expect(walkNodes(tree()).map(({ node, depth, listPath }) => [node.id, depth, listPath])).toEqual([
+      ["n_aone001", 0, "nodes"],
+      ["n_if00001", 0, "nodes"],
+      ["n_xone001", 1, "nodes[1].branches[0].nodes"],
+      ["n_xtwo001", 1, "nodes[1].branches[0].nodes"],
+      ["n_eone001", 1, "nodes[1].else"],
+      ["n_atwo001", 0, "nodes"],
+      ["n_pone001", 1, "nodes[2].on_fail.nodes"],
+      ["n_ptwo001", 1, "nodes[2].on_fail.nodes"],
+      ["n_wait001", 0, "nodes"],
+      ["n_tone001", 1, "nodes[3].wait.on_timeout"],
+      ["n_appr001", 0, "nodes"],
+      ["n_qone001", 1, "nodes[4].on_timeout"],
+      ["n_last001", 0, "nodes"],
+    ]);
+  });
+
+  test("findNode and firstNodeId", () => {
+    const def = tree();
+    expect(findNode(def, "n_ptwo001")).toMatchObject({ id: "n_ptwo001", type: "exit" });
+    expect(findNode(def, "n_missing1")).toBeUndefined();
+    expect(firstNodeId(def)).toBe("n_aone001");
+    expect(firstNodeId({ ...def, nodes: [] })).toBeNull();
+  });
+});
+
+describe("ids", () => {
+  test("newNodeId makes ids the schema accepts", () => {
+    expect(newNodeId(() => 0.5)).toMatch(/^n_[a-z0-9]{6,16}$/);
+    for (const edge of [0, 0.999999999, 1]) expect(newNodeId(() => edge)).toMatch(/^n_[a-z0-9]{6,16}$/);
+    for (let i = 0; i < 200; i++) expect(newNodeId()).toMatch(/^n_[a-z0-9]{6,16}$/);
+    expect(parseDefinition(wf([{ id: newNodeId(), type: "exit" }]), "draft").ok).toBe(true);
+  });
+
+  test("random ids do not repeat in practice", () => expect(new Set(Array.from({ length: 1000 }, () => newNodeId())).size).toBe(1000));
+});
+
+// `levels` if_else nodes inside each other, with one action at the bottom: the action sits `levels` lists deep.
+function nested(levels: number): unknown[] {
+  let inner: unknown[] = [tag()];
+  for (let i = 0; i < levels; i++) inner = [ifElse(nid(), [branch(inner)])];
+  return inner;
+}

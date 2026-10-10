@@ -1,0 +1,280 @@
+// The one registry of what a workflow can do and what can start it: the core specs, plus one spread line per connector.
+// Records and stages are named by key, never by id, so a definition is portable across clients and packs.
+import { z } from "zod";
+import { type ActionSpec, type ConnectorKey, defineAction, defineTrigger, type TriggerSpec } from "./registry";
+
+const text = (what: string, max: number) => z.string().trim().min(1, `Enter ${what}`).max(max, `Use ${max} characters or fewer`);
+const key = (what: string) => z.string().trim().min(1, `Choose ${what}`);
+const userId = z.guid("Choose a person"); // guid, not uuid: a fixture user like 1111…1111 is a real member id
+const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 07:00");
+
+const clip = (value: string, max = 40) => (value.length > max ? `${value.slice(0, max)}…` : value);
+const clock = (hhmm: string) => {
+  const [h = 0, m = 0] = hhmm.split(":").map(Number);
+  return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+};
+const inHours = (hours: number) => {
+  if (hours === 0) return "now";
+  if (hours % 24 === 0) return `in ${hours / 24} ${hours === 24 ? "day" : "days"}`;
+  return `in ${hours} ${hours === 1 ? "hour" : "hours"}`;
+};
+const who = (to: "owners_and_admins" | { user_id: string }) => (to === "owners_and_admins" ? "the owners and admins" : "one team member");
+
+const placeholders = "You can use values like {{contact.first_name}}.";
+
+const coreActions: ActionSpec[] = [
+  defineAction({
+    kind: "send_email",
+    connector: "core",
+    group: "Messages",
+    label: "Send email",
+    params: z.strictObject({ subject: text("a subject", 200), body: text("the message", 10_000) }),
+    delivery: "at_most_once",
+    sends: "email",
+    needs: "email_provider",
+    defaultOnFail: "task",
+    textFields: ["subject", "body"],
+    fields: [
+      { key: "subject", label: "Subject", input: "text", help: placeholders },
+      { key: "body", label: "Message", input: "textarea", help: placeholders },
+    ],
+    describe: ({ subject }) => `Send the email "${clip(subject)}"`,
+  }),
+  defineAction({
+    kind: "send_sms",
+    connector: "core",
+    group: "Messages",
+    label: "Send text",
+    params: z.strictObject({ body: text("the message", 1_600) }),
+    delivery: "at_most_once",
+    sends: "sms",
+    needs: "sms_provider",
+    defaultOnFail: "task",
+    textFields: ["body"],
+    fields: [{ key: "body", label: "Message", input: "textarea", help: placeholders }],
+    describe: ({ body }) => `Send the text "${clip(body)}"`,
+  }),
+  defineAction({
+    kind: "internal_notice",
+    connector: "core",
+    group: "Messages",
+    label: "Notify the team",
+    params: z.strictObject({ to: z.union([z.literal("owners_and_admins"), z.strictObject({ user_id: userId })], "Choose who to tell") }),
+    delivery: "at_most_once", // the staff email is never sent twice; the task is keyed by the step
+    defaultOnFail: "stop",
+    fields: [{ key: "to", label: "Who to tell", input: "user", help: "A team member, or the owners and admins." }],
+    describe: ({ to }) => `Create a task and email ${who(to)}`,
+  }),
+  defineAction({
+    kind: "create_task",
+    connector: "core",
+    group: "Records",
+    label: "Create a task",
+    params: z.strictObject({ title: text("a title", 200), due_in_hours: z.number().int("Use a whole number of hours").min(0, "Use 0 or more hours").max(8_760, "Use a year or less").optional() }),
+    delivery: "internal",
+    defaultOnFail: "stop",
+    textFields: ["title"],
+    fields: [
+      { key: "title", label: "Task", input: "text", help: placeholders },
+      { key: "due_in_hours", label: "Due in (hours)", input: "number", help: "Leave empty to make it due when the step runs." },
+    ],
+    describe: ({ title, due_in_hours }) => `Create the task "${clip(title)}"${due_in_hours === undefined ? "" : `, due ${inHours(due_in_hours)}`}`,
+  }),
+  defineAction({
+    kind: "add_stage_checklist",
+    connector: "core",
+    group: "Records",
+    label: "Add the stage's checklist",
+    params: z.strictObject({}),
+    delivery: "internal",
+    defaultOnFail: "stop",
+    fields: [],
+    describe: () => "Add the checklist of the deal's stage as tasks",
+  }),
+  defineAction({
+    kind: "add_note",
+    connector: "core",
+    group: "Records",
+    label: "Add a note",
+    params: z.strictObject({ text: text("a note", 5_000) }),
+    delivery: "internal",
+    defaultOnFail: "stop",
+    textFields: ["text"],
+    fields: [{ key: "text", label: "Note", input: "textarea", help: placeholders }],
+    describe: ({ text: note }) => `Add the note "${clip(note)}"`,
+  }),
+  defineAction({
+    kind: "add_tag",
+    connector: "core",
+    group: "Records",
+    label: "Add a tag",
+    params: z.strictObject({ tag: text("a tag", 50) }),
+    delivery: "internal",
+    defaultOnFail: "stop",
+    fields: [{ key: "tag", label: "Tag", input: "tag" }],
+    describe: ({ tag }) => `Add the tag "${tag}"`,
+  }),
+  defineAction({
+    kind: "remove_tag",
+    connector: "core",
+    group: "Records",
+    label: "Remove a tag",
+    params: z.strictObject({ tag: text("a tag", 50) }),
+    delivery: "internal",
+    defaultOnFail: "stop",
+    fields: [{ key: "tag", label: "Tag", input: "tag" }],
+    describe: ({ tag }) => `Remove the tag "${tag}"`,
+  }),
+  defineAction({
+    kind: "set_field",
+    connector: "core",
+    group: "Records",
+    label: "Set a field",
+    params: z.strictObject({ object: z.enum(["contact", "opportunity"], "Choose contact or deal"), key: key("a field"), value: text("a value", 1_000) }),
+    delivery: "internal",
+    defaultOnFail: "stop",
+    textFields: ["value"],
+    fields: [
+      { key: "object", label: "Record", input: "select", options: ["contact", "opportunity"] },
+      { key: "key", label: "Field", input: "field" },
+      { key: "value", label: "Value", input: "text", help: placeholders },
+    ],
+    describe: ({ object, key: field, value }) => `Set ${field} on the ${object === "opportunity" ? "deal" : "contact"} to "${clip(value)}"`,
+  }),
+  defineAction({
+    kind: "move_stage",
+    connector: "core",
+    group: "Records",
+    label: "Move the deal to a stage",
+    params: z.strictObject({ pipeline_key: key("a pipeline"), stage_key: key("a stage") }),
+    delivery: "internal",
+    defaultOnFail: "stop",
+    fields: [
+      { key: "pipeline_key", label: "Pipeline", input: "stage" },
+      { key: "stage_key", label: "Stage", input: "stage" },
+    ],
+    describe: ({ pipeline_key, stage_key }) => `Move the deal to ${stage_key} in the ${pipeline_key} pipeline`,
+  }),
+  defineAction({
+    kind: "create_deal",
+    connector: "core",
+    group: "Records",
+    label: "Create a deal",
+    params: z
+      .strictObject({
+        name: text("a name", 200),
+        pipeline_key: key("a pipeline").optional(),
+        stage_key: key("a stage").optional(),
+        value_cents: z.number().int("Use whole cents").min(0, "Use 0 or more").max(100_000_000_000, "That is too large").optional(),
+      })
+      .refine((p) => !p.stage_key || p.pipeline_key, { error: "A stage needs its pipeline", path: ["stage_key"] }),
+    delivery: "internal",
+    defaultOnFail: "stop",
+    textFields: ["name"],
+    fields: [
+      { key: "name", label: "Deal name", input: "text", help: placeholders },
+      { key: "pipeline_key", label: "Pipeline (optional)", input: "stage", help: "Empty uses the client's first pipeline." },
+      { key: "stage_key", label: "Stage (optional)", input: "stage", help: "Empty uses the pipeline's first stage." },
+      { key: "value_cents", label: "Value in cents (optional)", input: "number" },
+    ],
+    describe: ({ name, pipeline_key, stage_key }) => `Create the deal "${clip(name)}"${pipeline_key ? ` in the ${pipeline_key} pipeline` : ""}${stage_key ? `, stage ${stage_key}` : ""}`,
+  }),
+  defineAction({
+    kind: "assign_owner",
+    connector: "core",
+    group: "Records",
+    label: "Assign an owner",
+    params: z.strictObject({ user_id: userId }),
+    delivery: "internal",
+    defaultOnFail: "stop",
+    fields: [{ key: "user_id", label: "Owner", input: "user" }],
+    describe: () => "Make one team member the owner",
+  }),
+];
+
+const coreTriggers: TriggerSpec[] = [
+  defineTrigger({
+    kind: "contact.created",
+    connector: "core",
+    label: "Contact created",
+    subjects: ["contact"],
+    params: z.strictObject({}),
+    fields: [],
+    describe: () => "A contact is created",
+  }),
+  defineTrigger({
+    kind: "contact.tag_added",
+    connector: "core",
+    label: "Tag added",
+    subjects: ["contact"],
+    params: z.strictObject({ tag: text("a tag", 50).optional() }),
+    fields: [{ key: "tag", label: "Only this tag (optional)", input: "tag", help: "Empty starts it for any tag." }],
+    describe: ({ tag }) => (tag ? `The tag "${tag}" is added to a contact` : "Any tag is added to a contact"),
+  }),
+  defineTrigger({
+    kind: "contact.tag_removed",
+    connector: "core",
+    label: "Tag removed",
+    subjects: ["contact"],
+    params: z.strictObject({ tag: text("a tag", 50).optional() }),
+    fields: [{ key: "tag", label: "Only this tag (optional)", input: "tag", help: "Empty starts it for any tag." }],
+    describe: ({ tag }) => (tag ? `The tag "${tag}" is removed from a contact` : "Any tag is removed from a contact"),
+  }),
+  defineTrigger({
+    kind: "opportunity.stage_entered",
+    connector: "core",
+    label: "Deal entered a stage",
+    subjects: ["opportunity"],
+    params: z.strictObject({ pipeline_key: key("a pipeline"), stage_key: key("a stage").optional() }),
+    fields: [
+      { key: "pipeline_key", label: "Pipeline", input: "stage" },
+      { key: "stage_key", label: "Stage (optional)", input: "stage", help: "Empty starts it for any stage of the pipeline." },
+    ],
+    describe: ({ pipeline_key, stage_key }) => (stage_key ? `A deal enters the stage ${stage_key} in the ${pipeline_key} pipeline` : `A deal enters any stage of the ${pipeline_key} pipeline`),
+  }),
+  defineTrigger({
+    kind: "task.completed",
+    connector: "core",
+    label: "Task completed",
+    subjects: ["contact", "opportunity"],
+    params: z.strictObject({}),
+    fields: [],
+    describe: () => "A task is marked done",
+  }),
+  defineTrigger({
+    kind: "schedule",
+    connector: "core",
+    label: "On a schedule",
+    subjects: ["client"],
+    params: z.union([z.strictObject({ daily_at: time }), z.strictObject({ monthly_day: z.number().int().min(1).max(28), at: time })], "Pick a time every day, or a day of the month (1 to 28) and a time"),
+    fields: [
+      { key: "daily_at", label: "Every day at (HH:MM)", input: "text" },
+      { key: "monthly_day", label: "Or on this day of the month (1 to 28)", input: "number" },
+      { key: "at", label: "At (HH:MM), with the day of the month", input: "text" },
+    ],
+    describe: (p) => ("daily_at" in p ? `Every day at ${clock(p.daily_at)}` : `On day ${p.monthly_day} of every month at ${clock(p.at)}`),
+  }),
+  defineTrigger({
+    kind: "manual",
+    connector: "core",
+    label: "Started from a contact",
+    subjects: ["contact"],
+    params: z.strictObject({}),
+    fields: [],
+    describe: () => "You start it from a contact",
+  }),
+];
+
+// One spread line per connector: ...webhookActions (Task 11), and so on.
+export const ACTIONS: ActionSpec[] = [...coreActions];
+export const TRIGGERS: TriggerSpec[] = [...coreTriggers];
+
+export const actionSpec = (kind: string): ActionSpec | undefined => ACTIONS.find((spec) => spec.kind === kind);
+export const triggerSpec = (kind: string): TriggerSpec | undefined => TRIGGERS.find((spec) => spec.kind === kind);
+
+// Every action, marked with whether its connector is connected. An unconnected action stays in the list so a draft can still hold it.
+// Core needs no connection; with no set given everything counts as connected.
+export const listActions = (connected?: Set<ConnectorKey>): (ActionSpec & { connected: boolean })[] =>
+  ACTIONS.map((spec) => ({ ...spec, connected: !connected || spec.connector === "core" || connected.has(spec.connector) }));
+
+export const listTriggers = (): TriggerSpec[] => [...TRIGGERS];

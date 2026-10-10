@@ -1,0 +1,276 @@
+// The workflow definition: the JSON a workflow is stored as, its zod schema, `parseDefinition`, and the helpers that walk the tree.
+// No server imports: the builder (a client component) reads this file too.
+import { z } from "zod";
+import type { ContentClass } from "@/lib/funding/templates";
+import { type SegmentFilter, segmentFilterSchema } from "@/lib/segments/schema";
+import { actionSpec, triggerSpec } from "./catalog";
+import { SUBJECT_TYPES, type SubjectType } from "./registry";
+
+// Spec section 3 and the amendments [A].
+export const LIMITS = { steps: 100, branches: 10, depth: 5, goals: 5, triggers: 10, waitDefaultDays: 90, waitMaxDays: 365, gotoDefault: 3, gotoMax: 20 } as const;
+
+// The events a goal or an event wait may name. Each task that adds an event appends it here.
+export const GOAL_EVENTS: readonly string[] = ["message.replied", "payment.received", "appointment.booked", "link.clicked", "review.received", "opportunity.stage_entered"];
+
+export type OnFail = { mode: "stop" } | { mode: "continue" } | { mode: "task"; title?: string } | { mode: "path"; nodes: WorkflowNode[] };
+
+type Wait =
+  | { kind: "duration"; minutes: number }
+  | { kind: "until"; at: string }
+  | { kind: "record"; field: "appointment.starts_at" | "invoice.due_on"; offset_minutes: number }
+  | { kind: "event"; event: string; on_timeout: WorkflowNode[] };
+
+// Every new node type that holds lists of nodes also gets a case in `childLists` below.
+export type WorkflowNode =
+  | { id: string; type: "action"; kind: string; params: unknown; on_fail?: OnFail; purpose?: "marketing" | "transactional"; content_class?: ContentClass; send_anyway?: boolean }
+  | { id: string; type: "wait"; wait: Wait; max_days: number; if_passed?: "continue" | "skip" | "exit" }
+  | { id: string; type: "if_else"; branches: { label: string; when: SegmentFilter; nodes: WorkflowNode[] }[]; else: WorkflowNode[] }
+  | { id: string; type: "go_to"; target: string; max: number }
+  | { id: string; type: "exit" }
+  | { id: string; type: "approval"; approver: { role: "owner_or_admin" } | { user_id: string }; reviews: string[]; timeout_hours: number; on_timeout: WorkflowNode[] };
+
+export type WorkflowTrigger = { id: string; kind: string; params: unknown; filter?: SegmentFilter };
+
+export type WorkflowDefinition = {
+  schema: 1;
+  triggers: WorkflowTrigger[];
+  settings: { subject: SubjectType; reentry: "never" | "after_end" | "queue"; stop_on_reply: boolean; pause_on_closed_days: boolean };
+  goals: { on: string; then: { exit: true } | { go_to: string } }[];
+  nodes: WorkflowNode[];
+};
+
+export type PublishError = { nodeId: string | null; code: string; message: string };
+
+// ---- Schemas: structure and value ranges. Registered kinds, params and the tree-wide limits are strict mode's (below).
+
+const nodeId = z.string().regex(/^n_[a-z0-9]{6,16}$/, "A step id is n_ and 6 to 16 lowercase letters or digits");
+const triggerId = z.string().regex(/^t_[a-z0-9]{6,16}$/, "A trigger id is t_ and 6 to 16 lowercase letters or digits");
+
+// `Record<ContentClass, true>` fails to compile when F adds or drops a class, so this list cannot drift from `ContentClass`.
+const CONTENT_CLASSES: Record<ContentClass, true> = { status: true, document: true, stip: true, appointment: true };
+const contentClass = z.custom<ContentClass>((value) => typeof value === "string" && Object.hasOwn(CONTENT_CLASSES, value), "Choose a message type");
+
+// The node schema refers to itself through these getters, so a list of nodes is made on first use, once.
+let nodeListSchema: z.ZodType<WorkflowNode[]> | undefined;
+const nodeList = (): z.ZodType<WorkflowNode[]> => (nodeListSchema ??= z.array(nodeSchema));
+
+const onFailSchema: z.ZodType<OnFail> = z.discriminatedUnion("mode", [
+  z.strictObject({ mode: z.literal("stop") }),
+  z.strictObject({ mode: z.literal("continue") }),
+  z.strictObject({ mode: z.literal("task"), title: z.string().optional() }),
+  z.strictObject({
+    mode: z.literal("path"),
+    get nodes(): z.ZodType<WorkflowNode[]> {
+      return nodeList();
+    },
+  }),
+]);
+
+const maxMinutes = LIMITS.waitMaxDays * 24 * 60;
+const waitSchema: z.ZodType<Wait> = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("duration"), minutes: z.number().int().min(1, "Wait at least a minute").max(maxMinutes, `Wait at most ${LIMITS.waitMaxDays} days`) }),
+  z.strictObject({ kind: z.literal("until"), at: z.string() }),
+  z.strictObject({
+    kind: z.literal("record"),
+    field: z.enum(["appointment.starts_at", "invoice.due_on"]),
+    offset_minutes: z.number().int().min(-maxMinutes).max(maxMinutes),
+  }),
+  z.strictObject({
+    kind: z.literal("event"),
+    event: z.string(),
+    get on_timeout(): z.ZodType<WorkflowNode[]> {
+      return nodeList();
+    },
+  }),
+]);
+
+const nodeSchema: z.ZodType<WorkflowNode> = z.discriminatedUnion("type", [
+  z.strictObject({
+    id: nodeId,
+    type: z.literal("action"),
+    kind: z.string(),
+    params: z.unknown(),
+    on_fail: onFailSchema.optional(),
+    purpose: z.enum(["marketing", "transactional"]).optional(),
+    content_class: contentClass.optional(),
+    send_anyway: z.boolean().optional(),
+  }),
+  z.strictObject({
+    id: nodeId,
+    type: z.literal("wait"),
+    wait: waitSchema,
+    max_days: z.number().int().min(1, "A wait lasts at least 1 day").max(LIMITS.waitMaxDays, `A wait can last at most ${LIMITS.waitMaxDays} days`).default(LIMITS.waitDefaultDays),
+    if_passed: z.enum(["continue", "skip", "exit"]).optional(),
+  }),
+  z.strictObject({
+    id: nodeId,
+    type: z.literal("if_else"),
+    branches: z
+      .array(
+        z.strictObject({
+          label: z.string(),
+          when: segmentFilterSchema,
+          get nodes(): z.ZodType<WorkflowNode[]> {
+            return nodeList();
+          },
+        }),
+      )
+      .min(1, "An if/else needs at least one branch")
+      .max(LIMITS.branches, `An if/else can have at most ${LIMITS.branches} branches`),
+    get else(): z.ZodType<WorkflowNode[]> {
+      return nodeList();
+    },
+  }),
+  z.strictObject({
+    id: nodeId,
+    type: z.literal("go_to"),
+    target: z.string(),
+    max: z.number().int().min(1, "Go back at least once").max(LIMITS.gotoMax, `Go back at most ${LIMITS.gotoMax} times`).default(LIMITS.gotoDefault),
+  }),
+  z.strictObject({ id: nodeId, type: z.literal("exit") }),
+  z.strictObject({
+    id: nodeId,
+    type: z.literal("approval"),
+    approver: z.union([z.strictObject({ role: z.literal("owner_or_admin") }), z.strictObject({ user_id: z.string() })]),
+    reviews: z.array(z.string()),
+    timeout_hours: z.number().int().min(1, "Wait at least an hour").max(168, "Wait at most 168 hours"),
+    get on_timeout(): z.ZodType<WorkflowNode[]> {
+      return nodeList();
+    },
+  }),
+]);
+
+const settingsSchema = z.strictObject({
+  subject: z.enum(SUBJECT_TYPES).default("contact"),
+  reentry: z.enum(["never", "after_end", "queue"]).default("after_end"),
+  stop_on_reply: z.boolean().default(false),
+  pause_on_closed_days: z.boolean().default(false),
+});
+
+const definitionSchema: z.ZodType<WorkflowDefinition> = z.strictObject({
+  schema: z.literal(1),
+  triggers: z
+    .array(z.strictObject({ id: triggerId, kind: z.string(), params: z.unknown(), filter: segmentFilterSchema.optional() }))
+    .min(1, "A workflow needs a trigger")
+    .max(LIMITS.triggers, `A workflow can have at most ${LIMITS.triggers} triggers`),
+  settings: settingsSchema.prefault({}),
+  goals: z.array(z.strictObject({ on: z.string(), then: z.union([z.strictObject({ exit: z.literal(true) }), z.strictObject({ go_to: z.string() })]) })).default([]),
+  nodes: z.array(nodeSchema),
+});
+
+// ---- Tree helpers
+
+type Entry = { node: WorkflowNode; depth: number; listPath: string; next: string | null };
+
+// The lists a node holds, with their path under the node.
+const childLists = (node: WorkflowNode): [string, WorkflowNode[]][] => {
+  switch (node.type) {
+    case "action":
+      return node.on_fail?.mode === "path" ? [[".on_fail.nodes", node.on_fail.nodes]] : [];
+    case "wait":
+      return node.wait.kind === "event" ? [[".wait.on_timeout", node.wait.on_timeout]] : [];
+    case "if_else":
+      return [...node.branches.map((branch, i): [string, WorkflowNode[]] => [`.branches[${i}].nodes`, branch.nodes]), [".else", node.else]];
+    case "approval":
+      return [[".on_timeout", node.on_timeout]];
+    default:
+      return [];
+  }
+};
+
+// Document order. `next` is the node after this one in its list; at the end of a list it is the node after the list's parent, so a
+// branch, an on_fail path or a timeout list rejoins the main line, and null ends the workflow.
+const entries = (list: WorkflowNode[], listPath: string, depth: number, after: string | null, out: Entry[] = []): Entry[] => {
+  list.forEach((node, i) => {
+    const next = list[i + 1]?.id ?? after;
+    out.push({ node, depth, listPath, next });
+    for (const [suffix, children] of childLists(node)) entries(children, `${listPath}[${i}]${suffix}`, depth + 1, next, out);
+  });
+  return out;
+};
+
+// `depth` is 0 for the top list and grows by one inside each branch, path or timeout list. `listPath` locates the list the node sits in,
+// such as "nodes[2].branches[0].nodes" or "nodes[1].else".
+export const walkNodes = (def: Pick<WorkflowDefinition, "nodes">): { node: WorkflowNode; depth: number; listPath: string }[] =>
+  entries(def.nodes, "nodes", 0, null).map(({ node, depth, listPath }) => ({ node, depth, listPath }));
+
+export const findNode = (def: Pick<WorkflowDefinition, "nodes">, id: string): WorkflowNode | undefined => entries(def.nodes, "nodes", 0, null).find((entry) => entry.node.id === id)?.node;
+
+export const firstNodeId = (def: Pick<WorkflowDefinition, "nodes">): string | null => def.nodes[0]?.id ?? null;
+
+export const nextNodeId = (def: Pick<WorkflowDefinition, "nodes">, id: string): string | null => entries(def.nodes, "nodes", 0, null).find((entry) => entry.node.id === id)?.next ?? null;
+
+const ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
+const randomId = (prefix: string, random: () => number) => prefix + Array.from({ length: 10 }, () => ID_ALPHABET[Math.floor(random() * ID_ALPHABET.length) % ID_ALPHABET.length]).join("");
+export const newNodeId = (random: () => number = Math.random): string => randomId("n_", random);
+export const newTriggerId = (random: () => number = Math.random): string => randomId("t_", random);
+
+// ---- parseDefinition
+
+const MAX_ERRORS = 50;
+
+// The id of the step (or trigger) an issue sits in: the last object with a string `id` on the way down the issue's path.
+function idAt(raw: unknown, path: PropertyKey[]): string | null {
+  let found: string | null = null;
+  let current: unknown = raw;
+  for (const part of [...path, undefined]) {
+    if (typeof current !== "object" || current === null) break;
+    const id = (current as { id?: unknown }).id;
+    if (typeof id === "string") found = id;
+    if (part !== undefined) current = (current as Record<PropertyKey, unknown>)[part];
+  }
+  return found;
+}
+
+function duplicateIds(def: WorkflowDefinition): PublishError[] {
+  const seen = new Set<string>();
+  const errors: PublishError[] = [];
+  for (const id of [...def.triggers.map((trigger) => trigger.id), ...walkNodes(def).map(({ node }) => node.id)]) {
+    if (seen.has(id)) errors.push({ nodeId: id, code: "DUPLICATE_ID", message: "Two steps share the same id." });
+    else seen.add(id);
+  }
+  return errors;
+}
+
+// A kind that is registered, with params its schema accepts.
+function kindErrors(id: string, what: "step" | "trigger", kind: string, spec: { params: z.ZodType } | undefined, params: unknown): PublishError[] {
+  if (!spec) return [{ nodeId: id, code: "UNKNOWN_KIND", message: kind ? `The ${what} "${kind}" is not available.` : `Choose what this ${what} does.` }];
+  const result = spec.params.safeParse(params);
+  return result.success ? [] : [{ nodeId: id, code: "INVALID_PARAMS", message: result.error.issues[0]?.message ?? "Check this step's settings." }];
+}
+
+// Workflow-wide errors first, so the first error is the one that explains the most.
+function strictErrors(def: WorkflowDefinition): PublishError[] {
+  const errors: PublishError[] = [];
+  if (def.triggers.filter((trigger) => trigger.kind === "schedule").length > 1) errors.push({ nodeId: null, code: "ONE_SCHEDULE", message: "A workflow can have one schedule." });
+  if (def.goals.length > LIMITS.goals) errors.push({ nodeId: null, code: "TOO_MANY_GOALS", message: `A workflow can have at most ${LIMITS.goals} goals.` });
+  const all = walkNodes(def);
+  if (all.length > LIMITS.steps) errors.push({ nodeId: null, code: "TOO_MANY_STEPS", message: `A workflow can have at most ${LIMITS.steps} steps.` });
+  const tooDeep = all.find(({ depth }) => depth > LIMITS.depth);
+  if (tooDeep) errors.push({ nodeId: tooDeep.node.id, code: "TOO_DEEP", message: `Steps can sit at most ${LIMITS.depth} levels deep.` });
+  for (const trigger of def.triggers) errors.push(...kindErrors(trigger.id, "trigger", trigger.kind, triggerSpec(trigger.kind), trigger.params));
+  for (const { node } of all) if (node.type === "action") errors.push(...kindErrors(node.id, "step", node.kind, actionSpec(node.kind), node.params));
+  return errors;
+}
+
+// `draft` checks structure only (node types, ids, nesting, the else list, 1 to 10 triggers with unique ids), so a half-filled step can be
+// saved. `strict` also checks the limits, that every kind is registered with params its schema accepts, and at most one schedule.
+// The returned definition has defaults filled in; a step's `params` stay exactly as given.
+export function parseDefinition(raw: unknown, mode: "draft" | "strict"): { ok: true; def: WorkflowDefinition } | { ok: false; errors: PublishError[] } {
+  try {
+    const parsed = definitionSchema.safeParse(raw);
+    if (!parsed.success) {
+      const errors = parsed.error.issues.slice(0, MAX_ERRORS).map((issue) => ({
+        nodeId: idAt(raw, issue.path),
+        code: "INVALID_STRUCTURE",
+        message: issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message,
+      }));
+      return { ok: false, errors };
+    }
+    const errors = [...duplicateIds(parsed.data), ...(mode === "strict" ? strictErrors(parsed.data) : [])];
+    return errors.length ? { ok: false, errors: errors.slice(0, MAX_ERRORS) } : { ok: true, def: parsed.data };
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error; // a stack overflow: a tree nested far past any limit
+    return { ok: false, errors: [{ nodeId: null, code: "INVALID_STRUCTURE", message: "This workflow is nested too deeply to read." }] };
+  }
+}
