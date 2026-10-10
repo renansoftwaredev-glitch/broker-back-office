@@ -331,12 +331,40 @@ describe("every step-function call follows EN43 (EN45)", () => {
     expect(db.call("engine_hold")).toMatchObject({ p_reason: "TRANSIENT", p_attempt: 1, p_release: false, p_detail: { code: "40001" } });
   });
 
-  test("a finish the database could not take holds without freeing the step, so the next claim settles it as unknown", async () => {
+  test("a finish the database could not take leaves the step begun: the error goes up and nothing ends the run (EN45b)", async () => {
     call.next = () => Promise.resolve({ status: "done" });
     const db = stub({ engine_finish: () => ({ error: { code: "57P01" } }) });
-    await runStep(context(db.db, [outside("n_call0001")]));
-    expect(db.names()).toEqual(["engine_begin", "engine_finish", "engine_hold"]);
-    expect(db.call("engine_hold")).toMatchObject({ p_reason: "TRANSIENT", p_release: false });
+    await expect(runStep(context(db.db, [outside("n_call0001")]))).rejects.toMatchObject({ name: "DbError", code: "57P01" });
+    expect(db.names()).toEqual(["engine_begin", "engine_finish"]);
+  });
+
+  test("at the ladder's last rung, a done send whose finish fails 40001 never ends the run, so a Retry cannot send it again", async () => {
+    const db = stub({ engine_finish: () => ({ error: { code: "40001" } }) });
+    await expect(runStep(context(db.db, [mail("n_mail0001"), after], { attempt: 6, first_failed_at: iso(NOW - 3_600_000) }))).rejects.toMatchObject({ code: "40001" });
+    expect(db.names()).toEqual(["engine_begin", "engine_finish"]);
+  });
+
+  test("a step run taken up after a crash whose finish fails is left for the next claim too", async () => {
+    const db = stub({ engine_finish: () => ({ error: { code: "40001" } }) }, { id: 77, status: "started", error_code: null });
+    await expect(runStep(context(db.db, [mail("n_mail0001"), after]))).rejects.toMatchObject({ code: "40001" });
+    expect(db.names()).toEqual(["engine_finish"]);
+  });
+
+  test("a provider's own spelling of a code is recorded as UNEXPECTED, so the unknown outcome is kept and the run goes on", async () => {
+    // engine_finish refuses an error code outside ^[A-Z0-9_]{1,64}$ (22023), as the database does
+    const db = stub({ engine_finish: (args) => (/^[A-Z0-9_]{1,64}$/.test(String(args.p_error_code ?? "OK")) ? {} : { error: { code: "22023" } }) });
+    const ctx = context(db.db, [mail("n_mail0001"), after]);
+    await runStep({ ...ctx, providers: { email: { send: () => Promise.reject(new ProviderError("twilio-30003", 500, true, null)) } } });
+    expect(db.names()).toEqual(["engine_begin", "engine_finish"]);
+    expect(db.call("engine_finish")).toMatchObject({ p_status: "unknown", p_error_code: "UNEXPECTED", p_next: { node_id: "n_after001" } });
+  });
+
+  test("lines held for work that failed are dropped: a goal whose stop fails 40001 holds, and writes no goal line", async () => {
+    const db = stub({ engine_stop: () => ({ error: { code: "40001" } }) });
+    await runStep(context(db.db, [tag("n_tag00001")], { wait: { fired: "link.clicked", event_id: 5 } }, { goals: [{ on: "link.clicked", then: { exit: true } }] }));
+    expect(db.names()).toEqual(["engine_stop", "engine_hold"]);
+    expect(db.call("engine_hold")).toMatchObject({ p_reason: "TRANSIENT", p_attempt: 1 });
+    expect(db.lines).toEqual([]);
   });
 
   test("a refusal from a follow-up call ends the run failed with its code", async () => {
@@ -371,10 +399,10 @@ describe("every step-function call follows EN43 (EN45)", () => {
       const blocked = { data: { go: false, decision: "block", reason: "NO_CONSENT", fallback: "email", first_sms: false } };
       const db = stub({ engine_begin: (_args, n) => (n === 1 ? blocked : {}) }, null, { code: "23514" });
       const text: WorkflowNode = { id: "n_text0001", type: "action", kind: "send_sms", params: { body: "Set.", email_fallback: { subject: "Set", body: "Set." } }, purpose: "transactional" };
-      await runStep(context(db.db, [text, after]));
-      // not engine_begin's refusal (that would make the on_fail task); the write's own code ends the run, and nothing was sent
-      expect(db.names()).toEqual(["engine_begin", "engine_begin", "engine_stop"]);
-      expect(db.call("engine_stop")).toMatchObject({ p_status: "failed", p_reason: "23514" });
+      // not engine_begin's refusal (that would make the on_fail task): the email's step is begun, so the error goes up and the next
+      // claim settles it (EN45b); nothing was sent and nothing ends the run
+      await expect(runStep(context(db.db, [text, after]))).rejects.toMatchObject({ name: "DbError", code: "23514" });
+      expect(db.names()).toEqual(["engine_begin", "engine_begin"]);
       expect(email.send).not.toHaveBeenCalled();
     } finally {
       spec.params = original;

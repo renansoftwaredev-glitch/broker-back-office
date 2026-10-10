@@ -121,6 +121,11 @@ const at = (ctx: RunContext) => ({ ...lease(ctx), p_node_id: ctx.run.node_id, p_
 type Line = { kind: string; reason: string | null; detail: Detail };
 const held = new WeakMap<RunContext, Line[]>();
 
+// A step begun (engine_begin went, or a "started" step run was taken up) whose outcome is not recorded yet. While a step is open, a
+// database error never ends the run (EN45b): the error goes up, the lease runs out, and the next claim settles the step from its step run
+// (unknown for a send), so a person's Retry can never send it a second time.
+const open = new WeakSet<RunContext>();
+
 function line(ctx: RunContext, kind: string, reason: string | null, detail: Detail = {}) {
   held.set(ctx, [...(held.get(ctx) ?? []), { kind, reason, detail }]);
 }
@@ -156,8 +161,12 @@ const stop = (ctx: RunContext, status: "failed" | "exited", reason: string | nul
   leased(ctx, "engine_stop", { p_status: status, p_reason: reason, p_detail: detail });
 
 // false: the outcome is recorded but the lease is gone (EN37); stop working this run.
-const finish = (ctx: RunContext, stepRunId: number, status: "done" | "failed" | "unknown", providerRef: string | null, code: string | null, next: Next | null) =>
-  leased(ctx, "engine_finish", { p_step_run_id: stepRunId, p_status: status, p_provider_ref: providerRef, p_error_code: code, p_next: next });
+async function finish(ctx: RunContext, stepRunId: number, status: "done" | "failed" | "unknown", providerRef: string | null, code: string | null, next: Next | null) {
+  const done = await call<boolean>(ctx, "engine_finish", { ...lease(ctx), p_step_run_id: stepRunId, p_status: status, p_provider_ref: providerRef, p_error_code: code, p_next: next });
+  open.delete(ctx); // the outcome is recorded, with or without the lease (EN37)
+  if (done) await flush(ctx);
+  return done;
+}
 
 // engine_begin, or the database's answer per EN43 (null: the step was handled, retried or failed).
 async function begin(ctx: StepContext, node: ActionNode, spec: ActionSpec, provider: string, send: Json, channel?: "sms" | "email"): Promise<Begun | null> {
@@ -169,6 +178,7 @@ async function begin(ctx: StepContext, node: ActionNode, spec: ActionSpec, provi
     return null;
   }
   // outside the try: a history line that cannot be written after go is not engine_begin refusing the step
+  if ("go" in begun && begun.go) open.add(ctx);
   if (!("applied" in begun)) await flush(ctx);
   return begun;
 }
@@ -190,7 +200,9 @@ async function stepAt(ctx: StepContext, visitNo = ctx.run.visit_no): Promise<Ste
 async function settle(ctx: StepContext, visitNo = ctx.run.visit_no) {
   if (ctx.run.node_id === null) return;
   const step = await stepAt(ctx, visitNo);
-  if (step?.status === "started") await finish(ctx, step.id, "unknown", null, "INTERRUPTED", null);
+  if (step?.status !== "started") return;
+  open.add(ctx);
+  await finish(ctx, step.id, "unknown", null, "INTERRUPTED", null);
 }
 
 // ---------------------------------------------------------------- failures
@@ -272,12 +284,14 @@ async function refused(ctx: RunContext, error: unknown, failStep?: (code: string
   await hold(ctx, iso(ctx.now + delay), "TRANSIENT", { attempt: ctx.run.attempt + 1, detail: { code: state } });
 }
 
-// Every database error a step meets ends here, whichever call raised it (EN45).
+// Every database error a step meets ends here, whichever call raised it (EN45), except while a begun step's outcome is unrecorded
+// (EN45b): then it goes up and the next claim settles the step. Lines held for the work that failed are dropped.
 async function guarded(ctx: RunContext, work: () => Promise<void>) {
   try {
     await work();
   } catch (error) {
-    if (!(error instanceof DbError)) throw error;
+    held.delete(ctx); // lines for work that did not happen
+    if (!(error instanceof DbError) || open.has(ctx)) throw error;
     await refused(ctx, error);
   }
 }
@@ -492,6 +506,7 @@ async function runInternal(ctx: StepContext, node: ActionNode, spec: ActionSpec,
 async function resumeStep(ctx: StepContext, node: ActionNode, spec: ActionSpec, existing: StepRow, again?: (stepRunId: number) => Promise<void>) {
   const next = nextNodeId(ctx.def, node.id);
   if (existing.status === "started") {
+    open.add(ctx);
     if (spec.delivery === "at_most_once" || !again) return void (await finish(ctx, existing.id, "unknown", null, "INTERRUPTED", { node_id: next }));
     return again(existing.id);
   }
@@ -527,7 +542,8 @@ async function runExecutor(ctx: StepContext, node: ActionNode, spec: ActionSpec,
 // A provider's failure by class (spec 4.5). Only the code is kept or logged.
 async function providerFailed(ctx: StepContext, node: ActionNode, spec: ActionSpec, stepRunId: number, provider: string, error: unknown, channel?: "sms" | "email") {
   const { run } = ctx;
-  const code = error instanceof ProviderError ? error.code : "UNEXPECTED";
+  // only a code engine_finish takes (^[A-Z0-9_]{1,64}$): a provider's own spelling such as twilio-30003 would make the record fail
+  const code = error instanceof ProviderError && isCode(error.code) ? error.code : "UNEXPECTED";
   ctx.log.error("engine: a provider call failed", { code, runId: run.id, nodeId: node.id, clientId: run.client_id });
   switch (classify(error, spec.delivery)) {
     case "permanent":
