@@ -11,7 +11,7 @@ import { isStatusOnly } from "./content";
 import { parseDefinition, type WorkflowDefinition } from "./definition";
 import { DbError, ProviderError } from "./errors";
 import { publishErrors } from "./publish-check";
-import { type ClientFacts, failureCode, runStep } from "./step";
+import { type ClientFacts, failRun, failureCode, runStep } from "./step";
 
 // R46 budget, spec 4.2: the cron tick's budget, the kick's, runs claimed per round, events matched per round (the matcher takes at most
 // 50 a call, Task 7).
@@ -113,9 +113,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
       const version = run.version_id === null ? null : await once(versions, run.version_id, () => readVersion(db, run.version_id!));
       if (!version) {
         log.error("engine: a run's version does not read", { code: "INVALID_DEFINITION", runId: run.id, clientId: run.client_id });
-        const { error } = await db.rpc("engine_stop", { p_enrollment_id: run.id, p_lock: run.locked_until!, p_status: "failed", p_reason: "INVALID_DEFINITION", p_detail: {} });
-        if (error) throw dbError("stop the run", error);
-        return;
+        return await failRun({ db, run, now: now(), random }, "INVALID_DEFINITION");
       }
       await runStep({ db, run, def: version.def, now: now(), random, demo: client.demo, statusOnly: isStatusOnly(client.packKey), providers, post, log, client, version: version.number });
     } catch (error) {

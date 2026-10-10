@@ -10,7 +10,7 @@ import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definiti
 import { ProviderError } from "@/lib/automation/errors";
 import { EXECUTORS } from "@/lib/automation/executors";
 import { defineAction } from "@/lib/automation/registry";
-import { runStep, type StepContext } from "@/lib/automation/step";
+import { failRun, runStep, type StepContext } from "@/lib/automation/step";
 import type { Tables } from "@/lib/database.types";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 
@@ -19,10 +19,11 @@ const LEASE = "2026-10-12T15:02:00.000000+00:00";
 const iso = (ms: number) => new Date(ms).toISOString();
 
 type Answer = { data?: unknown; error?: { code: string } };
-type StepRow = { id: number; status: string; error_code: string | null };
+type StepRow = { id: number; status: string; error_code: string | null; visit_no?: number };
 
-// A ScopedDb that answers each step function from `answers` (else a success), and records the calls and the history lines written.
-function stub(answers: Record<string, (args: Record<string, unknown>) => Answer> = {}, stepRow: StepRow | null = null) {
+// A ScopedDb that answers each step function from `answers` (else a success; `n` counts that function's calls from 1), and records the
+// calls and the history lines written. `stepRow` is the step run at its visit (else at any visit); `historyError` fails history writes.
+function stub(answers: Record<string, (args: Record<string, unknown>, n: number) => Answer> = {}, stepRow: StepRow | null = null, historyError: { code: string } | null = null) {
   const rpcs: { name: string; args: Record<string, unknown> }[] = [];
   const lines: { kind: string; reason_code: string | null; detail: unknown }[] = [];
   const success: Record<string, unknown> = {
@@ -33,20 +34,37 @@ function stub(answers: Record<string, (args: Record<string, unknown>) => Answer>
     engine_closed_until: null,
     engine_begin: { go: true, step_run_id: 7, message_id: null, first_sms: false, to: "ana@example.test" },
   };
-  const rows = (data: unknown) => {
-    const chain = { eq: () => chain, order: () => chain, limit: () => chain, maybeSingle: async () => ({ data, error: null }), single: async () => ({ data, error: null }) };
+  const rows = (table: string) => {
+    const filters: Record<string, unknown> = {};
+    const data = () => {
+      if (table === "contacts") return { first_name: "Ana" };
+      if (table !== "step_runs" || !stepRow) return null;
+      return stepRow.visit_no === undefined || filters.visit_no === stepRow.visit_no ? stepRow : null;
+    };
+    const chain = {
+      eq: (column: string, value: unknown) => {
+        filters[column] = value;
+        return chain;
+      },
+      order: () => chain,
+      limit: () => chain,
+      maybeSingle: async () => ({ data: data(), error: null }),
+      single: async () => ({ data: data(), error: null }),
+    };
     return chain;
   };
   const db = {
     rpc: async (name: string, args: Record<string, unknown>) => {
       rpcs.push({ name, args });
-      const answer = answers[name]?.(args);
+      const answer = answers[name]?.(args, rpcs.filter((r) => r.name === name).length);
       if (answer?.error) return { data: null, error: answer.error };
       return { data: answer && "data" in answer ? answer.data : success[name], error: null };
     },
-    select: (table: string) => rows(table === "step_runs" ? stepRow : table === "contacts" ? { first_name: "Ana" } : null),
+    select: (table: string) => rows(table),
     insert: async (table: string, inserted: unknown) => {
-      if (table === "enrollment_events") lines.push(...([inserted].flat() as (typeof lines)[number][]));
+      if (table !== "enrollment_events") return { error: null };
+      if (historyError) return { error: historyError };
+      lines.push(...([inserted].flat() as (typeof lines)[number][]));
       return { error: null };
     },
     update: () => ({ eq: async () => ({ error: null }) }),
@@ -56,8 +74,9 @@ function stub(answers: Record<string, (args: Record<string, unknown>) => Answer>
   return { db: db as unknown as ScopedDb, rpcs, lines, call, names: () => rpcs.map((r) => r.name) };
 }
 
-const settings = { email_provider: "gmail" } as Tables<"messaging_settings">;
+const settings = { email_provider: "gmail", sms_provider: "twilio" } as Tables<"messaging_settings">;
 const email = { send: vi.fn(async () => ({ providerId: "p-1" })) };
+const sms = { send: vi.fn(async () => ({ providerId: "p-2" })) };
 
 function context(db: ScopedDb, nodes: WorkflowNode[], run: Partial<Tables<"enrollments">> = {}, extra: Partial<WorkflowDefinition> = {}): StepContext {
   const def: WorkflowDefinition = {
@@ -75,7 +94,7 @@ function context(db: ScopedDb, nodes: WorkflowNode[], run: Partial<Tables<"enrol
     random: () => 0,
     demo: false,
     statusOnly: false,
-    providers: { email },
+    providers: { email, sms },
     post: async () => ({ status: 200 }),
     log: { error: vi.fn() },
     version: 1,
@@ -301,4 +320,72 @@ describe("history lines and waits", () => {
     await runStep({ ...context(db.db, [pause, after], waiting(NOW + 600_000, NOW)), now: NOW + 3_600_000 });
     expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_wait0001", next_run_at: iso(NOW + 600_000) } });
   });
+});
+
+describe("every step-function call follows EN43 (EN45)", () => {
+  test("a pass from a follow-up call climbs the ladder: a wait's own step", async () => {
+    const db = stub({ engine_apply: () => ({ error: { code: "40001" } }) });
+    const pause: WorkflowNode = { id: "n_wait0001", type: "wait", wait: { kind: "duration", minutes: 60 }, max_days: 90 };
+    await runStep(context(db.db, [pause, after]));
+    expect(db.names()).toEqual(["engine_apply", "engine_hold"]);
+    expect(db.call("engine_hold")).toMatchObject({ p_reason: "TRANSIENT", p_attempt: 1, p_release: false, p_detail: { code: "40001" } });
+  });
+
+  test("a finish the database could not take holds without freeing the step, so the next claim settles it as unknown", async () => {
+    call.next = () => Promise.resolve({ status: "done" });
+    const db = stub({ engine_finish: () => ({ error: { code: "57P01" } }) });
+    await runStep(context(db.db, [outside("n_call0001")]));
+    expect(db.names()).toEqual(["engine_begin", "engine_finish", "engine_hold"]);
+    expect(db.call("engine_hold")).toMatchObject({ p_reason: "TRANSIENT", p_release: false });
+  });
+
+  test("a refusal from a follow-up call ends the run failed with its code", async () => {
+    const db = stub({ engine_apply: (_args, n) => ({ error: { code: n === 1 ? "23514" : "23503" } }) });
+    await runStep(context(db.db, [{ ...tag("n_tag00001"), on_fail: { mode: "task" } } as WorkflowNode, after]));
+    expect(db.names()).toEqual(["engine_apply", "engine_apply", "engine_stop"]);
+    expect(db.call("engine_stop")).toMatchObject({ p_status: "failed", p_reason: "23503" });
+  });
+
+  test("an on_fail title with a card-like number makes the task with the number masked", async () => {
+    const db = stub({ engine_apply: (_args, n) => (n === 1 ? { error: { code: "23514" } } : {}) });
+    await runStep(context(db.db, [{ ...tag("n_tag00001"), on_fail: { mode: "task", title: "Call 4111 1111 1111 1111 back" } } as WorkflowNode, after]));
+    const task = db.rpcs.filter((r) => r.name === "engine_apply")[1]?.args;
+    expect(task).toMatchObject({ p_effect: { kind: "task_create", title: "Call [removed] back" } });
+  });
+
+  test("a run whose version cannot be read fails closed, and its stop follows EN43 too", async () => {
+    const db = stub({ engine_stop: () => ({ error: { code: "40001" } }) });
+    const { run } = context(db.db, [tag("n_tag00001")]);
+    await failRun({ db: db.db, run, now: NOW, random: () => 0 }, "INVALID_DEFINITION");
+    expect(db.names()).toEqual(["engine_stop", "engine_hold"]);
+    expect(db.call("engine_hold")).toMatchObject({ p_reason: "TRANSIENT", p_attempt: 1 });
+  });
+
+  test("a history line that cannot be written after engine_begin goes is not a refusal of the send", async () => {
+    // a text the gate blocks, then its email fallback: the "blocked" line is written once the email's engine_begin answers
+    const spec = ACTIONS.find((a) => a.kind === "send_sms")!;
+    const original = spec.params;
+    spec.params = z.strictObject({ body: z.string(), email_fallback: z.strictObject({ subject: z.string(), body: z.string() }).optional() });
+    try {
+      email.send.mockClear();
+      const blocked = { data: { go: false, decision: "block", reason: "NO_CONSENT", fallback: "email", first_sms: false } };
+      const db = stub({ engine_begin: (_args, n) => (n === 1 ? blocked : {}) }, null, { code: "23514" });
+      const text: WorkflowNode = { id: "n_text0001", type: "action", kind: "send_sms", params: { body: "Set.", email_fallback: { subject: "Set", body: "Set." } }, purpose: "transactional" };
+      await runStep(context(db.db, [text, after]));
+      // not engine_begin's refusal (that would make the on_fail task); the write's own code ends the run, and nothing was sent
+      expect(db.names()).toEqual(["engine_begin", "engine_begin", "engine_stop"]);
+      expect(db.call("engine_stop")).toMatchObject({ p_status: "failed", p_reason: "23514" });
+      expect(email.send).not.toHaveBeenCalled();
+    } finally {
+      spec.params = original;
+    }
+  });
+});
+
+test("a person's Skip settles a send interrupted at the visit before it as unknown (M8)", async () => {
+  const db = stub({ engine_finish: () => ({ data: false }) }, { id: 77, status: "started", error_code: null, visit_no: 3 });
+  await runStep(context(db.db, [mail("n_mail0001"), after], { wait: { skip: true }, visit_no: 4 }));
+  expect(db.names()).toEqual(["engine_finish", "engine_apply"]);
+  expect(db.call("engine_finish")).toMatchObject({ p_step_run_id: 77, p_status: "unknown", p_error_code: "INTERRUPTED", p_next: null });
+  expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
 });

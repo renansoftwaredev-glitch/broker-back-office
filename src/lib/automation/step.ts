@@ -54,6 +54,9 @@ const SMS_MAX = 1_600;
 const RATE_LIMIT_FLOOR_MS = 30_000; // a Retry-After of 0 (or a few ms) never makes a tight loop
 const NONE: Effect = { kind: "none" };
 
+// What the step-function helpers need: run.ts stops a run whose version cannot be read with these alone.
+type RunContext = Pick<StepContext, "db" | "run" | "now" | "random"> & { version?: number };
+
 type Next = { node_id: string | null; next_run_at?: string; wait?: Json; goto?: { node: string; count: number }; vars?: Record<string, string> };
 type Detail = Record<string, string | number | null>;
 type Texts = { subject?: string; body: string };
@@ -103,87 +106,90 @@ export const stepKey = (run: Pick<Tables<"enrollments">, "id" | "node_id" | "vis
 // piece of broken braces is the author's text, and could hold anything (a /d/ link), so it is left out (M5).
 const keyDetail = (key: string): Detail => (/^[a-z]+\.[A-Za-z0-9_]{1,60}$/.test(key) ? { key } : {});
 
-async function call<T>(ctx: StepContext, name: string, args: Record<string, unknown>): Promise<T> {
+async function call<T>(ctx: RunContext, name: string, args: Record<string, unknown>): Promise<T> {
   const { data, error } = await ctx.db.rpc(name as "engine_apply", args as never);
   if (error) throw new DbError(name, error.code);
   return data as T;
 }
 
-const lease = ({ run }: StepContext) => ({ p_enrollment_id: run.id, p_lock: run.locked_until });
-const at = (ctx: StepContext) => ({ ...lease(ctx), p_node_id: ctx.run.node_id, p_visit_no: ctx.run.visit_no });
+const lease = ({ run }: RunContext) => ({ p_enrollment_id: run.id, p_lock: run.locked_until });
+const at = (ctx: RunContext) => ({ ...lease(ctx), p_node_id: ctx.run.node_id, p_visit_no: ctx.run.visit_no });
 
 // History lines the executor writes itself (goal, waiting, resumed, branch, skipped, blocked, step_failed). Each is held until the next
 // step-function call that needs the lease succeeds, then written; if that call finds the lease gone it is dropped, so a run another
 // executor took over never gets a line for a step this one did not take (M3). Strings are masked and cut like any detail (carry 14).
 type Line = { kind: string; reason: string | null; detail: Detail };
-const held = new WeakMap<StepContext, Line[]>();
+const held = new WeakMap<RunContext, Line[]>();
 
-function line(ctx: StepContext, kind: string, reason: string | null, detail: Detail = {}) {
+function line(ctx: RunContext, kind: string, reason: string | null, detail: Detail = {}) {
   held.set(ctx, [...(held.get(ctx) ?? []), { kind, reason, detail }]);
 }
 
-async function flush(ctx: StepContext) {
+async function flush(ctx: RunContext) {
   const lines = held.get(ctx);
   if (!lines) return;
   held.delete(ctx);
   const { run } = ctx;
   const mask = (detail: Detail) => Object.fromEntries(Object.entries(detail).map(([key, value]) => [key, typeof value === "string" ? stripSensitive(value).text.slice(0, 200) : value]));
-  const rows = lines.map((l) => ({ enrollment_id: run.id, workflow_id: run.workflow_id, version: ctx.version, node_id: run.node_id, kind: l.kind, reason_code: l.reason, detail: mask(l.detail), test: run.test }));
+  const rows = lines.map((l) => ({ enrollment_id: run.id, workflow_id: run.workflow_id, version: ctx.version ?? null, node_id: run.node_id, kind: l.kind, reason_code: l.reason, detail: mask(l.detail), test: run.test }));
   const { error } = await ctx.db.insert("enrollment_events", rows);
   if (error) throw new DbError("write the run history", error.code);
 }
 
 // true when applied; false when the lease is gone or the run paused at its visit limit: nothing more for this run.
-async function apply(ctx: StepContext, effect: Effect, next: Next): Promise<boolean> {
+async function apply(ctx: RunContext, effect: Effect, next: Next): Promise<boolean> {
   const applied = (await call<{ applied?: boolean }>(ctx, "engine_apply", { ...at(ctx), p_effect: effect, p_next: next })).applied === true;
   if (applied) await flush(ctx);
   return applied;
 }
 
-async function leased(ctx: StepContext, name: "engine_hold" | "engine_stop" | "engine_finish", args: Record<string, unknown>): Promise<boolean> {
+async function leased(ctx: RunContext, name: "engine_hold" | "engine_stop" | "engine_finish", args: Record<string, unknown>): Promise<boolean> {
   const done = await call<boolean>(ctx, name, { ...lease(ctx), ...args });
   if (done) await flush(ctx);
   return done;
 }
 
-const hold = (ctx: StepContext, until: string, reason: string, opts: { attempt?: number; detail?: Detail; release?: boolean } = {}) =>
+const hold = (ctx: RunContext, until: string, reason: string, opts: { attempt?: number; detail?: Detail; release?: boolean } = {}) =>
   leased(ctx, "engine_hold", { p_until: until, p_reason: reason, p_detail: opts.detail ?? {}, p_attempt: opts.attempt ?? ctx.run.attempt, p_release: opts.release ?? false });
 
-const stop = (ctx: StepContext, status: "failed" | "exited", reason: string | null, detail: Detail = {}) =>
+const stop = (ctx: RunContext, status: "failed" | "exited", reason: string | null, detail: Detail = {}) =>
   leased(ctx, "engine_stop", { p_status: status, p_reason: reason, p_detail: detail });
 
 // false: the outcome is recorded but the lease is gone (EN37); stop working this run.
-const finish = (ctx: StepContext, stepRunId: number, status: "done" | "failed" | "unknown", providerRef: string | null, code: string | null, next: Next | null) =>
+const finish = (ctx: RunContext, stepRunId: number, status: "done" | "failed" | "unknown", providerRef: string | null, code: string | null, next: Next | null) =>
   leased(ctx, "engine_finish", { p_step_run_id: stepRunId, p_status: status, p_provider_ref: providerRef, p_error_code: code, p_next: next });
 
 // engine_begin, or the database's answer per EN43 (null: the step was handled, retried or failed).
 async function begin(ctx: StepContext, node: ActionNode, spec: ActionSpec, provider: string, send: Json, channel?: "sms" | "email"): Promise<Begun | null> {
+  let begun: Begun;
   try {
-    const begun = await call<Begun>(ctx, "engine_begin", { ...at(ctx), p_provider: provider, p_send: send });
-    if (!("applied" in begun)) await flush(ctx);
-    return begun;
+    begun = await call<Begun>(ctx, "engine_begin", { ...at(ctx), p_provider: provider, p_send: send });
   } catch (error) {
-    await refused(ctx, node, spec, error, channel);
+    await refused(ctx, error, (code) => fail(ctx, node, spec, code, {}, { channel }));
     return null;
   }
+  // outside the try: a history line that cannot be written after go is not engine_begin refusing the step
+  if (!("applied" in begun)) await flush(ctx);
+  return begun;
 }
 
-async function stepAt(ctx: StepContext): Promise<StepRow | null> {
+async function stepAt(ctx: StepContext, visitNo = ctx.run.visit_no): Promise<StepRow | null> {
   const { data, error } = await ctx.db
     .select("step_runs", "id, status, error_code")
     .eq("enrollment_id", ctx.run.id)
     .eq("node_id", ctx.run.node_id)
-    .eq("visit_no", ctx.run.visit_no)
+    .eq("visit_no", visitNo)
     .maybeSingle();
   if (error) throw new DbError("read the step", error.code);
   return data as StepRow | null;
 }
 
 // A send begun under an earlier lease and never recorded (a crash) is settled as unknown before the run leaves its step by a reply, a
-// goal or a person's Skip, so no message stays "sending" (it is never sent again; M8).
-async function settle(ctx: StepContext) {
+// goal or a person's Skip, so no message stays "sending" (it is never sent again; M8). A Skip has already moved the run to the next
+// visit, so its step run is the one before; engine_finish then records the outcome and answers false (another visit), which is fine.
+async function settle(ctx: StepContext, visitNo = ctx.run.visit_no) {
   if (ctx.run.node_id === null) return;
-  const step = await stepAt(ctx);
+  const step = await stepAt(ctx, visitNo);
   if (step?.status === "started") await finish(ctx, step.id, "unknown", null, "INTERRUPTED", null);
 }
 
@@ -248,24 +254,42 @@ async function fail(ctx: StepContext, node: ActionNode, spec: ActionSpec, code: 
   const next = nextNodeId(def, node.id);
   if (mode === "continue") return void (await apply(ctx, NONE, { node_id: next }));
   if (mode === "path") return void (await apply(ctx, NONE, { node_id: (onFail.mode === "path" && onFail.nodes[0]?.id) || next }));
-  const title = ("title" in onFail && onFail.title?.trim()) || failureTitle(spec, code, detail, opts.channel);
+  // masked: tasks refuse a sensitive number (CR020), which would fail this step again on every claim
+  const title = stripSensitive(("title" in onFail && onFail.title?.trim()) || failureTitle(spec, code, detail, opts.channel)).text;
   await apply(ctx, { kind: "task_create", title, due_at: iso(ctx.now) }, { node_id: next });
 }
 
-// A database error from engine_apply or engine_begin, per EN43: a pass waits on the ladder (then the dead letter), a stall goes up, a
-// refusal is a permanent failure with its code. An error that is not the database's goes up too.
-async function refused(ctx: StepContext, node: ActionNode, spec: ActionSpec, error: unknown, channel?: "sms" | "email") {
+// A database error from a step-function call, per EN43 (EN45: every call): a pass waits on the ladder (then the dead letter), a stall
+// goes up, a refusal fails the step with its code: through the step's on_fail when `failStep` is given (its own effect, its begin), else
+// the run fails. An error that is not the database's goes up too. Nothing here frees a begun step (no p_release): a send whose outcome
+// was not recorded stays begun, and the next claim settles it as unknown.
+async function refused(ctx: RunContext, error: unknown, failStep?: (code: string) => Promise<void>) {
   const state = sqlState(error);
   if (!state || verdict(state) === "stall") throw error;
-  if (verdict(state) === "permanent") return fail(ctx, node, spec, state, {}, { channel });
+  if (verdict(state) === "permanent") return failStep ? failStep(state) : void (await stop(ctx, "failed", state));
   const delay = retryDelayMs(ctx.run.attempt, ms(ctx.run.first_failed_at), ctx.now, ctx.random);
   if (delay === null) return void (await stop(ctx, "failed", state));
   await hold(ctx, iso(ctx.now + delay), "TRANSIENT", { attempt: ctx.run.attempt + 1, detail: { code: state } });
 }
 
+// Every database error a step meets ends here, whichever call raised it (EN45).
+async function guarded(ctx: RunContext, work: () => Promise<void>) {
+  try {
+    await work();
+  } catch (error) {
+    if (!(error instanceof DbError)) throw error;
+    await refused(ctx, error);
+  }
+}
+
+/** A run whose version cannot be read fails closed; its stop follows EN43 like any step-function call. */
+export const failRun = (ctx: RunContext, code: string) => guarded(ctx, async () => void (await stop(ctx, "failed", code)));
+
 // ---------------------------------------------------------------- the step
 
-export async function runStep(ctx: StepContext): Promise<void> {
+export const runStep = (ctx: StepContext): Promise<void> => guarded(ctx, () => step(ctx));
+
+async function step(ctx: StepContext): Promise<void> {
   const { run, def } = ctx;
   const wait = objectOf(run.wait) as RunWait;
 
@@ -278,7 +302,7 @@ export async function runStep(ctx: StepContext): Promise<void> {
   if (!node) return void (await stop(ctx, "failed", "INVALID_DEFINITION"));
   // a person's Skip (Task 4 wrote its "skipped" line, EN27)
   if (wait.skip) {
-    await settle(ctx);
+    await settle(ctx, run.visit_no - 1);
     return void (await apply(ctx, NONE, { node_id: nextNodeId(def, node.id) }));
   }
   const goal = typeof wait.fired === "string" ? def.goals.find((g) => g.on === wait.fired) : undefined;
@@ -457,7 +481,7 @@ async function runInternal(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   try {
     await apply(ctx, buildEffect(node.kind, values, loaded.record, ctx.now), { node_id: nextNodeId(ctx.def, node.id) });
   } catch (error) {
-    await refused(ctx, node, spec, error);
+    await refused(ctx, error, (code) => fail(ctx, node, spec, code));
   }
 }
 
