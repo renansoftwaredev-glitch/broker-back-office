@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(80);
+select plan(85);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -297,7 +297,7 @@ select is((select payload from private.automation_events where id = (select hook
 
 -- ---------------------------------------------------------------- one bad event does not stop the batch (m4); subjects of the client (m6)
 insert into private.automation_events (client_id, kind, source, external_id, subject_type, subject_id, contact_id, payload)
-  select a, v.kind, 'test', v.ext, 'contact', x3, x3, '{"match": {}}' from fx cross join (values ('probe.bad', 'bad-1'), ('probe.good', 'good-1')) v (kind, ext);
+  select a, v.kind, 'test', v.ext, 'contact', x3, x3, '{"match": {}, "vars": {"note": "kept"}}' from fx cross join (values ('probe.bad', 'bad-1'), ('probe.good', 'good-1')) v (kind, ext);
 -- a deal of client P named as the subject of an event of client A
 set local engine.bulk = on;
 insert into pipelines (client_id, key, name) select p, 'sales', 'Sales' from fx;
@@ -310,6 +310,8 @@ select engine_event_add(a, 'opportunity.stage_entered', 'test', 'cross-1', 'oppo
 select is(pg_temp.match(), 1, 'one bad event does not stop the batch');
 select is((select error_code || ':' || (processed_at is not null) from private.automation_events where external_id = 'bad-1'), '23514:true',
   'an event no run can be made from is marked processed with the reason');
+select is((select payload from private.automation_events where external_id = 'bad-1'), '{"match": {}, "vars": {"note": "kept"}}',
+  'an event set aside keeps its payload (masked already) for a person to look at');
 select is((select count(*) from enrollments where workflow_id in ((select wbadid from fx), (select wgood from fx))), 1::bigint, 'and the next event starts its run');
 select is((select count(*) from enrollments where workflow_id = (select wwon from fx) and subject_id = (select pdeal from fx)), 0::bigint,
   'an event naming another client''s deal starts nothing');
@@ -442,6 +444,26 @@ select is((select array_agg(p.proname::text || ':' || (p.prosecdef and p.proowne
 select ok(array[hashtext('engine_claim')::bigint, hashtext('engine_match')::bigint]
           <@ array(select (classid::bigint << 32) | objid::bigint from pg_locks where locktype = 'advisory' and pid = pg_backend_pid() and objsubid = 1),
   'the claim and the match each hold their own lock to the end of the transaction');
+
+-- ---------------------------------------------------------------- one tick's limits, and errors a migration causes (Task 7 carries)
+select pg_temp.match();
+select pg_temp.match();
+insert into private.automation_events (client_id, kind, source, external_id, payload)
+  select a, 'probe.none', 'test', 'cap-' || i, '{"match": {}}' from fx, generate_series(1, 51) i;
+select pg_temp.match();
+select is((select count(*) from private.automation_events where external_id like 'cap-%' and processed_at is null), 1::bigint,
+  'one tick matches at most 50 events');
+select pg_temp.wf('A', 'cap' || i, pg_temp.def('[{"id": "t_capsch1", "kind": "schedule", "params": {"daily_at": "07:00"}}]', '{"subject": "client"}'))
+  from generate_series(1, 51) i;
+update workflows set next_fire_at = now() - interval '1 minute' where name like 'cap%';
+select count(*) from engine_fire_schedules(100);
+select is((select count(*) from workflows where name like 'cap%' and next_fire_at <= now()), 1::bigint, 'one tick fires at most 50 schedules');
+-- a column a migration dropped: the tick stops loudly, never sets every event aside or switches every schedule off
+select engine_event_add(a, 'probe.good', 'test', 'good-42', 'contact', x2, x2, '{"match": {}}') from fx;
+alter table public.enrollments rename column trigger_id to trigger_id_gone;
+select throws_ok($$select engine_match_events(10)$$, '42703', null, 'an error a migration caused stops the matcher instead of setting events aside');
+select throws_ok($$select engine_fire_schedules(10)$$, '42703', null, 'and stops the schedule tick instead of switching schedules off');
+alter table public.enrollments rename column trigger_id_gone to trigger_id;
 
 select * from finish();
 rollback;

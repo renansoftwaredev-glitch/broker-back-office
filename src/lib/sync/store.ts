@@ -29,6 +29,10 @@ export type StageRow = Tables<"pipeline_stages">;
 type New<T extends ScopedTable> = Omit<TablesInsert<T>, "client_id">;
 export type NewField = Omit<New<"field_definitions">, "object" | "options"> & { object: "contact" | "opportunity"; options: string[] | null };
 export type NewConsent = { contact_id: number; channel: "sms" | "email" | "voice"; purpose: "marketing" | "transactional"; status: "granted" | "revoked"; source: string };
+/** The deal columns sync_import_opportunity copies (any other key would be dropped without a word, so none is allowed). */
+export type NewOpportunity = Pick<New<"opportunities">, "pipeline_id" | "stage_id" | "contact_id" | "name" | "value_cents" | "status" | "closed_at">;
+/** The task columns sync_import_task copies. */
+export type NewTask = Pick<New<"tasks">, "contact_id" | "title" | "due_at" | "done_at">;
 /** The columns of a contact that an import changes. */
 export type ContactChanges = Partial<Pick<Tables<"contacts">, "first_name" | "last_name" | "email" | "phone" | "source" | "tags" | "custom">>;
 
@@ -66,8 +70,8 @@ export interface SyncStore {
   insertFieldDefinition(field: NewField): Promise<number>;
   insertPipeline(pipeline: New<"pipelines">): Promise<number>;
   insertStage(stage: New<"pipeline_stages">): Promise<number>;
-  insertOpportunity(opportunity: New<"opportunities">): Promise<number>;
-  insertTask(task: New<"tasks">): Promise<number>;
+  insertOpportunity(opportunity: NewOpportunity): Promise<number>;
+  insertTask(task: NewTask): Promise<number>;
   /** A note is an activity of type note; `created_at` (when known) keeps the note's own date. */
   insertNote(note: { contact_id: number; text: string; created_at: string | null }): Promise<number>;
   /** Adds a consent row, unless the newest row of that contact, channel and purpose already has this status. True when a row was added. */

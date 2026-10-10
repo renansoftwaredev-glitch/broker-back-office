@@ -1721,6 +1721,12 @@ isOneToOne: false
 "document_request_review":
 { Args: { "p_reason": string,"p_request_id": number,"p_status": string }; Returns: undefined
                            },
+"engine_apply":
+{ Args: { "p_client_id": number,"p_effect": Json,"p_enrollment_id": number,"p_lock": string,"p_next": Json,"p_node_id": string,"p_visit_no": number }; Returns: Json
+                           },
+"engine_begin":
+{ Args: { "p_client_id": number,"p_enrollment_id": number,"p_lock": string,"p_node_id": string,"p_provider": string,"p_send": Json,"p_visit_no": number }; Returns: Json
+                           },
 "engine_claim":
 { Args: { "p_limit": number }; Returns: {
               "attempt": number,
@@ -1761,20 +1767,32 @@ isOneToOne: false
 "engine_closed_until":
 { Args: { "p_at": string,"p_client_id": number }; Returns: string
                            },
+"engine_connection_restored":
+{ Args: { "p_client_id": number,"p_provider": string }; Returns: number
+                           },
 "engine_contact_matches":
 { Args: { "p_client_id": number,"p_contact_id": number,"p_filter": Json }; Returns: boolean
                            },
 "engine_event_add":
 { Args: { "p_client_id": number,"p_contact_id": number,"p_external_id": string,"p_kind": string,"p_payload": Json,"p_source": string,"p_subject_id": number,"p_subject_type": string }; Returns: number
                            },
+"engine_finish":
+{ Args: { "p_client_id": number,"p_enrollment_id": number,"p_error_code": string,"p_lock": string,"p_next": Json,"p_provider_ref": string,"p_status": string,"p_step_run_id": number }; Returns: boolean
+                           },
 "engine_fire_schedules":
 { Args: { "p_limit": number }; Returns: number[]
+                           },
+"engine_hold":
+{ Args: { "p_attempt": number,"p_client_id": number,"p_detail": Json,"p_enrollment_id": number,"p_lock": string,"p_quiet"?: boolean,"p_reason": string,"p_until": string }; Returns: boolean
                            },
 "engine_match_events":
 { Args: { "p_limit": number }; Returns: number[]
                            },
 "engine_next_fire":
 { Args: { "p_after": string,"p_params": Json,"p_tz": string }; Returns: string
+                           },
+"engine_stop":
+{ Args: { "p_client_id": number,"p_detail": Json,"p_enrollment_id": number,"p_lock": string,"p_reason": string,"p_status": string }; Returns: boolean
                            },
 "enrollment_remove":
 { Args: { "p_ids": (number)[] }; Returns: number
