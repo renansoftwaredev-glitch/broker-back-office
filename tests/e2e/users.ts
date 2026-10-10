@@ -837,6 +837,27 @@ export async function stateExampleSoftPull(clientId: number): Promise<void> {
   );
 }
 
+// ---- plans and entitlements (Task 4)
+
+// A client's plan setup as the Plan tab will save it, written by the service role (no audit row). Every field you leave out is written as its
+// blank (no plan, no add-ons, the plan's own AI tier, not an own account), so a call states the whole setup. A client made after the
+// launch backfill has no row, which reads as the core only.
+export async function putOnPlan(
+  clientId: number,
+  setup: { plan_key?: "starter" | "growth" | "complete" | null; addons?: string[]; ai_tier?: "growth" | "unlimited" | null; internal?: boolean },
+): Promise<void> {
+  const row = { client_id: clientId, plan_key: setup.plan_key ?? null, addons: setup.addons ?? [], ai_tier: setup.ai_tier ?? null, internal: setup.internal ?? false };
+  const { error } = await adminClient().from("client_plans").upsert(row, { onConflict: "client_id" });
+  if (error) throw error;
+}
+
+// Counts `quantity` units of a metric against the client's allowance this month, as the AI features will; `p_always` counts them even
+// past the cap, so a spec can take a client to or beyond it in one call. It adds to what is already counted.
+export async function useAllowance(clientId: number, metric: string, quantity: number): Promise<void> {
+  const { error } = await adminClient().rpc("usage_take", { p_client_id: clientId, p_metric: metric, p_qty: quantity, p_always: true });
+  if (error) throw error;
+}
+
 // ---- local mail catcher (Mailpit, same API on the Inbucket port)
 
 const mailUrl = () => process.env.MAILPIT_URL ?? "http://127.0.0.1:54324";

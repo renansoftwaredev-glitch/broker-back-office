@@ -1,5 +1,6 @@
 import { describe, expect, it, test } from "vitest";
-import { clientIdIn, currentClient, monogram, showDemoBadge, type SidebarClient, toSidebarClients } from "@/lib/shell";
+import { noEntitlements } from "@/lib/plans/setup";
+import { clientIdIn, clientNav, currentClient, monogram, showDemoBadge, type SidebarClient, toSidebarClients } from "@/lib/shell";
 
 const clients: SidebarClient[] = [
   { id: 4, name: "Smith Heating", city: "Chicago", pack: "HVAC pack v1", packKey: "hvac", demo: false },
@@ -83,5 +84,23 @@ describe("showDemoBadge", () => {
   test("shows nothing with no clients, or on a client page whose client is not listed", () => {
     expect(showDemoBadge("/hq", [])).toBe(false);
     expect(showDemoBadge("/clients/99", [demo(1)])).toBe(false);
+  });
+});
+
+describe("clientNav", () => {
+  const items = [{ label: "Contacts" }, { label: "Calendar", module: "calendar" as const }, { label: "Inbox", module: "inbox" as const }];
+  const labels = (client: SidebarClient | undefined) => clientNav(items, client).map((item) => item.label);
+  const planned = (entitlements: SidebarClient["entitlements"]): SidebarClient => ({ ...clients[0]!, entitlements });
+
+  test("a client item with a module is hidden when the client's plan lacks it", () => {
+    expect(labels(planned({ ...noEntitlements(4), modules: ["crm", "automations", "calendar"] }))).toEqual(["Contacts", "Calendar"]);
+    expect(labels(planned(noEntitlements(4)))).toEqual(["Contacts"]);
+  });
+  test("an own account sees every item", () => {
+    expect(labels(planned({ ...noEntitlements(4), all: true }))).toEqual(["Contacts", "Calendar", "Inbox"]);
+  });
+  test("a client with no entitlements read, or not in the list yet, keeps only the items with no module", () => {
+    expect(labels(clients[0])).toEqual(["Contacts"]);
+    expect(labels(undefined)).toEqual(["Contacts"]);
   });
 });

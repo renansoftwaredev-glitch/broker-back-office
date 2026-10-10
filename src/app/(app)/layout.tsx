@@ -2,6 +2,8 @@ import { redirect } from "next/navigation";
 import { AppSidebar } from "@/components/app-sidebar";
 import { TopBar } from "@/components/top-bar";
 import { canManageBilling, getClients, getMemberRoles, getPackNames } from "@/lib/data/load";
+import { loadEntitlements } from "@/lib/plans/entitlements";
+import type { Entitlements } from "@/lib/plans/setup";
 import { toSidebarClients } from "@/lib/shell";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -19,7 +21,17 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const offer = canManageBilling(roles);
   const owner = roles.some((member) => member.role === "owner");
   if (clients.error || packs.error) console.error("could not load the sidebar", { code: (clients.error ?? packs.error)?.code });
-  const sidebarClients = toSidebarClients(clients.error ? [] : (clients.data ?? []), packs.error ? [] : (packs.data ?? []));
+  const listed = toSidebarClients(clients.error ? [] : (clients.data ?? []), packs.error ? [] : (packs.data ?? []));
+  // What each listed client's plan turns on, in one read. loadEntitlements logs a failed call's code and answers an empty map; a load that
+  // throws is caught here as the roles read is. Either way every client keeps only its core items, so a gated item is hidden, never shown.
+  const entitlements = await loadEntitlements(supabase, listed.map((client) => client.id)).catch((error: unknown) => {
+    console.error("could not load the plans of the listed clients", { code: error instanceof Error ? error.name : "UNKNOWN" });
+    return new Map<number, Entitlements>();
+  });
+  const sidebarClients = listed.map((client) => {
+    const own = entitlements.get(client.id);
+    return own ? { ...client, entitlements: own } : client;
+  });
 
   return (
     <>

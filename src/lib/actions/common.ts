@@ -59,6 +59,10 @@ export const CODE_MESSAGES: Record<string, string> = {
   CR035: "This client's pack cannot change once it is the funding or credit repair pack.",
   // a vault item under legal hold blocks its change or delete, and the delete of its contact, client or agency (Task 7, FR22)
   "55000": "This item is under legal hold.",
+  // Plans and entitlements codes (its plan's Error codes table, spec §9.3)
+  PL001: "Not in your plan. This feature is off for this account.",
+  PL002: "This month's allowance is used up. More come on the 1st, or sooner if the plan changes.",
+  PL003: "Only an owner can mark an account as Trifecta's own.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.
