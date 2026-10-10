@@ -361,8 +361,8 @@ async function storeDocument(db: Db, owner: DemoUser, kek: Uint8Array, to: { cli
 type Seeded = { clientId: number; contactIds: number[]; dealIds: number[]; stage: (pipeline: string, key: string) => number };
 
 // The funding client's records (docs/demo.md "Trifecta Funding (Demo)"), in the order of Dave's path in tests/e2e/funding-hq.spec.ts.
-// Lenders, criteria, agreements and the commission rule are written with the service role, as tests/e2e/users.ts seedFundingLenders does
-// (a lender's status is written only at insert). Everything a member does goes through the demo owner's session; what the client does on
+// Lenders and their criteria are written with the service role, as tests/e2e/users.ts seedFundingLenders does (a lender's status is
+// written only at insert). Everything a member does goes through the demo owner's session; what the client does on
 // the link goes through the functions the /d/ routes call with the service role. The link's token is never kept, printed or logged: only
 // its hash is made, so nobody can open the link. No step sets a legal hold (FR22).
 async function seedFunding(db: Db, owner: DemoUser, agencyId: number, plan: DemoClient, ids: Seeded, kek: Uint8Array) {
@@ -380,7 +380,8 @@ async function seedFunding(db: Db, owner: DemoUser, agencyId: number, plan: Demo
   if (directory.error) throw new Error(`Could not load the program directory: ${directory.error.message ?? directory.error.code}`);
 
   // The three fictional lenders with their final status, their criteria (every value sourced as demo data) and their agreements (a signed
-  // placeholder file where the plan says so; the terms it leaves out read "not stated"), and Example Capital's commission rule.
+  // placeholder file where the plan says so; the terms it leaves out read "not stated"), and Example Capital's commission rule. The
+  // agreements and the commission rule are written as the owner, as the lender page does, so the money audit row names who added the rule.
   const lenderIds = inOrder(
     must(
       await db
@@ -419,7 +420,7 @@ async function seedFunding(db: Db, owner: DemoUser, agencyId: number, plan: Demo
   for (const [i, l] of f.lenders.entries()) {
     const file = l.agreement.signedFile ? await storeDocument(db, owner, kek, { clientId, contactId: null, opportunityId: null, cls: "lender_agreement" }) : null;
     const agreement = must(
-      await db
+      await owner.session
         .from("lender_agreements")
         .insert({ ...mine, lender_id: lenderIds[i]!, signed_on: l.agreement.signedOn, vault_document_id: file, ...l.agreement.terms })
         .select("id")
@@ -427,7 +428,7 @@ async function seedFunding(db: Db, owner: DemoUser, agencyId: number, plan: Demo
       `record the agreement with ${l.name}`,
     );
     if (l.agreement.commission) {
-      must(await db.from("lender_commission_rules").insert({ ...mine, agreement_id: agreement.id, ...l.agreement.commission }).select("id"), `add the commission rule of ${l.name}`);
+      must(await owner.session.from("lender_commission_rules").insert({ ...mine, agreement_id: agreement.id, ...l.agreement.commission }).select("id"), `add the commission rule of ${l.name}`);
     }
   }
 
