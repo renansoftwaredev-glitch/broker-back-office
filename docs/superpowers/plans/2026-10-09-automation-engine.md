@@ -15,7 +15,7 @@
 - `03-api-reference/03-file-conventions/proxy.md` § Matcher: excluded paths skip the session gate; Server Functions are POSTs to their page route.
 - `02-guides/server-actions.md` and `02-guides/caching-without-cache-components.md`: actions run one at a time per client; ruling 4 keeps Cache Components off, so every page renders per request.
 
-**Execution:** subagent-driven. Tasks run strictly in this order, one at a time, in one worktree: **1–18, 67, 68, 19–26, 69, 27–29, 70, 30–33, 71, 34–38, 72, 39–66** (Tasks 67–72 were added on 2026-10-09 and keep the older numbers stable; each sits in the document where it runs). There is one local database and one e2e port (3000), and every task may reset the database. Each phase ends with its own full gate.
+**Execution:** subagent-driven. Tasks run strictly in this order, one at a time, in one worktree: **1–18, 67, 68, 73–80, 19–22, 81, 23–26, 69, 27–29, 70, 82, 30–33, 71, 34–38, 72, 39–66** (Tasks 67–72 were added on 2026-10-09 and Tasks 73–82 on 2026-10-10; they keep the older numbers stable, and each sits in the document where it runs). There is one local database and one e2e port (3000), and every task may reset the database. Each phase ends with its own full gate.
 
 **Amendments (2026-10-09), folded into the task text so each brief carries them:**
 - A1 Scope: connector phases E6–E10 after E5 (spec "Scope addition: more connectors"), plus a payments phase P after E5 (spec "Scope addition: payment processors"; Renan's order Stripe, Square, PayPal, Authorize.net, NMI, QuickBooks Payments, LawPay held, one financing provider; manual and offline payments; one default provider per client; no Razorpay, Adyen or Mercado Pago).
@@ -26,6 +26,29 @@
 - A6 GHL parity "#4" rows: every `docs/product/GHL-PARITY.md` row owned by #4 and marked TAKE is mapped in "GHL parity rows owned by #4" below, with GHL's documented behaviour, its source, the owning task and the same-or-better tests. New tasks: 67 (custom objects spec), 68 (round-robin assignment), 69 (connect invite links), 71 (lead scoring); the rest are folded into existing tasks. Closed days (H7) and Authorize.net/NMI (M2) were already in and are confirmed.
 - A7 Stripe hidden for credit repair: Stripe prohibits credit repair (F spec §10), so a `credit-repair` client is offered only `manual` and F's `CREDIT_REPAIR_PROVIDERS` (`authorize_net`, `nmi`), never Stripe, and every invoice for it comes from a payable charge (Tasks 24, 26).
 - A8 Cross-plan carries: Team & roles and F are merged before Task 1. The engine consumes Team & roles' roles, assignments, `require_client_*` helpers, `audit_log`, `CODE_MESSAGES` and test helpers, and F's `queueClientMessage` seam, content classes, `claimProblems`/`TOOL_WORDS` and `CREDIT_REPAIR_PROVIDERS`; it creates none of them (Global Constraints; Tasks 5, 8, 33, 72).
+
+## Amendments 2026-10-10
+
+Renan (2026-10-10): the owner and his clients must be able to build their own automations, working as well as GoHighLevel's or better; copy how it works, never GHL's branding or wording. Sources: `docs/research/ghl/builder-observed.md` (GHL's builder seen live, read only, 2026-10-10; no URLs, cited as "seen live") and `docs/research/ghl/builder-gaps.md` (help center and ideas board; HC = `https://help.gohighlevel.com/support/solutions/articles/`, IDEAS = `https://ideas.gohighlevel.com/`). For B1–B14, this instruction and those files are the authority where they go past the engine spec; spec §2's out-line "A/B split and drip batches" is overridden by B4 and B12. Database changes are folded into the task that creates the table or function (Tasks 3, 4, 6, 7), so no later migration rewrites a function body; each new task (73–82) carries the logic, the screens and the end-to-end tests. Every new screen carries a usability line, and nothing a client sees names a tool or AI.
+
+- B1 Ruling: **in scope now:** several triggers per workflow, any one of them starts it (1–10 [A], at most one schedule); each trigger has an id, and a run records which one started it (Tasks 1, 2, 3, 4, 5, 6, 13, 14, 17, 18) — GHL lets any number of triggers start one workflow, joined by OR, and copies a trigger with its filters (https://help.gohighlevel.com/support/solutions/articles/155000002292-what-are-workflow-triggers-complete-list- ; https://help.gohighlevel.com/support/solutions/articles/155000005370-copy-or-delete-triggers-in-workflows ; seen live, "Builder screen"); with one trigger an owner copies a workflow once per lead source (builder-gaps.md (b) 4) — cost if wrong: none worth counting, since the definition changes before any code exists; changing it after templates ship would mean migrating every stored definition.
+- B2 Ruling: **in scope now:** branch conditions on contact, deal, appointment and invoice fields and on the trigger that started the run, in sets of AND-joined conditions where any set may match (OR), up to 10 sets of 20 conditions, the limits of parity filter v2 (Task 73; appointment fields Task 22, invoice fields Task 24, score Task 71) — GHL's If/Else has field, operator and value rows grouped with AND/OR, several named branches and a fixed "none" branch, and "workflow trigger is / is not" is a condition (https://help.gohighlevel.com/support/solutions/articles/155000002471-workflow-action-if-else ; seen live, "If/else"); the plan had contact fields and AND only, the first-ranked miss in builder-gaps.md (b) 1 — cost if wrong: a second condition evaluator (TypeScript) beside `contacts_in_segment` could drift; Task 73 pins the two together with an agreement test.
+- B3 Ruling: **in scope now:** all eight wait types: until a reply (event `message.replied`), a set time (duration), a date (until), a recurring day and time (new, Task 74), a time around an appointment or invoice (record), a team reply (new event `team.replied`, Task 38), a contact action (events `link.clicked`, `payment.received`, `appointment.booked`; email opens are not tracked, Task 71), until conditions are met (new, Task 74); GHL's per-wait "advance window" is covered by the workflow send window (B7) — GHL's wait step offers these eight (seen live, "Wait types"; https://help.gohighlevel.com/support/solutions/articles/155000002470-workflow-action-wait ; the recurring wait shipped after 273 votes, https://ideas.gohighlevel.com/automations/p/set-wait-step-to-a-specific-day) — cost if wrong: hourly re-checks of condition waits add claim load; they write no history rows and wake early on any event for the contact (Tasks 6, 7).
+- B4 Ruling: **in scope now, contacts only:** add many contacts to a workflow now, at a set time, or in batches at an interval, from a saved list, a filter or chosen ids, up to 10,000 [A] per add, after a preview of who is already in it and who has not agreed to marketing messages; owners and admins only (Task 77; queue columns in Tasks 3 and 6); adding deals in bulk is **later** (ROADMAP row 4c, with the parity deal bulk bar, 1a Task 34) — GHL adds filtered contacts to a published workflow now, at a set time or in drip batches (https://help.gohighlevel.com/support/solutions/articles/155000007595-how-to-add-contacts-in-bulk-to-a-workflow); GHL-PARITY row H9 asks for the preview — cost if wrong: one add can reach 10,000 people, so it is limited to owners and admins and every message still passes the send gate.
+- B5 Ruling: **in scope now:** a template gallery any time after a client exists: search, category, preview in sentences, and "Add to this client", which makes an Off draft for review (Task 80) — GHL's library browses by category with search and preview and copies the flow into the editor (https://help.gohighlevel.com/support/solutions/articles/155000005613-template-library-for-workflows ; https://help.gohighlevel.com/support/solutions/articles/155000004871-workflows-landing-page); ours installed templates only when a client was created (Task 17; builder-gaps.md (b) 3) — cost if wrong: small; it reuses the pack templates and Task 18's `createDraftWorkflow`.
+- B6 Ruling: **in scope now:** team alerts in the app, by text to members who added their own number and switched texts on, and to the deal's or contact's assigned person, beside Task 21's task and email (Task 82); roles beyond owner and admin, and teams, wait for teams (#1e, GHL-PARITY row O8); WhatsApp is not offered (no WhatsApp connector) — GHL alerts staff by email, in-app, SMS or WhatsApp, to all users, named users, the assigned user, roles or teams, de-duplicated and rate-limited (https://help.gohighlevel.com/support/solutions/articles/155000003202-workflow-action-internal-notification); builder-gaps.md (b) 5 ranks it fifth — cost if wrong: a staff alert text sent under a client's A2P campaign; Task 82 verifies the campaign use case first, ships the text channel hidden if it does not fit, and lawyer question 14 asks about consent and hours.
+- B7 Ruling: **in scope now, except "mark as read" (later):** re-entry (already Task 1: never, after the last run ends, queue one), one run per deal (already: subject `opportunity` with one live run per subject, Tasks 1, 3), stop on response (already `stop_on_reply`), time zone (contact's or business's, Task 74), a send window by weekday and hours (Task 81), a default from-name and reply-to address for email (Task 81; each client texts from one number, Tasks 27, 70, so there is no per-workflow number); "mark as read" waits for the inbox (#3; ROADMAP row 4c) — GHL's per-workflow settings hold these (https://help.gohighlevel.com/support/solutions/articles/48001239875-workflow-settings-overview ; seen live, "Settings tab") — cost if wrong: none for "mark as read", which has nothing to mark until #3 builds the inbox.
+- B8 Ruling: **in scope now:** run history and step logs are kept 13 months (Task 10, Decision 5), with "Why it started", "Next step at", a contact search that keeps names out of the URL, and a per-step log with step and result filters (Task 14; "Added in bulk", Task 77) — GHL keeps enrollment history and execution logs 60 days (seen live, "Enrollment history tab", "Execution logs tab") and filters logs over at most 30 days (https://help.gohighlevel.com/support/solutions/articles/155000003992-workflows-improved-execution-logs-enrollment-history) — cost if wrong: 13 months of events, already planned as monthly partitions.
+- B9 Ruling: **folders, Needs attention and Deleted in scope now; smart lists not needed:** one level of folders, a "Needs attention" filter (failed runs, or something to connect while on), and delete with restore for 90 days, then a purge that keeps run history (Tasks 3, 4, 78); smart lists are not built because the list's filters (search, status, folder, trigger) live in the URL, which holds no contact data, so a bookmark is a saved view — GHL has nested folders, filters with smart lists, a "Needs review" tab with a count (its rule was not documented in the research) and a Deleted tab whose workflows admins restore for 90 days (https://help.gohighlevel.com/support/solutions/articles/155000001684-workflows-nested-folders ; https://help.gohighlevel.com/support/solutions/articles/155000003974-workflows-advanced-filters-smart-list ; https://ideas.gohighlevel.com/changelog/restore-deleted-workflows ; seen live, "Workflows list page") — cost if wrong: an agency with many workflows per client may want nested folders and shared saved views; both fit on the same columns later.
+- B10 Ruling: **in scope now:** trigger "Deal has not moved" for N days (1–365) in a pipeline or stage, from an hourly sweep over a stage clock members cannot change (Task 79) — GHL's opportunity triggers include stale opportunities, no movement for X days (seen live, "Trigger picker") — cost if wrong: one hourly indexed query over open deals.
+- B11 Ruling: **math in scope now; formatters not needed:** "Calculate a value" adds, subtracts, multiplies or divides a number or money field, or adds or subtracts days, months or years on a date field, and saves the result into a field (Task 76); text, number, date and array formatters are not built, because placeholders already print dates in the client's zone (`appointment.when`, Task 2) and no template needs another format — GHL has a math step, one operation at a time (https://help.gohighlevel.com/support/solutions/articles/155000003356-workflow-action-math-operation), and formatter steps (seen live, "Internal (logic)") — cost if wrong: an owner who wants a value reformatted in a message waits for a formatter step; small.
+- B12 Ruling: **in scope now:** A/B split into 2–5 paths whose shares add up to 100; a contact always takes the same path; counts per path on the card (Task 75) — GHL's split works this way (https://help.gohighlevel.com/support/solutions/articles/155000003304-workflow-action-split) — cost if wrong: one more node type in the schema, the executor and the test run.
+- B13 Ruling: **in scope now:** "Add to another workflow" and "Remove from a workflow" (one named workflow, or all others) for the run's contact; adding goes through the target's re-entry rule and the loop guards (Tasks 7, 76) — GHL has add-to-workflow and remove-from-workflow actions (https://help.gohighlevel.com/support/solutions/articles/155000002553-workflow-action-remove-from-workflow ; seen live, "Internal (logic)") — cost if wrong: two workflows feeding each other; the self-trigger guard and the 10-runs-a-day guard (Task 6) stop them.
+- B14 Ruling: **in scope as planned; custom requests later:** inbound and outbound webhooks are Tasks 11 and 12 (signed both ways, deduplicated, SSRF-guarded); other methods (GET, PUT, DELETE), custom auth headers and a saved response for later steps are **later** (ROADMAP row 4c) because the spec's outbound rule stores the status only (§11, Global Constraints) — GHL's custom webhook has those options and is billed per run (https://help.gohighlevel.com/support/solutions/articles/155000003305-workflow-action-custom-webhook ; https://help.gohighlevel.com/support/solutions/articles/155000005678-how-to-enable-and-rebill-premium-features-for-workflows) — cost if wrong: an owner whose target needs a bearer header puts Zapier, Make or n8n in between (Task 45) until the custom request step lands.
+
+Found while amending, fixed in Task 6: a `manual` event now names its workflow (`payload.match.workflow_id`). Manual triggers have empty params, so containment alone would have started every enabled manual workflow of the client for one "Start a workflow" click.
+
+Not in this amendment (in builder-gaps.md, not asked for on 2026-10-10): undo and redo, switching one step off, copying steps between workflows, find and replace, trigger match statistics, moving a run to a chosen step, copying a workflow to another client, delivery statistics on message steps, CSV export of the run log.
 
 ## Before Task 1
 
@@ -89,7 +112,7 @@ From Team & roles and F (binding, consumed):
 4. **A webhook, run or step reaching another client.** Inputs: client A's secret on client B's endpoint; a mapping that names another client's contact id; an engine effect naming a stage of another client; an OAuth callback state from another user. Expected: 401 or a refused write, nothing created. Tests: Task 11 integration `client A's signature on client B's endpoint is refused`. Task 7 pgTAP `an effect naming another client's record is refused (23503)`. Task 3 pgTAP RLS matrix. Task 20 integration `a state made by another user is refused`.
 5. **SSRF through an outbound webhook.** Inputs: `https://127.0.0.1`, `https://[::ffff:10.0.0.1]`, a host that resolves to 169.254.169.254, a host whose second lookup would change, `http://`, port 8443, a 302 to an internal address, a 10 MB response. Expected: refused before connecting, or status only stored after 64 KB. Tests: Task 12 unit `isBlockedAddress refuses %s`, `a literal private address is refused without a lookup`, `the socket connects to the address that was checked`, `a redirect is not followed`, `the response is read up to 64 KB`; Task 12 integration `an SSRF target is refused and the run follows on_fail`.
 
-Also pinned (outside the five): secrets and contact data in logs (Task 9 integration `no log line carries the token, the phone or a body`); a demo message actually sent (Task 19 integration `a demo agency's send calls no provider and records Demo: not sent`); Stripe reaching a credit-repair client (Task 24 pgTAP `a credit-repair client cannot make Stripe its default (PY001)`, Task 26 integration `a Stripe connection for a credit-repair client is refused, even from the callback`); a credit repair invoice before its charge is payable (Task 24 pgTAP `a credit-repair invoice needs a payable charge (PY002)`); a funding client's message that names AI or the CRM (Task 72 integration `a message naming AI or the CRM becomes a staff task and nothing is sent`).
+Also pinned (outside the five): secrets and contact data in logs (Task 9 integration `no log line carries the token, the phone or a body`); a demo message actually sent (Task 19 integration `a demo agency's send calls no provider and records Demo: not sent`); Stripe reaching a credit-repair client (Task 24 pgTAP `a credit-repair client cannot make Stripe its default (PY001)`, Task 26 integration `a Stripe connection for a credit-repair client is refused, even from the callback`); a credit repair invoice before its charge is payable (Task 24 pgTAP `a credit-repair invoice needs a payable charge (PY002)`); a funding client's message that names AI or the CRM (Task 72 integration `a message naming AI or the CRM becomes a staff task and nothing is sent`); one "Start a workflow" click starting every manual workflow (Task 6 pgTAP `a manual start starts only the workflow it names`); a bulk add texting people without consent (Task 77 integration `the send gate still applies: a contact without consent gets no text and the run goes on`); a branch that disagrees with the contact list's filter (Task 73 integration `contact conditions agree with contacts_in_segment`); an alert text to a member who never asked for it (Task 82 pgTAP `nobody switches texts on directly`, `a member who does not reach the client is not texted`).
 
 ---
 
@@ -151,7 +174,7 @@ Every connector below is wired to at least one use in the same task (rule A2). "
 
 ## GHL parity rows owned by #4
 
-Every `docs/product/GHL-PARITY.md` row with owner #4 and decision TAKE (39 inside the approved spec, 20 new and approved on 2026-10-09). GHL's behaviour is summarized from that file, with its source and basis tag (HC = `https://help.gohighlevel.com/support/solutions/articles/<id>`). Each row's tests prove "does what GHL does" (Same) and the part where Trifecta is better (Better); they live in the task named. Nothing here copies GHL's text, branding or templates. A new screen carries a usability line in its task.
+Every `docs/product/GHL-PARITY.md` row with owner #4 and decision TAKE (39 inside the approved spec, 20 new and approved on 2026-10-09), plus H9 (owner #5), whose engine side Amendments B4 places here. GHL's behaviour is summarized from that file, with its source and basis tag (HC = `https://help.gohighlevel.com/support/solutions/articles/<id>`). Each row's tests prove "does what GHL does" (Same) and the part where Trifecta is better (Better); they live in the task named. Nothing here copies GHL's text, branding or templates. A new screen carries a usability line in its task.
 
 | Row | GHL behaviour (source; basis) | Task | Same / Better tests |
 |---|---|---|---|
@@ -176,13 +199,14 @@ Every `docs/product/GHL-PARITY.md` row with owner #4 and decision TAKE (39 insid
 | F12 | Number pools record source, keyword and landing page (HC 48000981393, 155000005490; V) | 51 | Same `a tracked call stores its source, keyword and landing page`. Better (revenue per call) is #6 |
 | G4 | Agents from a description; guardrails as instructions; no approval node (HC 155000007609, 155000007931; V) | 32, 33 | Same `classify uses claude-haiku-4-5-20251001 and a label outside the list is none`. Better `an approved draft is sent with the approver's edit`, `a timed-out approval never sends and makes an escalation task` |
 | G12 | AI on meters, Workflow AI $0.01 a run (HC 155000006652; V) | 33 | Same `ai_usage_add adds per month`. Better `the monthly cap stops AI steps into on_fail` |
-| H1 | Builder with If/Else, Wait, Goal, Go To, a test button, step statistics (HC 155000002294, 155000002445, 155000003972; V) | 13, 2 | Same `an owner creates a workflow, adds two steps, and the draft saves itself`. Better `publish shows errors on their card, then publishes` and Task 2's publish cases |
+| H1 | Builder with If/Else, Wait, Goal, Split, Go To, Drip, formatters and math, a test button, step statistics (HC 155000002294, 155000002445, 155000003972; V) | 13, 2; 73–77 (Amendments B2, B3, B4, B11, B12, B13) | Same `an owner creates a workflow, adds two steps, and the draft saves itself`, `a branch on deal value sends big deals one way and small deals the other`, `a recurring wait resumes at the next Tuesday 9:00 in the contact's zone`, `a split sends each contact down one path, records it, and a returning contact keeps its path`, `adding 6 months to a service date and $50.00 to a balance`, `a drip of 3 batches starts one batch per interval`. Better `publish shows errors on their card, then publishes`, Task 2's publish cases, `contact conditions agree with contacts_in_segment`, `a condition wait re-checks without writing history and takes its timeout path at max_days`; formatters are not built (B11) |
 | H2 | 89 triggers in 14 categories (HC 155000002292; V) | 6 | Same `matching enabled workflows start one run each`. Better `trigger params match by containment: the vip workflow ignores other tags` |
 | H3 | 71 actions in 14 categories (HC 155000002294; V) | 9, 5 | Same `a contact-created workflow tags the contact and completes`. Better Task 5's gate tests |
 | H4 | 10 versions or 30 days; edits change running contacts; 30-day logs; loops moved to Draft; no retry (HC 155000006656, 155000003992; V) | 4, 7, 9, 14 | Same `the first publish makes version 1`. Better `version pinning: a run on v1 finishes on v1 after v2 is published`, `a tag workflow that feeds itself pauses with a notice and stays on`, `bulk retry of failed runs`, `edit, publish, then a test run shows the log and sends nothing` |
 | H5 | No loop step; no queued re-entry (ideas post; V) | 6, 9 | Same `reentry never: a later event after the run ended starts nothing`. Better `go_to past its max takes the next node`, `reentry queue keeps one pending start` |
 | H7 | Auto-save; pause chosen workflows over up to 15 ranges of up to 15 days, optionally yearly (seen in app) | 3, 5, 9, 13, 15 (confirmed) | Same `a closed-day hold, then the send`, `an owner adds a yearly closed day`, `an owner creates a workflow, adds two steps, and the draft saves itself`. Better (no range cap; the gate reads the same calendar) `a yearly closed range across New Year holds every message to Jan 2 local midnight`, `closed days hold email too` |
-| H8 | Ready-made workflows through snapshots (HC 48000982511; V) | 17 | Same `apply_pack installs each template as published version 1, switched off`. Better `installing a pack lists its workflows as Off` |
+| H8 | Ready-made workflows through snapshots (HC 48000982511; V) | 17, 80 | Same `apply_pack installs each template as published version 1, switched off`. Better `installing a pack lists its workflows as Off`, `a client with no workflows adds Speed to lead from the gallery and sees it Off in the list` |
+| H9 | Add many contacts to a workflow at once (HC 155000007595; S, title); owner #5 in GHL-PARITY, its engine side placed here by Amendments B4 | 77 | Same `a scheduled bulk add starts nothing before its time and every contact after it`, `a drip of 3 batches starts one batch per interval`. Better `the preview counts who is already in and who has no marketing text consent` |
 | H10 | Custom code step in JavaScript, Python since June 2026, 60-second limit (HC 155000002294; V; 3P for Python) | not placed | see below |
 | H11 | Inbound webhook trigger, outbound webhook action (HC 155000003305; V) | 11, 12 | Same `a signed lead creates a contact with source and consent evidence and starts speed-to-lead`, `an outbound webhook step posts only the chosen fields, signed, with the step key as webhook-id`. Better `a duplicate delivery makes one run`, `an SSRF target is refused and the run follows on_fail` |
 | H12 | Slack action, charged per run (HC 155000003273; V) | 46 | Same and Better `a new lead posts one Slack message with a name and a link, and no email or phone` (no per-run charge) |
@@ -248,10 +272,19 @@ Every `docs/product/GHL-PARITY.md` row with owner #4 and decision TAKE (39 insid
 | 18 | E1 | Describe-it seam (A3) | logic |
 | 67 | E1 | Custom objects spec for Renan's approval (GHL C1–C5; A6) | docs |
 | 68 | E1 | Round-robin and weighted assignment (GHL E15; A6) | DB + logic + UI |
+| 73 | E1 | Branch conditions on deals, appointments and invoices; AND/OR sets; the starting trigger (B2) | logic + integration + UI |
+| 74 | E1 | Recurring and condition waits; the workflow's time zone (B3, B7) | logic + integration + UI |
+| 75 | E1 | A/B split (B12) | logic + UI |
+| 76 | E1 | Add to or remove from another workflow; Calculate a value (B11, B13) | logic + integration + UI |
+| 77 | E1 | Add contacts in bulk: now, at a set time, in batches (B4) | DB + UI |
+| 78 | E1 | List folders, filters, Needs attention, delete and restore (B9) | DB + UI |
+| 79 | E1 | Trigger "Deal has not moved" (B10) | DB |
+| 80 | E1 | Template gallery for existing clients (B5) | logic + UI |
 | 19 | E1 | Demo recorder and seed; **E1 gate** (§13 Demo) | integration + gate |
 | 20 | E2 | Google OAuth, Vault refresh token, the poll seam (§6) | connector |
 | 21 | E2 | Email through Gmail, unsubscribe and review links, staff notices, daily failing alert (§6, §9, §11) | connector |
 | 22 | E2 | Appointments and Google Calendar (§3 waits, §6) | connector |
+| 81 | E2 | Workflow send window and default sender (B7) | DB + logic + UI |
 | 23 | E2 | E2 templates, "Mark replied"; **E2 gate** (§7, §14.9) | packs + gate |
 | 24 | E3 | Payment seam, invoices, payments, default provider, manual payments, HQ and dashboard numbers (A1) | DB + logic |
 | 25 | E3 | Stripe agency billing, agency dunning, Proposal "pay" (§6, §7) | connector |
@@ -261,6 +294,7 @@ Every `docs/product/GHL-PARITY.md` row with owner #4 and decision TAKE (39 insid
 | 28 | E4 | Inbound texts, STOP, opt-out phrases, 21610 (§5 revocation) | connector |
 | 29 | E4 | A2P intake and status poll (§6) | connector + UI |
 | 70 | E4 | GoHighLevel texting: the client's GHL account as SMS provider (spec GHL scope addition; A5) | connector |
+| 82 | E4 | Team alerts: in the app, by text, to the assigned person (B6) | DB + connector + UI |
 | 30 | E4 | SMS paths in templates; **E4 gate** (§7) | packs + gate |
 | 31 | E5 | Google Business Profile reviews (§6) | connector |
 | 32 | E5 | Approval step and approvals (§8) | logic + UI |
@@ -275,7 +309,7 @@ Every `docs/product/GHL-PARITY.md` row with owner #4 and decision TAKE (39 insid
 | 54–56 | E9 (Part 2) | QuickBooks Online + Payments, Jobber, Housecall Pro; **E9 gate** in 56 | connectors |
 | 57–66 | E10 (Part 2) | Retell, Resend, Telnyx, Google Ads API, Clio Manage, ServiceTitan, Xero, DocuSign/Dropbox Sign, Google Drive, Cal.com; **E10 gate** in 66 | connectors |
 
-Order: strictly 1–18, 67, 68, 19–26, 69, 27–29, 70, 30–33, 71, 34–38, 72, 39–66 (72 tasks). A phase gate is `npm run typecheck && npm run lint && npm test && npm run test:int && npm run test:db && npm run test:e2e`, all PASS, with the pass counts per suite recorded in the task report.
+Order: strictly 1–18, 67, 68, 73–80, 19–22, 81, 23–26, 69, 27–29, 70, 82, 30–33, 71, 34–38, 72, 39–66 (82 tasks). A phase gate is `npm run typecheck && npm run lint && npm test && npm run test:int && npm run test:db && npm run test:e2e`, all PASS, with the pass counts per suite recorded in the task report.
 
 ## File structure
 
@@ -298,6 +332,11 @@ src/lib/automation/
   describe.ts        T14  plain-words timeline
   test-run.ts        T14  simulateRun
   describe-it.ts     T18  draftFromSentence seam
+  conditions.ts      T73  CONDITION_FIELDS, branchWhenSchema, matchesWhen, loadFacts, describeWhen
+  split.ts           T75  splitPath
+  calc.ts            T76  calculate
+  list-filter.ts     T78  parseListParams, filterWorkflows, needsAttention
+  gallery.ts         T80  galleryFrom, describeDefinition
   links.ts           T21  linkToken, readLinkToken (/u/, /r/)
   scoring.ts         T71  SUGGESTED_SCORING_RULES, ruleSentence
 src/lib/connectors/
@@ -310,13 +349,13 @@ src/lib/connectors/
   google/ (T20–22, T31, T65)  stripe/ (T25–26)  twilio/ (T27–30)  ai/ -> src/lib/ai/step.ts (T33)
   slack/ calendly/ clio/ meta/ callrail/ esign/ microsoft/ quickbooks/ jobber/ housecallpro/ retell/ resend/ telnyx/ googleads/ servicetitan/ xero/ calcom/   (E6–E10)
 src/lib/payments/    T24+ provider.ts, capabilities.ts, invoice-math.ts (T34), providers/{manual,stripe,square,paypal,authorizenet,nmi,quickbooks,lawpay}.ts, financing.ts (T43)
-src/lib/actions/{workflows,connections,payments,approvals,scoring}.ts
+src/lib/actions/{workflows,connections,payments,approvals,scoring,alerts}.ts
 src/app/api/engine/route.ts, src/app/api/hooks/** , src/app/api/oauth/**/callback/route.ts
 src/app/(public)/u/[token]/page.tsx, src/app/(public)/r/[token]/route.ts, src/app/(public)/c/[token]/route.ts, src/app/(public)/c/callback/[provider]/route.ts (T69)
 docs/superpowers/specs/<date>-custom-objects-design.md   T67
-src/app/(app)/clients/[clientId]/workflows/{page.tsx,[workflowId]/page.tsx,[workflowId]/runs/page.tsx}
+src/app/(app)/clients/[clientId]/workflows/{page.tsx,templates/page.tsx,[workflowId]/page.tsx,[workflowId]/runs/page.tsx}   src/app/(app)/alerts/page.tsx (T82)
 src/app/(app)/clients/[clientId]/settings/{connections,closed-days,messaging}/page.tsx, .../payments/page.tsx
-src/components/{workflow-list,workflow-builder,step-card,test-run,run-log,connections-panel,closed-days-form,contact-automations,approval-card,invoice-editor}.tsx
+src/components/{workflow-list,workflow-builder,step-card,test-run,run-log,connections-panel,closed-days-form,contact-automations,approval-card,invoice-editor,bulk-add,template-gallery,notification-bell,alert-phone-form}.tsx
 supabase/migrations/<stamp>_<name>.sql   one per DB task, names given in each task
 supabase/tests/{engine_tables,workflow_functions,send_gate,engine_events,engine_steps,engine_cron,webhook_endpoints,payments,...}.test.sql
 tests/unit/automation/*, tests/unit/connectors/*, tests/unit/payments/*
@@ -348,6 +387,7 @@ Each item is checked in its owning task before code, against the official page, 
 | Each processor (Square, PayPal, Authorize.net, NMI, QuickBooks Payments, LawPay) | 39–42, 54, 44 | listed in each task | API, auth, hosted checkout or link, webhook signing, refunds, fees, approval gate |
 | Financing providers with a public API | 43 | listed in the task | which provider sends an application link by API; pick one or cut |
 | Each E6–E10 connector | 45–66 | listed in each task | every † or unverified CN fact the task uses |
+| A2P use case for staff alert texts | 82 | https://www.twilio.com/docs/messaging/compliance/a2p-10dlc (campaign use cases) | whether a client's registered campaign may carry alerts to the business's own staff; if not, the text channel ships hidden |
 
 ---
 
@@ -372,7 +412,7 @@ Each item is checked in its owning task before code, against the official page, 
   - `defineAction<P>(spec)` and `defineTrigger<P>(spec)`: identity helpers for type inference.
 - Produces (`catalog.ts`): `ACTIONS: ActionSpec[]`, `TRIGGERS: TriggerSpec[]`, `actionSpec(kind: string): ActionSpec | undefined`, `triggerSpec(kind: string): TriggerSpec | undefined`, `listActions(connected?: Set<ConnectorKey>)`, `listTriggers()`. It holds the core specs and one spread line per connector (`...webhookActions` in Task 11). Core actions (kind → label): `send_email` "Send email" (sends email, needs `email_provider`, at most once), `send_sms` "Send text" (sends sms, needs `sms_provider`), `internal_notice` "Notify the team" (task plus staff email), `create_task` "Create a task", `add_stage_checklist` "Add the stage's checklist", `add_note` "Add a note", `add_tag` "Add a tag", `remove_tag` "Remove a tag", `set_field` "Set a field", `move_stage` "Move the deal to a stage", `create_deal` "Create a deal", `assign_owner` "Assign an owner". Core triggers: `contact.created` "Contact created", `contact.tag_added` "Tag added", `contact.tag_removed` "Tag removed", `opportunity.stage_entered` "Deal entered a stage" (params `{ pipeline_key: string; stage_key?: string }`), `task.completed` "Task completed", `schedule` "On a schedule" (params `{ daily_at: "HH:MM" } | { monthly_day: 1–28; at: "HH:MM" }`), `manual` "Started from a contact". Records and stages are named by **key**, never by id, so a definition is portable across clients and packs.
 - Produces (`definition.ts`):
-  - `LIMITS = { steps: 100, branches: 10, depth: 5, goals: 5, waitDefaultDays: 90, waitMaxDays: 365, gotoDefault: 3, gotoMax: 20 } as const` (spec §3, [A]).
+  - `LIMITS = { steps: 100, branches: 10, depth: 5, goals: 5, triggers: 10, waitDefaultDays: 90, waitMaxDays: 365, gotoDefault: 3, gotoMax: 20 } as const` (spec §3, [A]; `triggers` [A], Amendments B1).
   - `GOAL_EVENTS` (event kinds a goal or an event wait may name; tasks append): `message.replied`, `payment.received`, `appointment.booked`, `link.clicked`, `review.received`, `opportunity.stage_entered`.
   - `type OnFail = { mode: "stop" } | { mode: "continue" } | { mode: "task"; title?: string } | { mode: "path"; nodes: WorkflowNode[] }`.
   - Nodes (`id` matches `^n_[a-z0-9]{6,16}$`, unique in the whole tree):
@@ -381,15 +421,16 @@ Each item is checked in its owning task before code, against the official page, 
     - `{ id; type: "if_else"; branches: { label: string; when: SegmentFilter; nodes: WorkflowNode[] }[] /* 1–10 */; else: WorkflowNode[] /* required key */ }`
     - `{ id; type: "go_to"; target: string; max: number /* default 3, 1–20 */ }`, `{ id; type: "exit" }`
     - `{ id; type: "approval"; approver: { role: "owner_or_admin" } | { user_id: string }; reviews: string[]; timeout_hours: number /* 1–168 */; on_timeout: WorkflowNode[] }` (executor in Task 32).
-  - `type WorkflowDefinition = { schema: 1; trigger: { kind: string; params: unknown; filter?: SegmentFilter }; settings: { subject: SubjectType; reentry: "never" | "after_end" | "queue"; stop_on_reply: boolean; pause_on_closed_days: boolean }; goals: { on: string; then: { exit: true } | { go_to: string } }[]; nodes: WorkflowNode[] }`. Settings defaults: `contact`, `after_end`, `false`, `false`.
+  - `type WorkflowTrigger = { id: string; kind: string; params: unknown; filter?: SegmentFilter }` (`id` matches `^t_[a-z0-9]{6,16}$`, unique among the workflow's triggers; a run records it, Task 3, and a branch can test it, Task 73).
+  - `type WorkflowDefinition = { schema: 1; triggers: WorkflowTrigger[] /* 1–10; any one starts the workflow (OR); at most one schedule */; settings: { subject: SubjectType; reentry: "never" | "after_end" | "queue"; stop_on_reply: boolean; pause_on_closed_days: boolean }; goals: { on: string; then: { exit: true } | { go_to: string } }[]; nodes: WorkflowNode[] }`. Settings defaults: `contact`, `after_end`, `false`, `false`.
   - `type PublishError = { nodeId: string | null; code: string; message: string }`.
-  - `parseDefinition(raw: unknown, mode: "draft" | "strict"): { ok: true; def: WorkflowDefinition } | { ok: false; errors: PublishError[] }`. `draft` checks structure only (node types, ids, nesting, `else` present), so an auto-saved half-filled step is storable. `strict` also checks limits, that every kind is registered, and each action's and trigger's params against its registered schema (code `INVALID_PARAMS`, message from the zod issue).
-  - Tree helpers: `walkNodes(def): { node: WorkflowNode; depth: number; listPath: string }[]` (document order), `findNode(def, id)`, `firstNodeId(def): string | null`, `nextNodeId(def, id): string | null` (next sibling; at the end of a branch, an `on_fail` path, an event wait's `on_timeout` or an approval's `on_timeout`, the node after the parent; null at the end of the workflow), `newNodeId(random?: () => number): string`.
+  - `parseDefinition(raw: unknown, mode: "draft" | "strict"): { ok: true; def: WorkflowDefinition } | { ok: false; errors: PublishError[] }`. `draft` checks structure only (node types, ids, nesting, `else` present, 1–10 triggers with unique ids), so an auto-saved half-filled step is storable. `strict` also checks limits, that every kind is registered, that at most one trigger is `schedule` (code `ONE_SCHEDULE`, "A workflow can have one schedule."), and each action's and trigger's params against its registered schema (code `INVALID_PARAMS`, message from the zod issue).
+  - Tree helpers: `walkNodes(def): { node: WorkflowNode; depth: number; listPath: string }[]` (document order), `findNode(def, id)`, `firstNodeId(def): string | null`, `nextNodeId(def, id): string | null` (next sibling; at the end of a branch, an `on_fail` path, an event wait's `on_timeout` or an approval's `on_timeout`, the node after the parent; null at the end of the workflow), `newNodeId(random?: () => number): string`, `newTriggerId(random?: () => number): string`.
 
 - [ ] **Step 1: Write the failing tests.**
 
 ```ts
-// tests/unit/automation/definition.test.ts — wf(nodes, extra) builds a contact.created workflow; a(kind, params) builds an action node with a fresh id
+// tests/unit/automation/definition.test.ts — wf(nodes, extra) builds a workflow with one contact.created trigger (id t_new001); a(kind, params) builds an action node with a fresh id
 test("a linear workflow with a wait and two actions parses strictly", () =>
   expect(parseDefinition(wf([a("add_tag", { tag: "new" }), { id: "n_wait01", type: "wait", wait: { kind: "duration", minutes: 15 } }, a("create_task", { title: "Call", due_in_hours: 1 })]), "strict").ok).toBe(true));
 test("the else list is required, even when empty", () => {
@@ -405,6 +446,8 @@ test("node ids are unique across the whole tree", ...)   // a duplicate inside a
 test("content_class takes only F's four classes", ...)   // "status" ok; "promo" → draft ok false
 test("nextNodeId: a branch rejoins after its if_else, an on_fail path rejoins after its action, the last node ends", ...)
 test("newNodeId makes ids the schema accepts", () => expect(newNodeId(() => 0.5)).toMatch(/^n_[a-z0-9]{6,16}$/));
+test("two triggers parse; an 11th is refused; a second schedule trigger is ONE_SCHEDULE", ...)   // contact.created + lead.received ok; 11 → ok false; two schedule → errors[0].code "ONE_SCHEDULE"
+test("trigger ids are unique and newTriggerId makes ids the schema accepts", ...)              // a duplicate t_ id → DUPLICATE_ID; newTriggerId(() => 0.5) matches /^t_[a-z0-9]{6,16}$/
 // tests/unit/automation/registry.test.ts
 test("action and trigger kinds are unique", ...)
 test("labels are plain words: no underscores, no dots, starting with a capital", ...) // every ACTIONS/TRIGGERS label matches /^[A-Z][^_.]*$/
@@ -442,7 +485,9 @@ test("listActions(connected) marks actions whose connector is not connected", ..
   | `UNREACHABLE` | no node follows an `exit` or `go_to` in the same list | "Nothing after this step can run." |
   | `AI_NEEDS_APPROVAL` | a send that uses `{{draft.X}}` comes after an `approval` whose `reviews` contains X, on the same path | "An AI draft must be approved before it is sent." |
   | `APPROVAL_TIMEOUT_SENDS` | an approval's `on_timeout` contains no send | "A timed-out approval never sends." |
-  | `CALL_TRIGGER_SMS` | no `send_sms` when the trigger spec has `call: true` | "Texts cannot follow a call trigger until counsel confirms it." |
+  | `CALL_TRIGGER_SMS` | no `send_sms` when any of the workflow's trigger specs has `call: true` | "Texts cannot follow a call trigger until counsel confirms it." |
+
+  Tasks 73 and 75 add `UNKNOWN_FIELD`, `UNKNOWN_TRIGGER` and `SPLIT_TOTAL` to this table.
 
 - [ ] **Step 1: Write the failing tests.**
 
@@ -475,15 +520,15 @@ test("a clean template has no publish errors", ...)       // the Task 17 speed-t
 
 **Interfaces:**
 - Produces (SQL), every client table with `client_id bigint not null references public.clients (id) on delete cascade`, `unique (client_id, id)`, `created_at`, `updated_at` and the `set_updated_at` trigger; children use composite `(client_id, <parent>_id)` foreign keys:
-  - `public.workflows`: `id`, `key text` (pack template key; `unique (client_id, key)`), `name text not null check (char_length(name) between 1 and 120)`, `draft jsonb not null`, `enabled boolean not null default false`, `current_version_id bigint` (no FK; set only by `workflow_publish`, comment says so), `trigger_kind text` (of the current version), `next_fire_at timestamptz`, `alerted_on date` (Task 21), `created_by uuid default auth.uid() references auth.users on delete set null`. Grants: `select, delete` to authenticated; **column** grants `insert (client_id, name, draft)` and `update (name, draft)`. Policies: select, insert (with check), update (using and with check) on `accessible_client_ids()`; delete using `client_id = any (array(select private.admin_client_ids())) and not enabled`.
+  - `public.workflows`: `id`, `key text` (pack template key; `unique (client_id, key)`), `name text not null check (char_length(name) between 1 and 120)`, `draft jsonb not null`, `enabled boolean not null default false`, `current_version_id bigint` (no FK; set only by `workflow_publish`, comment says so), `trigger_kinds text[] not null default '{}'` (the kinds of the current version's triggers; index `workflows_trigger_kinds on public.workflows using gin (trigger_kinds) where enabled`), `next_fire_at timestamptz`, `alerted_on date` (Task 21), `folder text check (folder is null or char_length(folder) between 1 and 60)` (Task 78), `deleted_at timestamptz` (set only by `workflow_delete`, Task 78), `created_by uuid default auth.uid() references auth.users on delete set null`. Grants: `select` to authenticated; **column** grants `insert (client_id, name, draft, folder)` and `update (name, draft, folder)`. Policies: select, insert (with check), update (using and with check) on `accessible_client_ids()`. No delete grant or policy: a workflow is deleted only through `workflow_delete` (Task 78), restorable for 90 days, then purged.
   - `public.workflow_versions`: `workflow_id`, `version int not null check (version >= 1)`, `definition jsonb not null`, `needs text[] not null default '{}'`, `published_by uuid`, `published_at timestamptz not null default now()`; `unique (workflow_id, version)`; FK `(client_id, workflow_id) → workflows on delete cascade`. Authenticated: select only.
-  - `public.enrollments`: `workflow_id`, `version_id` (FK `(client_id, version_id) → workflow_versions`), `contact_id` (FK `(client_id, contact_id) → contacts on delete cascade`, nullable), `subject_type text not null check (subject_type in ('contact','opportunity','invoice','appointment','client'))`, `subject_id bigint not null`, `status text not null default 'active' check (status in ('active','paused','failed','completed','exited'))`, `node_id text`, `visit_no int not null default 1`, `next_run_at timestamptz`, `locked_until timestamptz`, `attempt int not null default 0`, `first_failed_at timestamptz`, `wait jsonb not null default '{}'`, `vars jsonb not null default '{}'`, `goto_counts jsonb not null default '{}'`, `error_code text`, `reentry_pending boolean not null default false`, `test boolean not null default false`, `caused_by_event_id bigint`, `started_at timestamptz not null default now()`, `ended_at timestamptz`. Indexes: `enrollments_one_live on (workflow_id, subject_type, subject_id) where status in ('active','paused','failed') and not test` (unique: one live run per subject; a failed run blocks a new one until a person retries, skips or removes it), `enrollments_due on (next_run_at) where status = 'active'`, `(client_id, contact_id)`, `(client_id, workflow_id, status)`. Authenticated: select.
+  - `public.enrollments`: `workflow_id`, `version_id` (FK `(client_id, version_id) → workflow_versions`), `contact_id` (FK `(client_id, contact_id) → contacts on delete cascade`, nullable), `subject_type text not null check (subject_type in ('contact','opportunity','invoice','appointment','client'))`, `subject_id bigint not null`, `status text not null default 'active' check (status in ('active','paused','failed','completed','exited'))`, `node_id text`, `visit_no int not null default 1`, `next_run_at timestamptz`, `locked_until timestamptz`, `attempt int not null default 0`, `first_failed_at timestamptz`, `wait jsonb not null default '{}'`, `vars jsonb not null default '{}'`, `goto_counts jsonb not null default '{}'`, `error_code text`, `reentry_pending boolean not null default false`, `test boolean not null default false`, `caused_by_event_id bigint`, `trigger_id text` (the trigger that started the run; null for a test run), `started_by uuid references auth.users on delete set null` (the member who started it by hand or in bulk), `job_id bigint` (the bulk add that started it, Task 77; no FK, like `caused_by_event_id`), `started_at timestamptz not null default now()`, `ended_at timestamptz`. Indexes: `enrollments_one_live on (workflow_id, subject_type, subject_id) where status in ('active','paused','failed') and not test` (unique: one live run per subject; a failed run blocks a new one until a person retries, skips or removes it), `enrollments_due on (next_run_at) where status = 'active'`, `(client_id, contact_id)`, `(client_id, workflow_id, status)`. Authenticated: select.
   - `public.step_runs`: `enrollment_id` (FK `(client_id, enrollment_id) → enrollments on delete cascade`), `node_id text not null`, `visit_no int not null`, `status text not null check (status in ('started','done','failed','unknown','skipped'))`, `attempt int not null default 0`, `provider text`, `provider_ref text`, `message_id bigint`, `error_code text`; `unique (enrollment_id, node_id, visit_no)` (the step key). Authenticated: select.
   - `public.enrollment_events`, **partitioned by range (created_at)**: `id bigint generated always as identity`, `client_id`, `enrollment_id bigint` (nullable, **no FK**: history survives a run's or contact's deletion), `workflow_id bigint` (no FK), `version int`, `node_id text`, `kind text not null check (kind in ('started','step_done','step_failed','step_unknown','held','blocked','branch','waiting','resumed','goal','paused','failed','completed','exited','retried','skipped','removed','moved','approved','rejected'))`, `reason_code text`, `detail jsonb not null default '{}' check (jsonb_typeof(detail) = 'object' and octet_length(detail::text) <= 2000)`, `actor_user_id uuid references auth.users on delete set null`, `test boolean not null default false`, `created_at`, `updated_at` (+ trigger), primary key `(id, created_at)`, index `(client_id, enrollment_id, created_at)`. Partitions live in schema `private` (closed to API roles): `private.ensure_event_partitions(p_months_ahead int default 2) returns void` creates `private.enrollment_events_YYYY_MM` for this month through `p_months_ahead`, plus `private.enrollment_events_default`; the migration calls it. Grants: authenticated `select`; service_role `select, insert` only (append-only for the engine as well).
   - `public.client_closed_days`: `label text not null check (char_length(label) between 1 and 80)`, `starts_on date not null`, `ends_on date not null check (ends_on >= starts_on)`, `repeats_yearly boolean not null default false`, `check (not repeats_yearly or ends_on - starts_on < 366)`. No count or length cap (GHL caps 15 ranges of 15 days, `ghl-seen-in-app.md`). Policies: select on `accessible_client_ids()`; insert, update, delete on `admin_client_ids()`. Trigger `audit_settings` (Team & roles' `private.audit_settings()`), so every change is a `settings.client_closed_days.*` audit row.
-  - `private.automation_events` (schema `private`; reached only through service-role functions): `id identity`, `client_id` (FK cascade), `kind text not null`, `source text not null`, `external_id text not null`, `subject_type text`, `subject_id bigint`, `contact_id bigint`, `payload jsonb not null default '{}'`, `caused_by_enrollment_id bigint`, `processed_at timestamptz`, `created_at`; `unique (client_id, source, external_id)`; index `(id) where processed_at is null`.
+  - `private.automation_events` (schema `private`; reached only through service-role functions): `id identity`, `client_id` (FK cascade), `kind text not null`, `source text not null`, `external_id text not null`, `subject_type text`, `subject_id bigint`, `contact_id bigint`, `payload jsonb not null default '{}'`, `caused_by_enrollment_id bigint`, `not_before timestamptz` (a bulk add's batch time, Task 77: the event is not matched before it), `processed_at timestamptz`, `created_at`; `unique (client_id, source, external_id)`; index `(id) where processed_at is null`.
   - New columns: `contacts.timezone text check (timezone is null or char_length(timezone) between 1 and 64)` (IANA, validated by the contact actions with `timeZone` from `src/lib/actions/common.ts`; Decision 4); `clients.booking_url text`, `clients.review_url text`, each `check (… is null or … ~ '^https://')`; `tasks.engine_key text` with `unique (client_id, engine_key)` (engine-made tasks are made once).
-- Guards: extend the catalog guards to partitioned tables: in `schema.test.sql` the RLS, created/updated and grant-matrix guards, and in `rls.test.sql` the select-policy and policy-verb guards, read `c.relkind in ('r', 'p')`. The grant-matrix expression becomes `case when c.relname = 'enrollment_events' then 'authenticated:SELECT,service_role:INSERT,service_role:SELECT' else (<the existing case> || 'service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE') end`, with new lines `workflows` → `'authenticated:DELETE,authenticated:SELECT,'` and `workflow_versions`, `enrollments`, `step_runs` → `'authenticated:SELECT,'`. Policy verbs: `workflow_versions`, `enrollments`, `step_runs`, `enrollment_events` → `'SELECT'`. `rls.test.sql` fixtures: one row per client in each new public table (a workflow with a version, a run, a step run, an event, a closed day); `access.test.sql` fixtures: the same rows for clients A, B and C. Plan counts do not change.
+- Guards: extend the catalog guards to partitioned tables: in `schema.test.sql` the RLS, created/updated and grant-matrix guards, and in `rls.test.sql` the select-policy and policy-verb guards, read `c.relkind in ('r', 'p')`. The grant-matrix expression becomes `case when c.relname = 'enrollment_events' then 'authenticated:SELECT,service_role:INSERT,service_role:SELECT' else (<the existing case> || 'service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE') end`, with new lines `workflows`, `workflow_versions`, `enrollments`, `step_runs` → `'authenticated:SELECT,'`. Policy verbs: `workflows` → `'INSERT,SELECT,UPDATE'`; `workflow_versions`, `enrollments`, `step_runs`, `enrollment_events` → `'SELECT'`. `rls.test.sql` fixtures: one row per client in each new public table (a workflow with a version, a run, a step run, an event, a closed day); `access.test.sql` fixtures: the same rows for clients A, B and C. Plan counts do not change.
 
 - [ ] **Step 1: Write the failing pgTAP test** `supabase/tests/engine_tables.test.sql` (guard block; agency 1 with M owner, D admin, S staff assigned to A; agency 2 with M2; outsider O; clients A (agency 1) and C (agency 2), each with a contact, a workflow with version 1 and a run).
 
@@ -493,15 +538,14 @@ select is((select count(*) from workflows), 1::bigint, 'staff reads their client
 select lives_ok($$insert into workflows (client_id, name, draft) select a, 'Draft', '{}' from fx$$, 'staff creates a draft');
 select throws_ok($$update workflows set enabled = true$$, '42501', null, 'staff cannot switch a workflow on');
 select throws_ok($$update workflows set current_version_id = 1$$, '42501', null, 'staff cannot set the current version');
-select is_empty($$delete from workflows returning id$$, 'staff cannot delete a workflow');
+select throws_ok($$delete from workflows$$, '42501', null, 'staff cannot delete a workflow row');
 select throws_ok($$insert into workflow_versions (client_id, workflow_id, version, definition) select a, w, 9, '{}' from fx$$, '42501', null, 'nobody adds a version through the API');
 select throws_ok($$insert into client_closed_days (client_id, label, starts_on, ends_on) select a, 'Xmas', '2026-12-25', '2026-12-25' from fx$$, '42501', null, 'staff cannot add a closed day');
 -- D, aal2
 select lives_ok($$insert into client_closed_days (client_id, label, starts_on, ends_on, repeats_yearly) select a, 'Christmas', '2026-12-25', '2026-12-26', true from fx$$, 'an admin adds a yearly closed day');
 select is((select action || ':' || actor_user_id from audit_log order by id desc limit 1), 'settings.client_closed_days.insert:55555555-5555-5555-5555-555555555555', 'adding a closed day is audited');   -- superuser read
-select isnt_empty($$delete from workflows where name = 'Draft' returning id$$, 'an admin deletes a workflow that is off');
--- (superuser sets the fixture workflow enabled) D:
-select is_empty($$delete from workflows where id = (select w from fx) returning id$$, 'an enabled workflow cannot be deleted');
+select throws_ok($$delete from workflows where name = 'Draft'$$, '42501', null, 'nobody deletes a workflow row directly: deleting goes through workflow_delete (Task 78)');
+select throws_ok($$update workflows set deleted_at = now() where name = 'Draft'$$, '42501', null, 'members cannot set deleted_at');
 -- M2 and O, aal2; M aal1
 select is((select count(*) from enrollments), 1::bigint, 'another agency sees only its own runs');
 select is((select count(*) from enrollment_events), 0::bigint, 'an outsider reads no run history');
@@ -539,13 +583,13 @@ select ok((select relrowsecurity from pg_class where oid = 'public.enrollment_ev
 **Interfaces:**
 - Consumes: Task 3 tables.
 - Produces (SQL, each `security definer set search_path = ''`, revoke from `public, anon`, grant to `authenticated`; the first statement is Team & roles' `private.require_client_admin(client)` for owner-or-admin functions and `private.require_client_access(client)` for the others, then aal2 (the bulk `enrollment_retry`, `enrollment_skip` and `enrollment_remove` take ids of many runs and filter by `admin_client_ids()` instead, as below); so staff get `CR006` and a member without access `42501`; error codes `WF001`–`WF004`; audit rows through `private.audit(...)`, ids and counts only: `workflow.published` (after `{"version": n}`), `workflow.enabled`, `workflow.disabled`, `workflow.runs_moved` (`{"runs": n}`), `runs.retried`, `runs.skipped`, `runs.removed` (`{"runs": n}`, one row per call)):
-  - `private.next_fire(p_params jsonb, p_tz text, p_after timestamptz) returns timestamptz` (stable): the next local `daily_at`, or the next local `monthly_day` at `at`, strictly after `p_after`, built as `(local_date + time) at time zone p_tz` so DST is right.
-  - `public.workflow_publish(p_workflow_id bigint, p_expected_updated_at timestamptz, p_needs text[]) returns int`: owner or admin of the workflow's client. Locks the workflow `for update`; `updated_at <> p_expected_updated_at` → `WF001` ("the draft changed after it was checked"). Inserts version n+1 with `definition = draft` and `needs`, then sets `current_version_id`, `trigger_kind = draft #>> '{trigger,kind}'`, `next_fire_at = private.next_fire(...)` for `schedule`, else null. Returns n+1. The server action validates the draft first (Task 13); the executor re-validates every version and fails closed (Task 9), so an owner who calls the RPC directly with a bad draft only fails their own runs.
-  - `public.workflow_set_enabled(p_workflow_id bigint, p_enabled boolean) returns void`: owner or admin. No current version → `WF003`. Off: every `active` run of the workflow becomes `paused` with `error_code 'WORKFLOW_OFF'` and an event. On: those runs return to `active` with `next_run_at = now()`.
+  - `private.next_fire(p_params jsonb, p_tz text, p_after timestamptz) returns timestamptz` (stable): the next local `daily_at`, the next local `monthly_day` at `at`, the next of `weekdays` (0 = Sunday … 6) at `at`, or the next of `month_days` (1–28) at `at` (the last two are Task 74's recurring wait), strictly after `p_after`, built as `(local_date + time) at time zone p_tz` so DST is right. `public.engine_next_fire(p_params jsonb, p_tz text, p_after timestamptz) returns timestamptz` wraps it for the service role (revoke from `public, anon, authenticated`).
+  - `public.workflow_publish(p_workflow_id bigint, p_expected_updated_at timestamptz, p_needs text[]) returns int`: owner or admin of the workflow's client. Locks the workflow `for update`; `updated_at <> p_expected_updated_at` → `WF001` ("the draft changed after it was checked"). Inserts version n+1 with `definition = draft` and `needs`, then sets `current_version_id`, `trigger_kinds = array(select t ->> 'kind' from jsonb_array_elements(draft -> 'triggers') t)`, `next_fire_at = private.next_fire(<the schedule trigger's params>, ...)` when one trigger is `schedule`, else null. Returns n+1. The server action validates the draft first (Task 13); the executor re-validates every version and fails closed (Task 9), so an owner who calls the RPC directly with a bad draft only fails their own runs.
+  - `public.workflow_set_enabled(p_workflow_id bigint, p_enabled boolean) returns void`: owner or admin. No current version → `WF003`; switching on a workflow with `deleted_at` set → `WF007` (restore it first, Task 78). Off: every `active` run of the workflow becomes `paused` with `error_code 'WORKFLOW_OFF'` and an event. On: those runs return to `active` with `next_run_at = now()`.
   - `public.workflow_restore_version(p_workflow_id bigint, p_version int) returns void`: any member with access; copies that version's definition into `draft`.
   - `public.workflow_move_runs(p_workflow_id bigint, p_apply boolean) returns int`: owner or admin. Counts runs (`active`, `paused`, `failed`) on older versions whose `node_id` exists in the current version (`jsonb_path_exists(definition, '$.**.id ? (@ == $n)', jsonb_build_object('n', node_id))`); with `p_apply` moves them and writes a `moved` event each.
   - `public.enrollment_retry(p_ids bigint[]) returns int`, `public.enrollment_skip(p_ids bigint[]) returns int`, `public.enrollment_remove(p_ids bigint[]) returns int`: each acts only on runs of clients in `admin_client_ids()` (others are ignored, so staff get 0). Retry: `failed` or `paused` (not `WORKFLOW_OFF`) → `active`, `attempt 0`, `first_failed_at null`, `error_code null`, `visit_no + 1` (a new step key: "Send again" is a deliberate new visit, spec §4.5), `next_run_at now()`, event `retried`. Skip: same, plus `wait = '{"skip": true}'`; the executor then advances past the node with event `skipped`. Remove: `exited`, `error_code 'REMOVED'`, `ended_at now()`, event `removed`; history stays. All events carry `actor_user_id = auth.uid()`.
-  - `public.enrollment_start_manual(p_workflow_id bigint, p_contact_id bigint) returns bigint`: any member with access (an owner already switched the workflow on); the workflow must be on with trigger `manual`, else `WF004`. Inserts a `manual` automation event (source `user`, external id `gen_random_uuid()`) for the contact and returns its id; the tick starts the run (Task 6).
+  - `public.enrollment_start_manual(p_workflow_id bigint, p_contact_id bigint) returns bigint`: any member with access (an owner already switched the workflow on); the workflow must be on with `'manual' = any(trigger_kinds)`, else `WF004`. Inserts a `manual` automation event (source `user`, external id `gen_random_uuid()`, payload `{"match": {"workflow_id": <id>}, "actor": auth.uid()}`) for the contact and returns its id; the tick starts the run in that workflow only and records the actor as `started_by` (Task 6).
 
 - [ ] **Step 1: Write the failing pgTAP test** `supabase/tests/workflow_functions.test.sql` (guard block; agency 1 with M, D, S assigned to A, S0 with no assignment; client A in Chicago; workflow `w` with a valid draft; runs `r1` active at node `n_keep01` and `r2` active at `n_gone01`, both on version 1).
 
@@ -581,6 +625,13 @@ select is((select status || ':' || error_code from enrollments where id = (selec
 select isnt_empty($$select 1 from enrollment_events where enrollment_id = (select r2 from fx)$$, 'its history stays');
 -- S again: manual start
 select throws_ok($$select enrollment_start_manual((select w from fx), (select k from fx))$$, 'WF004', null, 'a manual start needs a workflow that is on with a manual trigger');
+-- (superuser sets deleted_at on workflow wdel, which has a version) D:
+select throws_ok($$select workflow_set_enabled((select wdel from fx), true)$$, 'WF007', null, 'a deleted workflow cannot be switched on');
+-- recurring times (Task 74)
+select is(private.next_fire('{"weekdays": [2], "at": "09:00"}', 'America/Chicago', '2026-10-14 15:00Z'), '2026-10-20 14:00:00+00', 'weekdays: from a Wednesday, the next Tuesday 09:00 local');
+select is(private.next_fire('{"month_days": [15], "at": "09:00"}', 'America/Chicago', '2026-10-15 15:00Z'), '2026-11-15 15:00:00+00', 'month days: after 09:00 on the 15th, the 15th of next month (CST)');
+select is(private.next_fire('{"weekdays": [1], "at": "09:00"}', 'America/Chicago', '2026-03-07 15:00Z'), '2026-03-09 14:00:00+00', 'weekdays across spring-forward keep 09:00 local');
+select ok(not has_function_privilege('authenticated', 'public.engine_next_fire(jsonb,text,timestamptz)', 'execute'), 'engine_next_fire is for the service role only');
 -- catalog
 select is((select count(*) from pg_proc where pronamespace = 'public'::regnamespace and proname in ('workflow_publish','workflow_set_enabled','workflow_restore_version','workflow_move_runs','enrollment_retry','enrollment_skip','enrollment_remove','enrollment_start_manual') and prosecdef and proconfig @> array['search_path=""'] and has_function_privilege('authenticated', oid, 'execute') and not has_function_privilege('anon', oid, 'execute')), 8::bigint, 'the eight functions are definers callable by authenticated only');
 ```
@@ -612,7 +663,7 @@ select is((select count(*) from pg_proc where pronamespace = 'public'::regnamesp
   - `private.closed_until(p_client_id bigint, p_at timestamptz) returns timestamptz`: null unless the client's local date (`clients.timezone`) falls in a closed range (a yearly range is compared by month and day, also across New Year); then the local midnight after the range ends, repeated for adjacent ranges.
   - `private.status_only_sms(p_client_id bigint) returns boolean` (stable): `clients.pack_key in ('funding', 'credit-repair')`, with the comment "F rule 14; Twilio rejects credit-repair and loan content (Renan 2026-10-09); `STATUS_ONLY_PACKS` in `src/lib/automation/content.ts` holds the same two keys".
   - `private.send_gate(p_client_id bigint, p_contact_id bigint, p_channel text, p_purpose text, p_workflow_id bigint, p_kind text, p_content_class text, p_send_anyway boolean, p_at timestamptz) returns jsonb` `{ decision: 'send'|'hold'|'block', reason, until?, fallback?: 'email'|'task'|'none', first_sms }`. The caller holds `pg_advisory_xact_lock(hashtextextended('send:' || p_contact_id, 0))` (Task 7). In order, the first failure decides:
-    1. `TEXT_BACK_BLOCKED` (block, `task`): channel `sms` and the workflow's `trigger_kind like 'call.%'` (a platform constant; mirrors `TriggerSpec.call`).
+    1. `TEXT_BACK_BLOCKED` (block, `task`): channel `sms` and any of the workflow's `trigger_kinds` is `like 'call.%'` (a platform constant; mirrors `TriggerSpec.call`).
     2. `COUNSEL_HOLD` (block, `task`): `holds->>'all'` true, or the workflow id in `holds->'workflows'`.
     2a. Status-only texts (block, `email`), channel `sms` and `private.status_only_sms(p_client_id)`: `sms_provider <> 'ghl'` → `SMS_PROVIDER_NOT_ALLOWED`; `p_purpose <> 'transactional'` or `p_content_class` not in (`status`, `document`, `stip`, `appointment`) → `SMS_CONTENT_CLASS`; the contact has no deal (`opportunities` row) in the client → `SMS_NOT_A_CLIENT` ("existing clients", F rule 14; a deal is the test [A]). Email is not affected.
     3. Consent (latest row): SMS needs `granted`; transactional email needs "not revoked"; marketing email needs `granted`. Missing → `NO_CONSENT`; latest `revoked` → `OPTED_OUT`. Fallback: SMS `NO_CONSENT` → `email`; email `NO_CONSENT` → `task`; `OPTED_OUT` → `email` for an SMS step that has an email fallback (the email runs its own gate), otherwise the run goes on with no task (a person who asked not to be texted is not chased by staff; see Decisions).
@@ -704,17 +755,18 @@ select ok(not has_function_privilege('authenticated', 'public.connection_secret_
   - `public.engine_event_add(p_client_id bigint, p_kind text, p_source text, p_external_id text, p_subject_type text, p_subject_id bigint, p_contact_id bigint, p_payload jsonb) returns bigint`: insert … `on conflict (client_id, source, external_id) do nothing`; returns the id, or null for a duplicate.
   - `public.engine_contact_matches(p_client_id bigint, p_contact_id bigint, p_filter jsonb) returns boolean`: `exists (select 1 from public.contacts_in_segment(p_client_id, p_filter) c where c.id = p_contact_id)`; ponytail: scans the segment; add a single-contact predicate when a client passes 10,000 contacts.
   - `public.engine_match_events(p_limit int) returns setof bigint` (new run ids). Claims unprocessed events `order by id for update skip locked limit p_limit`, and for each:
-    1. Resume: active runs of the same client and contact (or subject) whose `wait->>'event' = kind`, or whose version's `definition->'goals'` names the kind → `wait = wait || {"fired": kind, "event_id": id}`, `next_run_at = now()`. A `message.replied` event and `settings.stop_on_reply` → `wait.stop = 'REPLIED'`.
-    2. Start: enabled workflows of the client with `trigger_kind = kind`, whose current version's `trigger.params <@ payload.match` (jsonb containment; empty params match any) and whose `trigger.filter` (if any) passes `engine_contact_matches`. Then the guards, each writing an event with `reason_code` when it refuses:
+    0. Only events whose `not_before` is null or past are claimed (a bulk add's later batches wait, Task 77). ponytail: waiting batch events are skipped by the scan; give them their own index if one client queues more than 100,000.
+    1. Resume: active runs of the same client and contact (or subject) whose `wait->>'event' = kind`, or whose version's `definition->'goals'` names the kind → `wait = wait || {"fired": kind, "event_id": id}`, `next_run_at = now()`. A `message.replied` event and `settings.stop_on_reply` → `wait.stop = 'REPLIED'`. Any event for a contact also sets `next_run_at = now()` on that contact's active runs whose `wait ? 'conditions'` (Task 74's condition wait re-checks at once).
+    2. Start: enabled workflows of the client with `kind = any(trigger_kinds)`. Their current version's triggers of that kind are tried in order; the first whose `params <@ payload.match` (jsonb containment; empty params match any) and whose `filter` (if any) passes `engine_contact_matches` starts one run, so one event starts at most one run per workflow. A `manual` event starts only the workflow its `payload.match.workflow_id` names (manual triggers have empty params, so containment alone would start every manual workflow of the client). Then the guards, each writing an event with `reason_code` when it refuses:
        - self-trigger: the event's `caused_by_enrollment_id` is a run of this workflow → no start, and that run becomes `paused` with `SELF_TRIGGER` (spec §4.6).
        - runs per (workflow, contact): ≥ 10 started in 24 h [A] → no start, workflow-level event `blocked` / `RUNS_PER_DAY` (enrollment id null).
        - re-entry: `never` → any earlier run of (workflow, subject) refuses; `after_end` → a live run refuses (the unique index); `queue` → a live run gets `reentry_pending = true` (one pending start).
-       - Insert the run at `firstNodeId` (`definition #>> '{nodes,0,id}'`), `visit_no 1`, `next_run_at now()`, `caused_by_event_id`, `vars = coalesce(payload->'vars', '{}')` (ids and short values an event carries for `{{event.<name>}}`), event `started`.
+       - Insert the run at `firstNodeId` (`definition #>> '{nodes,0,id}'`), `visit_no 1`, `next_run_at now()`, `caused_by_event_id`, `trigger_id` (the trigger that matched), `started_by = (payload ->> 'actor')::uuid`, `job_id = (payload ->> 'job_id')::bigint`, `vars = coalesce(payload->'vars', '{}')` (ids and short values an event carries for `{{event.<name>}}`), event `started`.
     3. `processed_at = now()`, `payload = jsonb_build_object('match', payload->'match')` (spec §4.7: payloads cleared once processed).
-  - `public.engine_fire_schedules(p_limit int) returns setof bigint`: enabled `schedule` workflows with `next_fire_at <= now()` (`for update skip locked`); start a `client`-subject run unless one is live; set `next_fire_at = private.next_fire(...)`.
+  - `public.engine_fire_schedules(p_limit int) returns setof bigint`: enabled workflows with `'schedule' = any(trigger_kinds)` and `next_fire_at <= now()` (`for update skip locked`); start a `client`-subject run (with the schedule trigger's `trigger_id`) unless one is live; set `next_fire_at = private.next_fire(...)`.
   - `public.engine_claim(p_limit int) returns setof public.enrollments`: candidates `status = 'active' and next_run_at <= now() and (locked_until is null or locked_until < now())` whose client is not paused (no `messaging_settings` row, or `paused_reason is null`; GHL row O16: events still start runs and schedules still fire while paused, and nothing runs until the pause is lifted, so every run resumes at the node it reached, with its gates checked again) ordered by `next_run_at`, `for update skip locked limit p_limit * 4`; then, in a loop, at most one per `coalesce(contact_id, -id)` up to `p_limit`, each set `locked_until = now() + interval '120 seconds'` [A]; returns the claimed rows (`DISTINCT ON` cannot be combined with `FOR UPDATE`).
 
-- [ ] **Step 1: Write the failing pgTAP test** `supabase/tests/engine_events.test.sql` (guard block; client A Chicago; pipeline `sales` with stages `new`, `won`; enabled published workflows: `wc` on `contact.created`, `wt` on `contact.tag_added` `{tag: "vip"}` with reentry `after_end`, `wn` on tag `new` with reentry `never`, `wd` (daily 07:00); `fx` holds ids; `pg_temp.match()` runs `engine_match_events(100)` and returns the count; `pg_temp.events_from(sql)` runs the statement and returns how many `automation_events` rows it added).
+- [ ] **Step 1: Write the failing pgTAP test** `supabase/tests/engine_events.test.sql` (guard block; client A Chicago; pipeline `sales` with stages `new`, `won`; enabled published workflows: `wc` on `contact.created`, `wt` on `contact.tag_added` `{tag: "vip"}` with reentry `after_end`, `wn` on tag `new` with reentry `never`, `wd` (daily 07:00), `w2` with triggers `t_lead01` `lead.received`, `t_hot001` tag `{tag: "hot"}` and `t_tag001` tag `{}` (in that order), `m1` and `m2` each with a `manual` trigger; `fx` holds ids; `pg_temp.match()` runs `engine_match_events(100)` and returns the count; `pg_temp.events_from(sql)` runs the statement and returns how many `automation_events` rows it added).
 
 ```sql
 select is((select count(*) from private.automation_events where kind = 'contact.created'), 1::bigint, 'an inserted contact emits contact.created');
@@ -730,6 +782,14 @@ select is((select count(*) from enrollments where workflow_id = (select wt from 
 -- filter {all:[{field:"source",op:"eq",value:"Google"}]} on wc; a contact with source Referral
 select is((select count(*) from enrollments where contact_id = (select referral from fx)), 0::bigint, 'a filter the contact fails starts nothing');
 select is((select count(*) from enrollments where workflow_id = (select off from fx)), 0::bigint, 'a disabled or unpublished workflow starts nothing');
+-- several triggers (B1), after the checks above: a lead.received event for contact c1, contact c2 tagged hot, then pg_temp.match()
+select is((select array_agg(trigger_id order by contact_id) from enrollments where workflow_id = (select w2 from fx)), array['t_lead01', 't_hot001'], 'a workflow with two triggers starts on either and records which one');
+select is((select count(*) from enrollments where workflow_id = (select w2 from fx) and contact_id = (select c2 from fx)), 1::bigint, 'when two triggers of one workflow match one event, the first in order starts one run');
+-- enrollment_start_manual(m1, k) as S
+select is((select array_agg(workflow_id) from enrollments where workflow_id in ((select m1 from fx), (select m2 from fx))), array[(select m1 from fx)], 'a manual start starts only the workflow it names');
+select is((select started_by from enrollments where workflow_id = (select m1 from fx)), '44444444-4444-4444-4444-444444444444'::uuid, 'and records who started it');
+-- a manual event for m2 with not_before = now() + 1 hour
+select is((select count(*) from enrollments where workflow_id = (select m2 from fx)), 0::bigint, 'an event whose not_before is in the future is not matched yet');
 -- reentry cases
 select is((select count(*) from enrollments where workflow_id = (select wn from fx)), 1::bigint, 'reentry never: a later event after the run ended starts nothing');
 select is((select count(*) from enrollments where workflow_id = (select wt from fx) and status = 'active'), 1::bigint, 'reentry after_end: no second live run');
@@ -740,6 +800,7 @@ select is((select reason_code from enrollment_events where kind = 'blocked' orde
 -- resume and goals
 select is((select wait ->> 'fired' from enrollments where id = (select waiting from fx)), 'message.replied', 'a reply event resumes a run waiting for a reply');
 select is((select next_run_at <= now() from enrollments where id = (select goal_run from fx)), true, 'a goal event pulls a run forward');
+select is((select next_run_at <= now() from enrollments where id = (select cond_run from fx)), true, 'any event for the contact wakes a run waiting on conditions');   -- cond_run: wait {"conditions": true}, next_run_at in an hour
 select is((select payload from private.automation_events where id = (select hook_event from fx)), '{"match": {"endpoint_id": 7}}', 'a processed event keeps only its match keys');
 -- schedules
 select is((select next_fire_at from workflows where id = (select wd from fx)), ('2026-10-15'::date + time '07:00') at time zone 'America/Chicago', 'a daily schedule fires once and sets next_fire_at to tomorrow 07:00 local');
@@ -787,9 +848,11 @@ select is((select count(*) from pg_proc where proname in ('engine_event_add','en
     | `stage_move` | `pipeline_key`, `stage_key` | resolve the stage in the deal's pipeline by keys; the `move_opportunity` updates (stage, status, `closed_at`, `stage_change` activity) |
     | `deal_create` | `pipeline_key?`, `stage_key?`, `name`, `value_cents` | insert opportunity on the run's contact; without keys, the client's first pipeline (lowest position) and its first open stage |
     | `owner_assign` | `user_id` | the run's contact (or deal, for a deal subject); only a member who reaches the client: an owner or admin of its agency, or staff with a `client_assignments` row for it (else `EN001`) |
+    | `run_start` | `workflow_id` | a `manual` automation event for the run's contact naming that workflow of the client (`payload.match.workflow_id`), source `engine`, external id = the step key, `caused_by_enrollment_id` = this run; matching then applies the target's re-entry rule and the loop guards (Tasks 6, 76) |
+    | `runs_exit` | `workflow_ids` (bigint[]) or `all_others: true` | the contact's live runs (`active`, `paused`, `failed`; not test) in those workflows of the client, or in every other workflow, become `exited` with `REMOVED_BY_WORKFLOW`, `ended_at`, and a `removed` event with detail `{"by_workflow": <this run's workflow id>}` (Task 76) |
 
     then write event `step_done` (`detail` = effect kind and ids only), and advance by `p_next`: `{ "node_id": string | null, "next_run_at"?: ts, "wait"?: jsonb, "goto"?: { "node": id, "count": int }, "vars"?: jsonb }`. `node_id null` → `completed`, `ended_at`, event `completed`, and when `reentry_pending` a new run for the same subject starts now. Otherwise `node_id`, `visit_no + 1`, `attempt 0`, `first_failed_at null`, `locked_until null`, `next_run_at` (default now), `wait` (default `{}`), `goto_counts` and `vars` merged.
-  - `public.engine_hold(p_client_id, p_enrollment_id, p_lock, p_until timestamptz, p_reason text, p_detail jsonb, p_attempt int) returns boolean`: same node and visit; `next_run_at = p_until`, `attempt = p_attempt`, `first_failed_at = coalesce(first_failed_at, now())` for failure reasons (`TRANSIENT`, `CONNECTION_INVALID`, `GATE_ERROR`), `locked_until null`, event `held` with the reason.
+  - `public.engine_hold(p_client_id, p_enrollment_id, p_lock, p_until timestamptz, p_reason text, p_detail jsonb, p_attempt int, p_quiet boolean default false) returns boolean`: same node and visit; `next_run_at = p_until`, `attempt = p_attempt`, `first_failed_at = coalesce(first_failed_at, now())` for failure reasons (`TRANSIENT`, `CONNECTION_INVALID`, `GATE_ERROR`), `locked_until null`, event `held` with the reason, except when `p_quiet` (Task 74's hourly condition re-checks write no history row).
   - `public.engine_stop(p_client_id, p_enrollment_id, p_lock, p_status text, p_reason text, p_detail jsonb) returns boolean`: `p_status in ('failed','paused','exited','completed')`; `ended_at` for `exited` and `completed` (and the queued re-entry start); event of the same kind.
   - `public.engine_begin(p_client_id, p_enrollment_id, p_lock, p_node_id, p_visit_no, p_provider text, p_send jsonb) returns jsonb`. Lease and visit checks. If a step run exists for the key: return `{"existing": status, "step_run_id", "message_id"}` (the executor applies the lost-outcome table; it never makes a second message). For a customer message (`p_send = { channel, purpose, kind?, content_class?, send_anyway?, subject?, body }`): take `pg_advisory_xact_lock(hashtextextended('send:' || contact_id, 0))`, call `private.send_gate` (with `content_class`, null when absent); not `send` → return `{"go": false, …decision}` with no step run and no message. Otherwise insert the step run `started` (and for a send the `messages` row `sending` with the rendered body) and return `{"go": true, "step_run_id", "message_id", "first_sms"}`.
   - `public.engine_finish(p_client_id, p_enrollment_id, p_lock, p_step_run_id bigint, p_status text, p_provider_ref text, p_error_code text, p_next jsonb) returns boolean`: `p_status in ('done','failed','unknown')`. Updates the step run; for a message sets `sent` / `failed` / `unknown` / `demo` (`p_provider_ref = 'demo'`), `provider_id`, `sent_at`, and on `sent`/`demo` inserts an `activities` row (type `sms` or `email`, body `{"message_id": id}`: the timeline joins the message, the body is not copied). Event `step_done` / `step_failed` / `step_unknown`; then advances by `p_next` as `engine_apply` does (`unknown` advances: the run continues, spec §4.3).
@@ -824,6 +887,11 @@ select lives_ok($$select engine_finish(... 'unknown', null, 'GMAIL_TIMEOUT', '{"
 select is((select status from messages where enrollment_id = (select s from fx)), 'unknown', 'the message is unknown and the run moved on');
 select is((select count(*) from enrollment_events where detail ?| array['body', 'subject', 'text', 'phone', 'email']), 0::bigint, 'run history holds no message body or contact data');
 select is((engine_hold(... 'RATE_LIMIT', '{}', 2) and (select attempt from enrollments where id = (select s2 from fx)) = 2), true, 'a rate-limit hold keeps the attempt the caller passes');
+select is((select count(*) from enrollment_events where enrollment_id = (select s3 from fx) and kind = 'held'), 0::bigint, 'a quiet hold writes no history row');   -- engine_hold(... 'CONDITION_WAIT', '{}', 0, true)
+-- run_start and runs_exit (Task 76): run r3 of workflow w for contact k; k also has a live run ro in workflow wo
+select is((select count(*) from private.automation_events where kind = 'manual' and source = 'engine' and (payload #>> '{match,workflow_id}')::bigint = (select wo from fx)), 1::bigint, 'run_start queues one manual start for the named workflow, once per step key');   -- applied twice with the same key
+select is((select status || ':' || error_code from enrollments where id = (select ro from fx)), 'exited:REMOVED_BY_WORKFLOW', 'runs_exit ends the contact''s run in the other workflow');
+select is((select detail ->> 'by_workflow' from enrollment_events where enrollment_id = (select ro from fx) and kind = 'removed'), (select w from fx)::text, 'and its history says which workflow removed it');
 select is(engine_connection_restored((select a from fx), 'google'), 1, 'reconnecting wakes runs held for that connection');
 ```
 
@@ -927,7 +995,7 @@ test("STATUS_ONLY_PACKS is exactly funding and credit-repair", () => expect([...
     1. `parseDefinition(version.definition, "strict")` fails → `engine_stop failed INVALID_DEFINITION` (fail closed; versions are cached per tick).
     2. `wait.stop` (`REPLIED`) → `engine_stop exited`. `wait.skip` → `engine_apply none` to `nextNodeId`, event `skipped`. `wait.fired` that is a goal → the goal's `then` (exit, or go to its node: `engine_apply none` with `p_next.node_id`).
     3. `settings.pause_on_closed_days` and `engine_closed_until` returns a time → `engine_hold` `CLOSED_DAY`.
-    4. By node type: **wait** (duration → `next_run_at = now + minutes`; until → `at`; record → the record's date plus offset, read from the run's appointment or invoice; past → `if_passed`; beyond `max_days` → `exited` `WAIT_MAX`; event → `wait = { event, timeout_at }`, resumed by the event, else at `timeout_at` the `on_timeout` path), **if_else** (first branch whose `when` passes `engine_contact_matches`, else the else list; event `branch` with the branch index), **go_to** (`goto_counts[id] < max` → target, else next; count passed in `p_next.goto`), **exit** (`engine_stop exited`), **approval** (Task 32; until then `engine_stop failed NOT_BUILT`), **action**: `internal` delivery → `engine_apply` with the spec's effect (built by `effects.ts`: `buildEffect(kind, params, record, now): Effect`, e.g. `create_task` `due_in_hours` → `due_at`, `add_stage_checklist` → `checklistTasks` rows); external → `executorFor(kind)`, wrapped by the lost-outcome table and the classes:
+    4. By node type: **wait** (duration → `next_run_at = now + minutes`; until → `at`; record → the record's date plus offset, read from the run's appointment or invoice; past → `if_passed`; beyond `max_days` → `exited` `WAIT_MAX`; event → `wait = { event, timeout_at }`, resumed by the event, else at `timeout_at` the `on_timeout` path), **if_else** (first branch whose `when` passes `engine_contact_matches`, else the else list; event `branch` with the branch index; Task 73 replaces this with `matchesWhen` over the run's record facts, Task 74 adds recurring and condition waits, Task 75 the split node), **go_to** (`goto_counts[id] < max` → target, else next; count passed in `p_next.goto`), **exit** (`engine_stop exited`), **approval** (Task 32; until then `engine_stop failed NOT_BUILT`), **action**: `internal` delivery → `engine_apply` with the spec's effect (built by `effects.ts`: `buildEffect(kind, params, record, now): Effect`, e.g. `create_task` `due_in_hours` → `due_at`, `add_stage_checklist` → `checklistTasks` rows); external → `executorFor(kind)`, wrapped by the lost-outcome table and the classes:
        - `engine_begin` → `existing: started` → `at_most_once`: `engine_finish unknown` (never re-sent); `same_id_resend` and `idempotent_key`: call again with the same key; `existing` done/failed/unknown → advance.
        - not `go` → gate decision: `hold` → `engine_hold` (a second `GATE_ERROR` 15 min later → block); `block` → fallback: `email` when the node has `email_fallback` params and the email passes its own gate, else the node's `on_fail` (default `task` "Text not sent: no SMS consent. Contact them another way." with the reason in words; `OPTED_OUT` → `continue`).
        - Text steps render with `renderText` (`MISSING_VALUE` → permanent failure `MISSING_VALUE <key>`), then `contentCheck` (block → task).
@@ -1186,19 +1254,19 @@ test("an SSRF target is refused and the run follows on_fail", ...)  // real safe
 - Modify: `src/components/app-sidebar.tsx` (Workspace gains "Workflows", icon `Workflow`, after Pipelines), `src/lib/actions/common.ts` (`CODE_MESSAGES`), `tests/e2e/design.spec.ts:423` (Workspace links 4 → 5), `tests/e2e/users.ts`, `src/lib/database.types.ts`
 
 **Interfaces:**
-- Consumes: Tasks 1, 2, 4; `begin`, `attempt`, `dbFailure`, `fail`, `recordId`; Team & roles' `getAgencyRole` (owner or admin: "may publish and switch") and `requireClientAdmin` (first check of the owner-only actions), `CODE_MESSAGES` (this task adds the codes Task 4 raises: `WF001` "Someone else changed this workflow. Reload to see their version.", `WF003` "Publish the workflow before turning it on.", `WF004` "This workflow cannot be started by hand." in `src/lib/actions/common.ts`); `useSubmit`, `EmptyState`, `StatusBadge`.
+- Consumes: Tasks 1, 2, 4; `begin`, `attempt`, `dbFailure`, `fail`, `recordId`; Team & roles' `getAgencyRole` (owner or admin: "may publish and switch") and `requireClientAdmin` (first check of the owner-only actions), `CODE_MESSAGES` (this task adds the codes Task 4 raises: `WF001` "Someone else changed this workflow. Reload to see their version.", `WF003` "Publish the workflow before turning it on.", `WF004` "This workflow cannot be started by hand.", `WF007` "Restore this workflow before turning it on." in `src/lib/actions/common.ts`); `useSubmit`, `EmptyState`, `StatusBadge`.
 - Produces:
   - `needs.ts`: `neededConnectors(def): Needs[]`; `placeholderGaps(def, data: PlaceholderContext): string[]` (registry keys used by the workflow that resolve empty for this client); `workflowNeeds(def, status: { email: boolean; sms: boolean; a2p: string; payments: boolean; calendar: boolean; esign: boolean; connected: Set<string>; gaps: string[] }): string[]`, plain sentences: "Connect Google to send email", "Connect Twilio to send texts", "Texts wait for A2P approval", "Connect a payment provider", "Add the business phone in Settings → Locations".
   - SQL `public.workflow_run_counts(p_client_id bigint) returns table (workflow_id bigint, active int, waiting int, failed int, last_run_at timestamptz)` (security invoker, authenticated; non-test runs; `waiting` = active with `next_run_at > now()`).
   - `load.ts` (`server-only`, RLS client): `loadWorkflows(clientId): Promise<WorkflowRow[]>` (with counts and `needs`), `loadWorkflow(clientId, workflowId)` (draft, `updated_at`, versions list, `canManage`).
   - Actions (`"use server"`, `src/lib/actions/workflows.ts`):
-    - `createWorkflow(input: { client_id: number; name: string }): Promise<ActionResult<{ id: number }>>` (draft: a `manual` trigger and no steps).
+    - `createWorkflow(input: { client_id: number; name: string }): Promise<ActionResult<{ id: number }>>` (draft: one `manual` trigger with a `newTriggerId()` id, and no steps).
     - `saveWorkflowDraft(input: { id: number; draft: unknown; base_updated_at: string }): Promise<ActionResult<{ updated_at: string }>>`: `parseDefinition(draft, "draft")`; `update … .eq("id", id).eq("updated_at", base_updated_at).select("updated_at")`; no row → `fail("Someone else changed this workflow. Reload to see their version.")`.
     - `publishWorkflow(input: { id: number; base_updated_at: string }): Promise<ActionResult<{ version: number }>>`: strict parse + `publishErrors`; errors → `{ ok: false, error: "Fix N steps before publishing.", fieldErrors: { [nodeId or "workflow"]: message } }`; else `workflow_publish(p_needs = connection providers resolved from neededConnectors and the client's settings)`.
     - `setWorkflowEnabled(input: { id: number; enabled: boolean })`, `restoreWorkflowVersion(input: { id: number; version: number })`, `moveRunsToCurrent(input: { id: number; apply: boolean }): Promise<ActionResult<{ runs: number }>>`.
   - `useAutoSave<T>(value: T, save: (value: T) => Promise<ActionResult<{ updated_at: string }>>, delayMs = 1500): { status: "saved" | "saving" | "error"; message: string }` built on the pure `autoSaveReducer(state, event)` (unit-tested). The status sits in `<p role="status" aria-live="polite">`: "Saved", "Saving…", "Not saved: <reason>".
-  - List page `/clients/[clientId]/workflows` (title "Workflows"): h1 "Workflows", form "New workflow" (`method="post"`). `.card overflow-x-auto` with `<table className="data-table">`, caption "Workflows": Name and trigger (link to the builder; the trigger's `describe` under the name), On or Off (a switch with label "<name> is on/off" for owners and admins; words "On"/"Off" for staff), Version ("v2", or "Draft only"), Active, Waiting, Failed (a link to the run log filtered `?status=failed`), Last run, Needs (plain sentences, or "Ready"). Switching on asks once: "Turn on <name>? It will send real messages to customers who match." with "Turn on" / "Cancel". A banner at the top lists workflows with failed runs ("2 workflows have failed runs: Speed to lead, Review request") with links. Each row has "Duplicate" (Task 18).
-  - Builder page `/clients/[clientId]/workflows/[workflowId]`: name field; the trigger card ("When: Contact created", the trigger's params from `fields`, and "Only for contacts who…" filter rows of field, operator and value); then the steps as a vertical list of `StepCard`s: branches indent under their condition with their label; an "Add a step here" button between cards opens a native `<select>` grouped by `group` with `<optgroup>` (`listActions(connected)`; an unconnected action shows "(connect Google first)" and stays selectable for drafts); each card has its fields (native inputs from `ActionSpec.fields`), "What if it fails" (`on_fail` select: Stop the run / Go on to the next step / Create a task / Run these steps), "Move up", "Move down", "Delete" buttons (keyboard and screen reader friendly, no drag), and its 30-day counts "Reached N · Held N · Failed N" (from `enrollment_events`). Settings section: who it runs for, runs again (Never / After the last run ends / Queue one), stop when they reply, pause on closed days. Auto-save status top right. "Publish" (owners and admins) shows errors on their cards and a summary; staff see "Only owners and admins publish." Versions: list with "Restore into the draft"; when runs sit on older versions, "Move N running contacts to this version" (preview count, then confirm).
+  - List page `/clients/[clientId]/workflows` (title "Workflows"): h1 "Workflows", form "New workflow" (`method="post"`). `.card overflow-x-auto` with `<table className="data-table">`, caption "Workflows": Name and triggers (link to the builder; each trigger's `describe` under the name, joined by "or"), On or Off (a switch with label "<name> is on/off" for owners and admins; words "On"/"Off" for staff), Version ("v2", or "Draft only"), Active, Waiting, Failed (a link to the run log filtered `?status=failed`), Last run, Needs (plain sentences, or "Ready"). Switching on asks once: "Turn on <name>? It will send real messages to customers who match." with "Turn on" / "Cancel". A banner at the top lists workflows with failed runs ("2 workflows have failed runs: Speed to lead, Review request") with links. Each row has "Duplicate" (Task 18).
+  - Builder page `/clients/[clientId]/workflows/[workflowId]`: name field; under "Starts when any of these happens", one trigger card per trigger ("Contact created", the trigger's params from `fields`, and "Only for contacts who…" filter rows of field, operator and value), "Add another trigger" (up to 10) and "Remove this trigger" on each card while there are two or more; then the steps as a vertical list of `StepCard`s: branches indent under their condition with their label; an "Add a step here" button between cards opens a native `<select>` grouped by `group` with `<optgroup>` (`listActions(connected)`; an unconnected action shows "(connect Google first)" and stays selectable for drafts); each card has its fields (native inputs from `ActionSpec.fields`), "What if it fails" (`on_fail` select: Stop the run / Go on to the next step / Create a task / Run these steps), "Move up", "Move down", "Delete" buttons (keyboard and screen reader friendly, no drag), and its 30-day counts "Reached N · Held N · Failed N" (from `enrollment_events`). Settings section: who it runs for, runs again (Never / After the last run ends / Queue one), stop when they reply, pause on closed days. Auto-save status top right. "Publish" (owners and admins) shows errors on their cards and a summary; staff see "Only owners and admins publish." Versions: list with "Restore into the draft"; when runs sit on older versions, "Move N running contacts to this version" (preview count, then confirm).
 - **Usability acceptance:** an owner switches on an installed template from the list in 2 clicks (its switch, then "Turn on"); a staff member adds "Wait" and "Create a task" after the trigger and sees "Saved" without pressing any Save button; publish errors read as sentences on the card they belong to; nothing on these screens uses a code like `send_sms` or `NO_CONSENT`.
 
 - [ ] **Step 1: Write the failing tests.**
@@ -1226,6 +1294,7 @@ test("an owner creates a workflow, adds two steps, and the draft saves itself", 
   await expect(page.getByRole("group", { name: /Create a task/ })).toBeVisible();
 });
 test("publish shows errors on their card, then publishes", ...)   // empty task title → card shows "Enter a title"; fill → "Published version 1"
+test("an owner adds a second trigger and the list shows both, joined by or", ...)   // triggers Started from a contact + Tag added (vip) → "Started from a contact or Tag added: vip"
 test("staff cannot see the switch or publish", ...)               // list shows "Off" as words; no switch; builder shows "Only owners and admins publish."
 test("an owner turns a workflow on in 2 clicks", async ({ page }) => {
   await page.goto(`/clients/${clientId}/workflows`);
@@ -1252,12 +1321,12 @@ test("the list and builder work at 375 px without sideways scroll, and pass axe"
 **Interfaces:**
 - Consumes: Tasks 2, 4, 5 (`send_gate_preview`), 6 (`engine_contact_matches` semantics through `contacts_in_segment`), 13; `search_contacts` (ruling 48).
 - Produces:
-  - `describe.ts`: `REASON_TEXT: Record<string, string>` for every reason code of Tasks 5–9 (for example `QUIET_HOURS` "quiet hours", `NO_CONSENT` "no consent for this message", `OPTED_OUT` "they opted out", `A2P_NOT_APPROVED` "texts wait for A2P approval", `CLOSED_DAY` "the business is closed that day", `CAP_MARKETING` "the daily limit of marketing texts", `ZONE_NEEDED` "their time zone is unknown", `SELF_TRIGGER` "the workflow started itself again", `LOOP_NODE_VISITS` "the run reached 500 steps", `RUNS_PER_DAY` "10 runs for this contact in 24 hours", `WORKFLOW_OFF` "the workflow is off", `MISSING_VALUE` "a value in the message is empty", `CONNECTION_INVALID` "the connection needs to be renewed", `CONNECTION_MISSING` "nothing is connected to send this"); `describeEvent(e: { kind: string; reason_code: string | null; detail: Record<string, unknown>; node_id: string | null; created_at: string; test: boolean }, ctx: { stepLabel(nodeId: string): string; zone: string | null }): string`. Examples (spec §9): "Held: quiet hours, sends 9:00 AM Tue (contact's zone America/Chicago)", "Blocked: no SMS consent → task created", "Sent: email «Thanks for your request»" (step label, not the body), "Not sure it was sent: the provider did not answer. It will not be sent again.", "Demo: not sent". Names are joined at render time, never stored.
-  - `test-run.ts`: `simulateRun(def: WorkflowDefinition, lookups: { matches(filter: SegmentFilter): Promise<boolean>; gate(channel: "sms" | "email", purpose: string, sendAnyway: boolean, contentClass: ContentClass | null): Promise<GateDecision>; closedUntil(at: Date): Promise<Date | null>; context: PlaceholderContext; zone: string; now: Date }): Promise<TestStep[]>` with `type TestStep = { nodeId: string; kind: TestStepKind; text: string; rendered?: { subject?: string; body: string } }`. It walks the tree like the executor, evaluates branches and gates, renders every message with real data, fast-forwards waits ("Would wait until Tue 9:00 AM America/Chicago") and goes down the timeout path of an event wait ("No reply in the test: goes on after 15 minutes"). It applies and sends nothing.
+  - `describe.ts`: `REASON_TEXT: Record<string, string>` for every reason code of Tasks 5–9 (for example `QUIET_HOURS` "quiet hours", `NO_CONSENT` "no consent for this message", `OPTED_OUT` "they opted out", `A2P_NOT_APPROVED` "texts wait for A2P approval", `CLOSED_DAY` "the business is closed that day", `CAP_MARKETING` "the daily limit of marketing texts", `ZONE_NEEDED` "their time zone is unknown", `SELF_TRIGGER` "the workflow started itself again", `LOOP_NODE_VISITS` "the run reached 500 steps", `RUNS_PER_DAY` "10 runs for this contact in 24 hours", `WORKFLOW_OFF` "the workflow is off", `MISSING_VALUE` "a value in the message is empty", `CONNECTION_INVALID` "the connection needs to be renewed", `CONNECTION_MISSING` "nothing is connected to send this"); `describeEvent(e: { kind: string; reason_code: string | null; detail: Record<string, unknown>; node_id: string | null; created_at: string; test: boolean }, ctx: { stepLabel(nodeId: string): string; zone: string | null }): string`. Examples (spec §9): "Held: quiet hours, sends 9:00 AM Tue (contact's zone America/Chicago)", "Blocked: no SMS consent → task created", "Sent: email «Thanks for your request»" (step label, not the body), "Not sure it was sent: the provider did not answer. It will not be sent again.", "Demo: not sent". Names are joined at render time, never stored. `startReason(run: { trigger_id: string | null; started_by: string | null; test: boolean }, def: WorkflowDefinition, memberName: (userId: string) => string): string`: "Started when: <the trigger's describe>", "Started by hand by <name>", "Test run" (Task 77 adds "Added in bulk by <name> (<list>)").
+  - `test-run.ts`: `simulateRun(def: WorkflowDefinition, lookups: { matches(filter: SegmentFilter): Promise<boolean>; gate(channel: "sms" | "email", purpose: string, sendAnyway: boolean, contentClass: ContentClass | null): Promise<GateDecision>; closedUntil(at: Date): Promise<Date | null>; context: PlaceholderContext; zone: string; now: Date }): Promise<TestStep[]>` with `type TestStep = { nodeId: string; kind: TestStepKind; text: string; rendered?: { subject?: string; body: string } }` (Task 73 replaces `matches` with `facts: ConditionFacts`). It walks the tree like the executor, evaluates branches and gates, renders every message with real data, fast-forwards waits ("Would wait until Tue 9:00 AM America/Chicago") and goes down the timeout path of an event wait ("No reply in the test: goes on after 15 minutes"). It applies and sends nothing.
   - SQL `public.workflow_test_log(p_workflow_id bigint, p_contact_id bigint, p_steps jsonb) returns bigint`: definer, any member with access and aal2; inserts a `test = true` run (`completed`) and one event per step (`kind`, `reason_code`, `node_id`, `test = true`), the normal log format (spec §9).
-  - Actions: `runWorkflowTest(input: { id: number; contact_id: number }): Promise<ActionResult<{ steps: TestStep[] }>>` (members; the draft, strict-parsed; gates through `send_gate_preview`; logs through `workflow_test_log`); `retryRuns`, `skipRuns`, `removeRuns` (`{ ids: number[] }` → `{ count }`, owners and admins); `startManualRun(input: { workflow_id: number; contact_id: number })`.
+  - Actions: `runWorkflowTest(input: { id: number; contact_id: number }): Promise<ActionResult<{ steps: TestStep[] }>>` (members; the draft, strict-parsed; gates through `send_gate_preview`; logs through `workflow_test_log`); `retryRuns`, `skipRuns`, `removeRuns` (`{ ids: number[] }` → `{ count }`, owners and admins); `startManualRun(input: { workflow_id: number; contact_id: number })`; `findContactRuns(input: { workflow_id: number; q: string }): Promise<ActionResult<{ runs: { id: number; contact_name: string; status: string; node_id: string | null; started_at: string }[] }>>` (members; `search_contacts`, then that workflow's runs for the matches; the term never enters a URL).
   - Test run panel on the builder: a contact search box (client-side, calling `search_contacts` through a server action; the term never enters a URL), a result list to pick from, "Run test", then the steps in plain words with each rendered message shown in a quoted block, and the note "Nothing was sent or changed."
-  - Run log page `/clients/[clientId]/workflows/[workflowId]/runs`: filters as `searchParams` (`status`, `version`, `from`, `to`: no contact data), table in a scrolling card: a checkbox, Contact (name joined at render), Status (words), Step now, Last update, Started. A row opens its timeline (`describeEvent`). For owners and admins: "Select all on this page", then "Retry", "Skip this step", "Remove", each with one confirmation stating the count. Test runs carry the badge "Test".
+  - Run log page `/clients/[clientId]/workflows/[workflowId]/runs`: filters as `searchParams` (`status`, `version`, `from`, `to`, `size` 25, 50 or 100: no contact data), table in a scrolling card: a checkbox, Contact (name joined at render), Status (words), Why it started (`startReason`), Step now, Next step at (`next_run_at` of an active run in the client's zone, else "—"), Last update, Started. A row opens its timeline (`describeEvent`). For owners and admins: "Select all on this page", then "Retry", "Skip this step", "Remove", each with one confirmation stating the count. Test runs carry the badge "Test". "Find a contact's runs" is a search box posting to `findContactRuns` (results below the box). A "Steps" view (`?view=steps`) lists one row per step result from `enrollment_events` (`step_done`, `step_failed`, `step_unknown`, `held`, `blocked`, `skipped`): Step (label), Result (`describeEvent`), When, Contact; filters `step` (a node id) and `result` (`done`, `failed`, `unknown`, `held`, `blocked`, `skipped`) as `searchParams`. Under the tables: "History is kept for 13 months." (Task 10).
   - Contact page "Automations" section: the contact's runs (workflow name, status in words, step now, link to the run) and "Start a workflow" (enabled `manual` workflows; members).
 - **Usability acceptance:** pick a contact by typing part of the name and press "Run test": every step shows in plain words on one screen, with "Nothing was sent or changed."; an owner retries every failed run of a workflow in 3 clicks (Failed filter, Select all, Retry) plus the confirmation.
 
@@ -1266,6 +1335,7 @@ test("the list and builder work at 375 px without sideways scroll, and pass axe"
 ```ts
 // describe.test.ts
 test("every reason code has a sentence with no codes in it", () => { for (const [code, text] of Object.entries(REASON_TEXT)) expect(text).not.toMatch(/[A-Z_]{3,}/); });
+test("startReason names the trigger, the person who started it by hand, or a test run", ...)
 test("a quiet-hours hold names the time and the contact's zone", () =>
   expect(describeEvent({ kind: "held", reason_code: "QUIET_HOURS", detail: { until: "2026-10-13T14:00:00Z", zone: "America/Chicago" }, node_id: "n_sms001", created_at: "…", test: false }, ctx)).toBe("Held: quiet hours, sends 9:00 AM Tue (contact's zone America/Chicago)"));
 test("a block with a task fallback says so", ...); test("an unknown send says it will not be sent again", ...); test("a demo send says Demo: not sent", ...)
@@ -1280,6 +1350,9 @@ test("edit, publish, then a test run shows the log and sends nothing", ...)   //
 test("bulk retry of failed runs", ...)                                         // seedFailedRuns(clientId, workflowId, 3) → Failed filter → Select all → Retry → "3 runs will try again"
 test("the contact page shows its automations", ...)
 test("the run log URL carries filters only, no contact data", ...)            // expect(page.url()).toMatch(/\/runs\?status=failed$/)
+test("the run log says why each run started and when its next step runs", ...)   // "Started when: Tag added: vip", "Started by hand by <owner name>"
+test("finding a contact's runs keeps the name out of the URL", ...)           // type "Wendy" → her run listed; page.url() has no "Wendy"
+test("the steps view filters by step and result with the filters in the URL only", ...)   // ?view=steps&step=n_mail01&result=held
 ```
 
 - [ ] **Step 2: Run** `npm test -- tests/unit/automation` and `npx playwright test tests/e2e/workflows.spec.ts`. Expected: FAIL.
@@ -1392,10 +1465,11 @@ select doesnt_match(pg_temp.hq_plan(), 'Seq Scan on enrollments', 'the problem c
   - `schema.ts`: `workflowTemplateSchema = z.strictObject({ name: text, definition: z.unknown() })` whose `.check` runs `parseDefinition(definition, "strict")` and `publishErrors`, reporting at path `["workflows", key, …]`; `lists.workflows = z.record(key, workflowTemplateSchema).optional()`; `overlaySchema.workflows = lists.workflows`.
   - `merge.ts`: `workflows = { ...base.workflows, ...overlay.workflows }` (an overlay replaces by key, R13); absent in both stays absent.
   - `load.ts`: reads `packs/shared/workflows.json` (a `Record<key, WorkflowTemplate>`) once and gives every base `workflows = { ...shared, ...base.workflows }` before `packSchema.parse`. The universal templates live in one file instead of six copies (decision below).
-  - `packs/shared/workflows.json`, E1 content: `speed_to_lead` "Speed to lead" (trigger `lead.received`, any source; settings subject contact, reentry `after_end`, `stop_on_reply: true`; nodes: `create_deal` (no keys: the client's first pipeline and its first stage, name "{{contact.first_name}} web lead") → `add_tag` `web_lead` → `send_email` transactional "We got your request" / "Hi {{contact.first_name}}, thanks for contacting {{business.name}}. We will get back to you shortly. If it is urgent, call us at {{business.phone}}." with `on_fail` task → wait event `message.replied`, 15 min [A], `on_timeout`: `send_email` transactional nudge → `create_task` "Call {{contact.first_name}} about their request" due in 1 hour). Later tasks add the other templates to this file.
+  - Every template writes its triggers as a `triggers` list with ids (Task 1), e.g. `"triggers": [{ "id": "t_lead01", "kind": "lead.received", "params": {} }]`; "trigger X" in later template lines means one such entry.
+  - `packs/shared/workflows.json`, E1 content: `speed_to_lead` "Speed to lead" (trigger `t_lead01` `lead.received`, any source; settings subject contact, reentry `after_end`, `stop_on_reply: true`; nodes: `create_deal` (no keys: the client's first pipeline and its first stage, name "{{contact.first_name}} web lead") → `add_tag` `web_lead` → `send_email` transactional "We got your request" / "Hi {{contact.first_name}}, thanks for contacting {{business.name}}. We will get back to you shortly. If it is urgent, call us at {{business.phone}}." with `on_fail` task → wait event `message.replied`, 15 min [A], `on_timeout`: `send_email` transactional nudge → `create_task` "Call {{contact.first_name}} about their request" due in 1 hour). Later tasks add the other templates to this file.
   - `ai-agency.json`: `agency_sales_checklists` (trigger `opportunity.stage_entered` `{ pipeline_key: "sales" }`, one step `add_stage_checklist`) and `agency_onboarding_checklists` (`{ pipeline_key: "delivery" }`, same step): the manual button's logic, run automatically (spec §7); a stage with no checklist adds nothing.
   - The five `never` lines that read "Take card numbers…; send a … link" become exactly "Never take card numbers; send a payment link instead" (spec §14.10). Packs keep `version: 1` (ruling 17).
-  - `apply_pack` (`create or replace`, body copied exactly from `20261008181313_stage_checklists.sql`): the only change is, after the stages, for each key of `v_def -> 'workflows'` that the client has no workflow for: insert the workflow (`key`, `name`, `draft = definition`, `enabled false`), its version 1 (`definition`, `needs '{}'`), and set `current_version_id`, `trigger_kind`, `next_fire_at` (`private.next_fire` for schedules). Published version 1, switched off (Decision 7); a re-apply adds nothing (ruling 19).
+  - `apply_pack` (`create or replace`, body copied exactly from `20261008181313_stage_checklists.sql`): the only change is, after the stages, for each key of `v_def -> 'workflows'` that the client has no workflow for: insert the workflow (`key`, `name`, `draft = definition`, `enabled false`), its version 1 (`definition`, `needs '{}'`), and set `current_version_id`, `trigger_kinds`, `next_fire_at` (`private.next_fire` for a schedule trigger). Published version 1, switched off (Decision 7); a re-apply adds nothing (ruling 19).
 - **Usability acceptance:** a new client's Workflows page lists every template of its pack as "Off" with "Needs" telling the owner what to connect first.
 
 - [ ] **Step 1: Write the failing tests.**
@@ -1451,7 +1525,7 @@ select is((select count(*) from workflows where client_id = (select a from fx)),
 ```ts
 test("a generated draft that passes the schema comes back with its publish warnings", ...)
 test("an invalid generated draft is refused with the same errors parseDefinition gives", async () => {
-  const raw = { schema: 1, trigger: { kind: "contact.created", params: {} }, settings: {}, goals: [], nodes: [{ id: "n_x00001", type: "action", kind: "teleport", params: {} }] };
+  const raw = { schema: 1, triggers: [{ id: "t_x00001", kind: "contact.created", params: {} }], settings: {}, goals: [], nodes: [{ id: "n_x00001", type: "action", kind: "teleport", params: {} }] };
   expect(await draftFromSentence("When a lead comes in, teleport them", async () => raw)).toEqual({ ok: false, errors: (parseDefinition(raw, "strict") as { errors: PublishError[] }).errors });
 });
 test("the generator receives the registry: every action and trigger kind with its label", ...)
@@ -1533,6 +1607,421 @@ test("an owner sets a 2:1 split in the step card and the draft saves itself", ..
 - [ ] **Step 3: Implement** the Interfaces.
 - [ ] **Step 4: Run** the same, then `npm run gen:types && npm run typecheck && npm run lint`. Expected: PASS.
 - [ ] **Step 5: Commit** `git add supabase/migrations/*_assignment_rotation.sql supabase/tests/assignment_rotation.test.sql tests/integration/engine-assign.test.ts src/lib/automation/registry.ts src/lib/automation/catalog.ts src/lib/automation/effects.ts src/lib/automation/step.ts src/lib/automation/describe.ts src/components/step-card.tsx tests/unit/automation/definition.test.ts tests/e2e/workflows.spec.ts src/lib/database.types.ts`, then `git commit -m "feat(engine): round-robin and weighted owner assignment, only unassigned by default"`.
+
+---
+
+### Task 73: Branch conditions on deals, appointments and invoices, in AND/OR sets, and the trigger that started the run
+
+Runs after Task 68 (Amendments B2). GHL's If/Else holds named branches of field, operator and value rows joined by AND or OR in groups, plus a fixed "none" branch, and "workflow trigger is / is not" is a condition, so one workflow can branch on what started it (https://help.gohighlevel.com/support/solutions/articles/155000002471-workflow-action-if-else ; seen live 2026-10-10, `docs/research/ghl/builder-observed.md`, "If/else"). Trifecta does the same over contact, deal and run fields here, and over appointment, invoice and score fields from Tasks 22, 24 and 71. Conditions read back as one sentence, and a dropdown field is compared by the words the owner sees (GHL needs option ids there, same HC page).
+
+**Used by:** every if/else step; the condition wait (Task 74); paths such as "deal value is at least $5,000" or "started by the web form".
+
+**Files:**
+- Create: `src/lib/automation/conditions.ts`, `tests/unit/automation/conditions.test.ts`, `tests/integration/engine-branches.test.ts`
+- Modify: `src/lib/automation/definition.ts` (`if_else.when`), `src/lib/automation/publish-check.ts`, `src/lib/automation/step.ts`, `src/lib/automation/test-run.ts`, `src/lib/actions/workflows.ts` (`runWorkflowTest` builds the facts), `src/components/step-card.tsx` (the condition editor), `tests/unit/automation/definition.test.ts`, `tests/unit/automation/publish-check.test.ts`, `tests/unit/automation/test-run.test.ts`, `tests/e2e/workflows.spec.ts`
+
+**Interfaces:**
+- Consumes: Task 1 (`WorkflowDefinition`, `WorkflowTrigger.id`, `SubjectType`), Task 3 (`enrollments.trigger_id`), Task 9 (`StepContext`; `engine_apply none` with event `branch`), Task 14 (`simulateRun`), `segmentFilterSchema`'s operator rules, `contacts_in_segment` (the agreement test only), ruling 26 (an empty string is missing).
+- Produces (`conditions.ts`, no server imports except `loadFacts`, which takes the client it is given):
+  - `type ConditionOp = "eq" | "neq" | "contains" | "gte" | "lte" | "older_than_days" | "newer_than_days" | "is_empty" | "not_empty"` (the segment operators).
+  - `type ConditionField = { key: string; label: string; record: "contact" | "deal" | "appointment" | "invoice" | "run"; type: "text" | "number" | "money" | "date" | "tags" | "choice"; options?: string[] }`; `CONDITION_FIELDS: ConditionField[]`, here: `contact.email`, `contact.phone`, `contact.source` (text), `contact.tags` (tags), `contact.created_at` (date); `deal.pipeline_key`, `deal.stage_key` (choice, from the client's pipelines), `deal.stage_kind` (choice `open`, `won`, `lost`), `deal.status` (choice), `deal.value_cents` (money), `deal.created_at` (date); `run.trigger` (choice: the workflow's trigger ids, shown by their `describe`). Custom fields are `contact.custom.<key>` and `deal.custom.<key>`, typed from `field_definitions`. Tasks 22, 24 and 71 append theirs.
+  - `type Condition = { field: string; op: ConditionOp; value?: string | number | boolean }`; `type BranchWhen = { any: { all: Condition[] }[] }`; `BRANCH_LIMITS = { sets: 10, conditions: 20 }` (parity filter v2's `MAX_GROUPS` and `MAX_CONDITIONS`, parity plan Task 25).
+  - `branchWhenSchema` (zod): 1–10 sets, 0–20 conditions per set (an empty set always matches), the operator and value rules of `segmentFilterSchema` (`contains` only on tags; day operators need a whole number above 0). A v1 `{ all: SegmentCondition[] }` is preprocessed to `{ any: [{ all: <the same rows, each field prefixed "contact."> }] }`, so drafts and pack filters written before this task stay valid.
+  - `type ConditionFacts = { now: number; contact: Record<string, unknown> | null; deal: Record<string, unknown> | null; appointment: Record<string, unknown> | null; invoice: Record<string, unknown> | null; run: { trigger: string | null } }`.
+  - `matchesWhen(when: BranchWhen, facts: ConditionFacts): boolean`: true when any set has every condition true. Ruling 26: null, an empty or blank string and an empty array are missing, and only `is_empty` matches them; a record the run does not have makes every condition on it false except `is_empty`. Money values are cents; dates compare as instants; `older_than_days` and `newer_than_days` count from `facts.now`.
+  - `loadFacts(db: ScopedDb | SupabaseClient<Database>, run: { client_id: number; contact_id: number | null; subject_type: SubjectType; subject_id: number; trigger_id: string | null }, now: number): Promise<ConditionFacts>`: the contact; the deal = the run's subject deal, else the contact's most recently updated open deal [A], with `pipeline_key`, `stage_key` and `stage_kind` joined by key; `run.trigger = trigger_id`. Tasks 22, 24 and 71 add the appointment, the invoice and the score.
+  - `describeWhen(when: BranchWhen, label: (field: string) => string): string`: sets joined by ", or ", conditions by " and ", e.g. "Deal value is at least $5,000.00, or tags include vip".
+- `definition.ts`: `if_else.branches[].when: BranchWhen`.
+- Publish checks (Task 2 table): `UNKNOWN_FIELD` "This condition uses a field that does not exist." (a field neither in `CONDITION_FIELDS` nor `contact.custom.<key>` or `deal.custom.<key>`); `UNKNOWN_TRIGGER` "This condition names a trigger this workflow no longer has." (a `run.trigger` value not among `def.triggers[].id`).
+- Executor (`step.ts`): `if_else` loads the facts once per visit and takes the first branch whose `when` passes `matchesWhen`, else the else list; event `branch` with `{ index }` (`-1` for the else list).
+- Test run: `simulateRun`'s `lookups.matches` becomes `lookups.facts: ConditionFacts`, built by `runWorkflowTest` with the member's RLS client, so a test reads only what that member may read; a test run has no trigger, so `run.trigger` is null and the step says "No trigger in a test run".
+- Step card, under each branch: its label; rows of field (a native `<select>` with an `<optgroup>` per record: Contact, Deal, Appointment, Invoice, This run), operator in words ("is", "is not", "includes", "is at least", "is at most", "more than N days ago", "within the last N days", "is empty", "is not empty"), and a value input by type (money in dollars, dates as `type="date"`, choices as a select of the words the owner sees); "And" between rows; "Add a condition"; "Or match this set instead" adds a set; "Add a path" (to 10); the summary line under the card is `describeWhen`.
+- **Usability acceptance:** an owner builds "deal value is at least $5,000, or tags include vip" with selects and one number, and the card reads it back as that sentence; nothing shows a field key or an operator code.
+
+- [ ] **Step 1: Write the failing tests.**
+
+```ts
+// tests/unit/automation/conditions.test.ts — facts(over?) builds a contact with tags ["vip"], a deal at sales/won worth 500000 cents, run.trigger "t_form01"
+test("sets are OR and conditions inside a set are AND", ...)
+test("a v1 contact filter parses as one set of contact fields", () =>
+  expect(branchWhenSchema.parse({ all: [{ field: "tags", op: "contains", value: "vip" }] })).toEqual({ any: [{ all: [{ field: "contact.tags", op: "contains", value: "vip" }] }] }));
+test("deal value at least $5,000 matches 500000 cents and not 499999", () => {
+  const when = { any: [{ all: [{ field: "deal.value_cents", op: "gte" as const, value: 500000 }] }] };
+  expect(matchesWhen(when, facts())).toBe(true);
+  expect(matchesWhen(when, facts({ deal: { value_cents: 499999 } }))).toBe(false);
+});
+test("an empty or blank string is missing: only is_empty matches it (ruling 26)", ...)
+test("a condition on a deal the run does not have is false, and is_empty is true", ...)
+test("run.trigger matches the trigger that started the run", ...)
+test("11 sets or 21 conditions in a set are refused", ...)
+test("describeWhen reads the conditions as one sentence with no codes", () =>
+  expect(describeWhen(bigDealOrVip, label)).toBe("Deal value is at least $5,000.00, or tags include vip"));
+// tests/unit/automation/publish-check.test.ts: PUBLISH_CASES gain UNKNOWN_FIELD (field "deal.colour") and UNKNOWN_TRIGGER (value "t_gone01")
+// tests/unit/automation/test-run.test.ts
+test("the test run takes the branch the contact's deal matches", ...)
+// tests/integration/engine-branches.test.ts
+test("a branch on deal value sends big deals one way and small deals the other", ...)
+test("a branch on which trigger started the run", ...)          // triggers t_form01 (lead.received) and t_tag001 (tag added); each run takes its own path
+test("contact conditions agree with contacts_in_segment", ...)  // 12 filters × 6 fixture contacts: matchesWhen(prefixed filter, facts) equals membership in contacts_in_segment
+// tests/e2e/workflows.spec.ts
+test("an owner builds a two-set condition and the card reads it back as a sentence", ...)
+```
+
+- [ ] **Step 2: Run** `npm test -- tests/unit/automation`, `npm run test:int -- tests/integration/engine-branches.test.ts` and `npx playwright test tests/e2e/workflows.spec.ts`. Expected: FAIL.
+- [ ] **Step 3: Implement** the Interfaces.
+- [ ] **Step 4: Run** the same, then `npm run typecheck && npm run lint`. Expected: PASS.
+- [ ] **Step 5: Commit** `git add src/lib/automation/conditions.ts src/lib/automation/definition.ts src/lib/automation/publish-check.ts src/lib/automation/step.ts src/lib/automation/test-run.ts src/lib/actions/workflows.ts src/components/step-card.tsx tests/unit/automation/conditions.test.ts tests/unit/automation/definition.test.ts tests/unit/automation/publish-check.test.ts tests/unit/automation/test-run.test.ts tests/integration/engine-branches.test.ts tests/e2e/workflows.spec.ts`, then `git commit -m "feat(engine): branch conditions on deals and the starting trigger, in AND and OR sets"`.
+
+---
+
+### Task 74: Recurring and condition waits, and the workflow's time zone
+
+Runs after Task 73 (Amendments B3, B7). GHL's wait step has eight kinds: until a reply, a set time, a date, a recurring day and time, a time around an appointment or invoice, a team reply, a contact action, and until conditions are met (seen live 2026-10-10, `docs/research/ghl/builder-observed.md`, "Wait types"; https://help.gohighlevel.com/support/solutions/articles/155000002470-workflow-action-wait ; the recurring wait shipped after 273 votes, https://ideas.gohighlevel.com/automations/p/set-wait-step-to-a-specific-day). Tasks 1 and 9 cover five; this task adds the recurring wait and the condition wait, and Task 38 adds the team reply event. GHL's workflow time zone setting (the account's or the contact's, https://help.gohighlevel.com/support/solutions/articles/48001239875-workflow-settings-overview) becomes `settings.timezone`.
+
+**Used by:** "every Tuesday at 9:00" follow-ups; "wait until the deal is won, give up after 30 days"; Task 81's send window (the same zone setting).
+
+**Files:**
+- Create: `tests/integration/engine-waits.test.ts`
+- Modify: `src/lib/automation/definition.ts`, `src/lib/automation/step.ts`, `src/lib/automation/test-run.ts`, `src/lib/automation/describe.ts` (`REASON_TEXT.CONDITION_WAIT`), `src/components/step-card.tsx`, `src/components/workflow-builder.tsx` (the time zone setting), `tests/unit/automation/definition.test.ts`, `tests/unit/automation/test-run.test.ts`, `tests/e2e/workflows.spec.ts`
+
+**Interfaces:**
+- Consumes: Task 4 (`private.next_fire` with `weekdays` and `month_days`; `public.engine_next_fire`), Task 6 (any event for the contact wakes a condition wait), Task 7 (`engine_hold` with `p_quiet`), Task 73 (`BranchWhen`, `branchWhenSchema`, `matchesWhen`, `loadFacts`, `describeWhen`).
+- Produces (`definition.ts`):
+  - Wait kinds gain `{ kind: "recurring"; weekdays?: number[] /* 0 = Sunday … 6, 1–7 unique */; month_days?: number[] /* 1–28, unique */; at: "HH:MM" }` (exactly one of `weekdays` and `month_days`) and `{ kind: "conditions"; when: BranchWhen; recheck_minutes: number /* default 60, 15–1440, both [A] */; on_timeout: WorkflowNode[] }`; `nextNodeId` treats this `on_timeout` as it does an event wait's.
+  - `settings.timezone: "contact" | "business"` (default `"contact"`): `"contact"` uses `contacts.timezone`, else `clients.timezone`; `"business"` uses `clients.timezone`.
+- Executor (`step.ts`):
+  - recurring → `next_run_at = engine_next_fire({ weekdays | month_days, at }, zone, now)` and on to the next node like a duration wait; beyond `max_days` → `exited` `WAIT_MAX`.
+  - conditions → on the first visit, `matchesWhen(when, loadFacts(...))` true → the next node at once; false → `wait = { conditions: true, timeout_at: now + max_days }`, `next_run_at = now + recheck_minutes`, event `waiting`. Each later visit re-checks: true → the next node, event `resumed`; false before `timeout_at` → `engine_hold(..., 'CONDITION_WAIT', ..., p_quiet => true)` until `min(now + recheck_minutes, timeout_at)`; at `timeout_at` → the `on_timeout` path. Task 6 wakes the run on any event for its contact, so a payment or a stage move is seen at the next tick, not at the next hourly check.
+  - `REASON_TEXT.CONDITION_WAIT` = "waiting until its conditions are met".
+- Test run: a recurring wait reads "Would wait until the next Tuesday at 9:00 AM (contact's time zone)" (described, not computed); a condition wait is checked once against the test facts: met → "Conditions met: goes on", else "Conditions not met in the test: after <max_days> days it goes down the 'gave up waiting' steps".
+- Step card: the wait kind select gains "Until a day of the week or month" (weekday checkboxes, or month-day numbers, and a time) and "Until conditions are met" (Task 73's condition editor, "Check again every N minutes", "Give up after N days" with its own steps). Settings section: "Days and hours follow: the contact's time zone (the business's when unknown) / the business's time zone".
+- **Usability acceptance:** "every Tuesday and Thursday at 9 AM" is two checkboxes and a time; "wait until the deal is won, give up after 30 days" is one condition row and one number; the card reads both back as sentences.
+
+- [ ] **Step 1: Write the failing tests.**
+
+```ts
+// tests/unit/automation/definition.test.ts (added)
+test("a recurring wait needs weekdays or month days, not both, and month days stop at 28", ...)
+test("a condition wait re-checks every 60 minutes by default and accepts 15 to 1440", ...)
+test("settings.timezone defaults to contact", ...)
+// tests/unit/automation/test-run.test.ts (added)
+test("a recurring wait is described in the chosen zone, not computed", ...)
+test("a condition wait not met in the test goes down its gave-up-waiting steps", ...)
+// tests/integration/engine-waits.test.ts (now = Wed 2026-10-14 15:00Z; contact in America/Los_Angeles, client in America/Chicago)
+test("a recurring wait resumes at the next Tuesday 9:00 in the contact's zone", ...)   // next_run_at 2026-10-20T16:00:00Z
+test("with the business time zone setting it uses the client's zone", ...)             // next_run_at 2026-10-20T14:00:00Z
+test("a condition wait goes on at the next tick after the deal moves to won", ...)
+test("a condition wait re-checks without writing history and takes its timeout path at max_days", ...)   // three re-checks: one waiting event, no held event; at timeout the on_timeout task
+// tests/e2e/workflows.spec.ts
+test("an owner sets a Tuesday and Thursday 9 AM wait and the card reads it back", ...)
+```
+
+- [ ] **Step 2: Run** `npm test -- tests/unit/automation`, `npm run test:int -- tests/integration/engine-waits.test.ts` and `npx playwright test tests/e2e/workflows.spec.ts`. Expected: FAIL.
+- [ ] **Step 3: Implement** the Interfaces.
+- [ ] **Step 4: Run** the same, then `npm run typecheck && npm run lint`. Expected: PASS.
+- [ ] **Step 5: Commit** `git add src/lib/automation/definition.ts src/lib/automation/step.ts src/lib/automation/test-run.ts src/lib/automation/describe.ts src/components/step-card.tsx src/components/workflow-builder.tsx tests/unit/automation/definition.test.ts tests/unit/automation/test-run.test.ts tests/integration/engine-waits.test.ts tests/e2e/workflows.spec.ts`, then `git commit -m "feat(engine): recurring and condition waits in the contact's or the business's time zone"`.
+
+---
+
+### Task 75: A/B split
+
+Runs after Task 74 (Amendments B12). GHL's split sends contacts down 2–5 random paths whose percentages total 100; a contact always takes the same path again; statistics show the count per path (https://help.gohighlevel.com/support/solutions/articles/155000003304-workflow-action-split). The engine spec §2 listed A/B split as out; Renan's instruction of 2026-10-10 brings it in.
+
+**Used by:** comparing two review-request wordings or two offers; the counts per path on the card.
+
+**Files:**
+- Create: `src/lib/automation/split.ts`, `tests/unit/automation/split.test.ts`
+- Modify: `src/lib/automation/definition.ts`, `src/lib/automation/publish-check.ts` (`SPLIT_TOTAL`), `src/lib/automation/step.ts`, `src/lib/automation/test-run.ts`, `src/lib/automation/load.ts` (`splitCounts`), `src/components/step-card.tsx`, `tests/unit/automation/definition.test.ts`, `tests/unit/automation/publish-check.test.ts`, `tests/integration/engine.test.ts`, `tests/e2e/workflows.spec.ts`
+
+**Interfaces:**
+- Consumes: Task 1 (`walkNodes`, `nextNodeId`, `LIMITS`), Task 9 (`engine_apply none`), Task 13 (`load.ts`, step counts from `enrollment_events`).
+- Produces:
+  - Node `{ id; type: "split"; paths: { label: string /* 1–40 */; percent: number /* whole, 1–99 */; nodes: WorkflowNode[] }[] /* 2–5 */ }`; its paths count toward `LIMITS.branches` and `depth`; `nextNodeId` rejoins after the split as it does after an `if_else`.
+  - Publish check `SPLIT_TOTAL` "The paths must add up to 100%."
+  - `splitPath(percents: number[], seed: string): number` (`split.ts`): FNV-1a 32-bit of `seed`, mod 100, then the first path whose running total exceeds it. The executor's seed is `<workflow id>:<node id>:<subject type>:<subject id>`, so the same contact (or deal) takes the same path on every visit and every version.
+  - Executor: `engine_apply none` to the chosen path's first node (or past the split when that path is empty), event `branch` with `{ index, split: true }`.
+  - `splitCounts(workflowId: number, nodeId: string): Promise<number[]>` (`load.ts`) from `branch` events of the last 30 days; the card shows "Path A (50%): 52 · Path B (50%): 48 in the last 30 days".
+  - Test run: "Would take Path A (50%): this contact always takes this path".
+- **Usability acceptance:** a 50/50 split is "Split" from the step list and two labels; shares start equal, and the card says "The paths must add up to 100%." until they do.
+
+- [ ] **Step 1: Write the failing tests.**
+
+```ts
+// tests/unit/automation/split.test.ts
+test("the same seed always gets the same path", () => expect(splitPath([50, 50], "7:n_split1:contact:42")).toBe(splitPath([50, 50], "7:n_split1:contact:42")));
+test("10,000 seeds split 50/50 and 70/30 within 2 points of their shares", ...)
+test("a 1% path is reachable", ...)
+// tests/unit/automation/definition.test.ts (added)
+test("a split needs 2 to 5 paths with whole percents from 1 to 99", ...)
+test("nextNodeId rejoins after a split", ...)
+// tests/unit/automation/publish-check.test.ts: PUBLISH_CASES gain SPLIT_TOTAL (60 + 30)
+// tests/integration/engine.test.ts (added)
+test("a split sends each contact down one path, records it, and a returning contact keeps its path", ...)
+// tests/e2e/workflows.spec.ts
+test("an owner splits 50/50 and sees the count per path", ...)
+```
+
+- [ ] **Step 2: Run** `npm test -- tests/unit/automation`, `npm run test:int -- tests/integration/engine.test.ts` and `npx playwright test tests/e2e/workflows.spec.ts`. Expected: FAIL.
+- [ ] **Step 3: Implement** the Interfaces.
+- [ ] **Step 4: Run** the same, then `npm run typecheck && npm run lint`. Expected: PASS.
+- [ ] **Step 5: Commit** `git add src/lib/automation/split.ts src/lib/automation/definition.ts src/lib/automation/publish-check.ts src/lib/automation/step.ts src/lib/automation/test-run.ts src/lib/automation/load.ts src/components/step-card.tsx tests/unit/automation/split.test.ts tests/unit/automation/definition.test.ts tests/unit/automation/publish-check.test.ts tests/integration/engine.test.ts tests/e2e/workflows.spec.ts`, then `git commit -m "feat(engine): A/B split with sticky paths and counts per path"`.
+
+---
+
+### Task 76: Add to or remove from another workflow, and "Calculate a value"
+
+Runs after Task 75 (Amendments B11, B13). GHL has "add to workflow" and "remove from workflow" (this one, another, all others, or all) (https://help.gohighlevel.com/support/solutions/articles/155000002553-workflow-action-remove-from-workflow ; seen live 2026-10-10, `docs/research/ghl/builder-observed.md`, "Internal (logic)"), and a math step: add, subtract, multiply or divide on number or money fields, add or subtract days, months or years on dates, one operation at a time (https://help.gohighlevel.com/support/solutions/articles/155000003356-workflow-action-math-operation). Ending this run is the existing "End the workflow" step (`exit`). Formatter steps are not built (B11).
+
+**Used by:** a speed-to-lead variant that hands a booked lead to the reminders workflow and takes it out of the nurture workflow; "Next service date = Last service date + 6 months"; "Balance + $50.00".
+
+**Files:**
+- Create: `src/lib/automation/calc.ts`, `tests/unit/automation/calc.test.ts`, `tests/integration/engine-other-workflows.test.ts`
+- Modify: `src/lib/automation/registry.ts` (`ParamField.input` gains `"workflow"`), `src/lib/automation/catalog.ts`, `src/lib/automation/effects.ts`, `src/lib/automation/step.ts`, `src/lib/automation/describe.ts`, `src/components/step-card.tsx`, `tests/unit/automation/registry.test.ts`, `tests/e2e/workflows.spec.ts`
+
+**Interfaces:**
+- Consumes: Task 7 effects `run_start`, `runs_exit`, `field_set`; Task 4 (`'manual' = any(trigger_kinds)`); Task 6 (re-entry and loop guards on start); `field_definitions` (custom field types).
+- Produces (catalog; group `Records`; delivery `internal`):
+  - `workflow.start` "Add to another workflow": params `{ workflow: { key: string } | { id: number } }` (a pack template names a key; a workflow built in the client names an id). The executor resolves it in the run's client; a workflow that is off, deleted, or has no `manual` trigger fails permanently with `TARGET_NOT_STARTABLE` (default `on_fail` task "Could not add them to <name>: turn it on and give it a 'Started from a contact' trigger"); otherwise the effect `run_start`. The start then follows the target's re-entry rule and the loop guards (Task 6: a workflow that adds itself pauses with `SELF_TRIGGER`; two that feed each other stop at 10 runs a day).
+  - `workflow.remove` "Remove from a workflow": params `{ from: "all_others" | { key: string } | { id: number } }` → `runs_exit`.
+  - `calc` "Calculate a value": params `{ object: "contact" | "deal"; field: string /* a custom field key of type number, money or date */; op: CalcOp; amount: number | { field: string } }` with `type CalcOp = "add" | "subtract" | "multiply" | "divide" | "add_days" | "add_months" | "add_years" | "subtract_days" | "subtract_months" | "subtract_years"` → `field_set` with the result.
+  - `calculate(input: { type: "number" | "money" | "date"; value: number | string | null; op: CalcOp; amount: number }): { ok: true; value: number | string } | { ok: false; code: "MISSING_VALUE" | "CALC_DIVIDE_BY_ZERO" | "CALC_TYPE" }` (`calc.ts`): money stays whole cents, rounded half away from zero; a month or year added to the 29th–31st falls on the month's last day when the day does not exist (the rule Task 35's later `nextIssueDate` also follows); a date operation on a number or money field, or the reverse, is `CALC_TYPE`.
+  - `REASON_TEXT`: `TARGET_NOT_STARTABLE` "the other workflow is off or cannot be started by hand", `CALC_DIVIDE_BY_ZERO` "a calculation divided by zero", `CALC_TYPE` "the calculation does not fit the field's type".
+- Step card, input `workflow`: a select of the client's workflows (for "Add to another workflow", only those that are on with a "Started from a contact" trigger; the others are listed as disabled with that reason).
+- **Usability acceptance:** "Add to another workflow" is one select; "add 6 months to Last service date" is three selects and a number; every card reads as a sentence ("Add 6 months to Next service date").
+
+- [ ] **Step 1: Write the failing tests.**
+
+```ts
+// tests/unit/automation/calc.test.ts
+test.each([
+  ["2026-01-31", "add_months", 1, "2026-02-28"],
+  ["2028-01-31", "add_months", 1, "2028-02-29"],
+  ["2026-03-15", "add_years", 1, "2027-03-15"],
+  ["2026-03-01", "subtract_days", 1, "2026-02-28"],
+])("%s %s %d is %s", (value, op, amount, expected) => expect(calculate({ type: "date", value, op: op as CalcOp, amount })).toEqual({ ok: true, value: expected }));
+test("money stays whole cents: 1000 cents divided by 3 is 333", () => expect(calculate({ type: "money", value: 1000, op: "divide", amount: 3 })).toEqual({ ok: true, value: 333 }));
+test("dividing by zero is CALC_DIVIDE_BY_ZERO; an empty source value is MISSING_VALUE", ...)
+test("a date operation on a money field is CALC_TYPE", ...)
+// tests/unit/automation/registry.test.ts (added)
+test("workflow.start, workflow.remove and calc are internal steps in the Records group", ...)
+// tests/integration/engine-other-workflows.test.ts
+test("Add to another workflow starts the target once, even when the step is retried", ...)
+test("a workflow that adds itself is stopped by the self-trigger guard", ...)
+test("Remove from a workflow ends the contact's run in the other workflow and says which workflow removed it", ...)
+test("a target that is off fails into the on_fail task with the reason in words", ...)
+test("adding 6 months to a service date and $50.00 to a balance", ...)
+// tests/e2e/workflows.spec.ts
+test("an owner adds a step that removes the contact from the nurture workflow", ...)
+```
+
+- [ ] **Step 2: Run** `npm test -- tests/unit/automation`, `npm run test:int -- tests/integration/engine-other-workflows.test.ts` and `npx playwright test tests/e2e/workflows.spec.ts`. Expected: FAIL.
+- [ ] **Step 3: Implement** the Interfaces.
+- [ ] **Step 4: Run** the same, then `npm run typecheck && npm run lint`. Expected: PASS.
+- [ ] **Step 5: Commit** `git add src/lib/automation/calc.ts src/lib/automation/registry.ts src/lib/automation/catalog.ts src/lib/automation/effects.ts src/lib/automation/step.ts src/lib/automation/describe.ts src/components/step-card.tsx tests/unit/automation/calc.test.ts tests/unit/automation/registry.test.ts tests/integration/engine-other-workflows.test.ts tests/e2e/workflows.spec.ts`, then `git commit -m "feat(engine): add to and remove from other workflows, and calculate a value"`.
+
+---
+
+### Task 77: Add contacts to a workflow in bulk: now, at a set time, or in batches
+
+Runs after Task 76 (Amendments B4). GHL adds filtered contacts to a published workflow now, at a set time, or in drip batches, with progress on a bulk-actions page (https://help.gohighlevel.com/support/solutions/articles/155000007595-how-to-add-contacts-in-bulk-to-a-workflow). GHL-PARITY row H9 asks for a preview with the count and how many lack consent before anything starts. The engine spec §2 listed drip batches as out; Renan's instruction of 2026-10-10 brings them in. Adding deals in bulk waits for the deal bulk bar (ROADMAP row 4c).
+
+**Used by:** "send last year's customers the review request now, or 50 a day"; a reactivation workflow started for a saved list; later, the parity bulk bar's "Add to workflow" (Notes for the GHL parity pack).
+
+**Files:**
+- Create: `supabase/migrations/<stamp>_enrollment_jobs.sql`, `supabase/tests/enrollment_jobs.test.sql`, `src/components/bulk-add.tsx`, `tests/integration/engine-bulk.test.ts`
+- Modify: `src/lib/actions/workflows.ts` (`previewBulkAdd`, `startBulkAdd`, `cancelBulkAdd`), `src/lib/actions/common.ts` (`CODE_MESSAGES` `WF005` "Pick 10,000 contacts or fewer."), `src/lib/automation/describe.ts` (`startReason` reads `job_id`), `src/components/run-log.tsx` ("Bulk adds"), `"src/app/(app)/clients/[clientId]/workflows/[workflowId]/page.tsx"`, `supabase/tests/rls.test.sql`, `supabase/tests/schema.test.sql`, `supabase/tests/access.test.sql`, `tests/e2e/workflows.spec.ts`, `tests/e2e/users.ts`, `src/lib/database.types.ts`
+
+**Interfaces:**
+- Consumes: Task 3 (`private.automation_events.not_before`, `enrollments.job_id`, `started_by`), Task 4 (the `WF004` rule: on, with a `manual` trigger), Task 6 (manual events name their workflow; only due events are matched; `actor` and `job_id` copied at start), `contacts_in_segment` (2 arguments until parity Task 25), `segments`, `consents` (the latest row: newest `captured_at`, then highest `id`).
+- Produces (SQL):
+  - `public.enrollment_jobs`: client conventions; `workflow_id` (composite FK cascade), `selection_label text not null check (char_length(selection_label) between 1 and 100)`, `total int not null check (total between 1 and 10000)`, `start_at timestamptz not null`, `batch_size int check (batch_size between 1 and 1000)` [A], `every_minutes int check (every_minutes between 5 and 10080)` [A] (5 minutes to 7 days), `check ((batch_size is null) = (every_minutes is null))`, `cancelled_at timestamptz`, `created_by uuid default auth.uid() references auth.users on delete set null`. Authenticated `select` (policy on `accessible_client_ids()`); no API writes.
+  - `public.enrollment_job_preview(p_workflow_id bigint, p_selection jsonb) returns table (total int, already_in int, no_marketing_sms int, no_marketing_email int)` (definer; `require_client_access`, then aal2): the selection is `{ "segment_id": n }` (a saved list of the client), `{ "filter": <segment filter> }` or `{ "ids": [...] }` (contacts of the client); `already_in` = contacts with a live run in this workflow (re-entry skips them); the consent counts are contacts whose latest marketing SMS, or marketing email, row is not `granted`.
+  - `public.enrollment_job_create(p_workflow_id bigint, p_selection jsonb, p_selection_label text, p_start_at timestamptz, p_batch_size int, p_every_minutes int) returns bigint` (definer; `require_client_admin`, then aal2): the workflow must be on with a `manual` trigger and subject `contact` (`WF004`); more than 10,000 [A] contacts → `WF005` with nothing written; `p_start_at` null means now and must be within 365 days [A]; the selection is resolved once (a snapshot); one `manual` automation event per contact with payload `{ "match": { "workflow_id": w }, "actor": auth.uid(), "job_id": id }`, source `job:<id>`, external id `<id>:<contact id>`, and `not_before = start_at + ((n - 1) / batch_size) * every_minutes` minutes for the n-th contact (whole batches; all at `start_at` without batches). Audit `workflow.bulk_started` (`{"contacts": n}`).
+  - `public.enrollment_job_cancel(p_job_id bigint) returns int` (definer; `require_client_admin`, then aal2): deletes the job's unprocessed events, sets `cancelled_at`, returns how many it removed; runs already started go on. Audit `workflow.bulk_cancelled`.
+  - `public.enrollment_job_status(p_job_id bigint) returns table (pending int, started int, next_at timestamptz)` (definer; `require_client_access`, then aal2): unprocessed events, runs with this `job_id`, and the earliest pending `not_before`.
+- Produces (TS): `previewBulkAdd`, `startBulkAdd`, `cancelBulkAdd` (zod; the selection never goes in a URL); `startReason` gains "Added in bulk by <name> (<selection label>)".
+- Screens: the builder's "Add contacts" (owners and admins; a workflow that cannot be started by hand shows "Add the 'Started from a contact' trigger and turn the workflow on first"). Its form: Who (a saved list, or "Everyone who matches" with contact condition rows); the preview sentence ("312 contacts. 40 are already in this workflow and will be skipped. 25 have not agreed to marketing texts: their texts will not be sent."); When (Now, or At a set time with `type="datetime-local"` in the client's zone); "Spread out" (N contacts every M minutes, hours or days); "Start". The run log page lists "Bulk adds": list name, total, started, waiting, next batch, and "Cancel the rest" (owners and admins).
+- **Usability acceptance:** an owner adds a saved list at 50 a day in one form with the preview in front of them; cancelling the rest is one click and one confirmation; nothing starts for a contact before its batch time.
+
+- [ ] **Step 1: Write the failing tests.**
+
+```sql
+-- supabase/tests/enrollment_jobs.test.sql (guard block; client A; workflow wm on, subject contact, reentry after_end, triggers manual and contact.created; workflow wx on without a manual trigger;
+-- contacts k1–k5, k1 already in a live run of wm, k2 with a marketing SMS grant; saved list seg holding k1–k5; S staff assigned to A, D admin, M2 other agency;
+-- fx.sel = '{"segment_id": <seg>}'; pg_temp.match() runs engine_match_events(100) and returns the new run count)
+select throws_ok($$select enrollment_job_create((select wm from fx), (select sel from fx), 'Last year', null, null, null)$$, 'CR006', null, 'staff cannot start a bulk add');   -- S
+select is((select row(total, already_in, no_marketing_sms)::text from enrollment_job_preview((select wm from fx), (select sel from fx))), '(5,1,4)', 'the preview counts who is already in and who has no marketing text consent');   -- S may preview
+select throws_ok($$select enrollment_job_create((select wx from fx), (select sel from fx), 'Last year', null, null, null)$$, 'WF004', null, 'a bulk add needs a workflow that is on with a manual trigger');   -- D
+select throws_ok($$select enrollment_job_create((select wm from fx), (select big from fx), 'Everyone', null, null, null)$$, 'WF005', null, 'more than 10,000 contacts is refused with nothing written');   -- big: a filter matching 10,001 seeded contacts
+-- D: job j = enrollment_job_create(wm, sel, 'Last year', now(), 2, 60)
+select is((select array_agg((extract(epoch from e.not_before - j.start_at) / 60)::int order by e.id) from private.automation_events e, enrollment_jobs j where j.id = (select j from fx) and e.source = 'job:' || j.id), array[0, 0, 60, 60, 120], 'batches of 2 every 60 minutes are released at 0, 60 and 120 minutes');
+select is(pg_temp.match(), 1, 'only the first batch is matched now, and a contact already in the workflow is skipped');
+select is(enrollment_job_cancel((select j from fx)), 3, 'cancel removes the waiting events');
+select is((select count(*) from enrollments where job_id = (select j from fx)), 1::bigint, 'and keeps the run already started');
+select is((select action from audit_log order by id desc limit 1), 'workflow.bulk_cancelled', 'cancelling is audited');   -- superuser read
+select is((select count(*) from enrollment_jobs), 0::bigint, 'another agency sees no job');   -- M2
+```
+
+```ts
+// tests/integration/engine-bulk.test.ts
+test("a scheduled bulk add starts nothing before its time and every contact after it", ...)
+test("a drip of 3 batches starts one batch per interval", ...)
+test("the send gate still applies: a contact without consent gets no text and the run goes on", ...)
+test("the run log says Added in bulk by the owner, with the list's name", ...)
+// tests/e2e/workflows.spec.ts
+test("an owner adds a saved list in batches, sees the preview, and cancels the rest", ...)
+```
+
+- [ ] **Step 2: Guards:** `enrollment_jobs` → verbs `'SELECT'`, grant `'authenticated:SELECT,'`, fixture rows (and A, B, C in `access.test.sql`).
+- [ ] **Step 3: Run** `npx supabase db reset && npm run test:db`, `npm run test:int -- tests/integration/engine-bulk.test.ts` and `npx playwright test tests/e2e/workflows.spec.ts`. Expected: FAIL.
+- [ ] **Step 4: Implement** the Interfaces.
+- [ ] **Step 5: Run** the same, then `npm run gen:types && npm run typecheck && npm run lint`. Expected: PASS.
+- [ ] **Step 6: Commit** `git add supabase/migrations/*_enrollment_jobs.sql supabase/tests/enrollment_jobs.test.sql supabase/tests/rls.test.sql supabase/tests/schema.test.sql supabase/tests/access.test.sql src/components/bulk-add.tsx src/components/run-log.tsx src/lib/actions/workflows.ts src/lib/actions/common.ts src/lib/automation/describe.ts "src/app/(app)/clients/[clientId]/workflows/[workflowId]/page.tsx" tests/integration/engine-bulk.test.ts tests/e2e/workflows.spec.ts tests/e2e/users.ts src/lib/database.types.ts`, then `git commit -m "feat(workflows): add contacts in bulk now, at a set time or in batches, with a consent preview"`.
+
+---
+
+### Task 78: The Workflows list: folders, search and filters, Needs attention, delete and restore
+
+Runs after Task 77 (Amendments B9). GHL: nested folders with "Move to folder" (https://help.gohighlevel.com/support/solutions/articles/155000001684-workflows-nested-folders); search and filters by trigger, action, tag, status, last-updated date and editor, with smart lists saved above the list (https://help.gohighlevel.com/support/solutions/articles/155000003974-workflows-advanced-filters-smart-list); tabs All, Needs review with a count, Deleted with restore, and Active (seen live 2026-10-10, `docs/research/ghl/builder-observed.md`, "Workflows list page"; the rule behind "Needs review" was not documented in the research); deleted workflows restorable by admins for 90 days, returning as Draft without their folder permissions (https://ideas.gohighlevel.com/changelog/restore-deleted-workflows). Trifecta: one level of folders; filters in the URL, which holds no contact data, so a bookmark is a saved view (smart lists are not built); "Needs attention" with its rule in words; restore brings the workflow back Off with its versions, folder and history.
+
+**Used by:** clients with many workflows (packs, the gallery in Task 80, bulk-built flows).
+
+**Files:**
+- Create: `src/lib/automation/list-filter.ts`, `supabase/migrations/<stamp>_workflow_trash.sql`, `supabase/tests/workflow_trash.test.sql`, `tests/unit/automation/list-filter.test.ts`
+- Modify: `src/lib/actions/workflows.ts` (`deleteWorkflow`, `restoreWorkflow`, `moveToFolder`), `src/lib/actions/common.ts` (`CODE_MESSAGES` `WF006` "Turn the workflow off before deleting it."), `src/lib/automation/load.ts` (`loadWorkflows` returns deleted rows only for the Deleted view), `src/components/workflow-list.tsx`, `"src/app/(app)/clients/[clientId]/workflows/page.tsx"`, `tests/e2e/workflows.spec.ts`, `src/lib/database.types.ts`
+
+**Interfaces:**
+- Consumes: Task 3 (`workflows.folder`, `deleted_at`, no delete grant), Task 4 (`WF007`), Task 13 (`WorkflowRow`, Needs, `workflow_run_counts`).
+- Produces (SQL):
+  - `public.workflow_delete(p_workflow_id bigint) returns void` (definer; `require_client_admin`, then aal2): the workflow must be off (`WF006`); sets `deleted_at = now()`; audit `workflow.deleted`. Its paused runs stay paused.
+  - `public.workflow_restore(p_workflow_id bigint) returns void` (same checks): clears `deleted_at`; it stays off; audit `workflow.restored`.
+  - `private.purge_deleted_workflows() returns int`, scheduled `workflow-purge` at `'27 3 * * *'`: deletes workflows whose `deleted_at` is more than 90 days old (GHL's restore window); versions, runs and step runs cascade; `enrollment_events` stay (no FK, Task 3) until their partition is dropped.
+- Produces (TS, `list-filter.ts`): `type ListParams = { q?: string /* 1–80 */; status?: "on" | "off" | "draft" | "attention" | "deleted"; folder?: string; trigger?: string }`; `parseListParams(searchParams: Record<string, string | string[] | undefined>): ListParams` (unknown keys and values are dropped); `needsAttention(row: WorkflowRow): boolean` (failed runs > 0, or Needs not empty while on); `filterWorkflows(rows: WorkflowRow[], p: ListParams): WorkflowRow[]`.
+- List screen: a search box and selects for Status, Folder and Trigger, sent as `searchParams` (workflow names, statuses, folder names and trigger kinds only); links "All · On · Off · Needs attention (N) · Deleted"; rows grouped under folder headings ("No folder" first); each row's menu has "Move to folder" (existing names, or "New folder" with a name field) and, for owners and admins on an Off workflow, "Delete" with one confirmation ("Delete <name>? You can restore it for 90 days."); the Deleted view shows "Deleted Oct 9 · removed for good Jan 7" and "Restore".
+- **Usability acceptance:** an owner finds a workflow by typing part of its name; moving it to a folder takes two clicks; a deleted workflow comes back from Deleted with one click, Off, with its versions and history.
+
+- [ ] **Step 1: Write the failing tests.**
+
+```sql
+-- supabase/tests/workflow_trash.test.sql (guard block; client A; workflows woff (off, 2 versions) and won (on); D admin, S staff assigned to A;
+-- superuser fixtures: wold deleted 91 days ago with a run and its events, wnew deleted 89 days ago)
+select throws_ok($$select workflow_delete((select woff from fx))$$, 'CR006', null, 'staff cannot delete a workflow');   -- S
+select throws_ok($$select workflow_delete((select won from fx))$$, 'WF006', null, 'a workflow that is on cannot be deleted');   -- D
+select lives_ok($$select workflow_delete((select woff from fx))$$, 'an admin deletes a workflow that is off');
+select throws_ok($$select workflow_set_enabled((select woff from fx), true)$$, 'WF007', null, 'a deleted workflow cannot be turned on');
+select lives_ok($$select workflow_restore((select woff from fx))$$, 'and restores it');
+select is((select action from audit_log order by id desc limit 1), 'workflow.restored', 'restoring is audited');   -- superuser read
+select is((select row(deleted_at is null, enabled, (select count(*) from workflow_versions v where v.workflow_id = w.id))::text from workflows w where id = (select woff from fx)), '(t,f,2)', 'a restored workflow is off with its versions');
+select is(private.purge_deleted_workflows(), 1, 'the purge removes a workflow deleted 91 days ago and keeps one deleted 89 days ago');
+select isnt_empty($$select 1 from enrollment_events where workflow_id = (select wold from fx)$$, 'its run history stays');
+select is((select count(*) from cron.job where jobname = 'workflow-purge'), 1::bigint, 'the purge is scheduled');
+```
+
+```ts
+// tests/unit/automation/list-filter.test.ts
+test("parseListParams keeps q, status, folder and trigger and drops anything else", ...)
+test("Needs attention holds workflows with failed runs, or with needs while on", ...)
+test("filters combine: folder Sales and status off", ...)
+// tests/e2e/workflows.spec.ts
+test("an owner moves a workflow into a folder and filters by it; the URL holds filters only", ...)
+test("an owner deletes an off workflow and restores it from Deleted", ...)
+```
+
+- [ ] **Step 2: Run** `npx supabase db reset && npm run test:db`, `npm test -- tests/unit/automation/list-filter.test.ts` and `npx playwright test tests/e2e/workflows.spec.ts`. Expected: FAIL.
+- [ ] **Step 3: Implement** the Interfaces.
+- [ ] **Step 4: Run** the same, then `npm run gen:types && npm run typecheck && npm run lint`. Expected: PASS.
+- [ ] **Step 5: Commit** `git add src/lib/automation/list-filter.ts supabase/migrations/*_workflow_trash.sql supabase/tests/workflow_trash.test.sql src/lib/actions/workflows.ts src/lib/actions/common.ts src/lib/automation/load.ts src/components/workflow-list.tsx "src/app/(app)/clients/[clientId]/workflows/page.tsx" tests/unit/automation/list-filter.test.ts tests/e2e/workflows.spec.ts src/lib/database.types.ts`, then `git commit -m "feat(workflows): folders, search and status filters, Needs attention, delete with 90-day restore"`.
+
+---
+
+### Task 79: Trigger "Deal has not moved"
+
+Runs after Task 78 (Amendments B10). GHL's opportunity triggers include stale opportunities: no movement for a set number of days (seen live 2026-10-10, `docs/research/ghl/builder-observed.md`, "Trigger picker"). Trifecta counts "movement" as a stage change, on a clock the database keeps, and fires once per stage visit per threshold.
+
+**Used by:** a workflow that nudges the owner and the customer when a quote sits for 14 days, in any pack.
+
+**Files:**
+- Create: `supabase/migrations/<stamp>_stale_deals.sql`, `supabase/tests/stale_deals.test.sql`
+- Modify: `src/lib/automation/catalog.ts` (the trigger), `tests/unit/automation/registry.test.ts`, `tests/integration/engine.test.ts`, `src/lib/database.types.ts`
+
+**Interfaces:**
+- Consumes: Task 3 (`workflows.trigger_kinds`, `current_version_id`), Task 6 (`private.automation_events`, containment matching).
+- Produces (SQL):
+  - `opportunities.stage_entered_at timestamptz not null default now()`, backfilled from each deal's newest `stage_change` activity, else `created_at`; a `before update` trigger `private.keep_stage_entered_at()` sets it to `now()` when `stage_id` changes and otherwise keeps the old value, so no member can move the clock; index `opportunities_stale_idx on public.opportunities (client_id, stage_entered_at) where status = 'open'`.
+  - `private.stale_deal_sweep() returns int`, scheduled `stale-deal-sweep` at `'35 * * * *'`: for each distinct `(client, days, pipeline_key, stage_key)` among the `opportunity.stale` triggers of enabled workflows' current versions, each open deal of that client (in that pipeline and stage when named) with `stage_entered_at <= now() - days` gets one event `opportunity.stale` (source `db`, subject `opportunity`, its contact, external id `stale:<deal id>:<epoch of stage_entered_at>:<days>`, so once per stage visit and threshold), `payload.match = { pipeline_key, stage_key, stage_kind, days }`. Returns the number of events added.
+- Produces (catalog): trigger `opportunity.stale` "Deal has not moved" (subjects `opportunity`; params `{ days: number /* whole, 1–365 [A] */; pipeline_key?: string; stage_key?: string }`; `describe`: "No stage change for 14 days in Sales · Quote sent").
+- **Usability acceptance:** the trigger card is a number of days and optional pipeline and stage selects, and it reads back as one sentence.
+
+- [ ] **Step 1: Write the failing tests.**
+
+```sql
+-- supabase/tests/stale_deals.test.sql (guard block; client A; pipeline sales with stages quote (open) and won; workflow ws on with trigger opportunity.stale {days: 14, pipeline_key: "sales"};
+-- open deals d15 (15 days in quote) and d13 (13 days, its stage_entered_at kept in fx.d13_entered), dwon (won, 30 days), dother (another pipeline, 30 days); pg_temp.sweep_after_move() moves d15 to won and back to quote, ages stage_entered_at by 15 days as superuser, and returns the sweep's count; pg_temp.entered_after_member_update(id) runs, as M, update opportunities set stage_entered_at = '2000-01-01' for that deal and returns the stored value)
+select is(private.stale_deal_sweep(), 1, 'one stale deal makes one event');
+select is((select array_agg(subject_id) from private.automation_events where kind = 'opportunity.stale'), array[(select d15 from fx)], 'only the open sales deal past 14 days is stale: not the 13-day one, the won one or the other pipeline''s');
+select is((select payload -> 'match' from private.automation_events where kind = 'opportunity.stale'), '{"pipeline_key": "sales", "stage_key": "quote", "stage_kind": "open", "days": 14}', 'the event carries keys and the threshold, not names');
+select is(private.stale_deal_sweep(), 0, 'a second sweep adds nothing');
+select is(pg_temp.sweep_after_move(), 1, 'a move starts a new stage visit, which can go stale again');
+-- M, aal2
+select is(pg_temp.entered_after_member_update((select d13 from fx)), (select d13_entered from fx), 'members cannot move the clock');
+select is((select count(*) from cron.job where jobname = 'stale-deal-sweep'), 1::bigint, 'the sweep is scheduled hourly');
+```
+
+```ts
+// tests/unit/automation/registry.test.ts (added)
+test("opportunity.stale describes its days, pipeline and stage in words", ...)
+// tests/integration/engine.test.ts (added)
+test("a stale deal starts the follow-up workflow with the deal as its subject", ...)
+```
+
+- [ ] **Step 2: Run** `npx supabase db reset && npm run test:db`, `npm test -- tests/unit/automation/registry.test.ts` and `npm run test:int -- tests/integration/engine.test.ts`. Expected: FAIL.
+- [ ] **Step 3: Implement** the Interfaces.
+- [ ] **Step 4: Run** the same, then `npm run gen:types && npm run typecheck && npm run lint`. Expected: PASS.
+- [ ] **Step 5: Commit** `git add supabase/migrations/*_stale_deals.sql supabase/tests/stale_deals.test.sql src/lib/automation/catalog.ts tests/unit/automation/registry.test.ts tests/integration/engine.test.ts src/lib/database.types.ts`, then `git commit -m "feat(engine): Deal has not moved trigger on a stage clock members cannot change"`.
+
+---
+
+### Task 80: Template gallery for existing clients
+
+Runs after Task 79 (Amendments B5). GHL's template library browses by category with search, sort and preview, and "Continue" copies the whole workflow into the editor to adjust (https://help.gohighlevel.com/support/solutions/articles/155000005613-template-library-for-workflows); its landing page offers three starts: describe it, browse templates, or from scratch (https://help.gohighlevel.com/support/solutions/articles/155000004871-workflows-landing-page). Until now Trifecta's templates arrived only with the pack when a client was created (Task 17); this task lets any client browse every pack's templates later and add one, switched off, for review.
+
+**Used by:** "New workflow" ("Start from a template" or "Start blank"); "Browse templates" on the Workflows list; every later template (Tasks 23, 26, 30, 33, 35–37) appears here with no change.
+
+**Files:**
+- Create: `src/lib/automation/gallery.ts`, `src/components/template-gallery.tsx`, `"src/app/(app)/clients/[clientId]/workflows/templates/page.tsx"`, `tests/unit/automation/gallery.test.ts`
+- Modify: `src/lib/actions/workflows.ts` (`addTemplate`), `src/components/workflow-list.tsx` ("Browse templates"; "New workflow" offers both starts), `tests/unit/actions/workflows.test.ts`, `tests/e2e/workflows.spec.ts`, `tests/e2e/users.ts` (`seedBareClient()`: a client with no workflows, service role)
+
+**Interfaces:**
+- Consumes: the `packs` table (members read it), `WorkflowTemplate` and `loadAllPacks` (Task 17), `createDraftWorkflow` (Task 18), `neededConnectors` (Task 13), each spec's `describe`.
+- Produces (`gallery.ts`, no server imports):
+  - `type GalleryTemplate = { key: string; name: string; category: string; packKeys: string[]; triggers: string[]; steps: string[]; needs: Needs[]; definition: WorkflowDefinition }`.
+  - `galleryFrom(packs: { key: string; name: string; definition: { workflows?: Record<string, WorkflowTemplate> } }[]): GalleryTemplate[]`: one entry per template key (a key in every base pack is "For every business"; otherwise the pack's name), sorted by category, then name.
+  - `describeDefinition(def: WorkflowDefinition): { triggers: string[]; steps: string[] }`: each trigger's and step's `describe`, in order; branches as "If <describeWhen>: …" lines.
+- `addTemplate(input: { client_id: number; template_key: string }): Promise<ActionResult<{ id: number }>>` (members): reads the template from the latest version of the packs and calls `createDraftWorkflow` (strict-parsed, off, unpublished) with `key = template_key` when the client has no workflow with that key, else no key and the name "<name> (copy)". Owners and admins publish and switch it on as usual.
+- Page `/clients/[clientId]/workflows/templates` (title "Workflow templates"): a search box and a category select (`?q=`, `?category=`: template names only); a card per template with its name, "Starts when …", the number of steps, "Needs: …" for this client, "Preview" (a `<details>` with the step sentences), and "Add to this client" (`method="post"`), or "Added" with a link when the client already has that key.
+- **Usability acceptance:** an owner finds "Speed to lead" by typing "lead", reads its steps as sentences, and adds it in one click; it lands in the list Off, as a draft, with its Needs.
+
+- [ ] **Step 1: Write the failing tests.**
+
+```ts
+// tests/unit/automation/gallery.test.ts
+test("a shared template appears once, under For every business", ...)
+test("an industry template is listed under its pack's name", ...)
+test("every gallery template passes the strict schema and publish checks", ...)   // over loadAllPacks()
+test("describeDefinition reads triggers and steps as sentences with no codes", ...)
+// tests/unit/actions/workflows.test.ts (added)
+test("addTemplate creates an off, unpublished workflow with the template key", ...)
+test("adding the same template twice makes a copy with no key", ...)
+// tests/e2e/workflows.spec.ts
+test("a client with no workflows adds Speed to lead from the gallery and sees it Off in the list", ...)   // seedBareClient()
+test("a template the client already has shows Added with a link", ...)
+test("the gallery works at 375 px and passes axe", ...)
+```
+
+- [ ] **Step 2: Run** `npm test -- tests/unit/automation/gallery.test.ts tests/unit/actions/workflows.test.ts` and `npx playwright test tests/e2e/workflows.spec.ts`. Expected: FAIL.
+- [ ] **Step 3: Implement** the Interfaces.
+- [ ] **Step 4: Run** the same, then `npm run typecheck && npm run lint`. Expected: PASS.
+- [ ] **Step 5: Commit** `git add src/lib/automation/gallery.ts src/components/template-gallery.tsx "src/app/(app)/clients/[clientId]/workflows/templates/page.tsx" src/lib/actions/workflows.ts src/components/workflow-list.tsx tests/unit/automation/gallery.test.ts tests/unit/actions/workflows.test.ts tests/e2e/workflows.spec.ts tests/e2e/users.ts`, then `git commit -m "feat(workflows): template gallery for existing clients, added off for review"`.
 
 ---
 
@@ -1656,7 +2145,7 @@ select is((select count(*) from oauth_state_consume((select st from fx))), 0::bi
   - Marketing email gets `List-Unsubscribe: <https://<app>/u/<token>>`, `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, and the footer line "Unsubscribe: <link>" (CH §6).
   - `GET /u/[token]`: a minimal no-store, `X-Robots-Tag: noindex` HTML page "Stop marketing email from <business name>?" with a POST button; `POST /u/[token]` (also the RFC 8058 one-click POST): inserts a `revoked` email marketing consent (`source 'unsubscribe_link'`), answers 200 "You are unsubscribed." Idempotent.
   - `GET /r/[token]`: emits `link.clicked` (source `link`, external id `<token>:<local date>`), then 302 to `clients.review_url` (https only), else 404 text "This link is no longer active."
-  - `internal_notice` executor: a task, plus an email (purpose `internal`, no consent gate, no quiet hours) to the chosen members (`to: "owners_and_admins" | { user_id }`) through the client's email provider; with no provider, the task alone.
+  - `internal_notice` executor: a task, plus an email (purpose `internal`, no consent gate, no quiet hours) to the chosen members (`to: "owners_and_admins" | { user_id }`) through the client's email provider; with no provider, the task alone. Task 82 adds in-app and text channels, the assigned person and a message; this `{ to }` form stays valid there.
   - SQL: `agencies.alert_client_id bigint` (FK to clients, set null) and `public.agency_set_alert_client(p_client_id bigint) returns void` (definer, an owner of that client's agency); `public.engine_due_alerts() returns table (client_id bigint, workflow_id bigint, workflow_name text, problems int, alert_client_id bigint)` (service role; workflows with problems and `alerted_on < today`), `public.engine_alert_sent(p_workflow_id bigint) returns void`. `runEngine` runs alerts once per tick when due: one email per failing workflow per day [A] to the agency's owners and admins (emails read with the auth admin API, never logged), sent through the alert client's email provider; no alert client or no provider → skipped (the HQ flag still shows).
 - **Usability acceptance:** the unsubscribe page is one sentence and one button, works without JavaScript, and needs no sign-in.
 
@@ -1696,21 +2185,72 @@ test("the unsubscribe page names the business, has one button, and the URL holds
 
 **Files:**
 - Create: `supabase/migrations/<stamp>_appointments.sql`, `supabase/tests/appointments.test.sql`, `src/lib/connectors/calendar.ts`, `src/lib/connectors/google/calendar.ts`, `src/lib/actions/appointments.ts`, `src/components/contact-appointments.tsx`, `tests/unit/connectors/google-calendar.test.ts`, `tests/integration/connectors-calendar.test.ts`
-- Modify: `src/lib/automation/{catalog,executors,providers,polls}.ts`, contact and deal pages, `supabase/tests/{rls,schema,access}.test.sql`, `tests/e2e/workflows.spec.ts`, `src/lib/database.types.ts`
+- Modify: `src/lib/automation/{catalog,executors,providers,polls,conditions}.ts`, contact and deal pages, `supabase/tests/{rls,schema,access}.test.sql`, `tests/integration/engine-branches.test.ts`, `tests/e2e/workflows.spec.ts`, `src/lib/database.types.ts`
 
 **Interfaces:**
-- Produces (SQL): `public.appointments` (client conventions; members select, insert, update, delete like tasks): `contact_id` (FK cascade), `opportunity_id` (FK set null), `title text not null`, `starts_at timestamptz not null`, `ends_at timestamptz not null check (ends_at > starts_at)`, `status text not null default 'booked' check (status in ('booked','confirmed','cancelled','no_show','completed'))`, `source text not null default 'manual' check (source in ('manual','google','microsoft','calendly','calcom','jobber','housecallpro','servicetitan'))`, `external_id text`, `unique (client_id, source, external_id)`. Triggers emit `appointment.booked` (insert), `appointment.changed` (update of `starts_at`), `appointment.no_show`, `appointment.completed`, `appointment.cancelled` (status changes), subject `appointment`. `GOAL_EVENTS` adds `appointment.confirmed`, `appointment.cancelled`. Engine wait `record` with `appointment.starts_at` is recomputed when a `changed` event resumes the run (Task 9 re-enters the wait as a new visit).
+- Produces (SQL): `public.appointments` (client conventions; members select, insert, update, delete like tasks): `contact_id` (FK cascade), `opportunity_id` (FK set null), `title text not null`, `starts_at timestamptz not null`, `ends_at timestamptz not null check (ends_at > starts_at)`, `status text not null default 'booked' check (status in ('booked','confirmed','cancelled','no_show','completed'))`, `source text not null default 'manual' check (source in ('manual','google','microsoft','calendly','calcom','jobber','housecallpro','servicetitan'))`, `external_id text`, `unique (client_id, source, external_id)`. Triggers emit `appointment.booked` (insert), `appointment.changed` (update of `starts_at`), `appointment.no_show`, `appointment.completed`, `appointment.cancelled` (status changes), subject `appointment`. `GOAL_EVENTS` adds `appointment.confirmed`, `appointment.cancelled`. Engine wait `record` with `appointment.starts_at` is recomputed when a `changed` event resumes the run (Task 9 re-enters the wait as a new visit). `CONDITION_FIELDS` (Task 73) gains `appointment.status` (choice of the five statuses), `appointment.starts_at` (date) and `appointment.title` (text); `loadFacts` reads the run's subject appointment, or for another subject the contact's next `booked` or `confirmed` appointment [A].
 - Produces (TS): `type CalendarProvider = { createEvent(input: { clientId: number; appointmentId: number; title: string; startsAt: string; endsAt: string; attendeeEmail: string | null }): Promise<{ providerId: string }>; poll(...): Promise<...> }`; `mapCalendarEvent(event: unknown, contactsByEmail: Map<string, number>): AppointmentUpsert | null` (imports an event only when it was made by Trifecta (`extendedProperties.private.trifecta`) or has an attendee who is a contact of the client; a `cancelled` event cancels; personal events are never read into the CRM); `googleCalendar(db): CalendarProvider`; poll every 5 minutes [A] (CN §8) with the sync token in `connections.poll_cursor`.
 - Action `calendar.create_event` "Create a calendar event" (needs `calendar_provider`, at most once).
 - Actions (`"use server"`): `createAppointment`, `markAppointment(input: { id: number; status: "confirmed" | "no_show" | "completed" | "cancelled" })` (members).
 - Contact page "Appointments": upcoming and past appointments with "Mark no-show" and "Mark completed" buttons. Deal page "Appointments": the same list filtered to that deal's `opportunity_id`, so two jobs for one customer stay apart (GHL row B21).
 - **Usability acceptance:** staff mark a no-show in one click from the contact page, and the timeline shows it at once.
 
-- [ ] **Step 1: Write the failing tests.** pgTAP: RLS for owner, staff and outsider; each status change emits its event once; `ends_at > starts_at`. Unit: `mapCalendarEvent` skips a personal event, links an attendee contact, cancels a cancelled event, keeps the external id. Integration (mock Calendar): `a moved appointment moves its reminders` (a run waiting for `starts_at − 24 h`; the poll sees the new start; `next_run_at` = new start − 24 h), `a 410 resets to a full sync`, `create event makes one event and is unknown on a lost outcome`. E2E: `staff mark a no-show from the contact page`, `a deal page lists only that deal's appointments` (one contact, two deals, one appointment each).
+- [ ] **Step 1: Write the failing tests.** pgTAP: RLS for owner, staff and outsider; each status change emits its event once; `ends_at > starts_at`. Unit: `mapCalendarEvent` skips a personal event, links an attendee contact, cancels a cancelled event, keeps the external id. Integration (mock Calendar): `a moved appointment moves its reminders` (a run waiting for `starts_at − 24 h`; the poll sees the new start; `next_run_at` = new start − 24 h), `a 410 resets to a full sync`, `create event makes one event and is unknown on a lost outcome`. Integration (Task 73's fields): `a branch on "appointment status is confirmed" takes the confirmed path`. E2E: `staff mark a no-show from the contact page`, `a deal page lists only that deal's appointments` (one contact, two deals, one appointment each).
 - [ ] **Step 2: Run** them. Expected: FAIL.
 - [ ] **Step 3: Implement** the Interfaces, with the `rls`/`schema`/`access` guards for `appointments` (default full grants and verbs, so only the fixture rows).
 - [ ] **Step 4: Run** the same, then `npm run gen:types && npm run typecheck && npm run lint`. Expected: PASS.
 - [ ] **Step 5: Commit** the task's files, then `git commit -m "feat(calendar): appointments with status events, Google Calendar events and incremental sync"`.
+
+---
+
+### Task 81: Workflow send window and default sender
+
+Runs after Task 22 (Amendments B7). GHL's per-workflow settings hold a time window (start, end and active days, the same hours every day; internal steps are not held), a time zone, and default sender details (from name, from email, SMS number) that each action can override (https://help.gohighlevel.com/support/solutions/articles/48001239875-workflow-settings-overview ; seen live 2026-10-10, `docs/research/ghl/builder-observed.md`, "Settings tab"). Trifecta: a window by weekday and hours in the zone of Task 74's setting, always inside the client's quiet window (the gate still runs after it), and a default from-name and reply-to address for email. There is no per-workflow texting number: each client texts from one messaging service or one GHL account (Tasks 27, 70). "Mark as read" waits for the inbox (#3; ROADMAP row 4c).
+
+**Used by:** "send only on weekdays 9 to 5" for business-to-business clients; review requests from "Ana at Northside" with replies to the office address.
+
+**Files:**
+- Create: `supabase/migrations/<stamp>_send_window.sql`, `supabase/tests/send_window.test.sql`, `tests/integration/engine-window.test.ts`
+- Modify: `src/lib/automation/definition.ts` (`settings.send_window`, `settings.sender`), `src/lib/automation/catalog.ts` (`send_email` params `from_name?`, `reply_to?`), `src/lib/automation/step.ts`, `src/lib/automation/describe.ts` (`REASON_TEXT.SEND_WINDOW`), `src/lib/automation/test-run.ts`, `src/lib/connectors/email.ts`, `src/lib/connectors/google/gmail.ts`, `src/components/workflow-builder.tsx`, `tests/unit/automation/definition.test.ts`, `tests/unit/connectors/gmail.test.ts`, `tests/e2e/workflows.spec.ts`, `src/lib/database.types.ts`
+
+**Interfaces:**
+- Consumes: Task 74 (`settings.timezone`), Task 5 (the gate's quiet window, unchanged), Task 21 (`EmailSender`, `buildMime`).
+- Produces:
+  - `settings.send_window?: { weekdays: number[] /* 0 = Sunday … 6, 1–7 unique */; start: "HH:MM"; end: "HH:MM" /* after start */ }`; `settings.sender?: { from_name?: string /* 1–60 */; reply_to?: string /* an email address */ }`.
+  - SQL `private.window_open_at(p_weekdays int[], p_start time, p_end time, p_zone text, p_at timestamptz) returns timestamptz` (null inside the window, else the next opening, built as `(local_date + start) at time zone p_zone`), and the service-role wrapper `public.engine_window_open_at(p_window jsonb, p_zone text, p_at timestamptz) returns timestamptz` (revoke from `public, anon, authenticated`).
+  - Executor: before `engine_begin` of a customer message, when the version has `send_window`: outside it → `engine_hold` `SEND_WINDOW` until the opening; internal steps, waits and branches are never held by it. The gate then applies quiet hours, closed days and caps as before, so the window only narrows sending. `REASON_TEXT.SEND_WINDOW` = "outside this workflow's sending hours".
+  - `EmailSender.send` input gains `fromName?: string; replyTo?: string`; `buildMime` writes `From: <RFC 2047 name> <the connected address>` and `Reply-To`. A step's `from_name` and `reply_to` win over the workflow's.
+  - Test run: a send outside the window reads "Would wait for this workflow's sending hours (Mon–Fri 9:00 AM–5:00 PM, contact's time zone)".
+  - Builder settings: "Send only on these days and hours" (weekday checkboxes, start, end), "From name" (with the sending address shown beside it) and "Replies go to".
+- **Usability acceptance:** weekdays 9 to 5 is five checkboxes and two times; the settings summary says "Sends Mon–Fri 9:00 AM–5:00 PM"; nothing on the screen names a provider.
+
+- [ ] **Step 1: Write the failing tests.**
+
+```sql
+-- supabase/tests/send_window.test.sql (guard block)
+select is(private.window_open_at('{1,2,3,4,5}', '09:00', '17:00', 'America/Chicago', '2026-10-17 15:00Z'), '2026-10-19 14:00:00+00', 'Mon–Fri 9–5 Chicago: Saturday 10:00 opens Monday 09:00');
+select is(private.window_open_at('{1,2,3,4,5}', '09:00', '17:00', 'America/Chicago', '2026-10-14 15:00Z'), null, 'inside the window is null');
+select is(private.window_open_at('{1,2,3,4,5}', '09:00', '17:00', 'America/Chicago', '2026-03-06 23:30Z'), '2026-03-09 14:00:00+00', 'Friday 17:30 before spring-forward opens Monday 09:00 CDT');
+select ok(not has_function_privilege('authenticated', 'public.engine_window_open_at(jsonb,text,timestamptz)', 'execute'), 'the wrapper is for the service role only');
+```
+
+```ts
+// tests/unit/automation/definition.test.ts (added)
+test("a send window needs at least one weekday and an end after its start", ...)
+// tests/unit/connectors/gmail.test.ts (added)
+test("the workflow's from-name and reply-to go into the message; a step's own values win", ...)
+// tests/integration/engine-window.test.ts (fake email)
+test("an email outside the send window waits for it, then sends once", ...)
+test("an internal step is not held by the send window", ...)
+test("the window uses the contact's zone and falls back to the client's", ...)
+// tests/e2e/workflows.spec.ts
+test("an owner sets weekdays 9 to 5 and a from-name and the draft saves itself", ...)
+```
+
+- [ ] **Step 2: Run** `npx supabase db reset && npm run test:db`, `npm test -- tests/unit/automation/definition.test.ts tests/unit/connectors/gmail.test.ts`, `npm run test:int -- tests/integration/engine-window.test.ts` and `npx playwright test tests/e2e/workflows.spec.ts`. Expected: FAIL.
+- [ ] **Step 3: Implement** the Interfaces.
+- [ ] **Step 4: Run** the same, then `npm run gen:types && npm run typecheck && npm run lint`. Expected: PASS.
+- [ ] **Step 5: Commit** `git add supabase/migrations/*_send_window.sql supabase/tests/send_window.test.sql src/lib/automation/definition.ts src/lib/automation/catalog.ts src/lib/automation/step.ts src/lib/automation/describe.ts src/lib/automation/test-run.ts src/lib/connectors/email.ts src/lib/connectors/google/gmail.ts src/components/workflow-builder.tsx tests/unit/automation/definition.test.ts tests/unit/connectors/gmail.test.ts tests/integration/engine-window.test.ts tests/e2e/workflows.spec.ts src/lib/database.types.ts`, then `git commit -m "feat(workflows): per-workflow sending hours and default sender for email"`.
 
 ---
 
@@ -1748,7 +2288,7 @@ test("the unsubscribe page names the business, has one button, and the URL holds
 
 **Files:**
 - Create: `supabase/migrations/<stamp>_payments.sql`, `supabase/tests/payments.test.sql`, `src/lib/payments/provider.ts`, `src/lib/payments/capabilities.ts`, `src/lib/payments/providers/manual.ts`, `src/lib/payments/spec.ts`, `src/lib/actions/payments.ts`, `src/components/invoice-list.tsx`, `src/app/(app)/clients/[clientId]/settings/payments/page.tsx`, `tests/unit/payments/capabilities.test.ts`, `tests/unit/actions/payments.test.ts`, `tests/integration/payments.test.ts`, `tests/e2e/payments.spec.ts`
-- Modify: `supabase/migrations` (`agency_hq_summary` gains `collected_month_cents`: drop and re-create, body copied from Task 16's migration), `supabase/tests/{rls,schema,agency_hq_summary}.test.sql`, `src/lib/hq/{summary,load}.ts`, `src/components/hq-panels.tsx`, `src/lib/dashboard/summary.ts`, `src/components/dashboard-panels.tsx`, `src/components/client-sections.tsx` ("Payments" tab), contact and deal pages ("Invoices" section), `src/lib/automation/catalog.ts`, `src/lib/automation/describe.ts`, `src/lib/actions/common.ts` (`CODE_MESSAGES` `PY001`, `PY002`), `supabase/tests/access.test.sql`, `tests/unit/hq/summary.test.ts`, `tests/e2e/hq.spec.ts`, `src/lib/database.types.ts`
+- Modify: `supabase/migrations` (`agency_hq_summary` gains `collected_month_cents`: drop and re-create, body copied from Task 16's migration), `supabase/tests/{rls,schema,agency_hq_summary}.test.sql`, `src/lib/hq/{summary,load}.ts`, `src/components/hq-panels.tsx`, `src/lib/dashboard/summary.ts`, `src/components/dashboard-panels.tsx`, `src/components/client-sections.tsx` ("Payments" tab), contact and deal pages ("Invoices" section), `src/lib/automation/catalog.ts`, `src/lib/automation/conditions.ts`, `src/lib/automation/describe.ts`, `src/lib/actions/common.ts` (`CODE_MESSAGES` `PY001`, `PY002`), `supabase/tests/access.test.sql`, `tests/unit/hq/summary.test.ts`, `tests/e2e/hq.spec.ts`, `src/lib/database.types.ts`
 
 **Interfaces:**
 - Consumes: F's `CREDIT_REPAIR_PROVIDERS = ["authorize_net", "nmi"]` and `credit_repair_charges` (`status`, `invoice_ref`); `clients.pack_key`; Team & roles' `require_client_access` / `require_client_admin`.
@@ -1764,7 +2304,7 @@ test("the unsubscribe page names the business, has one button, and the URL holds
   - `PAYMENT_PROVIDERS` (the eight keys above); `type Capabilities = { links: boolean; invoices: boolean; refunds: boolean; partialRefunds: boolean; recurring: boolean; offSessionRetry: boolean; cancelSubscription: boolean; tips: boolean; ach: boolean; methodLinks: boolean; estimates: boolean }`; `CAPABILITIES: Record<PaymentProviderKey, Capabilities>` (one machine-readable matrix the UI reads, so unsupported combinations are hidden: GP "match" 2 and "beat" 14; each provider task fills its row from Verify first).
   - `type PaymentEvent = { type: "succeeded" | "failed" | "refunded"; providerPaymentId: string; providerInvoiceId: string | null; amountCents: number; refundedCents?: number; method: string; failureCode?: string; occurredAt: string }`.
   - `type PaymentProvider = { key: PaymentProviderKey; createLink(ctx: PayContext, input: { amountCents: number; description: string; contact: { email: string | null; name: string | null } }, idempotencyKey: string): Promise<{ providerInvoiceId: string; url: string }>; createInvoice?(…): Promise<{ providerInvoiceId: string; url: string; number: string }>; refund?(ctx, providerPaymentId: string, cents: number, key: string): Promise<void>; retryCharge?(ctx, providerInvoiceId: string, key: string): Promise<void>; cancelSubscription?(ctx, providerSubscriptionId: string, atPeriodEnd: boolean): Promise<void>; parseWebhook(raw: string, headers: Headers, secret: string, now: number): Promise<PaymentEvent[] | null> }`; `paymentProvider(key): PaymentProvider`; `type PaymentRegistry = { forClient(db: ScopedDb): Promise<PaymentProvider | null> }` (the client's default); `paymentProvidersFor(packKey: string | null, connected: PaymentProviderKey[]): PaymentProviderKey[]` (what screens and actions may offer: `manual` plus the connected ones; for `credit-repair`, `manual` plus the connected members of `CREDIT_REPAIR_PROVIDERS`, never `stripe`). `forClient` and every provider choice in the UI go through it.
-  - Actions in the registry: `payment.create_link` "Create a payment link" (params `{ amount: "deal_value" | "invoice_total" | { cents: number }; description: string }`; staff-entered amounts only, never AI (CW-1.1); idempotency key = the step key; writes `vars.pay_link` so `{{invoice.pay_link}}` resolves), `payment.refund` "Refund the payment" (owners' workflows; providers with `refunds`). Triggers: `payment.received`, `payment.failed`, `payment.refunded`, `invoice.paid`, `invoice.sent`. `GOAL_EVENTS` adds `payment.received`, `payment.disputed`.
+  - Actions in the registry: `payment.create_link` "Create a payment link" (params `{ amount: "deal_value" | "invoice_total" | { cents: number }; description: string }`; staff-entered amounts only, never AI (CW-1.1); idempotency key = the step key; writes `vars.pay_link` so `{{invoice.pay_link}}` resolves), `payment.refund` "Refund the payment" (owners' workflows; providers with `refunds`). Triggers: `payment.received`, `payment.failed`, `payment.refunded`, `invoice.paid`, `invoice.sent`. `GOAL_EVENTS` adds `payment.received`, `payment.disputed`. `CONDITION_FIELDS` (Task 73) gains `invoice.status` (choice), `invoice.kind` (choice), `invoice.total_cents` (money), `invoice.amount_paid_cents` (money) and `invoice.due_on` (date); `loadFacts` reads the run's subject invoice, or for another subject the contact's most recent `open` invoice [A].
   - Actions (`"use server"`): `createInvoice(input: { client_id; contact_id; opportunity_id?; description; amount: string; due_on; charge_id?: number })` (default provider; Manual makes a record with no link; for a credit-repair client `charge_id` is required and the amount is the charge's, checked before any provider call so a refused charge makes no link), `recordPayment(input: { invoice_id; amount: string; method: "cash" | "check" | "other"; note?: string })`, `voidManualPayment({ payment_id })`, `setDefaultProvider({ client_id; provider })` (refuses a provider outside `paymentProvidersFor` before the database's `PY001`).
   - The `payment.create_link` executor for a credit-repair client fails permanently with `CREDIT_REPAIR_CHARGE_ONLY` (`REASON_TEXT` in `describe.ts`: "credit repair is billed from its charges, not from a workflow") before any provider call; its `on_fail` applies.
   - UI: contact and deal pages "Invoices" (number, status in words, total, due, paid, "Record a payment"; the deal page lists only that deal's invoices, GHL row B21); Payments settings tab (default provider: the providers `paymentProvidersFor` returns, with "Manual (cash, check)"; a credit-repair client never sees Stripe); actions such as "Refund" appear only where `CAPABILITIES` says the provider supports them; dashboard cell "Collected this month"; HQ tile "Collected for clients this month" (everyone; it is the clients' revenue, like "Won for clients").
@@ -1805,6 +2345,7 @@ test("a provider without refunds shows no Refund action", ...)          // CAPAB
 test("a payment event marks the deal paid, updates its value, writes the timeline and starts payment.received workflows", ...)
 test("payment.create_link creates one link per step key, even when retried", ...)
 test("a credit-repair workflow's payment link step fails into its on_fail and calls no provider", ...)
+test("a branch on invoice status is paid skips the reminder for a paid invoice", ...)   // Task 73's fields
 // tests/e2e/payments.spec.ts
 test("staff record a cash payment and the deal shows Paid", ...)
 test("an owner sets the default provider to Manual", ...)
@@ -2081,6 +2622,71 @@ select is((select action from audit_log order by id desc limit 1), 'messaging.gh
 
 ---
 
+### Task 82: Team alerts in the app, by text, and to the assigned person
+
+Runs after Task 70 (Amendments B6). GHL's internal notification alerts staff by email, in-app, SMS or WhatsApp; recipients are all users, named users, the contact's assigned user, roles or teams; alerts are de-duplicated and rate-limited (https://help.gohighlevel.com/support/solutions/articles/155000003202-workflow-action-internal-notification). Task 21's "Notify the team" makes a task and an email to owners and admins or one member. This task adds an alert in the app, a text to members who switched texts on for themselves, and the assigned person. Roles beyond owner and admin, and teams, wait for teams (#1e, row O8); WhatsApp is not offered (no WhatsApp connector in this plan).
+
+**Verify first:** https://www.twilio.com/docs/messaging/compliance/a2p-10dlc (campaign use cases): whether a client's registered campaign may carry alerts to the business's own staff, or they need a use case of their own; record the finding. If they do not fit, the text channel ships hidden (the step card says "Texts to the team are not available yet") and the report says so; alerts in the app and to the assigned person ship either way.
+
+**Used by:** any workflow's "Notify the team" step, such as a hot-lead alert added to speed to lead; the assigned person hears about their own customer first.
+
+**Files:**
+- Create: `supabase/migrations/<stamp>_team_alerts.sql`, `supabase/tests/team_alerts.test.sql`, `src/components/notification-bell.tsx`, `src/components/alert-phone-form.tsx`, `"src/app/(app)/alerts/page.tsx"`, `src/lib/actions/alerts.ts`, `tests/integration/engine-alerts.test.ts`, `tests/e2e/alerts.spec.ts`
+- Modify: `src/lib/automation/catalog.ts` (`internal_notice` params), `src/lib/automation/executors.ts`, `src/lib/automation/describe.ts`, `src/lib/connectors/sms.ts` (`messageId` optional), `src/lib/connectors/twilio/sms.ts` (no status callback without a message id), `src/components/top-bar.tsx` (the bell), `src/components/step-card.tsx`, `tests/unit/automation/definition.test.ts`, `supabase/tests/rls.test.sql`, `supabase/tests/schema.test.sql`, `supabase/tests/access.test.sql`, `src/lib/database.types.ts`
+
+**Interfaces:**
+- Consumes: Task 21 (`internal_notice` executor, `EmailSender`), Task 27 (`SmsSender`, `smsSenderFor`), Task 70 (`messaging_settings.sms_provider`), Task 5 (`sms_suppressions`, `phone_hash`, `a2p_status`, `a2p_provider`, `private.status_only_sms`), `contacts.owner_user_id`, `opportunities.owner_user_id`, `client_assignments`, Team & roles' `private.audit`.
+- Produces (SQL):
+  - `public.notifications`: client conventions; `user_id uuid not null references auth.users on delete cascade`, `text text not null check (char_length(text) between 1 and 300)`, `link text check (link is null or link ~ '^/clients/[0-9]+/')`, `read_at timestamptz`, `engine_key text`, `unique (client_id, engine_key)`. Policy select `user_id = (select auth.uid()) and client_id = any (array(select private.accessible_client_ids()))`; column grant `update (read_at)` with the same policy; no insert or delete for users. Cron `alerts-trim` at `'47 3 * * *'` deletes notifications older than 13 months (Decision 5's window) and `private.staff_sms_log` rows older than 7 days.
+  - `agency_members.alert_phone text check (alert_phone is null or alert_phone ~ '^\+[1-9][0-9]{1,14}$')` and `alert_sms_on_at timestamptz` (when the member switched texts on; null = off). `public.member_alert_sms_set(p_phone text, p_on boolean) returns void` (definer; aal2; changes only the caller's own `agency_members` rows; audit `member.alert_sms_on` or `member.alert_sms_off`, ids only): nobody switches texts on for someone else, and `authenticated` still has no update grant on `agency_members` (`20261007212353_rls_hardening.sql`).
+  - `public.notification_add(p_client_id bigint, p_user_id uuid, p_text text, p_link text, p_engine_key text) returns void` (service role; `on conflict (client_id, engine_key) do nothing`).
+  - `public.staff_sms_check(p_client_id bigint, p_user_id uuid) returns jsonb` (service role) `{ ok: boolean, reason?: text, phone?: text }`, the first failure deciding: `STAFF_NOT_MEMBER` (does not reach the client), `STAFF_SMS_OFF` (no phone, or texts off), `STAFF_SMS_PROVIDER` (the client's `sms_provider` is `ghl`, or the client is status-only: a GHL text would make the member a contact in the client's GHL account, and F rule 14 keeps those accounts to client status texts), `OPTED_OUT` (the number is in `sms_suppressions`), `A2P_NOT_APPROVED` (as gate 5), `STAFF_SMS_CAP` (20 alert texts to this member for this client in 24 h [A]; GHL rate-limits these too). `public.staff_sms_sent(p_client_id bigint, p_user_id uuid) returns void` records one send in `private.staff_sms_log (client_id bigint, user_id uuid, sent_at timestamptz)`.
+- Produces (action params, `internal_notice` "Notify the team"): `{ to: "owners_and_admins" | "assigned" | { user_id: string }; channels: ("task" | "email" | "in_app" | "sms")[] /* 1–4 unique; default ["task", "email"] */; message: string /* 1–300, placeholders allowed */ }`; Task 21's `{ to }` reads as `channels: ["task", "email"]` with Task 21's wording (zod preprocess). `"assigned"` = the deal's owner for a deal subject, else the contact's owner; when nobody is assigned, or that person no longer reaches the client, the alert goes to owners and admins and the run event says so (`ASSIGNED_NONE`). Each channel happens once per step key: tasks and app alerts by `engine_key`; email and text at most once. A text the check refuses is skipped with its reason in the run event and the other channels still go. `REASON_TEXT`: `ASSIGNED_NONE` "nobody is assigned, so owners and admins were told", `STAFF_NOT_MEMBER` "they no longer work on this client", `STAFF_SMS_OFF` "they have not switched on alert texts", `STAFF_SMS_PROVIDER` "alert texts cannot go through this client's texting account", `STAFF_SMS_CAP` "they already got 20 alert texts today".
+- `SmsSender.send` input: `messageId?: number`; without it the Twilio sender sets no status callback.
+- Screens: a bell in the top bar with the unread count (`aria-label="Alerts, 3 unread"`); `/alerts` lists the member's alerts, newest first, with their links and "Mark all read"; the same page has "Get alerts by text": mobile number, a "Text me alerts" switch, and the sentence "Texts come from your clients' business numbers. Reply STOP to stop them." The step card: Who (Owners and admins / The assigned person / One person), How (Task, Email, In the app, Text: checkboxes), and the message.
+- **Usability acceptance:** a member switches alert texts on for themselves with a number and one switch; an owner sets "a text and an app alert to the assigned person" with two checkboxes; the bell shows a new lead within a tick; no screen asks a member for someone else's number.
+
+- [ ] **Step 1: Write the failing tests.**
+
+```sql
+-- supabase/tests/team_alerts.test.sql (guard block; client A (sms_provider twilio, a2p approved for twilio), client G (sms_provider ghl); M owner, S staff assigned to A, S0 staff not assigned;
+-- pg_temp.check(client, user) returns staff_sms_check as service_role)
+select throws_ok($$update agency_members set alert_sms_on_at = now()$$, '42501', null, 'nobody switches texts on directly');   -- M
+select lives_ok($$select member_alert_sms_set('+13125550100', true)$$, 'a member switches alert texts on for themselves');   -- S
+select is(pg_temp.check((select a from fx), (select s from fx)) ->> 'ok', 'true', 'an opted-in member of the client can be texted');
+select is(pg_temp.check((select a from fx), (select s0 from fx)) ->> 'reason', 'STAFF_NOT_MEMBER', 'a member who does not reach the client is not texted');
+select is(pg_temp.check((select g from fx), (select s from fx)) ->> 'reason', 'STAFF_SMS_PROVIDER', 'no alert texts through GHL');
+-- (a STOP from +13125550100 to client A)
+select is(pg_temp.check((select a from fx), (select s from fx)) ->> 'reason', 'OPTED_OUT', 'a member who texted STOP is not texted');
+-- (the suppression removed; 20 sends logged in the last 24 h)
+select is(pg_temp.check((select a from fx), (select s from fx)) ->> 'reason', 'STAFF_SMS_CAP', 'the 21st alert text in 24 h is held back');
+-- S, aal2; one notification for S and one for M in client A
+select is((select count(*) from notifications), 1::bigint, 'a member reads only their own alerts');
+select throws_ok($$update notifications set text = 'x'$$, '42501', null, 'alerts cannot be edited, only marked read');
+select is((select count(*) from cron.job where jobname = 'alerts-trim'), 1::bigint, 'old alerts are trimmed daily');
+```
+
+```ts
+// tests/unit/automation/definition.test.ts (added)
+test("an older Notify the team step { to } reads as task and email", ...)
+// tests/integration/engine-alerts.test.ts (fake email, fake SMS sender)
+test("a new lead alerts the assigned person in the app and by text, once each, even when the step is retried", ...)
+test("with nobody assigned the alert goes to owners and admins and the run says so", ...)
+test("a member who has not switched texts on gets the app alert and no text", ...)
+test("an older Notify the team step still makes a task and an email", ...)
+// tests/e2e/alerts.spec.ts
+test("a member turns on alert texts and sees a new alert under the bell", ...)
+test("the alerts page works at 375 px and passes axe", ...)
+```
+
+- [ ] **Step 2: Guards:** `notifications` → verbs `'SELECT,UPDATE'`, grant `'authenticated:SELECT,authenticated:UPDATE,'`; its `rls.test.sql` fixture row belongs to the member that check signs in as; rows for A, B and C in `access.test.sql`.
+- [ ] **Step 3: Run** `npx supabase db reset && npm run test:db`, `npm test -- tests/unit/automation/definition.test.ts`, `npm run test:int -- tests/integration/engine-alerts.test.ts` and `npx playwright test tests/e2e/alerts.spec.ts`. Expected: FAIL.
+- [ ] **Step 4: Implement** the Interfaces; record the Verify first finding.
+- [ ] **Step 5: Run** the same, then `npm run gen:types && npm run typecheck && npm run lint`. Expected: PASS.
+- [ ] **Step 6: Commit** `git add supabase/migrations/*_team_alerts.sql supabase/tests/team_alerts.test.sql supabase/tests/rls.test.sql supabase/tests/schema.test.sql supabase/tests/access.test.sql src/components/notification-bell.tsx src/components/alert-phone-form.tsx "src/app/(app)/alerts/page.tsx" src/lib/actions/alerts.ts src/lib/automation/catalog.ts src/lib/automation/executors.ts src/lib/automation/describe.ts src/lib/connectors/sms.ts src/lib/connectors/twilio/sms.ts src/components/top-bar.tsx src/components/step-card.tsx tests/unit/automation/definition.test.ts tests/integration/engine-alerts.test.ts tests/e2e/alerts.spec.ts src/lib/database.types.ts`, then `git commit -m "feat(alerts): team alerts in the app, by text and to the assigned person"`.
+
+---
+
 ### Task 30: SMS paths in the templates, and the E4 gate
 
 **Files:**
@@ -2186,7 +2792,7 @@ Runs after Task 33. GHL (A41): "Manage Scoring" rules add or remove points for o
 
 **Files:**
 - Create: `supabase/migrations/<stamp>_lead_scoring.sql`, `supabase/tests/lead_scoring.test.sql`, `src/lib/automation/scoring.ts`, `src/lib/actions/scoring.ts`, `src/components/scoring-rules-form.tsx`, `src/components/contact-score.tsx`, `src/app/(app)/clients/[clientId]/settings/scoring/page.tsx`, `tests/unit/automation/scoring.test.ts`, `tests/integration/scoring.test.ts`, `tests/e2e/scoring.spec.ts`
-- Modify: `src/lib/segments/schema.ts` (field `score`), `src/lib/automation/catalog.ts` (trigger), `src/components/client-sections.tsx` ("Scoring" tab), the contact page, `supabase/tests/{rls,schema,access}.test.sql`, `tests/e2e/design.spec.ts:303` (settings tabs +1), `src/lib/database.types.ts`
+- Modify: `src/lib/segments/schema.ts` (field `score`), `src/lib/automation/catalog.ts` (trigger), `src/lib/automation/conditions.ts` (`contact.score`), `src/components/client-sections.tsx` ("Scoring" tab), the contact page, `supabase/tests/{rls,schema,access}.test.sql`, `tests/e2e/design.spec.ts:303` (settings tabs +1), `src/lib/database.types.ts`
 
 **Interfaces:**
 - Consumes: `private.automation_events` and `engine_match_events` (Task 6: it sets `processed_at`); `contacts_in_segment`; Team & roles' `private.audit_settings()`.
@@ -2194,7 +2800,7 @@ Runs after Task 33. GHL (A41): "Manage Scoring" rules add or remove points for o
   - `public.scoring_rules`: client conventions; `event_kind text not null check (event_kind in ('link.clicked','payment.received','appointment.booked','message.replied','lead.received','estimate.accepted','review.received'))`, `points int not null check (points between -100 and 100 and points <> 0)`, `enabled boolean not null default true`; `unique (client_id, event_kind)`. Members select; insert, update and delete on `admin_client_ids()`; the settings audit trigger.
   - `public.contact_scores` (`contact_id` composite FK cascade, `score int not null default 0 check (score >= 0)`; `unique (client_id, contact_id)`) and `public.score_events` (`contact_id` composite FK cascade, `rule_id` FK set null, `event_kind text not null`, `points int not null`, `automation_event_id bigint not null`; `unique (client_id, automation_event_id, event_kind)`): members select; no API writes. Scores live outside `contacts`, so a score change never touches `contacts.updated_at` (the GHL sync export reads it).
   - `private.apply_scoring()` (definer), trigger `after update of processed_at on private.automation_events for each row when (old.processed_at is null and new.processed_at is not null and new.contact_id is not null)`: for the client's enabled rule of that kind, insert the `score_events` row `on conflict do nothing` and, only when it was inserted, add the points to `contact_scores` (floor 0 [A]); when the score changed, emit `contact.score_changed` for the contact (`payload.match = {}`). A rule change applies to later events only (no recount).
-  - `contacts_in_segment` gains the field `score` (`eq`, `gte`, `lte`; a contact with no row has 0): `create or replace` with the body copied exactly from its latest migration (the implementer names that file from `supabase/migrations` when the task starts), the `score` case the only change. `segmentFilterSchema`'s field pattern gains `score`, numbers only.
+  - `contacts_in_segment` gains the field `score` (`eq`, `gte`, `lte`; a contact with no row has 0): `create or replace` with the body copied exactly from its latest migration (the implementer names that file from `supabase/migrations` when the task starts), the `score` case the only change. `segmentFilterSchema`'s field pattern gains `score`, numbers only. `CONDITION_FIELDS` (Task 73) gains `contact.score` (number), and `loadFacts` reads it from `contact_scores` (0 without a row).
 - Produces (TS): `SUGGESTED_SCORING_RULES` [A] in `scoring.ts`: booked an appointment +10, paid +20, clicked a link +5 (Trifecta's starting points, labelled assumptions, not GHL's); `ruleSentence(rule: { event_kind: string; points: number }): string` ("When someone books an appointment, add 10 points."); `REASON_TEXT` is not touched (scoring writes no run events). Trigger `contact.score_changed` "Score changed" (subjects `contact`; its filter carries the threshold, e.g. score ≥ 50; with re-entry Never it fires once per contact). Actions (`"use server"`, `requireClientAdmin` first): `saveScoringRules(input: { client_id: number; rules: { event_kind: string; points: number; enabled: boolean }[] })` (all rows in one save), `startSuggestedRules({ client_id })`.
 - Screens: Settings → Scoring (owners and admins edit, staff read): one form listing each event as a sentence with its points and an on/off switch, saved together; when empty, "Start with the suggested rules". Contact page: "Score: 35" with "Why", each scoring event in words ("+10 booked an appointment, Oct 9").
 - **Usability acceptance:** an owner starts scoring with one click ("Start with the suggested rules"); every rule reads as a sentence; every score shows the events that made it; the score is a filter like any other field.
@@ -2219,6 +2825,7 @@ test("ruleSentence reads as a sentence with no codes", () => expect(ruleSentence
 test("the score field takes numbers only", ...)
 // tests/integration/scoring.test.ts
 test("a workflow filtered on score >= 30 starts when a payment lifts the score past 30", ...)
+test("a branch on score at least 30 takes the hot path", ...)   // Task 73's contact.score
 // tests/e2e/scoring.spec.ts
 test("an owner starts with the suggested rules, a contact pays, and the contact page shows the score with its reason", ...)
 ```
@@ -2325,14 +2932,14 @@ test("an owner starts with the suggested rules, a contact pays, and the contact 
 
 **Files:**
 - Create: `supabase/migrations/<stamp>_one_off_messages.sql`, `supabase/tests/one_off_messages.test.sql`, `src/components/request-payment.tsx`, `tests/integration/payments-text-to-pay.test.ts`
-- Modify: `src/lib/actions/payments.ts` (`requestPayment`), the contact page, `tests/e2e/payments.spec.ts`
+- Modify: `src/lib/actions/payments.ts` (`requestPayment`), `src/lib/automation/definition.ts` (`GOAL_EVENTS`), the contact page, `tests/e2e/payments.spec.ts`
 
 **Interfaces:**
-- SQL (service role): `public.message_begin(p_client_id bigint, p_contact_id bigint, p_send jsonb) returns jsonb` and `public.message_finish(p_client_id bigint, p_message_id bigint, p_status text, p_provider_ref text, p_error_code text) returns boolean`: the same `p_send` shape (with `content_class`), the same advisory lock, the same `private.send_gate`, the same `messages` and `activities` rows as `engine_begin`/`engine_finish`, with no run. The text first passes `contentCheck` (with `clientCopy` for a status-only client). Every customer message, in or out of a workflow, passes the gate (spec §5).
+- SQL (service role): `public.message_begin(p_client_id bigint, p_contact_id bigint, p_send jsonb) returns jsonb` and `public.message_finish(p_client_id bigint, p_message_id bigint, p_status text, p_provider_ref text, p_error_code text) returns boolean`: the same `p_send` shape (with `content_class`), the same advisory lock, the same `private.send_gate`, the same `messages` and `activities` rows as `engine_begin`/`engine_finish`, with no run. The text first passes `contentCheck` (with `clientCopy` for a status-only client). Every customer message, in or out of a workflow, passes the gate (spec §5). `message_finish` with status `sent` also emits `team.replied` for the contact (source `db`), and `GOAL_EVENTS` adds `team.replied`, so an event wait can wait for a team member's answer (Amendments B3). A reply the owner sends from their own mailbox is not seen (Gmail is send-only).
 - `requestPayment(input: { contact_id: number; amount: string; description: string; channel: "sms" | "email"; request_id: string })` (members; `request_id` is a UUID made when the form opens, used as the idempotency key, so a double click makes one link and one message): default provider `createLink` → `message_begin` → send → `message_finish`. A gate block answers in words ("Texts wait for A2P approval. Send it by email instead?"). For a credit-repair client it is refused before any provider call: "Bill credit repair from a payable charge on the agreement." (A7; Task 24's `PY002`).
 - **Usability acceptance:** "Request a payment" is three fields and Send; a refused text explains why and offers email in one click.
 
-- [ ] **Step 1: Write the failing tests.** pgTAP: `message_begin runs the gate and refuses a contact who opted out`. Integration: `a text-to-pay before A2P approval is refused with the reason and offers email`, `after approval the text goes with the link`, `a double click makes one link and one message`, `a credit-repair client's text-to-pay is refused and calls no provider`. E2E: `staff request a payment by email from the contact page`.
+- [ ] **Step 1: Write the failing tests.** pgTAP: `message_begin runs the gate and refuses a contact who opted out`. Integration: `a text-to-pay before A2P approval is refused with the reason and offers email`, `after approval the text goes with the link`, `a double click makes one link and one message`, `a credit-repair client's text-to-pay is refused and calls no provider`, `a one-off message from a member ends a wait for a team reply`. E2E: `staff request a payment by email from the contact page`.
 - [ ] **Step 2: Run** them. Expected: FAIL. **Step 3: Implement.** **Step 4: Run** the same, then `npm run gen:types && npm run typecheck && npm run lint`. Expected: PASS.
 - [ ] **Step 5: Commit** the task's files, then `git commit -m "feat(payments): text-to-pay through the send gate; one-off messages share the gate"`.
 
@@ -2910,6 +3517,7 @@ The five from the spec (§15.12), then the ones this plan adds. Each blocks only
 11. **Opt-out handling:** is the plain-language opt-out phrase list (Task 28) and one confirmation within 5 minutes enough, and must STOP on texts also stop email? (Default: SMS only; the "revoke all channels" switch stays built and off until the FCC date, CH §3.)
 12. **Opting back in after STOP:** may a new opt-in with evidence (a web form, a signed authorization on F's document link) lift an earlier STOP, or only a START reply? (Default: only START or UNSTOP lifts it; Task 28, GHL row A29.)
 13. **Funding and credit status texts on the GHL campaign** (F Appendix A item 23, the same question): which status, document, stip and appointment texts fit the approved GHL campaign, and must any move to email? (Default: the four content classes, transactional, to contacts with a deal, through GHL only; gate 2a.)
+14. **Alert texts to a client's own staff** (Task 82): is a member's own opt-in (their number and a switch they turn on themselves, with STOP honoured) enough, may these texts go at any hour, and may they ride on the client's customer campaign? (Default: only to members who switched texts on themselves, any hour, at most 20 a day per member and client, never through GHL; the text channel stays hidden if Task 82's Verify first finds the campaign does not cover it.)
 
 ---
 
@@ -2942,6 +3550,14 @@ The five from the spec (§15.12), then the ones this plan adds. Each blocks only
 - **Pausing a client** keeps its runs and lets events start new ones; nothing runs until the pause is lifted, and every held step meets its gates again then (GHL drafts the workflows instead).
 - **Round-robin counters** live in `private.assignment_rotations` and only grow; a lost apply leaves the split one step off, never a second assignment.
 - **Lead scores** live outside `contacts` so the GHL export does not see a change; rules apply to new events only.
+- **Several triggers (B1).** A definition holds 1–10 triggers with ids; `workflows.trigger_kinds` indexes them for matching; one event starts at most one run per workflow (the first matching trigger in order), and the run keeps `trigger_id`. A `manual` event names its workflow, so one click starts one workflow.
+- **Branch conditions (B2)** are evaluated in TypeScript over loaded record facts (`matchesWhen`), not in SQL, because deal, appointment, invoice and run fields sit outside `contacts_in_segment`; trigger filters stay in SQL. An agreement test keeps the two in step on contact fields. A run whose subject is a contact reads the contact's most recently updated open deal, next booked or confirmed appointment and most recent open invoice [A].
+- **Condition waits (B3)** re-check every 60 minutes [A] with quiet holds (no history row) and wake at once on any event for the contact; the team reply event comes from one-off messages only, since Gmail is send-only.
+- **Bulk adds (B4)** are `manual` events with a `not_before` time, so batches, re-entry, loop guards and the send gate all reuse the normal start path; a selection is a snapshot of at most 10,000 contacts [A]; only owners and admins start one.
+- **Deleted workflows (B9)** are kept 90 days (GHL's window) and restored Off with versions, folder and history; the purge keeps run history, which has no foreign key.
+- **The stale clock (B10)** is `opportunities.stage_entered_at`, kept by a trigger members cannot bypass; each stage visit can fire once per threshold.
+- **A/B split (B12)** hashes workflow, node and subject, so a path is sticky without storing an assignment.
+- **Staff alert texts (B6)** go only to members who switched them on themselves, through Twilio or Telnyx (never GHL, never for status-only clients), past their own suppression, A2P and a daily cap; they are not customer messages, so they skip the consent gate and write no `messages` row.
 
 ## Cross-plan items for a ruling
 
@@ -2957,6 +3573,9 @@ The five from the spec (§15.12), then the ones this plan adds. Each blocks only
 - When trash lands (parity Task 21), add `deleted_at is null` to `engine_match_events`, `engine_claim`, `engine_claim_client_messages`, `payment_record` and `agency_hq_summary`'s new CTEs, and end a trashed contact's runs (spec §11).
 - GHL row A18: the bulk runs (parity Task 32) set `set_config('engine.bulk', 'on', true)` when "Do not start automations" is ticked (ticked by default), so the engine emits nothing for those writes (Task 6 test `a tag change made with engine.bulk on emits nothing`); the bulk run row records the choice and the bulk bar (parity Task 33) shows the checkbox.
 - `agency_hq_summary` is re-created by Tasks 16, 24 and 60; each copies the previous body exactly.
+- Filters v2 (parity Task 25) drops the 2-argument `contacts_in_segment`: re-create `enrollment_job_preview` and `enrollment_job_create` (Task 77) on the 3-argument form, and `branchWhenSchema` (Task 73) may then take `{ any }` contact filters as they are.
+- The contact bulk bar (parity Task 33) gets "Add to workflow" by calling `enrollment_job_create` with `{ "ids": [...] }`; the deal bulk bar (parity Task 34) is where adding deals to a workflow in bulk lands (ROADMAP row 4c).
+- When trash lands, Task 77's selection, Task 79's sweep and Task 73's `loadFacts` also add `deleted_at is null`.
 
 ## Self-review
 
@@ -2970,7 +3589,8 @@ The five from the spec (§15.12), then the ones this plan adds. Each blocks only
   - §8 AI → 32, 33. §9 UI → 13–16, 21, 24, 32. §10 data → 3–7, 11, 22, 24. §11 security → Global Constraints, 10, 11, 12, 20, 21. §12 costs → Verify first in 27, 33, processor tasks. §13 tests → each task; demo → 19. §14 → "Decisions" and Tasks 6, 17, 23, 29. §15 decisions 1–12 → Tasks 4/13 (1), 33 (2), 5 (3, 11), 3/15 (4), 10 (5), 13 (6), 17 (7), 21 (8), 31 (9), 19 (10), "For Renan" (12).
   - Scope additions: E6–E10 → 45–66; the usefulness rule → "Connector value", each task's Used by and its test, the cut list; payment processors → 24, 26, 34–44, 54; GHL items → closed days 3/5/9/15, auto-save 13, describe-it 18, registry 1 (+ every connector), usability lines on every screen task; GHL payments match/beat → 24, 34–38 (surcharging reserved only); texting through the connected GHL account → 70, with gate 2a and the per-provider A2P rule in 5 and the inbound path shared through 28.
   - Amendments A5–A8 (2026-10-09): GHL texting → 5, 27, 28, 59, 70; status-only texts and F's copy rules → 1, 5, 8, 9, 33, 72; F's reminder seam → 72; Stripe hidden and charge-only billing for credit repair → 24, 26, 38, 41, 42; Team & roles consumed → Before Task 1, Global Constraints, 3, 4, 5, 11, 13, 15, 20, 29, 31, 69, 70, 72; every #4 parity row → "GHL parity rows owned by #4" (59 rows; H10, M27, O12, Q1 and Q9 not placed, and the C1–C5 build, E15's team, A18's checkbox and M20's PDF on the deal placed only in part, each with its reason); F's 5-year text retention → 10.
+  - Amendments 2026-10-10: B1 several triggers → 1, 2, 3, 4, 5, 6, 13, 14, 17, 18; B2 branch conditions → 73 (+ 22, 24, 71 for their fields); B3 eight waits → 4, 6, 7, 74, 38 (team reply); B4 bulk adds → 3, 6, 77 (deals: ROADMAP 4c); B5 gallery → 80; B6 team alerts → 82 (+ 21); B7 settings → 1, 3, 6 (already), 74 (time zone), 81 (window, sender), ROADMAP 4c (mark as read); B8 history and logs → 10, 14, 77; B9 list → 3, 4, 78; B10 stale deals → 79; B11 math → 7, 76 (formatters not built); B12 split → 75; B13 other workflows → 7, 76; B14 webhooks → 11, 12 (custom requests: ROADMAP 4c). Each ruling's GHL claim keeps its URL or its "seen live" note.
 - **Step scan:** every test step names its tests and key assertions; every code step names files, signatures and values; no TBD. Connector tasks in Parts 1 and 2 share one stated step pattern instead of repeating it.
-- **Names checked across tasks:** `parseDefinition(raw, mode)`, `publishErrors`, `PublishError`, `ActionSpec.fields`, `TriggerSpec.call`/`vars`, `actionSpec`, `triggerSpec`, `listActions`, `CONNECTOR_KEYS`, `CONNECTOR_CARDS`, `GOAL_EVENTS`, `renderText`, `PlaceholderContext`, `neededConnectors`, `workflowNeeds`, `ProviderError`, `classify`, `retryDelayMs`, `providerFetch`, `contentCheck`, `runEngine`, `EngineDeps`, `Providers`, `runStep`, `executorFor`, `kickEngine`, `liveProviders`, `verifyStandardWebhook`, `signStandardWebhook`, `mapPayload`, `PRESETS`, `safePost`, `isBlockedAddress`, `linkToken`, `readLinkToken`, `EmailSender`, `SmsSender`, `CalendarProvider`, `PaymentProvider`, `PaymentEvent`, `CAPABILITIES`, `EsignProvider`, `BookingEvent`, `applyBooking`, `FieldServiceEvent`, `applyFieldServiceEvent`, `runAiStep`; SQL `engine_*`, `send_gate`, `send_gate_preview`, `workflow_*`, `enrollment_*`, `webhook_endpoint_*`, `connection_secret_*`, `oauth_state_*`, `payment_record`, `payment_record_manual`, `payment_summary`, `message_begin`/`message_finish`, `sms_opt_out`/`sms_opt_in`, `a2p_status_set`, `enrollment_approve`, `ai_usage_add`. Added 2026-10-09: `ContentClass`, `content_class`, `STATUS_ONLY_PACKS`, `isStatusOnly`, `StepContext.statusOnly`, `CLIENT_COPY_CLAIM`, `handleInboundSms`, `ghlSmsSender`, `toProviderError`, `sendSms`, `paymentProvidersFor`, `INVITE_STARTERS`, `SUGGESTED_SCORING_RULES`, `ruleSentence`, `sendClientMessage`, `setClientPause`, `backfillBooks`, `replyToReview`; SQL `private.status_only_sms`, `a2p_provider`, `paused_reason`, `engine_pick_owner`, `connect_invite_*`, `ghl_a2p_confirm`, `client_message_queue`, `engine_claim_client_messages`, `client_message_done`, `apply_scoring`; codes `CR006` (Team & roles), `PY001`, `PY002`, `SMS_PROVIDER_NOT_ALLOWED`, `SMS_CONTENT_CLASS`, `SMS_NOT_A_CLIENT`, `GHL_DND`, `NO_ASSIGNEE`, `AI_PACK_EXCLUDED`, `CREDIT_REPAIR_CHARGE_ONLY`. `send_gate` and `send_gate_preview` gained `p_content_class`, and every caller (Tasks 7, 14, 38) passes it.
-- **Existing tests this plan changes on purpose:** `rls.test.sql` and `schema.test.sql` guards (Tasks 3, 5, 11, 22, 24 and every new table); `access.test.sql` (Team & roles; every task that adds a client table); `tests/unit/admin-client-guard.test.ts` (F's; Tasks 10, 11, 20, 36, 41, 69, 70); `tests/unit/funding/templates.test.ts` (F's; Task 72); `proxy-matcher.test.ts` (Tasks 10, 36, 41, 69); `design.spec.ts:303` and `:423` (Tasks 13, 15, 71); `agency_hq_summary.test.sql`, `hq_scale.test.sql`, `tests/unit/hq/*` (Tasks 16, 24, 60); `apply_pack.test.sql` and `tests/unit/packs/*` (Task 17 on); `demo-data.test.ts` (Task 19); `proposals` tests (Tasks 25, 52).
+- **Names checked across tasks:** `parseDefinition(raw, mode)`, `publishErrors`, `PublishError`, `ActionSpec.fields`, `TriggerSpec.call`/`vars`, `actionSpec`, `triggerSpec`, `listActions`, `CONNECTOR_KEYS`, `CONNECTOR_CARDS`, `GOAL_EVENTS`, `renderText`, `PlaceholderContext`, `neededConnectors`, `workflowNeeds`, `ProviderError`, `classify`, `retryDelayMs`, `providerFetch`, `contentCheck`, `runEngine`, `EngineDeps`, `Providers`, `runStep`, `executorFor`, `kickEngine`, `liveProviders`, `verifyStandardWebhook`, `signStandardWebhook`, `mapPayload`, `PRESETS`, `safePost`, `isBlockedAddress`, `linkToken`, `readLinkToken`, `EmailSender`, `SmsSender`, `CalendarProvider`, `PaymentProvider`, `PaymentEvent`, `CAPABILITIES`, `EsignProvider`, `BookingEvent`, `applyBooking`, `FieldServiceEvent`, `applyFieldServiceEvent`, `runAiStep`; SQL `engine_*`, `send_gate`, `send_gate_preview`, `workflow_*`, `enrollment_*`, `webhook_endpoint_*`, `connection_secret_*`, `oauth_state_*`, `payment_record`, `payment_record_manual`, `payment_summary`, `message_begin`/`message_finish`, `sms_opt_out`/`sms_opt_in`, `a2p_status_set`, `enrollment_approve`, `ai_usage_add`. Added 2026-10-09: `ContentClass`, `content_class`, `STATUS_ONLY_PACKS`, `isStatusOnly`, `StepContext.statusOnly`, `CLIENT_COPY_CLAIM`, `handleInboundSms`, `ghlSmsSender`, `toProviderError`, `sendSms`, `paymentProvidersFor`, `INVITE_STARTERS`, `SUGGESTED_SCORING_RULES`, `ruleSentence`, `sendClientMessage`, `setClientPause`, `backfillBooks`, `replyToReview`; SQL `private.status_only_sms`, `a2p_provider`, `paused_reason`, `engine_pick_owner`, `connect_invite_*`, `ghl_a2p_confirm`, `client_message_queue`, `engine_claim_client_messages`, `client_message_done`, `apply_scoring`; codes `CR006` (Team & roles), `PY001`, `PY002`, `SMS_PROVIDER_NOT_ALLOWED`, `SMS_CONTENT_CLASS`, `SMS_NOT_A_CLIENT`, `GHL_DND`, `NO_ASSIGNEE`, `AI_PACK_EXCLUDED`, `CREDIT_REPAIR_CHARGE_ONLY`. `send_gate` and `send_gate_preview` gained `p_content_class`, and every caller (Tasks 7, 14, 38) passes it. Added 2026-10-10: `WorkflowTrigger`, `triggers`, `newTriggerId`, `LIMITS.triggers`, `ONE_SCHEDULE`, `trigger_kinds`, `trigger_id`, `started_by`, `job_id`, `not_before`, `startReason`, `findContactRuns`, `CONDITION_FIELDS`, `ConditionField`, `Condition`, `ConditionOp`, `BranchWhen`, `BRANCH_LIMITS`, `branchWhenSchema`, `ConditionFacts`, `matchesWhen`, `loadFacts`, `describeWhen`, `settings.timezone`, `settings.send_window`, `settings.sender`, `splitPath`, `splitCounts`, `calculate`, `CalcOp`, `parseListParams`, `filterWorkflows`, `needsAttention`, `ListParams`, `galleryFrom`, `describeDefinition`, `GalleryTemplate`, `addTemplate`, `previewBulkAdd`, `startBulkAdd`, `cancelBulkAdd`, `fromName`/`replyTo` on `EmailSender.send`, optional `messageId` on `SmsSender.send`; SQL `engine_next_fire`, `engine_hold(... p_quiet)`, effects `run_start` and `runs_exit`, `enrollment_job_preview`/`_create`/`_cancel`/`_status`, `workflow_delete`, `workflow_restore`, `private.purge_deleted_workflows`, `stage_entered_at`, `private.stale_deal_sweep`, `private.window_open_at`, `engine_window_open_at`, `notifications`, `notification_add`, `member_alert_sms_set`, `staff_sms_check`, `staff_sms_sent`; codes `WF005`, `WF006`, `WF007`, `UNKNOWN_FIELD`, `UNKNOWN_TRIGGER`, `SPLIT_TOTAL`, `CONDITION_WAIT`, `REMOVED_BY_WORKFLOW`, `TARGET_NOT_STARTABLE`, `CALC_DIVIDE_BY_ZERO`, `CALC_TYPE`, `SEND_WINDOW`, `ASSIGNED_NONE`, `STAFF_NOT_MEMBER`, `STAFF_SMS_OFF`, `STAFF_SMS_PROVIDER`, `STAFF_SMS_CAP`. The manual trigger's label is "Started from a contact" everywhere a screen names it.
+- **Existing tests this plan changes on purpose:** `rls.test.sql` and `schema.test.sql` guards (Tasks 3, 5, 11, 22, 24 and every new table); `access.test.sql` (Team & roles; every task that adds a client table); `tests/unit/admin-client-guard.test.ts` (F's; Tasks 10, 11, 20, 36, 41, 69, 70); `tests/unit/funding/templates.test.ts` (F's; Task 72); `proxy-matcher.test.ts` (Tasks 10, 36, 41, 69); `design.spec.ts:303` and `:423` (Tasks 13, 15, 71); `agency_hq_summary.test.sql`, `hq_scale.test.sql`, `tests/unit/hq/*` (Tasks 16, 24, 60); `apply_pack.test.sql` and `tests/unit/packs/*` (Task 17 on); `demo-data.test.ts` (Task 19); `proposals` tests (Tasks 25, 52). Added 2026-10-10: `tests/unit/automation/{definition,publish-check,test-run,registry}.test.ts` (Tasks 73–76, 79, 81, 82), `tests/integration/engine.test.ts` (Tasks 75, 79), `tests/integration/engine-branches.test.ts` (Tasks 22, 24), `tests/unit/actions/workflows.test.ts` (Task 80), `tests/unit/connectors/gmail.test.ts` (Task 81), `tests/e2e/workflows.spec.ts` (Tasks 73–81), `tests/e2e/users.ts` (Tasks 77, 80), and the `rls`/`schema`/`access` guards (Tasks 77, 82).
 - **Proportion:** the plan gives signatures, rules, values and tests; bodies are left to the implementers except the SQL step lists and gate order, whose order is the behaviour.
