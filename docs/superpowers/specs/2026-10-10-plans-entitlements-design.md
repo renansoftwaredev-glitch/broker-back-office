@@ -1,8 +1,8 @@
 # Plans and entitlements: design
 
-Date: 2026-10-10. Status: draft for Renan's review, with his answers of 2026-10-10 (FR69) folded in. Base: 225ea11 (head of the funding branch). Builds right after the funding pack merges (FR61).
+Date: 2026-10-10. Status: draft for Renan's review, with his answers of 2026-10-10 (FR69, FR70) and the approved launch prices of `docs/offers/pricing.md` (FR72) folded in. Base: 225ea11 (head of the funding branch). Builds right after the funding pack merges (FR61).
 
-Short names: **PG** the Proposal Generator spec `docs/superpowers/specs/2026-10-08-proposal-generator-design.md`; **AO** the Agency OS spec; **F** the funding and credit pack spec `docs/superpowers/specs/2026-10-09-funding-credit-pack-design.md` and **FP** its plan; **EN** the automation engine spec and **EP** its plan; **PP** the GHL parity pack spec; **GR** the GoHighLevel research `.superpowers/sdd/2026-10-09-automation-engine/ghl-providers-research.md` in the main checkout (read 2026-10-10 from public pages; §6 "Websites, forms, memberships, client portal, mobile app, users" and §7 "Pricing model"); **EN28** the ruling at the end of that folder's `progress.md`; **R n** ruling n in `docs/superpowers/rulings/2026-10-07-core-crm-rulings.md`. **[A]** marks an assumption: a default Renan can change.
+Short names: **PG** the Proposal Generator spec `docs/superpowers/specs/2026-10-08-proposal-generator-design.md`; **AO** the Agency OS spec; **F** the funding and credit pack spec `docs/superpowers/specs/2026-10-09-funding-credit-pack-design.md` and **FP** its plan; **EN** the automation engine spec and **EP** its plan; **PP** the GHL parity pack spec; **GR** the GoHighLevel research `.superpowers/sdd/2026-10-09-automation-engine/ghl-providers-research.md` in the main checkout (read 2026-10-10 from public pages; §6 "Websites, forms, memberships, client portal, mobile app, users" and §7 "Pricing model"); **EN28** the ruling at the end of that folder's `progress.md`; **PR** `docs/offers/pricing.md` (costs, market prices and the approved price list); **R n** ruling n in `docs/superpowers/rulings/2026-10-07-core-crm-rulings.md`. **[A]** marks an assumption: a default Renan can change.
 
 ## 1. Why, and the rulings
 
@@ -15,9 +15,10 @@ Binding rulings (Renan, 2026-10-10), restated so this spec stands alone:
 - **FR66.** Trifecta does not charge by use for texts, calls or email. Each client connects its own provider accounts (its own Twilio, its own email sender, its own payment processor) and pays them directly; Trifecta helps it get A2P verified. Every plan includes the conversations inbox with calls, texts and email, the website builder, payments, invoices and memberships (on the client's own processor), and client logins and the mobile app for the client's staff. Monthly limits remain only for what costs Trifecta money per use: AI features.
 - **FR67.** "Follow what GHL does; anything else we add is paid." The default setup is mechanical: a module that matches something GoHighLevel includes for a sub-account is in every plan; a module Trifecta adds beyond GoHighLevel is a paid add-on. GR is the source. It stays configurable.
 - **FR68.** "Anything GHL has people paying for is fine, we do it just like them." Paid add-ons are what GoHighLevel charges sub-accounts for, billed the way GoHighLevel bills them, plus Trifecta's own extras. Bring-your-own provider accounts stay the default; a resold phone and email service like GoHighLevel's own is a possible later paid option (§2, Out).
-- **EN28 item 15 (overridden by FR68).** AI features are a paid add-on mirroring GoHighLevel's AI add-on pricing ($50 and $97 per client account [A]) with a monthly cap, on Trifecta's own AI key; a client without the add-on gets no AI.
+- **EN28 item 15 (overridden by FR68).** AI features are a paid add-on mirroring GoHighLevel's AI add-on pricing ($50 and $97 per client account) with a monthly cap, on Trifecta's own AI key; a client without the add-on gets no AI.
 - **FR69 (Renan's answers, 2026-10-10).** The AI add-on is billed as GoHighLevel bills its AI add-on: flat monthly per client account, in the two tiers GR publishes, each with a fair-use monthly cap rather than a per-unit charge, unless GoHighLevel charges per unit for that item. The other answers are in §17.
 - **FR70.** Trifecta's own accounts are three: Trifecta AI Agency (the agency's own client account), Trifecta Funding and Trifecta Credit Solutions. All three get the own-account flag at launch: every module and the AI add-on on, no limits. Funding and credit client-facing copy still shows only "Trifecta Funding" or "Trifecta Credit Solutions", with no "AI" in it.
+- **FR72.** Renan approved every recommendation in PR "for now, with the option to change it": Starter $497 a month with AI Plus included, Growth $997, Complete $2,297; setup fees by business type; the AI tiers shown to clients as "AI Plus" ($50) and "AI Pro" ($97), internal keys unchanged, AI Pro capped at 5,000 written replies and 1,500 receptionist minutes a month; the add-on prices; annual prepay at 2 months free on the monthly fee. These are the seeded defaults (§5.3). Every price, cap, inclusion and display name stays editable on Plans and prices by owners, every edit is audited, and no edit changes an existing client's fee (FR69).
 - **Corrections (Renan, 2026-10-10).** The audit tool is internal only: Trifecta audits prospects with it and clients never get it, so it is not a plan module, like Agency HQ and the proposal generator. Each plan's contents (which modules, which limits) are fully configurable in settings: no code wires which modules are base and which are paid beyond FR62.
 - FR65 (GHL parity first, then Trifecta's own features) changes only the build order in ROADMAP.md.
 
@@ -41,7 +42,8 @@ Out:
 - **Core:** `crm` and `automations`: in every plan, never gated, never offered as a choice (FR62). Core covers contacts, companies, deals, pipelines, tasks, notes, custom fields, smart lists, import and export, the client dashboard, team logins and roles, and the automation builder, workflows and templates.
 - **Plan:** one of the three keys `starter`, `growth`, `complete` (`PLAN_KEYS`, PG §7), with a price per location, the modules it includes, and optionally an AI tier it includes.
 - **Add-on:** one module turned on for one client without changing its plan, at a flat monthly price.
-- **AI tier:** GoHighLevel's AI add-on mirrored (GR §7): `growth` or `unlimited`, each with a flat monthly price per client account, the AI modules it turns on, and a fair-use monthly cap per AI usage metric.
+- **AI tier:** GoHighLevel's AI add-on mirrored (GR §7): internal key `growth` (shown as "AI Plus") or `unlimited` (shown as "AI Pro"), each with a display name, a flat monthly price per client account, the AI modules it turns on, and a fair-use monthly cap per AI usage metric (FR72).
+- **Service:** work Trifecta prices but the app does not switch on (an outside software connection, content done for you). Priced on Plans and prices, billed by hand.
 - **Cap:** the units of one AI usage metric a client may use per calendar month under its AI tier.
 - **Own account:** a client that is Trifecta's own business (`internal`). Every module on, no cap (FR61).
 - **On:** a module is on for a client when it is core, the client is an own account, the client's plan includes it, the client has it as an add-on, or the client's AI tier includes it.
@@ -67,25 +69,26 @@ Core keys carry `included`.
 | `campaigns` | Reminders, follow-up and review campaigns | planned | `included` | §6 "reputation management"; reminders and follow-up run on "workflow automation" |
 | `billing` | Memberships and billing | planned | `included` | §6 "payments and invoicing", "courses, communities"; FR66 |
 | `integrations` | Connections to your other tools | planned | `included` | §6 "API access" [A: the module is wider than API access] |
-| `attribution` | Lead-source tracking and reports | planned | `included` [A] | Not in §6's list; FR64 names basic reports as base |
+| `attribution` | Lead-source tracking and reports | planned | `included` | Not in §6's list; FR64 and PR §4 put basic lead-source reports in every package |
 | `ai_agents` | AI receptionist | planned | `ai` | §7 AI Employee: Voice and Conversation AI |
 | `lender_hub` | Lender matching, submissions and commissions | live once F2 ships (FP Task 25) | `extra` | GoHighLevel has no lender side |
 
 ### 4.2 Keys still to come
 
-Each registers in the pull request that starts its module (§4.4). Names are [A].
+Each registers in the pull request that starts its module (§4.4), with the plans and prices PR gives it (FR72). Key names are [A].
 
-| Future key | Module | `ghl` | Basis |
-|---|---|---|---|
-| `client_app` | Client logins and the mobile app for the client's staff (#11) | `included` | GR §6 "the mobile app"; FR66 |
-| `assistant` | The side panel that answers questions and drafts (2b) | `ai` | GR §7 Conversation AI |
-| `content_studio` | Posts, emails and blog drafts in the client's voice (2d) | `ai` | GR §7 Content AI |
-| `branded_app` | A client portal app under the client's own brand (not on the roadmap yet) | `extra` | GR §6 and §7: $49 a month per sub-account |
-| `whatsapp` | WhatsApp in the inbox (not on the roadmap yet) | `extra` | GR §7: $10 a month per sub-account; Meta's usage is paid by the client directly (FR66) |
-| `get_found` | Get found in AI search and ads (4b) | `extra` | Trifecta's own |
-| `outbound` | Reactivation runs to the client's own past customers (2e) | `extra` | Trifecta's own |
-| `money_scan` | The monthly money-left-on-the-table check (flagship 1) | `extra` | Trifecta's own |
-| `revenue_tracking` | Marketing-to-revenue tracking (flagship 2, #6) | `extra` | Trifecta's own; basic reports stay in `attribution` |
+| Future key | Module | `ghl` | In these plans by default | Add-on price, monthly / setup | Basis |
+|---|---|---|---|---|---|
+| `client_app` | Client logins and the mobile app for the client's staff (#11) | `included` | all | — | GR §6 "the mobile app"; FR66 |
+| `assistant` | The side panel that answers questions and drafts (2b) | `ai` | through its AI tier | — | GR §7 Conversation AI |
+| `content_studio` | Drafting posts, emails and blogs in the client's voice (2d) | `ai` | through its AI tier | — | GR §7 Content AI; content done for you is a priced service (§5.3) |
+| `revenue_tracking` | Lead-to-paid-job tracking (flagship 2, #6) | `extra` | Growth, Complete | $147 / $397 | PR §5; basic lead-source reports stay in `attribution` |
+| `money_scan` | The monthly money-left-on-the-table scan (flagship 1) | `extra` | Growth, Complete | $197 / $297 | PR §5 |
+| `get_found` | Getting found in Google and AI search (4b) | `extra` | Complete | $497 / $497 | PR §5 |
+| `hiring` | The hiring pack (3b) | `extra` | Complete | $97 / $297 | PR §5 |
+| `outbound` | Reactivation runs to the client's own past customers (2e) | `extra` | Complete | $147 / $197 | PR §5 |
+| `branded_app` | A client portal app under the client's own brand (not on the roadmap yet) | `extra` | none | $49 / — | GR §6–7 and PR §5: GoHighLevel's price |
+| `whatsapp` | WhatsApp in the inbox (not on the roadmap yet) | `extra` | none | $10 / — | GR §7 and PR §5: GoHighLevel's price; Meta's usage is paid by the client directly (FR66) |
 
 ### 4.3 What GoHighLevel charges for that Trifecta does not mirror, and what is never a module
 
@@ -99,7 +102,7 @@ Each registers in the pull request that starts its module (§4.4). Names are [A]
 
 In the pull request that starts a module:
 1. Add its key to `MODULE_KEYS` and its entry to `MODULES` with `status: "planned"` and `ghl` from GR (cite the GR section in a comment).
-2. `included`: a migration replaces `private.default_setup` with the key in every plan's `includes`, and appends the key to `includes` of every saved plan in `agency_offer.plans`, so every plan gets it (FR67). `ai`: the same for both AI tiers' `includes`, in `private.default_setup` and in every saved `agency_offer.addons`. `extra`: neither; no plan includes it until the owner ticks it. `DEFAULT_SETUP` changes in the same commit; the pinning tests (§15) fail if the two differ.
+2. A migration replaces `private.default_setup` and appends the key where §4.2 puts it, in the defaults and in every saved offer: an `included` key to every plan's `includes` (FR67); an `ai` key to both AI tiers' `includes`; an `extra` key to the plans §4.2 names, with its §4.2 price added to `addons.modules` where the owner has not set one (FR72). An owner can untick or reprice it afterwards. `DEFAULT_SETUP` changes in the same commit; the pinning tests (§15) fail if the two differ.
 3. Gate every surface by §8 and §9: nav items carry `module`; pages call `moduleOn` and render the locked page; server actions call `requireModule`; definer functions call `private.require_module` after the access check; tables get the restrictive `<table>_module` policy and the `module_row_guard` trigger; public pages answer 404 when the module is off; scheduled jobs skip clients where it is off.
 4. A per-use cost to Trifecta registers a usage metric and a cap for each AI tier (§7.1).
 5. Status turns `live` in the pull request that ships the module (the PG §6 rule, unchanged).
@@ -108,47 +111,69 @@ In the pull request that starts a module:
 
 ### 5.1 What is stored
 
-In `agency_offer.plans`, beside each plan's name, prices, lines, usage text and term (PG §7):
+In `agency_offer.plans`, beside each plan's name, monthly and setup prices, lines, usage text and term (PG §7):
 - `includes`: the non-core modules the plan includes.
 - `ai_tier`: the AI tier the plan includes (`growth`, `unlimited`), or `null`.
 
 In a new column `agency_offer.addons`:
-- `modules`: the flat monthly price of each module sold as an add-on [A, FR69: flat per client per month]. No price means none set yet.
-- `ai`: the two AI tiers, each with `name`, `monthly_cents` (per client account), `includes` (modules) and `caps` (per metric; `null` means no cap).
+- `modules`: per module, the flat monthly price as an add-on and its one-time setup fee (FR69: per client per month). No price means none set yet.
+- `ai`: the two AI tiers, each with `name` (the display name), `monthly_cents` (per client account), `includes` (modules) and `caps` (per metric; `null` means no cap).
+- `services`: priced work the app does not switch on: `connection`, `gated_connection` and `content_service`, each with a monthly price and a setup fee.
 
-A plan or tier saved before this feature, or an agency with no saved offer, reads with the defaults (§5.3), part by part. The same rule lives in TypeScript (`offerSetup`) and SQL (`private.offer_setup`). A metric missing from a tier's `caps` takes its default, so adding a metric needs no data change.
+`agency_offer.annual_discount_bp` (PG §7) stays the annual prepay discount on the monthly fee; setup fees are not discounted.
+
+A plan or tier saved before this feature, or an agency with no saved offer, reads with the defaults (§5.3), part by part: a part that was saved wins, even a blank one; a missing part takes its default. The same rule lives in TypeScript (`offerSetup`) and SQL (`private.offer_setup`). Caps and add-on prices are read key by key, so a new metric or a newly registered module takes its default without a data change.
 
 ### 5.2 Editing
 
+Every price, cap, inclusion and display name on Plans and prices is editable by owners (FR72); admins read it and staff get a 404 (PG §7, unchanged). Every save writes the existing audit row `settings.agency_offer.update`, now including `addons`. A save never changes an existing client's fee: a client's fee changes only when an admin changes that client's plan, add-ons or AI tier and chooses the plan price (§10, FR69).
+
 On each plan card, owners see two new controls:
 - **What this plan includes.** Core modules read "Always included", with no checkbox. Every other module has a checkbox. A planned module shows "Coming soon" beside its name and may be ticked: it is then included when it ships and turns on by itself the day its status becomes live (FR69). It is never sold as live: proposals keep hiding planned lines and keep saying "Coming with …" (PG §6, unchanged).
-- **AI tier included:** None, AI Growth or AI Unlimited (the tier names as saved).
+- **AI tier included:** None, or either tier by its display name.
 
-Under the plans, two cards:
-- **Add-on prices:** one money field per non-core module, "Coming soon" beside planned ones. Help: "The flat monthly price of a module sold to one client on its own. It is added to that client's fee when the fee follows the plan."
-- **AI add-on:** one block per tier, with its name, monthly price per client account, what it includes (a checkbox per non-core module) and a fair-use cap per metric (blank for no cap). Help: "Sold like GoHighLevel's AI add-on: a flat monthly price per client account, with a fair-use cap each month instead of a charge per use. Trifecta's own accounts are never capped."
-
-Admins read the page and staff get a 404 (PG §7, unchanged). The existing audit row `settings.agency_offer.update` covers every change, now including `addons`.
+Under the plans, three cards:
+- **Add-ons:** per non-core module, a monthly price and a setup fee; "Coming soon" beside planned ones. Help: "The flat monthly price of a module sold to one client on its own, and its one-time setup fee. The monthly price is added to that client's fee when the fee follows the plan."
+- **AI add-on:** per tier, its display name, monthly price per client account, what it includes (a checkbox per non-core module) and a fair-use cap per metric (blank for no cap). Help: "Sold like GoHighLevel's AI add-on: a flat monthly price per client account, with a fair-use cap each month instead of a charge per use. Trifecta's own accounts are never capped."
+- **Services:** an outside software connection, a connection to a gated system, and content done for you, each with a monthly price and a setup fee. Help: "Work we do rather than a feature we switch on. Billed by hand."
 
 Save check, at save time only so an old row always reads: a live module with a line on a plan must be included by that plan or by the AI tier it includes. "This plan has a line on Lender matching, submissions and commissions but does not include it. Tick it under What this plan includes, or remove the line."
 
-### 5.3 Default setup (FR67, GR §6–7)
+### 5.3 Default setup (FR67, FR72)
 
-Plan prices are not seeded: Renan sets them (PG §7). The AI tier prices are seeded at GoHighLevel's published prices (EN28, FR69) and stay editable.
+The seeded defaults are PR's approved launch prices. They apply wherever nothing is saved, and an owner can change any of them on Plans and prices.
 
 | | Starter | Growth | Complete |
 |---|---|---|---|
-| Includes | every non-core `included` key: `attribution`, `billing`, `calendar`, `campaigns`, `inbox`, `integrations`, `website_forms` | the same | the same |
-| AI tier included | none [A] | none [A] | none [A] |
+| Monthly, per location | $497 | $997 | $2,297 |
+| Setup by business type (PR §7.1): ready pack, base pack, light, heavy | $497, $997, $497, $1,497 | $1,497, $1,997, $997, $2,997 | $2,997, $3,497, $1,997, $4,997 |
+| Setup seeded on the plan | $497 (ready pack: HVAC, plumbing, roofing, law firm) | $1,497 | $2,997 |
+| Includes | every non-core `included` key: `attribution`, `billing`, `calendar`, `campaigns`, `inbox`, `integrations`, `website_forms` | the same, plus `revenue_tracking` and `money_scan` once registered | Growth's, plus `get_found`, `hiring` and `outbound` once registered |
+| AI tier included | AI Plus | AI Pro | AI Pro |
+| Help and services (PR §4) | 1.5 hours of changes a month; support by the next business day | 3 hours of changes a month; 2 outside software connections | 6 hours of done-for-you campaigns and changes a month; 3 outside software connections; content done for you; same-day support |
+| Annual prepay | 2 months free on the monthly fee (`annual_discount_bp` 1667, already the default); setup not discounted | the same | the same |
 
-GoHighLevel sells its AI Employee apart from every plan (GR §7), so no plan includes an AI tier by default; Renan may tick one into Growth or Complete.
+Plans and prices holds one setup fee per plan, so the seeded fee is the ready-pack one, for the business types Trifecta sells to first; for another type the admin uses PR §7.1's fee on the client's Billing tab (a setup fee per business type on Plans and prices is a later change, §17).
 
-| AI tier | Name | Monthly, per client account | Includes | `ai_messages` cap | `ai_voice_minutes` cap |
+Each plan is seeded with one group, "Your platform", holding one line on `crm` priced at the plan's monthly fee (the lines must add up to the fee, PG1): title "Your CRM, set up for your business type", what "Contacts, pipelines and automations built from your industry pack, kept up to date by us.", why "Every lead and job in one place, without setting it up yourself." The usage texts name only what is delivered today: Starter "1.5 hours of changes a month. Support by the next business day.", Growth "3 hours of changes a month. Support by the next business day.", Complete "6 hours of done-for-you changes a month. Same-day support." The term reads "Month-to-month, 30 days' notice. Annual prepay: 2 months free; setup is not discounted." Nothing seeded names a planned module, so no proposal sells one as live (PG §6).
+
+| AI tier | Display name | Monthly, per client account | Includes | `ai_messages` cap | `ai_voice_minutes` cap |
 |---|---|---|---|---|---|
-| `growth` | AI Growth | $50.00 [A] (GR §7 "Growth $50/mo per location") | every `ai` key: `ai_agents` | 1,500 [A] | 300 [A] |
-| `unlimited` | AI Unlimited | $97.00 [A] (GR §7 "Unlimited $97/mo per location … fair use") | the same | 10,000 [A] | 2,000 [A] |
+| `growth` | AI Plus | $50 (GoHighLevel's "Growth $50/mo", GR §7) | every `ai` key: `ai_agents` | 1,500 | 300 |
+| `unlimited` | AI Pro | $97 (GoHighLevel's "Unlimited $97/mo … fair use", GR §7) | the same | 5,000 | 1,500 |
 
-GR gives no published numbers behind "fair use", so every cap is [A]. Modules marked `extra` (`lender_hub` today) are in no plan and no tier by default.
+PR §2.3 sizes the caps: at 5,000 replies and 1,500 minutes AI Pro costs about $75 at the cap, against $120 at the earlier 10,000 and 2,000. Renan reviews them after three months of real use (PR §11, decision 3). The cost per reply and per minute behind them are PR's estimates [A in PR].
+
+| Add-on or service | Monthly | Setup | Seeded as |
+|---|---|---|---|
+| AI receptionist | in the AI tier | $497 | `addons.modules.ai_agents` (setup only) |
+| Outside software connection, each system | $97 | $497 | `addons.services.connection` |
+| Connection to a gated system (ServiceTitan, ABC, Encompass, Tekmetric) | $197 | quoted per system | `addons.services.gated_connection` (setup blank) |
+| Content done for you (12 posts, 2 emails, 1 blog a month) | $497 | $197 | `addons.services.content_service` |
+| Lead-to-paid-job tracking, money scan, getting found, hiring pack, reactivation runs | §4.2 | §4.2 | seeded when each key registers (§4.4) |
+| `lender_hub` | none | none | not sold: only Trifecta's own accounts use it today |
+
+PR §6 also prices delivery options B (inside the client's own GoHighLevel) and C (services only); only option A, the Trifecta CRM, runs through this feature.
 
 ## 6. Clients on plans
 
@@ -162,9 +187,10 @@ The client's AI tier is its own `ai_tier` when set, else the one its plan includ
 
 `/clients/<id>/settings/plan`, a "Plan" tab after Billing, for owners and admins; staff get a 404.
 - **Plan:** Starter, Growth or Complete, each with its price per location and what it includes. A client with no plan reads "No plan yet: only the CRM and automations are on."
-- **Add-ons:** a checkbox per live module that is not core, not included by the chosen plan, and not in an AI tier. Planned modules show "Coming soon" and cannot be ticked: they cannot be sold as live. AI modules come only with an AI tier [A], as GoHighLevel sells its AI features only as the AI Employee (GR §7).
-- **AI add-on:** None (or "Included in the plan: AI Growth"), AI Growth ($50.00), AI Unlimited ($97.00).
-- **Fee:** "Set the monthly fee to the plan price ($741.00)" or "Keep the current fee ($600.00)", defaulting per §10.
+- **Add-ons:** a checkbox per live module that is not core, not included by the chosen plan, and not in an AI tier. Planned modules show "Coming soon" and cannot be ticked: they cannot be sold as live. AI modules come only with an AI tier (PR §5, FR72), as GoHighLevel sells its AI features only as the AI Employee (GR §7).
+- **AI add-on:** None (or "Included in the plan: AI Plus"), AI Plus and AI Pro, by their saved display names and prices. A tier above the one the plan includes shows the difference: "AI Pro instead of AI Plus: $47.00 more a month".
+- **Fee:** "Set the monthly fee to the plan price ($544.00)" or "Keep the current fee ($497.00)", defaulting per §10.
+- **One-time setup:** the plan's setup fee and the setup fee of each add-on being added, shown for the admin to bill by hand; this feature never writes setup fees to `client_billing` [A].
 - **Own account** (owners only, FR69): "Trifecta's own business: everything on, no caps."
 - **On now:** each module with why it is on (Core, In the plan, Add-on, AI tier, Own account) or "Not in the plan"; and this month's AI usage against the caps.
 
@@ -260,10 +286,10 @@ F's lender-side tables (as merged: `lenders`, `lender_programs`, `lender_agreeme
 
 ## 10. Billing
 
-- **Fee from the plan:** the plan's monthly price times the client's locations (at least 1), plus the price of each priced add-on, plus the client's own AI tier price (a tier the plan includes adds nothing). Example: Growth at $297.00, 2 locations, a $97.00 add-on and AI Growth at $50.00 make $741.00.
+- **Fee from the plan:** the plan's monthly price times the client's locations (at least 1), plus the monthly price of each priced add-on, plus, when the client has its own AI tier, that tier's price less the price of the tier its plan includes (never below 0). Examples: Starter for 1 location with AI Pro instead of its AI Plus is $497 + ($97 − $50) = $544 (PR §4); Starter for 2 locations with a $97 add-on is $1,091.
 - **When it applies:** on a plan, add-on or AI tier change, the admin chooses "Set the monthly fee to the plan price" or "Keep the current fee". The first is chosen at first when the client has no fee yet, or its fee equals what its old setup made; otherwise "Keep" is chosen, so a negotiated fee is never overwritten unseen. A plan with no price yet leaves the fee as it is and says so.
-- **Price edits:** a new price on Plans and prices does not change existing clients' fees (FR69). The Billing tab shows "Plan price now: $X" beside the fee, so a gap is visible.
-- The setup fee is not touched [A]. Own accounts are not touched. No usage is billed (FR69).
+- **Price edits:** a new price on Plans and prices never changes an existing client's fee (FR69, FR72). The Billing tab shows "Plan price now: $X" beside the fee, so a gap is visible.
+- The setup fee is not touched [A]. Own accounts are not touched. No usage is billed (FR69). Annual prepay (2 months free, `annual_discount_bp`) is agreed and invoiced by hand until #9.
 - `client_billing` keeps its shape and its audit trigger.
 
 ## 11. Proposals
@@ -284,7 +310,7 @@ Migrations follow R6, R7, R11, R12: created with `supabase migration new`, never
 |---|---|---|
 | `client_plans` | `client_id` (primary key, references `clients` on delete cascade), `plan_key` (null or `starter`, `growth`, `complete`), `addons text[]` (no nulls, no repeats, no core key, at most 30, each `^[a-z][a-z0-9_]*$`), `ai_tier` (null or `growth`, `unlimited`), `internal boolean`, `updated_by` (references `auth.users` on delete set null), timestamps | Select: owners and admins (`private.admin_client_ids()`). Writes: only `client_plan_set` and `client_internal_set`. |
 | `usage_counters` | `client_id`, `metric` (`^[a-z][a-z0-9_]*$`), `month` (the 1st), `used` (≥ 0), timestamps; primary key `(client_id, metric, month)` | Select: owners and admins. Writes: only `usage_take`. |
-| `agency_offer.addons` | jsonb object, at most 20,000 bytes | As `agency_offer` today (PG §7); audited with it. |
+| `agency_offer.addons` | jsonb object, at most 20,000 bytes: `modules` (`{monthly_cents, setup_cents}` per key), `ai` (`{name, monthly_cents, includes, caps}` per tier), `services` (`{monthly_cents, setup_cents}` per service) | As `agency_offer` today (PG §7); audited with it. |
 
 Functions: `private.default_setup()`, `private.offer_setup(bigint)`, `private.client_setup(bigint)`, `private.client_has_module(bigint, text)`, `private.module_client_ids(text)`, `private.require_module(bigint, text)`, `private.module_row_guard()`, `private.backfill_client_plans()`, `private.usage_take(bigint, text, int, boolean)`; user-called `public.client_plan_set(bigint, text, text[], text, boolean)` and `public.client_internal_set(bigint, boolean)`; `public.client_entitlements(bigint[])` for `authenticated` and `service_role`; `public.usage_take(bigint, text, int, boolean)` for `service_role` only.
 
@@ -298,10 +324,10 @@ Functions: `private.default_setup()`, `private.offer_setup(bigint)`, `private.cl
 
 ## 15. Testing
 
-- **Unit (Vitest):** `DEFAULT_SETUP` pinned to the literal of §5.3, with plan `includes` equal to the registry's `included` keys and tier `includes` equal to its `ai` keys; `offerSetup` on old and partial rows; `clientFeeCents` with the §10 example, no locations, no plan price and a tier the plan includes; `usageState` at 79%, 80%, 100% and with no cap; `hasModule` and `visibleNav`; the offer schema refusing core keys and reading an old row; the save check; `requireModule` and the server actions with the fake client; the audit labels.
+- **Unit (Vitest):** `DEFAULT_SETUP` pinned to the literal of §5.3, with plan `includes` equal to the registry's `included` keys and tier `includes` equal to its `ai` keys; `offerSetup` on old and partial rows; `clientFeeCents` with both §10 examples, no locations, no plan price and a tier below the plan's; `usageState` at 79%, 80%, 100% and with no cap; `hasModule` and `visibleNav`; the offer schema refusing core keys and reading an old row; the save check; `requireModule` and the server actions with the fake client; the audit labels.
 - **pgTAP:** `private.default_setup` pinned to the same literal; the fallbacks of `offer_setup`; `client_setup` and `client_has_module` for core, plan, add-on, AI tier and own account; `client_plan_set` (fee example, keep, refusals, CR007 for staff, 42501 for another agency, audit rows); `client_internal_set` (PL003 for an admin); the row guard and nothing deleted on downgrade; `module_client_ids` without MFA; the backfill and its second run; `usage_take` at the cap, with `always`, with no AI tier, for an own account, across a month boundary in the client's zone; `client_entitlements` for staff, another agency and the service role; the lender hub's policies; no new function executable by `anon`.
 - **Integration:** two `usage_take` calls at once for the last unit: one `ok`, one `limit`.
-- **E2E (Playwright):** an owner edits plan contents and an AI tier; an admin puts a client on Growth with an add-on and AI Growth and the fee follows; staff get a 404 at the Plan tab; the usage notice; a client on no plan keeps its CRM pages; a client without the lender hub sees no lender nav and the locked page; a new client from a proposal option lands on its plan.
+- **E2E (Playwright):** an owner edits plan contents and an AI tier; an admin puts a client on Starter with an add-on and AI Pro and the fee follows; staff get a 404 at the Plan tab; the usage notice; a client on no plan keeps its CRM pages; a client without the lender hub sees no lender nav and the locked page; a new client from a proposal option lands on its plan.
 
 ## 16. Carries
 
@@ -314,9 +340,9 @@ Functions: `private.default_setup()`, `private.offer_setup(bigint)`, `private.cl
 
 ## 17. Renan's answers and the decisions left
 
-Answered 2026-10-10 (FR69), now part of the design above:
+Answered 2026-10-10 (FR69, FR70, FR72), now part of the design above:
 - Existing clients go on Complete at launch with their fees unchanged; Trifecta AI Agency, Trifecta Funding and Trifecta Credit Solutions become own accounts (§12, FR70).
-- Price edits on Plans and prices do not change existing clients' fees; the Billing tab shows the gap (§10).
+- Price edits on Plans and prices never change existing clients' fees; the Billing tab shows the gap (§10).
 - The own-account flag is set by owners only, on any client (§6.4).
 - Add-on prices are flat per client per month (§5.1).
 - No per-client cap override (§2).
@@ -325,10 +351,10 @@ Answered 2026-10-10 (FR69), now part of the design above:
 - F's lender table names are checked against its migrations before the gate is written (§9.4).
 - Roadmap rows for the pipelines upgrade and the industry demos are added when their specs exist.
 - The included and paid mapping follows GR §6–7, and the AI add-on mirrors GoHighLevel's: two flat tiers per client account with fair-use caps (§4, §5.3, §7).
+- The launch prices, setup fees, AI tier display names (AI Plus, AI Pro) and caps (1,500 and 300; 5,000 and 1,500), add-on and service prices and annual prepay are PR's (§5.3, FR72). Starter includes AI Plus, Growth and Complete include AI Pro, and AI modules come only with an AI tier. All of it stays editable on Plans and prices.
 
 Still open, each with the default this spec uses:
 1. **New clients start on Starter** in the New client form. (Recommended: yes.)
 2. **Warning at 80%** of a cap. (Recommended: yes.)
-3. **Fair-use caps:** 1,500 messages and 300 minutes on AI Growth, 10,000 and 2,000 on AI Unlimited; GR publishes no numbers. (Recommended: start there and adjust from real use.)
-4. **AI modules only through an AI tier,** never as a one-module add-on, as GoHighLevel sells AI only as the AI Employee. (Recommended: yes.)
-5. **No plan includes an AI tier by default.** (Recommended: yes, as on GoHighLevel; tick one into Complete if you want AI in the top plan.)
+3. **Per client or per location for AI tiers and add-ons.** FR69 says per client account; PR §1 and §5 say per location. (Recommended: per client account, as FR69 ruled; the two are the same for one-location clients.)
+4. **A setup fee per business type on Plans and prices.** (Recommended: later; until then the admin uses PR §7.1's fee on the client's Billing tab.)

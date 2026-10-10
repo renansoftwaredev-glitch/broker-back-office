@@ -8,7 +8,7 @@
 
 **Tech Stack:** Next.js 16.4 App Router, React 19.3, TypeScript strict, Tailwind 4.3, Supabase Postgres with RLS, zod 4.6, Vitest 5 (`npm test`, `npm run test:int`), Playwright 1.64 with `@axe-core/playwright`, pgTAP. No new dependency.
 
-**Spec:** `docs/superpowers/specs/2026-10-10-plans-entitlements-design.md` is the authority; its rulings FR61–FR70, EN28 item 15 and Renan's corrections (§1) are binding, and §17 records his answers and the defaults still open. GR (`.superpowers/sdd/2026-10-09-automation-engine/ghl-providers-research.md` in the main checkout, §6–7) is the source of every `ghl` value and of the AI tiers. The rulings in `docs/superpowers/rulings/2026-10-07-core-crm-rulings.md` are binding. `AGENTS.md` applies: this Next.js differs from training data. The plan relies on these docs in `node_modules/next/dist/docs/01-app/`, read for it:
+**Spec:** `docs/superpowers/specs/2026-10-10-plans-entitlements-design.md` is the authority; its rulings FR61–FR70 and FR72, EN28 item 15 and Renan's corrections (§1) are binding, and §17 records his answers and the defaults still open. `docs/offers/pricing.md` (PR) is the source of every seeded price, cap and display name (FR72). GR (`.superpowers/sdd/2026-10-09-automation-engine/ghl-providers-research.md` in the main checkout, §6–7) is the source of every `ghl` value and of the AI tiers. The rulings in `docs/superpowers/rulings/2026-10-07-core-crm-rulings.md` are binding. `AGENTS.md` applies: this Next.js differs from training data. The plan relies on these docs in `node_modules/next/dist/docs/01-app/`, read for it:
 - `02-guides/authentication.md` § "Layouts and auth checks": a layout does not re-render on navigation and does not stop its pages from rendering or reaching the RSC payload, so every gated page checks `moduleOn` itself; the client layout only shows the usage notice.
 - `02-guides/data-security.md` § "Built-in Server Actions Security features" and § "Authentication and authorization": a server action is reachable by a direct POST and a page check does not extend to it, so every gated action calls `requireModule` itself.
 - `03-api-reference/04-functions/forbidden.md` and `03-api-reference/03-file-conventions/forbidden.md`: `forbidden()` is experimental behind `experimental.authInterrupts`. Not used: the locked page is an ordinary render of `<NotInPlan>`.
@@ -33,7 +33,7 @@ From the spec (verbatim):
 - "Trifecta does not charge by use for texts, calls or email." "Monthly limits remain only for what costs Trifecta money per use: AI features." (FR66)
 - "a module that matches something GoHighLevel includes for a sub-account is in every plan; a module Trifecta adds beyond GoHighLevel is a paid add-on." "It stays configurable." (FR67) No code wires which non-core module is base or paid except `ghl`, which only seeds the defaults.
 - "The AI add-on is billed as GoHighLevel bills its AI add-on: flat monthly per client account, in the two tiers GR publishes, each with a fair-use monthly cap rather than a per-unit charge" (FR69). No per-unit price exists anywhere in this plan.
-- "Plan prices are not seeded: Renan sets them (PG §7). The AI tier prices are seeded at GoHighLevel's published prices (EN28, FR69) and stay editable." (§5.3)
+- "The seeded defaults are PR's approved launch prices. They apply wherever nothing is saved, and an owner can change any of them on Plans and prices." (§5.3) "Every price, cap, inclusion and display name on Plans and prices is editable by owners (FR72) ... Every save writes the existing audit row `settings.agency_offer.update` ... A save never changes an existing client's fee" (§5.2). The seeded values are the spec §5.3 tables, copied exactly: Starter $497, Growth $997, Complete $2,297 monthly; setup $497, $1,497, $2,997; AI Plus (`growth`) $50 with caps 1,500 and 300; AI Pro (`unlimited`) $97 with caps 5,000 and 1,500; Starter includes AI Plus, Growth and Complete AI Pro; `annual_discount_bp` 1667.
 - "The audit tool is internal only ... so it is not a plan module, like Agency HQ and the proposal generator." (§1) Agency-side pages are never gated.
 - "It is never sold as live: proposals keep hiding planned lines" (§5.2); a planned module cannot be a client add-on; AI modules come only with an AI tier (§6.2).
 - "Staff never see a plan or a price: they learn only which modules are on" (§6.1).
@@ -111,22 +111,22 @@ tests/e2e/plans.spec.ts                         T4–T8 (one serial file, tests 
 
 **Files:**
 - Create: `src/lib/plans/setup.ts`, `tests/unit/plans/setup.test.ts`
-- Modify: `src/lib/proposals/modules.ts`, `src/lib/proposals/offer.ts`, `tests/unit/proposals/modules.test.ts`, `tests/unit/proposals/offer.test.ts`, and every test that writes a `ModuleEntry` literal (`npm run typecheck` lists them)
+- Modify: `src/lib/proposals/modules.ts`, `src/lib/proposals/offer.ts`, `tests/unit/proposals/modules.test.ts`, `tests/unit/proposals/offer.test.ts`, every test that writes a `ModuleEntry` literal (`npm run typecheck` lists them), and every test that reads `DEFAULT_OFFER` as having no prices (`npm test -- tests/unit/proposals` lists them; their expected values become the FR72 prices, nothing else changes)
 
 **Interfaces:**
 - Consumes: `MODULE_KEYS`, `MODULES`, `ModuleRegistry`, `isLive` (`modules.ts`); `PLAN_KEYS`, `PlanKey`, `OfferPlan`, `AgencyOffer`, `offerSchema`, `offerFormSchema`, `toOfferForm`, `DEFAULT_OFFER`, `OFFER_HELP`, `MAX_PRICE_CENTS` (`offer.ts`).
 - Produces (`modules.ts`):
-  - `ModuleEntry` gains `ghl: "included" | "ai" | "extra"`, with the spec §4.1 values and a comment on each naming its GR section (`attribution`: "[A] not in GR §6's list").
+  - `ModuleEntry` gains `ghl: "included" | "ai" | "extra"`, with the spec §4.1 values and a comment on each naming its GR section (`attribution`: "not in GR §6's list; FR64 and pricing.md §4 put basic reports in every package").
   - `MODULE_KEYS` gains `"automations"` right after `"crm"`; entry `{ name: "Workflows and automations", roadmap: "the automation engine", status: "planned", delivered_on: null, evidence: null, ghl: "included" }`.
 - Produces (`src/lib/plans/setup.ts`, pure, importable by client components):
   - `CORE_MODULE_KEYS = ["crm", "automations"] as const satisfies readonly ModuleKey[]`; `isCore(key: ModuleKey): boolean`.
   - `USAGE_METRICS` (frozen): `ai_messages: { unit: "message", label: "AI messages and drafts", clientLabel: "Written replies and drafts", atCap: "refuse" }`, `ai_voice_minutes: { unit: "minute", label: "AI receptionist minutes", clientLabel: "Receptionist minutes", atCap: "hand_off" }`; `type UsageMetric`; `USAGE_METRIC_KEYS`.
   - `AI_TIERS = ["growth", "unlimited"] as const`; `type AiTier`.
-  - `type PlanContents = { includes: ModuleKey[]; ai_tier: AiTier | null }`; `type AiTierSetup = { name: string; monthly_cents: number | null; includes: ModuleKey[]; caps: Record<UsageMetric, number | null> }`; `type OfferSetup = { plans: Record<PlanKey, PlanContents>; ai: Record<AiTier, AiTierSetup>; addon_prices: Partial<Record<ModuleKey, number>> }`.
-  - `DEFAULT_SETUP: Readonly<Omit<OfferSetup, "addon_prices">>`: the literal below; plan `includes` are the non-core `included` keys, tier `includes` the `ai` keys, both sorted.
-  - `offerSetup(offer: { plans: Record<PlanKey, Pick<OfferPlan, "includes" | "ai_tier" | "monthly_cents">>; addons: AgencyOffer["addons"] }): OfferSetup & { plan_prices: Record<PlanKey, number | null> }`: each part missing from the saved offer takes its default (a plan's `includes` or `ai_tier`; a tier's `name`, `monthly_cents`, `includes`, or any one cap); a saved `null` stays `null`.
+  - `type Price = { monthly_cents: number | null; setup_cents: number | null }`; `type PlanContents = { monthly_cents: number | null; includes: ModuleKey[]; ai_tier: AiTier | null }`; `type AiTierSetup = { name: string; monthly_cents: number | null; includes: ModuleKey[]; caps: Record<UsageMetric, number | null> }`; `type OfferSetup = { plans: Record<PlanKey, PlanContents>; ai: Record<AiTier, AiTierSetup>; addon_prices: Partial<Record<ModuleKey, Price>> }`.
+  - `DEFAULT_SETUP: Readonly<OfferSetup>`: the literal below (FR72 prices, caps and names; plan `includes` are the non-core `included` keys, tier `includes` the `ai` keys, both sorted).
+  - `offerSetup(offer: Pick<AgencyOffer, "plans" | "addons">): OfferSetup`: a part the saved offer holds wins, even a blank one; a missing part takes its default (a plan's `includes` or `ai_tier`; a tier's `name`, `monthly_cents`, `includes`; caps and add-on prices key by key). A plan's `monthly_cents` is always the saved one (the schema requires the field).
   - `sellableAddons(registry: ModuleRegistry, setup: OfferSetup, plan: PlanKey): ModuleKey[]`: live, non-core, not in the plan's `includes`, not in either tier's `includes`, in `MODULE_KEYS` order.
-  - `clientFeeCents(input: { planMonthly: number | null; locations: number; addons: readonly ModuleKey[]; addonPrices: Partial<Record<ModuleKey, number>>; ownTierPrice: number | null }): number | null`: `null` when `planMonthly` is null; else `planMonthly * max(1, locations)`, plus each add-on's price (none adds 0), plus `ownTierPrice ?? 0` (the caller passes `null` when the tier comes with the plan).
+  - `clientFeeCents(input: { planMonthly: number | null; locations: number; addons: readonly ModuleKey[]; addonPrices: Partial<Record<ModuleKey, Price>>; ownTierPrice: number | null; planTierPrice: number | null }): number | null`: `null` when `planMonthly` is null; else `planMonthly * max(1, locations)`, plus each add-on's `monthly_cents` (none adds 0), plus, when `ownTierPrice` is set, `max(0, ownTierPrice - (planTierPrice ?? 0))` (spec §10: Starter with AI Pro instead of AI Plus pays $47 more).
   - `defaultFeeChoice(current: number | null, oldFee: number | null): "plan" | "keep"`: `"plan"` when `current` is null or 0 or equals `oldFee`; else `"keep"`.
   - `NEAR_SHARE = 0.8` [A]; `usageState(used: number, included: number | null): "ok" | "near" | "full"`.
   - `usageNotice(metric: UsageMetric, usage: { used: number; included: number | null }): string | null`: the spec §7.3 copy for `near` and `full`, numbers with thousands commas; `null` when `included` is null or 0 (no AI tier) or the state is `ok`.
@@ -135,10 +135,12 @@ tests/e2e/plans.spec.ts                         T4–T8 (one serial file, tests 
   - `visibleNav<T extends { module?: ModuleKey }>(items: T[], ent: Entitlements | undefined): T[]`.
 - Produces (`offer.ts`):
   - `OfferPlan` gains `includes?: ModuleKey[]` and `ai_tier?: AiTier | null`. `planSchema`: `includes` is a list of `MODULE_KEYS` without core keys ("Core modules are always included") and without repeats.
-  - `AgencyOffer` gains `addons: { modules: Partial<Record<ModuleKey, number>>; ai: Partial<Record<AiTier, { name?: string; monthly_cents?: number | null; includes?: ModuleKey[]; caps?: Partial<Record<UsageMetric, number | null>> }>> }`. Schema: `z.partialRecord`; module prices use the existing `cents` rule and refuse core keys; tier names 1–40 characters; tier `includes` like a plan's; caps whole numbers 0–10,000,000 or `null` ("Use a whole number, or leave it blank for no cap"); the whole field defaults to `{ modules: {}, ai: {} }`, so a row saved before this feature parses. `DEFAULT_OFFER` gains, per plan, `DEFAULT_SETUP.plans[key]` and `addons: { modules: {}, ai: DEFAULT_SETUP.ai }`.
-  - `OfferFormValues`: each plan gains `includes: string[]` and `ai_tier: string` ("" is none); the offer gains `addon_prices: Record<string, string>` ("" is none) and `ai: Record<AiTier, { name: string; monthly: string; includes: string[]; caps: Record<UsageMetric, string> }>` ("" cap is no cap). `toOfferForm` writes `offerSetup(...)`, so an old row's form shows the defaults; `offerFormSchema` round-trips.
+  - `SERVICE_KEYS = ["connection", "gated_connection", "content_service"] as const`; `type ServiceKey`.
+  - `AgencyOffer` gains `addons: { modules: Partial<Record<ModuleKey, Price>>; ai: Partial<Record<AiTier, { name?: string; monthly_cents?: number | null; includes?: ModuleKey[]; caps?: Partial<Record<UsageMetric, number | null>> }>>; services: Partial<Record<ServiceKey, Price>> }`. Schema: `z.partialRecord`; prices use the existing `cents` rule (or `null`); module prices refuse core keys; tier names 1–40 characters; tier `includes` like a plan's; caps whole numbers 0–10,000,000 or `null` ("Use a whole number, or leave it blank for no cap"); the whole field defaults to `{ modules: {}, ai: {}, services: {} }`, so a row saved before this feature parses.
+  - `DEFAULT_OFFER` becomes the FR72 offer (spec §5.3, values exactly as there; the comment "Renan sets every price: nothing here is a default price" becomes "FR72: pricing.md's approved launch prices; owners change them on Plans and prices"): per plan `name` as today, `monthly_cents` 49700 / 99700 / 229700, `setup_cents` 49700 / 149700 / 299700, the spec's usage and term texts, one group `{ title: "Your platform", lines: [{ module: "crm", title: "Your CRM, set up for your business type", what: "Contacts, pipelines and automations built from your industry pack, kept up to date by us.", why: "Every lead and job in one place, without setting it up yourself.", monthly_cents: <the plan's monthly> }] }`, and `DEFAULT_SETUP.plans[key]`'s `includes` and `ai_tier`; `addons: { modules: DEFAULT_SETUP.addon_prices, ai: DEFAULT_SETUP.ai, services: { connection: { monthly_cents: 9700, setup_cents: 49700 }, gated_connection: { monthly_cents: 19700, setup_cents: null }, content_service: { monthly_cents: 49700, setup_cents: 19700 } } }`; `annual_discount_bp` 1667 (unchanged).
+  - `OfferFormValues`: each plan gains `includes: string[]` and `ai_tier: string` ("" is none); the offer gains `addon_prices: Record<string, { monthly: string; setup: string }>` and `service_prices: Record<ServiceKey, { monthly: string; setup: string }>` ("" is none) and `ai: Record<AiTier, { name: string; monthly: string; includes: string[]; caps: Record<UsageMetric, string> }>` ("" cap is no cap). `toOfferForm` writes `offerSetup(...)`, so an old row's form shows the defaults; `offerFormSchema` round-trips.
   - `offerSaveProblems(offer: AgencyOffer, registry: ModuleRegistry): { path: (string | number)[]; message: string }[]`: one entry per plan line on a live non-core module that neither the plan's `includes` nor its AI tier's `includes` (after `offerSetup`) holds, at `["plans", key, "includes"]`, message `` `This plan has a line on ${registry[m].name} but does not include it. Tick it under What this plan includes, or remove the line.` ``. Not part of `offerSchema` (an old row must always read).
-  - `OFFER_HELP` gains `includes` ("Ticked modules are on for every client on this plan. A module marked Coming soon is included when it ships; proposals never sell it before then."), `aiTier` ("An AI tier this plan includes, at no extra price."), `addonPrices` ("The flat monthly price of a module sold to one client on its own. It is added to that client's fee when the fee follows the plan."), `aiAddon` ("Sold like GoHighLevel's AI add-on: a flat monthly price per client account, with a fair-use cap each month instead of a charge per use. Trifecta's own accounts are never capped.").
+  - `OFFER_HELP` gains `includes` ("Ticked modules are on for every client on this plan. A module marked Coming soon is included when it ships; proposals never sell it before then."), `aiTier` ("An AI tier this plan includes, at no extra price."), `addonPrices` ("The flat monthly price of a module sold to one client on its own, and its one-time setup fee. The monthly price is added to that client's fee when the fee follows the plan."), `services` ("Work we do rather than a feature we switch on. Billed by hand."), `aiAddon` ("Sold like GoHighLevel's AI add-on: a flat monthly price per client account, with a fair-use cap each month instead of a charge per use. Trifecta's own accounts are never capped.").
 
 - [ ] **Step 1: Write the failing unit tests.**
 
@@ -146,12 +148,17 @@ tests/e2e/plans.spec.ts                         T4–T8 (one serial file, tests 
 // tests/unit/plans/setup.test.ts
 // The same literal is pinned in supabase/tests/plans_entitlements.test.sql (Task 2): change both or neither.
 const INCLUDED = ["attribution", "billing", "calendar", "campaigns", "inbox", "integrations", "website_forms"];
-const PINNED = {
-  plans: { starter: { includes: INCLUDED, ai_tier: null }, growth: { includes: INCLUDED, ai_tier: null }, complete: { includes: INCLUDED, ai_tier: null } },
-  ai: {
-    growth: { name: "AI Growth", monthly_cents: 5000, includes: ["ai_agents"], caps: { ai_messages: 1500, ai_voice_minutes: 300 } },
-    unlimited: { name: "AI Unlimited", monthly_cents: 9700, includes: ["ai_agents"], caps: { ai_messages: 10000, ai_voice_minutes: 2000 } },
+const PINNED = {   // FR72: docs/offers/pricing.md
+  plans: {
+    starter: { monthly_cents: 49700, includes: INCLUDED, ai_tier: "growth" },
+    growth: { monthly_cents: 99700, includes: INCLUDED, ai_tier: "unlimited" },
+    complete: { monthly_cents: 229700, includes: INCLUDED, ai_tier: "unlimited" },
   },
+  ai: {
+    growth: { name: "AI Plus", monthly_cents: 5000, includes: ["ai_agents"], caps: { ai_messages: 1500, ai_voice_minutes: 300 } },
+    unlimited: { name: "AI Pro", monthly_cents: 9700, includes: ["ai_agents"], caps: { ai_messages: 5000, ai_voice_minutes: 1500 } },
+  },
+  addon_prices: { ai_agents: { monthly_cents: null, setup_cents: 49700 } },
 };
 test("the core is crm and automations", () => expect(CORE_MODULE_KEYS).toEqual(["crm", "automations"]));
 test("the default setup is pinned", () => expect(DEFAULT_SETUP).toEqual(PINNED));
@@ -159,13 +166,16 @@ test("every plan includes each module GoHighLevel includes, and nothing else", (
   expect(DEFAULT_SETUP.plans.growth.includes).toEqual(MODULE_KEYS.filter((k) => MODULES[k].ghl === "included" && !isCore(k)).sort()));
 test("both AI tiers include each module of GoHighLevel's AI add-on", () =>
   expect(DEFAULT_SETUP.ai.unlimited.includes).toEqual(MODULE_KEYS.filter((k) => MODULES[k].ghl === "ai").sort()));
-test("offerSetup fills an offer saved before this feature", ...);        // plans without includes or ai_tier, addons {} → PINNED parts, addon_prices {}
-test("offerSetup keeps what was saved and fills only the missing cap", ...);   // ai.growth { caps: { ai_messages: null } } → { ai_messages: null, ai_voice_minutes: 300 }, price 5000
-test("Growth at $297.00 for 2 locations with a $97.00 add-on and AI Growth is $741.00", () =>
-  expect(clientFeeCents({ planMonthly: 29700, locations: 2, addons: ["lender_hub"], addonPrices: { lender_hub: 9700 }, ownTierPrice: 5000 })).toBe(74100));
-test("no locations counts as one, an unpriced add-on and a tier in the plan add nothing, no plan price gives null", () => {
-  expect(clientFeeCents({ planMonthly: 29700, locations: 0, addons: ["lender_hub"], addonPrices: {}, ownTierPrice: null })).toBe(29700);
-  expect(clientFeeCents({ planMonthly: null, locations: 2, addons: [], addonPrices: {}, ownTierPrice: 5000 })).toBeNull();
+test("DEFAULT_OFFER carries the approved launch prices and passes the offer schema", ...);   // 49700 / 99700 / 229700, setup 49700 / 149700 / 299700, annual_discount_bp 1667, services as specified; offerSchema.safeParse succeeds
+test("offerSetup fills an offer saved before this feature", ...);        // saved plans with prices but no includes or ai_tier, addons {} → PINNED includes, tiers and addon_prices; saved monthly_cents kept
+test("offerSetup keeps what was saved, even a blank, and fills only the missing parts", ...);   // ai.growth { caps: { ai_messages: null } } → { ai_messages: null, ai_voice_minutes: 300 }, price 5000; a saved ai_tier null stays null
+test("Starter for 1 location with AI Pro instead of its AI Plus is $544.00", () =>
+  expect(clientFeeCents({ planMonthly: 49700, locations: 1, addons: [], addonPrices: {}, ownTierPrice: 9700, planTierPrice: 5000 })).toBe(54400));
+test("Starter for 2 locations with a $97.00 add-on is $1,091.00", () =>
+  expect(clientFeeCents({ planMonthly: 49700, locations: 2, addons: ["lender_hub"], addonPrices: { lender_hub: { monthly_cents: 9700, setup_cents: null } }, ownTierPrice: null, planTierPrice: 5000 })).toBe(109100));
+test("no locations counts as one, an unpriced add-on and a tier below the plan's add nothing, no plan price gives null", () => {
+  expect(clientFeeCents({ planMonthly: 49700, locations: 0, addons: ["lender_hub"], addonPrices: {}, ownTierPrice: 5000, planTierPrice: 9700 })).toBe(49700);
+  expect(clientFeeCents({ planMonthly: null, locations: 2, addons: [], addonPrices: {}, ownTierPrice: 5000, planTierPrice: null })).toBeNull();
 });
 test.each([[1199, 1500, "ok"], [1200, 1500, "near"], [1500, 1500, "full"], [0, 0, "full"], [10_000, null, "ok"]])("usageState(%i, %s) is %s", (used, included, state) =>
   expect(usageState(used, included)).toBe(state));
@@ -178,7 +188,7 @@ test("no client-team label or notice names AI or a tool", () => { /* every clien
 test("hasModule: core always, own account everything, otherwise only what is listed", ...);   // undefined ent → crm true, calendar false
 test("visibleNav drops items whose module is off and keeps items with no module", ...);
 test("sellableAddons leaves out core, included, AI-tier and planned modules", ...);         // a registry copy with lender_hub live and ai_agents live
-test.each([[null, 74100, "plan"], [0, 74100, "plan"], [74100, 74100, "plan"], [60000, 74100, "keep"]])("defaultFeeChoice(%s, %s) is %s", ...);
+test.each([[null, 54400, "plan"], [0, 54400, "plan"], [49700, 49700, "plan"], [45000, 49700, "keep"]])("defaultFeeChoice(%s, %s) is %s", ...);
 
 // tests/unit/proposals/offer.test.ts (added)
 test("a plan cannot list a core module", ...);                  // includes ["crm"] → "Core modules are always included"
@@ -186,15 +196,15 @@ test("an add-on price on a core module is refused", ...);
 test("caps take blank as no cap and refuse a negative", ...);
 test("an unknown AI tier on a plan is refused", ...);
 test("a row saved before this feature still reads", ...);      // the existing stored fixture, no includes, ai_tier or addons → success
-test("form values round-trip includes, the AI tier, add-on prices and the AI add-on", ...);
+test("form values round-trip includes, the AI tier, add-on and service prices with setup fees, and the AI add-on", ...);
 test("offerSaveProblems flags a live module line the plan does not include", ...);  // registry with lender_hub live; a Starter line on lender_hub
 test("offerSaveProblems accepts a line on a module the plan's AI tier includes", ...);
 ```
 
 - [ ] **Step 2: Run** `npm test -- tests/unit/plans tests/unit/proposals`. Expected: FAIL (`src/lib/plans/setup.ts` does not exist).
-- [ ] **Step 3: Implement** the Interfaces. Add `ghl` to every `ModuleEntry` literal the typecheck reports.
+- [ ] **Step 3: Implement** the Interfaces. Add `ghl` to every `ModuleEntry` literal the typecheck reports, and update the expected values of the tests that read `DEFAULT_OFFER`'s prices to the FR72 ones.
 - [ ] **Step 4: Run** `npm test && npm run typecheck && npm run lint`. Expected: PASS.
-- [ ] **Step 5: Commit** `git add src/lib/plans/setup.ts src/lib/proposals/modules.ts src/lib/proposals/offer.ts tests/unit/plans/setup.test.ts tests/unit/proposals/modules.test.ts tests/unit/proposals/offer.test.ts <the test files the typecheck listed>`, then `git commit -m "feat(plans): module registry mapped to GoHighLevel's sub-account features, two AI tiers with fair-use caps, plan contents in the offer"`.
+- [ ] **Step 5: Commit** `git add src/lib/plans/setup.ts src/lib/proposals/modules.ts src/lib/proposals/offer.ts tests/unit/plans/setup.test.ts tests/unit/proposals/modules.test.ts tests/unit/proposals/offer.test.ts <the test files the typecheck listed>`, then `git commit -m "feat(plans): module registry mapped to GoHighLevel's sub-account features, AI Plus and AI Pro with fair-use caps, approved launch prices in the offer"`.
 
 ---
 
@@ -209,9 +219,9 @@ test("offerSaveProblems accepts a line on a module the plan's AI tier includes",
 - Produces (SQL):
   - `alter table public.agency_offer add column addons jsonb not null default '{}' check (jsonb_typeof(addons) = 'object' and octet_length(addons::text) <= 20000)`; `create or replace function private.audit_agency_offer()` with `'addons', new.addons` (and `old.addons`) in its before and after objects; grants restated.
   - Table `client_plans`: `client_id bigint primary key references clients on delete cascade`, `plan_key text check (plan_key in ('starter', 'growth', 'complete'))`, `addons text[] not null default '{}'` with check (no null element, `cardinality <= 30`, every element `~ '^[a-z][a-z0-9_]*$'`, none of `crm`, `automations`), `ai_tier text check (ai_tier in ('growth', 'unlimited'))`, `internal boolean not null default false`, `updated_by uuid references auth.users on delete set null` (indexed), timestamps and `set_updated_at`. Grants: `select` to `authenticated`; `select, insert, update, delete` to `service_role`. Policy select: `client_id = any (array(select private.admin_client_ids()))`. No write grant to `authenticated`.
-  - `private.default_setup() returns jsonb` (immutable): the Task 1 literal. Comment: "Same as DEFAULT_SETUP in src/lib/plans/setup.ts; GR §6–7, FR67, FR69."
-  - `private.offer_setup(p_agency_id bigint) returns jsonb` (stable definer): `{"plans": {<key>: {"monthly_cents", "includes", "ai_tier"}}, "ai": {<tier>: {"monthly_cents", "includes", "caps"}}, "addon_prices"}`. Per part: a plan's `includes` is the saved array, else the default; its `ai_tier` the saved value when the key is present and is `null`, `"growth"` or `"unlimited"`, else the default; a tier's `monthly_cents` the saved value when the key is present (a number or `null`), else the default; its `includes` the saved array, else the default; its `caps` the default object overlaid with the saved one (a saved `null` stays `null`); `addon_prices` the saved `addons -> 'modules'` object, else `{}`. No row: the defaults and no prices.
-  - `private.client_setup(p_client_id bigint) returns jsonb` (stable definer): `{"internal", "plan_key", "ai_tier", "modules", "caps", "fee_cents"}` per spec §9.1. `ai_tier` is the client's own, else its plan's. `modules` is the sorted, distinct union of the plan's `includes`, `addons` and the tier's `includes` (core is not listed). `caps`: an own account has `null` for every metric of the default caps; with a tier, the tier's `caps`; without, `0` for every metric. `fee_cents`: `null` without a plan or a plan price; else plan price `* greatest(1, <locations>)` plus each priced add-on, plus the tier's price when the client's own `ai_tier` is set. `null` for an unknown client.
+  - `private.default_setup() returns jsonb` (immutable): the Task 1 literal. Comment: "Same as DEFAULT_SETUP in src/lib/plans/setup.ts; GR §6–7, FR67, FR69; prices, caps and names from docs/offers/pricing.md (FR72)."
+  - `private.offer_setup(p_agency_id bigint) returns jsonb` (stable definer): `{"plans": {<key>: {"monthly_cents", "includes", "ai_tier"}}, "ai": {<tier>: {"monthly_cents", "includes", "caps"}}, "addon_prices"}`. Per part: a plan's `monthly_cents` is the saved value (a number or `null`) when the plan is saved, else the default; its `includes` the saved array, else the default; its `ai_tier` the saved value when the key is present and is `null`, `"growth"` or `"unlimited"`, else the default; a tier's `monthly_cents` the saved value when the key is present (a number or `null`), else the default; its `includes` the saved array, else the default; its `caps` the default object overlaid with the saved one (a saved `null` stays `null`); `addon_prices` the default object overlaid with the saved `addons -> 'modules'` object, key by key. No row: the defaults, FR72 prices included.
+  - `private.client_setup(p_client_id bigint) returns jsonb` (stable definer): `{"internal", "plan_key", "ai_tier", "modules", "caps", "fee_cents"}` per spec §9.1. `ai_tier` is the client's own, else its plan's. `modules` is the sorted, distinct union of the plan's `includes`, `addons` and the tier's `includes` (core is not listed). `caps`: an own account has `null` for every metric of the default caps; with a tier, the tier's `caps`; without, `0` for every metric. `fee_cents`: `null` without a plan or a plan price; else plan price `* greatest(1, <locations>)`, plus each add-on's `monthly_cents` when it is a number, plus, when the client's own `ai_tier` is set, `greatest(0, <own tier price> - <price of the plan's tier, or 0>)` (the `clientFeeCents` rule). `null` for an unknown client.
   - `private.client_has_module(p_client_id bigint, p_module text) returns boolean` (stable definer): `true` for `crm` and `automations` (FR62; comment names `CORE_MODULE_KEYS`); otherwise `internal` or `modules ? p_module` from `client_setup`; `false` when that is null.
   - `private.module_client_ids(p_module text) returns setof bigint` (stable definer): `accessible_client_ids()` filtered by `client_has_module`. Grant execute to `authenticated` (policies run as the caller).
   - `private.require_module(p_client_id bigint, p_module text) returns void`: raises `PL001` with message `Not in your plan.` when off.
@@ -220,7 +230,7 @@ test("offerSaveProblems accepts a line on a module the plan's AI tier includes",
   - `public.client_internal_set(p_client_id bigint, p_internal boolean) returns void` (definer): `require_client_admin`; `PL003` unless the caller owns the client's agency; upserts `internal`; audits `plan.internal_set` (`{"internal"}` before and after) only when it changed.
   - `private.backfill_client_plans() returns int`: for each client without a row inserts `internal = pack_key in ('ai-agency', 'funding', 'credit-repair')` (FR70: Trifecta AI Agency, Trifecta Funding, Trifecta Credit Solutions) and `plan_key = case when internal then null else 'complete' end`, writes `plan.assigned` with `p_actor` null and `after {"plan_key", "internal"}`, returns the count. No grant. The migration ends with `select private.backfill_client_plans();`.
 
-- [ ] **Step 1: Write the failing pgTAP test** `plans_entitlements.test.sql`. Fixtures (superuser): agency 1 (M owner, D admin, S staff assigned to A) with clients A (no pack, 2 locations), F (`pack_key 'funding'`), K (`pack_key 'credit-repair'`) and T (`pack_key 'ai-agency'`); agency 2 (M2) with C; then the backfill (first assertion); then client A0 (agency 1, created after the backfill, no row). Agency 1's `agency_offer`: `growth` `{"monthly_cents": 29700, "includes": ["calendar"]}`, `starter` with no `includes`, `ai_tier` or price; `addons` `{"modules": {"lender_hub": 9700}, "ai": {"growth": {"caps": {"ai_messages": 10}}}}`. Agency 2 has no offer row.
+- [ ] **Step 1: Write the failing pgTAP test** `plans_entitlements.test.sql`. Fixtures (superuser): agency 1 (M owner, D admin, S staff assigned to A) with clients A (no pack, 2 locations), F (`pack_key 'funding'`), K (`pack_key 'credit-repair'`) and T (`pack_key 'ai-agency'`); agency 2 (M2) with C; then the backfill (first assertion); then client A0 (agency 1, created after the backfill, no row). Agency 1's `agency_offer`: `growth` `{"monthly_cents": 29700, "includes": ["calendar"], "ai_tier": null}`, `complete` `{"monthly_cents": 100000, "ai_tier": "growth"}`, `starter` saved with `"monthly_cents": null` and no `includes` or `ai_tier`; `addons` `{"modules": {"lender_hub": {"monthly_cents": 9700, "setup_cents": null}}, "ai": {"growth": {"caps": {"ai_messages": 10}}}}`. Agency 2 has no offer row.
 
 ```sql
 select is(private.backfill_client_plans(), 5, 'the launch backfill writes one row per client without one');
@@ -233,6 +243,7 @@ select is(private.offer_setup((select ag1 from fx)) -> 'plans' -> 'starter' -> '
 select is(private.offer_setup((select ag1 from fx)) -> 'ai' -> 'growth' -> 'caps', '{"ai_messages": 10, "ai_voice_minutes": 300}'::jsonb, 'a missing cap takes its default');
 select is((private.offer_setup((select ag1 from fx)) -> 'ai' -> 'growth' ->> 'monthly_cents')::int, 5000, 'a tier saved without a price reads the default price');
 select is(private.offer_setup((select ag2 from fx)) -> 'plans', private.offer_setup(null) -> 'plans', 'an agency with no saved offer reads the default');
+select is((private.offer_setup((select ag2 from fx)) -> 'plans' -> 'starter' ->> 'monthly_cents')::int, 49700, 'an agency with no saved offer reads the approved launch prices');
 -- superuser: agency 1 complete.includes := '"calendar"'
 select is(private.offer_setup((select ag1 from fx)) -> 'plans' -> 'complete' -> 'includes', private.default_setup() -> 'plans' -> 'complete' -> 'includes', 'includes that is not a list reads the default');
 select ok(private.client_has_module((select a0 from fx), 'crm') and private.client_has_module((select a0 from fx), 'automations'), 'the core is on for a client with no plan');
@@ -242,8 +253,8 @@ select ok(private.client_has_module((select f from fx), 'lender_hub') and privat
 select is(client_plan_set((select a from fx), 'growth', '{}', null, true), true, 'an admin puts A on Growth and the fee follows the plan');
 select is((select monthly_fee_cents from client_billing where client_id = (select a from fx)), 59400::bigint, 'Growth at $297.00 for 2 locations is $594.00');
 select ok(private.client_has_module((select a from fx), 'calendar') and not private.client_has_module((select a from fx), 'inbox'), 'a plan turns on what it includes, and only that');
-select is(client_plan_set((select a from fx), 'growth', '{lender_hub}', 'growth', true), true, 'an admin adds the lender hub and AI Growth');
-select is((select monthly_fee_cents from client_billing where client_id = (select a from fx)), 74100::bigint, 'Growth at $297.00 for 2 locations with a $97.00 add-on and AI Growth is $741.00');
+select is(client_plan_set((select a from fx), 'growth', '{lender_hub}', 'growth', true), true, 'an admin adds the lender hub and AI Plus');
+select is((select monthly_fee_cents from client_billing where client_id = (select a from fx)), 74100::bigint, 'Growth at $297.00 for 2 locations with a $97.00 add-on and AI Plus on a plan without a tier is $741.00');
 select ok(private.client_has_module((select a from fx), 'lender_hub'), 'an add-on turns its module on');
 select ok(private.client_has_module((select a from fx), 'ai_agents'), 'the AI tier turns its modules on');
 select is((select array_agg(action order by id) from audit_log where client_id = (select a from fx) and actor_user_id is not null and action like 'plan.%'), '{plan.assigned,plan.addon_added,plan.ai_tier_set}', 'plan, add-on and AI tier changes are audited');
@@ -251,7 +262,9 @@ select is((select after from audit_log where action = 'plan.addon_added' order b
 -- superuser: client_billing fee of A := 12345
 select is(client_plan_set((select a from fx), 'starter', '{lender_hub}', 'growth', false), false, 'keeping the fee returns false');
 select is((select monthly_fee_cents from client_billing where client_id = (select a from fx)), 12345::bigint, 'keeping the fee leaves it as it was');
-select is(client_plan_set((select a0 from fx), 'starter', '{}', null, true), false, 'a plan with no price leaves the fee alone');
+select is(client_plan_set((select a0 from fx), 'starter', '{}', null, true), false, 'a plan saved without a price leaves the fee alone, though the default has one');
+select is(client_plan_set((select a0 from fx), 'complete', '{}', 'unlimited', true), true, 'a client takes AI Pro on a plan that includes AI Plus');
+select is((select monthly_fee_cents from client_billing where client_id = (select a0 from fx)), 104700::bigint, 'a tier above the plan''s adds only the difference: $1,000.00 + ($97.00 - $50.00)');
 select throws_ok($$select client_plan_set((select a from fx), 'gold', '{}', null, false)$$, '22023', null, 'an unknown plan is refused');
 select throws_ok($$select client_plan_set((select a from fx), 'growth', '{}', 'gold', false)$$, '22023', null, 'an unknown AI tier is refused');
 select throws_ok($$select client_plan_set((select a from fx), 'growth', '{crm}', null, false)$$, '22023', null, 'a core module is not an add-on');
@@ -305,7 +318,7 @@ select is((select count(*) from unnest(array['private.default_setup()', 'private
   - `public.usage_take(p_client_id bigint, p_metric text, p_qty int, p_always boolean default false) returns text`: calls the private one; `service_role` only.
   - `public.client_entitlements(p_client_ids bigint[]) returns table (client_id bigint, all_modules boolean, modules text[], usage jsonb)` (stable definer): the listed ids the caller reaches (`accessible_client_ids()`), or every listed id that exists when `(select auth.role()) = 'service_role'`. `all_modules` is `internal`; `modules` is core plus `client_setup(...) -> 'modules'`, sorted; `usage` has one entry per metric in `caps`: `{"used": this month's count or 0, "included": the cap}`. Grant to `authenticated` and `service_role`.
 
-- [ ] **Step 1: Write the failing tests.** pgTAP fixtures (`grant select on fx to authenticated, service_role`): agency 1 (M, D, S assigned to A) whose saved AI Growth has `caps` `{"ai_messages": 10}`, with A on Growth with `ai_tier 'growth'`, N on Growth with no AI tier, F an own account, Z in `Pacific/Kiritimati` (UTC+14); agency 2 (M2) with C.
+- [ ] **Step 1: Write the failing tests.** pgTAP fixtures (`grant select on fx to authenticated, service_role`): agency 1 (M, D, S assigned to A) whose saved Growth plan has `"ai_tier": null` and whose saved AI Plus (`growth`) has `caps` `{"ai_messages": 10}`, with A on Growth with its own `ai_tier 'growth'`, N on Growth with no own tier (so no AI tier at all), F an own account, Z in `Pacific/Kiritimati` (UTC+14); agency 2 (M2) with C.
 
 ```sql
 select is(private.usage_take((select a from fx), 'ai_messages', 9, false), 'ok', 'within the cap is ok');
@@ -320,10 +333,10 @@ select is(private.usage_take((select a from fx), 'texts', 1, false), 'limit', 'a
 select throws_ok($$select private.usage_take((select a from fx), 'ai_messages', 0, false)$$, '22023', null, 'a quantity of 0 is refused');
 select is(private.usage_month((select z from fx), '2026-10-31 23:30:00+00'), '2026-11-01'::date, 'the month follows the client''s time zone, not UTC');
 select is(private.usage_month((select a from fx), '2026-10-31 23:30:00+00'), '2026-10-01'::date, 'a UTC client is still in October');
--- as D: client_plan_set(A, 'growth', '{}', 'unlimited', false) (AI Unlimited: 10,000)
+-- as D: client_plan_set(A, 'growth', '{}', 'unlimited', false) (AI Pro: 5,000)
 select is(private.usage_take((select a from fx), 'ai_messages', 1, false), 'ok', 'a bigger AI tier mid-month raises the cap for the month so far');
 -- as S (assigned to A, aal2)
-select is((select usage -> 'ai_messages' from client_entitlements(array[(select a from fx)])), '{"used": 11, "included": 10000}'::jsonb, 'staff see usage and the cap, not prices');
+select is((select usage -> 'ai_messages' from client_entitlements(array[(select a from fx)])), '{"used": 11, "included": 5000}'::jsonb, 'staff see usage and the cap, not prices');
 select is((select count(*) from client_entitlements(array[(select a from fx), (select c from fx)])), 1::bigint, 'only clients the caller reaches are returned');
 select is((select count(*) from usage_counters), 0::bigint, 'staff read no counter');
 -- as M on F
@@ -377,9 +390,9 @@ test("moduleOn is true for a core key without asking the database", ...);
 test("a client item with a module is hidden when the client's plan lacks it", ...);
 // tests/e2e/plans.spec.ts (describe.serial; owner M and staff S on a client of their own agency, each with TOTP)
 test("a client with no plan keeps its contacts, pipelines and settings", async ({ page }) => { /* putOnPlan(id, { plan_key: null }); staff opens Contacts and Pipelines, both render */ });
-test("staff see the near-cap notice in client words", async ({ page }) => { /* putOnPlan(growth, ai_tier growth); useAllowance(id, "ai_messages", 1200) → "Written replies and drafts: 1,200 of 1,500 used this month." */ });
+test("staff see the near-cap notice in client words", async ({ page }) => { /* putOnPlan(starter: AI Plus by default); useAllowance(id, "ai_messages", 1200) → "Written replies and drafts: 1,200 of 1,500 used this month." */ });
 test("at the cap the notice says when more come", async ({ page }) => { /* useAllowance to 1,500 → "… all 1,500 for this month are used. More come on the 1st, or sooner if the plan changes." */ });
-test("a client without an AI tier sees no notice", async ({ page }) => { /* putOnPlan(growth, ai_tier null) */ });
+test("a client without an AI tier sees no notice", async ({ page }) => { /* putOnPlan(id, { plan_key: null }): no plan, so no tier and caps of 0 */ });
 ```
 
 - [ ] **Step 2: Run** `npm test -- tests/unit/plans tests/unit/shell.test.ts` and `npx playwright test tests/e2e/plans.spec.ts`. Expected: FAIL.
@@ -399,7 +412,7 @@ test("a client without an AI tier sees no notice", async ({ page }) => { /* putO
 - Produces:
   - `loadOfferState` selects `addons` too.
   - `saveAgencyOffer` upserts `addons`, and after the schema passes returns `offerSaveProblems` as field errors (no write) with the overall error "Check the highlighted fields."
-  - On each plan card, after its lines: fieldset "What this plan includes" (core modules as text "Always included"; one checkbox per other module, label the module name plus "Coming soon" for a planned one; help `OFFER_HELP.includes`) and a select "AI tier included" (None and the two tier names; help `OFFER_HELP.aiTier`). After the plans: card "Add-on prices" (one money field per non-core module, "Coming soon" beside planned ones, help `OFFER_HELP.addonPrices`) and card "AI add-on" (per tier: name, "Monthly, per client account", a checkbox per non-core module for what it includes, a whole-number cap per metric labelled with its agency label, blank for no cap; help `OFFER_HELP.aiAddon`). Read-only for admins, as today.
+  - On each plan card, after its lines: fieldset "What this plan includes" (core modules as text "Always included"; one checkbox per other module, label the module name plus "Coming soon" for a planned one; help `OFFER_HELP.includes`) and a select "AI tier included" (None and the two tier names; help `OFFER_HELP.aiTier`). After the plans: card "Add-ons" (per non-core module a monthly price and a setup fee, "Coming soon" beside planned ones, help `OFFER_HELP.addonPrices`), card "AI add-on" (per tier: display name, "Monthly, per client account", a checkbox per non-core module for what it includes, a whole-number cap per metric labelled with its agency label, blank for no cap; help `OFFER_HELP.aiAddon`) and card "Services" (per `SERVICE_KEYS` entry, labelled "Outside software connection, each system", "Connection to a gated system", "Content done for you", a monthly price and a setup fee; help `OFFER_HELP.services`). Every field is editable by owners and read-only for admins, as today.
 
 - [ ] **Step 1: Write the failing tests.**
 
@@ -410,9 +423,10 @@ test("refuses a save whose plan sells a live module it does not include", ...); 
 // tests/unit/proposals/offer-form.test.ts (added)
 test("core modules show Always included with no checkbox", ...);
 test("a planned module's checkbox says Coming soon", ...);
-test("the AI add-on shows both tiers at $50.00 and $97.00 by default", ...);
+test("with nothing saved, the page shows the approved launch prices: Starter $497.00, Growth $997.00, Complete $2,297.00, AI Plus $50.00, AI Pro $97.00", ...);
 // tests/e2e/plans.spec.ts (added; owner M, admin D)
-test("an owner unticks Calendar from Starter, puts AI Growth in Complete, lowers a cap and prices an add-on, and they stay after a reload", async ({ page }) => { /* … */ });
+test("an owner unticks Calendar from Starter, renames AI Pro, lowers a cap, prices an add-on with its setup fee and a service, and they stay after a reload", async ({ page }) => { /* … then the Audit log shows "Changed plans and prices" */ });
+test("changing a plan's price leaves an existing client's fee as it was", async ({ page }) => { /* putOnPlan + fee $497.00 on Billing; owner sets Starter to $547.00; the client's Billing still shows $497.00 and "Plan price now: $547.00" */ });
 test("an admin sees what each plan includes and the AI add-on, read-only", async ({ page }) => { /* controls disabled */ });
 ```
 
@@ -434,7 +448,7 @@ test("an admin sees what each plan includes and the AI add-on, read-only", async
 - Produces:
   - `setClientPlan(input: { client_id: number; plan_key: PlanKey; addons: ModuleKey[]; ai_tier: AiTier | null; fee: "plan" | "keep" }): Promise<ActionResult<{ client_id: number; fee_set: boolean }>>` (`"use server"`): before any call, zod refuses a core key ("Core modules are always included"), a key in either AI tier ("This comes with an AI tier, not on its own."), and any other key outside `sellableAddons(MODULES, offerSetup(offer), plan_key)` ("This module cannot be added yet."); `rpc("client_plan_set")`; `revalidatePath("/", "layout")`; errors through `dbFailure(error, "change the plan")`.
   - `setClientInternal(input: { client_id: number; internal: boolean }): Promise<ActionResult<{ client_id: number }>>`: `rpc("client_internal_set")`; `PL003` maps through `CODE_MESSAGES`; `revalidatePath("/", "layout")`.
-  - Page `/clients/<id>/settings/plan` (title "Plan"): `notFound()` unless `canManageBilling(roles, client.agency_id)`. Shows the spec §6.2 groups; the add-on list is `sellableAddons(...)` plus each planned non-core module the plan lacks, shown with "Coming soon" and no checkbox. AI add-on radio: "None" (or "Included in the plan: <tier name>" when the plan includes one) and each tier with its price. Fee radio "Set the monthly fee to the plan price ($741.00)" / "Keep the current fee ($600.00)", chosen at first by `defaultFeeChoice(current fee, the fee the old setup made)`; with no plan price: "This plan has no price yet, so the fee stays as it is." The own-account switch renders for owners only. "On now" lists each module with "Core", "In the plan", "Add-on", "AI tier", "Own account" or "Not in the plan".
+  - Page `/clients/<id>/settings/plan` (title "Plan"): `notFound()` unless `canManageBilling(roles, client.agency_id)`. Shows the spec §6.2 groups; the add-on list is `sellableAddons(...)` plus each planned non-core module the plan lacks, shown with "Coming soon" and no checkbox. AI add-on radio: "None" (or "Included in the plan: <tier name>" when the plan includes one) and each tier with its price. A tier above the plan's shows "<tier> instead of <plan's tier>: $47.00 more a month" (the difference). One-time setup: the plan's and each new add-on's setup fee, shown for billing by hand. Fee radio "Set the monthly fee to the plan price ($544.00)" / "Keep the current fee ($497.00)", chosen at first by `defaultFeeChoice(current fee, the fee the old setup made)`; with no plan price: "This plan has no price yet, so the fee stays as it is." The own-account switch renders for owners only. "On now" lists each module with "Core", "In the plan", "Add-on", "AI tier", "Own account" or "Not in the plan".
   - Billing page (owners and admins) gains "Plan price now: $X" (from `clientFeeCents`, or "No plan price yet") and "AI use this month": per metric the agency label, used and the cap ("No cap" when null; "No AI tier" when 0).
   - `AUDIT_LABELS` gains `"plan.assigned": "Changed the plan"`, `"plan.addon_added": "Added an add-on"`, `"plan.addon_removed": "Removed an add-on"`, `"plan.ai_tier_set": "Changed the AI add-on"`, `"plan.internal_set": "Changed the own-account setting"`.
   - `tests/e2e/users.ts`: `saveOffer(agencyId: number, prices: { plans?: Partial<Record<PlanKey, number>>; addons?: Partial<Record<ModuleKey, number>> }): Promise<void>` (service-role upsert of `agency_offer` from `DEFAULT_OFFER` with those prices; each priced plan's lines are set to add up to its price, as the schema requires).
@@ -452,8 +466,8 @@ test("an admin marking an own account gets the owner message", ...);   // PL003
 // tests/unit/audit/labels.test.ts (added)
 test("plan actions read in words", ...);
 // tests/e2e/plans.spec.ts (added; admin D, staff S, owner M)
-test("an admin puts a client on Growth with the lender hub add-on and AI Growth, and the fee follows the plan", async ({ page }) => { /* saveOffer: Growth $297.00, lender hub add-on $97.00; AI Growth $50.00 by default; 1 location → Billing shows $444.00; Audit log shows "Changed the plan", "Added an add-on" and "Changed the AI add-on" */ });
-test("keeping the fee is chosen at first when the fee was negotiated", async ({ page }) => { /* fee 600.00 → "Keep the current fee ($600.00)" checked */ });
+test("an admin puts a client on Starter with the lender hub add-on and AI Pro, and the fee follows the plan", async ({ page }) => { /* saveOffer: defaults plus a lender hub add-on at $97.00; 1 location → "AI Pro instead of AI Plus: $47.00 more a month"; Billing shows $641.00; Audit log shows "Changed the plan", "Added an add-on" and "Changed the AI add-on" */ });
+test("keeping the fee is chosen at first when the fee was negotiated", async ({ page }) => { /* fee 450.00 → "Keep the current fee ($450.00)" checked */ });
 test("staff see no Plan tab and get a 404 at its address", async ({ page }) => { /* "This page could not be found." */ });
 test("only an owner sees the own-account switch", async ({ page }) => { /* D: absent; M: present */ });
 ```
@@ -554,9 +568,9 @@ test("an owner on the locked page gets the Change the plan link", async ({ page 
 **Interfaces:**
 - Consumes: everything above.
 - Produces:
-  - The demo agency's offer saves the default plan contents and AI tiers; its clients: one on Starter, the custom roofing build on Growth with a priced add-on, one on Growth with AI Growth at 85% of its `ai_messages` cap (so the notice shows), and any demo client on the `ai-agency`, `funding` or `credit-repair` pack as an own account.
+  - The demo agency's offer saves `DEFAULT_OFFER` (the FR72 prices); its clients: one on Starter, the custom roofing build on Growth with a priced add-on, one on Starter with AI Plus at 85% of its `ai_messages` cap (so the notice shows), and any demo client on the `ai-agency`, `funding` or `credit-repair` pack as an own account.
   - `docs/demo.md`: one short section "Plans" saying which demo client shows what.
-  - `docs/go-live.md`, before launch: "Open Plans and prices: check what each plan includes (defaults follow GoHighLevel's sub-account features), the AI add-on's two tiers ($50.00 and $97.00, GoHighLevel's published prices) and their fair-use caps, and set the plan and add-on prices." and "After the migration: exactly three clients are own accounts, Trifecta AI Agency, Trifecta Funding and Trifecta Credit Solutions (FR70); unmark any other on its Plan tab. Every other client is on Complete with its fee kept. Move each client to its real plan on its Plan tab."
+  - `docs/go-live.md`, before launch: "Open Plans and prices: it shows the approved launch prices (docs/offers/pricing.md, FR72): Starter $497, Growth $997, Complete $2,297, AI Plus $50 and AI Pro $97 with their caps, the add-on and service prices. Where Plans and prices was saved before this shipped, a saved blank price stays blank: enter the approved price there. Any later change applies to clients put on a plan from then on; existing clients' fees stay as they are." and "After the migration: exactly three clients are own accounts, Trifecta AI Agency, Trifecta Funding and Trifecta Credit Solutions (FR70); unmark any other on its Plan tab. Every other client is on Complete with its fee kept. Move each client to its real plan on its Plan tab."
 
 - [ ] **Step 1: Write the failing check:** extend the demo test (or `tests/unit/docs` if it checks `docs/demo.md` headings) with `the demo has a client near its AI cap and an own account`.
 - [ ] **Step 2: Run** it. Expected: FAIL.
