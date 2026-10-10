@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(116);
+select plan(118);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -284,9 +284,9 @@ alter table clients disable trigger clients_timezone_check;
 update clients set timezone = 'Mars/Base' where id = (select a from fx);
 select is(pg_temp.g('2026-10-14 15:00Z') ->> 'reason', 'GATE_ERROR', 'a gate that cannot be evaluated holds (fail closed)');
 select is(pg_temp.g('2026-10-14 15:00Z') ->> 'until', '2026-10-14 15:15:00+00', 'for 15 minutes');
-select is(pg_temp.g('2026-10-14 15:00Z', purpose => 'internal') ->> 'reason', 'GATE_ERROR', 'a message the gate does not take (purpose internal) holds too');
 update clients set timezone = 'America/Chicago' where id = (select a from fx);
 alter table clients enable trigger clients_timezone_check;
+select is(pg_temp.g('2026-10-14 15:00Z', purpose => 'internal') ->> 'reason', 'GATE_ERROR', 'a message the gate does not take (purpose internal) holds too');
 -- a contact's zone is a zone name (m1): an abbreviation or an offset has no daylight saving
 select throws_ok($$update contacts set timezone = 'PST' where first_name = 'k'$$, '23514', null, 'a contact''s time zone is a zone name, not an abbreviation');
 select throws_ok($$update contacts set timezone = 'UTC+5' where first_name = 'k'$$, '23514', null, 'nor an offset');
@@ -301,6 +301,10 @@ select is(array(select z from unnest(array['EST', 'UTC', 'Etc/GMT+5', 'GMT', 'Zu
   'EST, UTC, Etc/GMT+5, GMT, Zulu and an unknown Mars/Base are not zone names');
 select is(array(select z from unnest(array['America/Chicago', 'America/Argentina/Buenos_Aires', 'Pacific/Kiritimati']) z where private.is_zone_name(z)),
   array['America/Chicago', 'America/Argentina/Buenos_Aires', 'Pacific/Kiritimati'], 'Area/Location names are, with one slash or two');
+select is(array(select z from unnest(array['Pst/8', 'Xyz/-14', 'Abc/5', 'GMT/0']) z where private.is_zone_name(z)), '{}'::text[],
+  'made-up Area/Location names that PostgreSQL would read as fixed offsets are not zone names');
+select is((select count(*) from pg_timezone_names where name ~ '/' and name !~ '^(Etc|posix|right)/' and not private.is_zone_name(name)), 0::bigint,
+  'every real Area/Location name is one');
 alter table contacts disable trigger contacts_timezone_check;
 update contacts set timezone = 'EST' where id = (select k from fx);
 alter table contacts enable trigger contacts_timezone_check;

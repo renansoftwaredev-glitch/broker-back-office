@@ -1721,8 +1721,57 @@ isOneToOne: false
 "document_request_review":
 { Args: { "p_reason": string,"p_request_id": number,"p_status": string }; Returns: undefined
                            },
+"engine_claim":
+{ Args: { "p_limit": number }; Returns: {
+              "attempt": number,
+"caused_by_event_id": number | null,
+"client_id": number,
+"contact_id": number | null,
+"created_at": string,
+"ended_at": string | null,
+"error_code": string | null,
+"first_failed_at": string | null,
+"goto_counts": NonNullable<Json>,
+"id": number,
+"job_id": number | null,
+"locked_until": string | null,
+"next_run_at": string | null,
+"node_id": string | null,
+"reentry_pending": boolean,
+"started_at": string,
+"started_by": string | null,
+"status": string,
+"subject_id": number,
+"subject_type": string,
+"test": boolean,
+"trigger_id": string | null,
+"updated_at": string,
+"vars": NonNullable<Json>,
+"version_id": number | null,
+"visit_no": number,
+"wait": NonNullable<Json>,
+"workflow_id": number
+            }[]
+                          SetofOptions: {
+        from: "*"
+        to: "enrollments"
+        isOneToOne: false
+        isSetofReturn: true
+      } },
 "engine_closed_until":
 { Args: { "p_at": string,"p_client_id": number }; Returns: string
+                           },
+"engine_contact_matches":
+{ Args: { "p_client_id": number,"p_contact_id": number,"p_filter": Json }; Returns: boolean
+                           },
+"engine_event_add":
+{ Args: { "p_client_id": number,"p_contact_id": number,"p_external_id": string,"p_kind": string,"p_payload": Json,"p_source": string,"p_subject_id": number,"p_subject_type": string }; Returns: number
+                           },
+"engine_fire_schedules":
+{ Args: { "p_limit": number }; Returns: number[]
+                           },
+"engine_match_events":
+{ Args: { "p_limit": number }; Returns: number[]
                            },
 "engine_next_fire":
 { Args: { "p_after": string,"p_params": Json,"p_tz": string }; Returns: string

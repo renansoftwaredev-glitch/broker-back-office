@@ -267,7 +267,7 @@ select lives_ok($$select enrollment_start_manual((select wm from fx), (select k 
 select throws_ok($$select enrollment_start_manual((select wm from fx), (select kc from fx))$$, '23503', null, 'a contact of another client is refused');
 reset role;  -- superuser read
 select is((select row(kind, source, subject_type, subject_id = f.k, contact_id = f.k, payload = jsonb_build_object('match', jsonb_build_object('workflow_id', f.wm), 'actor', '44444444-4444-4444-4444-444444444444'), processed_at is null)::text
-           from private.automation_events, fx f),
+           from private.automation_events, fx f where kind = 'manual'),
   '(manual,user,contact,t,t,t,t)', 'a manual start queues one manual event naming its workflow and who started it');
 select is((select action || ':' || object_id || ':' || after::text from audit_log order by id desc limit 1),
   'runs.started:' || (select wm from fx) || ':{"contact_id": ' || (select k from fx) || '}', 'a manual start is audited');
