@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(94);
+select plan(98);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -17,6 +17,8 @@ end $$;
 -- (staff with no assignment); D is an admin with no email address; O belongs to no agency. Clients A, C and FD (pack funding), back-dated one day, in America/Chicago.
 -- A: contacts k (email, transactional email consent), k2 and kn (no email); pipeline sales (new, won); deal d of k at sales/new.
 -- C: contact kc, pipeline sales, deal dc. FD: contact kf, pipeline business_funding (new, funded = won), deal dfd at new.
+-- X: texts approved through Twilio, at most 1 text a day per contact; contact kx with a number, transactional text consent, and a zone
+-- where it is 12:00-18:59 now (so the quiet window is open whenever the file runs).
 -- Every run is inserted at the node and visit its test names and leased with pg_temp.lease, as engine_claim leases it. Each workflow is
 -- on, published, with one manual trigger; a run's workflow matters only where a test says so.
 insert into auth.users (id, email) values
@@ -33,7 +35,7 @@ insert into agency_members (agency_id, user_id, role)
                      ('77777777-7777-7777-7777-777777777777', 'staff'), ('55555555-5555-5555-5555-555555555555', 'admin')) v (u, r);
 insert into clients (agency_id, name, timezone, pack_key, created_at)
   select a.id, v.n, 'America/Chicago', v.pack, now() - interval '1 day'
-  from agencies a cross join (values ('A', null), ('C', null), ('FD', 'funding')) v (n, pack);
+  from agencies a cross join (values ('A', null), ('C', null), ('FD', 'funding'), ('X', null)) v (n, pack);
 insert into client_assignments (agency_id, client_id, user_id)
   select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'A';
 
@@ -45,6 +47,16 @@ insert into contacts (client_id, first_name, email)
   join clients c on c.name = v.c;
 insert into consents (client_id, contact_id, channel, purpose, status)
   select client_id, id, 'email', 'transactional', 'granted' from contacts where first_name = 'k';
+insert into contacts (client_id, first_name, phone, timezone)
+  select c.id, 'kx', '+13125550199',
+         (select z from unnest(array['Pacific/Honolulu', 'America/Los_Angeles', 'America/New_York', 'Europe/London', 'Europe/Moscow',
+                                     'Asia/Kolkata', 'Asia/Tokyo', 'Pacific/Auckland']) z
+          where extract(hour from now() at time zone z) between 12 and 18 limit 1)
+  from clients c where c.name = 'X';
+insert into consents (client_id, contact_id, channel, purpose, status)
+  select client_id, id, 'sms', 'transactional', 'granted' from contacts where first_name = 'kx';
+insert into messaging_settings (client_id, a2p_status, a2p_provider, sms_provider, sms_per_day)
+  select id, 'approved', 'twilio', 'twilio', 1 from clients where name = 'X';
 insert into pipelines (client_id, key, name) select id, case when name = 'FD' then 'business_funding' else 'sales' end, 'Deals' from clients;
 insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind)
   select p.client_id, p.id, case when p.key = 'business_funding' and v.k = 'won' then 'funded' else v.k end, v.k, v.pos, v.kind
@@ -135,7 +147,8 @@ alter table fx
   add column sdm bigint, add column sn bigint, add column re bigint, add column rst bigint, add column rv bigint, add column rl1 bigint,
   add column rl2 bigint, add column ri bigint, add column ri2 bigint, add column rh bigint, add column rdt bigint, add column rl3 bigint,
   add column rq2 bigint, add column rq3 bigint, add column sct bigint, add column sr bigint, add column sw bigint, add column sf bigint,
-  add column rnd bigint, add column rex bigint, add column ri3 bigint, add column wsw bigint, add column srf bigint;
+  add column rnd bigint, add column rex bigint, add column ri3 bigint, add column wsw bigint, add column srf bigint, add column sl bigint,
+  add column sx bigint, add column sx2 bigint, add column kx bigint;
 update fx set
   r = pg_temp.run(w, k, 'opportunity', d, 'n_step01', 3),
   rf = pg_temp.run(wfd, kf, 'opportunity', dfd, 'n_step01'),
@@ -169,8 +182,10 @@ update fx set
   rnd = pg_temp.run(pg_temp.wf('A', 'wnd'), k, 'contact', k, 'n_wait01'),
   rex = pg_temp.run(pg_temp.wf('A', 'wex'), k, 'contact', k, 'n_mail01'),
   srf = pg_temp.run(pg_temp.wf('A', 'wsrf'), k, 'contact', k, 'n_mail01'),
+  sl = pg_temp.run(pg_temp.wf('A', 'wsl'), k, 'contact', k, 'n_mail01'),
   ri3 = pg_temp.run(pg_temp.wf('A', 'wi3'), k, 'contact', k, 'n_note01');
-update fx set wsw = pg_temp.wf('A', 'wsw');
+update fx set wsw = pg_temp.wf('A', 'wsw'), kx = (select id from contacts where first_name = 'kx');
+update fx set sx = pg_temp.run(pg_temp.wf('X', 'wsx'), kx, 'contact', kx, 'n_sms01'), sx2 = pg_temp.run(pg_temp.wf('X', 'wsx2'), kx, 'contact', kx, 'n_sms01');
 update fx set sw = pg_temp.run(wsw, k, 'contact', k, 'n_mail01');
 update enrollments set reentry_pending = true where id in ((select rq from fx), (select rq2 from fx), (select rq3 from fx));
 update enrollments set attempt = 2 where id = (select s2 from fx);
@@ -298,6 +313,21 @@ select engine_begin((select a from fx), (select srf from fx), pg_temp.lease((sel
 select engine_hold((select a from fx), (select srf from fx), pg_temp.lock((select srf from fx)), now() + interval '5 minutes', 'TRANSIENT', '{}', 1, false, true);
 select is((engine_begin((select a from fx), (select srf from fx), pg_temp.lease((select srf from fx)), 'n_mail01', 1, 'gmail', '{"channel":"email","purpose":"transactional","body":"Hi"}') ->> 'go'),
   'true', 'any hold the caller marks as a refusal (p_release) frees the step too');
+-- a step begun under an earlier lease (that executor crashed: its outcome is lost) is never freed by a later lease's hold (EN38)
+select engine_begin((select a from fx), (select sl from fx), pg_temp.lease((select sl from fx)), 'n_mail01', 1, 'gmail', '{"channel":"email","purpose":"transactional","body":"Hi"}');
+select pg_temp.lease((select sl from fx));
+select engine_hold((select a from fx), (select sl from fx), pg_temp.lock((select sl from fx)), now() + interval '1 minute', 'RATE_LIMIT', '{}', 0, false, true);
+select is((engine_begin((select a from fx), (select sl from fx), pg_temp.lease((select sl from fx)), 'n_mail01', 1, 'gmail', '{"channel":"email","purpose":"transactional","body":"Hi"}') ->> 'existing'),
+  'started', 'a hold under a later lease does not free a step an earlier lease began');
+select is((select array_agg(status order by id) from messages where enrollment_id = (select sl from fx)), array['sending'], 'so its message is never made twice');
+-- the cap (1 text a day for kx) does not count a text the provider refused
+select engine_begin(e.client_id, e.id, pg_temp.lease(e.id), 'n_sms01', 1, 'twilio', '{"channel":"sms","purpose":"transactional","body":"Hi"}')
+  from enrollments e where e.id = (select sx from fx);
+select engine_hold(e.client_id, e.id, pg_temp.lock(e.id), now() + interval '1 minute', 'RATE_LIMIT', '{}', 0) from enrollments e where e.id = (select sx from fx);
+select is((select engine_begin(e.client_id, e.id, pg_temp.lease(e.id), 'n_sms01', 1, 'twilio', '{"channel":"sms","purpose":"transactional","body":"Hi"}') ->> 'go'
+           from enrollments e where e.id = (select sx from fx)), 'true', 'a text the provider refused does not count toward the daily cap');
+select is((select engine_begin(e.client_id, e.id, pg_temp.lease(e.id), 'n_sms01', 1, 'twilio', '{"channel":"sms","purpose":"transactional","body":"Hi"}') ->> 'reason'
+           from enrollments e where e.id = (select sx2 from fx)), 'CAP_SMS', 'while the text now sending does');
 -- a step finished after its workflow was switched off: the outcome is kept, the run is not moved (EN37)
 select pg_temp.keep('sw', engine_begin((select a from fx), (select sw from fx), pg_temp.lease((select sw from fx)), 'n_mail01', 1, 'gmail', '{"channel":"email","purpose":"transactional","body":"Hi"}'));
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
