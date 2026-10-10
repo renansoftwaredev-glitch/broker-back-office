@@ -234,6 +234,9 @@ export const offerSchema: z.ZodType<AgencyOffer> = z
       const name = offer.addons.ai[key]?.name;
       if (name !== undefined) refuse(name, ["addons", "ai", key, "name"]);
     }
+    // Two tiers with one name cannot be told apart in the select or on a client's Plan tab (a name left out reads as its default).
+    const [first, second] = AI_TIERS.map((key) => (offer.addons.ai[key]?.name ?? DEFAULT_SETUP.ai[key].name).trim().toLowerCase());
+    if (first === second) issue("Give each tier its own name.", ["addons", "ai", "unlimited", "name"]);
   });
 
 // Text as typed. `recommended` is the plan key the owner marked, or "" (or absent) for none. A plan's `ai_tier` is "" for none; a blank
@@ -515,9 +518,9 @@ export function offerSaveProblems(offer: AgencyOffer, registry: ModuleRegistry):
 // A save check beside it: an AI module (one an AI tier includes) comes with the tier, so it may have a setup fee as an add-on but no monthly
 // price of its own. One entry per such price, at the form field that holds it.
 export function addonPriceProblems(offer: AgencyOffer): { path: (string | number)[]; message: string }[] {
-  const { ai } = offerSetup(offer);
+  const { ai, addon_prices } = offerSetup(offer); // the merged prices, so a seeded default (white_label $49) counts when the save omits the key
   const inTier = new Set(AI_TIERS.flatMap((tier) => ai[tier].includes));
-  return MODULE_KEYS.filter((key) => inTier.has(key) && (offer.addons.modules[key]?.monthly_cents ?? null) !== null).map((key) => ({
+  return MODULE_KEYS.filter((key) => inTier.has(key) && (addon_prices[key]?.monthly_cents ?? null) !== null).map((key) => ({
     path: ["addon_prices", key, "monthly"],
     message: "This comes with an AI tier, not on its own. Clear its monthly price; its setup fee can stay.",
   }));

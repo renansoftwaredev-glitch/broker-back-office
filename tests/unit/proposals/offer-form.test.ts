@@ -178,3 +178,16 @@ test("with nothing saved, the page shows the approved launch prices", () => {
   for (const text of ["$497.00", "$997.00", "$2,297.00"]) expect(html, text).toContain(text);
   expect(html).toContain('<option value="growth" selected="">AI Plus</option>'); // Starter comes with AI Plus
 });
+
+test("a module an AI tier includes says so on its monthly add-on price, and the field stays editable", () => {
+  const values = toOfferForm(DEFAULT_OFFER);
+  const hint = "Comes with an AI tier. Only a setup fee can be set; clear this price.";
+  const html = render(values);
+  expect(html).toContain(`<p id="addon_prices.ai_agents.monthly-hint" class="text-sm text-muted-foreground">${hint}</p>`);
+  expect(html).not.toContain('id="addon_prices.calendar.monthly-hint"');
+  expect(html).not.toContain('id="addon_prices.ai_agents.setup-hint"'); // only the monthly price carries it
+  expect(input(html, "addon_prices.ai_agents.monthly")).not.toContain('disabled=""'); // an old price can still be cleared
+  // Ticking a module into a tier gives it the hint too.
+  values.ai.unlimited.includes = ["ai_agents", "calendar"];
+  expect(render(values)).toContain(`id="addon_prices.calendar.monthly-hint"`);
+});

@@ -37,6 +37,7 @@ test("saves cents, basis points, the approved answers and the session user as up
   fake.ok("agency_offer.upsert", [{ agency_id: 1 }]);
   expect(await saveAgencyOffer({ agency_id: 1, ...form, faq: [{ question: "How long is setup?", answer: "Seven days." }] })).toEqual({ ok: true, data: { agency_id: 1 } });
   const call = fake.one("agency_offer.upsert");
+  expect(fake.calls.map((c) => c.key)).toEqual(["agency_offer.upsert"]); // the save writes the offer and nothing else: no client's fee is touched (FR69)
   expect(call.payload).toMatchObject({ agency_id: 1, annual_discount_bp: 1667, updated_by: "user-1", plans: { starter: { monthly_cents: 49_700, groups: [{ lines: [{ monthly_cents: 49_700 }] }] } },
     terms: { demo_url: "" }, faq: [{ question: "How long is setup?", answer: "Seven days." }] });
   expect(Object.keys(call.payload as object).sort()).toEqual(["addons", "agency_id", "annual_discount_bp", "faq", "guarantee", "plans", "terms", "updated_by"]);
@@ -151,4 +152,20 @@ test("a core module, an unknown module and a monthly price on an AI tier's modul
   expect(await errorsFor(changed({ addon_prices: { calendar: { monthly: "19", setup: "" } }, ai: { unlimited: tier("AI Pro", { includes: ["ai_agents", "calendar"] }) } }))).toEqual({ "addon_prices.calendar.monthly": message });
   expect(fake.all("agency_offer.upsert")).toHaveLength(0);
   expect((await saveAgencyOffer({ agency_id: 1, ...changed({ addon_prices: { ai_agents: { monthly: "", setup: "497" } } }) })).ok).toBe(true); // the seeded default
+});
+
+test("a seeded add-on price counts even when the save omits its key, and a tier needs its own name", async () => {
+  // white_label is seeded at $49 a month; a direct call that leaves it out and puts it in a tier still reads it, so it is refused.
+  const without = Object.fromEntries(Object.entries(form.addon_prices).filter(([key]) => key !== "white_label"));
+  const inTier = tier("AI Pro", { includes: ["ai_agents", "white_label"] });
+  expect(await errorsFor({ ...form, addon_prices: without, ai: { ...form.ai, unlimited: inTier } })).toEqual({
+    "addon_prices.white_label.monthly": "This comes with an AI tier, not on its own. Clear its monthly price; its setup fee can stay.",
+  });
+  // Cleared in the form (a blank entry wins over the default), the same save passes.
+  expect((await saveAgencyOffer({ agency_id: 1, ...form, addon_prices: { ...form.addon_prices, white_label: { monthly: "", setup: "297" } }, ai: { ...form.ai, unlimited: inTier } })).ok).toBe(true);
+  // Names are compared trimmed and without case; the error is on the second tier's field.
+  const dup = { "ai.unlimited.name": "Give each tier its own name." };
+  expect(await errorsFor({ ...form, ai: { ...form.ai, unlimited: tier("  ai PLUS ") } })).toEqual(dup);
+  expect(await errorsFor({ ...form, ai: { growth: tier("AI Pro"), unlimited: tier("AI Pro") } })).toEqual(dup);
+  expect((await saveAgencyOffer({ agency_id: 1, ...form, ai: { ...form.ai, unlimited: tier("AI Max") } })).ok).toBe(true);
 });

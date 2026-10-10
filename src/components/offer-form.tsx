@@ -406,6 +406,8 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
         })}
         <Section legend="Add-ons" hint={OFFER_HELP.addonPrices}>
           {OPTIONAL_MODULES.map((key) => {
+            // A module an AI tier includes is sold with the tier: the field stays editable so an old price can be cleared.
+            const withTier = AI_TIERS.some((tier) => form.ai[tier].includes.includes(key));
             const at = `addon_prices.${key}`;
             const price = form.addon_prices[key] ?? blankPrice();
             // A module nobody has priced has no entry yet: the first edit makes it.
@@ -413,7 +415,7 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
             return (
               <Row key={key} legend={withSoon(key)}>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <TextField label="Monthly price per location ($)" inputMode="decimal" autoComplete="off" {...field(`${at}.monthly`, price.monthly, (d, v) => { entry(d).monthly = v; })} />
+                  <TextField label="Monthly price per location ($)" inputMode="decimal" autoComplete="off" hint={withTier ? "Comes with an AI tier. Only a setup fee can be set; clear this price." : undefined} {...field(`${at}.monthly`, price.monthly, (d, v) => { entry(d).monthly = v; })} />
                   <TextField label="One-time setup fee ($)" inputMode="decimal" autoComplete="off" {...field(`${at}.setup`, price.setup, (d, v) => { entry(d).setup = v; })} />
                 </div>
               </Row>
