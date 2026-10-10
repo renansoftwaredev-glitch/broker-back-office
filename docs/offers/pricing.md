@@ -33,13 +33,14 @@ How to read it:
 
 Margins include our people time at $50 an hour [A] and card fees. Healthy ranges: SaaS-plus-services companies run a 72% median gross margin, pure SaaS 82% ([SaasRise, June 2026](https://saasrise.com/blog/saas-benchmark-report-2026)); niche agencies 40–75% ([Revenue Memo, Apr 2026](https://www.revenuememo.com/p/marketing-agency-statistics)). Starter and Growth sit in the SaaS band; Complete sits in the agency band because most of it is people time.
 
-### Three ways to deliver (section 6)
+### Four ways to deliver (section 6)
 
 | Option | Client pays Trifecta | Client also pays | Our margin | Recommend when |
 |---|---|---|---|---|
 | **A. Trifecta CRM** | the packages above | its own Twilio (~$31/mo for a 5-truck HVAC shop [A]) and processor | 53–79% | the module it needs is live in our app |
 | **B. Client's own GoHighLevel** (we build and maintain inside it) | build $997–$5,997 once + optional care plan $297 or $697 | GHL directly: $97/mo plan, $50 or $97 AI, phone and email usage | 50% on builds, 54–55% on care | client is on GHL already, wants to own the platform, or needs a feature we have not shipped |
 | **C. Client keeps its own software** (services only) | each service: $147–$497/mo + $197–$997 setup | its own tools | 53–76% | client is locked into ServiceTitan, Mindbody, Clio, Toast and the like, or needs one fix |
+| **D. Dedicated CRM per client** (a private copy of our code on the client's own servers, customized; FR75) | build fee + monthly retainer: **[A] — research before selling** | its own Twilio and processor; hosting on its own accounts or passed through in the retainer [A] | not set until priced; our cost from about $265/mo before custom work [computed, §6 D] | a very large client, a client that needs its data kept apart or features built only for it, or (after the HIPAA set-up) healthcare |
 
 ### Money (section 8)
 
@@ -56,7 +57,7 @@ Break-even: 8 clients cover $5,000 a month of overhead [A]; 15 cover $10,000. At
 
 **Important timing fact:** only the CRM is live today (`src/lib/proposals/modules.ts`); the inbox, calendar, website, campaigns, billing and AI receptionist are planned. Proposals already hide planned modules. Until they ship, sell option B or C; option A prices apply module by module as each goes live.
 
-**Open decisions: 14** (section 11), each with a recommended default.
+**Open decisions: 15** (section 11), each with a recommended default.
 
 ---
 
@@ -297,7 +298,7 @@ Billed like GHL bills its paid items: a flat monthly price per location, no per-
 | **Hiring pack** (applicant pipeline, application form, AI screening texts, interview booking) | $97 | $297 (3 h) | $31 | 68% | Breezy $157–$529 + $41 texting | under two-thirds of the cheapest paid applicant tool; texts ride on the client's Twilio. Employment-law review first (ROADMAP 3b) |
 | **Outside software connection** (each system: field service, booking, practice management, POS, accounting) | $97; $197 for gated systems (ServiceTitan, ABC, Encompass, Tekmetric) | $497 per system (5 h); gated systems quoted | $30; $58 | 69%; 71% | Zapier $20–$104 do-it-yourself | we build, watch and fix it; the client pays its own vendor's API tier directly |
 | **Reactivation runs** (the client's own past customers, email first; texts only to consented contacts) | $147 | $197 (2 h) | $57 | 61% | reference proposal $46.56 reactivation + $84.84 outreach (unverified, §7.8) | no cold AI outreach (consent rules) |
-| **White-label** (the client's logo, colors and business name inside the app, its own web address such as crm.theirbusiness.com, branded emails and client links; a branded mobile app later; ROADMAP row WL, FR74) | [A] — research before build | [A] — research before build | not costed | — | GHL: branded client-portal app $49/mo per account; white-label mobile app $497/mo at agency level (GHL research §7) | it goes beyond what GHL includes for a client account (FR67), so it is a paid add-on; priced once domains, email sending and app-store costs are researched. A "private copy" (separate database and servers) for very large or healthcare clients is a later premium option, not planned |
+| **White-label** (the client's logo, colors and business name inside the app, its own web address such as crm.theirbusiness.com, branded emails and client links; a branded mobile app later; ROADMAP row WL, FR74) | [A] — research before build | [A] — research before build | not costed | — | GHL: branded client-portal app $49/mo per account; white-label mobile app $497/mo at agency level (GHL research §7) | it goes beyond what GHL includes for a client account (FR67), so it is a paid add-on; priced once domains, email sending and app-store costs are researched. A private copy (separate database and servers) is delivery option D (§6, FR75) |
 
 **GHL paid items we mirror later, at GHL's price, when built:** branded client-portal app $49/mo, WhatsApp $10/mo (Meta's usage paid by the client), HIPAA $297/mo (with the healthcare cell). **Not mirrored:** workflow premium actions and Workflow Pro (automations are whole in every package), dedicated email IP (email runs on the client's own sender), phone and email resale (bring-your-own).
 
@@ -356,6 +357,36 @@ Standalone prices are higher than add-on prices because each carries its own con
 **Recommend C when:** the client will not leave a system of record (ServiceTitan, Mindbody, ABC, Clio, Encompass, Toast, an insurance AMS: "connect, don't replace", ROADMAP #10); a low-ticket business needs one fix; or as a first sale that grows into A.
 
 **Before our receptionist ships:** a standalone receptionist would need a voice platform on our account. On Retell (about $0.10–$0.13/min all-in, `starter/delivery-stack.md`) the typical 800 minutes cost $80–$104 and the margin at $297 falls to about 35–43%. Building it inside the client's GHL (option B) keeps our cost to people time.
+
+### D. A dedicated CRM per client (approved 2026-10-10, FR75)
+
+**What it is:** a private copy of Trifecta's code running on the client's own servers: its own Supabase project, its own Vercel project, its domain and branding, customized with features built just for it. Built from our code, not from scratch, so every copy starts with the CRM, the industry pack and whatever modules are live. It needs an instance manager that does not exist yet (ROADMAP row DC): create a copy, roll out each update and database migration to every copy, and run per-copy backups and monitoring.
+
+**Default terms [A]:** Trifecta keeps the code and licenses it to the client; the client owns its data and can export it any time; handing over the source code is a priced option.
+
+**What one copy costs (sourced prices, §2.1):**
+
+| Item | Price | Source |
+|---|---|---|
+| Supabase Pro, one organization per copy | $25/mo, including $10 compute credit (covers a Micro instance); Small $15, Medium $60, Large $110 | [supabase.com/pricing](https://supabase.com/pricing) |
+| Vercel Pro, one team per copy | $20/mo plan, $20/mo per developer seat, $20 usage credit | [vercel.com/pricing](https://vercel.com/pricing) |
+| System email (logins, alerts) | Resend Pro $20/mo, or the client's own sender at $0 | [resend.com/pricing](https://resend.com/pricing) |
+| Healthcare copy | Supabase Team $599/mo + HIPAA add-on; Vercel HIPAA add-on $350 (§2.1, `docs/research/cross-cutting/compliance-and-hosting.md`) | same pages |
+| People time | $50 an hour our cost; $125 an hour charged for work beyond included hours (§2.4, decision 8, approved) | [A], approved |
+
+| Our monthly cost per copy [computed] | Low | Typical |
+|---|---|---|
+| Hosting: Supabase Pro (Micro) + Vercel plan and one seat + system email | $25 + $40 + $0 = $65 | $25 + $15 Small compute (before the $10 credit) + $40 + $20 = $100 |
+| Upkeep: roll out updates and migrations, check backups and monitoring, security patches, dedicated support [A: 4 h low, 8 h typical] | $200 | $400 |
+| **Total before custom feature work** | **$265** | **$500** |
+
+**One-time build [A]:** provision the copy, domain and branding, migrations, data import and the first custom features. Without custom features about 20 hours ($1,000 our cost) [A]; custom features by scope, charged at $125 an hour (§2.4).
+
+**Price: [A] — research before selling.** Research first: what instance-manager tooling costs to build and run, whether hosting sits on the client's accounts or ours, Supabase's backup and point-in-time-recovery add-on prices, and what dedicated-CRM agencies charge.
+
+**Against the gym reference proposal (§7.8):** its Option A charges $240 for hosting and $298.78 for engineering and support, **$538.78 per location per month**, before the $97.50 payment security and $112.50 training lines. Our cost for a dedicated copy is $265–$500 a month before custom work, so a retainer in the reference's range would leave little margin at the typical cost; option D is priced per client after research, not copied from it.
+
+**Recommend D when:** the client is very large or multi-location and wants its own system; it needs its data kept apart from other clients; it needs features built only for it; or it is a healthcare client once the HIPAA set-up exists. Otherwise option A is cheaper for the client and for us.
 
 ### Per-industry delivery notes
 
@@ -556,3 +587,4 @@ Benchmarks: [SaasRise, June 2026](https://saasrise.com/blog/saas-benchmark-repor
 12. **The gym reference proposal:** do not match $4,660; quote $2,346 (full overhaul) and $741 (growth foundation), leading with $741 for single gyms. Recommended: yes.
 13. **First client of a new business type:** Trifecta carries the 20–40 hours of writing its overlay. Recommended: yes, building overlays in the research's rank order.
 14. **Gated vendor API fees** (ServiceTitan API add-on, NexHealth, Mindbody calls, ABC's monthly fee). Recommended: the client pays its vendor directly; where only a partner can pay, the cost goes into the $197 gated-connection price, never as a usage line.
+15. **Option D, the dedicated CRM per client** (approved as an option 2026-10-10, FR75): its build fee, retainer, terms and whether hosting sits on the client's accounts or is passed through. Recommended: no quote until the instance manager is specified and the research in §6 D is done; keep the default terms (we keep and license the code, the client owns and can export its data, source handover priced apart).
