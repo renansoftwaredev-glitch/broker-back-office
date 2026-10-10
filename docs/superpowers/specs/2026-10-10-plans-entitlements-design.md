@@ -17,7 +17,7 @@ Binding rulings (Renan, 2026-10-10), restated so this spec stands alone:
 - **FR68.** "Anything GHL has people paying for is fine, we do it just like them." Paid add-ons are what GoHighLevel charges sub-accounts for, billed the way GoHighLevel bills them, plus Trifecta's own extras. Bring-your-own provider accounts stay the default; a resold phone and email service like GoHighLevel's own is a possible later paid option (§2, Out).
 - **EN28 item 15 (overridden by FR68).** AI features are a paid add-on mirroring GoHighLevel's AI add-on pricing ($50 and $97 per client account) with a monthly cap, on Trifecta's own AI key; a client without the add-on gets no AI.
 - **FR69 (Renan's answers, 2026-10-10).** The AI add-on is billed as GoHighLevel bills its AI add-on: flat monthly per client account, in the two tiers GR publishes, each with a fair-use monthly cap rather than a per-unit charge, unless GoHighLevel charges per unit for that item. The other answers are in §17.
-- **FR70.** Trifecta's own accounts are three: Trifecta AI Agency (the agency's own client account), Trifecta Funding and Trifecta Credit Solutions. All three get the own-account flag at launch: every module and the AI add-on on, no limits. Funding and credit client-facing copy still shows only "Trifecta Funding" or "Trifecta Credit Solutions", with no "AI" in it.
+- **FR70.** Trifecta's own accounts are three: Trifecta AI Agency (the agency's own client account), Trifecta Funding and Trifecta Credit Solutions. All three get the own-account flag: every module and the AI add-on on, no limits. Trifecta Funding and Trifecta Credit Solutions get it from the launch backfill; an owner marks Trifecta AI Agency on its Plan tab at go-live, because the `ai-agency` pack can also be sold to marketing-agency clients (PL6). Funding and credit client-facing copy still shows only "Trifecta Funding" or "Trifecta Credit Solutions", with no "AI" in it.
 - **FR72.** Renan approved every recommendation in PR "for now, with the option to change it": Starter $497 a month with AI Plus included, Growth $997, Complete $2,297; setup fees by business type; the AI tiers shown to clients as "AI Plus" ($50) and "AI Pro" ($97), internal keys unchanged, AI Pro capped at 5,000 written replies and 1,500 receptionist minutes a month; the add-on prices; annual prepay at 2 months free on the monthly fee. These are the seeded defaults (§5.3). Every price, cap, inclusion and display name stays editable on Plans and prices by owners, every edit is audited, and no edit changes an existing client's fee (FR69).
 - **FR73.** AI tiers and add-ons bill per location, the same as the packages: a GoHighLevel sub-account is one location, so per location mirrors GoHighLevel's per-sub-account billing. The AI caps are per location too. This replaces "per client account" in EN28 and FR69 above.
 - **Corrections (Renan, 2026-10-10).** The audit tool is internal only: Trifecta audits prospects with it and clients never get it, so it is not a plan module, like Agency HQ and the proposal generator. Each plan's contents (which modules, which limits) are fully configurable in settings: no code wires which modules are base and which are paid beyond FR62.
@@ -205,7 +205,7 @@ The New client form gains a required Plan field, Starter chosen at first [A, Dec
 
 ### 6.4 Own accounts (FR61, FR69, FR70)
 
-At launch, every client on the `ai-agency`, `funding` or `credit-repair` pack becomes an own account: Trifecta AI Agency, Trifecta Funding and Trifecta Credit Solutions. Today those packs hold only Trifecta's three accounts; the go-live check confirms that exactly these three carry the flag [A]. An owner, and only an owner, may mark or unmark any client. An own account has every module and the AI add-on on; its AI usage is counted but never capped; its plan, add-ons and AI tier are kept and ignored while the flag is on.
+At launch, every client on the internal `funding` or `credit-repair` pack becomes an own account: Trifecta Funding and Trifecta Credit Solutions. The `ai-agency` pack can be sold to marketing-agency clients, so it never makes an own account; an owner marks Trifecta AI Agency with `client_internal_set` at go-live (PL6). The go-live check confirms that exactly these three carry the flag [A]. An owner, and only an owner, may mark or unmark any client. An own account has every module and the AI add-on on; its AI usage is counted but never capped; its plan, add-ons and AI tier are kept and ignored while the flag is on.
 
 This feature adds no copy that a funding or credit client reads: the locked page and the usage notice are seen only by people working in the account, and an own account never sees either. Funding and credit client-facing copy keeps F's rule 12: it names only "Trifecta Funding" or "Trifecta Credit Solutions", never "AI".
 
@@ -303,7 +303,7 @@ A prospect accepts by reply or booking (PG §2), so a person records which optio
 
 - **Downgrade** (another plan, an add-on or AI tier removed, the own-account flag off): nothing is deleted. Rows stay and RLS hides them; writes are refused; nav items hide; pages lock; public pages answer 404; workflow steps that need the module fail visibly; jobs skip the client. **Upgrade** brings everything back as it was.
 - **Exports:** today's CSV and GHL exports hold core data only and are unchanged; a module's own export follows its gate.
-- **Launch:** one idempotent backfill marks every `ai-agency`, `funding` and `credit-repair` client as an own account (Trifecta AI Agency, Trifecta Funding, Trifecta Credit Solutions; FR70) and puts every other existing client on Complete, fee kept (FR69); each row writes `plan.assigned` with no actor (the system). An agency with no saved offer reads the defaults, so nothing built today disappears.
+- **Launch:** one idempotent backfill marks every `funding` and `credit-repair` client as an own account (Trifecta Funding, Trifecta Credit Solutions; FR70), and an owner marks Trifecta AI Agency at go-live (PL6) and puts every other existing client on Complete, fee kept (FR69); each row writes `plan.assigned` with no actor (the system). An agency with no saved offer reads the defaults, so nothing built today disappears.
 
 ## 13. Data
 
@@ -344,7 +344,7 @@ Functions: `private.default_setup()`, `private.offer_setup(bigint)`, `private.cl
 ## 17. Renan's answers and the decisions left
 
 Answered 2026-10-10 (FR69, FR70, FR72), now part of the design above:
-- Existing clients go on Complete at launch with their fees unchanged; Trifecta AI Agency, Trifecta Funding and Trifecta Credit Solutions become own accounts (§12, FR70).
+- Existing clients go on Complete at launch with their fees unchanged; Trifecta Funding and Trifecta Credit Solutions become own accounts, and an owner marks Trifecta AI Agency (§12, FR70, PL6).
 - Price edits on Plans and prices never change existing clients' fees; the Billing tab shows the gap (§10).
 - The own-account flag is set by owners only, on any client (§6.4).
 - AI tiers and add-ons are flat monthly prices per location, and the AI caps are per location (§5.1, §7.2, §10, FR73).
