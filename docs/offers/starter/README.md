@@ -33,13 +33,17 @@ What that means for a 5-truck HVAC shop with 500 calls a month [assumption]: bet
 5. **Owner reports.** A text summary after every AI call, and a monthly scorecard: calls answered, after-hours calls, bookings, emergency transfers, text speed.
 6. **Done-for-you setup in 7 days.** We write the call script with you, register your business for texting, connect your calendar, and test it with you before it goes live ([onboarding-checklist.md](onboarding-checklist.md)).
 
-Included usage: up to **1,500 AI call minutes and 2,000 text segments per location per month** [assumption; a typical shop uses about 800 minutes and 800 segments, see [delivery-stack.md](delivery-stack.md)]. Above that we tell you before billing anything.
+**Texts and calls run on your own phone account.** Your business connects its own Twilio account and pays Twilio directly at Twilio's rates: about **$31 a month** for a typical 5-truck shop (number, call minutes, recording, texts and the texting-registration fee; [pricing.md §2.6](../pricing.md) [computed]). We register it for business texting with you. We never bill per text, call or minute.
 
-Not in Starter (these are Growth): estimate follow-up, maintenance-plan renewals, review requests, reactivation of old customers, lead-source tracking, two-way sync with your field-service software.
+**AI Plus is included:** up to **1,500 written replies and drafts and 300 receptionist minutes a month**. A call-heavy shop adds **AI Pro** (up to 5,000 replies and 1,500 minutes) for **$47 more a month**; a typical 5-truck shop answers about 800 minutes a month [assumption, [delivery-stack.md](delivery-stack.md) §5], so it takes AI Pro: $544 + about $31 to Twilio = **about $575 a month all-in** ([pricing.md §4](../pricing.md)). At the monthly limit nothing is billed: written replies pause until the 1st and calls go to your usual line.
+
+Not in Starter (these are Growth or Complete): lead-to-paid-job tracking, the money-left-on-the-table scan and two-way sync with your field-service software (Growth); reactivation of old customers, content done for you and getting found in search (Complete). Review requests, reminders and estimate follow-up come with every package as each one goes live.
 
 ## Price
 
-**$497 per location per month + $497 one-time setup per location.** Month-to-month after the pilot, 30 days' notice to cancel.
+**$497 per location per month + $497 one-time setup per location.** Month-to-month after the pilot, 30 days' notice to cancel. AI Pro adds $47 a month. Annual prepay: 2 months free; setup is not discounted. (Approved by Renan on 2026-10-10 with the rest of [pricing.md](../pricing.md), for now and open to change.)
+
+This price is delivery option A, on the Trifecta CRM. While a client is served inside its own GoHighLevel account instead (option B), it pays GoHighLevel directly and pays us a one-time build ($1,497 at Starter level) and an optional care plan ($297 or $697 a month); option C sells a single service such as the receptionist on its own ([delivery-stack.md](delivery-stack.md), [pricing.md §6](../pricing.md)).
 
 | Benchmark | Figure | Source |
 |---|---|---|
@@ -49,7 +53,7 @@ Not in Starter (these are Growth): estimate follow-up, maintenance-plan renewals
 | What agencies charge for an AI booking agent (inbound plus calendar and CRM booking) | $2,500–$4,000 setup + $450–$650/mo | [Ciela](https://ciela.ai/blogs/how-much-to-charge-for-ai-voice-agent) (vendor) |
 | Self-serve AI receptionists the owner might compare | $25–$899/mo; "most small businesses pay $109–$299/month" for 24/7 coverage with booking | [AgentZap](https://agentzap.ai/blog/ai-receptionist-pricing-complete-cost-guide-2025) (vendor) |
 | What $1M–$3M HVAC firms already pay agencies | $1,000–$2,500/mo | [SaaS Hero](https://www.saashero.net/google-ppc/digital-marketing-field-service-agencies/) (agency) |
-| Our cost to deliver | About $165/mo, about 67% gross margin | [delivery-stack.md](delivery-stack.md) [computed] |
+| Our cost to deliver on the Trifecta CRM | $103/mo, 79% gross margin; with AI Pro $133 at $544, 76% | [pricing.md §2.7, §4](../pricing.md) [computed] |
 
 Why this price: $497 is the top of the report's Starter band and matches the HVAC pack. It is about 10% above Ciela's no-booking receptionist range and at the low end of Ciela's booking-agent range ($450–$650), and it also includes text-back and web-lead replies. The $497 setup is far below the $1,500–$2,500 market so the pilot is an easy yes. It is a half to a fifth of what these owners already pay marketing agencies.
 
@@ -92,9 +96,9 @@ The rules that follow from it (from the [report](../../../reports/Industry%20pac
 
 ## Delivery now, our platform later
 
-We deliver Starter today on GoHighLevel (GHL) Voice AI and Conversation AI, inside one GHL sub-account per location ([delivery-stack.md](delivery-stack.md)). When our own platform is ready, we move each client over. We will ask each client's permission and do the move for them. We keep data in the field names our industry pack uses ([_shared.md](../../research/industries/job-estimate/_shared.md)) so the move is a straight copy. GHL has no native export of conversation history ([HighLevel Ideas](https://ideas.gohighlevel.com/conversations/p/conversation-history)), so the migration pulls it through the API.
+Trifecta has no GoHighLevel (GHL) agency account. Until our own receptionist ships, we deliver Starter with GHL Voice AI and Conversation AI inside the client's own GHL account (option B), or as a single service (option C) ([delivery-stack.md](delivery-stack.md)). When our own platform is ready, we move each client over. We will ask each client's permission and do the move for them. We keep data in the field names our industry pack uses ([_shared.md](../../research/industries/job-estimate/_shared.md)) so the move is a straight copy. GHL has no native export of conversation history ([HighLevel Ideas](https://ideas.gohighlevel.com/conversations/p/conversation-history)), so the migration pulls it through the API.
 
-Upgrade path: Starter → Growth ($1,497/mo + $2,500 setup) adds estimate follow-up, renewals, reviews and lead-source tracking → Complete ($2,997/mo + $5,000 setup) adds maintenance-plan billing and done-for-you campaigns (prices from [hvac.md](../../research/industries/job-estimate/hvac.md), inference).
+Upgrade path: Starter → Growth ($997/mo + $1,497 setup for HVAC and plumbing) adds AI Pro, lead-to-paid-job tracking, the monthly money-left-on-the-table scan with a review call, 2 outside software connections and 3 hours of changes a month → Complete ($2,297/mo + $2,997 setup) adds content done for you, getting found in Google and AI search, the hiring pack, reactivation runs, a third connection and 6 hours of done-for-you work a month, with same-day support (approved 2026-10-10, [pricing.md §4, §7.1](../pricing.md)).
 
 ## Files in this kit
 
