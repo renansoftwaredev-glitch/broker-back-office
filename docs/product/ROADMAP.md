@@ -1,6 +1,6 @@
 # Trifecta Product Roadmap
 
-Last updated: 2026-10-08 (agency side, Claude, audits, content, get found, demo)
+Last updated: 2026-10-10 (row 4c: workflow builder later items); 2026-10-08 (agency side, Claude, audits, content, get found, demo)
 
 Goal: be better than GoHighLevel for the niches we serve, starting with HVAC, plumbing, roofing and law firms. We win on focus, not breadth: built-in industry packs, AI at the center, clean data, built-in compliance, ROI proof, and predictable pricing.
 
@@ -32,6 +32,7 @@ Order from 2026-10-08 (Renan): design pass (1c), then Agency HQ (1d), then the P
 | 3 | Conversations inbox + AI receptionist + instant text-back | Not started |
 | 3b | Hiring pack (gap G1): applicant pipeline, application form, AI screening texts, interview booking | Approved to follow #3 (Renan, 2026-10-08); employment-law review first |
 | 4 | Automation engine (workflows) + integrations hub (connectors) + custom objects | Spec approved 2026-10-09 (`docs/superpowers/specs/2026-10-09-automation-engine-design.md`), connectors widened the same day to every group (E1–E10, see the spec's scope addition); builds right after the Proposal Generator |
+| 4c | Workflow builder, later items (automation plan `docs/superpowers/plans/2026-10-09-automation-engine.md`, Amendments 2026-10-10 B4, B7, B14): a custom-request webhook step (GET, PUT and DELETE, custom auth headers, the response saved for later steps; needs a change to engine spec §11, which stores the status only); "mark as read" from a workflow, once the inbox exists (#3); adding deals to a workflow in bulk, with the deal bulk bar (1a Task 34) | Later (ruled 2026-10-10) |
 | 5 | Campaigns: reminders, reactivation, reviews, AI campaign builder (built on #4) | Not started |
 | 6 | Reporting and attribution dashboard | Not started |
 | 7 | Website and intake forms | Not started |
