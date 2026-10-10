@@ -422,7 +422,7 @@ select is(
                                  'vault_documents', 'vault_values', 'vault_access_log', 'authorizations', 'submissions', 'deal_fees', 'commissions',
                                  'commission_events', 'workflow_versions', 'enrollments', 'step_runs', 'enrollment_events', 'messages',
                                  'connections') then 'SELECT'
-              when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts') then 'INSERT,SELECT'
+              when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows',
                                  'messaging_settings')
                 then 'INSERT,SELECT,UPDATE'

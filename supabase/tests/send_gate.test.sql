@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(84);
+select plan(106);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -14,11 +14,12 @@ do $$ begin
 end $$;
 
 -- Messaging tables and the send gate (Task 5). Fixtures (superuser; rolled back at the end):
--- M = owner of agency 1   S = staff of agency 1, assigned to A   O = outsider (member of no agency)
+-- M = owner of agency 1   S = staff of agency 1, assigned to A   S0 = staff of agency 1, assigned to no client   O = outsider
 -- Every client is in America/Chicago and back-dated one day (audit_settings skips a client made in the same transaction, EF10).
 --   A: texts through Twilio, A2P approved for Twilio; a yearly closed range Dec 31 - Jan 1; workflows W (contact.created) and
 --      WC (call.ended). Contacts k (Chicago; SMS for both purposes and transactional email granted), u (no zone), ak (no zone, a 907
---      number), k2 (texted STOP; deleted and re-created below), n (no consent at all).
+--      number), k2 (texted STOP; deleted and re-created below), n (no consent at all), guam / pr / uk (no zone; Guam, Puerto Rico
+--      and UK numbers), np (no phone number).
 --   F: pack funding, texts through GHL, A2P approved for GHL; fk (a deal) and fn (no deal).
 --   R: pack credit-repair, texts through Twilio, A2P approved for Twilio; rk (a deal).
 --   X: scratch client for status_only_sms, no sending rules saved; xk.
@@ -26,11 +27,13 @@ end $$;
 insert into auth.users (id) values
   ('11111111-1111-1111-1111-111111111111'),
   ('33333333-3333-3333-3333-333333333333'),
-  ('44444444-4444-4444-4444-444444444444');
+  ('44444444-4444-4444-4444-444444444444'),
+  ('77777777-7777-7777-7777-777777777777');
 insert into agencies (name) values ('agency-1');
 insert into agency_members (agency_id, user_id, role)
   select a.id, v.u::uuid, v.r from agencies a,
-    (values ('11111111-1111-1111-1111-111111111111', 'owner'), ('44444444-4444-4444-4444-444444444444', 'staff')) v (u, r);
+    (values ('11111111-1111-1111-1111-111111111111', 'owner'), ('44444444-4444-4444-4444-444444444444', 'staff'),
+            ('77777777-7777-7777-7777-777777777777', 'staff')) v (u, r);
 insert into clients (agency_id, name, timezone, pack_key, created_at)
   select a.id, v.n, 'America/Chicago', v.p, now() - interval '1 day'
   from agencies a, (values ('A', null), ('F', 'funding'), ('R', 'credit-repair'), ('X', null)) v (n, p);
@@ -43,6 +46,10 @@ insert into contacts (client_id, first_name, phone, timezone)
     ('A', 'ak', '+19075550125', null),
     ('A', 'k2', '+12125550126', 'America/Chicago'),
     ('A', 'n', '+12125550127', 'America/Chicago'),
+    ('A', 'guam', '+16715550101', null),
+    ('A', 'pr', '+17875550102', null),
+    ('A', 'uk', '+442079460958', null),
+    ('A', 'np', null, 'America/Chicago'),
     ('F', 'fk', '+12125550201', 'America/Chicago'),
     ('F', 'fn', '+12125550202', 'America/Chicago'),
     ('R', 'rk', '+12125550301', 'America/Chicago'),
@@ -151,6 +158,14 @@ select is(pg_temp.gu('2026-10-18 18:00Z') ->> 'until', '2026-10-18 19:00:00+00',
 select is(pg_temp.ga('2026-10-14 18:00Z') ->> 'reason', 'ZONE_NEEDED', 'an unknown 907 number holds with ZONE_NEEDED');
 select is(pg_temp.ga('2026-10-14 18:00Z') - 'first_sms', '{"decision": "hold", "reason": "ZONE_NEEDED", "until": "2026-10-15 18:00:00+00", "fallback": "task"}',
   'it holds 24 hours and asks for a task to set the zone');
+select is(pg_temp.gate((select a from fx), (select id from contacts where first_name = 'guam'), 'sms', '2026-10-14 18:00Z') ->> 'reason', 'ZONE_NEEDED',
+  'an unknown zone with a Guam number holds for a zone (EN30)');
+select is(pg_temp.gate((select a from fx), (select id from contacts where first_name = 'pr'), 'sms', '2026-10-14 18:00Z') ->> 'reason', 'ZONE_NEEDED',
+  'an unknown zone with a Puerto Rico number holds for a zone (EN30)');
+select is(pg_temp.gate((select a from fx), (select id from contacts where first_name = 'uk'), 'sms', '2026-10-14 18:00Z') ->> 'reason', 'ZONE_NEEDED',
+  'an unknown zone with a number outside +1 holds for a zone (EN30)');
+select is(pg_temp.gate((select a from fx), (select id from contacts where first_name = 'np'), 'sms', '2026-10-14 15:00Z') - 'first_sms',
+  '{"decision": "block", "reason": "NO_PHONE", "fallback": "email"}', 'a text to a contact with no phone number blocks and offers email');
 
 -- ---------------------------------------------------------------- consent
 -- consent history: granted (older), revoked (newer)
@@ -247,12 +262,29 @@ insert into messages (client_id, contact_id, channel, direction, purpose, kind, 
   select a, k, 'email', 'out', 'transactional', 'chase', 'sent', '2026-10-14 13:00Z' from fx;
 select is(pg_temp.g('2026-10-14 15:00Z', kind => 'chase') ->> 'reason', 'CAP_CHASE', 'one chase message per day');
 select is(pg_temp.g('2026-10-14 15:00Z') ->> 'first_sms', 'false', 'first_sms turns false after one SMS');
+-- the -1 h marketing text failed; another run committed one 1 s after this send's transaction began (the engine's p_at is now())
+update messages set status = 'failed' where purpose = 'marketing' and created_at = '2026-10-14 14:00Z';
+insert into messages (client_id, contact_id, channel, direction, purpose, status, created_at)
+  select a, k, 'sms', 'out', 'marketing', 'sending', '2026-10-14 15:00:01Z' from fx;
+select is(pg_temp.g('2026-10-14 15:00Z', purpose => 'marketing') ->> 'reason', 'CAP_MARKETING', 'a counted message with created_at = p_at + 1 s still holds');
 
 -- ---------------------------------------------------------------- fail closed
--- contacts.timezone = 'Mars/Base'
-update contacts set timezone = 'Mars/Base' where id = (select k from fx);
+-- clients.timezone = 'Mars/Base': a row from before the client zone check, which the closed-day clock cannot read (a contact's unknown
+-- zone no longer fails: it counts as unknown, below)
+alter table clients disable trigger clients_timezone_check;
+update clients set timezone = 'Mars/Base' where id = (select a from fx);
 select is(pg_temp.g('2026-10-14 15:00Z') ->> 'reason', 'GATE_ERROR', 'a gate that cannot be evaluated holds (fail closed)');
 select is(pg_temp.g('2026-10-14 15:00Z') ->> 'until', '2026-10-14 15:15:00+00', 'for 15 minutes');
+update clients set timezone = 'America/Chicago' where id = (select a from fx);
+alter table clients enable trigger clients_timezone_check;
+-- a contact's zone is a zone name (m1): an abbreviation or an offset has no daylight saving
+select throws_ok($$update contacts set timezone = 'PST' where first_name = 'k'$$, '23514', null, 'a contact''s time zone is a zone name, not an abbreviation');
+select throws_ok($$update contacts set timezone = 'UTC+5' where first_name = 'k'$$, '23514', null, 'nor an offset');
+-- a contact row from before that check
+alter table contacts disable trigger contacts_timezone_check;
+update contacts set timezone = 'UTC+5' where id = (select k from fx);
+alter table contacts enable trigger contacts_timezone_check;
+select is(pg_temp.g('2026-10-14 15:00Z') ->> 'until', '2026-10-14 16:00:00+00', 'a zone that is not a zone name counts as unknown (opens at 12:00 ET)');
 update contacts set timezone = 'America/Chicago' where id = (select k from fx);
 
 -- ---------------------------------------------------------------- owner M (aal2): the sending rules
@@ -269,6 +301,9 @@ select throws_ok($$insert into messages (client_id, contact_id, channel, directi
   'members do not write messages');
 reset role;
 select is((select action from audit_log order by id desc limit 1), 'settings.messaging_settings.update', 'an admin''s change to the quiet window is audited');   -- superuser read (client A back-dated, EF10)
+update messaging_settings set quiet_start = '18:30', sunday_start = '18:30' where client_id = (select a from fx);
+select is(pg_temp.gu('2026-10-14 23:00Z') ->> 'reason', 'ZONE_NEEDED', 'a window too narrow to overlap across the continent holds an unknown zone for a zone');
+update messaging_settings set quiet_start = '10:00', sunday_start = '12:00' where client_id = (select a from fx);
 
 -- ---------------------------------------------------------------- S, aal2 / O, aal2
 set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
@@ -280,10 +315,29 @@ set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","a
 set local role authenticated;
 select throws_ok($$select send_gate_preview((select a from fx), (select k from fx), 'sms', 'transactional', null, null)$$, '42501', null, 'not without MFA');
 reset role;
+set local request.jwt.claims = '{"sub":"77777777-7777-7777-7777-777777777777","aal":"aal2"}';
+set local role authenticated;
+select throws_ok($$select send_gate_preview((select a from fx), (select k from fx), 'sms', 'transactional', null, null)$$, '42501', null,
+  'staff of the agency not assigned to the client cannot preview');
+reset role;
 set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select send_gate_preview((select a from fx), (select k from fx), 'sms', 'transactional', null, null)$$, '42501', null, 'an outsider cannot');
 reset role;
+
+-- ---------------------------------------------------------------- consents are append-only for members (EN31)
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local role authenticated;
+select throws_ok($$update consents set status = 'granted' where status = 'revoked'$$, '42501', null, 'a member cannot turn a revoke into a grant');
+select throws_ok($$delete from consents where status = 'revoked'$$, '42501', null, 'a member cannot delete a revoke');
+select throws_ok($$insert into consents (client_id, contact_id, channel, purpose, status, captured_at)
+                   select a, k, 'sms', 'transactional', 'granted', now() + interval '1 day' from fx$$, '23514', null,
+  'a member cannot date a grant in the future');
+select lives_ok($$insert into consents (client_id, contact_id, channel, purpose, status) select a, k, 'sms', 'transactional', 'revoked' from fx$$,
+  'a member records a revoke');
+select isnt_empty($$delete from contacts where first_name = 'pr' returning id$$, 'a member still deletes a contact (its consents go with it)');
+reset role;
+select is(pg_temp.g('2026-10-14 15:00Z') ->> 'reason', 'OPTED_OUT', 'the gate blocks after the revoke');
 
 -- ---------------------------------------------------------------- redaction (EN4, EN14)
 select is((select body from messages where id = (select md from fx)), 'Upload here: [document link]', 'a stored body never keeps a /d/ token');
@@ -319,6 +373,13 @@ begin
 end $$;
 select cmp_ok(pg_temp.redact_ms(repeat('pay 4111 1111 1111 1111 ok, ssn 123-45-6789; ', 2000)), '<', 1000::numeric,
   'a 94 KB body holding 4,000 numbers is masked in under a second');
+insert into messages (client_id, contact_id, channel, direction, purpose, status, provider, provider_id, body)
+  select a, k, 'sms', 'in', null, 'received', 'test', 'ml', 'see x.test/d/' || repeat('Ab3_-', 8) || 'xyz or https://login.test/?next=https%3A%2F%2Fx.test%2Fd%2F'
+         || repeat('Ab3_-', 8) || 'xyz and %2Fp%2F' || repeat('Zz9-_', 8) || 'abc' from fx;
+select is((select body from messages where provider_id = 'ml'), 'see [document link] or https://login.test/[document link] and [proposal link]',
+  'a link with no scheme, or with its slashes encoded, keeps no token');
+select cmp_ok(pg_temp.redact_ms(repeat('a', 50000) || repeat('x.test%2Fd%2F' || repeat('A', 42) || ' https://x.test/d/' || repeat('B', 42) || ' ', 1000)),
+  '<', 1000::numeric, 'a long body full of near-miss links is read in under a second');
 select is(private.mask_sensitive('SSN 123-45-6789, call +4111 1111 1111 1111'), 'SSN [number removed], call +4111 1111 1111 1111',
   'digits after a "+" are a phone number, as in the import check');
 
@@ -344,14 +405,26 @@ reset role;
 select is((select count(*) from vault.secrets where name like 'conn\_%'), 0::bigint, 'deleting a connection deletes its secret');
 select throws_ok($$insert into connections (client_id, provider, vault_secret_name) select a, 'google', 'conn_google_' || f from fx$$, '23514', null,
   'a connection names only its own client''s secret');
+set local role service_role;
+select isnt(connection_secret_store((select a from fx), 'conn_twilio_' || (select a from fx), 'tok-2'), null, 'the engine stores a second secret');
+insert into connections (client_id, provider, status, vault_secret_name) select a, 'twilio', 'connected', 'conn_twilio_' || a from fx;
+update connections set vault_secret_name = null, status = 'pending' where provider = 'twilio';
+reset role;
+select is((select count(*) from vault.secrets where name like 'conn\_%'), 0::bigint, 'clearing a connection''s secret name deletes the secret');
+set local role service_role;
+select isnt(connection_secret_store((select a from fx), 'conn_twilio_' || (select a from fx), 'tok-3'), null, 'and a third, the row not naming it yet');
+delete from connections where provider = 'twilio';
+reset role;
+select is((select count(*) from vault.secrets where name like 'conn\_%'), 0::bigint, 'deleting a connection deletes its secret even when the row does not name it');
 
 -- ---------------------------------------------------------------- functions and triggers
 select is((select array_agg(has_function_privilege(r, p.oid, 'execute'))
            from pg_proc p, unnest(array['anon', 'authenticated', 'service_role']) r
            where p.pronamespace = 'private'::regnamespace
              and p.proname in ('send_gate', 'sms_open_at', 'quiet_until', 'closed_until', 'status_only_sms', 'phone_hash', 'redact_text',
-                               'mask_sensitive', 'regexp_tokens', 'gate_result', 'redact_message', 'delete_connection_secret', 'connection_secret_name_check')),
-  array_fill(false, array[39]), 'the gate, its helpers and the trigger functions are executable by no API role');
+                               'mask_sensitive', 'regexp_tokens', 'gate_result', 'redact_message', 'delete_connection_secret', 'connection_secret_name_check',
+                               'consents_captured_at_check', 'check_contact_timezone')),
+  array_fill(false, array[45]), 'the gate, its helpers and the trigger functions are executable by no API role');
 select is((select count(*) from pg_proc p
            where p.pronamespace = 'private'::regnamespace and p.proname in ('redact_message', 'delete_connection_secret')
              and p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig @> array['search_path=""']),
