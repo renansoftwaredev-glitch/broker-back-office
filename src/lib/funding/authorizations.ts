@@ -65,8 +65,11 @@ export const LENDER_CLASS_WORDS = [
   "Revenue-based financing providers",
   "Card issuers",
   "Personal loan lenders",
+  // FR42: a marketplace passes the file to lenders of mixed kinds. A scope entry holds at most 60 characters; the ruling's wording with
+  // "several lenders" is 61, so this says "many".
+  "Lending marketplaces (they pass your file to many lenders)",
 ] as const;
-// lenders.class (Task 18) in those words (FR36, FR37). A class code never appears in client-facing text: show its label.
+// lenders.class (Task 18) in those words (FR36, FR37, FR42). A class code never appears in client-facing text: show its label.
 export const LENDER_CLASS_LABELS = {
   mca: "Merchant cash advance providers",
   revenue_based: "Revenue-based financing providers",
@@ -75,6 +78,7 @@ export const LENDER_CLASS_LABELS = {
   bank_sba: "Banks and SBA lenders",
   card_issuer: "Card issuers",
   personal: "Personal loan lenders",
+  marketplace: "Lending marketplaces (they pass your file to many lenders)",
 } as const satisfies Record<string, (typeof LENDER_CLASS_WORDS)[number]>;
 export const DATA_CLASS_WORDS = ["Application", "Bank statements", "Tax returns", "Business documents", "ID documents", "Credit reports"] as const;
 

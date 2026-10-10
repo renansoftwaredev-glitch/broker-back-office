@@ -9,15 +9,19 @@ export type GateKind = "months_in_business" | "monthly_funded_volume_cents" | "m
 // What a program's page asks of a broker (DL §2.3): a count or an amount (a number; money in cents) or a yes (true).
 export type Gate = { kind: GateKind; value: number | true; source: string; url: string; verified_on: string };
 
-// An applicant criterion the research states (DL §3.2). Its kinds are lender_criteria columns, except min_annual_revenue_cents, which the
-// table has no column for. score_model is only on min_score: "FICO" where the page says so, null where it does not.
-export type Criterion = {
-  kind: "min_months" | "min_score" | "min_annual_revenue_cents" | "min_avg_deposits_cents" | "bankruptcy_rule";
-  value: number | "no_open";
-  score_model?: string | null;
-  source: string;
-  url: string;
-  verified_on: string;
+// A lender_criteria row for one product, as the research states it (DL §3.2, FR41): `product`, the stated columns (a column the page does
+// not state is left out, so it stays null) and `sources`, the table's own jsonb, { "<column>": { source, verified_on } }, with the page's
+// `url` beside them. Every key but `sources` is a lender_criteria column (a test reads the generated types).
+export type CriteriaItem = {
+  product: string;
+  min_score?: number;
+  score_model?: string;
+  min_months?: number;
+  min_monthly_revenue_cents?: number;
+  min_avg_deposits_cents?: number;
+  min_annual_revenue_cents?: number;
+  bankruptcy_rule?: "no_open" | "allowed";
+  sources: Record<string, { source: string; url: string; verified_on: string }>;
 };
 
 // What a program asks a joining broker, and where the answer lives: "vault:dob", "vault:ssn" and "vault:ein" are vault values, "vault:broker_kit"
@@ -25,7 +29,8 @@ export type Criterion = {
 export type Question = { key: string; label: string; profile_field: string };
 
 // One row per program a broker can join. `lender` and `lender_class` become the lenders row, the rest the lender_programs row
-// (key, name, type, url, verified_on, gates, products, reply_*, method, questions); `criteria` seed lender_criteria.
+// (key, name, type, url, verified_on, gates, products, reply_*, method, questions). `criteria` are lender_criteria rows, one per
+// (lender, product); a lender with two programs states them on one.
 export type DirectoryProgram = {
   key: string;
   lender: string;
@@ -41,7 +46,7 @@ export type DirectoryProgram = {
   reply_source: string | null;
   method: string | null;
   questions: Question[];
-  criteria: Criterion[];
+  criteria: CriteriaItem[];
 };
 
 export const DIRECTORY = directory as DirectoryProgram[];
@@ -106,6 +111,7 @@ export function brokerFigures(
     const back = todayNo - Math.floor(sent / DAY);
     return !Number.isNaN(sent) && back >= 0 && back < 30;
   }).length;
+  // In date only before its expiry day: a policy can end at 12:01 am on the date it names (M8).
   const expires = input.insurance_expires_on === null ? null : ymd(input.insurance_expires_on);
   return {
     monthsInBusiness,
@@ -113,7 +119,7 @@ export function brokerFigures(
     funded90dCents,
     submissions30d,
     lenderRelationships: input.activeLenders,
-    insured: expires !== null && dayNo(expires) >= todayNo,
+    insured: expires !== null && dayNo(expires) > todayNo,
     secureSite: https(input.website) && https(input.privacy_policy_url),
   };
 }
@@ -130,7 +136,7 @@ export function gateGap(gate: Gate, f: BrokerFigures): string | null {
   }
   const need = gate.value;
   // A count or an amount that is not a number is never met and never guessed at.
-  if (typeof need !== "number") return "has a requirement this page cannot read";
+  if (typeof need !== "number") return "has a requirement that is not a number";
   switch (gate.kind) {
     case "months_in_business":
       if (f.monthsInBusiness !== null && f.monthsInBusiness >= need) return null;

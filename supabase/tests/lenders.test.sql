@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(81);
+select plan(84);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -131,6 +131,15 @@ select throws_ok($$update lender_criteria set min_score = 570 where product = 'T
 select lives_ok($$update lender_criteria set min_score = 570, score_model = null,
   sources = sources || '{"min_score": {"source": "https://www.forafinancial.com/requirements/", "verified_on": "2026-10-08"}}' where product = 'Term loan'$$,
   'a second criterion with its source is accepted');
+-- fix round 1, FR43: a stated annual revenue (Fora's "$240,000 a year") is its own column, needs its own source and is a positive amount
+select throws_ok($$update lender_criteria set min_annual_revenue_cents = 24000000 where product = 'Term loan'$$, '23514', null,
+  'a stated annual revenue needs its source');
+select throws_ok($$update lender_criteria set min_annual_revenue_cents = 0,
+  sources = sources || '{"min_annual_revenue_cents": {"source": "https://www.forafinancial.com/requirements/", "verified_on": "2026-10-08"}}' where product = 'Term loan'$$,
+  '23514', null, 'an annual revenue floor is a positive amount');
+select lives_ok($$update lender_criteria set min_annual_revenue_cents = 24000000,
+  sources = sources || '{"min_annual_revenue_cents": {"source": "https://www.forafinancial.com/requirements/", "verified_on": "2026-10-08"}}' where product = 'Term loan'$$,
+  'an annual revenue with its source is accepted');
 select throws_ok($$insert into lender_criteria (client_id, lender_id, product) select a, l, 'Term loan' from fx$$, '23505', null,
   'one criteria row per lender and product');
 select throws_ok($$insert into lender_criteria (client_id, lender_id, product) select a, l, 'Factoring' from fx$$, '23514', null,
@@ -152,8 +161,8 @@ select lives_ok($$insert into lenders (client_id, name, class, status)
   select a, 'Status ' || s, 'term', s from fx, unnest(array['prospect', 'applying', 'active', 'paused', 'offboarded']) s$$,
   'every relationship status is held: prospect, applying, active, paused, offboarded (FR37)');
 select lives_ok($$insert into lenders (client_id, name, class)
-  select a, 'Class ' || k, k from fx, unnest(array['mca', 'revenue_based', 'term', 'equipment', 'bank_sba', 'card_issuer', 'personal']) k$$,
-  'every lender class is held (FR36, FR37)');
+  select a, 'Class ' || k, k from fx, unnest(array['mca', 'revenue_based', 'term', 'equipment', 'bank_sba', 'card_issuer', 'personal', 'marketplace']) k$$,
+  'every lender class is held, a marketplace included (FR36, FR37, FR42)');
 select throws_ok($$insert into lenders (client_id, name, class) select a, 'Payday', 'payday' from fx$$, '23514', null, 'no other class');
 select throws_ok($$insert into lenders (client_id, name, class) select a, 'Fora Financial', 'term' from fx$$, '23505', null,
   'a lender''s name is unique for the client');

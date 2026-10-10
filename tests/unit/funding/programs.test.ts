@@ -13,6 +13,10 @@ const OFFERED = [...FUNDING_PRODUCTS];
 // A broker who meets every gate; each test changes what it is about.
 const f: BrokerFigures = { monthsInBusiness: 30, funded30dCents: 200_000_000, funded90dCents: 500_000_000, submissions30d: 150, lenderRelationships: 2, insured: true, secureSite: true };
 
+// lender_criteria's columns, from the generated types: a criteria item may only name a column the table has (FR43).
+const criteriaColumns = [...(readFileSync("src/lib/database.types.ts", "utf8").match(/"lender_criteria": \{\s*Row: \{([^}]*)\}/)?.[1] ?? "").matchAll(/"([a-z_0-9]+)":/g)].map((m) => m[1]!);
+// DL §2.2, the program-by-program table: each row's own line starts with its name.
+const section22 = dl.slice(dl.indexOf("### 2.2"), dl.indexOf("### 2.3"));
 const migration = readdirSync(join("supabase", "migrations")).find((n) => n.endsWith("_lenders.sql"));
 const sql = readFileSync(join("supabase", "migrations", migration ?? "missing_lenders.sql"), "utf8");
 const sqlList = (column: string) => [...(sql.match(new RegExp(`\\b${column} text check \\(${column} in \\(([^)]*)\\)\\)`))?.[1] ?? "").matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
@@ -24,6 +28,37 @@ describe("the directory", () => {
       expect(dl, p.key).toContain(p.url);
       expect(p.verified_on, p.key).toBe("2026-10-08");
       for (const g of p.gates) expect(dl, `${p.key} gate`).toContain(g.url);
+    }
+  });
+
+  test("each row's URL is on that row's own line of DL §2.2, and each gate is on its row's page", () => {
+    const dlName: Record<string, string> = {
+      kapitus_sales_partner: "Kapitus Sales Partner",
+      kapitus_referral_partner: "Kapitus Referral Partner / Equipment Provider Partner",
+      ondeck_partner: "OnDeck (Enova)",
+      credibly_funding_partner: "Credibly Funding Partner (broker)",
+      credibly_referral_partner: "Credibly Referral Partner",
+      forward_financing_iso: "Forward Financing ISO",
+      fora_financial_broker: "Fora Financial broker partner",
+      greenbox_capital_iso: "Greenbox Capital ISO",
+      rapid_finance_broker: "Rapid Finance (broker program)",
+      direct_merchants_iso: "Direct Merchants Funding ISO",
+      fundbox_partner: "Fundbox partner",
+      bluevine_partner: "Bluevine",
+      ameris_equipment_broker: "Ameris Bank Equipment Finance (formerly Balboa Capital)",
+      celtic_bank_referral: "Celtic Bank referral partners",
+      t_bank_broker_referral: "T Bank loan broker referral",
+      live_oak_bank: "Live Oak Bank",
+      biz2credit_partner: "Biz2Credit partner / affiliate",
+      lendflow: "Lendflow",
+      loanable: "Loanable",
+    };
+    expect(Object.keys(dlName).sort()).toEqual(DIRECTORY.map((p) => p.key).sort());
+    for (const p of DIRECTORY) {
+      const lines = section22.split("\n").filter((l) => l.startsWith(`| ${dlName[p.key]} |`));
+      expect(lines, p.key).toHaveLength(1);
+      expect(lines[0], p.key).toContain(p.url);
+      for (const g of p.gates) expect(g.url, p.key).toBe(p.url);
     }
   });
 
@@ -92,6 +127,64 @@ describe("the rows fit the lender tables (Task 18)", () => {
       expect(new Set(p.products).size, p.key).toBe(p.products.length);
       for (const product of p.products) expect(FUNDING_PRODUCTS, `${p.key} ${product}`).toContain(product);
     }
+  });
+
+  test("the products of every row are pinned, so a change is deliberate", () => {
+    const LOC = "Line of credit", TERM = "Term loan", SBA = "SBA", EQ = "Equipment", MCA = "Merchant cash advance", RBF = "Revenue-based financing";
+    expect(Object.fromEntries(DIRECTORY.map((p) => [p.key, p.products]))).toEqual({
+      kapitus_sales_partner: [TERM, MCA, RBF],
+      kapitus_referral_partner: [MCA, RBF],
+      ondeck_partner: [LOC, TERM],
+      credibly_funding_partner: [LOC, TERM, SBA, EQ, MCA, RBF], // BO §3.2 names SBA beside DL's four (FR41, I3)
+      credibly_referral_partner: [LOC, TERM, SBA, EQ, MCA, RBF],
+      forward_financing_iso: [MCA, RBF],
+      fora_financial_broker: [MCA, RBF],
+      greenbox_capital_iso: [LOC, MCA, RBF],
+      rapid_finance_broker: [MCA, RBF],
+      direct_merchants_iso: [MCA, RBF],
+      fundbox_partner: [LOC, MCA, RBF],
+      bluevine_partner: [LOC],
+      ameris_equipment_broker: [EQ],
+      celtic_bank_referral: [LOC, TERM, SBA, EQ],
+      t_bank_broker_referral: [TERM, SBA],
+      live_oak_bank: [SBA],
+      biz2credit_partner: [TERM],
+      lendflow: [],
+      loanable: ["Personal loan"],
+    });
+  });
+
+  test("the lender class of every row is pinned; a marketplace is its own class (FR42)", () => {
+    expect(Object.fromEntries(DIRECTORY.map((p) => [p.key, p.lender_class]))).toEqual({
+      kapitus_sales_partner: "mca",
+      kapitus_referral_partner: "mca",
+      ondeck_partner: "term",
+      credibly_funding_partner: "mca",
+      credibly_referral_partner: "mca",
+      forward_financing_iso: "revenue_based",
+      fora_financial_broker: "mca",
+      greenbox_capital_iso: "mca",
+      rapid_finance_broker: "mca",
+      direct_merchants_iso: "mca",
+      fundbox_partner: "mca",
+      bluevine_partner: "term", // no line-of-credit class exists
+      ameris_equipment_broker: "equipment",
+      celtic_bank_referral: "bank_sba",
+      t_bank_broker_referral: "bank_sba",
+      live_oak_bank: "bank_sba",
+      biz2credit_partner: "term",
+      lendflow: "marketplace", // an aggregator of lenders of mixed classes: no other class is true of it
+      loanable: "personal",
+    });
+  });
+
+  test("a method is only text the source states for that lender", () => {
+    const method = (key: string) => row(key).method;
+    expect(method("live_oak_bank")).toBeNull(); // DL §2.2: "No submission, fee or Form 159 detail on the page"
+    expect(method("t_bank_broker_referral")).toBeNull(); // DL §3.1 states the referral step for Celtic Bank, T Bank and Live Oak as a group
+    expect(method("celtic_bank_referral")).toBe("Referral by partner application, then referral to the development officer");
+    expect(method("ondeck_partner")).toMatch(/\(search excerpt\)$/); // DL §3.1 tags OnDeck's portal S, as Fundbox's
+    expect(method("fundbox_partner")).toMatch(/\(search excerpt\)$/);
   });
 
   test("merchant cash advance and revenue-based financing are named where the research names them (FR36, FR37)", () => {
@@ -170,29 +263,74 @@ describe("what the research states", () => {
     for (const p of stated) expect(dl, p.key).toContain(p.reply_source!);
   });
 
-  test("Fora and Credibly state the criteria of DL §3.2, each with its page", () => {
-    const criteria = (key: string) => row(key).criteria.map((c) => [c.kind, c.value]);
-    expect(criteria("fora_financial_broker")).toEqual([["min_months", 6], ["min_score", 570], ["min_annual_revenue_cents", 24_000_000], ["bankruptcy_rule", "no_open"]]);
-    expect(row("fora_financial_broker").criteria.find((c) => c.kind === "min_score")!.score_model).toBe("FICO");
-    for (const key of ["credibly_funding_partner", "credibly_referral_partner"]) expect(criteria(key)).toEqual([["min_months", 6], ["min_avg_deposits_cents", 2_000_000], ["min_score", 550]]);
-    expect(DIRECTORY.filter((p) => p.criteria.length > 0).map((p) => p.lender).sort()).toEqual(["Credibly", "Credibly", "Fora Financial"]);
-    for (const c of DIRECTORY.flatMap((p) => p.criteria)) {
-      expect(dl, c.kind).toContain(c.url);
-      expect(c.url).toMatch(/^https:\/\/\S+$/);
-      expect(c.verified_on).toBe("2026-10-08");
-      expect(c.source.trim().length).toBeGreaterThan(0);
+  test("Fora states its criteria for both of its products; DL §3.2 names no other", () => {
+    const fora = row("fora_financial_broker").criteria;
+    expect(fora.map((c) => c.product)).toEqual(["Merchant cash advance", "Revenue-based financing"]); // the products DL names for Fora (§2.6), never a guess
+    for (const c of fora) {
+      expect({ ...c, sources: undefined }).toEqual({
+        product: c.product, min_months: 6, min_score: 570, score_model: "FICO", min_annual_revenue_cents: 24_000_000, bankruptcy_rule: "no_open", sources: undefined,
+      });
     }
   });
 
+  test("Credibly's criteria are scoped by product, as its FAQ scopes them (FR41)", () => {
+    const cred = row("credibly_funding_partner").criteria;
+    const keys = (c: (typeof cred)[number]) => Object.keys(c).filter((k) => k !== "product" && k !== "sources");
+    const byProduct = Object.fromEntries(cred.map((c) => [c.product, c]));
+    // "6 months, $20,000+ average monthly deposits, 550+ score for most products" (DL §3.2): the ones DL's §2.6 gives a line or an advance
+    for (const product of ["Line of credit", "Merchant cash advance"]) {
+      expect(byProduct[product], product).toMatchObject({ min_months: 6, min_avg_deposits_cents: 2_000_000, min_score: 550 });
+      expect(keys(byProduct[product]!).sort(), product).toEqual(["min_avg_deposits_cents", "min_months", "min_score"]);
+    }
+    // "higher for equipment (1+ year, $25k+ monthly revenue)": the score is higher too, with no number, so it stays unstated
+    expect(byProduct["Equipment"]).toMatchObject({ min_months: 12, min_monthly_revenue_cents: 2_500_000 });
+    expect(keys(byProduct["Equipment"]!).sort()).toEqual(["min_monthly_revenue_cents", "min_months"]);
+    // long-term loans need 2+ years and $500k+ a year: terms the tables cannot split, so Term loan and SBA have no row (matching says unknown)
+    expect(Object.keys(byProduct).sort()).toEqual(["Equipment", "Line of credit", "Merchant cash advance"]);
+    expect(row("credibly_referral_partner").criteria).toEqual([]); // the lender's criteria sit on its first program, once
+    // the homepage disagrees (BO §3.2: 500+ and $15,000+); every Credibly criterion says so
+    for (const c of cred) for (const source of Object.values(c.sources)) expect(source.source).toBe("Credibly FAQ; the Credibly homepage states 500+ and $15,000+ (BO §3.2)");
+    expect(readFileSync("docs/research/funding/broker-operations.md", "utf8")).toContain("| Credibly (term, MCA, line, equipment, SBA) | 500+ | 6+ months | $15,000+ average monthly deposits");
+  });
+
+  test("every criteria item is a lender_criteria row for a product the program lists, once per lender and product", () => {
+    expect(criteriaColumns).toContain("min_annual_revenue_cents"); // FR43: Fora's $240,000 a year has its own column
+    const pairs: string[] = [];
+    for (const p of DIRECTORY) {
+      for (const c of p.criteria) {
+        expect(FUNDING_PRODUCTS, p.key).toContain(c.product);
+        expect(p.products, `${p.key} ${c.product}`).toContain(c.product);
+        pairs.push(`${p.lender}|${c.product}`);
+        // every key is a column of the table
+        for (const key of Object.keys(c)) expect(criteriaColumns, `${p.key} ${key}`).toContain(key);
+        // the table's own check: a stated criterion has a source and a real verified day, and nothing else has one
+        const stated = Object.entries(c).filter(([k, v]) => k !== "product" && k !== "sources" && v !== null).map(([k]) => k);
+        expect(stated.length, `${p.key} ${c.product}`).toBeGreaterThan(0);
+        expect(Object.keys(c.sources).sort(), `${p.key} ${c.product}`).toEqual([...stated].sort());
+        for (const [key, source] of Object.entries(c.sources)) {
+          expect(Object.keys(source).sort(), key).toEqual(["source", "url", "verified_on"]);
+          expect(source.source.trim().length, key).toBeGreaterThan(0);
+          expect(source.source.length, key).toBeLessThanOrEqual(500);
+          expect(source.verified_on, key).toBe("2026-10-08");
+          expect(source.url, key).toMatch(/^https:\/\/\S+$/);
+          expect(dl, key).toContain(source.url);
+        }
+      }
+    }
+    expect(pairs.length).toBeGreaterThan(0);
+    expect(new Set(pairs).size, "one item per lender and product").toBe(pairs.length);
+  });
+
   test("every URL in the directory starts with https://", () => {
-    const urls = DIRECTORY.flatMap((p) => [p.url, ...p.gates.map((g) => g.url), ...p.criteria.map((c) => c.url), ...(p.reply_source ? [p.reply_source] : [])]);
+    const criteriaUrls = DIRECTORY.flatMap((p) => p.criteria.flatMap((c) => Object.values(c.sources).map((s) => s.url)));
+    const urls = DIRECTORY.flatMap((p) => [p.url, ...p.gates.map((g) => g.url), ...(p.reply_source ? [p.reply_source] : [])]).concat(criteriaUrls);
     expect(urls.length).toBeGreaterThan(40);
     for (const url of urls) expect(url).toMatch(/^https:\/\/\S+$/);
   });
 
   test("no directory text names a tool or promises anything", () => {
     for (const p of DIRECTORY) {
-      const texts = [p.name, p.lender, p.reply_text, p.method, ...p.questions.map((q) => q.label), ...p.gates.map((g) => g.source), ...p.criteria.map((c) => c.source)];
+      const texts = [p.name, p.lender, p.reply_text, p.method, ...p.questions.map((q) => q.label), ...p.gates.map((g) => g.source), ...p.criteria.flatMap((c) => Object.values(c.sources).map((x) => x.source))];
       for (const text of texts) if (text !== null) expect(claimProblems(text), `${p.key}: ${text}`).toEqual([]);
     }
   });
@@ -228,8 +366,8 @@ describe("gaps in words", () => {
   });
 
   test("a count gate that is not a number is never met", () => {
-    expect(gateGap(gate("months_in_business", true), f)).toBe("has a requirement this page cannot read");
-    expect(gateGap(gate("monthly_funded_volume_cents", true), f)).toBe("has a requirement this page cannot read");
+    expect(gateGap(gate("months_in_business", true), f)).toBe("has a requirement that is not a number");
+    expect(gateGap(gate("monthly_funded_volume_cents", true), f)).toBe("has a requirement that is not a number");
   });
 
   test("a program with some gates met lists only the gaps", () => {
@@ -326,8 +464,9 @@ describe("broker figures", () => {
     expect(brokerFigures({ ...base, submissions }, today).submissions30d).toBe(2);
   });
 
-  test("insurance counts through its expiry date and not after, and a missing date is no insurance", () => {
-    expect(brokerFigures({ ...base, insurance_expires_on: "2026-10-09" }, today).insured).toBe(true);
+  test("insurance is in date only before its expiry day (a policy can end at 12:01 am on it), and a missing date is no insurance", () => {
+    expect(brokerFigures({ ...base, insurance_expires_on: "2026-10-10" }, today).insured).toBe(true);
+    expect(brokerFigures({ ...base, insurance_expires_on: "2026-10-09" }, today).insured).toBe(false);
     expect(brokerFigures({ ...base, insurance_expires_on: "2026-10-08" }, today).insured).toBe(false);
     expect(brokerFigures({ ...base, insurance_expires_on: null }, today).insured).toBe(false);
   });

@@ -66,7 +66,7 @@
     "reply_hours": null,
     "reply_text": null,
     "reply_source": null,
-    "method": "Self-serve partner portal to submit and track applications",
+    "method": "Self-serve partner portal to submit and track applications (search excerpt)",
     "questions": [],
     "criteria": []
   },
@@ -79,16 +79,44 @@
     "url": "https://www.credibly.com/partner/funding-partner/",
     "verified_on": "2026-10-08",
     "gates": [],
-    "products": ["Line of credit", "Term loan", "Equipment", "Merchant cash advance", "Revenue-based financing"],
+    "products": ["Line of credit", "Term loan", "SBA", "Equipment", "Merchant cash advance", "Revenue-based financing"],
     "reply_hours": null,
     "reply_text": null,
     "reply_source": null,
     "method": "Partner portal with deal pipeline and offer calculator",
     "questions": [],
     "criteria": [
-      { "kind": "min_months", "value": 6, "source": "Credibly FAQ (most products)", "url": "https://www.credibly.com/resources/faq/", "verified_on": "2026-10-08" },
-      { "kind": "min_avg_deposits_cents", "value": 2000000, "source": "Credibly FAQ (most products, average monthly deposits)", "url": "https://www.credibly.com/resources/faq/", "verified_on": "2026-10-08" },
-      { "kind": "min_score", "value": 550, "score_model": null, "source": "Credibly FAQ (most products)", "url": "https://www.credibly.com/resources/faq/", "verified_on": "2026-10-08" }
+      {
+        "product": "Line of credit",
+        "min_months": 6,
+        "min_avg_deposits_cents": 2000000,
+        "min_score": 550,
+        "sources": {
+          "min_months": { "source": "Credibly FAQ; the Credibly homepage states 500+ and $15,000+ (BO §3.2)", "url": "https://www.credibly.com/resources/faq/", "verified_on": "2026-10-08" },
+          "min_avg_deposits_cents": { "source": "Credibly FAQ; the Credibly homepage states 500+ and $15,000+ (BO §3.2)", "url": "https://www.credibly.com/resources/faq/", "verified_on": "2026-10-08" },
+          "min_score": { "source": "Credibly FAQ; the Credibly homepage states 500+ and $15,000+ (BO §3.2)", "url": "https://www.credibly.com/resources/faq/", "verified_on": "2026-10-08" }
+        }
+      },
+      {
+        "product": "Equipment",
+        "min_months": 12,
+        "min_monthly_revenue_cents": 2500000,
+        "sources": {
+          "min_months": { "source": "Credibly FAQ; the Credibly homepage states 500+ and $15,000+ (BO §3.2)", "url": "https://www.credibly.com/resources/faq/", "verified_on": "2026-10-08" },
+          "min_monthly_revenue_cents": { "source": "Credibly FAQ; the Credibly homepage states 500+ and $15,000+ (BO §3.2)", "url": "https://www.credibly.com/resources/faq/", "verified_on": "2026-10-08" }
+        }
+      },
+      {
+        "product": "Merchant cash advance",
+        "min_months": 6,
+        "min_avg_deposits_cents": 2000000,
+        "min_score": 550,
+        "sources": {
+          "min_months": { "source": "Credibly FAQ; the Credibly homepage states 500+ and $15,000+ (BO §3.2)", "url": "https://www.credibly.com/resources/faq/", "verified_on": "2026-10-08" },
+          "min_avg_deposits_cents": { "source": "Credibly FAQ; the Credibly homepage states 500+ and $15,000+ (BO §3.2)", "url": "https://www.credibly.com/resources/faq/", "verified_on": "2026-10-08" },
+          "min_score": { "source": "Credibly FAQ; the Credibly homepage states 500+ and $15,000+ (BO §3.2)", "url": "https://www.credibly.com/resources/faq/", "verified_on": "2026-10-08" }
+        }
+      }
     ]
   },
   {
@@ -100,17 +128,13 @@
     "url": "https://www.credibly.com/partner/referral-partnerships/",
     "verified_on": "2026-10-08",
     "gates": [],
-    "products": ["Line of credit", "Term loan", "Equipment", "Merchant cash advance", "Revenue-based financing"],
+    "products": ["Line of credit", "Term loan", "SBA", "Equipment", "Merchant cash advance", "Revenue-based financing"],
     "reply_hours": null,
     "reply_text": null,
     "reply_source": null,
     "method": "Online partner portal",
     "questions": [],
-    "criteria": [
-      { "kind": "min_months", "value": 6, "source": "Credibly FAQ (most products)", "url": "https://www.credibly.com/resources/faq/", "verified_on": "2026-10-08" },
-      { "kind": "min_avg_deposits_cents", "value": 2000000, "source": "Credibly FAQ (most products, average monthly deposits)", "url": "https://www.credibly.com/resources/faq/", "verified_on": "2026-10-08" },
-      { "kind": "min_score", "value": 550, "score_model": null, "source": "Credibly FAQ (most products)", "url": "https://www.credibly.com/resources/faq/", "verified_on": "2026-10-08" }
-    ]
+    "criteria": []
   },
   {
     "key": "forward_financing_iso",
@@ -150,10 +174,36 @@
     "method": "Online application",
     "questions": [],
     "criteria": [
-      { "kind": "min_months", "value": 6, "source": "Fora Financial requirements page", "url": "https://www.forafinancial.com/requirements/", "verified_on": "2026-10-08" },
-      { "kind": "min_score", "value": 570, "score_model": "FICO", "source": "Fora Financial requirements page", "url": "https://www.forafinancial.com/requirements/", "verified_on": "2026-10-08" },
-      { "kind": "min_annual_revenue_cents", "value": 24000000, "source": "Fora Financial requirements page ($240,000 a year)", "url": "https://www.forafinancial.com/requirements/", "verified_on": "2026-10-08" },
-      { "kind": "bankruptcy_rule", "value": "no_open", "source": "Fora Financial requirements page", "url": "https://www.forafinancial.com/requirements/", "verified_on": "2026-10-08" }
+      {
+        "product": "Merchant cash advance",
+        "min_months": 6,
+        "min_score": 570,
+        "score_model": "FICO",
+        "min_annual_revenue_cents": 24000000,
+        "bankruptcy_rule": "no_open",
+        "sources": {
+          "min_months": { "source": "Fora Financial requirements page", "url": "https://www.forafinancial.com/requirements/", "verified_on": "2026-10-08" },
+          "min_score": { "source": "Fora Financial requirements page", "url": "https://www.forafinancial.com/requirements/", "verified_on": "2026-10-08" },
+          "score_model": { "source": "Fora Financial requirements page", "url": "https://www.forafinancial.com/requirements/", "verified_on": "2026-10-08" },
+          "min_annual_revenue_cents": { "source": "Fora Financial requirements page ($240,000 a year)", "url": "https://www.forafinancial.com/requirements/", "verified_on": "2026-10-08" },
+          "bankruptcy_rule": { "source": "Fora Financial requirements page", "url": "https://www.forafinancial.com/requirements/", "verified_on": "2026-10-08" }
+        }
+      },
+      {
+        "product": "Revenue-based financing",
+        "min_months": 6,
+        "min_score": 570,
+        "score_model": "FICO",
+        "min_annual_revenue_cents": 24000000,
+        "bankruptcy_rule": "no_open",
+        "sources": {
+          "min_months": { "source": "Fora Financial requirements page", "url": "https://www.forafinancial.com/requirements/", "verified_on": "2026-10-08" },
+          "min_score": { "source": "Fora Financial requirements page", "url": "https://www.forafinancial.com/requirements/", "verified_on": "2026-10-08" },
+          "score_model": { "source": "Fora Financial requirements page", "url": "https://www.forafinancial.com/requirements/", "verified_on": "2026-10-08" },
+          "min_annual_revenue_cents": { "source": "Fora Financial requirements page ($240,000 a year)", "url": "https://www.forafinancial.com/requirements/", "verified_on": "2026-10-08" },
+          "bankruptcy_rule": { "source": "Fora Financial requirements page", "url": "https://www.forafinancial.com/requirements/", "verified_on": "2026-10-08" }
+        }
+      }
     ]
   },
   {
@@ -292,7 +342,7 @@
     "reply_hours": null,
     "reply_text": null,
     "reply_source": null,
-    "method": "Referral by partner application, then referral to the development officer",
+    "method": null,
     "questions": [],
     "criteria": []
   },
@@ -309,7 +359,7 @@
     "reply_hours": null,
     "reply_text": null,
     "reply_source": null,
-    "method": "Referral by partner application, then referral to the development officer",
+    "method": null,
     "questions": [],
     "criteria": []
   },
@@ -333,7 +383,7 @@
   {
     "key": "lendflow",
     "lender": "Lendflow",
-    "lender_class": "term",
+    "lender_class": "marketplace",
     "name": "Lendflow",
     "type": "marketplace",
     "url": "https://www.lendflow.com/resources/developers",
