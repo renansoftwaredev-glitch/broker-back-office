@@ -88,7 +88,7 @@ export default async function ProgramsPage({ params }: PageProps<"/clients/[clie
         <h1 className="page-title">Programs</h1>
         <p className="text-sm">Your figures: {figureWords(broker.figures)}.</p>
         <p className="meta">
-          Computed from the deals and lenders here, never typed. The rest is on the <AppLink href={`/clients/${client.id}/funding/profile`}>broker profile</AppLink>.
+          Computed from the deals, submissions and lenders here, never typed. The rest is on the <AppLink href={`/clients/${client.id}/funding/profile`}>broker profile</AppLink>.
         </p>
         {programs.length === 0 && <p className="meta">No programs yet.{powers.admin ? "" : " An owner or admin loads them from the research."}</p>}
         {powers.admin && (

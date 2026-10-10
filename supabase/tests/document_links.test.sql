@@ -465,7 +465,8 @@ select throws_ok(pg_temp.member_insert('vault_document_id', '(select vault_docum
   '42501', null, 'members insert no upload');
 select throws_ok(pg_temp.member_insert('authorization_id', '(select min(id) from authorizations)'), '42501', null, 'members insert no grant');
 select throws_ok(pg_temp.member_insert('reason', quote_literal('Blurry')), '42501', null, 'members insert no reason');
-select throws_ok(pg_temp.member_insert('stip_id', '1'), '42501', null, 'members insert no stip id');
+-- Task 23: a member may name a stip of a submission on the link's own deal (submissions.test.sql); any other stip id is refused
+select throws_ok(pg_temp.member_insert('stip_id', '1'), '22023', null, 'members insert no stip id that is not a stip of the link''s deal');
 select throws_ok(pg_temp.member_insert('offer_id', '1'), '42501', null, 'members insert no offer id');
 select throws_ok($$insert into document_requests (client_id, link_id, kind, position, authorization_kind, text_id, scope)
   select l.client_id, l.id, 'authorization', 2, 'share_summary', t.id, jsonb_build_object('target_client_id', fx.c)

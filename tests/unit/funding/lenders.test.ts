@@ -21,3 +21,18 @@ test("every lender class in the database's check has a label, and only those", (
 test("every label is one of the lender words staff choose from", () => {
   for (const label of Object.values(LENDER_CLASS_LABELS)) expect(LENDER_CLASS_WORDS).toContain(label);
 });
+
+// Task 23: package_check matches a data-sharing consent naming the lender's class in these same words (private.lender_class_words, the
+// newest migration that defines it).
+const classWords = readdirSync(dir)
+  .sort()
+  .map((f) => readFileSync(join(dir, f), "utf8").replace(/\r\n/g, "\n"))
+  .map((sql) => sql.match(/function private\.lender_class_words\(p_class text\)[\s\S]*?\n\$\$;/)?.[0])
+  .filter((body): body is string => body !== undefined)
+  .at(-1) ?? "";
+
+test("the database says each lender class in LENDER_CLASS_LABELS's words, for all eight classes", () => {
+  const pairs = Object.fromEntries([...classWords.matchAll(/when '([a-z_]+)' then '((?:[^']|'')*)'/g)].map((m) => [m[1], (m[2] ?? "").replace(/''/g, "'")]));
+  expect(pairs).toEqual(LENDER_CLASS_LABELS);
+  expect(Object.keys(pairs)).toHaveLength(8);
+});

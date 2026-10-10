@@ -33,7 +33,7 @@ export default async function BrokerProfilePage({ params }: PageProps<"/clients/
       <h1 className="page-title">Broker profile</h1>
       <Section id="figures" title="Computed figures">
         <p className="text-sm">{figureWords(broker.figures)}</p>
-        <p className="meta">Computed from the deals and lenders here, never typed. Submissions are counted once submissions are recorded.</p>
+        <p className="meta">Computed from the deals, submissions and lenders here, never typed.</p>
       </Section>
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-2">
         <Section id="details" title="Details">

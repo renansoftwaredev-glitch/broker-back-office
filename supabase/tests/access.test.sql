@@ -96,6 +96,11 @@ insert into lender_criteria (client_id, lender_id, product) select client_id, id
 insert into lender_agreements (client_id, lender_id) select client_id, id from lenders;
 insert into lender_commission_rules (client_id, agreement_id, rate_bp) select client_id, id, 300 from lender_agreements;
 insert into broker_profiles (client_id) select id from clients;
+-- submissions: one per deal with its lender, a stip, and an offer still being entered
+insert into submissions (client_id, opportunity_id, lender_id, product, authorization_ids)
+  select o.client_id, o.id, l.id, 'Term loan', '{}' from opportunities o join lenders l on l.client_id = o.client_id;
+insert into submission_stips (client_id, submission_id, title) select client_id, id, 'Voided check' from submissions;
+insert into offers (client_id, submission_id, opportunity_id) select client_id, id, opportunity_id from submissions;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',

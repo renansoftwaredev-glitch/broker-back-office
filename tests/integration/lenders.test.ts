@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { addLenderDirectory } from "@/lib/data/lenders";
+import { addLenderDirectory, loadBroker } from "@/lib/data/lenders";
 import { DIRECTORY } from "@/lib/funding/programs";
 import { Fixture, ok } from "./db";
 
@@ -67,4 +67,31 @@ test("a program removed since is added back to its lender, and only it", async (
   expect(fora).toMatchObject({ class: "term", turn_time_hours: 6, conduct_notes: "Edited by staff", status: "prospect" });
   const criteria = ok(await fx.admin.from("lender_criteria").select("min_months").match({ client_id: clientId, lender_id: fora.id, product: "Merchant cash advance" }).single(), "read");
   expect(criteria.min_months).toBe(12);
+});
+
+// Task 23 (carry 12): the broker profile's "Submissions in the last 30 days" counts the client's real submissions, by the day each was
+// sent: one sent today counts; one sent 40 days ago and one packaged but never sent do not.
+test("Submissions in the last 30 days counts the submissions sent in that window", async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const contact = ok(await fx.admin.from("contacts").insert({ client_id: clientId, first_name: "Robin" }).select("id").single(), "make a contact");
+  const pipeline = ok(await fx.admin.from("pipelines").insert({ client_id: clientId, key: "business_funding", name: "Business funding" }).select("id").single(), "make a pipeline");
+  const stage = ok(await fx.admin.from("pipeline_stages").insert({ client_id: clientId, pipeline_id: pipeline.id, key: "submitted", name: "Submitted" }).select("id").single(), "make a stage");
+  const deal = ok(
+    await fx.admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline.id, stage_id: stage.id, contact_id: contact.id, name: "Robin's line" }).select("id").single(),
+    "make a deal",
+  );
+  const lender = await lenderNamed("Fora Financial");
+  const row = { client_id: clientId, opportunity_id: deal.id, lender_id: lender.id, product: "Term loan", authorization_ids: [] };
+  ok(
+    await fx.admin
+      .from("submissions")
+      .insert([
+        { ...row, status: "submitted", submitted_at: new Date().toISOString() },
+        { ...row, status: "submitted", submitted_at: new Date(Date.now() - 40 * 86_400_000).toISOString() },
+        { ...row, status: "packaged" },
+      ])
+      .select("id"),
+    "record three submissions",
+  );
+  expect((await loadBroker(fx.admin, clientId, today)).figures.submissions30d).toBe(1);
 });

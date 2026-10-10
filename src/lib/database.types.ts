@@ -463,6 +463,18 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "vault_documents"
       referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "document_requests_offer_fkey"
+      columns: ["client_id","offer_id"]
+isOneToOne: false
+      referencedRelation: "offers"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "document_requests_stip_fkey"
+      columns: ["client_id","stip_id"]
+isOneToOne: false
+      referencedRelation: "submission_stips"
+      referencedColumns: ["client_id","id"]
     }
                   ]
                 },"field_definitions": {
@@ -677,6 +689,38 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "clients"
       referencedColumns: ["id"]
+    }
+                  ]
+                },"offers": {
+                  Row: {
+                    "amount_cents": number | null,"basis_amount_cents": number | null,"chosen_at": string | null,"chosen_user_agent": string | null,"client_choice": string | null,"client_id": number,"collateral_text": string | null,"created_at": string,"disclosure_document_id": number | null,"disclosure_sent_at": string | null,"expires_on": string | null,"fees_text": string | null,"holdback_text": string | null,"id": number,"net_disbursed_cents": number | null,"no_disclosure_reason": string | null,"opportunity_id": number,"payment_cents": number | null,"payment_frequency": string | null,"personal_guarantee": boolean | null,"prepayment_text": string | null,"published_at": string | null,"rate_text": string | null,"submission_id": number,"term_months": number | null,"total_repayment_cents": number | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "amount_cents"?: number | null,"basis_amount_cents"?: number | null,"chosen_at"?: string | null,"chosen_user_agent"?: string | null,"client_choice"?: string | null,"client_id": number,"collateral_text"?: string | null,"created_at"?: string,"disclosure_document_id"?: number | null,"disclosure_sent_at"?: string | null,"expires_on"?: string | null,"fees_text"?: string | null,"holdback_text"?: string | null,"id"?: never,"net_disbursed_cents"?: number | null,"no_disclosure_reason"?: string | null,"opportunity_id": number,"payment_cents"?: number | null,"payment_frequency"?: string | null,"personal_guarantee"?: boolean | null,"prepayment_text"?: string | null,"published_at"?: string | null,"rate_text"?: string | null,"submission_id": number,"term_months"?: number | null,"total_repayment_cents"?: number | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "amount_cents"?: number | null,"basis_amount_cents"?: number | null,"chosen_at"?: string | null,"chosen_user_agent"?: string | null,"client_choice"?: string | null,"client_id"?: number,"collateral_text"?: string | null,"created_at"?: string,"disclosure_document_id"?: number | null,"disclosure_sent_at"?: string | null,"expires_on"?: string | null,"fees_text"?: string | null,"holdback_text"?: string | null,"id"?: never,"net_disbursed_cents"?: number | null,"no_disclosure_reason"?: string | null,"opportunity_id"?: number,"payment_cents"?: number | null,"payment_frequency"?: string | null,"personal_guarantee"?: boolean | null,"prepayment_text"?: string | null,"published_at"?: string | null,"rate_text"?: string | null,"submission_id"?: number,"term_months"?: number | null,"total_repayment_cents"?: number | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "offers_client_id_disclosure_document_id_fkey"
+      columns: ["client_id","disclosure_document_id"]
+isOneToOne: false
+      referencedRelation: "vault_documents"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "offers_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "offers_client_id_opportunity_id_submission_id_fkey"
+      columns: ["client_id","opportunity_id","submission_id"]
+isOneToOne: false
+      referencedRelation: "submissions"
+      referencedColumns: ["client_id","opportunity_id","id"]
     }
                   ]
                 },"opportunities": {
@@ -951,6 +995,70 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "agencies"
       referencedColumns: ["id"]
+    }
+                  ]
+                },"submission_stips": {
+                  Row: {
+                    "client_id": number,"created_at": string,"due_on": string | null,"id": number,"requested_on": string,"status": string,"submission_id": number,"title": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"due_on"?: string | null,"id"?: never,"requested_on"?: string,"status"?: string,"submission_id": number,"title": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"due_on"?: string | null,"id"?: never,"requested_on"?: string,"status"?: string,"submission_id"?: number,"title"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "submission_stips_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "submission_stips_client_id_submission_id_fkey"
+      columns: ["client_id","submission_id"]
+isOneToOne: false
+      referencedRelation: "submissions"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"submissions": {
+                  Row: {
+                    "authorization_ids": (number)[],"channel": string,"client_id": number,"created_at": string,"decided_at": string | null,"decline_code": string | null,"document_ids": (number)[],"field_keys": (string)[],"follow_up_due_at": string | null,"follow_up_task_id": number | null,"id": number,"issuer": string | null,"lender_id": number,"opportunity_id": number,"packaged_at": string,"product": string,"stacking_ack_at": string | null,"stacking_ack_by": string | null,"status": string,"submitted_at": string | null,"submitted_by": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "authorization_ids": (number)[],"channel"?: string,"client_id": number,"created_at"?: string,"decided_at"?: string | null,"decline_code"?: string | null,"document_ids"?: (number)[],"field_keys"?: (string)[],"follow_up_due_at"?: string | null,"follow_up_task_id"?: number | null,"id"?: never,"issuer"?: string | null,"lender_id": number,"opportunity_id": number,"packaged_at"?: string,"product": string,"stacking_ack_at"?: string | null,"stacking_ack_by"?: string | null,"status"?: string,"submitted_at"?: string | null,"submitted_by"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "authorization_ids"?: (number)[],"channel"?: string,"client_id"?: number,"created_at"?: string,"decided_at"?: string | null,"decline_code"?: string | null,"document_ids"?: (number)[],"field_keys"?: (string)[],"follow_up_due_at"?: string | null,"follow_up_task_id"?: number | null,"id"?: never,"issuer"?: string | null,"lender_id"?: number,"opportunity_id"?: number,"packaged_at"?: string,"product"?: string,"stacking_ack_at"?: string | null,"stacking_ack_by"?: string | null,"status"?: string,"submitted_at"?: string | null,"submitted_by"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "submissions_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "submissions_client_id_follow_up_task_id_fkey"
+      columns: ["client_id","follow_up_task_id"]
+isOneToOne: false
+      referencedRelation: "tasks"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "submissions_client_id_lender_id_fkey"
+      columns: ["client_id","lender_id"]
+isOneToOne: false
+      referencedRelation: "lenders"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "submissions_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
     }
                   ]
                 },"sync_errors": {
@@ -1319,6 +1427,12 @@ isOneToOne: false
 "move_opportunity":
 { Args: { "p_opportunity_id": number,"p_stage_id": number }; Returns: undefined
                            },
+"offer_publish":
+{ Args: { "p_disclosure_document_id": number,"p_no_disclosure_reason": string,"p_offer_id": number }; Returns: undefined
+                           },
+"package_check":
+{ Args: { "p_issuer"?: string,"p_lender_id": number,"p_opportunity_id": number,"p_product": string }; Returns: Json
+                           },
 "program_mark_submitted":
 { Args: { "p_program_id": number }; Returns: number
                            },
@@ -1347,6 +1461,15 @@ isOneToOne: false
                            },
 "set_member_role":
 { Args: { "p_client_ids"?: (number)[],"p_member_id": number,"p_role": string }; Returns: undefined
+                           },
+"submission_mark_sent":
+{ Args: { "p_document_ids": (number)[],"p_field_keys": (string)[],"p_submission_id": number }; Returns: undefined
+                           },
+"submission_package":
+{ Args: { "p_channel": string,"p_issuer": string,"p_lender_id": number,"p_opportunity_id": number,"p_product": string,"p_stacking_ack": boolean }; Returns: number
+                           },
+"submission_set_status":
+{ Args: { "p_decline_code": string,"p_status": string,"p_submission_id": number }; Returns: undefined
                            },
 "vault_dispose_claim":
 { Args: Record<PropertyKey, never>; Returns: string

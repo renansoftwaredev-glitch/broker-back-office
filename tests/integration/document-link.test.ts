@@ -79,11 +79,14 @@ beforeAll(async () => {
       .single(),
     "publish a text",
   );
+  // a real lender of the client: the request is inserted with the service role, which the request guard's scope checks do not cover, so the
+  // id must be one the database would accept from a member (Task 23, carry 7). The page still cannot name a lender id (FR27).
+  const lender = ok(await admin.from("lenders").insert({ client_id: clientId, name: "Example Capital (Demo)", class: "bank_sba" }).select("id").single(), "add a lender");
   link = await makeLink();
   statements = ok(await request("document", { position: 1, title: "Bank statements", class: "bank_statement" }), "ask for statements").id;
   taxes = ok(await request("document", { position: 2, title: "Tax returns", class: "tax_return" }), "ask for tax returns").id;
   sharing = ok(
-    await request("authorization", { position: 3, title: "Sharing your application", authorization_kind: "data_sharing", text_id: text.id, scope: { lender_classes: ["Banks and SBA lenders"], lender_ids: [4] } }),
+    await request("authorization", { position: 3, title: "Sharing your application", authorization_kind: "data_sharing", text_id: text.id, scope: { lender_classes: ["Banks and SBA lenders"], lender_ids: [lender.id] } }),
     "ask for an authorization",
   ).id;
 

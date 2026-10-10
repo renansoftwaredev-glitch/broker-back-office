@@ -106,6 +106,11 @@ insert into lender_criteria (client_id, lender_id, product) select client_id, id
 insert into lender_agreements (client_id, lender_id) select client_id, id from lenders;
 insert into lender_commission_rules (client_id, agreement_id, rate_bp) select client_id, id, 300 from lender_agreements;
 insert into broker_profiles (client_id) select id from clients;
+-- submissions (written by definer functions only): one per deal with its lender, a stip, and an offer still being entered
+insert into submissions (client_id, opportunity_id, lender_id, product, authorization_ids)
+  select o.client_id, o.id, l.id, 'Term loan', '{}' from opportunities o join lenders l on l.client_id = o.client_id;
+insert into submission_stips (client_id, submission_id, title) select client_id, id, 'Voided check' from submissions;
+insert into offers (client_id, submission_id, opportunity_id) select client_id, id, opportunity_id from submissions;
 
 create temp table fx as
 select
@@ -397,9 +402,9 @@ select is(
           from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname)
          <> case
               when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'audit_log', 'client_grants',
-                                 'vault_documents', 'vault_values', 'vault_access_log', 'authorizations') then 'SELECT'
+                                 'vault_documents', 'vault_values', 'vault_access_log', 'authorizations', 'submissions') then 'SELECT'
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts') then 'INSERT,SELECT'
-              when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests') then 'INSERT,SELECT,UPDATE'
+              when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers') then 'INSERT,SELECT,UPDATE'
               when c.relname = 'tradeline_reports' then 'DELETE,INSERT,SELECT'
               else 'DELETE,INSERT,SELECT,UPDATE'
             end),

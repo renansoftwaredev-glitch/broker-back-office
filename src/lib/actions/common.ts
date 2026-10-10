@@ -45,6 +45,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   // Funding & Credit pack codes (its plan's "Error codes" table)
   CR020: "Sensitive number: store it in the vault",
   CR021: "These figures were attested by the client. Ask the client to attest the new figures.",
+  CR022: "The package check did not pass. Open the deal to see what is missing.",
+  CR023: "Attach the lender's disclosure, or choose why none is needed, before the client sees this offer.",
   // a client (or agency) with an authorization captured in the last 5 years cannot be deleted (ruling FR26)
   CR032: "This client has authorizations that must be kept for 5 years.",
   // a vault item under legal hold blocks its change or delete, and the delete of its contact, client or agency (Task 7, FR22)
