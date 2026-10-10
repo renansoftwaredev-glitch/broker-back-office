@@ -201,7 +201,7 @@ select is(
   (select array_agg(array[has_function_privilege('anon', p.oid, 'execute'), has_function_privilege('authenticated', p.oid, 'execute'), p.prosecdef,
                           p.proconfig @> array['search_path=""']]::text order by p.proname)
    from pg_proc p
-   where p.oid in ('public.deal_mark_funded(bigint, bigint, date, bigint, bigint)'::regprocedure, 'public.commission_record(bigint, bigint, date)'::regprocedure,
+   where p.oid in ('public.deal_mark_funded(bigint, bigint, date, bigint, bigint, int)'::regprocedure, 'public.commission_record(bigint, bigint, date)'::regprocedure,
                    'public.commission_clawback(bigint, bigint, date, text)'::regprocedure, 'public.commission_returned(bigint, bigint, date)'::regprocedure,
                    'public.fee_update(bigint, int, text, text, date, date, bigint)'::regprocedure)),
   array_fill('{f,t,t,t}'::text, array[5]),

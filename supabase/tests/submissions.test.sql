@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(259);
+select plan(263);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -1044,6 +1044,33 @@ select is((select (l.token_hash = sha256(convert_to('t25-stip', 'UTF8'))) || ':'
 do $$ begin perform pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2'); end $$;
 select throws_ok($$select stip_ask_client(stip2, null, null, null) from t$$, '42501', 'stip not found', 'stip_ask_client: another agency''s real stip ...');
 select throws_ok($$select stip_ask_client(999999999, null, null, null)$$, '42501', 'stip not found', '... and one that does not exist give the same answer');
+reset role;
+
+-- Task 36, item 6: a deal's link is its current contact's. deal_d has cD's live link (d_token); once the deal belongs to cD2, an offer
+-- published goes on a new link for cD2, and once it belongs to cD3, a stip asked goes on a new link for cD3; cD's link gets neither.
+insert into contacts (client_id, first_name) select id, 'cD3' from clients where name = 'D';
+insert into offers (client_id, submission_id, opportunity_id, amount_cents)
+  select u.client_id, u.id, u.opportunity_id, 4930000 from submissions u join opportunities o on o.id = u.opportunity_id where o.name = 'deal_d';
+insert into submission_stips (client_id, submission_id, title)
+  select u.client_id, u.id, 'Stip D' from submissions u join opportunities o on o.id = u.opportunity_id where o.name = 'deal_d';
+update opportunities set contact_id = (select id from contacts where first_name = 'cD2') where name = 'deal_d';
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select is((select offer_publish(o.id, null, 'small_provider', sha256(convert_to('t36-offer', 'UTF8')), now() + interval '14 days') from offers o
+           where o.amount_cents = 4930000), true,
+  'item 6: after the deal''s contact changes, publishing an offer makes a new link instead of using the old contact''s ...');
+select is((select (l.contact_id = (select id from contacts where first_name = 'cD2')) || ':' || (l.token_hash = sha256(convert_to('t36-offer', 'UTF8')))
+           from document_requests r join document_links l on l.id = r.link_id join offers o on o.id = r.offer_id where o.amount_cents = 4930000),
+  'true:true', '... and the offer is on the current contact''s new link');
+reset role;
+update opportunities set contact_id = (select id from contacts where first_name = 'cD3') where name = 'deal_d';
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select is((select stip_ask_client(s.id, sha256(convert_to('t36-stip', 'UTF8')), now() + interval '14 days', now() + interval '2 days') from submission_stips s
+           where s.title = 'Stip D'), true,
+  'item 6: after it changes again, asking for a stip makes a new link too ...');
+select is((select (l.contact_id = (select id from contacts where first_name = 'cD3')) || ':' || (l.token_hash = sha256(convert_to('t36-stip', 'UTF8')))
+                  || ':' || (select count(*) from document_requests x join document_links k on k.id = x.link_id where k.token_hash = (select d_token from t))
+           from document_requests r join document_links l on l.id = r.link_id join submission_stips s on s.id = r.stip_id where s.title = 'Stip D'),
+  'true:true:0', '... the stip is on the current contact''s new link, and the first contact''s live link got nothing');
 reset role;
 
 select * from finish();

@@ -17,6 +17,7 @@ const CODES = [
   "lender.status_changed",
   "money.deal_fees.update", "money.commissions.update", "money.commission_events.insert",
   "money.lender_commission_rules.insert", "money.lender_commission_rules.update", "money.lender_commission_rules.delete",
+  "money.client_fee_defaults.insert", "money.client_fee_defaults.update",
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {

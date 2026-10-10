@@ -55,6 +55,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   CR034: "This deal has submissions, offers or money on record and cannot be deleted. Move it to a closed stage instead.",
   // a client (or agency) with an authorization captured in the last 5 years cannot be deleted (ruling FR26)
   CR032: "This client has authorizations that must be kept for 5 years.",
+  // a client on the funding or credit repair pack keeps that pack (private.pack_key_freeze, Task 36, FR60)
+  CR035: "This client's pack cannot change once it is the funding or credit repair pack.",
   // a vault item under legal hold blocks its change or delete, and the delete of its contact, client or agency (Task 7, FR22)
   "55000": "This item is under legal hold.",
 };
