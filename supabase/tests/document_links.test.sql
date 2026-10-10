@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(225);
+select plan(230);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -305,6 +305,34 @@ select lives_ok(pg_temp.bad_scope('data_sharing', '{"lender_classes": ["Banks an
   'lender ids with their own names pass');
 select lives_ok(pg_temp.bad_scope('application', '{"issuer": "First Bank", "product": "Term loan", "lender_names": ["Lender 8"]}'),
   'the name of one of this client''s lenders passes without ids');
+-- Task 18 fix round 1, C1: no lender oracle across agencies. A request for a client the member cannot reach gets RLS's answer (42501)
+-- before any scope check reads that client's lenders, whether the scope names C's real lender or a guess. C gets a text and a link
+-- (superuser); O is a user in no agency.
+reset role;
+insert into auth.users (id) values ('33333333-3333-3333-3333-333333333333');
+insert into authorization_texts (client_id, kind, title, body, body_sha256, published_by)
+  select c, 'data_sharing', 'Sharing', 'Sharing C', sha256('Sharing C'::bytea), '22222222-2222-2222-2222-222222222222' from fx;
+insert into document_links (client_id, contact_id, token_hash, expires_at)
+  select c, (select id from contacts where first_name = 'Cid'), sha256('c-link'::bytea), now() + interval '1 day' from fx;
+create temp table cx as
+select l.client_id as c, l.id as link, t.id as text
+from document_links l join authorization_texts t on t.client_id = l.client_id
+where l.token_hash = sha256('c-link'::bytea);
+grant select on cx to authenticated;
+create function pg_temp.c_request(p_scope text) returns text language sql as $f$
+  select format($q$insert into document_requests (client_id, link_id, kind, position, authorization_kind, text_id, scope)
+                   select c, link, 'authorization', 1, 'data_sharing', text, %L from cx$q$, p_scope)
+$f$;
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+select throws_ok(pg_temp.c_request('{"lender_classes": ["Banks"], "lender_names": ["Lender 9"]}'), '42501', null,
+  'C''s real lender name gets the RLS answer');
+select throws_ok(pg_temp.c_request('{"lender_classes": ["Banks"], "lender_names": ["Nope"]}'), '42501', null, 'and so does a guessed name');
+select throws_ok(pg_temp.c_request('{"lender_classes": ["Banks"], "lender_ids": [9]}'), '42501', null, 'C''s real lender id gets the RLS answer');
+select throws_ok(pg_temp.c_request('{"lender_classes": ["Banks"], "lender_ids": [99999]}'), '42501', null, 'and so does a guessed id');
+do $$ begin perform pg_temp.as('33333333-3333-3333-3333-333333333333', 'aal1'); end $$;
+select throws_ok(pg_temp.c_request('{"lender_classes": ["Banks"], "lender_names": ["Nope"]}'), '42501', null,
+  'a user in no agency, at aal1, gets the same answer');
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
 -- fix round 1, FR29: the product is one of the funding pack's. Task 14b, FR36 and FR37: merchant cash advances and revenue-based
 -- financing are on, as products and in an issuer's name (rule 8 is gone)
 select throws_ok(pg_temp.bad_scope('application', '{"issuer": "First Bank", "product": "Factoring"}'), '22023', null,
