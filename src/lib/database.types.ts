@@ -1365,6 +1365,26 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
+                },"usage_counters": {
+                  Row: {
+                    "client_id": number,"created_at": string,"metric": string,"month": string,"updated_at": string,"used": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"metric": string,"month": string,"updated_at"?: string,"used"?: number
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"metric"?: string,"month"?: string,"updated_at"?: string,"used"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "usage_counters_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"vault_access_log": {
                   Row: {
                     "action": string,"client_id": number,"created_at": string,"id": number,"item_id": number,"item_kind": string,"reason": string | null,"reason_text": string | null,"refusal": string | null,"updated_at": string,"user_id": string | null
@@ -1488,6 +1508,11 @@ isOneToOne: false
         isOneToOne: false
         isSetofReturn: true
       } },
+"client_entitlements":
+{ Args: { "p_client_ids": (number)[] }; Returns: {
+              "all_modules": boolean,"client_id": number,"modules": (string)[],"usage": Json
+            }[]
+                           },
 "client_fee_default_set":
 { Args: { "p_client_id": number,"p_fee_bp": number }; Returns: undefined
                            },
@@ -1663,6 +1688,9 @@ isOneToOne: false
                            },
 "submission_set_status":
 { Args: { "p_decline_code": string,"p_status": string,"p_submission_id": number }; Returns: undefined
+                           },
+"usage_take":
+{ Args: { "p_always"?: boolean,"p_client_id": number,"p_metric": string,"p_qty": number }; Returns: string
                            },
 "vault_access_page":
 { Args: { "p_client_id": number,"p_limit": number,"p_offset": number }; Returns: {

@@ -119,6 +119,8 @@ insert into commission_events (client_id, commission_id, kind, cents, on_date, r
 insert into client_fee_defaults (client_id, fee_bp) select id, 1200 from clients;
 -- plans (written by client_plan_set and client_internal_set only): own accounts, so a module-gated table keeps its rows visible here
 insert into client_plans (client_id, internal) select id, true from clients;
+-- AI use counted per client and month (written by usage_take only; read by owners and admins): one counter per client
+insert into usage_counters (client_id, metric, month, used) select id, 'ai_messages', date_trunc('month', now())::date, 1 from clients;
 
 create temp table fx as
 select
@@ -412,7 +414,7 @@ select is(
          <> case
               when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'audit_log', 'client_grants',
                                  'vault_documents', 'vault_values', 'vault_access_log', 'authorizations', 'submissions', 'deal_fees', 'commissions',
-                                 'commission_events', 'client_fee_defaults', 'client_plans') then 'SELECT'
+                                 'commission_events', 'client_fee_defaults', 'client_plans', 'usage_counters') then 'SELECT'
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers') then 'INSERT,SELECT,UPDATE'
               when c.relname = 'tradeline_reports' then 'DELETE,INSERT,SELECT'
