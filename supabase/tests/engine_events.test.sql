@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(85);
+select plan(90);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -448,6 +448,30 @@ select ok(array[hashtext('engine_claim')::bigint, hashtext('engine_match')::bigi
 -- ---------------------------------------------------------------- one tick's limits, and errors a migration causes (Task 7 carries)
 select pg_temp.match();
 select pg_temp.match();
+-- a queued re-entry whose live run ends between the insert and the lookup (its own step completing it, in another session; here a
+-- statement trigger ends it right after the insert that met it): the start is tried again, not lost (Task 7 fix round, M1)
+alter table fx add column wrq bigint;
+update fx set wrq = pg_temp.wf('A', 'wrq', pg_temp.def('[{"id": "t_tagreq1", "kind": "contact.tag_added", "params": {"tag": "requeue"}}]', '{"reentry": "queue"}'));
+insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, node_id, next_run_at)
+  select f.a, w.id, w.current_version_id, f.j, 'contact', f.j, 'n_first1', now() + interval '1 day' from fx f join workflows w on w.id = f.wrq;
+create function public.test_end_live() returns trigger language plpgsql as $$
+begin
+  if not exists (select 1 from ins) then  -- an insert that met a live run (other events' inserts add rows)
+    update public.enrollments set status = 'completed', ended_at = now()
+    where id = nullif(current_setting('test.end_run', true), '')::bigint and status = 'active';
+    perform set_config('test.end_run', '', true);
+  end if;
+  return null;
+end $$;
+create trigger test_end_live after insert on public.enrollments referencing new table as ins for each statement
+  execute function public.test_end_live();
+select set_config('test.end_run', (select id from enrollments where workflow_id = f.wrq)::text, true) from fx f;
+update contacts set tags = tags || '{requeue}' where id = (select j from fx);
+select pg_temp.match();
+drop trigger test_end_live on public.enrollments;
+drop function public.test_end_live();
+select is((select array_agg(status || ':' || reentry_pending order by id) from enrollments where workflow_id = (select wrq from fx)),
+  array['completed:false', 'active:false'], 'a queued start whose live run ended meanwhile starts a new run');
 insert into private.automation_events (client_id, kind, source, external_id, payload)
   select a, 'probe.none', 'test', 'cap-' || i, '{"match": {}}' from fx, generate_series(1, 51) i;
 select pg_temp.match();
@@ -464,6 +488,24 @@ alter table public.enrollments rename column trigger_id to trigger_id_gone;
 select throws_ok($$select engine_match_events(10)$$, '42703', null, 'an error a migration caused stops the matcher instead of setting events aside');
 select throws_ok($$select engine_fire_schedules(10)$$, '42703', null, 'and stops the schedule tick instead of switching schedules off');
 alter table public.enrollments rename column trigger_id_gone to trigger_id;
+-- internal errors (XX) and unsupported features (0A) stop the tick the same way
+create function public.test_raise() returns trigger language plpgsql as $$
+begin
+  if coalesce(current_setting('test.raise', true), '') <> '' then
+    raise exception 'probe' using errcode = current_setting('test.raise');
+  end if;
+  return new;
+end $$;
+create trigger test_raise before insert on public.enrollments for each row execute function public.test_raise();
+set local test.raise = 'XX000';
+select throws_ok($$select engine_match_events(10)$$, 'XX000', null, 'an internal error stops the matcher');
+select throws_ok($$select engine_fire_schedules(10)$$, 'XX000', null, 'and the schedule tick');
+set local test.raise = '0A000';
+select throws_ok($$select engine_match_events(10)$$, '0A000', null, 'so does a feature the database does not support, in the matcher');
+select throws_ok($$select engine_fire_schedules(10)$$, '0A000', null, 'and in the schedule tick');
+set local test.raise = '';
+drop trigger test_raise on public.enrollments;
+drop function public.test_raise();
 
 select * from finish();
 rollback;

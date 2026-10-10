@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(78);
+select plan(94);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -14,7 +14,7 @@ do $$ begin
 end $$;
 
 -- The step functions (Task 7). Fixtures (superuser; rolled back at the end): agency 1 with M (owner), S (staff assigned to A) and S0
--- (staff with no assignment); O belongs to no agency. Clients A, C and FD (pack funding), back-dated one day, in America/Chicago.
+-- (staff with no assignment); D is an admin with no email address; O belongs to no agency. Clients A, C and FD (pack funding), back-dated one day, in America/Chicago.
 -- A: contacts k (email, transactional email consent), k2 and kn (no email); pipeline sales (new, won); deal d of k at sales/new.
 -- C: contact kc, pipeline sales, deal dc. FD: contact kf, pipeline business_funding (new, funded = won), deal dfd at new.
 -- Every run is inserted at the node and visit its test names and leased with pg_temp.lease, as engine_claim leases it. Each workflow is
@@ -23,13 +23,14 @@ insert into auth.users (id, email) values
   ('11111111-1111-1111-1111-111111111111', 'm@example.test'),
   ('33333333-3333-3333-3333-333333333333', 'o@example.test'),
   ('44444444-4444-4444-4444-444444444444', 's@example.test'),
-  ('77777777-7777-7777-7777-777777777777', 's0@example.test');
+  ('77777777-7777-7777-7777-777777777777', 's0@example.test'),
+  ('55555555-5555-5555-5555-555555555555', null);
 insert into agencies (name) values ('agency-1');
 insert into agency_members (agency_id, user_id, role)
   select a.id, v.u::uuid, v.r
   from agencies a
   cross join (values ('11111111-1111-1111-1111-111111111111', 'owner'), ('44444444-4444-4444-4444-444444444444', 'staff'),
-                     ('77777777-7777-7777-7777-777777777777', 'staff')) v (u, r);
+                     ('77777777-7777-7777-7777-777777777777', 'staff'), ('55555555-5555-5555-5555-555555555555', 'admin')) v (u, r);
 insert into clients (agency_id, name, timezone, pack_key, created_at)
   select a.id, v.n, 'America/Chicago', v.pack, now() - interval '1 day'
   from agencies a cross join (values ('A', null), ('C', null), ('FD', 'funding')) v (n, pack);
@@ -127,13 +128,14 @@ select
   pg_temp.wf('A', 'wr3', '{"stop_on_reply": true}') as wr3,
   pg_temp.wf('A', 'wq2', '{"reentry": "queue"}') as wq2,
   pg_temp.wf('A', 'wq3', '{"reentry": "queue"}') as wq3;
-grant select on fx, kept to service_role;
+grant select on fx, kept to service_role, authenticated;
 alter table fx
   add column r bigint, add column rf bigint, add column r2 bigint, add column rq bigint, add column r3 bigint, add column ro bigint,
   add column rx bigint, add column s bigint, add column s2 bigint, add column s3 bigint, add column sc bigint, add column sd bigint,
   add column sdm bigint, add column sn bigint, add column re bigint, add column rst bigint, add column rv bigint, add column rl1 bigint,
   add column rl2 bigint, add column ri bigint, add column ri2 bigint, add column rh bigint, add column rdt bigint, add column rl3 bigint,
-  add column rq2 bigint, add column rq3 bigint, add column sct bigint;
+  add column rq2 bigint, add column rq3 bigint, add column sct bigint, add column sr bigint, add column sw bigint, add column sf bigint,
+  add column rnd bigint, add column rex bigint, add column ri3 bigint, add column wsw bigint, add column srf bigint;
 update fx set
   r = pg_temp.run(w, k, 'opportunity', d, 'n_step01', 3),
   rf = pg_temp.run(wfd, kf, 'opportunity', dfd, 'n_step01'),
@@ -161,7 +163,15 @@ update fx set
   rl3 = pg_temp.run(wr3, k2, 'contact', k2, 'n_wait01'),
   rq2 = pg_temp.run(wq2, k, 'contact', k, 'n_last01'),
   rq3 = pg_temp.run(wq3, k, 'contact', k, 'n_last01'),
-  sct = pg_temp.run(pg_temp.wf('A', 'wsct'), k, 'contact', k, 'n_mail01');
+  sct = pg_temp.run(pg_temp.wf('A', 'wsct'), k, 'contact', k, 'n_mail01'),
+  sr = pg_temp.run(pg_temp.wf('A', 'wsr'), k, 'contact', k, 'n_mail01'),
+  sf = pg_temp.run(pg_temp.wf('A', 'wsf'), k, 'contact', k, 'n_mail01'),
+  rnd = pg_temp.run(pg_temp.wf('A', 'wnd'), k, 'contact', k, 'n_wait01'),
+  rex = pg_temp.run(pg_temp.wf('A', 'wex'), k, 'contact', k, 'n_mail01'),
+  srf = pg_temp.run(pg_temp.wf('A', 'wsrf'), k, 'contact', k, 'n_mail01'),
+  ri3 = pg_temp.run(pg_temp.wf('A', 'wi3'), k, 'contact', k, 'n_note01');
+update fx set wsw = pg_temp.wf('A', 'wsw');
+update fx set sw = pg_temp.run(wsw, k, 'contact', k, 'n_mail01');
 update enrollments set reentry_pending = true where id in ((select rq from fx), (select rq2 from fx), (select rq3 from fx));
 update enrollments set attempt = 2 where id = (select s2 from fx);
 
@@ -193,11 +203,16 @@ select is((select row(o.closed_at is not null, a.body = jsonb_build_object('from
 select throws_ok($$select pg_temp.apply((select r from fx), ('{"kind":"task_create","title":"x","opportunity_id":' || (select dc from fx) || '}')::jsonb)$$, '23503', null, 'an effect naming another client''s record is refused (23503)');
 select throws_ok($$select pg_temp.apply((select r from fx), '{"kind":"owner_assign","user_id":"33333333-3333-3333-3333-333333333333"}')$$, 'EN001', null, 'an owner who is not a member is refused');
 select throws_ok($$select pg_temp.apply((select r from fx), '{"kind":"owner_assign","user_id":"77777777-7777-7777-7777-777777777777"}')$$, 'EN001', null, 'staff not assigned to the client cannot become the owner');
+select throws_ok($$select pg_temp.apply((select r from fx), '{"kind":"task_create","title":"Owned","assignee_user_id":"77777777-7777-7777-7777-777777777777"}')$$, 'EN001', null,
+  'a task cannot go to someone who does not work on the client');
 select throws_ok($$select pg_temp.apply((select rf from fx), '{"kind":"stage_move","pipeline_key":"business_funding","stage_key":"funded"}')$$, 'CR024', null, 'a stage move to won on a funding pipeline is refused with CR024 and changes nothing');
+select throws_ok($$select pg_temp.apply((select rf from fx), '{"kind":"deal_create","pipeline_key":"business_funding","stage_key":"funded","name":"Funded deal"}')$$, 'CR024', null,
+  'a deal made in a won funding stage is refused with CR024');
 select is((select row(o.status, s.key, (select count(*) from step_runs where enrollment_id = (select rf from fx)),
                       (select node_id from enrollments where id = (select rf from fx)))::text
            from opportunities o join pipeline_stages s on s.id = o.stage_id where o.id = (select dfd from fx)),
   '(open,new,0,n_step01)', 'the funding deal stays where it was and the step is not written');
+select is((select count(*) from opportunities where name = 'Funded deal'), 0::bigint, 'and no funding deal is made');
 select is((select caused_by_enrollment_id from private.automation_events where kind = 'contact.tag_added' order by id desc limit 1), (select r from fx), 'a step''s own writes carry its run id');
 select is(current_setting('engine.enrollment_id', true), '', 'and the run id is cleared after the effect');
 
@@ -216,6 +231,10 @@ select pg_temp.apply((select r from fx), '{"kind":"checklist_add","rows":[{"titl
 select is((select count(*) from tasks t join opportunities o on o.id = t.opportunity_id
            where o.id = (select d from fx) and t.checklist_stage_id = o.stage_id and t.assignee_user_id = o.owner_user_id), 2::bigint,
   'a stage checklist is added once per deal, to the deal''s owner');
+update opportunities set owner_user_id = '77777777-7777-7777-7777-777777777777' where id = (select d from fx);
+select pg_temp.apply((select r from fx), '{"kind":"checklist_add","rows":[{"title":"Third","due_at":"2026-10-22T23:59:00Z","checklist_item":2}]}');
+select is((select row(count(*), count(assignee_user_id))::text from tasks where title = 'Third'), '(1,0)',
+  'a checklist task goes to nobody when the deal''s owner no longer works on the client');
 select pg_temp.apply((select r from fx), '{"kind":"deal_create","name":"Auto deal"}');
 select is((select row(p.key, s.key, o.contact_id = f.k, o.value_cents, o.status)::text
            from opportunities o join pipelines p on p.id = o.pipeline_id join pipeline_stages s on s.id = o.stage_id, fx f where o.name = 'Auto deal'),
@@ -267,6 +286,38 @@ select is((engine_begin((select a from fx), (select sn from fx), pg_temp.lease((
   'an email to a contact with no address is blocked');
 select is((select count(*) from step_runs where enrollment_id = (select sn from fx)), 0::bigint, 'and begins nothing');
 
+-- a send the provider refused (a rate limit) frees its step: the next begin runs the gate again and makes a new message (I1)
+select pg_temp.keep('sr', engine_begin((select a from fx), (select sr from fx), pg_temp.lease((select sr from fx)), 'n_mail01', 1, 'gmail', '{"channel":"email","purpose":"transactional","body":"Hi"}'));
+select engine_hold((select a from fx), (select sr from fx), pg_temp.lock((select sr from fx)), now() + interval '1 minute', 'RATE_LIMIT', '{}', 0);
+select is((engine_begin((select a from fx), (select sr from fx), pg_temp.lease((select sr from fx)), 'n_mail01', 1, 'gmail', '{"channel":"email","purpose":"transactional","body":"Hi"}') ->> 'go'),
+  'true', 'a send the provider refused begins again');
+select is((select row((select count(*) from step_runs where enrollment_id = f.sr),
+                      (select array_agg(status || ':' || coalesce(error_code, '') order by id) from messages where enrollment_id = f.sr))::text from fx f),
+  '(1,"{failed:RATE_LIMIT,sending:}")', 'with one step run: the refused message failed (caps do not count it) and a new one is sending');
+select engine_begin((select a from fx), (select srf from fx), pg_temp.lease((select srf from fx)), 'n_mail01', 1, 'gmail', '{"channel":"email","purpose":"transactional","body":"Hi"}');
+select engine_hold((select a from fx), (select srf from fx), pg_temp.lock((select srf from fx)), now() + interval '5 minutes', 'TRANSIENT', '{}', 1, false, true);
+select is((engine_begin((select a from fx), (select srf from fx), pg_temp.lease((select srf from fx)), 'n_mail01', 1, 'gmail', '{"channel":"email","purpose":"transactional","body":"Hi"}') ->> 'go'),
+  'true', 'any hold the caller marks as a refusal (p_release) frees the step too');
+-- a step finished after its workflow was switched off: the outcome is kept, the run is not moved (EN37)
+select pg_temp.keep('sw', engine_begin((select a from fx), (select sw from fx), pg_temp.lease((select sw from fx)), 'n_mail01', 1, 'gmail', '{"channel":"email","purpose":"transactional","body":"Hi"}'));
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local role authenticated;
+select workflow_set_enabled((select wsw from fx), false);
+reset role;
+select is(engine_finish((select a from fx), (select sw from fx), pg_temp.lock((select sw from fx)), (pg_temp.kept('sw') ->> 'step_run_id')::bigint, 'done', 'gm-9', null, '{"node_id":"n_next01"}'),
+  false, 'a step finished after a switch-off does not move the run');
+select is((select row(m.status, m.provider_id, x.status, e.status, e.node_id, (select count(*) from enrollment_events h where h.enrollment_id = e.id and h.kind = 'step_done'))::text
+           from messages m join step_runs x on x.id = m.step_run_id join enrollments e on e.id = x.enrollment_id where e.id = (select sw from fx)),
+  '(sent,gm-9,done,paused,n_mail01,0)', 'but its message is recorded as sent with its provider id');
+-- a message the provider refused for good
+select pg_temp.keep('sf', engine_begin((select a from fx), (select sf from fx), pg_temp.lease((select sf from fx)), 'n_mail01', 1, 'gmail', '{"channel":"email","purpose":"transactional","body":"Hi"}'));
+select engine_finish((select a from fx), (select sf from fx), pg_temp.lock((select sf from fx)), (pg_temp.kept('sf') ->> 'step_run_id')::bigint, 'failed', null, 'GMAIL_REFUSED', '{"node_id":"n_next01"}');
+select is((select row(m.status, m.error_code, m.sent_at is null, (select count(*) from activities a where a.body = jsonb_build_object('message_id', m.id)))::text
+           from messages m where m.id = (pg_temp.kept('sf') ->> 'message_id')::bigint), '(failed,GMAIL_REFUSED,t,0)', 'a failed message is not on the timeline');
+update enrollments set locked_until = now() - interval '1 minute' where id = (select rex from fx);
+select is((engine_begin((select a from fx), (select rex from fx), pg_temp.lock((select rex from fx)), 'n_mail01', 1, 'gmail', '{"channel":"email","purpose":"transactional","body":"Hi"}') ->> 'reason'),
+  'STALE', 'no step begins on an expired lease');
+
 -- sent and demo
 select pg_temp.keep('sd', engine_begin((select a from fx), (select sd from fx), pg_temp.lease((select sd from fx)), 'n_mail01', 1, 'gmail', '{"channel":"email","purpose":"transactional","subject":"Hello","body":"Hi"}'));
 select engine_finish((select a from fx), (select sd from fx), pg_temp.lock((select sd from fx)), (pg_temp.kept('sd') ->> 'step_run_id')::bigint, 'done', 'gm-1', null, '{"node_id":"n_next01"}');
@@ -310,6 +361,17 @@ select is((select row(position('[number removed]' in detail ->> 'note') > 0, det
            from enrollment_events where enrollment_id = (select rdt from fx) and kind = 'held'), '(t,f,t,200)',
   'step detail is masked, keeps no body and fits in 2000 bytes');
 
+select throws_ok($$select engine_hold((select a from fx), (select rnd from fx), pg_temp.lease((select rnd from fx)), now(), 'not a code', '{}', 0)$$, '22023', null,
+  'a hold reason must be a code');
+select throws_ok($$select engine_finish((select a from fx), (select sf from fx), pg_temp.lease((select sf from fx)), 1, 'failed', null, 'call +12125550123', null)$$, '22023', null,
+  'an error code must be a code, never free text');
+select throws_ok($$select engine_stop((select a from fx), (select rnd from fx), pg_temp.lease((select rnd from fx)), 'failed', 'x y', '{}')$$, '22023', null,
+  'and so must a stop reason');
+select engine_hold((select a from fx), (select rnd from fx), pg_temp.lease((select rnd from fx)), now() + interval '5 minutes', 'TRANSIENT',
+                   '{"a": {"Body": "x", "n": 1}, "list": [{"phone": "+12125550123", "k": 2}], "keep": "y"}', 1);
+select is((select detail from enrollment_events where enrollment_id = (select rnd from fx) and kind = 'held'), '{"a": {"n": 1}, "list": [{"k": 2}], "keep": "y"}'::jsonb,
+  'message and contact fields are taken out of step detail at any depth');
+
 -- ---------------------------------------------------------------- a reply while the step runs (wait.fired is merged, not dropped)
 -- rl1 and rl3 are leased (a step is running), rl2 is not; the three workflows stop on a reply
 select pg_temp.lease((select rl1 from fx));
@@ -338,6 +400,9 @@ select is((engine_begin((select a from fx), (select ri from fx), pg_temp.lease((
 select throws_ok($$select engine_begin((select a from fx), (select ri2 from fx), pg_temp.lease((select ri2 from fx)), 'n_note01', 1, 'gmail',
                                        '{"channel":"email","purpose":"internal","body":"x","to_user_ids":["77777777-7777-7777-7777-777777777777"]}')$$,
   'EN001', null, 'a staff notice goes only to members who work on the client');
+select throws_ok($$select engine_begin((select a from fx), (select ri3 from fx), pg_temp.lease((select ri3 from fx)), 'n_note01', 1, 'gmail',
+                                       '{"channel":"email","purpose":"internal","body":"x","to_user_ids":["55555555-5555-5555-5555-555555555555"]}')$$,
+  '22023', null, 'a staff notice to members with no email address is refused, not sent to nobody');
 
 -- ---------------------------------------------------------------- run_start and runs_exit (Task 76): r3 of w for k; k is also in wo (ro) and wx (rx)
 select pg_temp.apply((select r3 from fx), jsonb_build_object('kind', 'run_start', 'workflow_id', (select wo from fx)));
@@ -376,9 +441,9 @@ select is((select array_agg(p.proname::text || ':' || (has_function_privilege('s
   array['engine_apply:true', 'engine_begin:true', 'engine_connection_restored:true', 'engine_finish:true', 'engine_hold:true', 'engine_stop:true'],
   'the step functions are postgres-owned definers for the service role only, with an empty search_path');
 select is((select count(*) from pg_proc p where p.pronamespace = 'private'::regnamespace
-             and p.proname in ('engine_lease', 'engine_effect', 'engine_advance', 'engine_start_queued', 'engine_detail')
+             and p.proname in ('engine_lease', 'engine_effect', 'engine_advance', 'engine_start_queued', 'engine_detail', 'engine_strip_keys')
              and not has_function_privilege('service_role', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')
-             and not has_function_privilege('anon', p.oid, 'execute') and p.proconfig = array['search_path=""']), 5::bigint,
+             and not has_function_privilege('anon', p.oid, 'execute') and p.proconfig = array['search_path=""']), 6::bigint,
   'their helpers are for no API role');
 set local role service_role;
 select lives_ok($$select engine_apply(e.client_id, e.id, pg_temp.lease(e.id), e.node_id, e.visit_no, '{"kind":"tag_add","tag":"svc"}', '{"node_id":null}')
