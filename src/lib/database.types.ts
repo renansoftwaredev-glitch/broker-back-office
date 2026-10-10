@@ -1504,6 +1504,21 @@ isOneToOne: false
 "find_shared_contact":
 { Args: { "p_client_id": number,"p_email"?: string,"p_exclude": number,"p_phone"?: string }; Returns: number
                            },
+"funding_files":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "client_id": number,"closed_on": string,"created_on": string,"decided": boolean,"docs_complete_at": string,"docs_received": number,"docs_requested": number,"entered_stage_at": string,"follow_up_due_at": string,"funded_cents": number,"funded_on": string,"link_created_at": string,"name": string,"offer_chosen": boolean,"offer_expires_on": string,"opportunity_id": number,"overdue_stips": number,"pipeline_key": string,"stage_kind": string,"stage_name": string,"time_zone": string,"today": string
+            }[]
+                           },
+"funding_lender_stats":
+{ Args: { "p_client_id": number,"p_from": string,"p_to": string }; Returns: {
+              "approved": number,"decline_codes": Json,"funded": number,"funded_30d_cents": number,"has_active_agreement": boolean,"last_contact_on": string,"lender_id": number,"median_days_to_decision": number,"median_days_to_funding": number,"name": string,"next_review_on": string,"offers": number,"open_commissions": number,"status": string,"stips_per_deal": number,"submitted": number,"volume_minimum_cents": number,"withdrawn": number
+            }[]
+                           },
+"funding_money_stats":
+{ Args: { "p_client_id": number,"p_from": string,"p_to": string }; Returns: {
+              "clawbacks": number,"commissions_expected_cents": number,"commissions_late": number,"commissions_received_cents": number,"fees_collected_cents": number,"fees_invoiced_cents": number,"fees_outstanding_cents": number
+            }[]
+                           },
 "funding_product_options":
 { Args: Record<PropertyKey, never>; Returns: (string)[]
                            },

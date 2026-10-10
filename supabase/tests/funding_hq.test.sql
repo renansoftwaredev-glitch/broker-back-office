@@ -1,0 +1,424 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+select plan(49);
+
+-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
+-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
+  delete from public.agencies;
+end $$;
+
+-- Funding HQ facts (Funding Task 28; carries 1-9, FR49, FR52): funding_files, funding_lender_stats and funding_money_stats, all security
+-- invoker, so row-level security decides what each caller reads.
+-- Fixtures (superuser; rolled back at the end). Agency 1 has clients A and B; agency 2 has none.
+--   A's time zone is chosen when the test runs, so A's date differs from UTC's (carry 2, as Task 25): Pacific/Kiritimati (UTC+14) when
+--   the UTC hour is 10 or later, else Pacific/Pago_Pago (UTC-11). B is on UTC.
+--   A's funding deals: F "Bakery file" (Business funding, Docs Needed, open) and W "Bakery personal" (Personal funding, Funded, won,
+--   funded 3 days ago, $50,000), plus a Sales deal. B's: "B file" (open; bad custom figures, a stage change dated infinity, an offer
+--   expiring at infinity) and three funded deals, funded 29, 30 and 40 days ago.
+--   A's lenders: L1 Example Capital (manager mgr1, called 31 days ago; review in 10 days; active agreements with minimums $100,000 and
+--   $20,000, an ended one with $999,999.99), L2 Sample Funding (manager mgr2, emailed a day ago), L3 Third Capital (no agreement), LP a
+--   prospect. B's: LB1 B Capital (minimum $40,000) and LBX Gone Capital (offboarded, one commission still open).
+--   F's submissions, by days since sent: s1 L1 in underwriting (5, follow-up due a day ago), s2 L2 declined for credit (6, decided after
+--   2 days), s3 L1 withdrawn (6 days 1 hour), s4 L2 conditions asked (3, follow-up due in 2 days), s5 L3 at offer (4, decided after a
+--   day), s7 L1 declined for stacking (40: before the period), s8 L1 packaged (never sent), s9 L2 declined for stacking (7, decided
+--   after 5 days); W's: s6 L1 funded (10; decided after 2 days, funded after 8).
+-- M = owner of agency 1   S = staff (assigned to A, no grant)   G = staff (assigned to A, money grant)   M2 = owner of agency 2
+insert into auth.users (id) values
+  ('11111111-1111-1111-1111-111111111111'),
+  ('22222222-2222-2222-2222-222222222222'),
+  ('44444444-4444-4444-4444-444444444444'),
+  ('66666666-6666-6666-6666-666666666666');
+insert into agencies (name) values ('agency-1'), ('agency-2');
+insert into agency_members (agency_id, user_id, role)
+  select a.id, v.u::uuid, v.r
+  from agencies a
+  join (values
+    ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'),
+    ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'),
+    ('agency-1', '66666666-6666-6666-6666-666666666666', 'staff'),
+    ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r) on v.n = a.name;
+insert into clients (agency_id, name, pack_key, timezone, created_at)
+  select a.id, v.n, 'funding', v.tz, now() - interval '1 day'
+  from agencies a
+  join (values ('A', case when extract(hour from now() at time zone 'UTC') >= 10 then 'Pacific/Kiritimati' else 'Pacific/Pago_Pago' end),
+               ('B', 'UTC')) v (n, tz) on a.name = 'agency-1';
+insert into client_assignments (agency_id, client_id, user_id)
+  select agency_id, id, u.u::uuid from clients, (values ('44444444-4444-4444-4444-444444444444'), ('66666666-6666-6666-6666-666666666666')) u (u)
+  where name = 'A';
+insert into client_grants (client_id, user_id, kind) select id, '66666666-6666-6666-6666-666666666666', 'money' from clients where name = 'A';
+insert into contacts (client_id, first_name)
+  select cl.id, v.n from clients cl join (values ('A', 'cA'), ('A', 'mgr1'), ('A', 'mgr2'), ('B', 'cB')) v (cn, n) on v.cn = cl.name;
+insert into pipelines (client_id, key, name)
+  select cl.id, v.k, v.n from clients cl
+  join (values ('A', 'business_funding', 'Business funding'), ('A', 'personal_funding', 'Personal funding'), ('A', 'sales', 'Sales'),
+               ('B', 'business_funding', 'Business funding')) v (cn, k, n) on v.cn = cl.name;
+insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind)
+  select p.client_id, p.id, v.k, v.n, v.pos, v.kind
+  from pipelines p
+  join (values ('business_funding', 'docs_needed', 'Docs Needed', 1, 'open'), ('business_funding', 'funded', 'Funded', 2, 'won'),
+               ('personal_funding', 'new_application', 'New Application', 1, 'open'), ('personal_funding', 'funded', 'Funded', 2, 'won'),
+               ('sales', 'new', 'New', 1, 'open')) v (pk, k, n, pos, kind) on v.pk = p.key;
+-- won funding deals come only through Mark funded (CR024), whose switch the superuser sets here
+select set_config('trifecta.marking_funded', 'on', true);
+insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, status, closed_at, custom, created_at)
+  select cl.id, p.id, s.id, c.id, v.n, v.status, now() - v.closed, coalesce(v.custom,
+           jsonb_build_object('funded_on', to_char((now() at time zone cl.timezone)::date - v.funded_back, 'YYYY-MM-DD'), 'funded_amount', v.cents,
+                              'net_disbursed', v.cents)),
+         now() - v.age
+  from (values ('A', 'business_funding', 'docs_needed', 'Bakery file', 'open', null::interval, '{}'::jsonb, null::int, null::bigint, interval '20 days'),
+               ('A', 'personal_funding', 'funded', 'Bakery personal', 'won', interval '2 days', null, 3, 5000000, interval '15 days'),
+               ('A', 'sales', 'new', 'Sales deal', 'open', null, '{}', null, null, interval '20 days'),
+               ('B', 'business_funding', 'docs_needed', 'B file', 'open', null, '{"funded_on": "2026-02-30", "funded_amount": 1.5}', null, null, interval '3 days'),
+               ('B', 'business_funding', 'funded', 'B funded 29', 'won', interval '1 day', null, 29, 3000000, interval '60 days'),
+               ('B', 'business_funding', 'funded', 'B funded 30', 'won', interval '1 day', null, 30, 2000000, interval '60 days'),
+               ('B', 'business_funding', 'funded', 'B offboarded', 'won', interval '1 day', null, 40, 1000000, interval '60 days'))
+         v (cn, pk, sk, n, status, closed, custom, funded_back, cents, age)
+  join clients cl on cl.name = v.cn
+  join pipelines p on p.client_id = cl.id and p.key = v.pk
+  join pipeline_stages s on s.pipeline_id = p.id and s.key = v.sk
+  join contacts c on c.client_id = cl.id and c.first_name = 'c' || cl.name;
+select set_config('trifecta.marking_funded', '', true);
+insert into activities (client_id, contact_id, opportunity_id, type, created_at)
+  select o.client_id, o.contact_id, o.id, v.t, v.at
+  from (values ('Bakery file', 'stage_change', now() - interval '15 days'), ('Bakery file', 'stage_change', now() - interval '8 days'),
+               ('Bakery file', 'note', now() - interval '1 day'), ('Bakery file', 'stage_change', now() + interval '1 day'),
+               ('Bakery personal', 'stage_change', now() - interval '2 days'), ('B file', 'stage_change', 'infinity'::timestamptz)) v (deal, t, at)
+  join opportunities o on o.name = v.deal;
+insert into activities (client_id, contact_id, type, created_at)
+  select c.client_id, c.id, v.t, now() - v.ago
+  from (values ('mgr1', 'call', interval '31 days'), ('mgr1', 'note', interval '1 day'), ('mgr2', 'email', interval '1 day')) v (n, t, ago)
+  join contacts c on c.first_name = v.n;
+insert into lenders (client_id, name, class, status, manager_contact_id, next_review_on)
+  select cl.id, v.n, 'term', v.st, c.id, (now() at time zone cl.timezone)::date + v.review
+  from (values ('A', 'Example Capital (Demo)', 'active', 'mgr1', 10), ('A', 'Sample Funding (Demo)', 'active', 'mgr2', null),
+               ('A', 'Third Capital (Demo)', 'active', null, null), ('A', 'Prospect Capital (Demo)', 'prospect', null, null),
+               ('B', 'B Capital (Demo)', 'active', null, null), ('B', 'Gone Capital (Demo)', 'offboarded', null, null)) v (cn, n, st, mgr, review)
+  join clients cl on cl.name = v.cn
+  left join contacts c on c.client_id = cl.id and c.first_name = v.mgr;
+insert into lender_agreements (client_id, lender_id, volume_minimum_cents, status)
+  select l.client_id, l.id, v.vm, v.st
+  from lenders l
+  join (values ('Example Capital (Demo)', 10000000, 'active'), ('Example Capital (Demo)', 2000000, 'active'), ('Example Capital (Demo)', 99999999, 'ended'),
+               ('Sample Funding (Demo)', null, 'active'), ('B Capital (Demo)', 4000000, 'active')) v (n, vm, st) on v.n = l.name;
+-- each submission is found again by its sent time
+insert into submissions (client_id, opportunity_id, lender_id, product, status, decline_code, submitted_at, decided_at, offer_at, funded_at,
+                         follow_up_due_at, authorization_ids)
+  select o.client_id, o.id, l.id, 'Term loan', v.st, v.code, now() - v.sent, now() - v.decided, now() - v.decided, now() - v.funded,
+         now() - v.follow, '{}'
+  from (values ('Bakery file', 'Example Capital (Demo)', 'in_underwriting', null, interval '5 days', null::interval, null::interval, interval '1 day'),
+               ('Bakery file', 'Sample Funding (Demo)', 'declined', 'credit', interval '6 days', interval '4 days', null, null),
+               ('Bakery file', 'Example Capital (Demo)', 'withdrawn', null, interval '6 days 1 hour', null, null, null),
+               ('Bakery file', 'Sample Funding (Demo)', 'stips_requested', null, interval '3 days', null, null, interval '-2 days'),
+               ('Bakery file', 'Third Capital (Demo)', 'offer', null, interval '4 days', interval '3 days', null, null),
+               ('Bakery personal', 'Example Capital (Demo)', 'funded', null, interval '10 days', interval '8 days', interval '2 days', null),
+               ('Bakery file', 'Example Capital (Demo)', 'declined', 'stacking', interval '40 days', interval '38 days', null, null),
+               ('Bakery file', 'Example Capital (Demo)', 'packaged', null, null, null, null, null),
+               ('Bakery file', 'Sample Funding (Demo)', 'declined', 'stacking', interval '7 days', interval '2 days', null, null),
+               ('B file', 'B Capital (Demo)', 'offer', null, interval '2 days', interval '1 day', null, null),
+               ('B funded 29', 'B Capital (Demo)', 'funded', null, interval '35 days', interval '33 days', interval '29 days', null),
+               ('B funded 30', 'B Capital (Demo)', 'funded', null, interval '36 days', interval '34 days', interval '30 days', null),
+               ('B offboarded', 'Gone Capital (Demo)', 'funded', null, interval '50 days', interval '45 days', interval '40 days', null))
+         v (deal, lender, st, code, sent, decided, funded, follow)
+  join opportunities o on o.name = v.deal
+  join lenders l on l.client_id = o.client_id and l.name = v.lender;
+insert into submission_stips (client_id, submission_id, title, due_on, status)
+  select s.client_id, s.id, 'Bank statement', (now() at time zone c.timezone)::date + v.due, v.st
+  from (values (interval '5 days', -1, 'requested'), (interval '5 days', -5, 'received'), (interval '5 days', 0, 'asked_of_client'),
+               (interval '6 days', -1, 'requested'), (interval '3 days', null, 'requested')) v (sent, due, st)
+  join submissions s on s.submitted_at = now() - v.sent
+  join clients c on c.id = s.client_id;
+insert into offers (client_id, submission_id, opportunity_id, expires_on, published_at, no_disclosure_reason, client_choice, chosen_at)
+  select s.client_id, s.id, s.opportunity_id, coalesce(v.at, (now() at time zone c.timezone)::date + v.expires), now() - interval '1 hour', 'bank_financer',
+         v.choice, case when v.choice is not null then now() end
+  from (values (interval '4 days', 2, null::date, null), (interval '4 days', 5, null, null), (interval '4 days', -1, null, null),
+               (interval '10 days', null, null, 'accepted'), (interval '6 days', 1, null, null), (interval '2 days', null, 'infinity'::date, null))
+         v (sent, expires, at, choice)
+  join submissions s on s.submitted_at = now() - v.sent
+  join clients c on c.id = s.client_id;
+-- F's links: an old one (15 days), the newest with documents (9 days: 2 of 3 in, one to replace) and a newer one asking only a
+-- condition (1 day); W's (12 days) has both documents in, the last 9 days ago, and a condition still needed
+insert into document_links (client_id, contact_id, opportunity_id, token_hash, expires_at, created_at)
+  select o.client_id, o.contact_id, o.id, sha256(gen_random_uuid()::text::bytea), now() + interval '5 days', now() - v.age
+  from (values ('Bakery file', interval '15 days'), ('Bakery file', interval '9 days'), ('Bakery file', interval '1 day'),
+               ('Bakery personal', interval '12 days')) v (deal, age)
+  join opportunities o on o.name = v.deal;
+insert into document_requests (client_id, link_id, kind, position, title, class, status, reason, received_at)
+  select l.client_id, l.id, v.kind, v.pos, 'Bank statements', 'bank_statement', v.st, v.reason, now() - v.got
+  from (values (interval '15 days', 'document', 1, 'needed', null, null::interval),
+               (interval '9 days', 'document', 1, 'received', null, interval '8 days'), (interval '9 days', 'document', 2, 'accepted', null, interval '7 days'),
+               (interval '9 days', 'document', 3, 'replace', 'Blurry', interval '6 days'),
+               (interval '1 day', 'stip', 1, 'needed', null, null),
+               (interval '12 days', 'document', 1, 'received', null, interval '11 days'), (interval '12 days', 'document', 2, 'accepted', null, interval '9 days'),
+               (interval '12 days', 'stip', 3, 'needed', null, null)) v (age, kind, pos, st, reason, got)
+  join document_links l on l.created_at = now() - v.age;
+-- money: A's fee on W ($4,850 at 10% = $485,000 cents, invoiced 2 days ago, $1,000 paid yesterday) and its commission (due in 20 days);
+-- B's fees (paid in full, part paid, to invoice) and commissions (received with a clawback window open, late, and the offboarded
+-- lender's, due in 5 days), two clawbacks (yesterday, 40 days ago) and a return
+insert into deal_fees (client_id, opportunity_id, base_cents, status, invoiced_on, paid_on, paid_cents)
+  select o.client_id, o.id, v.base, v.st, t.today + v.invoiced, t.today + v.paid, v.paid_cents
+  from (values ('Bakery personal', 4850000, 'invoiced', -2, -1, 100000), ('B funded 29', 3000000, 'paid', -5, -1, null),
+               ('B funded 30', 2000000, 'invoiced', -3, -1, 10000), ('B offboarded', 1000000, 'to_invoice', null, null, null)) v (deal, base, st, invoiced, paid, paid_cents)
+  join opportunities o on o.name = v.deal
+  cross join lateral (select (now() at time zone c.timezone)::date as today from clients c where c.id = o.client_id) t;
+insert into commissions (client_id, opportunity_id, lender_id, expected_cents, due_on, late_on, received_cents, received_on, clawback_ends_on)
+  select o.client_id, o.id, s.lender_id, v.expected, t.today + v.due, t.today + v.late, v.received, t.today + v.received_on, t.today + v.cb
+  from (values ('Bakery personal', 150000, 20, 27, null::bigint, null::int, 90), ('B funded 29', 90000, -10, -3, 90000, -2, 60),
+               ('B funded 30', 60000, -10, -1, null, null, null), ('B offboarded', 30000, 5, 12, null, null, null)) v (deal, expected, due, late, received, received_on, cb)
+  join opportunities o on o.name = v.deal
+  join submissions s on s.opportunity_id = o.id and s.status = 'funded'
+  cross join lateral (select (now() at time zone c.timezone)::date as today from clients c where c.id = o.client_id) t;
+insert into commission_events (client_id, commission_id, kind, cents, on_date, reason)
+  select m.client_id, m.id, v.kind, v.cents, (now() at time zone 'UTC')::date + v.on_day, v.reason
+  from (values ('clawback', 10000, -1, 'Client paid off early'), ('clawback', 5000, -40, 'Client paid off early'), ('returned', 3000, -1, null)) v (kind, cents, on_day, reason)
+  join commissions m on m.opportunity_id = (select id from opportunities where name = 'B funded 29');
+
+create temp table fx as
+select
+  (select id from clients where name = 'A') as a,
+  (select id from clients where name = 'B') as b,
+  (select max(id) + 1000 from clients) as fake,
+  (select timezone from clients where name = 'A') as tz_a,
+  (select (now() at time zone timezone)::date from clients where name = 'A') as today_a,
+  (select (now() at time zone timezone)::date from clients where name = 'B') as today_b,
+  (now() at time zone 'UTC')::date as today_utc,
+  (select id from opportunities where name = 'Bakery file') as deal_f,
+  (select id from opportunities where name = 'Bakery personal') as deal_w,
+  (select id from opportunities where name = 'B file') as deal_fb,
+  (select id from lenders where name = 'Example Capital (Demo)') as l1,
+  (select id from lenders where name = 'Sample Funding (Demo)') as l2,
+  (select id from lenders where name = 'Third Capital (Demo)') as l3,
+  (select id from lenders where name = 'B Capital (Demo)') as lb1,
+  (select id from lenders where name = 'Gone Capital (Demo)') as lbx;
+grant select on fx to authenticated;
+
+-- as(user, aal): the user's JWT claims, and role authenticated (`reset role` afterwards keeps the claims for superuser calls).
+create function pg_temp.as(p_user uuid, p_aal text) returns void language plpgsql as $$
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', p_aal)::text, true);
+  perform set_config('role', 'authenticated', true);
+end $$;
+grant execute on function pg_temp.as(uuid, text) to authenticated;
+
+-- ---------------------------------------------------------------- catalog (carry 6)
+
+select ok((select not prosecdef from pg_proc where proname = 'funding_files'), 'security invoker');
+select is(
+  (select array_agg(array[p.prosecdef, p.proconfig @> array['search_path=""'], has_function_privilege('anon', p.oid, 'execute'),
+                          has_function_privilege('authenticated', p.oid, 'execute'),
+                          exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) x where x.grantee = 0)]::text order by p.proname)
+   from pg_proc p
+   where p.oid in ('public.funding_files()'::regprocedure, 'public.funding_lender_stats(bigint, date, date)'::regprocedure,
+                   'public.funding_money_stats(bigint, date, date)'::regprocedure)),
+  array_fill('{f,t,f,t,f}'::text, array[3]),
+  'the three functions are security invoker with an empty search_path, for members only (not public, not anon)');
+select is(
+  (select array_agg(n order by n) from pg_proc p, unnest(p.proargnames) n
+   where p.oid = 'public.funding_files()'::regprocedure and n like '%cents%'),
+  array['funded_cents'], 'funding_files has no money column beyond the deal''s own funded amount (carry 4)');
+select ok(
+  (select pg_get_functiondef('public.funding_files()'::regprocedure) !~ '(deal_fees|commissions|commission_events|client_billing)'
+          and pg_get_functiondef('public.funding_lender_stats(bigint, date, date)'::regprocedure) !~ '(deal_fees|commission_events|client_billing)'),
+  'funding_files reads no money table; funding_lender_stats reads none but commissions, for the open count only');
+select isnt((select today_a from fx), (select today_utc from fx), 'A''s date differs from UTC''s while this test runs (carry 2)');
+
+-- ---------------------------------------------------------------- funding_files as S (staff on A, no grant)
+
+select pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2');
+
+select is((select count(*) from funding_files()), 2::bigint, 'one row per funding deal of the reachable clients');
+select is((select count(*) from funding_files() where client_id = (select b from fx)), 0::bigint, 'staff on client A see no rows of client B');
+select is(
+  (select array[name, pipeline_key, stage_name, stage_kind, created_on::text, coalesce(closed_on::text, 'none'), today::text, time_zone]
+   from funding_files() where opportunity_id = (select deal_f from fx)),
+  array['Bakery file', 'business_funding', 'Docs Needed', 'open', ((now() - interval '20 days') at time zone (select tz_a from fx))::date::text, 'none',
+        (select today_a from fx)::text, (select tz_a from fx)],
+  'the open deal: its pipeline, stage, creation day and today in the client''s zone');
+select is((select entered_stage_at from funding_files() where opportunity_id = (select deal_f from fx)), now() - interval '8 days',
+  'entered the stage at its newest stage change (a note and a future-dated one do not count)');
+select is(
+  (select array[follow_up_due_at::text, decided::text] from funding_files() where opportunity_id = (select deal_f from fx)),
+  array[(now() - interval '1 day')::text, 'false'],
+  'the earliest follow-up of a submission still waiting; not decided while one waits (a decline, an offer and a withdrawal do not end it)');
+select is(
+  (select array[link_created_at::text, docs_requested::text, docs_received::text, coalesce(docs_complete_at::text, 'none')]
+   from funding_files() where opportunity_id = (select deal_f from fx)),
+  array[(now() - interval '9 days')::text, '3', '2', 'none'],
+  'documents: the newest link asking for documents (a condition-only link does not count), 2 of 3 received, not complete');
+select is((select overdue_stips from funding_files() where opportunity_id = (select deal_f from fx)), 1,
+  'one condition past due in the client''s zone (due today, received, undated or on a declined submission: not overdue)');
+select is(
+  (select array[offer_expires_on::text, offer_chosen::text] from funding_files() where opportunity_id = (select deal_f from fx)),
+  array[((select today_a from fx) + 2)::text, 'false'],
+  'the earliest unanswered offer not yet expired in the client''s zone (expired ones and a declined submission''s do not count)');
+select is((select array[coalesce(funded_cents::text, 'none'), coalesce(funded_on::text, 'none')] from funding_files() where opportunity_id = (select deal_f from fx)),
+  array['none', 'none'], 'an open deal has no funded figures');
+select is(
+  (select array[pipeline_key, stage_kind, closed_on::text, entered_stage_at::text, coalesce(follow_up_due_at::text, 'none'), decided::text]
+   from funding_files() where opportunity_id = (select deal_w from fx)),
+  array['personal_funding', 'won', ((now() - interval '2 days') at time zone (select tz_a from fx))::date::text, (now() - interval '2 days')::text, 'none', 'true'],
+  'the funded deal in Personal funding: closed, decided, nothing waiting');
+select is(
+  (select array[link_created_at::text, docs_requested::text, docs_received::text, docs_complete_at::text]
+   from funding_files() where opportunity_id = (select deal_w from fx)),
+  array[(now() - interval '12 days')::text, '2', '2', (now() - interval '9 days')::text],
+  'complete documents: done when the last one came in (the condition on the link does not count)');
+select is(
+  (select array[coalesce(offer_expires_on::text, 'none'), offer_chosen::text, funded_cents::text, funded_on::text]
+   from funding_files() where opportunity_id = (select deal_w from fx)),
+  array['none', 'true', '5000000', ((select today_a from fx) - 3)::text],
+  'the funded deal: the client''s choice, and its own funded amount and date');
+create temp table files_as_s as select * from funding_files();
+grant select on files_as_s to authenticated;
+
+-- ---------------------------------------------------------------- funding_files as M (owner)
+
+select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
+
+select is((select count(*) from funding_files()), 6::bigint, 'the owner reads every funding deal of the agency''s clients (A 2, B 4)');
+select is(
+  (select array_agg(f::text order by f.opportunity_id) from funding_files() f where f.client_id = (select a from fx)),
+  (select array_agg(f::text order by f.opportunity_id) from files_as_s f),
+  'staff without the money grant read the same files as the owner: nothing in them depends on money (FR49)');
+select is(
+  (select array[coalesce(funded_cents::text, 'none'), coalesce(funded_on::text, 'none'), entered_stage_at::text, coalesce(offer_expires_on::text, 'none'),
+                today::text]
+   from funding_files() where opportunity_id = (select deal_fb from fx)),
+  array['none', 'none', (now() - interval '3 days')::text, 'none', (select today_b from fx)::text],
+  'bad figures, a stage change dated infinity and an offer expiring at infinity read as nothing, not as an error');
+
+select pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2');
+select is((select count(*) from funding_files()), 0::bigint, 'another agency''s owner reads no file');
+select is((select count(*) from funding_lender_stats((select a from fx), '2026-01-01', '2026-12-31')), 0::bigint,
+  'another agency''s owner reads no lender row of A');
+select is((select count(*) from funding_money_stats((select a from fx), '2026-01-01', '2026-12-31')), 0::bigint,
+  'another agency''s owner reads no money row of A');
+
+-- ---------------------------------------------------------------- funding_lender_stats
+
+select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
+
+create temp table period as select (select today_a from fx) - 30 as p_from, (select today_a from fx) as p_to;
+grant select on period to authenticated;
+
+select is(
+  (select array_agg(name order by name) from funding_lender_stats((select a from fx), (select p_from from period), (select p_to from period))),
+  array['Example Capital (Demo)', 'Prospect Capital (Demo)', 'Sample Funding (Demo)', 'Third Capital (Demo)'],
+  'one row per lender of the client, whatever its status');
+select is(
+  (select array[submitted, approved, offers, funded, withdrawn]
+   from funding_lender_stats((select a from fx), (select p_from from period), (select p_to from period)) where lender_id = (select l1 from fx)),
+  array[2, 1, 1, 1, 1],
+  'L1: sent in the period and not withdrawn 2 (one before the period and one never sent do not count), approved 1, with an offer 1, funded 1, withdrawn 1 on its own');
+select is(
+  (select array[median_days_to_decision, median_days_to_funding, stips_per_deal]
+   from funding_lender_stats((select a from fx), (select p_from from period), (select p_to from period)) where lender_id = (select l1 from fx)),
+  array[2.0, 8.0, 1.5]::numeric[], 'L1: 2 days to decision, 8 to funding, 3 conditions over 2 submissions');
+select is(
+  (select array[decline_codes::text, last_contact_on::text, next_review_on::text]
+   from funding_lender_stats((select a from fx), (select p_from from period), (select p_to from period)) where lender_id = (select l1 from fx)),
+  array['{}', ((now() - interval '5 days') at time zone (select tz_a from fx))::date::text, ((select today_a from fx) + 10)::text],
+  'L1: no decline in the period; last contact the newest sent submission (newer than the call); its review date');
+select is(
+  (select array[volume_minimum_cents, funded_30d_cents]
+   from funding_lender_stats((select a from fx), (select p_from from period), (select p_to from period)) where lender_id = (select l1 from fx)),
+  array[10000000, 5000000]::bigint[], 'L1: the largest minimum of its active agreements (not the ended one); funded with it in the last 30 days');
+select is(
+  (select array[status, has_active_agreement::text, open_commissions::text]
+   from funding_lender_stats((select a from fx), (select p_from from period), (select p_to from period)) where lender_id = (select l1 from fx)),
+  array['active', 'true', '1'], 'L1: active with an agreement, one commission open');
+select is(
+  (select array[submitted, approved, offers, funded, withdrawn]
+   from funding_lender_stats((select a from fx), (select p_from from period), (select p_to from period)) where lender_id = (select l2 from fx)),
+  array[3, 0, 1, 0, 0], 'L2: 3 sent, none approved, one with an offer on file');
+select is(
+  (select array[median_days_to_decision, stips_per_deal]
+   from funding_lender_stats((select a from fx), (select p_from from period), (select p_to from period)) where lender_id = (select l2 from fx)),
+  array[3.5, 0.7]::numeric[], 'L2: the median of 2 and 5 days; 2 conditions over 3 submissions, to one decimal');
+select is(
+  (select array[decline_codes::text, last_contact_on::text, coalesce(median_days_to_funding::text, 'none'), coalesce(volume_minimum_cents::text, 'none')]
+   from funding_lender_stats((select a from fx), (select p_from from period), (select p_to from period)) where lender_id = (select l2 from fx)),
+  array['{"credit": 1, "stacking": 1}', ((now() - interval '1 day') at time zone (select tz_a from fx))::date::text, 'none', 'none'],
+  'L2: decline reasons counted; last contact the email to its manager; none funded; no minimum stated');
+select is(
+  (select array[submitted::text, approved::text, median_days_to_decision::text, has_active_agreement::text, last_contact_on::text]
+   from funding_lender_stats((select a from fx), (select p_from from period), (select p_to from period)) where lender_id = (select l3 from fx)),
+  array['1', '1', '1.0', 'false', ((now() - interval '4 days') at time zone (select tz_a from fx))::date::text],
+  'L3: an offer after a day, no agreement on file');
+select is(
+  (select array[submitted::text, coalesce(median_days_to_decision::text, 'none'), coalesce(stips_per_deal::text, 'none'), coalesce(last_contact_on::text, 'none'),
+                funded_30d_cents::text, status]
+   from funding_lender_stats((select a from fx), (select p_from from period), (select p_to from period)) where name = 'Prospect Capital (Demo)'),
+  array['0', 'none', 'none', 'none', '0', 'prospect'], 'a prospect with nothing on file');
+select is(
+  (select submitted from funding_lender_stats((select a from fx), (select today_a from fx) - 3, (select today_a from fx)) where lender_id = (select l2 from fx)),
+  1, 'the period counts the days a submission was sent in the client''s zone');
+select is(
+  (select array[funded_30d_cents::text, volume_minimum_cents::text, open_commissions::text]
+   from funding_lender_stats((select b from fx), (select today_b from fx) - 30, (select today_b from fx)) where lender_id = (select lb1 from fx)),
+  array['3000000', '4000000', '2'],
+  'B Capital: the deal funded 29 days ago counts in the last 30 days, the one 30 days ago does not; open: one unpaid, one in its clawback window');
+select is(
+  (select array[status, open_commissions::text]
+   from funding_lender_stats((select b from fx), (select today_b from fx) - 30, (select today_b from fx)) where lender_id = (select lbx from fx)),
+  array['offboarded', '1'], 'an offboarded lender keeps its row and its open commission (carry 5)');
+select is((select count(*) from funding_lender_stats((select fake from fx), '2026-01-01', '2026-12-31')), 0::bigint,
+  'a client id that does not exist returns no rows, as one out of reach does');
+create temp table lenders_as_m as select * from funding_lender_stats((select a from fx), (select p_from from period), (select p_to from period));
+grant select on lenders_as_m to authenticated;
+
+select pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2');
+select is(
+  (select array_agg(array[s.volume_minimum_cents, s.funded_30d_cents] order by s.lender_id)
+   from funding_lender_stats((select a from fx), (select p_from from period), (select p_to from period)) s),
+  (select array_agg(array[m.volume_minimum_cents, m.funded_30d_cents] order by m.lender_id) from lenders_as_m m),
+  'staff without the money grant read the volume minimum and the 30-day funded volume: neither is a money-table value (FR52)');
+select is(
+  (select array_agg(open_commissions order by lender_id) from funding_lender_stats((select a from fx), (select p_from from period), (select p_to from period))),
+  array[0, 0, 0, 0], 'staff without the money grant count no open commission (row-level security on commissions)');
+select is((select count(*) from funding_lender_stats((select b from fx), '2026-01-01', '2026-12-31')), 0::bigint,
+  'staff on client A read no lender row of client B');
+
+-- ---------------------------------------------------------------- funding_money_stats (FR49)
+
+select is((select fees_collected_cents from funding_money_stats((select a from fx), '2026-10-01', '2026-10-31')), 0::bigint, 'staff without the money grant get zeros');
+select is(
+  (select array[fees_invoiced_cents, fees_collected_cents, fees_outstanding_cents, commissions_expected_cents, commissions_received_cents,
+                commissions_late, clawbacks]
+   from funding_money_stats((select a from fx), (select today_a from fx) - 30, (select today_a from fx) + 30)),
+  array[0, 0, 0, 0, 0, 0, 0]::bigint[], 'staff without the money grant get one row of zeros, whatever the period');
+select is((select count(*) from funding_money_stats((select b from fx), '2026-01-01', '2026-12-31')), 0::bigint,
+  'staff on client A read no money row of client B');
+
+select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
+select is(
+  (select array[fees_invoiced_cents, fees_collected_cents, fees_outstanding_cents, commissions_expected_cents, commissions_received_cents,
+                commissions_late, clawbacks]
+   from funding_money_stats((select a from fx), (select today_a from fx) - 30, (select today_a from fx) + 30)),
+  array[485000, 100000, 385000, 150000, 0, 0, 0]::bigint[],
+  'staff with the money grant: invoiced, the part paid, the rest outstanding, the commission expected');
+
+select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
+select is(
+  (select array[fees_invoiced_cents, fees_collected_cents, fees_outstanding_cents, commissions_expected_cents, commissions_received_cents,
+                commissions_late, clawbacks]
+   from funding_money_stats((select b from fx), (select today_b from fx) - 30, (select today_b from fx) + 30)),
+  array[500000, 310000, 290000, 180000, 90000, 1, 1]::bigint[],
+  'B: invoiced, collected (a paid fee with no amount counts its amount), outstanding (to invoice plus unpaid invoiced), expected (the offboarded lender''s too), received, late, clawbacks in the period');
+select is((select fees_collected_cents from funding_money_stats((select b from fx), (select today_b from fx) - 1, (select today_b from fx) - 1)), 310000::bigint,
+  'collected counts the payments dated in the period');
+select is((select count(*) from funding_money_stats((select fake from fx), '2026-01-01', '2026-12-31')), 0::bigint,
+  'a client id that does not exist returns no rows, as one out of reach does');
+reset role;
+update deal_fees set status = 'void' where opportunity_id = (select id from opportunities where name = 'B offboarded');
+select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
+select is((select fees_outstanding_cents from funding_money_stats((select b from fx), (select today_b from fx) - 30, (select today_b from fx))), 190000::bigint,
+  'a void fee is not outstanding');
+
+select * from finish();
+rollback;
