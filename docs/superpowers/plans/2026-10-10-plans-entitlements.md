@@ -119,6 +119,7 @@ tests/e2e/plans.spec.ts                         T4–T8 (one serial file, tests 
 - Produces (`modules.ts`):
   - `ModuleEntry` gains `ghl: "included" | "ai" | "extra"`, with the spec §4.1 values and a comment on each naming its GR section (`attribution`: "not in GR §6's list; FR64 and pricing.md §4 put basic reports in every package").
   - `MODULE_KEYS` gains `"automations"` right after `"crm"`; entry `{ name: "Workflows and automations", roadmap: "the automation engine", status: "planned", delivered_on: null, evidence: null, ghl: "included" }`.
+  - `MODULE_KEYS` gains `"white_label"` at the end (FR74); entry `{ name: "White-label: your brand and web address in the app", roadmap: "white-label per client", status: "planned", delivered_on: null, evidence: null, ghl: "extra" }`. No default plan and no seeded price.
 - Produces (`src/lib/plans/setup.ts`, pure, importable by client components):
   - `CORE_MODULE_KEYS = ["crm", "automations"] as const satisfies readonly ModuleKey[]`; `isCore(key: ModuleKey): boolean`.
   - `USAGE_METRICS` (frozen): `ai_messages: { unit: "message", label: "AI messages and drafts", clientLabel: "Written replies and drafts", atCap: "refuse" }`, `ai_voice_minutes: { unit: "minute", label: "AI receptionist minutes", clientLabel: "Receptionist minutes", atCap: "hand_off" }`; `type UsageMetric`; `USAGE_METRIC_KEYS`.

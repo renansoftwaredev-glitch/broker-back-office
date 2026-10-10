@@ -29,6 +29,7 @@ How to read it:
 | Hiring pack | $97 | $297 | $31 | 68% | Breezy HR $157–$529 |
 | Outside software connection (each system) | $97 ($197 for gated systems) | $497 | $30 ($58) | 69% (71%) | Zapier $20–$104 do-it-yourself |
 | Reactivation runs (own past customers) | $147 | $197 | $57 | 61% | reference proposal $46.56 (unverified) |
+| White-label (the client's brand and web address in the app) | [A] — research before build | [A] — research before build | not costed | — | GHL: branded client-portal app $49/mo; white-label mobile app $497/mo (agency level) |
 
 Margins include our people time at $50 an hour [A] and card fees. Healthy ranges: SaaS-plus-services companies run a 72% median gross margin, pure SaaS 82% ([SaasRise, June 2026](https://saasrise.com/blog/saas-benchmark-report-2026)); niche agencies 40–75% ([Revenue Memo, Apr 2026](https://www.revenuememo.com/p/marketing-agency-statistics)). Starter and Growth sit in the SaaS band; Complete sits in the agency band because most of it is people time.
 
@@ -296,6 +297,7 @@ Billed like GHL bills its paid items: a flat monthly price per location, no per-
 | **Hiring pack** (applicant pipeline, application form, AI screening texts, interview booking) | $97 | $297 (3 h) | $31 | 68% | Breezy $157–$529 + $41 texting | under two-thirds of the cheapest paid applicant tool; texts ride on the client's Twilio. Employment-law review first (ROADMAP 3b) |
 | **Outside software connection** (each system: field service, booking, practice management, POS, accounting) | $97; $197 for gated systems (ServiceTitan, ABC, Encompass, Tekmetric) | $497 per system (5 h); gated systems quoted | $30; $58 | 69%; 71% | Zapier $20–$104 do-it-yourself | we build, watch and fix it; the client pays its own vendor's API tier directly |
 | **Reactivation runs** (the client's own past customers, email first; texts only to consented contacts) | $147 | $197 (2 h) | $57 | 61% | reference proposal $46.56 reactivation + $84.84 outreach (unverified, §7.8) | no cold AI outreach (consent rules) |
+| **White-label** (the client's logo, colors and business name inside the app, its own web address such as crm.theirbusiness.com, branded emails and client links; a branded mobile app later; ROADMAP row WL, FR74) | [A] — research before build | [A] — research before build | not costed | — | GHL: branded client-portal app $49/mo per account; white-label mobile app $497/mo at agency level (GHL research §7) | it goes beyond what GHL includes for a client account (FR67), so it is a paid add-on; priced once domains, email sending and app-store costs are researched. A "private copy" (separate database and servers) for very large or healthcare clients is a later premium option, not planned |
 
 **GHL paid items we mirror later, at GHL's price, when built:** branded client-portal app $49/mo, WhatsApp $10/mo (Meta's usage paid by the client), HIPAA $297/mo (with the healthcare cell). **Not mirrored:** workflow premium actions and Workflow Pro (automations are whole in every package), dedicated email IP (email runs on the client's own sender), phone and email resale (bring-your-own).
 

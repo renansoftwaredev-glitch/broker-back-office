@@ -73,6 +73,7 @@ Core keys carry `included`.
 | `attribution` | Lead-source tracking and reports | planned | `included` | Not in §6's list; FR64 and PR §4 put basic lead-source reports in every package |
 | `ai_agents` | AI receptionist | planned | `ai` | §7 AI Employee: Voice and Conversation AI |
 | `lender_hub` | Lender matching, submissions and commissions | live once F2 ships (FP Task 25) | `extra` | GoHighLevel has no lender side |
+| `white_label` (new) | White-label: the client's logo, colors and business name inside the app, its own web address, branded emails and client links, a branded mobile app later (ROADMAP row WL, builds on 1b) | planned; the white-label pull request makes it live | `extra` | Beyond what GoHighLevel includes for a sub-account (FR67, FR74); price [A] — research before build (PR §5) |
 
 ### 4.2 Keys still to come
 
@@ -173,6 +174,7 @@ PR §2.3 sizes the caps: at 5,000 replies and 1,500 minutes AI Pro costs about $
 | Content done for you (12 posts, 2 emails, 1 blog a month) | $497 | $197 | `addons.services.content_service` |
 | Lead-to-paid-job tracking, money scan, getting found, hiring pack, reactivation runs | §4.2 | §4.2 | seeded when each key registers (§4.4) |
 | `lender_hub` | none | none | not sold: only Trifecta's own accounts use it today |
+| `white_label` | [A] — research before build | [A] — research before build | no price seeded; shown "Coming soon" until it ships (FR74) |
 
 PR §6 also prices delivery options B (inside the client's own GoHighLevel) and C (services only); only option A, the Trifecta CRM, runs through this feature.
 
