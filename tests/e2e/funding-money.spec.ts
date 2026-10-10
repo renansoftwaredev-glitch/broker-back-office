@@ -3,6 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { claimProblems } from "../../src/lib/funding/claims";
 import { dayWords } from "../../src/lib/funding/lenders";
 import { MONEY_WORDS, NO_FEE_TEXT } from "../../src/lib/funding/money";
+import { READINESS_LABEL, READINESS_WORDS } from "../../src/lib/funding/readiness";
 import { localDate } from "../../src/lib/time";
 import { type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa } from "./helpers";
 import {
@@ -16,12 +17,14 @@ import {
 // 30-day payout, so marking a deal makes the late-payout task. Submissions are seeded as the superuser with no authorizations, the funding
 // confirmation goes in as the service role, and no step sets a legal hold; authorizations are removed as the superuser anyway (FR22, FR26).
 const CLIENT = "E2E Funding Money";
+const OTHER = "E2E Funding Money Other Pack"; // a client on another pack with a pipeline keyed business_funding (FR60, concern 3)
 const EXAMPLE = "Example Capital (Demo)";
 const emails = { owner: "e2e-money-owner@example.com", staff: "e2e-money-staff@example.com", grant: "e2e-money-grant@example.com" };
 const people: Record<keyof typeof emails, Credentials> = {} as Record<keyof typeof emails, Credentials>;
 const pages: Partial<Record<keyof typeof emails, Page>> = {};
 let clientId = 0;
-const deals = { bakery: 0, sba: 0, credit: 0 };
+const deals = { bakery: 0, sba: 0, credit: 0, fee: 0, other: 0 };
+let otherId = 0;
 let today = "";
 
 async function axe(page: Page) {
@@ -53,6 +56,7 @@ test.describe.serial("money on the deal", () => {
     test.setTimeout(180_000);
     deleteE2eAuthorizations();
     await deleteClientsNamed(CLIENT);
+    await deleteClientsNamed(OTHER);
     const owner = await createMember(emails.owner, { role: "owner" });
     people.owner = { email: emails.owner, password: owner.password, totpSecret: await enrollTotp(emails.owner, owner.password) };
     clientId = await createPackClient(people.owner, CLIENT, "funding");
@@ -67,6 +71,16 @@ test.describe.serial("money on the deal", () => {
     deals.bakery = await seedClosingDeal(clientId, { name: "Bakery expansion", product: "Merchant cash advance", ownerEmail: emails.owner, company: "Acme Bakery LLC", lenderId: active });
     deals.sba = await seedClosingDeal(clientId, { name: "Bakery SBA loan", product: "SBA", ownerEmail: emails.owner, company: "Acme Bakery Two LLC", lenderId: active });
     await storeFundingConfirmation(clientId, deals.sba);
+    deals.fee = await seedClosingDeal(clientId, { name: "Bakery fee", product: "Merchant cash advance", ownerEmail: emails.owner, company: "Acme Bakery Three LLC", lenderId: active });
+    await storeFundingConfirmation(clientId, deals.fee);
+    otherId = await createPackClient(people.owner, OTHER, "hvac");
+    [{ id: deals.other }] = localQuery<{ id: number }>(
+      `with p as (insert into public.pipelines (client_id, key, name) values (${otherId}, 'business_funding', 'Business funding') returning id, client_id),
+       s as (insert into public.pipeline_stages (client_id, pipeline_id, key, name, position, kind)
+             select p.client_id, p.id, v.k, v.n, v.pos, v.kind from p, (values ('closing', 'Closing', 0, 'open'), ('funded', 'Funded', 1, 'won')) v (k, n, pos, kind)
+             returning id, client_id, pipeline_id, key)
+       insert into public.opportunities (client_id, pipeline_id, stage_id, name) select client_id, pipeline_id, id, 'Other pack deal' from s where key = 'closing' returning id`,
+    ) as [{ id: number }];
     deals.credit = await seedDeal(clientId, {
       name: "Credit build", stageKey: "intake", pipelineKey: "business_credit", company: "Acme Credit LLC", contactFirst: "Robin", contactLast: "Credit", ownerEmail: emails.owner, custom: {},
     });
@@ -79,6 +93,7 @@ test.describe.serial("money on the deal", () => {
     for (const page of Object.values(pages)) await page?.context().close();
     deleteE2eAuthorizations();
     await deleteClientsNamed(CLIENT); // its deals, money rows and vault rows
+    await deleteClientsNamed(OTHER);
     for (const email of Object.values(emails)) await deleteUserByEmail(email);
   });
 
@@ -87,8 +102,14 @@ test.describe.serial("money on the deal", () => {
     const funding = await stageOptions(page);
     expect(funding).toContain("Closing");
     expect(funding).not.toContain("Funded");
+    // Task 36 (FR58): a business funding deal shows the readiness checklist, its business lane, under the label word for word
+    const readiness = page.getByRole("region", { name: READINESS_WORDS.title });
+    await expect(readiness).toContainText(READINESS_LABEL);
+    await expect(readiness.getByRole("heading", { level: 3 }).filter({ hasText: /^Business: \d+ of 6 ready$/ })).toHaveCount(1);
+    await expect(readiness).not.toContainText("Personal:");
     await dealPage("owner", deals.credit);
     expect(await stageOptions(page)).toContain("Fundable");
+    await expect(page.getByRole("region", { name: READINESS_WORDS.title })).toContainText("Personal:"); // a business credit deal shows both lanes
     // a move keeps its result line once the page has refreshed onto the new stage (fix round 1, M1)
     await page.getByLabel("Move to stage").selectOption({ label: "Entity and EIN" });
     await page.getByRole("button", { name: "Move", exact: true }).click();
@@ -235,5 +256,68 @@ test.describe.serial("money on the deal", () => {
       { rate_bp: 999, amount_cents: 499_500 },
     ]);
     await axe(page);
+  });
+
+  // Task 36 (FR59): the client fee percent, a default per funding client, set in Settings by owners and admins with the money power
+  test("an owner sets the client fee in Settings; Mark funded starts from it for money holders only, and the fee line takes it", async () => {
+    // staff without the money grant: no fee field at Mark funded, and no Fees page
+    let page = await dealPage("staff", deals.fee);
+    let form = await expand(page, MONEY_WORDS.markFunded);
+    await expect(form.getByLabel(MONEY_WORDS.funded, { exact: true })).toBeVisible();
+    await expect(form.getByLabel(MONEY_WORDS.feeInput)).toHaveCount(0);
+    expect((await page.goto(`/clients/${clientId}/settings/fees`))!.status()).toBe(404);
+
+    // the owner: Settings, Fees; the default reads 10 until one is set, a rate over 50 is refused in words, 12.5 is saved and audited
+    page = pages.owner!;
+    await page.goto(`/clients/${clientId}/settings/locations`);
+    await page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Fees", exact: true }).click();
+    await hydrated(page);
+    const field = page.getByLabel(MONEY_WORDS.feeDefault);
+    await expect(field).toHaveValue("10");
+    await field.fill("50.5");
+    await page.getByRole("button", { name: MONEY_WORDS.feeDefaultSave }).click();
+    await expect(page.getByText("Enter a rate from 0 to 50 percent, like 10 or 9.99")).toBeVisible();
+    await field.fill("12.5");
+    await page.getByRole("button", { name: MONEY_WORDS.feeDefaultSave }).click();
+    await expect(page.getByRole("status").filter({ hasText: MONEY_WORDS.feeDefaultSaved })).toBeVisible();
+    await axe(page);
+    expect(localQuery<{ fee_bp: number }>(`select fee_bp from public.client_fee_defaults where client_id = ${clientId}`)).toEqual([{ fee_bp: 1250 }]);
+    expect(localQuery<{ action: string; after: unknown }>(`select action, after from public.audit_log where client_id = ${clientId} and action like 'money.client_fee_defaults.%'`)).toEqual([
+      { action: "money.client_fee_defaults.insert", after: { fee_bp: 1250 } },
+    ]);
+
+    // staff with the money grant get the field, prefilled from the default
+    page = await dealPage("grant", deals.fee);
+    form = await expand(page, MONEY_WORDS.markFunded);
+    await expect(form.getByLabel(MONEY_WORDS.feeInput)).toHaveValue("12.5");
+
+    // the owner marks the deal funded at the default: 12.5% of the $40,000 disbursed
+    page = await dealPage("owner", deals.fee);
+    form = await expand(page, MONEY_WORDS.markFunded);
+    await expect(form.getByLabel(MONEY_WORDS.feeInput)).toHaveValue("12.5");
+    await form.getByLabel(MONEY_WORDS.funded, { exact: true }).fill("40,000");
+    await form.getByLabel(MONEY_WORDS.net, { exact: true }).fill("40,000");
+    await form.getByRole("button", { name: MONEY_WORDS.mark }).click();
+    await expect(page.getByRole("status").filter({ hasText: MONEY_WORDS.marked })).toBeFocused();
+    const money = page.getByRole("region", { name: MONEY_WORDS.section });
+    await expect(money).toContainText("Fee rate12.5%");
+    await expect(money).toContainText("Fee$5,000");
+    expect(localQuery<{ rate_bp: number; amount_cents: number }>(`select rate_bp, amount_cents from public.deal_fees where opportunity_id = ${deals.fee}`)).toEqual([
+      { rate_bp: 1250, amount_cents: 500_000 },
+    ]);
+    await axe(page);
+  });
+
+  // Task 36 (FR60, concern 3): the deal page's won stage and Mark funded follow the client's pack, not the pipeline's key
+  test("a client on another pack with a pipeline keyed business_funding moves its deal to Funded with no Mark funded", async () => {
+    const page = pages.owner!;
+    await page.goto(`/clients/${otherId}/opportunities/${deals.other}`);
+    await hydrated(page);
+    expect(await stageOptions(page)).toEqual(expect.arrayContaining(["Closing", "Funded"]));
+    await expect(page.locator("summary", { hasText: MONEY_WORDS.markFunded })).toHaveCount(0);
+    await page.getByLabel("Move to stage").selectOption({ label: "Funded" });
+    await page.getByRole("button", { name: "Move", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Details" }).getByRole("status")).toHaveText("Moved to Funded.");
+    expect(localQuery<{ status: string }>(`select status from public.opportunities where id = ${deals.other}`)).toEqual([{ status: "won" }]);
   });
 });

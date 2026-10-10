@@ -187,11 +187,10 @@ test.describe.serial("Funding HQ", () => {
     await expect(box("data_sharing")).toContainText(`${LINK_COPY.scopeLenderNames}${EXAMPLE}`);
     await expect(box("credit_pull")).toContainText(`${LINK_COPY.scopeLenderNamesPull}${EXAMPLE}`);
     await expect(box("application")).toContainText(`${LINK_COPY.scopeLenderNamesApplication}${EXAMPLE}`);
-    for (const kind of KINDS) {
-      await box(kind).getByRole("checkbox").check();
-      await box(kind).getByRole("button", { name: /^Confirm/ }).click();
-      await expect(box(kind).getByRole("status")).toHaveText(LINK_COPY.agreed);
-    }
+    for (const kind of KINDS) await box(kind).getByRole("checkbox").check();
+    await client.getByRole("button", { name: LINK_COPY.confirm }).click(); // one Confirm for every ticked box (Task 36)
+    await expect(client.getByRole("region", { name: LINK_COPY.authorizations }).getByRole("status")).toHaveText(LINK_COPY.choicesSaved);
+    for (const kind of KINDS) await expect(box(kind)).toContainText(LINK_COPY.agreed);
     const statement = client.getByRole("listitem").filter({ has: client.getByRole("heading", { name: "Bank statements" }) });
     await statement.getByLabel(LINK_COPY.uploadLabel).setInputFiles({ name: "March statement.pdf", mimeType: "application/pdf", buffer: PDF });
     await statement.getByRole("button", { name: /^Upload/ }).click();

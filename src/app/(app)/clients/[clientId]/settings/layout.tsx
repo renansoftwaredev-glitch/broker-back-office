@@ -14,6 +14,7 @@ export default async function SettingsLayout({ children, params }: LayoutProps<"
         billing={billing}
         authorizations={billing && isFundingPack(client.pack_key)}
         registrations={isFundingPack(client.pack_key)}
+        fees={billing && client.pack_key === "funding"}
       />
       {/* The same check makes each settings page read-only (A21); Sync stays usable by staff (spec §8.1). */}
       {!billing && <p className="meta">You can view these settings and start or cancel a GHL sync. Only owners and admins can change them.</p>}

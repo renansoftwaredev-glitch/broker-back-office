@@ -89,7 +89,7 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
       <FundedFiles clientId={id} files={funded} />
       <LenderScorecard clientId={id} rows={scorecardRows(stats)} period={`from ${dayWords(yearStart)} to ${dayWords(today)}`} />
       <UpkeepList alerts={upkeepAlerts(stats, { insurance_expires_on: insurance }, today)} />
-      {alerts && <VaultAlerts bursts={alerts} timeZone={client.timezone} />}
+      {alerts && <VaultAlerts clientId={id} bursts={alerts} timeZone={client.timezone} />}
     </div>
   );
 }

@@ -45,10 +45,20 @@ export const LINK_COPY = {
   uploadEmpty: "This file is empty. Choose another file.",
   uploaded: "We received your file.",
   agree: "I agree",
-  confirm: "Confirm",
-  tickFirst: "Tick the box if you agree.",
+  // Task 36 (FR58): one button records every ticked box, each as its own authorization
+  confirm: "Confirm my choices",
+  tickFirst: "Tick each box you agree to, then confirm.",
   agreed: "You agreed to this.",
   agreeFailed: "Your answer was not saved. Please try again.",
+  choicesSaved: "Your choices were saved.",
+  someNotSaved: "Some answers were not saved. The boxes marked below need another try.",
+  // the progress line at the top: the link's own steps, in this order, each done or to do
+  steps: "Your steps",
+  stepAgree: "Agree",
+  stepUpload: "Upload documents",
+  stepOffer: "Choose your offer",
+  stepDone: "Done",
+  stepToDo: "To do",
   cannotAgree: "This box cannot be completed on this page. Ask the person who sent you this link.",
   // what an authorization covers, in words, before the tick (FR27); the lenders a box names, by name, under its own kind's heading
   // (Task 24): data sharing, a credit pull, an application

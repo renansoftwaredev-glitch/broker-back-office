@@ -66,6 +66,11 @@ export type ValueKind = (typeof VALUE_KINDS)[number];
 // What each kind of number is called (the vault panel, the lender packages).
 export const VALUE_LABELS: Record<ValueKind, string> = { ssn: "SSN", itin: "ITIN", ein: "EIN", dob: "Date of birth", account_number: "Account number" };
 
+// Who uploaded or opened a vault item, in words: a team member's email; "Client link" for no user (the document link); "Former team
+// member" for a user no longer on the team, or one whose email could not be read (`||`: an empty email is no name). Never blank.
+export const vaultActor = (userId: string | null, emails: Map<string, string>): string =>
+  userId === null ? "Client link" : emails.get(userId) || "Former team member";
+
 export const UPLOAD_TYPES = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/heic": "heic" } as const;
 
 const ascii = (text: string) => Array.from(text, (c) => c.charCodeAt(0));

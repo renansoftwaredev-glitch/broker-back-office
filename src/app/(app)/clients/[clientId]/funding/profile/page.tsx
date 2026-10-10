@@ -9,7 +9,7 @@ import { formatPhone } from "@/lib/format";
 import { figureWords, referenceTexts } from "@/lib/funding/lenders";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
-import type { ValueKind, VaultClass } from "@/lib/vault/files";
+import { type ValueKind, type VaultClass, vaultActor } from "@/lib/vault/files";
 
 export const metadata = { title: "Broker profile" };
 
@@ -72,7 +72,7 @@ export default async function BrokerProfilePage({ params }: PageProps<"/clients/
             documents={broker.kit.map((d) => ({
               ...d,
               class: d.class as VaultClass,
-              uploaded_by: d.uploaded_by === null ? "Client link" : (emails.get(d.uploaded_by) ?? "Former team member"),
+              uploaded_by: vaultActor(d.uploaded_by, emails),
             }))}
             values={broker.values.map((v) => ({ ...v, kind: v.kind as ValueKind, disposed: v.disposed_at !== null }))}
           />

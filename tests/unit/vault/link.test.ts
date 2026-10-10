@@ -17,6 +17,7 @@ import { LinkPage } from "@/components/funding/link-page";
 import type { Database } from "@/lib/database.types";
 import { claimProblems } from "@/lib/funding/claims";
 import { LINK_COPY } from "@/lib/funding/templates";
+import { LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
 import { tokenHash } from "@/lib/proposals/token";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { describeScope, documentLinkPath, type LinkView, linkView, resolveDocumentLink } from "@/lib/vault/link";
@@ -252,6 +253,41 @@ test("each authorization is its own unticked box with its text; the texts box sa
   expect(markup).toContain(LINK_COPY.authorizationLead);
 });
 
+// Task 36 (FR58): one Confirm for every ticked box; each box keeps its own tick, its text and its recipients
+test("the boxes share one form and one Confirm my choices button; each tick carries its own box's id", () => {
+  const start = markup.indexOf('aria-labelledby="link-authorizations"');
+  const section = markup.slice(start, markup.indexOf("</section>", start));
+  expect(section.match(/<form/g)).toHaveLength(1);
+  expect(section).toMatch(/<form[^>]*method="post"/);
+  expect(section.match(/type="submit"/g)).toHaveLength(1);
+  expect(LINK_COPY.confirm).toBe("Confirm my choices");
+  expect(count(new RegExp(LINK_COPY.confirm, "g"))).toBe(1);
+  const ticks = [...section.matchAll(/<input[^>]*type="checkbox"[^>]*>/g)].map((m) => m[0]);
+  expect(ticks.map((t) => [t.match(/name="([^"]+)"/)?.[1], t.match(/value="([^"]+)"/)?.[1]])).toEqual([["accepted", "31"], ["accepted", "32"], ["accepted", "33"]]);
+  expect(count(/role="status"/g)).toBeGreaterThanOrEqual(4); // each upload's, and one for the boxes' result
+});
+
+test("a progress line at the top names the link's own steps in order, each done or to do from the link's state", () => {
+  const steps = (props: Pick<LinkView, "documents" | "authorizations" | "offers">) => {
+    const html = renderToStaticMarkup(createElement(LinkPage, props));
+    const list = html.match(/<ol[^>]*aria-label="Your steps"[^>]*>([\s\S]*?)<\/ol>/)?.[1] ?? "";
+    return [...list.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, ""));
+  };
+  expect(markup.indexOf('aria-label="Your steps"')).toBeGreaterThan(-1);
+  expect(markup.indexOf('aria-label="Your steps"')).toBeLessThan(markup.indexOf("<section"));
+  expect(steps(sample)).toEqual([`${LINK_COPY.stepAgree}: ${LINK_COPY.stepToDo}`, `${LINK_COPY.stepUpload}: ${LINK_COPY.stepToDo}`]);
+  const done = {
+    documents: sample.documents.map((d) => ({ ...d, status: "received" as const })),
+    authorizations: sample.authorizations.map((a) => ({ ...a, done: true })),
+    offers: [],
+  };
+  expect(steps(done)).toEqual([`${LINK_COPY.stepAgree}: ${LINK_COPY.stepDone}`, `${LINK_COPY.stepUpload}: ${LINK_COPY.stepDone}`]);
+  expect(steps({ ...done, authorizations: [] })).toEqual([`${LINK_COPY.stepUpload}: ${LINK_COPY.stepDone}`]); // a step the link does not have is not shown
+  expect(steps({ documents: [], authorizations: [], offers: [] })).toEqual([]);
+  // the sections follow the steps: agree, then upload
+  expect(markup.indexOf(`>${LINK_COPY.authorizations}</h2>`)).toBeLessThan(markup.indexOf(`>${LINK_COPY.needed}</h2>`));
+});
+
 test("the page copy passes the claims check: no tool name, no promise", () => {
   const words = markup.replace(/<[^>]+>/g, " ").replace(/&[a-z#0-9]+;/g, " ");
   expect(claimProblems(words)).toEqual([]);
@@ -267,49 +303,85 @@ const posted = (route: string, body: string, headers: Record<string, string> = {
 const tick = (body: unknown, headers: Record<string, string> = {}) =>
   authorize(posted("/authorizations", JSON.stringify(body), headers), { params: Promise.resolve({ token: TOKEN }) });
 
-test("a tick records the authorization with the token's hash, the first forwarded IP and the user agent; the answer is never stored", async () => {
+const BOXES = [
+  { id: 24, authorization_kind: "data_sharing", scope: { lender_classes: ["Banks"] } },
+  { id: 25, authorization_kind: "texts", scope: {} },
+];
+
+test("one Confirm records each ticked box on its own, with the token's hash, the first forwarded IP and the user agent; an unticked box is not sent", async () => {
   fake.ok("document_links.select", LIVE);
-  fake.ok("document_requests.select", { authorization_kind: "data_sharing", scope: { lender_classes: ["Banks"] } });
+  fake.ok("document_requests.select", BOXES);
   fake.ok("rpc.link_authorize", 99);
-  const response = await tick({ requestId: 24, accepted: true }, { "x-forwarded-for": "203.0.113.7, 10.0.0.1", "user-agent": "Test browser 1.0" });
+  const response = await tick({ requestIds: [24, 25], accepted: true }, { "x-forwarded-for": "203.0.113.7, 10.0.0.1", "user-agent": "Test browser 1.0" });
   expect(response.status).toBe(200);
   expect(response.headers.get("cache-control")).toBe("no-store");
-  expect(await response.json()).toEqual({ ok: true });
-  expect(fake.one("rpc.link_authorize").payload).toEqual({ p_client_id: 7, p_token_hash: tokenHash(TOKEN), p_request_id: 24, p_ip: "203.0.113.7", p_user_agent: "Test browser 1.0" });
+  expect(await response.json()).toEqual({ agreed: [24, 25], failed: [] });
+  // one record per box: box 26, left unticked on the page, is not in the body and gets none
+  expect(fake.all("rpc.link_authorize").map((c) => c.payload)).toEqual(
+    [24, 25].map((id) => ({ p_client_id: 7, p_token_hash: tokenHash(TOKEN), p_request_id: id, p_ip: "203.0.113.7", p_user_agent: "Test browser 1.0" })),
+  );
   const { filters } = fake.one("document_requests.select");
   expect(filters).toContainEqual(["eq", "link_id", 3]);
+  expect(filters).toContainEqual(["in", "id", [24, 25]]);
   expect(filters).toContainEqual(["eq", "kind", "authorization"]);
 });
 
-test("the route refuses, as Not found and without recording anything, a box the page cannot say in full, a body that is not a tick, and a dead link", async () => {
+test("a box the database refuses is answered as failed on its own, and the others are still recorded; its text is never sent or logged", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
   fake.ok("document_links.select", LIVE);
-  fake.ok("document_requests.select", { authorization_kind: "data_sharing", scope: { lender_ids: [4] } });
-  for (const body of [{ requestId: 24, accepted: true }, { requestId: 24, accepted: false }, { requestId: "24", accepted: true }, { requestId: 0, accepted: true }, {}, "tick"]) {
+  fake.ok("document_requests.select", BOXES);
+  fake.okOnce("rpc.link_authorize", 99);
+  fake.fail("rpc.link_authorize", { code: "22023", message: "request not found" });
+  const response = await tick({ requestIds: [24, 25], accepted: true });
+  expect(response.status).toBe(200);
+  const body = await response.json();
+  expect(body).toEqual({ agreed: [24], failed: [25] });
+  expect(JSON.stringify(body)).not.toContain("request not found");
+  expect(JSON.stringify(log.mock.calls)).not.toContain(TOKEN);
+  expect(JSON.stringify(log.mock.calls)).not.toContain("request not found");
+});
+
+test("the route refuses, as Not found and without recording anything, a box the page cannot say in full, one that is not this link's, a body that is not a list of ticks, and a dead link", async () => {
+  fake.ok("document_links.select", LIVE);
+  fake.ok("document_requests.select", BOXES);
+  const many = Array.from({ length: LINK_MAX_ITEMS + 1 }, (_, i) => i + 1);
+  for (const body of [
+    { requestIds: [24], accepted: false },
+    { requestIds: ["24"], accepted: true },
+    { requestIds: [0], accepted: true },
+    { requestIds: [], accepted: true },
+    { requestIds: many, accepted: true },
+    { requestId: 24, accepted: true }, // the one-box body is gone
+    {},
+    "tick",
+  ]) {
     const response = await tick(body);
-    expect(response.status, JSON.stringify(body)).toBe(404);
+    expect(response.status, JSON.stringify(body).slice(0, 60)).toBe(404);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.json()).toEqual({ error: "Not found" });
   }
+  // a box of another link (or of none) among the ticks: the select finds fewer rows than were sent
+  expect((await tick({ requestIds: [24, 25, 77], accepted: true })).status).toBe(404);
+  // a box whose lenders the page cannot name
+  fake.ok("document_requests.select", [BOXES[0], { id: 26, authorization_kind: "data_sharing", scope: { lender_ids: [4] } }]);
+  expect((await tick({ requestIds: [24, 26], accepted: true })).status).toBe(404);
   fake.ok("document_links.select", null);
-  expect((await tick({ requestId: 24, accepted: true })).status).toBe(404);
+  expect((await tick({ requestIds: [24], accepted: true })).status).toBe(404);
   expect(fake.all("rpc.link_authorize")).toEqual([]);
 });
 
-test("a refusal from the database is Not found too, and its text is never sent or logged", async () => {
-  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+test("the same box ticked twice in one body is recorded once", async () => {
   fake.ok("document_links.select", LIVE);
-  fake.ok("document_requests.select", { authorization_kind: "texts", scope: {} });
-  fake.fail("rpc.link_authorize", { code: "22023", message: "request not found" });
-  const response = await tick({ requestId: 25, accepted: true });
-  expect(response.status).toBe(404);
-  expect(JSON.stringify(await response.json())).not.toContain("request not found");
-  expect(JSON.stringify(log.mock.calls)).not.toContain(TOKEN);
+  fake.ok("document_requests.select", [BOXES[1]]);
+  fake.ok("rpc.link_authorize", 99);
+  expect(await (await tick({ requestIds: [25, 25], accepted: true })).json()).toEqual({ agreed: [25], failed: [] });
+  expect(fake.all("rpc.link_authorize")).toHaveLength(1);
 });
 
 test("a body with no declared length, or over 4096 bytes, is Not found before anything is read or looked up", async () => {
   fake.ok("document_links.select", LIVE);
   const routes = [
-    { call: authorize, route: "/authorizations", body: { requestId: 24, accepted: true } },
+    { call: authorize, route: "/authorizations", body: { requestIds: [24], accepted: true } },
     { call: beginUpload, route: "/files", body: { requestId: 21, mime: "application/pdf", size: 100 } },
   ];
   for (const { call, route, body } of routes) {
@@ -334,7 +406,7 @@ test("a body with no declared length, or over 4096 bytes, is Not found before an
 
   // 4096 bytes is still read: the token is looked up (this one is dead, so Not found)
   fake.ok("document_links.select", null);
-  const atLimit = posted("/authorizations", JSON.stringify({ requestId: 24, accepted: true }), { "content-length": "4096" });
+  const atLimit = posted("/authorizations", JSON.stringify({ requestIds: [24], accepted: true }), { "content-length": "4096" });
   expect((await authorize(atLimit, { params: Promise.resolve({ token: TOKEN }) })).status).toBe(404);
   expect(fake.calls).toHaveLength(1);
 });

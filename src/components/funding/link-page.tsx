@@ -9,8 +9,9 @@ import { fromBase64, seal, unseal } from "@/lib/vault/crypto";
 import { documentContext, isPlainText, sniffType, type VaultClass } from "@/lib/vault/files";
 import type { LinkAuthorization, LinkDocument, LinkView, ScopeLine } from "@/lib/vault/link";
 
-// The client's half of the document link (/d/<token>, Funding Task 12): what is needed, with an upload for each open item, and each
-// authorization as its own box. Every word comes from LINK_COPY or the records (FC32): a failure, Storage's and the network's included,
+// The client's half of the document link (/d/<token>, Funding Task 12): the link's steps (Task 36), each authorization as its own box under
+// one Confirm, then what is needed, with an upload for each open item, then the offers, in the steps' order. Every word comes from
+// LINK_COPY or the records (FC32): a failure, Storage's and the network's included,
 // shows one of the page's own strings, never the error's text. The routes are posted to under the page's own path, so the token is not
 // a prop. Uploaded files are never shown back; the one file the page shows is an offer's disclosure (Task 25), opened from the vault.
 
@@ -42,7 +43,7 @@ const STATUS: Record<LinkDocument["status"], string> = {
   replace: LINK_COPY.statusNeeded,
 };
 
-function DocumentItem({ item }: { item: LinkDocument }) {
+function DocumentItem({ item, onUploaded }: { item: LinkDocument; onUploaded: () => void }) {
   const [received, setReceived] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -87,6 +88,7 @@ function DocumentItem({ item }: { item: LinkDocument }) {
     if (!done.ok) return stop(done.message);
 
     setReceived(true);
+    onUploaded();
     setBusy(false);
     setStatus(LINK_COPY.uploaded);
     titleRef.current?.focus(); // the form goes away with the button that had focus
@@ -161,39 +163,13 @@ function Lines({ lines }: { lines: ScopeLine[] }) {
   );
 }
 
-// One authorization: its published text, then every scope key in words (FR27), then an unticked box. A box whose scope the page cannot
-// say in full has no tick. Confirm records the tick; it never records on its own (WCAG 3.2.2).
-function AuthorizationBox({ box }: { box: LinkAuthorization }) {
-  const [done, setDone] = useState(box.done);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const tickRef = useRef<HTMLInputElement>(null);
-  const titleRef = useRef<HTMLHeadingElement>(null);
+// One authorization: its published text, then every scope key in words (FR27), then its own unticked box. A box whose scope the page
+// cannot say in full has no tick. The section's one Confirm records the ticks; a tick never records on its own (WCAG 3.2.2).
+function AuthorizationBox({ box, done, failed }: { box: LinkAuthorization; done: boolean; failed: boolean }) {
   const id = `authorization-${box.requestId}`;
-
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!tickRef.current?.checked) {
-      setError(LINK_COPY.tickFirst);
-      tickRef.current?.focus();
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    const answer = await post("/authorizations", { requestId: box.requestId, accepted: true }, LINK_COPY.agreeFailed).catch(() => ({ ok: false as const, message: LINK_COPY.agreeFailed }));
-    setBusy(false);
-    if (!answer.ok) {
-      setError(answer.message);
-      tickRef.current?.focus();
-      return;
-    }
-    setDone(true);
-    titleRef.current?.focus(); // the form goes away with the button that had focus
-  }
-
   return (
     <article aria-labelledby={`${id}-title`} className="card flex min-w-0 flex-col gap-3 p-4">
-      <h3 ref={titleRef} id={`${id}-title`} tabIndex={-1} className="font-medium">
+      <h3 id={`${id}-title`} className="font-medium">
         {box.title}
       </h3>
       <p id={`${id}-text`} className="whitespace-pre-line text-sm">
@@ -209,40 +185,97 @@ function AuthorizationBox({ box }: { box: LinkAuthorization }) {
       {box.kind === "texts" && <p className="text-sm">{LINK_COPY.notConditional}</p>}
       {!done && !box.scope && <p className="text-sm">{LINK_COPY.cannotAgree}</p>}
       {!done && box.scope && (
-        <form method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
-          <label className="flex items-center gap-3 text-sm font-medium">
-            <input
-              ref={tickRef}
-              type="checkbox"
-              name="accepted"
-              aria-describedby={`${id}-status ${id}-text`}
-              aria-invalid={error ? true : undefined}
-              className="size-6 shrink-0"
-            />
-            <span>
-              {LINK_COPY.agree}
-              <span className="sr-only">{`: ${box.title}`}</span>
-            </span>
-          </label>
+        <label className="flex items-center gap-3 text-sm font-medium">
+          <input
+            id={`${id}-tick`}
+            type="checkbox"
+            name="accepted"
+            value={box.requestId}
+            aria-describedby={`${id}-status ${id}-text`}
+            aria-invalid={failed ? true : undefined}
+            className="size-6 shrink-0"
+          />
+          <span>
+            {LINK_COPY.agree}
+            <span className="sr-only">{`: ${box.title}`}</span>
+          </span>
+        </label>
+      )}
+      <p id={`${id}-status`} className={failed && !done ? "text-sm text-destructive" : "text-sm font-medium"}>
+        {done ? LINK_COPY.agreed : failed ? LINK_COPY.agreeFailed : null}
+      </p>
+    </article>
+  );
+}
+
+// The authorizations (Task 36, FR58): every box keeps its own tick, text and recipients; one "Confirm my choices" sends the ticked ones,
+// and each is recorded as its own authorization. A box the server could not record says so on itself and keeps its tick; the others are
+// recorded all the same, and unticked boxes stay open. The result is announced once, under the button.
+function Authorizations({ boxes, agreed, onAgreed }: { boxes: LinkAuthorization[]; agreed: ReadonlySet<number>; onAgreed: (ids: number[]) => void }) {
+  const [failed, setFailed] = useState<ReadonlySet<number>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ text: string; error: boolean } | null>(null);
+  const resultRef = useRef<HTMLParagraphElement>(null);
+  const open = boxes.filter((box) => box.scope && !agreed.has(box.requestId));
+  const tick = (id: number) => document.getElementById(`authorization-${id}-tick`);
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const ticked = new FormData(event.currentTarget).getAll("accepted").map(Number);
+    if (ticked.length === 0) {
+      setResult({ text: LINK_COPY.tickFirst, error: true });
+      if (open[0]) tick(open[0].requestId)?.focus();
+      return;
+    }
+    setBusy(true);
+    setResult(null);
+    const answer = await post("/authorizations", { requestIds: ticked, accepted: true }, LINK_COPY.agreeFailed).catch(() => ({
+      ok: false as const,
+      message: LINK_COPY.agreeFailed,
+    }));
+    setBusy(false);
+    if (!answer.ok) {
+      setResult({ text: answer.message, error: true }); // no answer per box came back: every tick stays for another try
+      tick(ticked[0]!)?.focus();
+      return;
+    }
+    const { agreed: saved, failed: refused } = answer.data as { agreed: number[]; failed: number[] };
+    setFailed(new Set(refused));
+    onAgreed(saved);
+    setResult(refused.length === 0 ? { text: LINK_COPY.choicesSaved, error: false } : { text: LINK_COPY.someNotSaved, error: true });
+    if (refused[0] !== undefined) tick(refused[0])?.focus();
+    else if (open.every((box) => saved.includes(box.requestId))) resultRef.current?.focus(); // the button goes away with the last open box
+  }
+
+  return (
+    <section aria-labelledby="link-authorizations" className="flex flex-col gap-4">
+      <h2 id="link-authorizations" className="section-title">
+        {LINK_COPY.authorizations}
+      </h2>
+      <p className="text-sm">{LINK_COPY.authorizationLead}</p>
+      <form method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+        {boxes.map((box) => (
+          <AuthorizationBox key={box.requestId} box={box} done={agreed.has(box.requestId)} failed={failed.has(box.requestId)} />
+        ))}
+        {open.length > 0 && (
           <div>
             <Button type="submit" disabled={busy}>
               {LINK_COPY.confirm}
-              <span className="sr-only">{`: ${box.title}`}</span>
             </Button>
           </div>
-        </form>
-      )}
-      <p id={`${id}-status`} role="status" className={error ? "text-sm text-destructive" : "text-sm font-medium"}>
-        {done ? LINK_COPY.agreed : error}
-      </p>
-    </article>
+        )}
+        <p ref={resultRef} tabIndex={-1} role="status" className={result?.error ? "text-sm text-destructive" : "text-sm font-medium"}>
+          {result?.text}
+        </p>
+      </form>
+    </section>
   );
 }
 
 // One published offer (Task 25, FR48): an offer with a disclosure shows the disclosure first, and its figures and the choice only once
 // the client opened it (the database also refuses a choice before that). The disclosure is unsealed here, from a 60-second URL, and shown
 // in the page and in a new tab. "I choose this offer" or "Not for me" records the choice once; acceptance itself happens with the lender.
-function OfferItem({ offer }: { offer: OfferView }) {
+function OfferItem({ offer, onChosen }: { offer: OfferView; onChosen: (choice: "accepted" | "declined") => void }) {
   const [disclosure, setDisclosure] = useState<{ url: string; type: string } | null>(null);
   const [figures, setFigures] = useState(offer.figures); // an offer with a disclosure gets them with the disclosure (fix round 1, M10)
   const [choice, setChoice] = useState(offer.choice);
@@ -284,6 +317,7 @@ function OfferItem({ offer }: { offer: OfferView }) {
     setBusy(false);
     if (!answer.ok) return setError(answer.message);
     setChoice(picked.current);
+    onChosen(picked.current);
     titleRef.current?.focus(); // the form goes away with the button that had focus
   }
 
@@ -346,9 +380,36 @@ function OfferItem({ offer }: { offer: OfferView }) {
   );
 }
 
-export function LinkPage({ documents, authorizations, offers }: Pick<LinkView, "documents" | "authorizations" | "offers">) {
+// The link's steps, in this order, only those the link has: agree to the boxes, upload what is needed, choose an offer. Each is done or to
+// do from the link's own state and what the client did on this page (Task 36, FR58).
+function Steps({ steps }: { steps: { label: string; done: boolean }[] }) {
+  if (steps.length === 0) return null;
   return (
-    <div className="mt-8 flex flex-col gap-10">
+    <ol aria-label={LINK_COPY.steps} className="flex flex-wrap gap-2 text-sm">
+      {steps.map((step) => (
+        <li key={step.label} className={`rounded-full border border-border px-3 py-1 ${step.done ? "bg-secondary text-secondary-foreground" : ""}`}>
+          <span className="font-medium">{step.label}</span>: {step.done ? LINK_COPY.stepDone : LINK_COPY.stepToDo}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+export function LinkPage({ documents, authorizations, offers }: Pick<LinkView, "documents" | "authorizations" | "offers">) {
+  const [agreed, setAgreed] = useState<ReadonlySet<number>>(() => new Set(authorizations.filter((box) => box.done).map((box) => box.requestId)));
+  const [uploaded, setUploaded] = useState<ReadonlySet<number>>(() => new Set());
+  const [chosen, setChosen] = useState(() => offers.some((offer) => offer.choice === "accepted"));
+  const steps = [
+    ...(authorizations.length > 0 ? [{ label: LINK_COPY.stepAgree, done: authorizations.every((box) => agreed.has(box.requestId)) }] : []),
+    ...(documents.length > 0
+      ? [{ label: LINK_COPY.stepUpload, done: documents.every((item) => item.status === "received" || item.status === "accepted" || uploaded.has(item.requestId)) }]
+      : []),
+    ...(offers.length > 0 ? [{ label: LINK_COPY.stepOffer, done: chosen }] : []),
+  ];
+  return (
+    <div className="mt-6 flex flex-col gap-10">
+      <Steps steps={steps} />
+      {authorizations.length > 0 && <Authorizations boxes={authorizations} agreed={agreed} onAgreed={(ids) => setAgreed((was) => new Set([...was, ...ids]))} />}
       {documents.length > 0 && (
         <section aria-labelledby="link-needed" className="flex flex-col gap-4">
           <h2 id="link-needed" className="section-title">
@@ -356,20 +417,9 @@ export function LinkPage({ documents, authorizations, offers }: Pick<LinkView, "
           </h2>
           <ul className="flex flex-col gap-3">
             {documents.map((item) => (
-              <DocumentItem key={item.requestId} item={item} />
+              <DocumentItem key={item.requestId} item={item} onUploaded={() => setUploaded((was) => new Set([...was, item.requestId]))} />
             ))}
           </ul>
-        </section>
-      )}
-      {authorizations.length > 0 && (
-        <section aria-labelledby="link-authorizations" className="flex flex-col gap-4">
-          <h2 id="link-authorizations" className="section-title">
-            {LINK_COPY.authorizations}
-          </h2>
-          <p className="text-sm">{LINK_COPY.authorizationLead}</p>
-          {authorizations.map((box) => (
-            <AuthorizationBox key={box.requestId} box={box} />
-          ))}
         </section>
       )}
       {offers.length > 0 && (
@@ -378,7 +428,7 @@ export function LinkPage({ documents, authorizations, offers }: Pick<LinkView, "
             {LINK_COPY.offers}
           </h2>
           {offers.map((offer) => (
-            <OfferItem key={offer.id} offer={offer} />
+            <OfferItem key={offer.id} offer={offer} onChosen={(choice) => choice === "accepted" && setChosen(true)} />
           ))}
         </section>
       )}

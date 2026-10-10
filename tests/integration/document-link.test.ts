@@ -1,6 +1,7 @@
 // The document link's routes end to end against the local Supabase and its Storage (Funding Task 12): the client's browser half (seal
 // under the row's context, upload to the signed URL) is done here the way the link page does it, and an owner, signed in and verified with
-// TOTP, then opens the file through the vault's own action. No authorization is given here (the e2e gives one and removes it, FR26).
+// TOTP, then opens the file through the vault's own action. The one-Confirm test (Task 36) gives authorizations on a link of its own; the
+// fixture's cleanup removes them as the superuser (FR26).
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { Secret, TOTP } from "otpauth";
@@ -218,16 +219,57 @@ test("everything else is Not found: a dead or malformed token, another link's or
   for (const token of [off.token, newLinkToken().token, "abc", `${link.token}x`]) {
     await notFound(await begin(token, { requestId: taxes, mime: "application/pdf", size: 100 }), `begin ${token}`);
     await notFound(await complete(token, documentId), `complete ${token}`);
-    await notFound(await authorize(token, { requestId: sharing, accepted: true }), `authorize ${token}`);
+    await notFound(await authorize(token, { requestIds: [sharing], accepted: true }), `authorize ${token}`);
   }
   await notFound(await begin(link.token, { requestId: statements, mime: "application/pdf", size: 100 }), "a received request");
   await notFound(await begin(link.token, { requestId: sharing, mime: "application/pdf", size: 100 }), "an authorization is not a file");
   await notFound(await begin(link.token, "not json"), "not JSON");
   await notFound(await begin(link.token, { requestId: -1, mime: "application/pdf", size: 100 }), "a bad id");
   for (const id of ["abc", "0", "1.5", String(documentId + 1000)]) await notFound(await complete(link.token, id), `document ${id}`);
-  await notFound(await authorize(link.token, { requestId: sharing, accepted: true }), "lenders the page cannot name");
-  await notFound(await authorize(link.token, { requestId: statements, accepted: true }), "a document is not an authorization");
+  await notFound(await authorize(link.token, { requestIds: [sharing], accepted: true }), "lenders the page cannot name");
+  await notFound(await authorize(link.token, { requestIds: [statements], accepted: true }), "a document is not an authorization");
   expect(ok(await admin.from("authorizations").select("id").eq("client_id", clientId), "read the authorizations")).toEqual([]);
+});
+
+// Task 36 (FR58): one Confirm sends the ticked boxes; each is recorded as its own authorization, an unticked box stays open, and a box the
+// database refuses is answered as failed on its own without losing the others.
+test("one Confirm with two boxes ticked and one not records exactly the two, each on its own", async () => {
+  const publish = async (kind: "e_records" | "texts", title: string, body: string) =>
+    ok(
+      await admin
+        .from("authorization_texts")
+        .insert({ client_id: clientId, kind, title, body, body_sha256: `\\x${createHash("sha256").update(body, "utf8").digest("hex")}` })
+        .select("id")
+        .single(),
+      `publish the ${kind} text`,
+    ).id;
+  const records = await publish("e_records", "Electronic records", "I agree to get the records of my file electronically.");
+  const texts = await publish("texts", "Text messages", "I agree to receive text messages about my file.");
+  const sharingText = ok(await admin.from("authorization_texts").select("id").match({ client_id: clientId, kind: "data_sharing" }).single(), "find the sharing text").id;
+  const three = await makeLink();
+  const box = async (position: number, kind: string, textId: number, scope: Record<string, string[]>) =>
+    ok(
+      await admin.from("document_requests").insert({ client_id: clientId, link_id: three.id, kind: "authorization", position, title: kind, authorization_kind: kind, text_id: textId, scope }).select("id").single(),
+      `ask for ${kind}`,
+    ).id;
+  const recordsBox = await box(1, "e_records", records, {});
+  const textsBox = await box(2, "texts", texts, {});
+  const sharingBox = await box(3, "data_sharing", sharingText, { lender_classes: ["Banks and SBA lenders"] });
+  const given = async () =>
+    ok(await admin.from("authorizations").select("kind, status").eq("client_id", clientId).eq("contact_id", contactId).order("id"), "read the authorizations");
+  const statuses = async () =>
+    Object.fromEntries(ok(await admin.from("document_requests").select("id, status").eq("link_id", three.id), "read the boxes").map((r) => [r.id, r.status]));
+
+  const first = await authorize(three.token, { requestIds: [recordsBox, textsBox], accepted: true });
+  expect(first.status).toBe(200);
+  expect(await first.json()).toEqual({ agreed: [recordsBox, textsBox], failed: [] });
+  expect(await given()).toEqual([{ kind: "e_records", status: "granted" }, { kind: "texts", status: "granted" }]); // one record per ticked box
+  expect(await statuses()).toEqual({ [recordsBox]: "done", [textsBox]: "done", [sharingBox]: "needed" }); // the unticked box stays open
+
+  // a box already recorded (another tab) is refused on its own; the newly ticked one is still recorded
+  const second = await authorize(three.token, { requestIds: [sharingBox, recordsBox], accepted: true });
+  expect(await second.json()).toEqual({ agreed: [sharingBox], failed: [recordsBox] });
+  expect((await given()).map((a) => a.kind)).toEqual(["e_records", "texts", "data_sharing"]);
 });
 
 // Task 13: the staff action types each scope against the TypeScript copies of the database's lists, so they are the database's, kind by kind.

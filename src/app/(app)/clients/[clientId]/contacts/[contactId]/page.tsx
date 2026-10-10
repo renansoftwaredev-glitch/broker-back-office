@@ -18,7 +18,7 @@ import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { contactName, formatDateTime, formatMoney, formatPhone } from "@/lib/format";
 import { createServerSupabase } from "@/lib/supabase/server";
-import type { ValueKind, VaultClass } from "@/lib/vault/files";
+import { type ValueKind, type VaultClass, vaultActor } from "@/lib/vault/files";
 
 export const metadata = { title: "Contact" };
 
@@ -185,7 +185,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
                 documents={rows(vaultDocs, "load the documents").map((d) => ({
                   ...d,
                   class: d.class as VaultClass,
-                  uploaded_by: d.uploaded_by === null ? "Client link" : (emails.get(d.uploaded_by) ?? "Former team member"),
+                  uploaded_by: vaultActor(d.uploaded_by, emails),
                 }))}
                 values={rows(vaultValues, "load the stored numbers").map((v) => ({ ...v, kind: v.kind as ValueKind, disposed: v.disposed_at !== null }))}
               />

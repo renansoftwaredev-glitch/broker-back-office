@@ -78,7 +78,12 @@ test.describe.serial("the document link", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
     await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", LINK_COPY.description);
     await expect(page.locator('meta[name="robots"]').first()).toHaveAttribute("content", "noindex, nofollow");
-    await expect(page.getByRole("heading", { level: 2 })).toHaveText([LINK_COPY.needed, LINK_COPY.authorizations]);
+    await expect(page.getByRole("heading", { level: 2 })).toHaveText([LINK_COPY.authorizations, LINK_COPY.needed]);
+    // Task 36 (FR58): the link's own steps first, in order, each to do; this link has no offer, so no offer step
+    await expect(page.getByRole("list", { name: LINK_COPY.steps }).getByRole("listitem")).toHaveText([
+      `${LINK_COPY.stepAgree}: ${LINK_COPY.stepToDo}`,
+      `${LINK_COPY.stepUpload}: ${LINK_COPY.stepToDo}`,
+    ]);
 
     // the whole HTML, head included: no tool, no "agency", nobody's name but the business's, and no script from elsewhere
     const html = await page.content();
@@ -140,17 +145,31 @@ test.describe.serial("the document link", () => {
     expect(new Set(elsewhere)).toEqual(new Set([new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).origin])); // only the sealed upload to Storage
     expect(await page.content()).not.toContain("Chase statement");
 
-    // the data-sharing box: Confirm needs the tick, then the answer is recorded with the IP and browser
+    // Task 36 (FR58): one Confirm for every box. With no tick it asks for one; with the data-sharing box ticked and the texts box left
+    // unticked, one click records exactly the ticked one, with the IP and browser, and the texts box stays open
+    const boxes = page.getByRole("region", { name: LINK_COPY.authorizations });
     const sharing = page.getByRole("article", { name: LINK_TEXTS.data_sharing.title });
+    const texts = page.getByRole("article", { name: LINK_TEXTS.texts.title });
+    const confirm = boxes.getByRole("button", { name: LINK_COPY.confirm });
+    await expect(confirm).toHaveCount(1);
+    await expect(sharing.getByRole("button")).toHaveCount(0); // no box has a button of its own
     const tick = sharing.getByRole("checkbox");
-    await sharing.getByRole("button", { name: /^Confirm/ }).click();
-    await expect(sharing.getByText(LINK_COPY.tickFirst)).toBeVisible();
+    await confirm.click();
+    await expect(boxes.getByRole("status")).toHaveText(LINK_COPY.tickFirst);
     await expect(tick).toBeFocused();
+    expect(posts.filter((p) => p.endsWith("/authorizations"))).toEqual([]);
     await tick.check();
-    await sharing.getByRole("button", { name: /^Confirm/ }).click();
-    await expect(sharing.getByRole("status")).toHaveText(LINK_COPY.agreed);
+    await confirm.click();
+    await expect(boxes.getByRole("status")).toHaveText(LINK_COPY.choicesSaved);
+    await expect(sharing).toContainText(LINK_COPY.agreed);
     await expect(sharing.getByRole("checkbox")).toHaveCount(0);
-    await expect(page.getByRole("article", { name: LINK_TEXTS.texts.title }).getByRole("checkbox")).not.toBeChecked(); // its own box, untouched
+    await expect(texts.getByRole("checkbox")).not.toBeChecked(); // its own box, untouched and still open
+    await expect(texts).not.toContainText(LINK_COPY.agreed);
+    expect(posts.filter((p) => p.endsWith("/authorizations"))).toEqual(["/d/<token>/authorizations"]); // one click, one request
+    await expect(page.getByRole("list", { name: LINK_COPY.steps }).getByRole("listitem")).toHaveText([
+      `${LINK_COPY.stepAgree}: ${LINK_COPY.stepToDo}`, // the texts box is still open
+      `${LINK_COPY.stepUpload}: ${LINK_COPY.stepDone}`,
+    ]);
     await axe(page);
 
     const granted = localQuery<{ kind: string; ip: string | null; user_agent: string | null; lenders: string[]; signer: string }>(

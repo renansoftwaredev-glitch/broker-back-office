@@ -21,26 +21,32 @@ export function ClientBreadcrumb({ clientId, name }: { clientId: number; name: s
 // A row of tabs on a hairline, always one line: when the window is too narrow the row scrolls inside itself. The hairline is an inset
 // shadow (the tab's brass underline is painted over it, and nothing hangs outside the row to be clipped), and a tab's focus outline is
 // drawn inside the tab, so the row's own scrolling cannot cut it off. The link to the page being shown is marked as the current page.
-// Access and Billing are the last tabs, for owners and admins only (`billing`), with Authorizations between them on funding and
-// credit-repair clients (`authorizations`, ruling FR7). Registrations follows Sync on those clients for everyone who reaches them
-// (`registrations`, ruling FR7).
+// Access and Billing are the last tabs, for owners and admins only (`billing`), with Authorizations and the Vault log between them on
+// funding and credit-repair clients (`authorizations`, ruling FR7; the vault access log, Task 36), and Fees on funding clients (`fees`, the
+// default client fee, FR59). Registrations follows Sync on those clients for everyone who reaches them (`registrations`, ruling FR7).
 export function SettingsSections({
   clientId,
   billing,
   authorizations,
   registrations,
+  fees,
 }: {
   clientId: number;
   billing: boolean;
   authorizations: boolean;
   registrations: boolean;
+  fees: boolean;
 }) {
   const pathname = usePathname();
   const base = `/clients/${clientId}/settings`;
   return (
     <nav aria-label="Settings pages" className="flex flex-nowrap gap-x-5 overflow-x-auto text-sm shadow-[inset_0_-1px_0_var(--border)]">
-      {["Locations", "Fields", "Pipelines", "Tags", "GHL", "Sync", ...(registrations ? ["Registrations"] : []), ...(billing ? ["Access", ...(authorizations ? ["Authorizations"] : []), "Billing"] : [])].map((text) => {
-        const href = `${base}/${text.toLowerCase()}`;
+      {[
+        ...["Locations", "Fields", "Pipelines", "Tags", "GHL", "Sync"],
+        ...(registrations ? ["Registrations"] : []),
+        ...(billing ? ["Access", ...(authorizations ? ["Authorizations", "Vault log"] : []), ...(fees ? ["Fees"] : []), "Billing"] : []),
+      ].map((text) => {
+        const href = `${base}/${text.toLowerCase().replace(" ", "-")}`;
         return (
           <Link key={href} href={href} aria-current={pathname === href ? "page" : undefined} className="tab-link shrink-0 rounded-sm whitespace-nowrap focus-visible:-outline-offset-2 aria-[current=page]:font-medium">
             {text}

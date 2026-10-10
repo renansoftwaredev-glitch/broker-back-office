@@ -5,6 +5,8 @@ import { AppLink } from "@/components/app-link";
 import { formatCount, formatDateTime } from "@/lib/format";
 import { FEES_COLLECTED_LABEL, type fundingTiles, type scorecardRows, type upkeepAlerts } from "@/lib/funding/hq";
 import { usd } from "@/lib/proposals/figure";
+import { ACCESS_WORDS } from "@/lib/vault/access-log";
+import { vaultActor } from "@/lib/vault/files";
 
 // The panels of a funding client's Funding HQ (Funding Task 29, spec §9.3). Server components only: they render words, and no row they
 // are given reaches the browser as data. Facts only: every figure says what it counts, and an empty one says "none yet".
@@ -242,18 +244,21 @@ export type VaultBurst = { key: string; who: string; hour: string; opens: number
 export function vaultBursts(bursts: { user_id: string | null; hour: string; opens: number }[], emails: Map<string, string>): VaultBurst[] {
   return bursts.map((b) => ({
     key: `${b.user_id ?? "link"}-${b.hour}`,
-    who: b.user_id === null ? "Client link" : emails.get(b.user_id) || "Former team member",
+    who: vaultActor(b.user_id, emails),
     hour: b.hour,
     opens: b.opens,
   }));
 }
 
 // Owners and admins only (the page decides): who opened the vault more than 20 times in one hour, when and how many times. What was
-// opened is never shown; vault_open_bursts does not return it.
-export function VaultAlerts({ bursts, timeZone }: { bursts: VaultBurst[]; timeZone: string }) {
+// opened is never shown; vault_open_bursts does not return it. The full access log is a link away (Task 36, FR58).
+export function VaultAlerts({ clientId, bursts, timeZone }: { clientId: number; bursts: VaultBurst[]; timeZone: string }) {
   return (
     <Panel id="vault-alerts" title="Vault alerts">
       <p className="meta">More than 20 vault opens by one team member, or through client links, in one hour, in the last 24 hours.</p>
+      <AppLink href={`/clients/${clientId}/settings/vault-log`} className="w-fit text-sm">
+        {ACCESS_WORDS.link}
+      </AppLink>
       {bursts.length === 0 ? (
         <p className="text-sm">None.</p>
       ) : (
