@@ -1,6 +1,6 @@
 // The one door to a provider's HTTP API. A failure leaves as a ProviderError holding a code and a status, never the URL, a header, a body
 // or the underlying error (they carry phone numbers, tokens and host names). Callers log the code.
-import { ProviderError } from "@/lib/automation/errors";
+import { ProviderError, RETRY_TOTAL_MS } from "@/lib/automation/errors";
 
 const ERROR_BODY_MAX = 16 * 1024;
 // A code from mapError must look like one, so a body string can never become the error.
@@ -81,10 +81,10 @@ async function readBody(response: Response): Promise<unknown> {
   }
 }
 
-// Seconds ("7") or an HTTP date; null for anything else.
+// Seconds ("7") or an HTTP date, as a finite number of ms of at most 72 h (RETRY_TOTAL_MS); null for anything else, a date that does not
+// exist ("31 Zzz") and a number too long to be finite.
 function retryAfterMs(header: string | null): number | null {
   const value = header?.trim() ?? "";
-  if (/^\d+$/.test(value)) return Number(value) * 1_000;
-  if (HTTP_DATE.test(value)) return Math.max(0, Date.parse(value) - Date.now());
-  return null;
+  const ms = /^\d+$/.test(value) ? Number(value) * 1_000 : HTTP_DATE.test(value) ? Date.parse(value) - Date.now() : Number.NaN;
+  return Number.isFinite(ms) ? Math.min(Math.max(0, ms), RETRY_TOTAL_MS) : null;
 }

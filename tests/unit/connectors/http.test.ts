@@ -65,14 +65,70 @@ describe("providerFetch", () => {
     });
   });
 
+  describe("Retry-After is a finite number, at most 72 hours", () => {
+    const afterFor = async (value: string) => (await failure(respond("", { status: 503, headers: { "retry-after": value } }))).retryAfterMs;
+    const DAYS_3 = 72 * 3_600_000;
+    test("a number too long to be finite is null", async () => {
+      expect(await afterFor("9".repeat(400))).toBeNull();
+    });
+    test("a well-shaped date with a bad month is null", async () => {
+      expect(await afterFor("Sun, 31 Zzz 2026 08:00:00 GMT")).toBeNull();
+      expect(await afterFor("Mon, 31 Feb 2026 99:99:99 GMT")).toBeNull();
+    });
+    test("seconds beyond 72 h are cut to 72 h; 72 h itself is kept", async () => {
+      expect(await afterFor("259200")).toBe(DAYS_3);
+      expect(await afterFor("259201")).toBe(DAYS_3);
+      expect(await afterFor("999999999999")).toBe(DAYS_3);
+      expect(await afterFor("259199")).toBe(259_199_000);
+    });
+    test("a date beyond 72 h is cut to 72 h", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-10-10T12:00:00Z"));
+      expect(await afterFor(new Date("2026-10-20T12:00:00Z").toUTCString())).toBe(DAYS_3);
+      expect(await afterFor(new Date("2026-10-13T12:00:00Z").toUTCString())).toBe(DAYS_3);
+      expect(await afterFor(new Date("2026-10-13T11:59:59Z").toUTCString())).toBe(DAYS_3 - 1_000);
+    });
+  });
+
   describe("timeouts and connection errors", () => {
+    // Like fetch: rejects with the signal's reason when it is aborted, also when it was aborted before the call.
     const hangs = (async (_url: unknown, init?: RequestInit) =>
-      new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)))) as typeof fetch;
+      new Promise((_, reject) => {
+        const signal = init?.signal;
+        if (signal?.aborted) return reject(signal.reason);
+        signal?.addEventListener("abort", () => reject(signal.reason));
+      })) as typeof fetch;
 
     test("a timeout is TIMEOUT and reached", async () => {
       const error = await failure(hangs, { timeoutMs: 20 });
       expect(error).toBeInstanceOf(ProviderError);
       expect(error).toMatchObject({ code: "ACME_TIMEOUT", status: null, reached: true, retryAfterMs: null });
+    });
+    test("a caller signal aborted before the call stops it as a timeout (it may have been sent: reached)", async () => {
+      const caller = new AbortController();
+      caller.abort();
+      const error = await providerFetch("acme", "https://api.test/x", { signal: caller.signal }, { fetchImpl: hangs }).catch((e) => e);
+      expect(error).toBeInstanceOf(ProviderError);
+      expect(error).toMatchObject({ code: "ACME_TIMEOUT", status: null, reached: true });
+    });
+    test("a caller signal aborted during the call stops it at once, long before the timeout", async () => {
+      const caller = new AbortController();
+      const started = Date.now();
+      const pending = providerFetch("acme", "https://api.test/x", { signal: caller.signal }, { fetchImpl: hangs }).catch((e) => e);
+      setTimeout(() => caller.abort(), 20);
+      expect(await pending).toMatchObject({ code: "ACME_TIMEOUT", status: null, reached: true });
+      expect(Date.now() - started).toBeLessThan(2_000);
+    });
+    test("the timeout still fires while the caller's signal stays idle, and the call gets a signal that follows both", async () => {
+      const caller = new AbortController();
+      let given: AbortSignal | undefined;
+      const spy = ((url: unknown, init?: RequestInit) => ((given = init?.signal ?? undefined), hangs(url as string, init))) as typeof fetch;
+      const error = await providerFetch("acme", "https://api.test/x", { signal: caller.signal }, { timeoutMs: 20, fetchImpl: spy }).catch((e) => e);
+      expect(error).toMatchObject({ code: "ACME_TIMEOUT", status: null, reached: true });
+      expect(caller.signal.aborted).toBe(false);
+      expect(given).toBeDefined();
+      expect(given).not.toBe(caller.signal);
+      expect(given?.aborted).toBe(true);
     });
     test("a deadline shorter than the timeout wins", async () => {
       const started = Date.now();
@@ -157,6 +213,35 @@ describe("providerFetch", () => {
       const mapError = vi.fn(() => "X");
       await providerFetch("acme", "https://api.test/x", {}, { fetchImpl: respond("{}"), mapError });
       expect(mapError).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("an error body that arrives in several chunks", () => {
+    const chunked = (chunks: Uint8Array[], status = 500) => async () =>
+      new Response(new ReadableStream({ start: (c) => (chunks.forEach((chunk) => c.enqueue(chunk)), c.close()) }), { status });
+    const capture = () => {
+      const seen: unknown[] = [];
+      return { seen, mapError: (_status: number, body: unknown) => (seen.push(body), null) };
+    };
+    test("is cut at exactly 16 KB, inside the chunk that crosses the limit", async () => {
+      const { seen, mapError } = capture();
+      const chunk = new TextEncoder().encode("a".repeat(5_000));
+      await failure(chunked(Array.from({ length: 10 }, () => chunk)) as typeof fetch, { mapError });
+      expect(seen).toEqual(["a".repeat(16 * 1024)]);
+    });
+    test("a character split between two chunks is still read whole", async () => {
+      const { seen, mapError } = capture();
+      const bytes = new TextEncoder().encode("\u00e9".repeat(10_000)); // 2 bytes each
+      const chunks: Uint8Array[] = [];
+      for (let at = 0; at < bytes.length; at += 4_097) chunks.push(bytes.subarray(at, at + 4_097)); // odd size: splits characters
+      await failure(chunked(chunks) as typeof fetch, { mapError });
+      expect(seen).toEqual(["\u00e9".repeat(8_192)]);
+    });
+    test("a small JSON body in pieces is parsed", async () => {
+      const { seen, mapError } = capture();
+      const bytes = new TextEncoder().encode('{"code":21610,"x":"y"}');
+      await failure(chunked([bytes.subarray(0, 5), bytes.subarray(5, 6), bytes.subarray(6)], 400) as typeof fetch, { mapError });
+      expect(seen).toEqual([{ code: 21610, x: "y" }]);
     });
   });
 

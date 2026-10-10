@@ -24,6 +24,19 @@ describe("first text: business name and opt-out", () => {
   test("trailing spaces do not double up", () => {
     expect(contentCheck("We got it.  \n", { ...sms, firstSms: true })).toEqual({ ok: true, text: "Northside: We got it. Reply STOP to opt out." });
   });
+  test("the business name is matched as a whole word, not inside another word", () => {
+    expect(contentCheck("Your place is booked.", { ...sms, firstSms: true, businessName: "Ace" })).toEqual({ ok: true, text: "Ace: Your place is booked. Reply STOP to opt out." });
+    expect(contentCheck("ACE here. Reply STOP to opt out.", { ...sms, firstSms: true, businessName: "Ace" })).toEqual({ ok: true, text: "ACE here. Reply STOP to opt out." });
+    expect(contentCheck("Ace's team is on the way. Reply STOP to opt out.", { ...sms, firstSms: true, businessName: "Ace" })).toEqual({ ok: true, text: "Ace's team is on the way. Reply STOP to opt out." });
+    expect(contentCheck("Cafeteria menu. Reply STOP to opt out.", { ...sms, firstSms: true, businessName: "Cafe" })).toEqual({ ok: true, text: "Cafe: Cafeteria menu. Reply STOP to opt out." });
+    expect(contentCheck("Un caf\u00e9 vous attend. Reply STOP to opt out.", { ...sms, firstSms: true, businessName: "Caf\u00c9" })).toEqual({ ok: true, text: "Un caf\u00e9 vous attend. Reply STOP to opt out." });
+  });
+  test("a business name made of regex characters is matched as text", () => {
+    const businessName = "A+B (Pty) Ltd.";
+    expect(contentCheck("We got it.", { ...sms, firstSms: true, businessName })).toEqual({ ok: true, text: "A+B (Pty) Ltd.: We got it. Reply STOP to opt out." });
+    expect(contentCheck("A+B (Pty) Ltd. here. Reply STOP to opt out.", { ...sms, firstSms: true, businessName })).toEqual({ ok: true, text: "A+B (Pty) Ltd. here. Reply STOP to opt out." });
+    expect(contentCheck("AAB Pty here.", { ...sms, firstSms: true, businessName: "A+B" })).toEqual({ ok: true, text: "A+B: AAB Pty here. Reply STOP to opt out." });
+  });
   test("a blank business name adds no prefix", () => {
     expect(contentCheck("We got it.", { ...sms, firstSms: true, businessName: "  " })).toEqual({ ok: true, text: "We got it. Reply STOP to opt out." });
   });
@@ -46,6 +59,24 @@ describe("card numbers and SSNs", () => {
   test.each(["4111 1111 1111 1112", "+1 (212) 555-0123", "Invoice 1234567890123", "Call 212-555-0123 at 9:30"])("%s is not a card number", (text) => {
     expect(code(text, sms)).toBeNull();
     expect(hasCardNumber(text)).toBe(false);
+  });
+  // EN41: the same number written with look-alike characters still reaches the customer's phone as a number, so it is read folded.
+  test.each([
+    ["a card with en-dash separators", "4111\u20131111\u20131111\u20131111"],
+    ["a card with em-dash separators", "4111\u20141111\u20141111\u20141111"],
+    ["a card with a fullwidth digit", "\uff14111 1111 1111 1111"],
+    ["a card written in fullwidth digits", "\uff14\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11"],
+    ["a card with a zero-width space inside", "4111 11\u200b11 1111 1111"],
+    ["a card with a zero-width space between groups", "4111\u200b 1111 1111 1111"],
+    ["an SSN with en-dashes", "123\u201345\u20136789"],
+    ["an SSN with a zero-width space", "123-4\u200b5-6789"],
+  ])("%s is CARD_NUMBER", (_label, number) => {
+    for (const opts of [sms, email, marketing, internal]) expect(code(`My number is ${number} thanks`, opts)).toBe("CARD_NUMBER");
+    expect(hasCardNumber(number)).toBe(true);
+  });
+  test("folding does not make a harmless number a card", () => {
+    expect(code("Call \uff0b1 (212) 555\u20130123", sms)).toBeNull();
+    expect(code("4111\u20131111\u20131111\u20131112", sms)).toBeNull(); // fails Luhn
   });
   test("hasCardNumber is F's findSensitive", () => {
     expect(hasCardNumber("4111 1111 1111 1111")).toBe(true);

@@ -5,15 +5,16 @@
 // The claims rules and the card/SSN check are F's (src/lib/funding): one list, one Luhn (EF31).
 import { claimProblems } from "@/lib/funding/claims";
 import { findSensitive } from "@/lib/funding/sensitive";
-import { normalise } from "@/lib/proposals/modules";
+import { fold, normalise } from "@/lib/proposals/modules";
 
 // Clients whose customers get status updates only (F rule 14). The SQL twin is private.status_only_sms (Task 5); content.test.ts reads
 // the newest migration that defines it and fails if the two lists differ.
 export const STATUS_ONLY_PACKS = ["funding", "credit-repair"] as const;
 export const isStatusOnly = (packKey: string | null): boolean => packKey !== null && (STATUS_ONLY_PACKS as readonly string[]).includes(packKey);
 
-// A card number that passes Luhn, or an SSN (F's findSensitive).
-export const hasCardNumber = (text: string): boolean => findSensitive(text) !== null;
+// A card number that passes Luhn, or an SSN (F's findSensitive), read on folded text (EN41): fullwidth digits, en-dash separators and
+// hidden zero-width characters are the same number to the customer, so no card number or SSN reaches any message.
+export const hasCardNumber = (text: string): boolean => findSensitive(fold(text)) !== null;
 
 // [A] Reg Z (12 CFR 1026.24) trigger terms, marketing only (CH 9): an amount per month, a number of payments, a down payment, a finance
 // charge, a number of months of financing. Run on normalised (folded, lower case) text.
@@ -38,6 +39,10 @@ const REVENUE_PROMISES: readonly RegExp[] = [
   /\bwe(?:\s+will|['’]ll)\s+make\s+you\b/i,
 ];
 
+// The name as a whole word or phrase, in any case: "Ace" is in "ACE here" but not in "Your place".
+const escapeRegExp = (text: string) => text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+const hasWord = (text: string, name: string) => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(name)}(?![\\p{L}\\p{N}])`, "iu").test(text);
+
 const anyMatch = (patterns: readonly RegExp[], text: string) => patterns.some((pattern) => pattern.test(text));
 
 export type ContentCheck = { ok: true; text: string } | { ok: false; code: "CARD_NUMBER" | "REG_Z_TERM" | "REVENUE_PROMISE" };
@@ -56,7 +61,7 @@ export function contentCheck(
   if (opts.channel !== "sms" || !opts.firstSms) return { ok: true, text };
 
   const name = opts.businessName.trim();
-  let result = name === "" || text.toLowerCase().includes(name.toLowerCase()) ? text : `${name}: ${text}`;
+  let result = name === "" || hasWord(text, name) ? text : `${name}: ${text}`;
   if (!/reply\s+stop/i.test(result)) result = `${result.trimEnd()} Reply STOP to opt out.`;
   return { ok: true, text: result };
 }
