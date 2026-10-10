@@ -60,10 +60,10 @@ test("the variance is what was received minus what was expected, and unknown whe
 });
 
 // Carry 8: the no-fee sentences and every task title deal_mark_funded writes pass the claims check, name the deal or the lender, and
-// carry no code. The titles are read from the newest deal_mark_funded (fix round 1 restates it), with the format() argument each %s takes.
+// carry no code. The titles are read from the newest deal_mark_funded (fix rounds restate it), with the format() argument each %s takes.
 const dir = join("supabase", "migrations");
 const migrations = readdirSync(dir)
-  .filter((f) => /_funding_money(_fixes)?\.sql$/.test(f))
+  .filter((f) => /_funding_money(_[a-z]+)?\.sql$/.test(f))
   .sort()
   .map((f) => readFileSync(join(dir, f), "utf8").replace(/\r\n/g, "\n"));
 const sql = migrations[0] ?? "";

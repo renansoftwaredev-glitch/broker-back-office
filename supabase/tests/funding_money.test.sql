@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(140);
+select plan(150);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -393,6 +393,35 @@ select is(
   array['won', (select funded from fx)::text, '5000000', '150000', '3', '3'],
   'it is back at Funded with the same fee line, commission and tasks; the timeline has each move');
 
+-- fix round 2 (R2): once marked, the facts the money rests on are frozen
+select throws_ok($$update opportunities set custom = custom || '{"funded_amount": 7000000}' where id = (select deal from fx)$$, '42501',
+  'The funding figures are locked after Mark funded. Ask an owner to void the fee and record a correction.', 'the funded amount is locked after Mark funded');
+select throws_ok($$update opportunities set custom = custom || '{"funded_on": "2026-10-08"}' where id = (select deal from fx)$$, '42501', null,
+  'so is the funded date');
+select throws_ok($$update opportunities set custom = custom - 'net_disbursed' where id = (select deal from fx)$$, '42501', null,
+  'and the net disbursed cannot be removed');
+select throws_ok($$update opportunities set custom = custom || '{"product": "Equipment"}' where id = (select deal from fx)$$, '42501', null,
+  'the product is locked too');
+select throws_ok($$update opportunities set custom = custom || '{"sba_deal": false}' where id = (select flagged_sba from fx)$$, '42501', null,
+  'and the SBA flag');
+select lives_ok($$update opportunities set custom = custom || '{"use_of_funds": "Ovens"}', name = 'Bakery term loan' where id = (select deal from fx)$$,
+  'every other field of a funded deal stays editable');
+select lives_ok($$update opportunities set custom = custom || '{"product": "Equipment"}' where id = (select offer_deal from fx)$$,
+  'a deal not marked funded keeps its product editable');
+
+-- fix round 2 (R1): a re-call says the reason stored at marking, whatever the facts say today
+reset role;
+update lender_agreements set extra_client_fee_allowed = true where id = (select agrb from fx);
+select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
+select is(deal_mark_funded((select greenbox_deal from fx), (select lb from fx), '2026-10-09', 5000000, 4500000),
+  '{"fee": "lender_bars_fee", "commission": "exists"}'::jsonb, 'a re-call says the stored reason though the agreement now allows the fee');
+select is(
+  (select array_agg(coalesce(m.fee_reason, 'none') order by array_position(d.ids, m.opportunity_id))
+   from commissions m, (select array[deal, sba_deal, unsubmitted, greenbox_deal, no_rule_deal] as ids from fx) d
+   where m.opportunity_id = any (d.ids)),
+  array['none', 'sba', 'never_submitted', 'lender_bars_fee', 'none'],
+  'each commission keeps the reason it was marked with (none where a fee line was made)');
+
 -- ---------------------------------------------------------------- staff without the money grant (S)
 
 select pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2');
@@ -402,6 +431,9 @@ select is(deal_mark_funded((select card_deal from fx), (select l1 from fx), '202
 select is((select count(*) from deal_fees) + (select count(*) from commissions), 0::bigint, 'staff without the money grant reads no fee or commission');
 select is((select array_agg(distinct assignee_user_id::text) from tasks where opportunity_id = (select card_deal from fx)),
   array['11111111-1111-1111-1111-111111111111'], 'its money tasks go to the agency owner, not to the caller without the money grant (m5)');
+select throws_ok($$update opportunities set custom = custom || '{"card_product": true}' where id = (select card_deal from fx)$$, '42501',
+  'The funding figures are locked after Mark funded. Ask an owner to void the fee and record a correction.',
+  'staff without the money grant cannot change the card flag of a funded deal either (the lock reads the money rows as a definer)');
 select throws_ok($$insert into deal_fees (client_id, opportunity_id, base_cents) select a, sales_deal, 100 from fx$$, '42501', null,
   'staff without the money grant cannot add a fee line');
 select throws_ok($$select commission_record((select id from commissions_all where opportunity_id = (select deal from fx)), 150000, '2026-11-20')$$, '42501',
