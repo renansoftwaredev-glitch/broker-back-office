@@ -190,8 +190,8 @@ select is(
   'the plans-and-prices insert row is agency-level, with no before and the actor');
 select is(
   (select array_agg(k order by k) from jsonb_object_keys((select after from audit_log order by id desc limit 1)) k),
-  array['annual_discount_bp', 'faq', 'guarantee', 'plans', 'terms'],
-  'the row holds plans, guarantee, terms, annual_discount_bp and faq only');
+  array['addons', 'annual_discount_bp', 'faq', 'guarantee', 'plans', 'terms'],
+  'the row holds plans, guarantee, terms, annual_discount_bp, faq and addons only');
 select is(
   pg_temp.new_audit_rows($$update agency_offer set annual_discount_bp = 1500, updated_by = (select m from fx) where agency_id = (select agency1 from fx)$$),
   1, 'a plans-and-prices update writes one row');

@@ -117,6 +117,8 @@ insert into commissions (client_id, opportunity_id, lender_id) select o.client_i
 insert into commission_events (client_id, commission_id, kind, cents, on_date, reason) select client_id, id, 'clawback', 100, '2026-10-01', 'Fixture' from commissions;
 -- the default client fee (Task 36, FR59; written by client_fee_default_set only, read under the money rule): one per client
 insert into client_fee_defaults (client_id, fee_bp) select id, 1200 from clients;
+-- plans (written by client_plan_set and client_internal_set only): own accounts, so a module-gated table keeps its rows visible here
+insert into client_plans (client_id, internal) select id, true from clients;
 
 create temp table fx as
 select
@@ -370,19 +372,20 @@ select is(
   (select array_agg(has_function_privilege(r.role, f.sig, 'execute') order by f.sig, r.role)
    from (values ('private.accessible_client_ids()'), ('private.admin_agency_ids()'), ('private.admin_client_ids()'), ('private.agency_ids_with_role(text[])'),
                 ('private.has_client_access(bigint)'), ('private.is_agency_admin(bigint)'), ('private.is_agency_member(bigint)'), ('private.is_any_agency_member()'),
-                ('private.is_client_admin(bigint)'), ('private.money_client_ids()'), ('private.require_client_access(bigint)'), ('private.require_client_admin(bigint)'),
-                ('private.vault_client_ids()')) f (sig)
+                ('private.is_client_admin(bigint)'), ('private.module_client_ids(text)'), ('private.money_client_ids()'), ('private.require_client_access(bigint)'),
+                ('private.require_client_admin(bigint)'), ('private.vault_client_ids()')) f (sig)
    cross join (values ('anon'), ('authenticated')) r (role)),
-  array[false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true],
+  array[false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false, true,
+        false, true],
   'access helpers are executable by authenticated only');
 select is(
   (select count(*) from pg_proc p
    where p.pronamespace = 'private'::regnamespace
      and p.proname in ('accessible_client_ids', 'admin_agency_ids', 'admin_client_ids', 'agency_ids_with_role', 'has_client_access', 'is_agency_admin',
-                       'is_agency_member', 'is_any_agency_member', 'is_client_admin', 'money_client_ids', 'require_client_access', 'require_client_admin',
-                       'vault_client_ids')
+                       'is_agency_member', 'is_any_agency_member', 'is_client_admin', 'module_client_ids', 'money_client_ids', 'require_client_access',
+                       'require_client_admin', 'vault_client_ids')
      and p.prosecdef and p.provolatile = 's' and p.proconfig @> array['search_path=""']),
-  13::bigint, 'access helpers are stable security definer with an empty search_path');
+  14::bigint, 'access helpers are stable security definer with an empty search_path');
 -- client_ids_of takes any user id (granted, it would list another member's clients); the backfill writes. Neither is granted.
 select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
            from unnest(array['private.backfill_client_assignments()', 'private.client_ids_of(uuid)']) f, unnest(array['anon', 'authenticated']) r),
@@ -409,7 +412,7 @@ select is(
          <> case
               when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'audit_log', 'client_grants',
                                  'vault_documents', 'vault_values', 'vault_access_log', 'authorizations', 'submissions', 'deal_fees', 'commissions',
-                                 'commission_events', 'client_fee_defaults') then 'SELECT'
+                                 'commission_events', 'client_fee_defaults', 'client_plans') then 'SELECT'
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers') then 'INSERT,SELECT,UPDATE'
               when c.relname = 'tradeline_reports' then 'DELETE,INSERT,SELECT'
