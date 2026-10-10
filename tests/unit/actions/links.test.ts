@@ -383,6 +383,11 @@ test("carry 5: data sharing, credit pull and application may name the client's l
   expect(fake.all("lenders.select")[0]!.filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["in", "id", [4, 5]]]));
 });
 
+test("fix round 2: a lender name refused by the claims check names that lender in its message", async () => {
+  const result = await link({ authorizations: [{ kind: "data_sharing", scope: { lender_ids: [4], lender_names: ["Instant Approval AI Capital"] } }] });
+  expect(result).toEqual(invalidOnly({ "authorizations.0.scope.lender_names.0": `Instant Approval AI Capital: ${claimProblems("Instant Approval AI Capital")[0]}` }));
+});
+
 test("carry 5: a lender of another client, or one renamed since the form was opened, is a field error before the link is made", async () => {
   const sharing = [{ kind: "data_sharing" as const, scope: { ...NAMED } }];
   fake.ok("lenders.select", [{ id: 4, name: "Example Capital (Demo)" }]); // 5 is not this client's

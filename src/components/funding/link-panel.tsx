@@ -340,7 +340,7 @@ function ScopeFields({
 }) {
   // the client reads each chosen lender's name before ticking (Task 24); none to offer on a client without lenders
   const named = (legend: string) =>
-    lenders.length > 0 && <LenderChoices legend={legend} name={`link_named_${kind}`} lenders={lenders} error={errorFor("lender_ids")} />;
+    lenders.length > 0 && <LenderChoices legend={legend} name={`link_named_${kind}`} lenders={lenders} error={errorFor("lender_ids") ?? errorFor("lender_names")} />;
   switch (kind) {
     case "data_sharing":
       return (

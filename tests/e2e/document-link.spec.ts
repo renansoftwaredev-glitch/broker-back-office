@@ -296,6 +296,25 @@ test.describe.serial("the document link", () => {
     await client.context().close();
   });
 
+  test("a lender whose name the claims check refuses is named on the lender picker, with focus there, and no link is made (Task 24 N1)", async () => {
+    // a staff-typed lender name the client would read before the tick (written as the superuser; the lender form has no claims check)
+    localQuery(`insert into public.lenders (client_id, name, class) values (${clientId}, 'Instant Approval AI Capital', 'term') returning id`);
+    await dealPage();
+    const form = await expand(staff!, "Request documents");
+    await form.getByRole("checkbox", { name: AUTH_KIND_LABELS.data_sharing }).check();
+    const picker = form.getByRole("group", { name: "Lenders it may go to" });
+    const lender = picker.getByRole("checkbox", { name: "Instant Approval AI Capital", exact: true });
+    await lender.check();
+    const links = () => localQuery<{ n: number }>(`select count(*)::int as n from public.document_links where client_id = ${clientId}`);
+    const before = links();
+    await form.getByRole("button", { name: "Make the link" }).click();
+    await expect(picker.getByRole("alert")).toHaveText(`Instant Approval AI Capital: ${claimProblems("Instant Approval AI Capital")[0]}`);
+    await expect(lender).toBeFocused();
+    await expect(lender).toHaveAttribute("aria-invalid", "true");
+    expect(links()).toEqual(before);
+    localQuery(`delete from public.lenders where client_id = ${clientId} and name = 'Instant Approval AI Capital' returning id`);
+  });
+
   test("the reminder task stays true: one file accepted and one sent back reads Documents still missing: 1 of 2, and it is open (FR30)", async () => {
     await dealPage();
     const tasks = staff!.getByRole("region", { name: "Tasks" });
