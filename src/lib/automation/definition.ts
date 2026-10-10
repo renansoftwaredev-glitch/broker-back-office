@@ -16,9 +16,9 @@ export type OnFail = { mode: "stop" } | { mode: "continue" } | { mode: "task"; t
 
 type Wait =
   | { kind: "duration"; minutes: number }
-  | { kind: "until"; at: string }
+  | { kind: "until"; at: string } // an instant: ISO 8601 date and time with its offset (EN19)
   | { kind: "record"; field: "appointment.starts_at" | "invoice.due_on"; offset_minutes: number }
-  | { kind: "event"; event: string; on_timeout: WorkflowNode[] };
+  | { kind: "event"; event: string; timeout_minutes?: number; on_timeout: WorkflowNode[] }; // on_timeout runs after timeout_minutes, else after max_days (EN18)
 
 // Every new node type that holds lists of nodes also gets a case in `childLists` below.
 export type WorkflowNode =
@@ -69,7 +69,7 @@ const onFailSchema: z.ZodType<OnFail> = z.discriminatedUnion("mode", [
 const maxMinutes = LIMITS.waitMaxDays * 24 * 60;
 const waitSchema: z.ZodType<Wait> = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("duration"), minutes: z.number().int().min(1, "Wait at least a minute").max(maxMinutes, `Wait at most ${LIMITS.waitMaxDays} days`) }),
-  z.strictObject({ kind: z.literal("until"), at: z.string() }),
+  z.strictObject({ kind: z.literal("until"), at: z.iso.datetime({ offset: true, error: "Choose a date and time, with its time zone" }) }),
   z.strictObject({
     kind: z.literal("record"),
     field: z.enum(["appointment.starts_at", "invoice.due_on"]),
@@ -78,6 +78,7 @@ const waitSchema: z.ZodType<Wait> = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("event"),
     event: z.string(),
+    timeout_minutes: z.number().int("Use a whole number of minutes").min(1, "Wait at least a minute").optional(),
     get on_timeout(): z.ZodType<WorkflowNode[]> {
       return nodeList();
     },
@@ -95,13 +96,19 @@ const nodeSchema: z.ZodType<WorkflowNode> = z.discriminatedUnion("type", [
     content_class: contentClass.optional(),
     send_anyway: z.boolean().optional(),
   }),
-  z.strictObject({
-    id: nodeId,
-    type: z.literal("wait"),
-    wait: waitSchema,
-    max_days: z.number().int().min(1, "A wait lasts at least 1 day").max(LIMITS.waitMaxDays, `A wait can last at most ${LIMITS.waitMaxDays} days`).default(LIMITS.waitDefaultDays),
-    if_passed: z.enum(["continue", "skip", "exit"]).optional(),
-  }),
+  z
+    .strictObject({
+      id: nodeId,
+      type: z.literal("wait"),
+      wait: waitSchema,
+      max_days: z.number().int().min(1, "A wait lasts at least 1 day").max(LIMITS.waitMaxDays, `A wait can last at most ${LIMITS.waitMaxDays} days`).default(LIMITS.waitDefaultDays),
+      if_passed: z.enum(["continue", "skip", "exit"]).optional(),
+    })
+    // Runs on the output, so max_days is the defaulted one.
+    .refine((node) => node.wait.kind !== "event" || node.wait.timeout_minutes === undefined || node.wait.timeout_minutes <= node.max_days * 24 * 60, {
+      error: "The timeout cannot be longer than the wait's limit",
+      path: ["wait", "timeout_minutes"],
+    }),
   z.strictObject({
     id: nodeId,
     type: z.literal("if_else"),
@@ -209,6 +216,8 @@ export const newTriggerId = (random: () => number = Math.random): string => rand
 
 const MAX_ERRORS = 50;
 
+const issueKey = (issue: { code: string; path?: PropertyKey[] }) => `${issue.code}|${(issue.path ?? []).join(".")}`;
+
 // The id of the step (or trigger) an issue sits in: the last object with a string `id` on the way down the issue's path.
 function idAt(raw: unknown, path: PropertyKey[]): string | null {
   let found: string | null = null;
@@ -225,8 +234,9 @@ function idAt(raw: unknown, path: PropertyKey[]): string | null {
 function duplicateIds(def: WorkflowDefinition): PublishError[] {
   const seen = new Set<string>();
   const errors: PublishError[] = [];
-  for (const id of [...def.triggers.map((trigger) => trigger.id), ...walkNodes(def).map(({ node }) => node.id)]) {
-    if (seen.has(id)) errors.push({ nodeId: id, code: "DUPLICATE_ID", message: "Two steps share the same id." });
+  const ids = [...def.triggers.map((trigger) => ({ id: trigger.id, what: "triggers" })), ...walkNodes(def).map(({ node }) => ({ id: node.id, what: "steps" }))];
+  for (const { id, what } of ids) {
+    if (seen.has(id)) errors.push({ nodeId: id, code: "DUPLICATE_ID", message: `Two ${what} share the same id.` });
     else seen.add(id);
   }
   return errors;
@@ -235,6 +245,7 @@ function duplicateIds(def: WorkflowDefinition): PublishError[] {
 // A kind that is registered, with params its schema accepts.
 function kindErrors(id: string, what: "step" | "trigger", kind: string, spec: { params: z.ZodType } | undefined, params: unknown): PublishError[] {
   if (!spec) return [{ nodeId: id, code: "UNKNOWN_KIND", message: kind ? `The ${what} "${kind}" is not available.` : `Choose what this ${what} does.` }];
+  if (params === undefined || params === null) return [{ nodeId: id, code: "INVALID_PARAMS", message: `This ${what} needs its settings filled in.` }];
   const result = spec.params.safeParse(params);
   return result.success ? [] : [{ nodeId: id, code: "INVALID_PARAMS", message: result.error.issues[0]?.message ?? "Check this step's settings." }];
 }
@@ -258,12 +269,20 @@ function strictErrors(def: WorkflowDefinition): PublishError[] {
 // The returned definition has defaults filled in; a step's `params` stay exactly as given.
 export function parseDefinition(raw: unknown, mode: "draft" | "strict"): { ok: true; def: WorkflowDefinition } | { ok: false; errors: PublishError[] } {
   try {
-    const parsed = definitionSchema.safeParse(raw);
+    // The per-parse error map is consulted only for an issue the schema gave no message of its own, so it marks zod's wording.
+    const zodWording = new Set<string>();
+    const parsed = definitionSchema.safeParse(raw, {
+      error: (issue) => {
+        zodWording.add(issueKey(issue));
+        return undefined;
+      },
+    });
     if (!parsed.success) {
       const errors = parsed.error.issues.slice(0, MAX_ERRORS).map((issue) => ({
         nodeId: idAt(raw, issue.path),
         code: "INVALID_STRUCTURE",
-        message: issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message,
+        // Our own messages read on their own (nodeId says where); zod's wording needs the path.
+        message: issue.path.length && zodWording.has(issueKey(issue)) ? `${issue.path.join(".")}: ${issue.message}` : issue.message,
       }));
       return { ok: false, errors };
     }

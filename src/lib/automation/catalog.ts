@@ -3,10 +3,20 @@
 import { z } from "zod";
 import { type ActionSpec, type ConnectorKey, defineAction, defineTrigger, type TriggerSpec } from "./registry";
 
-const text = (what: string, max: number) => z.string().trim().min(1, `Enter ${what}`).max(max, `Use ${max} characters or fewer`);
-const key = (what: string) => z.string().trim().min(1, `Choose ${what}`);
+// A trigger's params are matched exactly in SQL (params <@ match), and a step's values are stored as typed, so a schema never changes a
+// value: one with spaces around it is refused, not trimmed (EN20).
+const exact = (what: string, verb: "Enter" | "Choose") =>
+  z
+    .string(`${verb} ${what}`)
+    .refine((value) => value.trim() !== "", `${verb} ${what}`)
+    .refine((value) => value === value.trim(), `Remove the spaces around ${what.replace(/^an? /, "the ")}`);
+const text = (what: string, max: number) => exact(what, "Enter").max(max, `Use ${max} characters or fewer`);
+const key = (what: string) => exact(what, "Choose");
 const userId = z.guid("Choose a person"); // guid, not uuid: a fixture user like 1111…1111 is a real member id
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 07:00");
+
+const STAGE_KINDS = ["open", "won", "lost"] as const;
+const STAGE_KIND_SENTENCE = { open: "A deal enters an open stage", won: "A deal is won", lost: "A deal is lost" } as const;
 
 const clip = (value: string, max = 40) => (value.length > max ? `${value.slice(0, max)}…` : value);
 const clock = (hhmm: string) => {
@@ -225,12 +235,26 @@ const coreTriggers: TriggerSpec[] = [
     connector: "core",
     label: "Deal entered a stage",
     subjects: ["opportunity"],
-    params: z.strictObject({ pipeline_key: key("a pipeline"), stage_key: key("a stage").optional() }),
+    // EN17: a pipeline, a kind of stage (any pipeline's won stage), or both; a stage key only means something inside its pipeline.
+    params: z
+      .strictObject({
+        pipeline_key: key("a pipeline").optional(),
+        stage_key: key("a stage").optional(),
+        stage_kind: z.enum(STAGE_KINDS, "Choose open, won or lost").optional(),
+      })
+      .refine((p) => !p.stage_key || p.pipeline_key, { error: "A stage needs its pipeline", path: ["stage_key"] })
+      .refine((p) => p.pipeline_key || p.stage_kind, { error: "Choose a pipeline or a kind of stage" }),
     fields: [
-      { key: "pipeline_key", label: "Pipeline", input: "stage" },
+      { key: "pipeline_key", label: "Pipeline (optional)", input: "stage", help: "Choose a pipeline, a kind of stage, or both." },
       { key: "stage_key", label: "Stage (optional)", input: "stage", help: "Empty starts it for any stage of the pipeline." },
+      { key: "stage_kind", label: "Kind of stage (optional)", input: "select", options: [...STAGE_KINDS], help: "Won, for example, starts it when a deal is won in any pipeline." },
     ],
-    describe: ({ pipeline_key, stage_key }) => (stage_key ? `A deal enters the stage ${stage_key} in the ${pipeline_key} pipeline` : `A deal enters any stage of the ${pipeline_key} pipeline`),
+    describe: ({ pipeline_key, stage_key, stage_kind }) => {
+      if (stage_key) return `A deal enters the stage ${stage_key} in the ${pipeline_key} pipeline`;
+      const where = pipeline_key ? `in the ${pipeline_key} pipeline` : "in any pipeline";
+      if (stage_kind) return `${STAGE_KIND_SENTENCE[stage_kind]} ${where}`;
+      return `A deal enters any stage of the ${pipeline_key} pipeline`;
+    },
   }),
   defineTrigger({
     kind: "task.completed",

@@ -119,6 +119,24 @@ describe("listActions", () => {
   test("listTriggers lists every trigger", () => expect(listTriggers().map((spec) => spec.kind)).toEqual(TRIGGERS.map((spec) => spec.kind)));
 });
 
+const CORE_ACTION_SAMPLES: [string, unknown][] = [
+  ["send_email", { subject: "Hi", body: "Hello there" }],
+  ["send_sms", { body: "Hello there" }],
+  ["internal_notice", { to: "owners_and_admins" }],
+  ["internal_notice", { to: { user_id: USER } }],
+  ["create_task", { title: "Call", due_in_hours: 1 }],
+  ["create_task", { title: "Call" }],
+  ["add_stage_checklist", {}],
+  ["add_note", { text: "Called, no answer" }],
+  ["add_tag", { tag: "vip" }],
+  ["remove_tag", { tag: "vip" }],
+  ["set_field", { object: "opportunity", key: "a2p_status", value: "Approved" }],
+  ["move_stage", { pipeline_key: "sales", stage_key: "won" }],
+  ["create_deal", { name: "Web lead" }],
+  ["create_deal", { name: "Web lead", pipeline_key: "sales", stage_key: "new", value_cents: 5000 }],
+  ["assign_owner", { user_id: USER }],
+];
+
 describe("core action params", () => {
   const cases: [string, unknown, unknown][] = [
     ["send_email", { subject: "Hi", body: "Hello there" }, { subject: "Hi" }],
@@ -174,11 +192,87 @@ describe("core trigger params", () => {
     }
   });
 
-  test("a stage trigger names its pipeline by key and may name a stage", () => {
+  test("a stage trigger names a pipeline, a kind of stage, or both; a stage needs its pipeline (EN17)", () => {
     const params = triggerSpec("opportunity.stage_entered")?.params;
-    expect(params?.safeParse({ pipeline_key: "sales" }).success).toBe(true);
-    expect(params?.safeParse({ pipeline_key: "sales", stage_key: "won" }).success).toBe(true);
-    expect(params?.safeParse({ stage_key: "won" }).success).toBe(false);
+    const ok = (value: unknown) => params?.safeParse(value).success;
+    expect(ok({ pipeline_key: "sales" })).toBe(true);
+    expect(ok({ pipeline_key: "sales", stage_key: "won" })).toBe(true);
+    expect(ok({ stage_kind: "won" })).toBe(true);
+    expect(ok({ stage_kind: "open" })).toBe(true);
+    expect(ok({ stage_kind: "lost" })).toBe(true);
+    expect(ok({ pipeline_key: "sales", stage_kind: "won" })).toBe(true);
+    expect(ok({})).toBe(false);
+    expect(ok({ stage_key: "won" })).toBe(false);
+    expect(ok({ stage_key: "won", stage_kind: "won" })).toBe(false);
+    expect(ok({ stage_kind: "maybe" })).toBe(false);
+    const issue = params?.safeParse({ stage_key: "won" });
+    expect(issue?.success === false && issue.error.issues[0]?.path).toEqual(["stage_key"]);
+    expect(triggerSpec("opportunity.stage_entered")?.fields.find((field) => field.key === "stage_kind")).toMatchObject({ input: "select", options: ["open", "won", "lost"] });
+  });
+});
+
+// What a trigger's params hold is matched exactly in SQL (params <@ match), so a schema may refuse a value but never change it (EN20).
+const TRIGGER_SAMPLES: [string, unknown][] = [
+  ["contact.created", {}],
+  ["contact.tag_added", { tag: "vip" }],
+  ["contact.tag_added", {}],
+  ["contact.tag_removed", { tag: "old" }],
+  ["opportunity.stage_entered", { pipeline_key: "sales", stage_key: "won" }],
+  ["opportunity.stage_entered", { stage_kind: "won" }],
+  ["opportunity.stage_entered", { pipeline_key: "sales", stage_kind: "open" }],
+  ["task.completed", {}],
+  ["schedule", { daily_at: "07:00" }],
+  ["schedule", { monthly_day: 28, at: "23:59" }],
+  ["manual", {}],
+];
+
+describe("params are never changed", () => {
+  test.each(TRIGGER_SAMPLES)("%s: parse(sample) equals the sample", (kind, sample) => {
+    expect(triggerSpec(kind)?.params.parse(sample)).toEqual(sample);
+  });
+
+  test("every trigger has a sample", () => expect([...new Set(TRIGGER_SAMPLES.map(([kind]) => kind))].sort()).toEqual(TRIGGERS.map((spec) => spec.kind).sort()));
+
+  test.each(CORE_ACTION_SAMPLES)("%s: parse(sample) equals the sample", (kind, sample) => {
+    expect(actionSpec(kind)?.params.parse(sample)).toEqual(sample);
+  });
+
+  test("every core action has a sample", () => expect([...new Set(CORE_ACTION_SAMPLES.map(([kind]) => kind))].sort()).toEqual(ACTIONS.map((spec) => spec.kind).sort()));
+
+  test("a value with spaces around it is refused with a plain message, never trimmed", () => {
+    const refused = (kind: string, value: unknown, trigger = false) => {
+      const result = (trigger ? triggerSpec(kind) : actionSpec(kind))?.params.safeParse(value);
+      return result?.success === false ? result.error.issues[0]?.message : "accepted";
+    };
+    expect(refused("add_tag", { tag: " vip " })).toBe("Remove the spaces around the tag");
+    expect(refused("add_tag", { tag: "vip " })).toBe("Remove the spaces around the tag");
+    expect(refused("contact.tag_added", { tag: " vip" }, true)).toBe("Remove the spaces around the tag");
+    expect(refused("opportunity.stage_entered", { pipeline_key: " sales" }, true)).toBe("Remove the spaces around the pipeline");
+    expect(refused("move_stage", { pipeline_key: "sales", stage_key: "won " })).toBe("Remove the spaces around the stage");
+    expect(refused("send_email", { subject: " Hi", body: "Hello" })).toBe("Remove the spaces around the subject");
+    expect(refused("add_tag", { tag: "   " })).toBe("Enter a tag");
+    expect(refused("add_tag", { tag: "" })).toBe("Enter a tag");
+  });
+});
+
+describe("a missing field is refused in plain words", () => {
+  test("no action or trigger answers with zod's default text", () => {
+    for (const spec of [...ACTIONS, ...TRIGGERS]) {
+      const result = spec.params.safeParse({});
+      if (result.success) continue;
+      for (const issue of result.error.issues) expect(issue.message, `${spec.kind}: ${issue.message}`).not.toMatch(/^Invalid (input|option)|expected .+ received|^Too (small|big)/);
+    }
+  });
+
+  test("an empty add_tag asks for a tag, an empty set_field asks for a record", () => {
+    const first = (kind: string) => {
+      const result = actionSpec(kind)?.params.safeParse({});
+      return result?.success === false ? result.error.issues[0]?.message : "accepted";
+    };
+    expect(first("add_tag")).toBe("Enter a tag");
+    expect(first("move_stage")).toBe("Choose a pipeline");
+    expect(first("assign_owner")).toBe("Choose a person");
+    expect(first("set_field")).toBe("Choose contact or deal");
   });
 });
 
@@ -187,6 +281,12 @@ describe("describe", () => {
     expect(actionSpec("add_tag")?.describe({ tag: "vip" })).toBe('Add the tag "vip"');
     expect(actionSpec("send_email")?.describe({ subject: "We got your request", body: "Hi" })).toBe('Send the email "We got your request"');
     expect(triggerSpec("opportunity.stage_entered")?.describe({ pipeline_key: "sales", stage_key: "won" })).toBe("A deal enters the stage won in the sales pipeline");
+    const stage = triggerSpec("opportunity.stage_entered");
+    expect(stage?.describe({ pipeline_key: "sales" })).toBe("A deal enters any stage of the sales pipeline");
+    expect(stage?.describe({ stage_kind: "won" })).toBe("A deal is won in any pipeline");
+    expect(stage?.describe({ stage_kind: "lost" })).toBe("A deal is lost in any pipeline");
+    expect(stage?.describe({ stage_kind: "open" })).toBe("A deal enters an open stage in any pipeline");
+    expect(stage?.describe({ pipeline_key: "sales", stage_kind: "won" })).toBe("A deal is won in the sales pipeline");
     expect(triggerSpec("schedule")?.describe({ daily_at: "07:00" })).toBe("Every day at 7:00 AM");
     expect(triggerSpec("schedule")?.describe({ monthly_day: 1, at: "13:30" })).toBe("On day 1 of every month at 1:30 PM");
     for (const spec of [...ACTIONS, ...TRIGGERS]) {

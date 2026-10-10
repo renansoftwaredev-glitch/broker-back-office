@@ -80,6 +80,47 @@ describe("parseDefinition", () => {
     expect(wait({ kind: "forever" })).toBe(false);
   });
 
+  test("an event wait may carry a timeout in minutes, at most max_days of minutes (EN18)", () => {
+    const wait = (timeout_minutes: unknown, extra: Record<string, unknown> = {}) =>
+      parseDefinition(wf([{ id: "n_wait01", type: "wait", wait: { kind: "event", event: "message.replied", timeout_minutes, on_timeout: [tag()] }, ...extra }]), "strict");
+    expect(wait(15).ok).toBe(true);
+    expect(wait(1).ok).toBe(true);
+    expect(wait(undefined).ok).toBe(true);
+    expect(wait(90 * 1440).ok).toBe(true); // the default max_days is 90
+    expect(wait(0).ok).toBe(false);
+    expect(wait(-5).ok).toBe(false);
+    expect(wait(1.5).ok).toBe(false);
+    expect(wait(90 * 1440 + 1).ok).toBe(false);
+    expect(wait(1440, { max_days: 1 }).ok).toBe(true);
+    expect(wait(1441, { max_days: 1 }).ok).toBe(false);
+    expect(wait(365 * 1440, { max_days: 365 }).ok).toBe(true);
+    expect(parseDefinition(wf([{ id: "n_wait01", type: "wait", wait: { kind: "event", event: "message.replied", timeout_minutes: 90 * 1440 + 1, on_timeout: [] } }]), "draft").ok).toBe(false);
+    const refused = errorsOf(wait(1441, { max_days: 1 }));
+    expect(refused[0]).toMatchObject({ nodeId: "n_wait01", code: "INVALID_STRUCTURE" });
+    expect(refused[0]?.message).not.toMatch(/nodes\./);
+  });
+
+  test("a timeout belongs to an event wait only", () => {
+    expect(parseDefinition(wf([{ id: "n_wait01", type: "wait", wait: { kind: "duration", minutes: 15, timeout_minutes: 5 } }]), "draft").ok).toBe(false);
+  });
+
+  test("a wait until a time takes a date and time with its offset (EN19)", () => {
+    const until = (at: unknown, mode: "draft" | "strict" = "strict") => parseDefinition(wf([{ id: "n_wait01", type: "wait", wait: { kind: "until", at } }]), mode).ok;
+    expect(until("2026-12-01T09:00:00Z")).toBe(true);
+    expect(until("2026-12-01T09:00:00-06:00")).toBe(true);
+    expect(until("2026-12-01T09:00:00.500+01:00")).toBe(true);
+    expect(until("next tuesday")).toBe(false);
+    expect(until("2026-12-01T09:00")).toBe(false);
+    expect(until("2026-12-01T09:00:00")).toBe(false);
+    expect(until("2026-12-01")).toBe(false);
+    expect(until("2026-13-01T09:00:00Z")).toBe(false);
+    expect(until("", "draft")).toBe(false);
+    expect(until(undefined, "draft")).toBe(false);
+    const refused = errorsOf(parseDefinition(wf([{ id: "n_wait01", type: "wait", wait: { kind: "until", at: "next tuesday" } }]), "draft"));
+    expect(refused[0]).toMatchObject({ nodeId: "n_wait01", code: "INVALID_STRUCTURE" });
+    expect(refused[0]?.message).toBe("Choose a date and time, with its time zone");
+  });
+
   test("an approval takes a role or a person, one to 168 hours, and a timeout list", () => {
     const approval = (extra: Record<string, unknown>) =>
       parseDefinition(wf([{ id: "n_appr01", type: "approval", approver: { role: "owner_or_admin" }, reviews: ["reply"], timeout_hours: 24, on_timeout: [], ...extra }]), "strict").ok;
@@ -145,6 +186,15 @@ describe("parseDefinition", () => {
     expect(errorsOf(r)[0]?.message).toBeTruthy();
   });
 
+  test("a step or trigger with no params at all is refused in plain words", () => {
+    const step = parseDefinition(wf([{ id: "n_none001", type: "action", kind: "add_tag", params: undefined }]), "strict");
+    expect(errorsOf(step)[0]).toMatchObject({ nodeId: "n_none001", code: "INVALID_PARAMS", message: "This step needs its settings filled in." });
+    const trigger = parseDefinition(wf([], { triggers: [{ id: "t_none001", kind: "contact.tag_added", params: undefined }] }), "strict");
+    expect(errorsOf(trigger)[0]).toMatchObject({ nodeId: "t_none001", code: "INVALID_PARAMS", message: "This trigger needs its settings filled in." });
+    const empty = parseDefinition(wf([{ id: "n_none001", type: "action", kind: "add_tag", params: {} }]), "strict");
+    expect(errorsOf(empty)[0]).toMatchObject({ code: "INVALID_PARAMS", message: "Enter a tag" });
+  });
+
   test("a half-filled step is storable as a draft", () => {
     expect(parseDefinition(wf([{ id: "n_half001", type: "action", kind: "", params: undefined }]), "draft").ok).toBe(true);
     expect(parseDefinition(wf([{ id: "n_half001", type: "action", kind: "send_email", params: { subject: "Hi" } }]), "draft").ok).toBe(true);
@@ -162,7 +212,7 @@ describe("parseDefinition", () => {
     const def = wf([{ id: "n_dup0001", type: "action", kind: "add_tag", params: { tag: "x" } }, ifElse("n_if0001", [branch([{ id: "n_dup0001", type: "exit" }])])]);
     for (const mode of ["draft", "strict"] as const) {
       const r = parseDefinition(def, mode);
-      expect(errorsOf(r)).toEqual([expect.objectContaining({ nodeId: "n_dup0001", code: "DUPLICATE_ID" })]);
+      expect(errorsOf(r)).toEqual([{ nodeId: "n_dup0001", code: "DUPLICATE_ID", message: "Two steps share the same id." }]);
     }
   });
 
@@ -220,7 +270,7 @@ describe("parseDefinition", () => {
 
   test("trigger ids are unique and newTriggerId makes ids the schema accepts", () => {
     const dup = parseDefinition(wf([], { triggers: [trig("t_same001"), trig("t_same001", "contact.tag_added")] }), "draft");
-    expect(errorsOf(dup)).toEqual([expect.objectContaining({ nodeId: "t_same001", code: "DUPLICATE_ID" })]);
+    expect(errorsOf(dup)).toEqual([{ nodeId: "t_same001", code: "DUPLICATE_ID", message: "Two triggers share the same id." }]);
     expect(newTriggerId(() => 0.5)).toMatch(/^t_[a-z0-9]{6,16}$/);
     expect(parseDefinition(wf([], { triggers: [trig(newTriggerId(() => 0.25))] }), "draft").ok).toBe(true);
     expect(parseDefinition(wf([], { triggers: [trig("n_notatrigger")] }), "draft").ok).toBe(false);
@@ -247,6 +297,13 @@ describe("parseDefinition", () => {
   test("a structure error names the step it sits in", () => {
     const r = parseDefinition(wf([ifElse("n_if0001", [branch([{ id: "n_inner01", type: "go_to", target: "n_a00001", max: 99 }])])]), "draft");
     expect(errorsOf(r)[0]).toMatchObject({ nodeId: "n_inner01", code: "INVALID_STRUCTURE" });
+  });
+
+  test("a range error with our own message drops the developer path; zod's own text keeps it", () => {
+    const range = parseDefinition(wf([{ id: "n_wait01", type: "wait", wait: { kind: "duration", minutes: 15 }, max_days: 400 }]), "draft");
+    expect(errorsOf(range)[0]).toMatchObject({ nodeId: "n_wait01", message: "A wait can last at most 365 days" });
+    const extra = parseDefinition(wf([{ id: "n_exit01", type: "exit", surprise: 1 }]), "draft");
+    expect(errorsOf(extra)[0]?.message).toMatch(/^nodes\.0: /);
   });
 
   test("it never throws, and caps the errors it returns", () => {
