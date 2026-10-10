@@ -19,7 +19,12 @@ describe("classify (spec 4.5)", () => {
     [new ProviderError("X_HTTP_403", 403, true, null), "at_most_once", "auth"],
     [new ProviderError("X_HTTP_429", 429, true, 5_000), "at_most_once", "rate_limit"],
     [new ProviderError("TWILIO_21610", 400, true, null), "at_most_once", "permanent"],
+    [new ProviderError("X_HTTP_400", 400, true, null), "same_id_resend", "permanent"],
     [new ProviderError("X_HTTP_404", 404, true, null), "idempotent_key", "permanent"],
+    [new ProviderError("X_HTTP_408", 408, true, null), "at_most_once", "transient"], // EN40: the server did not process the request
+    [new ProviderError("X_HTTP_408", 408, true, null), "same_id_resend", "transient"],
+    [new ProviderError("X_HTTP_425", 425, true, null), "at_most_once", "transient"],
+    [new ProviderError("X_HTTP_425", 425, true, null), "idempotent_key", "transient"],
     [new ProviderError("X_HTTP_422", 422, true, null), "at_most_once", "permanent"],
     [new ProviderError("TWILIO_21610", null, true, null), "same_id_resend", "permanent"], // a listed code is permanent whatever the status
     [new ProviderError("X_HTTP_503", 503, true, null), "at_most_once", "unknown"], // a 5xx on a send gives unknown

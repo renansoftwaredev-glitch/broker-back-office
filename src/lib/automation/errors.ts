@@ -32,6 +32,7 @@ export function classify(error: unknown, delivery: Delivery): FailureClass {
   if (!(error instanceof ProviderError)) return unclear;
   if (error.status === 401 || error.status === 403) return "auth";
   if (error.status === 429) return "rate_limit";
+  if (error.status === 408 || error.status === 425) return "transient"; // EN40: the server did not process the request, so repeating is safe even for a send
   if (PERMANENT_CODES.has(error.code) || (error.status !== null && error.status >= 400 && error.status < 500)) return "permanent";
   if (!error.reached) return "transient";
   return unclear;
