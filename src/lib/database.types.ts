@@ -1649,6 +1649,21 @@ isOneToOne: false
 "document_request_review":
 { Args: { "p_reason": string,"p_request_id": number,"p_status": string }; Returns: undefined
                            },
+"engine_next_fire":
+{ Args: { "p_after": string,"p_params": Json,"p_tz": string }; Returns: string
+                           },
+"enrollment_remove":
+{ Args: { "p_ids": (number)[] }; Returns: number
+                           },
+"enrollment_retry":
+{ Args: { "p_ids": (number)[] }; Returns: number
+                           },
+"enrollment_skip":
+{ Args: { "p_ids": (number)[] }; Returns: number
+                           },
+"enrollment_start_manual":
+{ Args: { "p_contact_id": number,"p_workflow_id": number }; Returns: number
+                           },
 "fee_update":
 { Args: { "p_fee_id": number,"p_invoice_ref": string,"p_invoiced_on": string,"p_paid_cents": number,"p_paid_on": string,"p_rate_bp": number,"p_status": string }; Returns: undefined
                            },
@@ -1801,6 +1816,18 @@ isOneToOne: false
                            },
 "vault_value_set":
 { Args: { "p_ciphertext": string,"p_client_id": number,"p_contact_id": number,"p_kek_version": string,"p_kind": string,"p_last4": string,"p_wrapped_key": string }; Returns: number
+                           },
+"workflow_move_runs":
+{ Args: { "p_apply": boolean,"p_workflow_id": number }; Returns: number
+                           },
+"workflow_publish":
+{ Args: { "p_expected_updated_at": string,"p_needs": (string)[],"p_workflow_id": number }; Returns: number
+                           },
+"workflow_restore_version":
+{ Args: { "p_version": number,"p_workflow_id": number }; Returns: undefined
+                           },
+"workflow_set_enabled":
+{ Args: { "p_enabled": boolean,"p_workflow_id": number }; Returns: undefined
                            }
           }
           Enums: {
