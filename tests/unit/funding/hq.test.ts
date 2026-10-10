@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { claimProblems } from "@/lib/funding/claims";
-import { type FundingFile, fundingTiles, type LenderStat, scorecardRows, stuckReasons, upkeepAlerts } from "@/lib/funding/hq";
+import { FEES_COLLECTED_LABEL, type FundingFile, fundingTiles, type LenderStat, scorecardRows, stuckReasons, upkeepAlerts } from "@/lib/funding/hq";
 import { DOCS_COMPLETE_DAYS, OFFER_EXPIRING_DAYS, STUCK_STAGE_DAYS, UPKEEP_CONTACT_DAYS, UPKEEP_DUE_DAYS } from "@/lib/funding/thresholds";
 
 // Task 28 (spec §9.3; FB §7; carries 1-9): stuck files, the Funding HQ tiles, the lender scorecard and upkeep, from the facts the three SQL
@@ -93,6 +93,10 @@ test("documents incomplete more than 7 days after the link, and an overdue condi
     { reason: "documents", text: "Documents incomplete 8 days after the link: 2 of 3 received" },
   ]);
   expect(stuckReasons(file({ ...link, link_created_at: "2026-10-03T15:00:00Z" }), now)).toEqual([]);
+  // 03:00 UTC on Oct 2 is Oct 1 in Chicago: 9 days, not 8
+  expect(stuckReasons(file({ ...link, link_created_at: "2026-10-02T03:00:00Z" }), now)[0]?.text).toBe(
+    "Documents incomplete 9 days after the link: 2 of 3 received",
+  );
   expect(
     stuckReasons(file({ docs_requested: 3, docs_received: 3, link_created_at: "2026-09-01T15:00:00Z", docs_complete_at: "2026-09-20T15:00:00Z" }), now),
   ).toEqual([]);
@@ -116,14 +120,27 @@ test("complete documents within 7 days counts a link completed on day 7, not day
     [
       file({ ...link, docs_received: 2, docs_complete_at: "2026-10-09T03:00:00Z" }), // 22:00 on Oct 8 in Chicago: day 7
       file({ ...link, docs_received: 2, docs_complete_at: "2026-10-09T15:00:00Z" }), // day 8
-      file({ ...link, docs_received: 1 }), // a link this month, not complete yet
+      file({ ...link, docs_received: 1 }), // incomplete, its window closed on Oct 8
       file({ link_created_at: "2026-09-30T15:00:00Z", docs_requested: 2, docs_received: 2, docs_complete_at: "2026-10-01T15:00:00Z" }), // last month
+      // 03:00 UTC on Oct 1 is Sep 30 in Chicago: last month too
+      file({ link_created_at: "2026-10-01T03:00:00Z", docs_requested: 2, docs_received: 2, docs_complete_at: "2026-10-02T15:00:00Z" }),
       file(), // no link
     ],
     "2026-10-10",
   );
   expect(tiles.completeDocs7d).toEqual({ complete: 1, total: 3 });
   expect(fundingTiles([], "2026-10-10").completeDocs7d).toEqual({ complete: 0, total: 0 });
+});
+
+test("complete documents within 7 days leaves out a link still inside its 7 days, unless its documents are all in", () => {
+  const files = [
+    file({ link_created_at: "2026-10-03T15:00:00Z", docs_requested: 2, docs_received: 1 }), // day 7 today, incomplete: neither side
+    file({ link_created_at: "2026-10-02T15:00:00Z", docs_requested: 2, docs_received: 1 }), // day 8 today, incomplete: counts against
+    file({ link_created_at: "2026-10-05T15:00:00Z", docs_requested: 2, docs_received: 2, docs_complete_at: "2026-10-07T15:00:00Z" }), // complete early
+  ];
+  expect(fundingTiles(files, "2026-10-10").completeDocs7d).toEqual({ complete: 1, total: 2 });
+  expect(fundingTiles([files[0]!], "2026-10-10").completeDocs7d).toEqual({ complete: 0, total: 0 });
+  expect(fundingTiles([files[0]!], "2026-10-11").completeDocs7d).toEqual({ complete: 0, total: 1 }); // its window closed yesterday
 });
 
 test("funded volume this month and year to date, and the median days from application to funded", () => {
@@ -141,6 +158,10 @@ test("funded volume this month and year to date, and the median days from applic
     medianDaysToFund: 12,
   });
   expect(fundingTiles([file()], "2026-10-10").medianDaysToFund).toBeNull();
+});
+
+test("the fees collected tile says it books payments by the last payment date (one paid_on per fee, m7)", () => {
+  expect(FEES_COLLECTED_LABEL).toBe("Fees collected (by last payment date)");
 });
 
 test("approval rate is approved over submitted, and a lender with no submissions says so", () => {
@@ -231,6 +252,7 @@ test("a review date within 30 days, volume below an agreement's minimum and expi
 
 test("every stuck, upkeep and scorecard text passes the claims check and shows no code", () => {
   const texts = [
+    FEES_COLLECTED_LABEL,
     ...stuckReasons(
       file({
         entered_stage_at: "2026-09-30T15:00:00Z",

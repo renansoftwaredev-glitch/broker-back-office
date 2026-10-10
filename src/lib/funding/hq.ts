@@ -56,8 +56,14 @@ export type LenderStat = {
   next_review_on: string | null;
   volume_minimum_cents: number | null;
   funded_30d_cents: number;
-  open_commissions: number; // read under the money rule: 0 for staff without the grant
+  // Read under the money rule, so 0 means "none" or "cannot see": never shown to users. It only decides whether an offboarded lender
+  // keeps its scorecard row (review m5).
+  open_commissions: number;
 };
+
+// funding_money_stats books each fee's amount paid on its last payment date: deal_fees keeps one cumulative paid_cents and one paid_on,
+// not each payment, so the tile says so (review m7).
+export const FEES_COLLECTED_LABEL = "Fees collected (by last payment date)";
 
 export type StuckReason = "stage" | "no_decision" | "documents" | "stip" | "offer_expiring";
 
@@ -103,24 +109,24 @@ function median(values: number[]): number | null {
 //  * Funded: won deals by their funding date, this month and this year; the median counts the days from the deal's creation (the
 //    application) to its funding date over this year's.
 //  * Complete documents within 7 days (FB §7): of the deals whose link was made this month, those whose requested documents were all
-//    received by day 7 after the link (the link's day is day 0).
+//    received by day 7 after the link (the link's day is day 0). A link still inside its 7 days with documents missing counts on neither
+//    side, so the tile does not read low early in the month (review m6).
 export function fundingTiles(files: FundingFile[], today: string) {
   const month = today.slice(0, 7);
   const year = today.slice(0, 4);
   const funded = files.filter((f) => f.stage_kind === "won" && f.funded_on !== null && f.funded_cents !== null && f.funded_on.startsWith(year));
-  const linked = files.filter((f) => f.link_created_at !== null && dayOf(f.link_created_at, f.time_zone).startsWith(month));
+  const linked = files.flatMap((f) => {
+    if (f.link_created_at === null) return [];
+    const linkDay = dayOf(f.link_created_at, f.time_zone);
+    if (!linkDay.startsWith(month)) return [];
+    const doneIn = f.docs_complete_at === null ? null : daysBetween(linkDay, dayOf(f.docs_complete_at, f.time_zone));
+    return doneIn !== null || daysBetween(linkDay, today) > DOCS_COMPLETE_DAYS ? [doneIn] : [];
+  });
   const sum = (list: FundingFile[]) => list.reduce((total, f) => total + f.funded_cents!, 0);
   return {
     fundedMonthCents: sum(funded.filter((f) => f.funded_on!.startsWith(month))),
     fundedYearCents: sum(funded),
-    completeDocs7d: {
-      complete: linked.filter(
-        (f) =>
-          f.docs_complete_at !== null &&
-          daysBetween(dayOf(f.link_created_at!, f.time_zone), dayOf(f.docs_complete_at, f.time_zone)) <= DOCS_COMPLETE_DAYS,
-      ).length,
-      total: linked.length,
-    },
+    completeDocs7d: { complete: linked.filter((d) => d !== null && d <= DOCS_COMPLETE_DAYS).length, total: linked.length },
     medianDaysToFund: median(funded.flatMap((f) => (f.created_on === null ? [] : [daysBetween(f.created_on, f.funded_on!)]))),
   };
 }
