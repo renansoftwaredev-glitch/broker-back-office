@@ -8,23 +8,10 @@ import { beginVaultUpload, finishVaultUpload } from "@/lib/actions/vault";
 import { LINK_MAX_FILE_BYTES } from "@/lib/funding/thresholds";
 import { createBrowserSupabase } from "@/lib/supabase/browser";
 import { fromBase64, seal } from "@/lib/vault/crypto";
-import { documentContext, isPlainText, sniffType, VAULT_CLASSES, type VaultClass } from "@/lib/vault/files";
+import { CLASS_LABELS, documentContext, isPlainText, sniffType, VAULT_CLASSES, type VaultClass } from "@/lib/vault/files";
 
-export const CLASS_LABELS: Record<VaultClass, string> = {
-  identity: "ID document",
-  bank_statement: "Bank statement",
-  tax_return: "Tax return",
-  credit_report: "Credit report",
-  business_document: "Business document",
-  funding_confirmation: "Funding confirmation",
-  lender_disclosure: "Lender disclosure",
-  broker_file: "Broker file",
-  croa_document: "Credit repair contract",
-  dispute_letter: "Dispute letter",
-  consent_record: "Consent record",
-  lender_agreement: "Lender agreement",
-  broker_kit: "Broker kit",
-};
+// Moved to lib/vault/files so pure code can use it; other forms still import it from here.
+export { CLASS_LABELS };
 
 const MB = LINK_MAX_FILE_BYTES / (1024 * 1024);
 // the server's field names, as this form calls them

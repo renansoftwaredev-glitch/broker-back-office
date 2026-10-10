@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import { claimProblems } from "@/lib/funding/claims";
 import { FUNDING_PRODUCTS } from "@/lib/funding/authorizations";
 import { matchLenders, nextAfterDecline, type Criteria, type DealFacts, type LenderForMatch } from "@/lib/funding/match";
+import { CLASS_LABELS, VAULT_CLASSES } from "@/lib/vault/files";
 
 const criteria = (o: Partial<Criteria> = {}): Criteria => ({
   bankruptcy_rule: null, client_id: 1, created_at: "2026-10-09T00:00:00Z", entity_types: null, excluded_industries: null, excluded_states: null,
@@ -94,6 +95,15 @@ test("excluded states and industries match without regard to case or spaces, and
   expect(one({ excluded_industries: ["Cannabis"] }, { industry: "Cannabis supplies" }).result.kind).toBe("fits");
 });
 
+test("entity types match without regard to case or spaces", () => {
+  expect(one({ entity_types: ["llc"] }, { entity_type: " LLC " }).result.kind).toBe("fits");
+});
+
+test("a state or industry that is not on the excluded list says so, no more", () => {
+  const r = one({ excluded_states: ["NV"], excluded_industries: ["Cannabis"] }).result;
+  expect(r).toEqual({ kind: "fits", met: ["TX is not on its excluded states", "Restaurants is not on its excluded industries"] });
+});
+
 test("a bankruptcy rule of allowed never excludes", () => {
   expect(one({ bankruptcy_rule: "allowed", min_months: 6 }, { open_bankruptcy: true }).result.kind).toBe("fits");
 });
@@ -143,6 +153,64 @@ describe("no criteria for the product", () => {
   });
   test("a deal with no product names the product as missing", () => {
     expect(matchLenders(deal({ product: null }), [lender(1, "Acme Capital")])[0]!.result).toEqual({ kind: "unknown", missing: ["product"] });
+  });
+});
+
+// FR44: a criterion the file's facts cannot test is listed, never skipped in silence.
+describe("criteria that cannot be checked here", () => {
+  const checkable = { min_months: 6 };
+  const NOT_CHECKED: [string, Partial<Criteria>, string[]][] = [
+    ["annual income", { min_annual_income_cents: 6_000_000 }, ["needs $60,000 a year in income (not checked here)"]],
+    ["debt to income, whole percent", { max_dti_bp: 4000 }, ["allows debt payments up to 40% of income (not checked here)"]],
+    ["debt to income, half percent", { max_dti_bp: 4050 }, ["allows debt payments up to 40.5% of income (not checked here)"]],
+    ["term, both ends", { min_term_months: 12, max_term_months: 60 }, ["funds terms of 12 to 60 months (not checked here)"]],
+    ["term, minimum only", { min_term_months: 12 }, ["funds terms of at least 12 months (not checked here)"]],
+    ["term, minimum of one month", { min_term_months: 1 }, ["funds terms of at least 1 month (not checked here)"]],
+    ["term, maximum only", { max_term_months: 60 }, ["funds terms up to 60 months (not checked here)"]],
+    ["term, one length", { min_term_months: 24, max_term_months: 24 }, ["funds terms of 24 months (not checked here)"]],
+    ["documents", { required_documents: ["bank_statement", "tax_return"] }, ["needs these documents: Bank statement, Tax return (not checked here)"]],
+    ["everything at once", { min_annual_income_cents: 6_000_000, max_dti_bp: 4000, max_term_months: 60, required_documents: ["identity"] }, [
+      "needs $60,000 a year in income (not checked here)", "allows debt payments up to 40% of income (not checked here)",
+      "funds terms up to 60 months (not checked here)", "needs these documents: ID document (not checked here)",
+    ]],
+  ];
+
+  test.each(NOT_CHECKED)("%s is listed, and a fit stays a fit", (_name, c, words) => {
+    const plain = one(checkable);
+    const m = one({ ...checkable, ...c });
+    expect(m.notChecked).toEqual(words);
+    expect(m.result).toEqual(plain.result); // met is unchanged
+    expect(m.result.kind).toBe("fits");
+  });
+
+  test("the words follow an exclusion and an unknown too", () => {
+    expect(one({ min_months: 99, max_dti_bp: 4000 }).notChecked).toEqual(["allows debt payments up to 40% of income (not checked here)"]);
+    expect(one({ min_months: 6, min_term_months: 12 }, { months_in_business: null }).notChecked).toEqual(["funds terms of at least 12 months (not checked here)"]);
+  });
+
+  test("a row that states none of them has nothing to list", () => {
+    expect(one(checkable).notChecked).toEqual([]);
+    expect(one({ ...checkable, required_documents: [], min_term_months: null }).notChecked).toEqual([]);
+  });
+
+  test("how a pull works is information, not a rule, and is not listed", () => {
+    expect(one({ ...checkable, score_model: "FICO", pull_type: "soft", hard_pull_when: "at approval" }).notChecked).toEqual([]);
+  });
+
+  test("a lender with no row for the product lists nothing", () => {
+    expect(matchLenders(deal({ product: "Equipment" }), [lender(1, "Acme Capital", { criteria: [criteria({ min_annual_income_cents: 6_000_000 })] })])[0]!.notChecked).toEqual([]);
+  });
+
+  test("a row with only such criteria is unknown, lists them, and is not 'not entered'", () => {
+    const m = one({ min_annual_income_cents: 6_000_000, max_term_months: 60 });
+    expect(m.result).toEqual({ kind: "unknown", missing: [] });
+    expect(m.notChecked).toEqual(["needs $60,000 a year in income (not checked here)", "funds terms up to 60 months (not checked here)"]);
+  });
+
+  test("every vault class reads in words, never as a code", () => {
+    const m = one({ ...checkable, required_documents: [...VAULT_CLASSES] });
+    expect(m.notChecked).toEqual([`needs these documents: ${VAULT_CLASSES.map((k) => CLASS_LABELS[k]).join(", ")} (not checked here)`]);
+    expect(m.notChecked[0]).not.toMatch(/_/);
   });
 });
 
@@ -252,6 +320,24 @@ describe("credit ranges", () => {
     expect(one({ min_score: 500 }, { credit_range: "Under 550" }).result.kind).toBe("unknown");
   });
 
+  // [option, lowest score, highest score (null: no top)]; checked at the low end, one above it, the high end and one above that.
+  const RANGES: [string, number, number | null][] = [
+    ["Under 550", 300, 549], ["550-599", 550, 599], ["600-649", 600, 649], ["650-699", 650, 699], ["700-749", 700, 749], ["750 and up", 750, null],
+  ];
+
+  test("the table below lists the pack's options in order", () => {
+    expect(RANGES.map(([range]) => range)).toEqual(options);
+  });
+
+  test.each(RANGES)("%s holds exactly its scores", (range, low, high) => {
+    const kind = (min_score: number) => one({ min_score }, { credit_range: range }).result.kind;
+    const top = high ?? 850; // an open top is never an exclusion; 850 is the top of the scale
+    expect(kind(low)).toBe("fits");
+    expect(kind(low + 1)).toBe("unknown");
+    expect(kind(top)).toBe("unknown");
+    expect(kind(top + 1)).toBe(high === null ? "unknown" : "excluded");
+  });
+
   test("a range at the edge of the minimum meets it", () => {
     expect(one({ min_score: 550 }, { credit_range: "550-599" }).result.kind).toBe("fits");
     expect(one({ min_score: 599 }, { credit_range: "550-599" }).result.kind).toBe("unknown");
@@ -285,6 +371,10 @@ test("all the words a run produces pass the claims check", () => {
     lender(2, "Guaranty Bank", { status: "applying", hasActiveAgreement: false, criteria: rows }),
     lender(3, "Loanable", { status: "prospect", hasActiveAgreement: false, criteria: [] }),
     lender(4, "Fora Financial", { hasActiveAgreement: false, criteria: [criteria({ min_months: 6, min_score: 570 })] }),
+    lender(5, "Everything Lender", {
+      criteria: [criteria({ min_months: 6, min_annual_income_cents: 6_000_000, max_dti_bp: 4050, min_term_months: 12, max_term_months: 60, required_documents: [...VAULT_CLASSES] })],
+    }),
+    lender(6, "Income Only", { criteria: [criteria({ min_annual_income_cents: 6_000_000 })] }),
   ];
   const texts: string[] = [];
   for (const d of [
@@ -295,7 +385,7 @@ test("all the words a run produces pass the claims check", () => {
     deal({ product: null }),
   ]) {
     for (const m of matchLenders(d, set)) {
-      texts.push(m.statusWords, m.name);
+      texts.push(m.statusWords, m.name, ...m.notChecked);
       if (m.stacking) texts.push(m.stacking);
       if (m.result.kind === "fits") texts.push(...m.result.met);
       if (m.result.kind === "excluded") texts.push(m.result.reason);

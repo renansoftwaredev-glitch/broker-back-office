@@ -20,6 +20,23 @@ export const VAULT_CLASSES = [
 ] as const;
 export type VaultClass = (typeof VAULT_CLASSES)[number];
 
+// What each class is called to staff and clients; lives here, not in the upload form, so pure code (lender matching) can use it too.
+export const CLASS_LABELS: Record<VaultClass, string> = {
+  identity: "ID document",
+  bank_statement: "Bank statement",
+  tax_return: "Tax return",
+  credit_report: "Credit report",
+  business_document: "Business document",
+  funding_confirmation: "Funding confirmation",
+  lender_disclosure: "Lender disclosure",
+  broker_file: "Broker file",
+  croa_document: "Credit repair contract",
+  dispute_letter: "Dispute letter",
+  consent_record: "Consent record",
+  lender_agreement: "Lender agreement",
+  broker_kit: "Broker kit",
+};
+
 // The classes a client is asked to upload through a document link (Task 13); the others are staff's own records.
 export const LINK_CLASSES = ["identity", "bank_statement", "tax_return", "credit_report", "business_document", "dispute_letter"] as const;
 

@@ -2,7 +2,8 @@
 // client pages may import it. Facts only: a lender is never "approved" here, and a field the file lacks makes the answer "unknown",
 // never a guess. Every sentence passes claimProblems (tests).
 import type { Tables } from "@/lib/database.types";
-import { usd } from "@/lib/proposals/figure";
+import { pct, usd } from "@/lib/proposals/figure";
+import { CLASS_LABELS } from "@/lib/vault/files";
 
 export type Criteria = Tables<"lender_criteria">;
 export type LenderStatus = "prospect" | "applying" | "active" | "paused" | "offboarded";
@@ -11,7 +12,8 @@ export type DealFacts = {
   product: string | null; amount_cents: number | null; months_in_business: number | null; monthly_revenue_cents: number | null;
   avg_monthly_deposits_cents: number | null; nsfs_90d: number | null; negative_days_90d: number | null; avg_daily_balance_cents: number | null;
   positions: number | null; entity_type: string | null; state: string | null; industry: string | null; open_bankruptcy: boolean | null;
-  credit_range: string | null; openSubmissionLenderIds: number[]; declinedLenderIds: number[];
+  credit_range: string | null; openSubmissionLenderIds: number[];
+  declinedLenderIds: number[]; // not applied here; pass it to nextAfterDecline
 };
 
 export type LenderForMatch = {
@@ -21,6 +23,8 @@ export type LenderForMatch = {
 export type LenderMatch = {
   lenderId: number; name: string; status: LenderStatus; statusWords: string; canSubmit: boolean;
   result: { kind: "fits"; met: string[] } | { kind: "excluded"; reason: string } | { kind: "unknown"; missing: string[] };
+  // FR44: the criteria the lender states that these facts cannot test, in words; [] when there are none. A fit is only a fit on the rest.
+  notChecked: string[];
   stacking: string | null;
 };
 
@@ -90,8 +94,8 @@ const CHECKS: Check[] = [
     const type = d.entity_type.trim();
     return allowed.some((a) => norm(a) === norm(type)) ? { met: `${type} is an entity type it funds` } : { fail: `funds only ${allowed.join(", ")}; this file is ${type}` };
   },
-  (d, c) => notOn(c.excluded_states, d.state, "state", (e) => `does not fund in ${e}`, (s) => `funds in ${s}`),
-  (d, c) => notOn(c.excluded_industries, d.industry, "industry", (e) => `does not fund the ${e} industry`, (i) => `funds the ${i} industry`),
+  (d, c) => notOn(c.excluded_states, d.state, "state", (e) => `does not fund in ${e}`, (s) => `${s} is not on its excluded states`),
+  (d, c) => notOn(c.excluded_industries, d.industry, "industry", (e) => `does not fund the ${e} industry`, (i) => `${i} is not on its excluded industries`),
   (d, c) => {
     if (c.bankruptcy_rule !== "no_open") return null; // "allowed" puts no limit on the file
     if (d.open_bankruptcy === null) return { missing: "open bankruptcy" };
@@ -118,10 +122,27 @@ const CHECKS: Check[] = [
   },
 ];
 
-function resultFor(deal: DealFacts, lender: LenderForMatch): LenderMatch["result"] {
+// FR44: stated criteria the file's facts have no field for. Listed, never skipped in silence. How a pull works (score_model, pull_type,
+// hard_pull_when) is information, not a rule, so it is not here.
+function notCheckedWords(c: Criteria): string[] {
+  const { min_annual_income_cents: income, max_dti_bp: dti, min_term_months: low, max_term_months: high } = c;
+  const words: string[] = [];
+  if (income !== null) words.push(`needs ${usd(income)} a year in income`);
+  if (dti !== null) words.push(`allows debt payments up to ${pct(dti / 10_000)} of income`); // basis points: 4000 is 40%
+  if (low !== null || high !== null) {
+    words.push(low !== null && high !== null
+      ? (low === high ? `funds terms of ${count(low, "month")}` : `funds terms of ${low} to ${count(high, "month")}`)
+      : low !== null ? `funds terms of at least ${count(low, "month")}` : `funds terms up to ${count(high as number, "month")}`);
+  }
+  const documents = stated(c.required_documents).map((k) => (Object.hasOwn(CLASS_LABELS, k) ? CLASS_LABELS[k as keyof typeof CLASS_LABELS] : k));
+  if (documents.length) words.push(`needs these documents: ${documents.join(", ")}`);
+  return words.map((w) => `${w} (not checked here)`);
+}
+
+// `hasUncheckable`: the row states criteria that notCheckedWords lists.
+function resultFor(deal: DealFacts, row: Criteria | undefined, hasUncheckable: boolean): LenderMatch["result"] {
   if (deal.product === null) return { kind: "unknown", missing: ["product"] };
   const notEntered = (): LenderMatch["result"] => ({ kind: "unknown", missing: [`criteria for ${deal.product} not entered`] });
-  const row = lender.criteria.find((c) => c.product === deal.product); // criteria are per (lender, product)
   if (!row) return notEntered();
   const met: string[] = [];
   const missing = new Set<string>();
@@ -132,8 +153,9 @@ function resultFor(deal: DealFacts, lender: LenderForMatch): LenderMatch["result
     if ("missing" in v) missing.add(v.missing);
     else met.push(v.met);
   }
-  // A row that states nothing this file can be checked against is not a fit.
-  if (!met.length && !missing.size) return notEntered();
+  // A row with no rule this file can be checked against is not a fit. If it states rules only the notChecked list can show, those are
+  // entered ("not entered" would be false); if it states nothing, they are not.
+  if (!met.length && !missing.size) return hasUncheckable ? { kind: "unknown", missing: [] } : notEntered();
   return missing.size ? { kind: "unknown", missing: [...missing] } : { kind: "fits", met };
 }
 
@@ -154,13 +176,17 @@ const KIND_ORDER = { fits: 0, unknown: 1, excluded: 2 } as const;
 export function matchLenders(deal: DealFacts, lenders: LenderForMatch[]): LenderMatch[] {
   return lenders
     .filter((l) => LISTED.includes(l.status))
-    .map((l): LenderMatch => ({
-      lenderId: l.id, name: l.name, status: l.status, statusWords: statusWords(l), canSubmit: l.status === "active" && l.hasActiveAgreement,
-      result: resultFor(deal, l), stacking: stackingWords(deal, l),
-    }))
+    .map((l): LenderMatch => {
+      const row = l.criteria.find((c) => c.product === deal.product); // criteria are per (lender, product)
+      const notChecked = row ? notCheckedWords(row) : [];
+      return {
+        lenderId: l.id, name: l.name, status: l.status, statusWords: statusWords(l), canSubmit: l.status === "active" && l.hasActiveAgreement,
+        result: resultFor(deal, row, notChecked.length > 0), notChecked, stacking: stackingWords(deal, l),
+      };
+    })
     .sort((a, b) =>
       Number(b.canSubmit) - Number(a.canSubmit) || KIND_ORDER[a.result.kind] - KIND_ORDER[b.result.kind]
-      || LISTED.indexOf(a.status) - LISTED.indexOf(b.status) || a.name.localeCompare(b.name));
+      || LISTED.indexOf(a.status) - LISTED.indexOf(b.status) || a.name.localeCompare(b.name, "en"));
 }
 
 // BO §10.3: the lenders that still fit once some have declined, in the same order.
