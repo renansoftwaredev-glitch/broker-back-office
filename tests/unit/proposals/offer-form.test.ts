@@ -12,7 +12,7 @@ import { offer } from "../../fixtures/proposal";
 
 type FormPlan = OfferFormValues["plans"]["starter"];
 const line = (monthly: string) => ({ module: "crm", title: "A line", what: "What", why: "Why", monthly });
-const plan = (monthly: string, ...prices: string[]): FormPlan => ({ name: "Growth", monthly, setup: "", usage: "", term: "", groups: [{ title: "Group", lines: prices.map(line) }] });
+const plan = (monthly: string, ...prices: string[]): FormPlan => ({ name: "Growth", monthly, setup: "", usage: "", term: "", groups: [{ title: "Group", lines: prices.map(line) }], includes: [], ai_tier: "" });
 const render = (values: OfferFormValues, readOnly = false) => renderToStaticMarkup(createElement(OfferForm, { agencyId: 1, values, readOnly, today: "2026-10-09" }));
 // One plan's option card in the preview, from its heading to the end of the card.
 const card = (html: string, heading: string) => html.slice(html.indexOf(`<h3 class="pv-planH">${heading}</h3>`) - 40).split("</ul></div>")[0]!;

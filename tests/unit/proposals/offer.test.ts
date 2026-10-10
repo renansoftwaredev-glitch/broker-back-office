@@ -1,11 +1,14 @@
 import { expect, test } from "vitest";
 import { MODULE_KEYS, MODULES, TEXT_BACK_MESSAGE } from "@/lib/proposals/modules";
-import { centsToText, DEFAULT_OFFER, MAX_PRICE_CENTS, offerFormSchema, offerReady, offerSchema, PLAN_KEYS, toOfferForm, usdExact, type OfferFormValues } from "@/lib/proposals/offer";
+import { centsToText, DEFAULT_OFFER, MAX_PRICE_CENTS, offerFormSchema, offerReady, offerSaveProblems, offerSchema, PLAN_KEYS, toOfferForm, usdExact, type AgencyOffer, type OfferFormValues } from "@/lib/proposals/offer";
+import { live, offer as storedFixture } from "../../fixtures/proposal";
 
 type FormPlan = OfferFormValues["plans"]["starter"];
 const line = (title: string, monthly: string, module = "crm") => ({ module, title, what: `${title}: what`, why: `${title}: why`, monthly });
-const plan = (name: string, monthly = "", setup = "", groups: FormPlan["groups"] = []): FormPlan => ({ name, monthly, setup, usage: "", term: "", groups });
-const form: OfferFormValues = { plans: {
+const plan = (name: string, monthly = "", setup = "", groups: FormPlan["groups"] = []): FormPlan => ({ name, monthly, setup, usage: "", term: "", groups, includes: [], ai_tier: "" });
+// The add-on, service and AI add-on fields as the page first shows them.
+const { addon_prices, service_prices, ai } = toOfferForm(DEFAULT_OFFER);
+const form: OfferFormValues = { addon_prices, service_prices, ai, plans: {
     starter: plan("Starter", "497", "497", [{ title: "Your new platform", lines: [line("Every lead in one place", "497")] }]),
     growth: plan("Growth", "1497", "2500", [{ title: "Your new platform", lines: [line("Every lead in one place", "997"), line("Moving your data over", "500")] }]),
     complete: plan("Complete") },
@@ -14,6 +17,8 @@ const form: OfferFormValues = { plans: {
 const withGrowth = (groups: FormPlan["groups"], monthly = "1497") => ({ ...form, plans: { ...form.plans, growth: plan("Growth", monthly, "2500", groups) } });
 const issues = (values: OfferFormValues) => { const r = offerFormSchema.safeParse(values); return r.success ? [] : r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`); };
 const planned = MODULE_KEYS.find((k) => MODULES[k].status === "planned")!; // stays valid when more modules go live
+// An offer with no plan priced: DEFAULT_OFFER carries the launch prices, so the "Set your plan prices first" tests build their own.
+const unpriced = (o: AgencyOffer): AgencyOffer => ({ ...o, plans: { starter: { ...o.plans.starter, monthly_cents: null, setup_cents: null, groups: [] }, growth: { ...o.plans.growth, monthly_cents: null, setup_cents: null, groups: [] }, complete: { ...o.plans.complete, monthly_cents: null, setup_cents: null, groups: [] } } });
 
 test("the form becomes cents, basis points and whole numbers", () => {
   const r = offerFormSchema.safeParse(form);
@@ -185,16 +190,16 @@ test("offerReady needs Starter and the Option A plan priced", () => {
   const offer = offerFormSchema.parse(form);
   expect(offerReady(offer, "growth")).toBe(true);
   expect(offerReady(offer, "complete")).toBe(false);
-  expect(offerReady(null, "growth")).toBe(false);
-  expect(offerReady(DEFAULT_OFFER, "growth")).toBe(false); // no price is hard-coded
+  expect(offerReady(null, "growth")).toBe(false); // a proposal still needs a saved offer, even though DEFAULT_OFFER is priced
+  expect(offerReady(unpriced(offer), "growth")).toBe(false);
   const noSetup = { ...offer, plans: { ...offer.plans, growth: { ...offer.plans.growth, setup_cents: null } } };
   expect(offerReady(noSetup, "growth")).toBe(false);
   expect(offerReady({ ...offer, plans: { ...offer.plans, starter: { ...offer.plans.starter, monthly_cents: 0 } } }, "growth")).toBe(true); // 0 is a price
 });
-test("DEFAULT_OFFER holds the agreed terms and no price", () => {
+test("DEFAULT_OFFER holds the agreed terms and the approved launch prices (FR72)", () => {
   expect(offerSchema.safeParse(DEFAULT_OFFER).success).toBe(true);
-  expect(DEFAULT_OFFER.plans.starter.name).toBe("Starter");
-  for (const p of Object.values(DEFAULT_OFFER.plans)) expect(p).toMatchObject({ monthly_cents: null, setup_cents: null, groups: [], usage: "", term: "" });
+  expect(PLAN_KEYS.map((key) => DEFAULT_OFFER.plans[key].name)).toEqual(["Starter", "Growth", "Complete"]);
+  expect(PLAN_KEYS.map((key) => [DEFAULT_OFFER.plans[key].monthly_cents, DEFAULT_OFFER.plans[key].setup_cents])).toEqual([[49_700, 49_700], [99_700, 149_700], [229_700, 299_700]]);
   expect(DEFAULT_OFFER).toMatchObject({ annual_discount_bp: 1667, guarantee: { answer_rate_pct: 98, text_share_pct: 95, text_seconds: 60 },
     terms: { pilot_days: 14, onboarding_days: 7, validity_days: 30, booking_url: "", reply_email: "", demo_url: "" }, faq: [] });
 });
@@ -205,7 +210,8 @@ test("toOfferForm writes cents as dollars, null as blank and basis points as a p
   expect(f.plans.growth.groups[0]!.lines[0]).toMatchObject({ module: "crm", monthly: "997.00" });
   expect(f.plans.complete).toMatchObject({ monthly: "", setup: "" });
   expect(f).toMatchObject({ annual_discount: "16.67", answer_rate: "98", pilot_days: "14", demo_url: "" });
-  expect(toOfferForm(DEFAULT_OFFER).plans.starter.monthly).toBe("");
+  expect(toOfferForm(DEFAULT_OFFER).plans.starter.monthly).toBe("497.00");
+  expect(toOfferForm(unpriced(DEFAULT_OFFER)).plans.starter.monthly).toBe("");
 });
 
 test("recommended: one plan marked from the form, none by default, and the stored shape holds at most one", () => {
@@ -220,4 +226,109 @@ test("recommended: one plan marked from the form, none by default, and the store
   const twice = { ...marked, plans: { ...marked.plans, complete: { ...marked.plans.complete, recommended: true as const } } };
   expect(offerSchema.safeParse(twice).error?.issues.map((i) => `${i.path.join(".")}: ${i.message}`)).toEqual(["plans.complete.recommended: Recommend one plan at most"]);
   expect(offerSchema.safeParse(JSON.parse(JSON.stringify(marked).replace('"recommended":true', '"recommended":false'))).success).toBe(false); // only the literal true
+});
+
+// Plans and entitlements (Task 1): what each plan includes, its AI tier, and the add-on, service and AI add-on prices.
+const stored = offerFormSchema.parse(form);
+const storedIssues = (o: unknown) => { const r = offerSchema.safeParse(o); return r.success ? [] : r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`); };
+const withPlan = (key: "starter" | "growth" | "complete", over: Partial<FormPlan>) => ({ ...form, plans: { ...form.plans, [key]: { ...form.plans[key], ...over } } });
+
+test("a plan cannot list a core module, or one module twice", () => {
+  expect(storedIssues({ ...stored, plans: { ...stored.plans, starter: { ...stored.plans.starter, includes: ["crm"] } } })).toEqual(["plans.starter.includes: Core modules are always included"]);
+  expect(issues(withPlan("starter", { includes: ["calendar", "automations"] }))).toEqual(["plans.starter.includes: Core modules are always included"]);
+  expect(issues(withPlan("growth", { includes: ["calendar", "calendar"] }))).toEqual(["plans.growth.includes: List each module once"]);
+  expect(issues(withPlan("growth", { includes: ["nope"] }))).toEqual(["plans.growth.includes: Choose a module"]);
+  expect(issues(withPlan("growth", { includes: ["calendar", "lender_hub", "white_label"] }))).toEqual([]); // a planned module may be ticked
+});
+test("an add-on price on a core module is refused", () => {
+  expect(storedIssues({ ...stored, addons: { ...stored.addons, modules: { crm: { monthly_cents: 100, setup_cents: null } } } })).toEqual(["addons.modules.crm: Core modules are always included"]);
+  expect(issues({ ...form, addon_prices: { ...form.addon_prices, automations: { monthly: "10", setup: "" } } })).toEqual(["addon_prices.automations: Core modules are always included"]);
+  expect(issues({ ...form, addon_prices: { ...form.addon_prices, nope: { monthly: "10", setup: "" } } })).toEqual(["addon_prices.nope: Choose a module"]);
+  expect(issues({ ...form, addon_prices: { ...form.addon_prices, lender_hub: { monthly: "abc", setup: "" } } })).toEqual(["addon_prices.lender_hub.monthly: Enter an amount like 497 or 497.50"]);
+  expect(issues({ ...form, addon_prices: { ...form.addon_prices, lender_hub: { monthly: "", setup: "100000000.01" } } })).toEqual(["addon_prices.lender_hub.setup: Use an amount up to $100,000,000.00"]);
+});
+test("caps take blank as no cap and refuse a negative", () => {
+  const capped = (ai_messages: string) => ({ ...form, ai: { ...form.ai, growth: { ...form.ai.growth, caps: { ...form.ai.growth.caps, ai_messages } } } });
+  const r = offerFormSchema.safeParse(capped(""));
+  expect(r.success && r.data.addons.ai.growth?.caps).toEqual({ ai_messages: null, ai_voice_minutes: 300 });
+  const message = "Use a whole number, or leave it blank for no cap";
+  for (const bad of ["-1", "1.5", "lots"]) expect(issues(capped(bad)), bad).toEqual([`ai.growth.caps.ai_messages: ${message}`]);
+  expect(issues(capped("10000001"))).toEqual([`ai.growth.caps.ai_messages: ${message}`]);
+  expect(issues(capped("10000000"))).toEqual([]);
+  expect(storedIssues({ ...stored, addons: { ...stored.addons, ai: { growth: { caps: { ai_messages: -1 } } } } })).toEqual([`addons.ai.growth.caps.ai_messages: ${message}`]);
+  expect(storedIssues({ ...stored, addons: { ...stored.addons, ai: { growth: { caps: { ai_messages: null } } } } })).toEqual([]);
+});
+test("an AI tier's name is 1 to 40 characters and its includes follow a plan's rules", () => {
+  const tier = (over: Partial<OfferFormValues["ai"]["growth"]>) => ({ ...form, ai: { ...form.ai, unlimited: { ...form.ai.unlimited, ...over } } });
+  expect(issues(tier({ name: " " }))).toEqual(["ai.unlimited.name: Name this tier"]);
+  expect(issues(tier({ name: "x".repeat(41) }))).toEqual(["ai.unlimited.name: Use 40 characters or fewer"]);
+  expect(issues(tier({ name: "Text-back Pro" }))).toEqual([`ai.unlimited.name: ${TEXT_BACK_MESSAGE}`]); // a raw text leaf like a plan name (F18)
+  expect(issues(tier({ includes: ["crm"] }))).toEqual(["ai.unlimited.includes: Core modules are always included"]);
+  expect(issues(tier({ monthly: "-5" }))).toEqual(["ai.unlimited.monthly: Enter an amount like 497 or 497.50"]);
+  expect(issues({ ...form, service_prices: { ...form.service_prices, connection: { monthly: "x", setup: "" } } })).toEqual(["service_prices.connection.monthly: Enter an amount like 497 or 497.50"]);
+});
+test("an unknown AI tier on a plan is refused", () => {
+  expect(storedIssues({ ...stored, plans: { ...stored.plans, starter: { ...stored.plans.starter, ai_tier: "gold" } } })).toEqual(["plans.starter.ai_tier: Choose an AI tier, or none"]);
+  expect(issues(withPlan("starter", { ai_tier: "gold" }))).toEqual(["plans.starter.ai_tier: Choose an AI tier, or none"]);
+  expect(storedIssues({ ...stored, addons: { ...stored.addons, ai: { gold: {} } } })).toHaveLength(1);
+});
+test("a row saved before this feature still reads", () => {
+  // The stored fixture without includes, ai_tier or addons, as a row saved before this feature holds it.
+  const plans = Object.fromEntries(PLAN_KEYS.map((key) => [key, { ...storedFixture.plans[key], includes: undefined, ai_tier: undefined }]));
+  const r = offerSchema.safeParse(JSON.parse(JSON.stringify({ ...storedFixture, plans, addons: undefined })));
+  expect(r.success).toBe(true);
+  expect(r.data!.addons).toEqual({ modules: {}, ai: {}, services: {} });
+  expect(r.data!.plans.starter).not.toHaveProperty("includes");
+  // Its form shows the defaults.
+  const f = toOfferForm(r.data!);
+  expect(f.plans.starter).toMatchObject({ includes: DEFAULT_OFFER.plans.starter.includes, ai_tier: "growth" });
+  expect(f.plans.growth.ai_tier).toBe("unlimited");
+  expect(f.ai.unlimited).toEqual({ name: "AI Pro", monthly: "97.00", includes: ["ai_agents"], caps: { ai_messages: "5000", ai_voice_minutes: "1500" } });
+  expect(f.addon_prices).toEqual({ ai_agents: { monthly: "", setup: "497.00" }, white_label: { monthly: "49.00", setup: "297.00" } });
+  expect(f.service_prices).toEqual({ connection: { monthly: "97.00", setup: "497.00" }, gated_connection: { monthly: "197.00", setup: "" }, content_service: { monthly: "497.00", setup: "197.00" } });
+});
+test("form values round-trip includes, the AI tier, add-on and service prices with setup fees, and the AI add-on", () => {
+  const typed: OfferFormValues = {
+    ...withPlan("starter", { includes: ["inbox", "calendar"], ai_tier: "unlimited" }),
+    addon_prices: { ...form.addon_prices, lender_hub: { monthly: "97", setup: "297" }, white_label: { monthly: "", setup: "" } },
+    service_prices: { ...form.service_prices, gated_connection: { monthly: "197", setup: "1500" } },
+    ai: { growth: { name: "AI Plus", monthly: "50", includes: [], caps: { ai_messages: "1000", ai_voice_minutes: "" } }, unlimited: { ...form.ai.unlimited, name: " AI Max " } },
+  };
+  const o = offerFormSchema.parse(typed);
+  expect(o.plans.starter).toMatchObject({ includes: ["inbox", "calendar"], ai_tier: "unlimited" });
+  expect(o.plans.growth).toMatchObject({ includes: [], ai_tier: null });
+  expect(o.addons.modules).toEqual({ ai_agents: { monthly_cents: null, setup_cents: 49_700 }, white_label: { monthly_cents: null, setup_cents: null }, lender_hub: { monthly_cents: 9_700, setup_cents: 29_700 } });
+  expect(o.addons.services.gated_connection).toEqual({ monthly_cents: 19_700, setup_cents: 150_000 });
+  expect(o.addons.ai).toEqual({
+    growth: { name: "AI Plus", monthly_cents: 5_000, includes: [], caps: { ai_messages: 1000, ai_voice_minutes: null } },
+    unlimited: { name: "AI Max", monthly_cents: 9_700, includes: ["ai_agents"], caps: { ai_messages: 5000, ai_voice_minutes: 1500 } },
+  });
+  expect(offerFormSchema.parse(toOfferForm(o))).toEqual(o);
+  expect(toOfferForm(o).addon_prices.lender_hub).toEqual({ monthly: "97.00", setup: "297.00" });
+});
+
+const priced = (lines: { module: string; monthly: string }[], over: Partial<FormPlan> = {}) =>
+  offerFormSchema.parse(withPlan("starter", { groups: [{ title: "Your platform", lines: lines.map((l) => line(`On ${l.module}`, l.monthly, l.module)) }], ...over }));
+test("offerSaveProblems flags a live module line the plan does not include", () => {
+  const registry = live("crm", "lender_hub");
+  const o = priced([{ module: "crm", monthly: "400" }, { module: "lender_hub", monthly: "97" }, { module: "campaigns", monthly: "0" }]);
+  expect(offerSaveProblems(o, registry)).toEqual([
+    { path: ["plans", "starter", "includes"], message: "This plan has a line on Lender matching, submissions and commissions but does not include it. Tick it under What this plan includes, or remove the line." },
+  ]);
+  expect(offerSaveProblems(priced([{ module: "crm", monthly: "400" }, { module: "lender_hub", monthly: "97" }], { includes: ["lender_hub"] }), registry)).toEqual([]);
+  expect(offerSaveProblems(o, live("crm"))).toEqual([]); // a planned module's line is hidden from proposals, so it is not checked
+  expect(offerSaveProblems(stored, live("crm", "campaigns"))).toEqual([]); // core lines never need ticking
+});
+test("offerSaveProblems accepts a line on a module the plan's AI tier includes", () => {
+  const registry = live("crm", "ai_agents");
+  const lines = [{ module: "crm", monthly: "497" }, { module: "ai_agents", monthly: "0" }];
+  expect(offerSaveProblems(priced(lines, { ai_tier: "growth" }), registry)).toEqual([]);
+  expect(offerSaveProblems(priced(lines, { ai_tier: "" }), registry)).toEqual([
+    { path: ["plans", "starter", "includes"], message: "This plan has a line on AI receptionist but does not include it. Tick it under What this plan includes, or remove the line." },
+  ]);
+  // An old row reads with the defaults: Starter includes AI Plus, which includes the AI receptionist.
+  const old = JSON.parse(JSON.stringify({ ...priced(lines), addons: undefined }));
+  delete old.plans.starter.includes;
+  delete old.plans.starter.ai_tier;
+  expect(offerSaveProblems(offerSchema.parse(old), registry)).toEqual([]);
 });

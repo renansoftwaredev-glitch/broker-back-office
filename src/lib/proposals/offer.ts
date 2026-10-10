@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { toCents } from "@/lib/money";
+import { AI_TIERS, DEFAULT_SETUP, isCore, offerSetup, USAGE_METRIC_KEYS, type AiTier, type Price, type UsageMetric } from "@/lib/plans/setup";
 import { typedCents } from "./figure";
-import { isLive, MODULE_KEYS, MODULES, TEXT_BACK, TEXT_BACK_CLEARED, TEXT_BACK_MESSAGE, type ModuleKey } from "./modules";
+import { isLive, MODULE_KEYS, MODULES, TEXT_BACK, TEXT_BACK_CLEARED, TEXT_BACK_MESSAGE, type ModuleKey, type ModuleRegistry } from "./modules";
 
-// The agency's plans and prices (spec §7). Renan sets every price: nothing here is a default price. Money is integer cents.
+// The agency's plans and prices (spec §7). FR72: pricing.md's approved launch prices; owners change them on Plans and prices. Money is
+// integer cents.
 
 // The cap in src/lib/actions/billing.ts.
 export const MAX_PRICE_CENTS = 10_000_000_000;
@@ -42,6 +44,13 @@ export const OFFER_HELP = {
     "Pilot and onboarding days show under the proposal's Next steps, and onboarding also gives each option its \"Live within N days of signing\". Prices valid for sets the first \"Price valid if signing by\" date in the proposal editor; Book a call opens the booking link and Reply to accept writes to the reply email.",
   proof: `An optional link: the proposal's "See it working" section shows it as "Open the demo workspace".`,
   faq: "Saved with your plans and prices. No proposal shows them to prospects yet.",
+  includes: "Ticked modules are on for every client on this plan. A module marked Coming soon is included when it ships; proposals never sell it before then.",
+  aiTier: "An AI tier this plan includes, at no extra price.",
+  addonPrices:
+    "The flat monthly price per location of a module sold to one client on its own, and its one-time setup fee. The monthly price is added to that client's fee when the fee follows the plan.",
+  services: "Work we do rather than a feature we switch on. Billed by hand.",
+  aiAddon:
+    "Sold like GoHighLevel's AI add-on: a flat monthly price per location, with a fair-use cap per location each month instead of a charge per use. Trifecta's own accounts are never capped.",
 } as const;
 
 // "497.00": cents as the text a form field shows.
@@ -55,7 +64,21 @@ export type PlanKey = (typeof PLAN_KEYS)[number];
 export type OfferLine = { module: ModuleKey; title: string; what: string; why: string; monthly_cents: number };
 export type OfferGroup = { title: string; lines: OfferLine[] };
 // `recommended`: the owner marks this plan for the proposal's Recommended badge (PG18); at most one plan, none by default.
-export type OfferPlan = { name: string; monthly_cents: number | null; setup_cents: number | null; usage: string; term: string; groups: OfferGroup[]; recommended?: true };
+// `includes` (non-core modules) and `ai_tier` are absent on a plan saved before plans and entitlements: offerSetup reads the default then.
+export type OfferPlan = {
+  name: string;
+  monthly_cents: number | null;
+  setup_cents: number | null;
+  usage: string;
+  term: string;
+  groups: OfferGroup[];
+  recommended?: true;
+  includes?: ModuleKey[];
+  ai_tier?: AiTier | null;
+};
+// Priced work the app does not switch on, billed by hand (plans spec §5.1).
+export const SERVICE_KEYS = ["connection", "gated_connection", "content_service"] as const;
+export type ServiceKey = (typeof SERVICE_KEYS)[number];
 // Approved answers for the later Ask Claude panel (PG2d). Nothing renders them yet.
 export type FaqEntry = { question: string; answer: string };
 export type AgencyOffer = {
@@ -64,11 +87,19 @@ export type AgencyOffer = {
   guarantee: { answer_rate_pct: number; text_share_pct: number; text_seconds: number };
   terms: { pilot_days: number; onboarding_days: number; validity_days: number; booking_url: string; reply_email: string; demo_url: string };
   faq: FaqEntry[];
+  // Add-on prices per module, the two AI tiers and the services (plans spec §5.1). A missing part reads as its default (offerSetup).
+  addons: {
+    modules: Partial<Record<ModuleKey, Price>>;
+    ai: Partial<Record<AiTier, { name?: string; monthly_cents?: number | null; includes?: ModuleKey[]; caps?: Partial<Record<UsageMetric, number | null>> }>>;
+    services: Partial<Record<ServiceKey, Price>>;
+  };
 };
 
 const MONEY_MESSAGE = "Enter an amount like 497 or 497.50";
 const DISCOUNT_MESSAGE = "Use a percent from 0 to 50";
 const HTTPS_MESSAGE = "Use a link that starts with https://";
+const CORE_MESSAGE = "Core modules are always included";
+const CAP_MESSAGE = "Use a whole number, or leave it blank for no cap";
 
 const chars = (max: number) => z.string().max(max, `Use ${max} characters or fewer`);
 const required = (max: number, message: string) => z.string().min(1, message).max(max, `Use ${max} characters or fewer`);
@@ -105,6 +136,11 @@ const groupSchema = z.strictObject({
   title: required(60, "Name this group"),
   lines: z.array(lineSchema).max(MAX_LINES, `Use ${MAX_LINES} lines or fewer in a group`),
 });
+// What a plan or an AI tier includes: non-core modules, each once.
+const moduleList = z.array(z.enum(MODULE_KEYS, { error: "Choose a module" })).check((ctx) => {
+  if (ctx.value.some(isCore)) ctx.issues.push({ code: "custom", message: CORE_MESSAGE, input: ctx.value });
+  if (new Set(ctx.value).size !== ctx.value.length) ctx.issues.push({ code: "custom", message: "List each module once", input: ctx.value });
+});
 const planSchema = z.strictObject({
   name: required(60, "Enter a plan name"),
   monthly_cents: cents.nullable(),
@@ -113,10 +149,31 @@ const planSchema = z.strictObject({
   term: chars(300),
   groups: z.array(groupSchema).max(MAX_GROUPS, `Use ${MAX_GROUPS} groups or fewer`),
   recommended: z.literal(true).optional(),
+  includes: moduleList.optional(),
+  ai_tier: z.enum(AI_TIERS, { error: "Choose an AI tier, or none" }).nullable().optional(),
 });
+const priceSchema = z.strictObject({ monthly_cents: cents.nullable(), setup_cents: cents.nullable() });
+// A row saved before plans and entitlements has no addons: it reads as none saved, so every part takes its default.
+const addonsSchema = z
+  .strictObject({
+    modules: z.partialRecord(z.enum(MODULE_KEYS, { error: "Choose a module" }), priceSchema).check((ctx) => {
+      for (const key of Object.keys(ctx.value) as ModuleKey[]) if (isCore(key)) ctx.issues.push({ code: "custom", message: CORE_MESSAGE, input: ctx.value, path: [key] });
+    }),
+    ai: z.partialRecord(
+      z.enum(AI_TIERS, { error: "Choose an AI tier" }),
+      z.strictObject({
+        name: required(40, "Name this tier").optional(),
+        monthly_cents: cents.nullable().optional(),
+        includes: moduleList.optional(),
+        caps: z.partialRecord(z.enum(USAGE_METRIC_KEYS), whole(0, 10_000_000, CAP_MESSAGE).nullable()).optional(),
+      }),
+    ),
+    services: z.partialRecord(z.enum(SERVICE_KEYS), priceSchema),
+  })
+  .default(() => ({ modules: {}, ai: {}, services: {} }));
 const percent = whole(50, 100, "Use a percent from 50 to 100");
 
-// The stored shape: it parses a row's plans, guarantee, terms, annual_discount_bp and faq together.
+// The stored shape: it parses a row's plans, guarantee, terms, annual_discount_bp, faq and addons together.
 export const offerSchema: z.ZodType<AgencyOffer> = z
   .strictObject({
     plans: z.strictObject({ starter: planSchema, growth: planSchema, complete: planSchema }),
@@ -135,6 +192,7 @@ export const offerSchema: z.ZodType<AgencyOffer> = z
       demo_url: httpsLinkOrBlank,
     }),
     faq: z.array(z.strictObject({ question: required(200, "Fill this in"), answer: required(1000, "Fill this in") })).max(MAX_FAQ, `Use ${MAX_FAQ} questions or fewer`),
+    addons: addonsSchema,
   })
   .check((ctx) => {
     const offer = ctx.value;
@@ -172,11 +230,29 @@ export const offerSchema: z.ZodType<AgencyOffer> = z
       refuse(entry.question, ["faq", i, "question"]);
       refuse(entry.answer, ["faq", i, "answer"]);
     });
+    for (const key of AI_TIERS) {
+      const name = offer.addons.ai[key]?.name;
+      if (name !== undefined) refuse(name, ["addons", "ai", key, "name"]);
+    }
   });
 
-// Text as typed. `recommended` is the plan key the owner marked, or "" (or absent) for none.
+// Text as typed. `recommended` is the plan key the owner marked, or "" (or absent) for none. A plan's `ai_tier` is "" for none; a blank
+// price is none set, and a blank cap is no cap.
+type PriceForm = { monthly: string; setup: string };
 export type OfferFormValues = {
-  plans: Record<PlanKey, { name: string; monthly: string; setup: string; usage: string; term: string; groups: { title: string; lines: { module: string; title: string; what: string; why: string; monthly: string }[] }[] }>;
+  plans: Record<
+    PlanKey,
+    {
+      name: string;
+      monthly: string;
+      setup: string;
+      usage: string;
+      term: string;
+      groups: { title: string; lines: { module: string; title: string; what: string; why: string; monthly: string }[] }[];
+      includes: string[];
+      ai_tier: string;
+    }
+  >;
   annual_discount: string;
   answer_rate: string;
   text_share: string;
@@ -189,6 +265,9 @@ export type OfferFormValues = {
   demo_url: string;
   faq: { question: string; answer: string }[];
   recommended?: string;
+  addon_prices: Record<string, PriceForm>;
+  service_prices: Record<ServiceKey, PriceForm>;
+  ai: Record<AiTier, { name: string; monthly: string; includes: string[]; caps: Record<UsageMetric, string> }>;
 };
 
 const formPlan = z.object({
@@ -198,7 +277,10 @@ const formPlan = z.object({
   usage: z.string(),
   term: z.string(),
   groups: z.array(z.object({ title: z.string(), lines: z.array(z.object({ module: z.string(), title: z.string(), what: z.string(), why: z.string(), monthly: z.string() })) })),
+  includes: z.array(z.string()),
+  ai_tier: z.string(),
 });
+const formPrice = z.object({ monthly: z.string(), setup: z.string() });
 const formShape = z.object({
   plans: z.object({ starter: formPlan, growth: formPlan, complete: formPlan }),
   annual_discount: z.string(),
@@ -213,6 +295,9 @@ const formShape = z.object({
   demo_url: z.string(),
   faq: z.array(z.object({ question: z.string(), answer: z.string() })),
   recommended: z.string().optional(),
+  addon_prices: z.record(z.string(), formPrice),
+  service_prices: z.record(z.enum(SERVICE_KEYS), formPrice),
+  ai: z.record(z.enum(AI_TIERS), z.object({ name: z.string(), monthly: z.string(), includes: z.array(z.string()), caps: z.record(z.enum(USAGE_METRIC_KEYS), z.string()) })),
 });
 
 const blank = (text: string) => text.trim() === "";
@@ -227,6 +312,7 @@ function formPath(path: PropertyKey[], kept: Kept, faq: number[]): PropertyKey[]
   const out = [...path];
   if (root === "plans" && typeof a === "string" && a in kept) {
     if (b === "recommended") return ["recommended"];
+    if (b === "includes") return ["plans", a, "includes"];
     if (b === "monthly_cents") out[2] = "monthly";
     else if (b === "setup_cents") out[2] = "setup";
     else if (b === "groups" && typeof c === "number") {
@@ -241,6 +327,12 @@ function formPath(path: PropertyKey[], kept: Kept, faq: number[]): PropertyKey[]
   else if (root === "annual_discount_bp") return ["annual_discount"];
   else if (root === "guarantee" && typeof a === "string") return [a.replace(/_pct$/, "")]; // answer_rate_pct, text_share_pct and text_seconds are typed in answer_rate, text_share and text_seconds
   else if (root === "terms" && typeof a === "string") return [a];
+  else if (root === "addons" && typeof a === "string") {
+    // addons.modules.<key>.monthly_cents is typed in addon_prices.<key>.monthly; an includes issue lands on the list, not one entry.
+    const rest = path.slice(2).map((p) => (p === "monthly_cents" ? "monthly" : p === "setup_cents" ? "setup" : p));
+    const list = rest.indexOf("includes");
+    return [a === "modules" ? "addon_prices" : a === "services" ? "service_prices" : a, ...(list === -1 ? rest : rest.slice(0, list + 1))];
+  }
   return out;
 }
 
@@ -262,6 +354,13 @@ export const offerFormSchema: z.ZodType<AgencyOffer, OfferFormValues> = formShap
     fail("Enter a whole number", path);
     return 0;
   };
+  const price = (typed: PriceForm, at: Path): Price => ({ monthly_cents: money(typed.monthly, [...at, "monthly"]), setup_cents: money(typed.setup, [...at, "setup"]) });
+  const cap = (text: string, path: Path): number | null => {
+    if (blank(text)) return null;
+    if (/^\d{1,9}$/.test(text.trim())) return Number(text.trim());
+    fail(CAP_MESSAGE, path);
+    return null;
+  };
 
   const recommended = form.recommended ?? "";
   if (recommended !== "" && !(PLAN_KEYS as readonly string[]).includes(recommended)) fail("Choose a plan to recommend, or none", ["recommended"]);
@@ -278,6 +377,9 @@ export const offerFormSchema: z.ZodType<AgencyOffer, OfferFormValues> = formShap
       term: typed.term.trim(),
       groups: [],
       ...(recommended === key && { recommended: true as const }),
+      // offerSchema checks the keys and the tier.
+      includes: typed.includes as ModuleKey[],
+      ai_tier: typed.ai_tier === "" ? null : (typed.ai_tier as AiTier),
     };
     typed.groups.forEach((group, g) => {
       // F3: a line is blank when its title, what, why and price are blank; its module is ignored.
@@ -315,6 +417,21 @@ export const offerFormSchema: z.ZodType<AgencyOffer, OfferFormValues> = formShap
     faqKept.push(i);
   });
 
+  // A key typed blank is kept as a blank price, so it wins over the default (offerSetup).
+  const modules: AgencyOffer["addons"]["modules"] = {};
+  for (const [key, typed] of Object.entries(form.addon_prices)) {
+    if ((MODULE_KEYS as readonly string[]).includes(key)) modules[key as ModuleKey] = price(typed, ["addon_prices", key]);
+    else fail("Choose a module", ["addon_prices", key]);
+  }
+  const services = Object.fromEntries(SERVICE_KEYS.map((key) => [key, price(form.service_prices[key], ["service_prices", key])])) as AgencyOffer["addons"]["services"];
+  const ai = Object.fromEntries(
+    AI_TIERS.map((key) => {
+      const typed = form.ai[key];
+      const caps = Object.fromEntries(USAGE_METRIC_KEYS.map((metric) => [metric, cap(typed.caps[metric], ["ai", key, "caps", metric])]));
+      return [key, { name: typed.name.trim(), monthly_cents: money(typed.monthly, ["ai", key, "monthly"]), includes: typed.includes as ModuleKey[], caps }];
+    }),
+  ) as AgencyOffer["addons"]["ai"];
+
   const discount = toCents(form.annual_discount);
   if (discount === null) fail(DISCOUNT_MESSAGE, ["annual_discount"]);
   const offer: AgencyOffer = {
@@ -330,6 +447,7 @@ export const offerFormSchema: z.ZodType<AgencyOffer, OfferFormValues> = formShap
       demo_url: form.demo_url.trim(),
     },
     faq,
+    addons: { modules, ai, services },
   };
   if (failed) return z.NEVER;
 
@@ -339,16 +457,37 @@ export const offerFormSchema: z.ZodType<AgencyOffer, OfferFormValues> = formShap
   return z.NEVER;
 });
 
+// FR72 (plans spec §5.3): each plan's launch price, setup fee for the ready-pack business types, usage and term, with one line on the
+// CRM priced at the plan's fee (the lines add up to the fee, PG1), and what it includes from DEFAULT_SETUP. Nothing seeded names a planned
+// module, so no proposal sells one as live.
+const defaultPlan = (key: PlanKey, name: string, setup_cents: number, usage: string): OfferPlan => {
+  const { monthly_cents, includes, ai_tier } = DEFAULT_SETUP.plans[key];
+  const line: OfferLine = {
+    module: "crm",
+    title: "Your CRM, set up for your business type",
+    what: "Contacts, pipelines and automations built from your industry pack, kept up to date by us.",
+    why: "Every lead and job in one place, without setting it up yourself.",
+    monthly_cents: monthly_cents ?? 0, // always set in DEFAULT_SETUP
+  };
+  const term = "Month-to-month, 30 days' notice. Annual prepay: 2 months free; setup is not discounted.";
+  return { name, monthly_cents, setup_cents, usage, term, groups: [{ title: "Your platform", lines: [line] }], includes, ai_tier };
+};
+
 export const DEFAULT_OFFER: AgencyOffer = {
   plans: {
-    starter: { name: "Starter", monthly_cents: null, setup_cents: null, usage: "", term: "", groups: [] },
-    growth: { name: "Growth", monthly_cents: null, setup_cents: null, usage: "", term: "", groups: [] },
-    complete: { name: "Complete", monthly_cents: null, setup_cents: null, usage: "", term: "", groups: [] },
+    starter: defaultPlan("starter", "Starter", 49_700, "1.5 hours of changes a month. Support by the next business day."),
+    growth: defaultPlan("growth", "Growth", 149_700, "3 hours of changes a month. Support by the next business day."),
+    complete: defaultPlan("complete", "Complete", 299_700, "6 hours of done-for-you changes a month. Same-day support."),
   },
   annual_discount_bp: 1667, // Decision 8: two months free
   guarantee: { answer_rate_pct: 98, text_share_pct: 95, text_seconds: 60 }, // Decision 7
   terms: { pilot_days: 14, onboarding_days: 7, validity_days: 30, booking_url: "", reply_email: "", demo_url: "" }, // Decision 5
   faq: [],
+  addons: {
+    modules: DEFAULT_SETUP.addon_prices,
+    ai: DEFAULT_SETUP.ai,
+    services: { connection: { monthly_cents: 9_700, setup_cents: 49_700 }, gated_connection: { monthly_cents: 19_700, setup_cents: null }, content_service: { monthly_cents: 49_700, setup_cents: 19_700 } },
+  },
 };
 
 // Decision 1: Starter and the Option A plan both have a monthly fee and a setup fee. (The line sum is already held by offerSchema.)
@@ -356,18 +495,48 @@ export function offerReady(offer: AgencyOffer | null, optionA: "growth" | "compl
   return offer !== null && [offer.plans.starter, offer.plans[optionA]].every((plan) => plan.monthly_cents !== null && plan.setup_cents !== null);
 }
 
-const dollarsOrBlank = (value: number | null): string => (value === null ? "" : centsToText(value));
-export function toOfferForm(offer: AgencyOffer): OfferFormValues {
-  const plan = (p: OfferPlan) => ({
-    name: p.name,
-    monthly: dollarsOrBlank(p.monthly_cents),
-    setup: dollarsOrBlank(p.setup_cents),
-    usage: p.usage,
-    term: p.term,
-    groups: p.groups.map((g) => ({ title: g.title, lines: g.lines.map((l) => ({ module: l.module, title: l.title, what: l.what, why: l.why, monthly: centsToText(l.monthly_cents) })) })),
+// A save check, run at save time only so an old row always reads (plans spec §5.2): a line on a live module must be on a module the plan
+// includes, or one its AI tier includes. One entry per such line.
+export function offerSaveProblems(offer: AgencyOffer, registry: ModuleRegistry): { path: (string | number)[]; message: string }[] {
+  const setup = offerSetup(offer);
+  return PLAN_KEYS.flatMap((key) => {
+    const { includes, ai_tier } = setup.plans[key];
+    const covered = new Set([...includes, ...(ai_tier === null ? [] : setup.ai[ai_tier].includes)]);
+    return offer.plans[key].groups
+      .flatMap((group) => group.lines)
+      .filter((line) => registry[line.module].status === "live" && !isCore(line.module) && !covered.has(line.module))
+      .map((line) => ({
+        path: ["plans", key, "includes"],
+        message: `This plan has a line on ${registry[line.module].name} but does not include it. Tick it under What this plan includes, or remove the line.`,
+      }));
   });
+}
+
+const dollarsOrBlank = (value: number | null): string => (value === null ? "" : centsToText(value));
+const priceForm = (p: Price): PriceForm => ({ monthly: dollarsOrBlank(p.monthly_cents), setup: dollarsOrBlank(p.setup_cents) });
+// The form shows the saved offer laid over the defaults (offerSetup), so a row saved before plans and entitlements shows them.
+export function toOfferForm(offer: AgencyOffer): OfferFormValues {
+  const setup = offerSetup(offer);
+  const plan = (key: PlanKey) => {
+    const p = offer.plans[key];
+    return {
+      name: p.name,
+      monthly: dollarsOrBlank(p.monthly_cents),
+      setup: dollarsOrBlank(p.setup_cents),
+      usage: p.usage,
+      term: p.term,
+      groups: p.groups.map((g) => ({ title: g.title, lines: g.lines.map((l) => ({ module: l.module, title: l.title, what: l.what, why: l.why, monthly: centsToText(l.monthly_cents) })) })),
+      includes: [...setup.plans[key].includes],
+      ai_tier: setup.plans[key].ai_tier ?? "",
+    };
+  };
+  const tier = (key: AiTier) => {
+    const t = setup.ai[key];
+    const caps = Object.fromEntries(USAGE_METRIC_KEYS.map((metric) => [metric, t.caps[metric] === null ? "" : String(t.caps[metric])])) as Record<UsageMetric, string>;
+    return { name: t.name, monthly: dollarsOrBlank(t.monthly_cents), includes: [...t.includes], caps };
+  };
   return {
-    plans: { starter: plan(offer.plans.starter), growth: plan(offer.plans.growth), complete: plan(offer.plans.complete) },
+    plans: { starter: plan("starter"), growth: plan("growth"), complete: plan("complete") },
     annual_discount: centsToText(offer.annual_discount_bp), // basis points are hundredths of a percent, as cents are of a dollar
     answer_rate: String(offer.guarantee.answer_rate_pct),
     text_share: String(offer.guarantee.text_share_pct),
@@ -380,5 +549,11 @@ export function toOfferForm(offer: AgencyOffer): OfferFormValues {
     demo_url: offer.terms.demo_url,
     faq: offer.faq.map((e) => ({ question: e.question, answer: e.answer })),
     recommended: PLAN_KEYS.find((key) => offer.plans[key].recommended) ?? "",
+    addon_prices: Object.fromEntries(Object.entries(setup.addon_prices).flatMap(([key, p]) => (p ? [[key, priceForm(p)]] : []))),
+    // Services are not part of offerSetup; a missing one shows its launch price too.
+    service_prices: Object.fromEntries(
+      SERVICE_KEYS.map((key) => [key, priceForm(offer.addons.services[key] ?? DEFAULT_OFFER.addons.services[key] ?? { monthly_cents: null, setup_cents: null })]),
+    ) as Record<ServiceKey, PriceForm>,
+    ai: { growth: tier("growth"), unlimited: tier("unlimited") },
   };
 }

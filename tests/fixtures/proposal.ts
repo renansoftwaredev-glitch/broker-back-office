@@ -4,7 +4,7 @@
 import { loadAllPacks } from "../../src/lib/packs/load";
 import type { OwnFigure, ProposalDraft, RoiPack } from "../../src/lib/proposals/draft";
 import { MODULE_KEYS, MODULES, type ModuleKey, type ModuleRegistry } from "../../src/lib/proposals/modules";
-import { offerFormSchema, type OfferFormValues } from "../../src/lib/proposals/offer";
+import { DEFAULT_OFFER, offerFormSchema, toOfferForm, type OfferFormValues } from "../../src/lib/proposals/offer";
 
 export const roiPack = (key: string): RoiPack => {
   const p = loadAllPacks().find((x) => x.key === key)!;
@@ -22,8 +22,10 @@ export const own = (typed: Record<string, string>): Record<string, OwnFigure> =>
 
 type FormPlan = OfferFormValues["plans"]["starter"];
 const line = (title: string, monthly: string, module = "crm") => ({ module, title, what: `${title}: what`, why: `${title}: why`, monthly });
-const plan = (name: string, monthly = "", setup = "", groups: FormPlan["groups"] = []): FormPlan => ({ name, monthly, setup, usage: "", term: "", groups });
+const plan = (name: string, monthly = "", setup = "", groups: FormPlan["groups"] = []): FormPlan => ({ name, monthly, setup, usage: "", term: "", groups, includes: [], ai_tier: "" });
+const { addon_prices, service_prices, ai } = toOfferForm(DEFAULT_OFFER);
 const form: OfferFormValues = {
+  addon_prices, service_prices, ai,
   plans: {
     starter: plan("Starter", "497", "497", [{ title: "Your new platform", lines: [line("Every lead in one place", "497")] }]),
     growth: plan("Growth", "1497", "2500", [{ title: "Your new platform", lines: [line("Every lead in one place", "1497")] }, { title: "Follow-up", lines: [line("Estimate follow-up", "0", "campaigns")] }]),

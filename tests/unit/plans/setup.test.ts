@@ -1,0 +1,193 @@
+import { expect, test } from "vitest";
+import {
+  AI_TIERS,
+  clientCap,
+  clientFeeCents,
+  CORE_MODULE_KEYS,
+  DEFAULT_SETUP,
+  defaultFeeChoice,
+  hasModule,
+  isCore,
+  noEntitlements,
+  offerSetup,
+  sellableAddons,
+  usageNotice,
+  usageState,
+  USAGE_METRIC_KEYS,
+  USAGE_METRICS,
+  visibleNav,
+  type Entitlements,
+} from "@/lib/plans/setup";
+import { MODULE_KEYS, MODULES, type ModuleKey, type ModuleRegistry } from "@/lib/proposals/modules";
+import { DEFAULT_OFFER, offerSchema, type AgencyOffer } from "@/lib/proposals/offer";
+import { live, offer as fixtureOffer } from "../../fixtures/proposal";
+
+// The same literal is pinned in supabase/tests/plans_entitlements.test.sql (Task 2): change both or neither.
+const INCLUDED = ["affiliates", "attribution", "billing", "calendar", "campaigns", "communities", "courses", "gift_cards", "inbox", "integrations", "online_store", "website_forms"];
+const PINNED = {   // FR72: docs/offers/pricing.md
+  plans: {
+    starter: { monthly_cents: 49700, includes: INCLUDED, ai_tier: "growth" },
+    growth: { monthly_cents: 99700, includes: INCLUDED, ai_tier: "unlimited" },
+    complete: { monthly_cents: 229700, includes: INCLUDED, ai_tier: "unlimited" },
+  },
+  ai: {
+    growth: { name: "AI Plus", monthly_cents: 5000, includes: ["ai_agents"], caps: { ai_messages: 1500, ai_voice_minutes: 300 } },
+    unlimited: { name: "AI Pro", monthly_cents: 9700, includes: ["ai_agents"], caps: { ai_messages: 5000, ai_voice_minutes: 1500 } },
+  },
+  addon_prices: { ai_agents: { monthly_cents: null, setup_cents: 49700 }, white_label: { monthly_cents: 4900, setup_cents: 29700 } },   // white_label: FR81 decision 16
+};
+
+// A row saved before this feature: plans with prices, no includes or ai_tier, no addons column.
+const oldRow = (): AgencyOffer => {
+  const plans = Object.fromEntries(Object.entries(fixtureOffer.plans).map(([k, p]) => [k, { ...p, includes: undefined, ai_tier: undefined }]));
+  return offerSchema.parse(JSON.parse(JSON.stringify({ ...fixtureOffer, plans, addons: undefined }))); // JSON drops the undefined parts
+};
+
+test("the core is crm and automations", () => expect(CORE_MODULE_KEYS).toEqual(["crm", "automations"]));
+test("isCore", () => expect(MODULE_KEYS.filter(isCore)).toEqual(["crm", "automations"]));
+test("the default setup is pinned", () => expect(DEFAULT_SETUP).toEqual(PINNED));
+test("every plan includes each module GoHighLevel includes, and nothing else", () =>
+  expect(DEFAULT_SETUP.plans.growth.includes).toEqual(MODULE_KEYS.filter((k) => MODULES[k].ghl === "included" && !isCore(k)).sort()));
+test("both AI tiers include each module of GoHighLevel's AI add-on", () =>
+  expect(DEFAULT_SETUP.ai.unlimited.includes).toEqual(MODULE_KEYS.filter((k) => MODULES[k].ghl === "ai").sort()));
+test("the defaults cannot be changed at run time", () => {
+  expect(() => (DEFAULT_SETUP.plans.starter.includes as string[]).push("lender_hub")).toThrow(TypeError);
+  expect(() => Object.assign(DEFAULT_SETUP.ai.growth.caps, { ai_messages: 1 })).toThrow(TypeError);
+  expect(Object.isFrozen(USAGE_METRICS) && Object.isFrozen(USAGE_METRICS.ai_messages)).toBe(true);
+});
+test("the metrics and tiers", () => {
+  expect(USAGE_METRIC_KEYS).toEqual(["ai_messages", "ai_voice_minutes"]);
+  expect(USAGE_METRICS).toEqual({
+    ai_messages: { unit: "message", label: "AI messages and drafts", clientLabel: "Written replies and drafts", atCap: "refuse" },
+    ai_voice_minutes: { unit: "minute", label: "AI receptionist minutes", clientLabel: "Receptionist minutes", atCap: "hand_off" },
+  });
+  expect(AI_TIERS).toEqual(["growth", "unlimited"]);
+});
+
+test("DEFAULT_OFFER carries the approved launch prices and passes the offer schema", () => {
+  expect(offerSchema.safeParse(DEFAULT_OFFER).success).toBe(true);
+  expect([DEFAULT_OFFER.plans.starter, DEFAULT_OFFER.plans.growth, DEFAULT_OFFER.plans.complete].map((p) => [p.name, p.monthly_cents, p.setup_cents])).toEqual([
+    ["Starter", 49700, 49700],
+    ["Growth", 99700, 149700],
+    ["Complete", 229700, 299700],
+  ]);
+  for (const key of ["starter", "growth", "complete"] as const) {
+    const p = DEFAULT_OFFER.plans[key];
+    expect(p.includes).toEqual(INCLUDED);
+    expect(p.ai_tier).toBe(PINNED.plans[key].ai_tier);
+    expect(p.term).toBe("Month-to-month, 30 days' notice. Annual prepay: 2 months free; setup is not discounted.");
+    expect(p.groups).toEqual([
+      { title: "Your platform", lines: [{ module: "crm", title: "Your CRM, set up for your business type", what: "Contacts, pipelines and automations built from your industry pack, kept up to date by us.", why: "Every lead and job in one place, without setting it up yourself.", monthly_cents: p.monthly_cents }] },
+    ]);
+  }
+  expect([DEFAULT_OFFER.plans.starter.usage, DEFAULT_OFFER.plans.growth.usage, DEFAULT_OFFER.plans.complete.usage]).toEqual([
+    "1.5 hours of changes a month. Support by the next business day.",
+    "3 hours of changes a month. Support by the next business day.",
+    "6 hours of done-for-you changes a month. Same-day support.",
+  ]);
+  expect(DEFAULT_OFFER.annual_discount_bp).toBe(1667);
+  expect(DEFAULT_OFFER.addons).toEqual({
+    modules: PINNED.addon_prices,
+    ai: PINNED.ai,
+    services: { connection: { monthly_cents: 9700, setup_cents: 49700 }, gated_connection: { monthly_cents: 19700, setup_cents: null }, content_service: { monthly_cents: 49700, setup_cents: 19700 } },
+  });
+});
+
+test("offerSetup fills an offer saved before this feature", () => {
+  const old = oldRow();
+  expect(old.addons).toEqual({ modules: {}, ai: {}, services: {} });
+  const setup = offerSetup(old);
+  expect(setup.plans).toEqual({
+    starter: { ...PINNED.plans.starter, monthly_cents: 49700 },
+    growth: { ...PINNED.plans.growth, monthly_cents: 149700 }, // the saved price, not the default
+    complete: { ...PINNED.plans.complete, monthly_cents: null },
+  });
+  expect(setup.ai).toEqual(PINNED.ai);
+  expect(setup.addon_prices).toEqual(PINNED.addon_prices);
+});
+
+test("offerSetup keeps what was saved, even a blank, and fills only the missing parts", () => {
+  const old = oldRow();
+  const saved: AgencyOffer = {
+    ...old,
+    plans: { ...old.plans, starter: { ...old.plans.starter, includes: [], ai_tier: null }, growth: { ...old.plans.growth, includes: ["calendar"] } },
+    addons: { modules: { white_label: { monthly_cents: null, setup_cents: null }, lender_hub: { monthly_cents: 9700, setup_cents: 0 } }, ai: { growth: { caps: { ai_messages: null } }, unlimited: { name: "AI Max", monthly_cents: null, includes: [] } }, services: {} },
+  };
+  const setup = offerSetup(saved);
+  expect(setup.plans.starter).toEqual({ monthly_cents: 49700, includes: [], ai_tier: null });
+  expect(setup.plans.growth).toEqual({ monthly_cents: 149700, includes: ["calendar"], ai_tier: "unlimited" });
+  expect(setup.ai.growth).toEqual({ name: "AI Plus", monthly_cents: 5000, includes: ["ai_agents"], caps: { ai_messages: null, ai_voice_minutes: 300 } });
+  expect(setup.ai.unlimited).toEqual({ name: "AI Max", monthly_cents: null, includes: [], caps: { ai_messages: 5000, ai_voice_minutes: 1500 } });
+  expect(setup.addon_prices).toEqual({ ai_agents: { monthly_cents: null, setup_cents: 49700 }, white_label: { monthly_cents: null, setup_cents: null }, lender_hub: { monthly_cents: 9700, setup_cents: 0 } });
+});
+
+test("Starter for 1 location with AI Pro instead of its AI Plus is $544.00", () =>
+  expect(clientFeeCents({ planMonthly: 49700, locations: 1, addons: [], addonPrices: {}, ownTierPrice: 9700, planTierPrice: 5000 })).toBe(54400));
+test("Starter for 2 locations with a $97.00 add-on is $1,188.00", () =>
+  expect(clientFeeCents({ planMonthly: 49700, locations: 2, addons: ["lender_hub"], addonPrices: { lender_hub: { monthly_cents: 9700, setup_cents: null } }, ownTierPrice: null, planTierPrice: 5000 })).toBe(118800));
+test("the same with AI Pro instead of AI Plus is $1,282.00: every part is per location", () =>
+  expect(clientFeeCents({ planMonthly: 49700, locations: 2, addons: ["lender_hub"], addonPrices: { lender_hub: { monthly_cents: 9700, setup_cents: null } }, ownTierPrice: 9700, planTierPrice: 5000 })).toBe(128200));
+test("caps are per location: AI Plus at 2 locations allows 3,000 replies; no cap stays no cap; no locations counts as one", () => {
+  expect(clientCap(1500, 2)).toBe(3000);
+  expect(clientCap(null, 2)).toBeNull();
+  expect(clientCap(300, 0)).toBe(300);
+});
+test("no locations counts as one, an unpriced add-on and a tier below the plan's add nothing, no plan price gives null", () => {
+  expect(clientFeeCents({ planMonthly: 49700, locations: 0, addons: ["lender_hub"], addonPrices: {}, ownTierPrice: 5000, planTierPrice: 9700 })).toBe(49700);
+  expect(clientFeeCents({ planMonthly: null, locations: 2, addons: [], addonPrices: {}, ownTierPrice: 5000, planTierPrice: null })).toBeNull();
+  // A tier of its own on a plan with no tier pays the whole tier price; an add-on with only a setup fee adds nothing a month.
+  expect(clientFeeCents({ planMonthly: 49700, locations: 1, addons: ["ai_agents"], addonPrices: { ai_agents: { monthly_cents: null, setup_cents: 49700 } }, ownTierPrice: 5000, planTierPrice: null })).toBe(54700);
+});
+
+test.each([[1199, 1500, "ok"], [1200, 1500, "near"], [1500, 1500, "full"], [0, 0, "full"], [10_000, null, "ok"], [240, 300, "near"], [301, 300, "full"]] as const)("usageState(%i, %s) is %s", (used, included, state) =>
+  expect(usageState(used, included)).toBe(state));
+test("usageNotice uses client words and says when more come", () => {
+  expect(usageNotice("ai_messages", { used: 1200, included: 1500 })).toBe("Written replies and drafts: 1,200 of 1,500 used this month.");
+  expect(usageNotice("ai_messages", { used: 5000, included: 5000 })).toBe("Written replies and drafts: all 5,000 for this month are used. More come on the 1st, or sooner if the plan changes.");
+  expect(usageNotice("ai_voice_minutes", { used: 300, included: 300 })).toBe("Receptionist minutes: all 300 for this month are used. Calls go to your usual line until the 1st, or sooner if the plan changes.");
+  expect(usageNotice("ai_messages", { used: 0, included: 0 })).toBeNull();   // no AI tier: nothing to warn about
+  expect(usageNotice("ai_messages", { used: 99, included: null })).toBeNull(); // no cap
+  expect(usageNotice("ai_messages", { used: 1199, included: 1500 })).toBeNull();
+});
+test("no client-team label or notice names AI or a tool", () => {
+  const banned = /\b(AI|GPT|Claude|Anthropic|chatbot|GoHighLevel|HighLevel|Supabase|Vercel|CRM)\b/i;
+  for (const metric of USAGE_METRIC_KEYS) {
+    expect(USAGE_METRICS[metric].clientLabel).not.toMatch(banned);
+    for (const used of [1200, 1500]) {
+      const notice = usageNotice(metric, { used, included: 1500 });
+      expect(notice, `${metric} ${used}`).not.toBeNull();
+      expect(notice).not.toMatch(banned);
+    }
+  }
+});
+
+test("hasModule: core always, own account everything, otherwise only what is listed", () => {
+  expect(hasModule(undefined, "crm")).toBe(true);
+  expect(hasModule(undefined, "automations")).toBe(true);
+  expect(hasModule(undefined, "calendar")).toBe(false);
+  const ent: Entitlements = { client_id: 7, all: false, modules: ["crm", "automations", "calendar"], usage: {} };
+  expect(hasModule(ent, "calendar")).toBe(true);
+  expect(hasModule(ent, "lender_hub")).toBe(false);
+  expect(hasModule({ ...ent, all: true, modules: [] }, "lender_hub")).toBe(true);
+  const none = noEntitlements(9);
+  expect(none).toEqual({ client_id: 9, all: false, modules: ["crm", "automations"], usage: {} });
+  expect(MODULE_KEYS.filter((k) => hasModule(none, k))).toEqual(["crm", "automations"]);
+});
+test("visibleNav drops items whose module is off and keeps items with no module", () => {
+  const items: { href: string; module?: ModuleKey }[] = [{ href: "/a" }, { href: "/b", module: "lender_hub" }, { href: "/c", module: "crm" }, { href: "/d", module: "calendar" }];
+  const ent: Entitlements = { client_id: 7, all: false, modules: ["crm", "automations", "calendar"], usage: {} };
+  expect(visibleNav(items, ent).map((i) => i.href)).toEqual(["/a", "/c", "/d"]);
+  expect(visibleNav(items, undefined).map((i) => i.href)).toEqual(["/a", "/c"]);
+  expect(visibleNav(items, { ...ent, all: true })).toEqual(items);
+});
+test("sellableAddons leaves out core, included, AI-tier and planned modules", () => {
+  const registry: ModuleRegistry = live("crm", "automations", "calendar", "lender_hub", "ai_agents");
+  expect(sellableAddons(registry, DEFAULT_SETUP, "starter")).toEqual(["lender_hub"]);
+  expect(sellableAddons(MODULES, DEFAULT_SETUP, "growth")).toEqual(["lender_hub"]); // the real registry: the lender hub is the only live extra
+  // A plan that leaves Calendar out can sell it on its own; a tier that leaves the AI receptionist out still keeps it in the other tier.
+  const setup = { ...DEFAULT_SETUP, plans: { ...DEFAULT_SETUP.plans, starter: { ...DEFAULT_SETUP.plans.starter, includes: [] } }, ai: { ...DEFAULT_SETUP.ai, growth: { ...DEFAULT_SETUP.ai.growth, includes: [] } } };
+  expect(sellableAddons(registry, setup, "starter")).toEqual(["calendar", "lender_hub"]);
+  expect(sellableAddons(registry, { ...setup, ai: { growth: setup.ai.growth, unlimited: { ...setup.ai.unlimited, includes: [] } } }, "starter")).toEqual(["ai_agents", "calendar", "lender_hub"]);
+});
+test.each([[null, 54400, 1, "plan"], [0, 54400, 1, "plan"], [49700, 49700, 1, "plan"], [45000, 49700, 1, "keep"], [0, null, 2, "keep"], [99400, 99400, 2, "keep"]] as const)("defaultFeeChoice(%s, %s, %i) is %s", (current, oldFee, locations, choice) =>
+  expect(defaultFeeChoice(current, oldFee, locations)).toBe(choice)); // more than one location: keep (FR81 decision 20)
