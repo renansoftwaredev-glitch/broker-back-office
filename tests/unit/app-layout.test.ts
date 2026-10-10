@@ -128,8 +128,23 @@ test("each listed client carries its entitlements from one read for the listed c
   expect(read.asked).toEqual([[3, 4]]);
   for (const props of [find(tree, AppSidebar)?.props, find(tree, TopBar)?.props]) {
     const listed = props?.clients as SidebarClient[];
-    expect(listed[0]!.entitlements).toEqual(calendar);
+    expect(listed[0]!.entitlements).toEqual({ all: false, modules: ["crm", "automations", "calendar"] });
     expect(listed[1]!.entitlements).toBeUndefined();
+  }
+});
+
+// The sidebar and the top bar are client components: their props reach the browser. Staff read the notice text (spec §7.3), never the
+// raw used and cap counts, so only the module part of each client's entitlements may get that far.
+test("the sidebar and the top bar get the modules of each client and never its usage counts", async () => {
+  read.clients = { data: [{ ...acme, id: 3, name: "Acme" }], error: null };
+  read.entitlements = new Map([[3, { ...noEntitlements(3), all: true, usage: { ai_messages: { used: 1234, included: 4321 }, ai_voice_minutes: { used: 7, included: null } } }]]);
+  const tree = await AppLayout({ children: "page" });
+  for (const props of [find(tree, AppSidebar)?.props, find(tree, TopBar)?.props]) {
+    const listed = props?.clients as SidebarClient[];
+    expect(listed[0]!.entitlements).toEqual({ all: true, modules: ["crm", "automations"] });
+    expect(Object.keys(listed[0]!.entitlements!).sort()).toEqual(["all", "modules"]);
+    const sent = JSON.stringify(props);
+    for (const leak of ["usage", "1234", "4321", "ai_messages"]) expect(sent).not.toContain(leak);
   }
 });
 

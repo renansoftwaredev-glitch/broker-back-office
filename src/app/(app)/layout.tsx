@@ -28,9 +28,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     console.error("could not load the plans of the listed clients", { code: error instanceof Error ? error.name : "UNKNOWN" });
     return new Map<number, Entitlements>();
   });
+  // The sidebar and the top bar are client components, so their props reach the browser: they get the module part only, never `usage`.
   const sidebarClients = listed.map((client) => {
     const own = entitlements.get(client.id);
-    return own ? { ...client, entitlements: own } : client;
+    return own ? { ...client, entitlements: { all: own.all, modules: own.modules } } : client;
   });
 
   return (

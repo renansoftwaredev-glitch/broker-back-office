@@ -134,9 +134,13 @@ export function usageNotice(metric: UsageMetric, usage: { used: number; included
 export type Entitlements = { client_id: number; all: boolean; modules: ModuleKey[]; usage: Partial<Record<UsageMetric, { used: number; included: number | null }>> };
 export const noEntitlements = (clientId: number): Entitlements => ({ client_id: clientId, all: false, modules: [...CORE_MODULE_KEYS], usage: {} });
 
+// The module part of Entitlements: all a menu needs. The app shell gets only this, never the usage counts (spec §7.3: the client's team
+// reads the notice text, not the raw numbers).
+export type ModuleAccess = Pick<Entitlements, "all" | "modules">;
+
 // Core is always on; an own account has everything; otherwise only what is listed. No entitlements read means the core only.
-export const hasModule = (ent: Entitlements | undefined, key: ModuleKey): boolean => isCore(key) || (ent !== undefined && (ent.all || ent.modules.includes(key)));
+export const hasModule = (ent: ModuleAccess | undefined, key: ModuleKey): boolean => isCore(key) || (ent !== undefined && (ent.all || ent.modules.includes(key)));
 
 // A menu lists only what the account can use (spec §8); an item with no module is never hidden.
-export const visibleNav = <T extends { module?: ModuleKey }>(items: T[], ent: Entitlements | undefined): T[] =>
+export const visibleNav = <T extends { module?: ModuleKey }>(items: T[], ent: ModuleAccess | undefined): T[] =>
   items.filter((item) => item.module === undefined || hasModule(ent, item.module));

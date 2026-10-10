@@ -34,8 +34,8 @@ export async function loadEntitlements(supabase: Supabase, clientIds: number[]):
   return new Map((data ?? []).map((row) => [row.client_id, toEntitlements(row)]));
 }
 
-// One read per request and client: the client layout's usage notice and every gated page of that request share it. A client with no row (or
-// a failed read) has the core only.
+// One read per render; a server action pays one read per call (React's `cache` memoizes per render, not inside a server action body). The
+// client layout's usage notice and every gated page of one render share it. A client with no row (or a failed read) has the core only.
 export const getEntitlements = cache(async (clientId: number): Promise<Entitlements> => {
   const supabase = await createServerSupabase();
   return (await loadEntitlements(supabase, [clientId])).get(clientId) ?? noEntitlements(clientId);
