@@ -254,7 +254,8 @@ describe("parseDefinition", () => {
     const r = parseDefinition(wf([], { triggers: schedules }), "strict");
     expect(errorsOf(r)[0]).toMatchObject({ code: "ONE_SCHEDULE", message: "A workflow can have one schedule." });
     expect(parseDefinition(wf([], { triggers: schedules }), "draft").ok).toBe(true);
-    expect(parseDefinition(wf([], { triggers: [schedules[0], trig()] }), "strict").ok).toBe(true);
+    // One schedule on its own parses. A schedule next to a contact trigger is no longer asserted here: no subject fits both, so the publish check refuses it.
+    expect(parseDefinition(wf([], { triggers: [schedules[0]] }), "strict").ok).toBe(true);
   });
 
   test("a schedule trigger takes a daily time or a monthly day from 1 to 28", () => {

@@ -169,8 +169,8 @@ const definitionSchema: z.ZodType<WorkflowDefinition> = z.strictObject({
 
 type Entry = { node: WorkflowNode; depth: number; listPath: string; next: string | null };
 
-// The lists a node holds, with their path under the node.
-const childLists = (node: WorkflowNode): [string, WorkflowNode[]][] => {
+// The lists a node holds, with their path under the node. Exported so the publish checks walk the same tree.
+export const childLists = (node: WorkflowNode): [string, WorkflowNode[]][] => {
   switch (node.type) {
     case "action":
       return node.on_fail?.mode === "path" ? [[".on_fail.nodes", node.on_fail.nodes]] : [];

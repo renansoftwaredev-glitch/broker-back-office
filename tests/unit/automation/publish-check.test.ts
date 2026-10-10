@@ -1,0 +1,400 @@
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { z } from "zod";
+import { ACTIONS, TRIGGERS } from "@/lib/automation/catalog";
+import { GOAL_EVENTS, parseDefinition, type WorkflowDefinition, type WorkflowNode } from "@/lib/automation/definition";
+import { publishErrors } from "@/lib/automation/publish-check";
+import { defineAction, defineTrigger } from "@/lib/automation/registry";
+
+// publishErrors reads the registry. These specs exist only while this file runs: a call trigger and an event with values (neither is
+// registered yet), and `ai_draft` (Task 33 registers the real one).
+const temporary = [
+  defineTrigger({ kind: "test.call", connector: "core", label: "A call", subjects: ["contact"], params: z.strictObject({}), call: true, fields: [], describe: () => "A call comes in" }),
+  defineTrigger({ kind: "test.paid", connector: "core", label: "A payment", subjects: ["contact"], params: z.strictObject({}), vars: ["amount"], fields: [], describe: () => "A payment arrives" }),
+];
+const draftAction = defineAction({
+  kind: "ai_draft",
+  connector: "core",
+  group: "AI",
+  label: "Draft a message",
+  params: z.strictObject({ name: z.string() }),
+  delivery: "internal",
+  defaultOnFail: "stop",
+  fields: [],
+  describe: () => "Draft a message",
+});
+beforeAll(() => {
+  TRIGGERS.push(...temporary);
+  ACTIONS.push(draftAction);
+});
+afterAll(() => {
+  for (const spec of temporary) TRIGGERS.splice(TRIGGERS.indexOf(spec), 1);
+  ACTIONS.splice(ACTIONS.indexOf(draftAction), 1);
+});
+
+type Action = Extract<WorkflowNode, { type: "action" }>;
+const send = (id: string, body: string, extra: Partial<Action> = {}): WorkflowNode => ({ id, type: "action", kind: "send_email", params: { subject: "Hello", body }, purpose: "transactional", ...extra });
+const text = (id: string, body: string, extra: Partial<Action> = {}): WorkflowNode => ({ id, type: "action", kind: "send_sms", params: { body }, purpose: "transactional", ...extra });
+const task = (id: string, title = "Call"): WorkflowNode => ({ id, type: "action", kind: "create_task", params: { title } });
+const draft = (id: string, name: string): WorkflowNode => ({ id, type: "action", kind: "ai_draft", params: { name } });
+const approval = (id: string, reviews: string[], on_timeout: WorkflowNode[] = []): WorkflowNode => ({ id, type: "approval", approver: { role: "owner_or_admin" }, reviews, timeout_hours: 24, on_timeout });
+const pause = (id: string, minutes: number, max_days = 90): WorkflowNode => ({ id, type: "wait", wait: { kind: "duration", minutes }, max_days });
+const eventWait = (id: string, event: string, on_timeout: WorkflowNode[] = []): WorkflowNode => ({ id, type: "wait", wait: { kind: "event", event, on_timeout }, max_days: 90 });
+const exit = (id: string): WorkflowNode => ({ id, type: "exit" });
+const goTo = (id: string, target: string): WorkflowNode => ({ id, type: "go_to", target, max: 3 });
+const ifElse = (id: string, branches: WorkflowNode[][], elseNodes: WorkflowNode[] = []): WorkflowNode => ({
+  id,
+  type: "if_else",
+  branches: branches.map((nodes, i) => ({ label: `Branch ${i + 1}`, when: { all: [] }, nodes })),
+  else: elseNodes,
+});
+const trigger = (id: string, kind: string, params: unknown = {}) => ({ id, kind, params });
+const def = (nodes: WorkflowNode[], extra: Partial<WorkflowDefinition> = {}): WorkflowDefinition => ({
+  schema: 1,
+  triggers: [trigger("t_new0001", "contact.created")],
+  settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
+  goals: [],
+  nodes,
+  ...extra,
+});
+const settings = (subject: WorkflowDefinition["settings"]["subject"]): WorkflowDefinition["settings"] => ({ subject, reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false });
+
+type Expected = { nodeId: string | null; code: string }[];
+const one = (nodeId: string | null, code: string): Expected => [{ nodeId, code }];
+
+const PUBLISH_CASES: [string, WorkflowDefinition, Expected][] = [
+  // UNKNOWN_PLACEHOLDER
+  ["UNKNOWN_PLACEHOLDER: a key that is not in the registry", def([send("n_send001", "Hi {{contact.nickname}}")]), one("n_send001", "UNKNOWN_PLACEHOLDER")],
+  ["UNKNOWN_PLACEHOLDER: a key in the subject line", def([send("n_send001", "Hi", { params: { subject: "News for {{ owner.nick }}", body: "Hi" } })]), one("n_send001", "UNKNOWN_PLACEHOLDER")],
+  ["UNKNOWN_PLACEHOLDER: a key in the task title", def([task("n_task001", "Call {{contact.surname}}")]), one("n_task001", "UNKNOWN_PLACEHOLDER")],
+  ["UNKNOWN_PLACEHOLDER: an empty {{}}", def([send("n_send001", "Hi {{}}")]), one("n_send001", "UNKNOWN_PLACEHOLDER")],
+  ["UNKNOWN_PLACEHOLDER: a draft no earlier step made", def([send("n_send001", "{{draft.reply}}")]), one("n_send001", "UNKNOWN_PLACEHOLDER")],
+  ["UNKNOWN_PLACEHOLDER: a draft made later", def([send("n_send001", "{{draft.reply}}"), draft("n_draft01", "reply")]), one("n_send001", "UNKNOWN_PLACEHOLDER")],
+  ["UNKNOWN_PLACEHOLDER: a draft made in another branch", def([ifElse("n_if00001", [[draft("n_draft01", "reply")]]), send("n_send001", "{{draft.reply}}")]), one("n_send001", "UNKNOWN_PLACEHOLDER")],
+  ["UNKNOWN_PLACEHOLDER: an event value the trigger does not carry", def([send("n_send001", "Paid {{event.amount}}")]), one("n_send001", "UNKNOWN_PLACEHOLDER")],
+  [
+    "UNKNOWN_PLACEHOLDER: an event value only one of the triggers carries",
+    def([send("n_send001", "Paid {{event.amount}}")], { triggers: [trigger("t_paid001", "test.paid"), trigger("t_new0001", "contact.created")] }),
+    one("n_send001", "UNKNOWN_PLACEHOLDER"),
+  ],
+  // PURPOSE_MISSING
+  ["PURPOSE_MISSING: an email with no purpose", def([send("n_send001", "Hi", { purpose: undefined })]), one("n_send001", "PURPOSE_MISSING")],
+  ["PURPOSE_MISSING: a text with no purpose", def([text("n_text001", "Hi", { purpose: undefined })]), one("n_text001", "PURPOSE_MISSING")],
+  ["PURPOSE_MISSING: a send inside a branch", def([ifElse("n_if00001", [[send("n_send001", "Hi", { purpose: undefined })]])]), one("n_send001", "PURPOSE_MISSING")],
+  // WAIT_TOO_LONG
+  ["WAIT_TOO_LONG: a duration past the default 90 days", def([pause("n_wait001", 91 * 1440)]), one("n_wait001", "WAIT_TOO_LONG")],
+  ["WAIT_TOO_LONG: a duration past a short limit", def([pause("n_wait001", 3 * 1440, 2)]), one("n_wait001", "WAIT_TOO_LONG")],
+  // GOTO_TARGET
+  ["GOTO_TARGET: a target that comes later", def([ifElse("n_if00001", [[goTo("n_goto001", "n_task001")]]), task("n_task001")]), one("n_goto001", "GOTO_TARGET")],
+  ["GOTO_TARGET: a target that does not exist", def([task("n_task001"), goTo("n_goto001", "n_gone001")]), one("n_goto001", "GOTO_TARGET")],
+  ["GOTO_TARGET: a step going to itself", def([task("n_task001"), goTo("n_goto001", "n_goto001")]), one("n_goto001", "GOTO_TARGET")],
+  ["GOTO_TARGET: a goal going to a step that does not exist", def([task("n_task001")], { goals: [{ on: "payment.received", then: { go_to: "n_gone001" } }] }), one(null, "GOTO_TARGET")],
+  // UNREACHABLE
+  ["UNREACHABLE: a step after an exit", def([exit("n_exit001"), task("n_task001")]), one("n_exit001", "UNREACHABLE")],
+  ["UNREACHABLE: a step after a go_to", def([task("n_task001"), goTo("n_goto001", "n_task001"), task("n_task002")]), one("n_goto001", "UNREACHABLE")],
+  ["UNREACHABLE: a step after an exit inside a branch", def([ifElse("n_if00001", [[exit("n_exit001"), task("n_task001")]])]), one("n_exit001", "UNREACHABLE")],
+  ["UNREACHABLE: a step after an exit inside a timeout list", def([approval("n_appr001", ["x"], [exit("n_exit001"), task("n_task001")])]), one("n_exit001", "UNREACHABLE")],
+  // AI_NEEDS_APPROVAL
+  ["AI_NEEDS_APPROVAL: a draft sent with no approval", def([draft("n_draft01", "reply"), send("n_send001", "{{draft.reply}}")]), one("n_send001", "AI_NEEDS_APPROVAL")],
+  ["AI_NEEDS_APPROVAL: an approval of another draft", def([draft("n_draft01", "reply"), draft("n_draft02", "nudge"), approval("n_appr001", ["nudge"]), send("n_send001", "{{draft.reply}}")]), one("n_send001", "AI_NEEDS_APPROVAL")],
+  ["AI_NEEDS_APPROVAL: an approval that comes after the send", def([draft("n_draft01", "reply"), send("n_send001", "{{draft.reply}}"), approval("n_appr001", ["reply"])]), one("n_send001", "AI_NEEDS_APPROVAL")],
+  [
+    "AI_NEEDS_APPROVAL: an approval on another path",
+    def([draft("n_draft01", "reply"), ifElse("n_if00001", [[approval("n_appr001", ["reply"])]]), send("n_send001", "{{draft.reply}}")]),
+    one("n_send001", "AI_NEEDS_APPROVAL"),
+  ],
+  [
+    "AI_NEEDS_APPROVAL: a draft written again after it was approved",
+    def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), draft("n_draft02", "reply"), send("n_send001", "{{draft.reply}}")]),
+    one("n_send001", "AI_NEEDS_APPROVAL"),
+  ],
+  ["AI_NEEDS_APPROVAL: a text sent from inside an event wait's timeout list", def([draft("n_draft01", "reply"), eventWait("n_wait001", "message.replied", [text("n_text001", "{{draft.reply}}")])]), one("n_text001", "AI_NEEDS_APPROVAL")],
+  // APPROVAL_TIMEOUT_SENDS
+  ["APPROVAL_TIMEOUT_SENDS: a send in the timeout list", def([approval("n_appr001", ["reply"], [send("n_send001", "Sorry for the wait")])]), one("n_appr001", "APPROVAL_TIMEOUT_SENDS")],
+  ["APPROVAL_TIMEOUT_SENDS: a text in the timeout list", def([approval("n_appr001", ["reply"], [text("n_text001", "Sorry for the wait")])]), one("n_appr001", "APPROVAL_TIMEOUT_SENDS")],
+  [
+    "APPROVAL_TIMEOUT_SENDS: a send deeper in the timeout list, reported once for the approval",
+    def([approval("n_appr001", ["reply"], [ifElse("n_if00001", [[send("n_send001", "Sorry")], [text("n_text001", "Sorry")]])])]),
+    one("n_appr001", "APPROVAL_TIMEOUT_SENDS"),
+  ],
+  // CALL_TRIGGER_SMS
+  ["CALL_TRIGGER_SMS: a text in a workflow a call starts", def([text("n_text001", "Thanks for calling")], { triggers: [trigger("t_call0001", "test.call")] }), one("n_text001", "CALL_TRIGGER_SMS")],
+  [
+    "CALL_TRIGGER_SMS: a call is one of several triggers",
+    def([text("n_text001", "Thanks")], { triggers: [trigger("t_new0001", "contact.created"), trigger("t_call0001", "test.call")] }),
+    one("n_text001", "CALL_TRIGGER_SMS"),
+  ],
+  // UNKNOWN_EVENT (Task 1 review carry)
+  ["UNKNOWN_EVENT: a goal on an event that does not exist", def([task("n_task001")], { goals: [{ on: "payment.recieved", then: { exit: true } }] }), one(null, "UNKNOWN_EVENT")],
+  ["UNKNOWN_EVENT: an event wait on an event that does not exist", def([eventWait("n_wait001", "message.answered")]), one("n_wait001", "UNKNOWN_EVENT")],
+  // Goal targets (Task 1 review carry)
+  ["a goal's go_to names a step that comes later: allowed, so no error here", def([task("n_task001"), task("n_task002")], { goals: [{ on: "payment.received", then: { go_to: "n_task002" } }] }), []],
+  // Subject (Task 1 review carry)
+  ["SUBJECT_MISMATCH: a schedule with the default subject (a contact)", def([task("n_task001")], { triggers: [trigger("t_sched001", "schedule", { daily_at: "07:00" })] }), one("t_sched001", "SUBJECT_MISMATCH")],
+  [
+    "SUBJECT_MISMATCH: a schedule mixed with a contact trigger",
+    def([task("n_task001")], { triggers: [trigger("t_sched001", "schedule", { daily_at: "07:00" }), trigger("t_new0001", "contact.created")], settings: settings("client") }),
+    one(null, "SUBJECT_MISMATCH"),
+  ],
+  [
+    "SUBJECT_MISMATCH: a schedule mixed with a contact trigger, subject a contact",
+    def([task("n_task001")], { triggers: [trigger("t_new0001", "contact.created"), trigger("t_sched001", "schedule", { daily_at: "07:00" })] }),
+    one(null, "SUBJECT_MISMATCH"),
+  ],
+  ["SUBJECT_MISMATCH: a deal trigger in a workflow for contacts", def([task("n_task001")], { triggers: [trigger("t_stage001", "opportunity.stage_entered", { stage_kind: "won" })] }), one("t_stage001", "SUBJECT_MISMATCH")],
+  ["SUBJECT_MISMATCH: a contact trigger in a workflow for the business", def([task("n_task001")], { settings: settings("client") }), one("t_new0001", "SUBJECT_MISMATCH")],
+  [
+    "SUBJECT_MISMATCH: only the trigger that does not fit is named",
+    def([task("n_task001")], { triggers: [trigger("t_new0001", "contact.created"), trigger("t_done0001", "task.completed")], settings: settings("opportunity") }),
+    one("t_new0001", "SUBJECT_MISMATCH"),
+  ],
+];
+
+// A local copy of the Task 17 speed-to-lead template. publishErrors does not check trigger kinds, and lead.received is registered in Task 11.
+const leadBody = "Hi {{contact.first_name}}, thanks for contacting {{business.name}}. We will get back to you shortly. If it is urgent, call us at {{business.phone}}.";
+const speedToLead: WorkflowDefinition = {
+  schema: 1,
+  triggers: [trigger("t_lead01", "lead.received")],
+  settings: { subject: "contact", reentry: "after_end", stop_on_reply: true, pause_on_closed_days: false },
+  goals: [],
+  nodes: [
+    { id: "n_deal0001", type: "action", kind: "create_deal", params: { name: "{{contact.first_name}} web lead" } },
+    { id: "n_tag00001", type: "action", kind: "add_tag", params: { tag: "web_lead" } },
+    send("n_mail0001", leadBody, { params: { subject: "We got your request", body: leadBody }, on_fail: { mode: "task" } }),
+    eventWait("n_wait0001", "message.replied", [
+      send("n_nudge001", "Hi {{contact.first_name}}, we have not forgotten you.", { params: { subject: "Still here", body: "Hi {{contact.first_name}}, we have not forgotten you." } }),
+      { id: "n_call0001", type: "action", kind: "create_task", params: { title: "Call {{contact.first_name}} about their request", due_in_hours: 1 } },
+    ]),
+  ],
+};
+
+const messageOf = (definition: WorkflowDefinition, code: string) => publishErrors(definition).find((error) => error.code === code)?.message;
+const codes = (definition: WorkflowDefinition) => publishErrors(definition).map(({ nodeId, code }) => ({ nodeId, code }));
+const noteWith = (id: string, value: string): WorkflowNode => ({ id, type: "action", kind: "add_note", params: { text: value } });
+
+describe("publishErrors", () => {
+  test.each(PUBLISH_CASES)("%s", (_name, definition, expected) => expect(codes(definition)).toEqual(expected));
+
+  test.each(PUBLISH_CASES)("%s: the case is a structurally valid definition, so only a publish check refuses it", (_name, definition) =>
+    expect(parseDefinition(definition, "strict").ok).toBe(true),
+  );
+
+  test("a clean template has no publish errors", () => expect(publishErrors(speedToLead)).toEqual([]));
+
+  test("an empty workflow has none", () => expect(publishErrors(def([]))).toEqual([]));
+
+  test("every code speaks in plain words", () => {
+    expect(messageOf(def([send("n_send001", "Hi {{contact.nickname}}")]), "UNKNOWN_PLACEHOLDER")).toBe("This step uses {{contact.nickname}}, which is not a known value.");
+    expect(messageOf(def([send("n_send001", "Hi {{ owner.nick }}")]), "UNKNOWN_PLACEHOLDER")).toBe("This step uses {{owner.nick}}, which is not a known value.");
+    expect(messageOf(def([send("n_send001", "Hi", { purpose: undefined })]), "PURPOSE_MISSING")).toBe("Choose whether this message is marketing or transactional.");
+    expect(messageOf(def([pause("n_wait001", 3 * 1440, 2)]), "WAIT_TOO_LONG")).toBe("This wait is longer than its limit of 2 days.");
+    expect(messageOf(def([goTo("n_goto001", "n_gone001")]), "GOTO_TARGET")).toBe("Go back to an earlier step.");
+    expect(messageOf(def([exit("n_exit001"), task("n_task001")]), "UNREACHABLE")).toBe("Nothing after this step can run.");
+    expect(messageOf(def([draft("n_draft01", "reply"), send("n_send001", "{{draft.reply}}")]), "AI_NEEDS_APPROVAL")).toBe("An AI draft must be approved before it is sent.");
+    expect(messageOf(def([approval("n_appr001", [], [send("n_send001", "Sorry")])]), "APPROVAL_TIMEOUT_SENDS")).toBe("A timed-out approval never sends.");
+    expect(messageOf(def([text("n_text001", "Hi")], { triggers: [trigger("t_call0001", "test.call")] }), "CALL_TRIGGER_SMS")).toBe("Texts cannot follow a call trigger until counsel confirms it.");
+  });
+
+  test("UNKNOWN_EVENT names the event, for a wait and for a goal", () => {
+    expect(messageOf(def([eventWait("n_wait001", "message.answered")]), "UNKNOWN_EVENT")).toContain('"message.answered"');
+    expect(messageOf(def([], { goals: [{ on: "payment.recieved", then: { exit: true } }] }), "UNKNOWN_EVENT")).toContain('"payment.recieved"');
+  });
+
+  test("every event a goal may name is accepted, as a goal and as a wait", () => {
+    for (const event of GOAL_EVENTS) expect(publishErrors(def([eventWait("n_wait001", event)], { goals: [{ on: event, then: { exit: true } }] })), event).toEqual([]);
+  });
+
+  test("a goal's go_to may name any step that exists, earlier or later", () => {
+    const nodes = [task("n_task001"), ifElse("n_if00001", [[task("n_task002")]]), task("n_task003")];
+    for (const target of ["n_task001", "n_if00001", "n_task002", "n_task003"]) expect(publishErrors(def(nodes, { goals: [{ on: "appointment.booked", then: { go_to: target } }] })), target).toEqual([]);
+    expect(messageOf(def(nodes, { goals: [{ on: "appointment.booked", then: { go_to: "n_gone001" } }] }), "GOTO_TARGET")).toContain('"appointment.booked"');
+  });
+
+  describe("placeholders", () => {
+    test("every registry key is known in every text field of every kind of step", () => {
+      const keys =
+        "{{business.name}} {{business.phone}} {{business.address}} {{business.timezone}} {{business.booking_link}} {{business.review_link}} {{contact.first_name}} {{appointment.when}} {{invoice.pay_link}} {{owner.name}}";
+      const nodes: WorkflowNode[] = [
+        send("n_send001", keys, { params: { subject: keys, body: keys } }),
+        text("n_text001", keys),
+        task("n_task001", keys),
+        noteWith("n_note0001", keys),
+        { id: "n_set00001", type: "action", kind: "set_field", params: { object: "contact", key: "city", value: keys } },
+        { id: "n_deal0001", type: "action", kind: "create_deal", params: { name: keys } },
+      ];
+      expect(publishErrors(def(nodes))).toEqual([]);
+    });
+
+    test("only the fields a spec lists as text are read: a tag is not text", () => expect(publishErrors(def([{ id: "n_tag00001", type: "action", kind: "add_tag", params: { tag: "{{nope}}" } }]))).toEqual([]));
+
+    test("a repeated unknown key is one error, two different ones are two", () => {
+      expect(publishErrors(def([send("n_send001", "{{nope}} and {{ nope }}")]))).toHaveLength(1);
+      expect(publishErrors(def([send("n_send001", "{{nope}} and {{nada}}")])).map((e) => e.message)).toEqual([
+        "This step uses {{nope}}, which is not a known value.",
+        "This step uses {{nada}}, which is not a known value.",
+      ]);
+    });
+
+    test("a key from Object.prototype is unknown", () => expect(publishErrors(def([send("n_send001", "{{constructor}} {{draft.constructor}} {{event.toString}}")]))).toHaveLength(3));
+
+    test("event.<name> is known when every trigger carries it", () => {
+      const two = [trigger("t_paid001", "test.paid"), trigger("t_paid002", "test.paid")];
+      expect(publishErrors(def([send("n_send001", "Paid {{event.amount}}")], { triggers: two }))).toEqual([]);
+      expect(codes(def([send("n_send001", "Paid {{event.total}}")], { triggers: two }))).toEqual(one("n_send001", "UNKNOWN_PLACEHOLDER"));
+    });
+
+    test("a step with an unregistered kind or odd params is left to strict parsing, not read", () => {
+      const odd = (params: unknown): WorkflowNode => ({ id: "n_odd00001", type: "action", kind: "no.such.kind", params });
+      for (const params of [undefined, null, "text", 5, [], { body: "{{nope}}" }]) expect(publishErrors(def([odd(params)])), String(params)).toEqual([]);
+      const sendWith = (params: unknown): WorkflowNode => ({ id: "n_odd00001", type: "action", kind: "send_email", params, purpose: "transactional" });
+      for (const params of [undefined, null, "text", 5, [], { body: 5 }]) expect(publishErrors(def([sendWith(params)])), String(params)).toEqual([]);
+    });
+  });
+
+  describe("AI drafts", () => {
+    test("a draft approved earlier on the same path is sent without an error", () => {
+      expect(publishErrors(def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), send("n_send001", "{{draft.reply}}")]))).toEqual([]);
+    });
+
+    test("the approval may sit before an if/else, and cover a send inside its branch and after it", () => {
+      const nodes = [draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), ifElse("n_if00001", [[send("n_send001", "{{draft.reply}}")]], [text("n_text001", "{{draft.reply}}")]), send("n_send002", "{{draft.reply}}")];
+      expect(publishErrors(def(nodes))).toEqual([]);
+    });
+
+    test("the draft and the approval may both sit inside one branch", () => {
+      const branch = [draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), send("n_send001", "{{draft.reply}}")];
+      expect(publishErrors(def([ifElse("n_if00001", [branch])]))).toEqual([]);
+    });
+
+    test("one approval can review several drafts", () => {
+      const nodes = [draft("n_draft01", "a"), draft("n_draft02", "b"), approval("n_appr001", ["a", "b"]), send("n_send001", "{{draft.a}} {{draft.b}}")];
+      expect(publishErrors(def(nodes))).toEqual([]);
+    });
+
+    test("a send that uses two drafts, one not approved, is one error", () => {
+      const nodes = [draft("n_draft01", "a"), draft("n_draft02", "b"), approval("n_appr001", ["a"]), send("n_send001", "{{draft.a}} {{draft.b}}")];
+      expect(codes(def(nodes))).toEqual(one("n_send001", "AI_NEEDS_APPROVAL"));
+    });
+
+    test("a step that does not send may use a draft: a note for the team needs no approval", () => {
+      expect(publishErrors(def([draft("n_draft01", "reply"), noteWith("n_note0001", "{{draft.reply}}")]))).toEqual([]);
+    });
+
+    test("an approval's timeout list does not count as approved, and a task there is fine", () => {
+      const fine = [draft("n_draft01", "reply"), approval("n_appr001", ["reply"], [task("n_task001", "Call {{contact.first_name}}")]), send("n_send001", "{{draft.reply}}")];
+      expect(publishErrors(def(fine))).toEqual([]);
+      const inside = [draft("n_draft01", "reply"), approval("n_appr001", ["reply"], [text("n_text001", "{{draft.reply}}")])];
+      expect(codes(def(inside))).toEqual([
+        { nodeId: "n_appr001", code: "APPROVAL_TIMEOUT_SENDS" },
+        { nodeId: "n_text001", code: "AI_NEEDS_APPROVAL" },
+      ]);
+    });
+  });
+
+  describe("go_to and unreachable steps", () => {
+    test("a go_to may go to an earlier step, to a step before its if/else, or to the if/else holding it", () => {
+      expect(publishErrors(def([task("n_task001"), ifElse("n_if00001", [[goTo("n_goto001", "n_task001")]])]))).toEqual([]);
+      expect(publishErrors(def([ifElse("n_if00001", [[task("n_task001"), goTo("n_goto001", "n_if00001")]])]))).toEqual([]);
+      expect(publishErrors(def([ifElse("n_if00001", [[task("n_task001")], [goTo("n_goto001", "n_task001")]])]))).toEqual([]);
+    });
+
+    test("an exit or go_to at the end of a branch is fine; the steps after the if/else still run", () => {
+      expect(publishErrors(def([task("n_task001"), ifElse("n_if00001", [[exit("n_exit001")], [goTo("n_goto001", "n_task001")]]), task("n_task002")]))).toEqual([]);
+    });
+
+    test("each exit or go_to with steps after it is reported once, however many follow", () => {
+      expect(codes(def([exit("n_exit001"), task("n_task001"), task("n_task002")]))).toEqual(one("n_exit001", "UNREACHABLE"));
+      expect(codes(def([task("n_task001"), goTo("n_goto001", "n_task001"), exit("n_exit001"), task("n_task002")]))).toEqual([
+        { nodeId: "n_goto001", code: "UNREACHABLE" },
+        { nodeId: "n_exit001", code: "UNREACHABLE" },
+      ]);
+    });
+
+    test("a go_to with a missing target and a step after it has both problems", () =>
+      expect(codes(def([goTo("n_goto001", "n_gone001"), task("n_task001")]))).toEqual([
+        { nodeId: "n_goto001", code: "GOTO_TARGET" },
+        { nodeId: "n_goto001", code: "UNREACHABLE" },
+      ]));
+  });
+
+  describe("waits", () => {
+    test("a duration at its limit passes, one minute over fails", () => {
+      expect(publishErrors(def([pause("n_wait001", 2 * 1440, 2)]))).toEqual([]);
+      expect(codes(def([pause("n_wait001", 2 * 1440 + 1, 2)]))).toEqual(one("n_wait001", "WAIT_TOO_LONG"));
+    });
+
+    test("the default 90 days is the limit when a wait does not set its own", () => {
+      expect(publishErrors(def([pause("n_wait001", 90 * 1440)]))).toEqual([]);
+      expect(codes(def([pause("n_wait001", 365 * 1440)]))).toEqual(one("n_wait001", "WAIT_TOO_LONG"));
+      expect(publishErrors(def([pause("n_wait001", 365 * 1440, 365)]))).toEqual([]);
+    });
+
+    test("a wait in a branch is checked too", () => expect(codes(def([ifElse("n_if00001", [[pause("n_wait001", 100 * 1440)]])]))).toEqual(one("n_wait001", "WAIT_TOO_LONG")));
+  });
+
+  describe("sends", () => {
+    test("a text in a workflow no call starts is fine", () => expect(publishErrors(def([text("n_text001", "Hi")]))).toEqual([]));
+
+    test("a call trigger allows email and records; each text is refused", () => {
+      const calls = { triggers: [trigger("t_call0001", "test.call")] };
+      expect(publishErrors(def([send("n_send001", "Hi"), task("n_task001")], calls))).toEqual([]);
+      expect(codes(def([text("n_text001", "Hi"), text("n_text002", "Hi again")], calls))).toEqual([
+        { nodeId: "n_text001", code: "CALL_TRIGGER_SMS" },
+        { nodeId: "n_text002", code: "CALL_TRIGGER_SMS" },
+      ]);
+    });
+
+    test("marketing and transactional are both a purpose", () => {
+      expect(publishErrors(def([send("n_send001", "Hi", { purpose: "marketing" }), text("n_text001", "Hi", { purpose: "marketing" })]))).toEqual([]);
+    });
+
+    test("a step that is not a send needs no purpose", () => expect(publishErrors(def([task("n_task001")]))).toEqual([]));
+  });
+
+  describe("subject", () => {
+    test("a schedule for the business passes", () => {
+      expect(publishErrors(def([task("n_task001")], { triggers: [trigger("t_sched001", "schedule", { daily_at: "07:00" })], settings: settings("client") }))).toEqual([]);
+    });
+
+    test("triggers that share a subject can share a workflow", () => {
+      expect(publishErrors(def([], { triggers: [trigger("t_new0001", "contact.created"), trigger("t_done0001", "task.completed")] }))).toEqual([]);
+      expect(publishErrors(def([], { triggers: [trigger("t_done0001", "task.completed")], settings: settings("opportunity") }))).toEqual([]);
+    });
+
+    test("an unregistered trigger kind is not checked here (Task 73 refuses it)", () => {
+      expect(publishErrors(def([], { triggers: [trigger("t_odd00001", "no.such.trigger")], settings: settings("invoice") }))).toEqual([]);
+      expect(publishErrors(def([], { triggers: [trigger("t_odd00001", "no.such.trigger"), trigger("t_new0001", "contact.created")] }))).toEqual([]);
+    });
+
+    test("the messages say what to change, in plain words", () => {
+      const schedule = def([], { triggers: [trigger("t_sched001", "schedule", { daily_at: "07:00" })] });
+      expect(messageOf(schedule, "SUBJECT_MISMATCH")).toBe("This trigger starts a workflow for the whole business, not for a contact.");
+      expect(messageOf(def([], { triggers: [trigger("t_done0001", "task.completed")], settings: settings("invoice") }), "SUBJECT_MISMATCH")).toBe(
+        "This trigger starts a workflow for a contact or a deal, not for an invoice.",
+      );
+      const mixed = def([], { triggers: [trigger("t_sched001", "schedule", { daily_at: "07:00" }), trigger("t_new0001", "contact.created")] });
+      expect(messageOf(mixed, "SUBJECT_MISMATCH")).toBe("These triggers work on different kinds of records, so one workflow cannot use them together. Make a separate workflow for each.");
+    });
+  });
+
+  test("workflow-wide errors come first, then the steps in document order", () => {
+    const nodes = [send("n_send001", "Hi", { purpose: undefined }), pause("n_wait001", 100 * 1440), task("n_task001", "{{nope}}")];
+    expect(codes(def(nodes, { goals: [{ on: "nope.event", then: { exit: true } }] }))).toEqual([
+      { nodeId: null, code: "UNKNOWN_EVENT" },
+      { nodeId: "n_send001", code: "PURPOSE_MISSING" },
+      { nodeId: "n_wait001", code: "WAIT_TOO_LONG" },
+      { nodeId: "n_task001", code: "UNKNOWN_PLACEHOLDER" },
+    ]);
+  });
+
+  test("one step with two problems reports both", () =>
+    expect(codes(def([send("n_send001", "{{nope}}", { purpose: undefined })]))).toEqual([
+      { nodeId: "n_send001", code: "UNKNOWN_PLACEHOLDER" },
+      { nodeId: "n_send001", code: "PURPOSE_MISSING" },
+    ]));
+
+  test("steps inside an on_fail path and an event wait's timeout list are checked", () => {
+    const withPath = send("n_send002", "Hi", { on_fail: { mode: "path", nodes: [send("n_send001", "Hi {{nope}}")] } });
+    expect(codes(def([withPath]))).toEqual(one("n_send001", "UNKNOWN_PLACEHOLDER"));
+    expect(codes(def([eventWait("n_wait001", "message.replied", [send("n_send001", "Hi", { purpose: undefined })])]))).toEqual(one("n_send001", "PURPOSE_MISSING"));
+  });
+});

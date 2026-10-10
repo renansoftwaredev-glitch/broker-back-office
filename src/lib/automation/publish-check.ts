@@ -1,0 +1,103 @@
+// The publish checks (spec section 3): rules that look across the whole workflow, so they run when a version is made, on a definition
+// parseDefinition(raw, "strict") has already accepted. They are never part of strict parsing: Task 9 parses every live step strictly,
+// and a cross-reference rule there would fail running workflows when a name changes. Messages are plain words, shown inline in the builder.
+// Tasks 73 and 75 add UNKNOWN_FIELD, UNKNOWN_TRIGGER and SPLIT_TOTAL.
+import { actionSpec, triggerSpec } from "./catalog";
+import { childLists, GOAL_EVENTS, type PublishError, type WorkflowDefinition, type WorkflowNode, walkNodes } from "./definition";
+import { PLACEHOLDERS, placeholderFamily, placeholderKeys } from "./placeholders";
+import { SUBJECT_TYPES, type SubjectType } from "./registry";
+
+const SUBJECT_WORDS: Record<SubjectType, string> = { contact: "a contact", opportunity: "a deal", invoice: "an invoice", appointment: "an appointment", client: "the whole business" };
+const words = (subjects: SubjectType[]) => subjects.map((subject) => SUBJECT_WORDS[subject]).join(" or ");
+
+// What every path to the next step has passed: the names of the drafts written, and of the drafts a person has approved.
+type Scope = { drafts: ReadonlySet<string>; approved: ReadonlySet<string> };
+
+const paramsOf = (node: Extract<WorkflowNode, { type: "action" }>): Record<string, unknown> => (typeof node.params === "object" && node.params !== null ? (node.params as Record<string, unknown>) : {});
+
+// The scope for the steps after `node`. A branch's, an on_fail path's or a timeout list's own steps never reach it: only what the node
+// itself does does, so an approval in one branch does not cover a send after the if/else.
+function after(node: WorkflowNode, scope: Scope): Scope {
+  if (node.type === "approval") return { ...scope, approved: new Set([...scope.approved, ...node.reviews]) };
+  if (node.type === "action" && node.kind === "ai_draft") {
+    const name = paramsOf(node).name;
+    // A new draft needs a new approval.
+    if (typeof name === "string") return { drafts: new Set([...scope.drafts, name]), approved: new Set([...scope.approved].filter((approved) => approved !== name)) };
+  }
+  return scope;
+}
+
+// Every trigger must fit the workflow's subject (settings.subject). A trigger kind that is not registered is not checked (Task 73).
+function subjectErrors(def: WorkflowDefinition): PublishError[] {
+  const specs = def.triggers.flatMap((trigger) => {
+    const spec = triggerSpec(trigger.kind);
+    return spec ? [{ id: trigger.id, subjects: spec.subjects }] : [];
+  });
+  if (!specs.length) return [];
+  const shared = specs.reduce<SubjectType[]>((common, { subjects }) => common.filter((subject) => subjects.includes(subject)), [...SUBJECT_TYPES]);
+  if (!shared.length)
+    return [{ nodeId: null, code: "SUBJECT_MISMATCH", message: "These triggers work on different kinds of records, so one workflow cannot use them together. Make a separate workflow for each." }];
+  return specs
+    .filter(({ subjects }) => !subjects.includes(def.settings.subject))
+    .map(({ id, subjects }) => ({ nodeId: id, code: "SUBJECT_MISMATCH", message: `This trigger starts a workflow for ${words(subjects)}, not for ${SUBJECT_WORDS[def.settings.subject]}.` }));
+}
+
+export function publishErrors(def: WorkflowDefinition): PublishError[] {
+  const errors: PublishError[] = [];
+  const add = (nodeId: string | null, code: string, message: string) => errors.push({ nodeId, code, message });
+
+  const order = new Map(walkNodes(def).map(({ node }, index) => [node.id, index]));
+  const callTrigger = def.triggers.some((trigger) => triggerSpec(trigger.kind)?.call);
+  // {{event.<name>}} is known only when every trigger carries it, because any one of them may start the run. A kind that is not registered carries nothing.
+  const carried = def.triggers.map((trigger) => triggerSpec(trigger.kind)?.vars ?? []);
+  const eventsKnown = new Set((carried[0] ?? []).filter((name) => carried.every((vars) => vars.includes(name))));
+
+  errors.push(...subjectErrors(def));
+
+  for (const goal of def.goals) {
+    if (!GOAL_EVENTS.includes(goal.on)) add(null, "UNKNOWN_EVENT", `The goal "${goal.on}" waits for an event that does not exist.`);
+    if ("go_to" in goal.then && !order.has(goal.then.go_to)) add(null, "GOTO_TARGET", `The goal "${goal.on}" goes to a step that does not exist.`);
+  }
+
+  function check(node: WorkflowNode, scope: Scope) {
+    if (node.type === "wait") {
+      if (node.wait.kind === "duration" && node.wait.minutes > node.max_days * 24 * 60) add(node.id, "WAIT_TOO_LONG", `This wait is longer than its limit of ${node.max_days} days.`);
+      if (node.wait.kind === "event" && !GOAL_EVENTS.includes(node.wait.event)) add(node.id, "UNKNOWN_EVENT", `This step waits for "${node.wait.event}", which is not an event a workflow can wait for.`);
+    } else if (node.type === "go_to") {
+      const target = order.get(node.target);
+      if (target === undefined || target >= (order.get(node.id) ?? 0)) add(node.id, "GOTO_TARGET", "Go back to an earlier step.");
+    } else if (node.type === "approval") {
+      if (walkNodes({ nodes: node.on_timeout }).some((inner) => inner.node.type === "action" && actionSpec(inner.node.kind)?.sends)) add(node.id, "APPROVAL_TIMEOUT_SENDS", "A timed-out approval never sends.");
+    } else if (node.type === "action") {
+      const spec = actionSpec(node.kind);
+      const params = paramsOf(node);
+      const keys = new Set((spec?.textFields ?? []).flatMap((field) => (typeof params[field] === "string" ? placeholderKeys(params[field]) : [])));
+      const unapproved: string[] = [];
+      for (const key of keys) {
+        const family = placeholderFamily(key);
+        const known =
+          Object.hasOwn(PLACEHOLDERS, key) ||
+          (family?.family === "draft" && scope.drafts.has(family.name)) ||
+          (family?.family === "event" && eventsKnown.has(family.name));
+        if (!known) add(node.id, "UNKNOWN_PLACEHOLDER", `This step uses {{${key}}}, which is not a known value.`);
+        else if (spec?.sends && family?.family === "draft" && !scope.approved.has(family.name)) unapproved.push(family.name);
+      }
+      if (unapproved.length) add(node.id, "AI_NEEDS_APPROVAL", "An AI draft must be approved before it is sent.");
+      if (spec?.sends && !node.purpose) add(node.id, "PURPOSE_MISSING", "Choose whether this message is marketing or transactional.");
+      if (callTrigger && spec?.sends === "sms") add(node.id, "CALL_TRIGGER_SMS", "Texts cannot follow a call trigger until counsel confirms it.");
+    }
+  }
+
+  function visit(list: WorkflowNode[], scope: Scope) {
+    let here = scope;
+    list.forEach((node, index) => {
+      check(node, here);
+      if ((node.type === "exit" || node.type === "go_to") && index < list.length - 1) add(node.id, "UNREACHABLE", "Nothing after this step can run.");
+      for (const [, children] of childLists(node)) visit(children, here);
+      here = after(node, here);
+    });
+  }
+  visit(def.nodes, { drafts: new Set(), approved: new Set() });
+
+  return errors;
+}

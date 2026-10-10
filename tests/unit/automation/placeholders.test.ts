@@ -1,0 +1,187 @@
+import { describe, expect, test } from "vitest";
+import { PLACEHOLDERS, type PlaceholderContext, placeholderFamily, placeholderKeys, renderText } from "@/lib/automation/placeholders";
+
+// A full context for "Northside" in America/Chicago.
+const ctx = (): PlaceholderContext => ({
+  client: { name: "Northside", timezone: "America/Chicago", booking_url: "https://northside.example/book", review_url: "https://northside.example/review" },
+  location: { phone: "(312) 555-0147", address: "12 Main St, Chicago, IL" },
+  contact: { first_name: "Ana" },
+  appointment: { starts_at: "2026-10-13T14:00:00Z" },
+  invoice: { hosted_url: "https://invoice.example/i/123" },
+  owner: { name: "Maria Lopez" },
+  drafts: {},
+  event: {},
+  vars: {},
+});
+const render = (text: string, over: Partial<PlaceholderContext> = {}) => renderText(text, { ...ctx(), ...over });
+const when = (starts_at: string, timezone: string) => render("{{appointment.when}}", { appointment: { starts_at }, client: { ...ctx().client, timezone } });
+
+describe("PLACEHOLDERS", () => {
+  test("holds exactly the spec keys", () =>
+    expect(Object.keys(PLACEHOLDERS).sort()).toEqual(
+      [
+        "appointment.when",
+        "business.address",
+        "business.booking_link",
+        "business.name",
+        "business.phone",
+        "business.review_link",
+        "business.timezone",
+        "contact.first_name",
+        "invoice.pay_link",
+        "owner.name",
+      ].sort(),
+    ));
+
+  test("every key has a label in words", () => {
+    for (const [key, { label }] of Object.entries(PLACEHOLDERS)) expect(label, key).toMatch(/^[A-Z][A-Za-z ]+$/);
+  });
+
+  test("renders every registry key", () => {
+    const expected: Record<string, string> = {
+      "business.name": "Northside",
+      "business.phone": "(312) 555-0147",
+      "business.address": "12 Main St, Chicago, IL",
+      "business.timezone": "America/Chicago",
+      "business.booking_link": "https://northside.example/book",
+      "business.review_link": "https://northside.example/review",
+      "contact.first_name": "Ana",
+      "appointment.when": "Tue, Oct 13 at 9:00 AM",
+      "invoice.pay_link": "https://invoice.example/i/123",
+      "owner.name": "Maria Lopez",
+    };
+    for (const key of Object.keys(PLACEHOLDERS)) expect(render(`{{${key}}}`), key).toEqual({ ok: true, text: expected[key] });
+  });
+});
+
+describe("renderText", () => {
+  test("an empty value fails the step with MISSING_VALUE and its key", () =>
+    expect(render("Book here: {{ business.booking_link }}", { client: { ...ctx().client, booking_url: null } })).toEqual({ ok: false, code: "MISSING_VALUE", key: "business.booking_link" }));
+
+  test("a blank first name never renders 'Hi ,'", () => {
+    expect(render("Hi {{contact.first_name}},", { contact: { first_name: "  " } }).ok).toBe(false);
+    expect(render("Hi {{contact.first_name}},", { contact: { first_name: "" } })).toEqual({ ok: false, code: "MISSING_VALUE", key: "contact.first_name" });
+    expect(render("Hi {{contact.first_name}},", { contact: { first_name: null } }).ok).toBe(false);
+    expect(render("Hi {{contact.first_name}},", { contact: null })).toEqual({ ok: false, code: "MISSING_VALUE", key: "contact.first_name" });
+  });
+
+  test("every record can be absent: the value is missing, nothing throws", () => {
+    const empty = { location: null, contact: null, appointment: null, invoice: null, owner: null };
+    for (const key of ["business.phone", "business.address", "contact.first_name", "appointment.when", "invoice.pay_link", "owner.name"])
+      expect(render(`{{${key}}}`, empty), key).toEqual({ ok: false, code: "MISSING_VALUE", key });
+  });
+
+  test("the author's text is rendered as typed, apart from the placeholders", () =>
+    expect(render("  Hi {{ contact.first_name }},\n\n{{business.name}}  \n")).toEqual({ ok: true, text: "  Hi Ana,\n\nNorthside  \n" }));
+
+  test("text with no placeholder comes back untouched, and a value is not read as a replacement pattern", () => {
+    expect(render("No placeholders {single} here")).toEqual({ ok: true, text: "No placeholders {single} here" });
+    expect(render("{{owner.name}}", { owner: { name: "A$&B$1" } })).toEqual({ ok: true, text: "A$&B$1" });
+  });
+
+  test("a value is substituted as it is: only a blank value is missing", () => expect(render("[{{contact.first_name}}]", { contact: { first_name: " Ana " } })).toEqual({ ok: true, text: "[ Ana ]" }));
+
+  test("an unknown key is UNKNOWN_PLACEHOLDER", () => {
+    expect(render("Hi {{contact.nickname}}")).toEqual({ ok: false, code: "UNKNOWN_PLACEHOLDER", key: "contact.nickname" });
+    expect(render("{{}}")).toEqual({ ok: false, code: "UNKNOWN_PLACEHOLDER", key: "" });
+    expect(render("{{Business.Name}}")).toEqual({ ok: false, code: "UNKNOWN_PLACEHOLDER", key: "Business.Name" });
+  });
+
+  test("a key from Object.prototype is not a placeholder", () => {
+    for (const key of ["constructor", "toString", "__proto__", "draft.constructor", "event.__proto__"]) {
+      const r = render(`{{${key}}}`);
+      expect(r.ok, key).toBe(false);
+    }
+    expect(render("{{constructor}}")).toEqual({ ok: false, code: "UNKNOWN_PLACEHOLDER", key: "constructor" });
+  });
+
+  test("the first problem in the text is the one reported", () =>
+    expect(render("{{owner.name}} {{business.phone}} {{nope}}", { location: null })).toEqual({ ok: false, code: "MISSING_VALUE", key: "business.phone" }));
+
+  test("business.address and business.phone come from the first location", () =>
+    expect(render("{{business.phone}} / {{business.address}}", { location: { phone: "555-0100", address: "1 Elm St" } })).toEqual({ ok: true, text: "555-0100 / 1 Elm St" }));
+
+  describe("appointment.when", () => {
+    test("is local time in the client's zone", () =>
+      expect(render("{{appointment.when}}", { appointment: { starts_at: "2026-10-13T14:00:00Z" } })).toEqual({ ok: true, text: "Tue, Oct 13 at 9:00 AM" }));
+
+    test("follows daylight saving: the same clock time in winter is one hour later in UTC", () => {
+      expect(when("2026-12-01T15:00:00Z", "America/Chicago")).toEqual({ ok: true, text: "Tue, Dec 1 at 9:00 AM" });
+      expect(when("2026-12-01T14:00:00Z", "America/Chicago")).toEqual({ ok: true, text: "Tue, Dec 1 at 8:00 AM" });
+    });
+
+    test("takes the date from the client's zone, not UTC", () => expect(when("2026-10-13T03:00:00Z", "America/Chicago")).toEqual({ ok: true, text: "Mon, Oct 12 at 10:00 PM" }));
+
+    test("keeps the minutes of a half-hour zone, and reads noon and midnight", () => {
+      expect(when("2026-10-13T14:00:00Z", "Asia/Kolkata")).toEqual({ ok: true, text: "Tue, Oct 13 at 7:30 PM" });
+      expect(when("2026-10-13T17:00:00Z", "America/Chicago")).toEqual({ ok: true, text: "Tue, Oct 13 at 12:00 PM" });
+      expect(when("2026-10-13T05:05:00Z", "America/Chicago")).toEqual({ ok: true, text: "Tue, Oct 13 at 12:05 AM" });
+    });
+
+    test("uses a plain space before AM or PM, whatever the runtime's locale data says", () => {
+      const r = when("2026-10-13T14:00:00Z", "America/Chicago");
+      expect(r.ok && r.text).toBe("Tue, Oct 13 at 9:00 AM");
+      expect(r.ok && / | /.test(r.text)).toBe(false);
+    });
+
+    test("a date that cannot be read, or a time zone that does not exist, is a missing value", () => {
+      expect(when("not a date", "America/Chicago")).toEqual({ ok: false, code: "MISSING_VALUE", key: "appointment.when" });
+      expect(when("2026-10-13T14:00:00Z", "Mars/Olympus")).toEqual({ ok: false, code: "MISSING_VALUE", key: "appointment.when" });
+    });
+  });
+
+  describe("invoice.pay_link", () => {
+    test("is the hosted invoice link", () => expect(render("{{invoice.pay_link}}")).toEqual({ ok: true, text: "https://invoice.example/i/123" }));
+
+    test("is the link an earlier step made when there is one (vars.pay_link)", () =>
+      expect(render("{{invoice.pay_link}}", { vars: { pay_link: "https://pay.example/l/abc" } })).toEqual({ ok: true, text: "https://pay.example/l/abc" }));
+
+    test("is missing when neither exists", () =>
+      expect(render("{{invoice.pay_link}}", { invoice: { hosted_url: null } })).toEqual({ ok: false, code: "MISSING_VALUE", key: "invoice.pay_link" }));
+  });
+
+  describe("draft.<name> and event.<name>", () => {
+    test("draft.<name> is an earlier AI step's text", () => expect(render("{{draft.reply}}", { drafts: { reply: "Thanks for the kind words!" } })).toEqual({ ok: true, text: "Thanks for the kind words!" }));
+
+    test("event.<name> is a value the trigger's event carried", () => expect(render("{{event.amount}}", { event: { amount: "$120.00" } })).toEqual({ ok: true, text: "$120.00" }));
+
+    test("a name the context does not hold is a missing value, a blank one too", () => {
+      expect(render("{{draft.reply}}")).toEqual({ ok: false, code: "MISSING_VALUE", key: "draft.reply" });
+      expect(render("{{event.amount}}", { event: { amount: " " } })).toEqual({ ok: false, code: "MISSING_VALUE", key: "event.amount" });
+    });
+
+    test("a family with no name is an unknown key, and draft values do not answer for event keys", () => {
+      expect(render("{{draft.}}", { drafts: { "": "x" } })).toEqual({ ok: false, code: "UNKNOWN_PLACEHOLDER", key: "draft." });
+      expect(render("{{event.reply}}", { drafts: { reply: "x" } })).toEqual({ ok: false, code: "MISSING_VALUE", key: "event.reply" });
+    });
+  });
+});
+
+describe("placeholderKeys", () => {
+  test("lists the keys in the text, whitespace inside the braces allowed, each once in the order first seen", () =>
+    expect(placeholderKeys("Hi {{contact.first_name}}, {{ business.name }} {{business.phone}} {{  contact.first_name  }}")).toEqual(["contact.first_name", "business.name", "business.phone"]));
+
+  test("finds nothing in text without placeholders", () => {
+    expect(placeholderKeys("")).toEqual([]);
+    expect(placeholderKeys("Call {us} or {{ us")).toEqual([]);
+  });
+
+  test("a malformed placeholder is still listed, so it can be refused", () => expect(placeholderKeys("a {{}} b {{ }} c {{two words}}")).toEqual(["", "two words"]));
+
+  test("is stateless between calls", () => {
+    expect(placeholderKeys("{{a}}")).toEqual(["a"]);
+    expect(placeholderKeys("{{a}}")).toEqual(["a"]);
+  });
+});
+
+describe("placeholderFamily", () => {
+  test("names the family and the name of a draft or event key", () => {
+    expect(placeholderFamily("draft.reply")).toEqual({ family: "draft", name: "reply" });
+    expect(placeholderFamily("event.invoice_number")).toEqual({ family: "event", name: "invoice_number" });
+    expect(placeholderFamily("event.review.rating")).toEqual({ family: "event", name: "review.rating" });
+  });
+
+  test("is null for anything else", () => {
+    for (const key of ["business.name", "draft", "draft.", "drafts.x", "Draft.x", ""]) expect(placeholderFamily(key), key).toBeNull();
+  });
+});
