@@ -1,0 +1,16 @@
+## Screens seen in Chrome on 2026-10-10 (read only; nothing changed)
+- **Board:**
+  - Pipeline picker, deal count, and a board/list toggle.
+  - Import and Add opportunity.
+  - Saved views ("Open opportunities", plus a new view).
+  - Advanced filters, Sort, Search, and Manage fields (which card fields show).
+  - Each column header shows the deal count and the $ total.
+- **Pipelines list:**
+  - Rows can be dragged to reorder. Columns: name, total stages, updated on. Search, Create pipeline, paging.
+  - Row actions: Edit, Duplicate, Manage permissions, Copy link, Move to position, Delete.
+- **Pipeline editor:**
+  - The name can be renamed inline.
+  - Tabs: Stages and Smart tags.
+  - "Use opportunity-level probability" toggle.
+  - Display colours: none, coloured dot, or background tint.
+  - Stage rows are dragged to reorder. Each row has a name, a probability %, "Show in reports" (funnel and/or pie), and Remove stage. Add stage and search stages.
