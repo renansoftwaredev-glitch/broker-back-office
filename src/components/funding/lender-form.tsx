@@ -1,0 +1,248 @@
+"use client";
+
+import { Archive, CircleCheck, CircleDashed, CirclePause, Hourglass, type LucideIcon } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { type FormEvent, useState } from "react";
+import { AppLink } from "@/components/app-link";
+import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
+import { Button } from "@/components/ui/button";
+import { useSubmit } from "@/components/use-submit";
+import { type LenderInput, loadLenderDirectory, saveLender, setLenderStatus } from "@/lib/actions/lenders";
+import { LENDER_CLASS_LABELS } from "@/lib/funding/authorizations";
+import {
+  CHANNEL_LABELS, CHANNELS, CREDENTIALS_HINT, LENDER_CLASSES, LENDER_STATUSES, type LenderClass, type LenderListRow, lenderListWords, lenderStatusWords,
+  STATUS_BUTTONS,
+} from "@/lib/funding/lenders";
+import type { LenderStatus } from "@/lib/funding/match";
+
+// The lenders list, the lender form, the status buttons and the directory load of the lender screens (Funding Task 21). Every code shows
+// in words (carry 3); each form says its result in a status line, and a failure shows under the form or under the field it names.
+
+const STATUS_ICONS: Record<LenderStatus, LucideIcon> = { prospect: CircleDashed, applying: Hourglass, active: CircleCheck, paused: CirclePause, offboarded: Archive };
+
+// A lender's status: its icon (decorative) and its words.
+export function LenderStatusText({ status, hasActiveAgreement }: { status: LenderStatus; hasActiveAgreement: boolean }) {
+  const Icon = STATUS_ICONS[status];
+  return (
+    <span className="inline-flex items-start gap-1.5">
+      <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+      {lenderStatusWords(status, hasActiveAgreement)}
+    </span>
+  );
+}
+
+// The client's lenders: name, kind, status, channel, turn time and whether an agreement is active.
+export function LendersTable({ clientId, lenders }: { clientId: number; lenders: LenderListRow[] }) {
+  if (lenders.length === 0) return <p className="meta">No lenders yet.</p>;
+  return (
+    <div className="-mx-2 overflow-x-auto [&_.data-table_:is(th,td)]:px-2">
+      <table className="data-table">
+        <caption className="sr-only">Lenders</caption>
+        <thead>
+          <tr>
+            {["Lender", "Kind of lender", "Status", "Channel", "Turn time", "Active agreement"].map((heading) => (
+              <th key={heading} scope="col">
+                {heading}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {lenders.map((l) => {
+            const words = lenderListWords(l);
+            return (
+              <tr key={l.id}>
+                <th scope="row" className="font-normal [overflow-wrap:anywhere]">
+                  <AppLink href={`/clients/${clientId}/funding/lenders/${l.id}`}>{l.name}</AppLink>
+                </th>
+                <td>{words.kind}</td>
+                <td>
+                  <LenderStatusText status={l.status} hasActiveAgreement={l.hasActiveAgreement} />
+                </td>
+                <td>{words.channel}</td>
+                <td>{words.turnTime}</td>
+                <td>{words.agreement}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// Loads the program directory into the client (owners and admins). Only what is missing is added.
+export function LoadLenderDirectory({ clientId }: { clientId: number }) {
+  const router = useRouter();
+  const { busy, error, submit } = useSubmit();
+  const [status, setStatus] = useState("");
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setStatus("");
+    const result = await submit(() => loadLenderDirectory({ client_id: clientId }));
+    if (!result) return;
+    setStatus(`${result.added} added; ${result.kept} already loaded, left as they are.`);
+    router.refresh();
+  }
+
+  return (
+    <form method="post" onSubmit={onSubmit} className="flex flex-col gap-2">
+      <p className="meta max-w-prose">Adds each program of the lender research as a lender you have not applied to yet, with the criteria the research states and their sources.</p>
+      <div>
+        <Button type="submit" variant="outline" disabled={busy}>
+          Load the programs from the research
+        </Button>
+      </div>
+      <FormError id="load-lenders-error" message={error} />
+      <p role="status" className="min-h-5 text-sm">
+        {status}
+      </p>
+    </form>
+  );
+}
+
+export type LenderValues = Omit<LenderInput, "client_id" | "id" | "class"> & { id: number; class: LenderClass };
+export type ContactOption = { id: number; name: string };
+
+const contactId = (raw: string) => (raw === "" ? null : Number(raw));
+
+// Adds a lender, or saves one (`lender`). The manager and backup are the client's contacts tagged lender_contact.
+export function LenderForm({ clientId, lender: l, contacts }: { clientId: number; lender: LenderValues | null; contacts: ContactOption[] }) {
+  const router = useRouter();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const [status, setStatus] = useState("");
+  const p = l ? `lender-${l.id}-` : "lender-new-";
+  const field = (name: string) => ({ id: `${p}${name}`, error: fieldErrors[name] ?? null });
+  const contactHint = contacts.length === 0 ? "Tag a contact lender_contact to choose them here." : "Contacts tagged lender_contact";
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const text = (name: string) => String(data.get(`${p}${name}`) ?? "");
+    setStatus("");
+    const saved = await submit(() =>
+      saveLender({
+        client_id: clientId,
+        ...(l ? { id: l.id } : {}),
+        name: text("name"),
+        class: text("class") as LenderClass,
+        channel: text("channel"),
+        portal_url: text("portal_url"),
+        credentials_location: text("credentials_location"),
+        support_desk: text("support_desk"),
+        turn_time_hours: text("turn_time_hours"),
+        turn_time_source: text("turn_time_source"),
+        bans_double_funding: text("bans_double_funding") as LenderInput["bans_double_funding"],
+        conduct_notes: text("conduct_notes"),
+        next_review_on: text("next_review_on"),
+        manager_contact_id: contactId(text("manager_contact_id")),
+        backup_contact_id: contactId(text("backup_contact_id")),
+      }),
+    );
+    if (!saved) return;
+    if (!l) form.reset();
+    setStatus(l ? "Saved the lender." : `Added ${text("name").trim()}. It starts as not applied yet.`);
+    router.refresh();
+  }
+
+  const contactSelect = (name: "manager_contact_id" | "backup_contact_id", label: string) => (
+    <SelectField label={label} {...field(name)} defaultValue={l?.[name] ?? ""} hint={contactHint}>
+      <option value="">None</option>
+      {contacts.map((c) => (
+        <option key={c.id} value={c.id}>
+          {c.name}
+        </option>
+      ))}
+    </SelectField>
+  );
+
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <TextField label="Lender name" {...field("name")} defaultValue={l?.name ?? ""} maxLength={120} autoComplete="off" />
+        <SelectField label="Kind of lender" {...field("class")} defaultValue={l?.class ?? ""}>
+          <option value="" disabled>
+            Choose a kind
+          </option>
+          {LENDER_CLASSES.map((cls) => (
+            <option key={cls} value={cls}>
+              {LENDER_CLASS_LABELS[cls]}
+            </option>
+          ))}
+        </SelectField>
+        {contactSelect("manager_contact_id", "Partner manager")}
+        {contactSelect("backup_contact_id", "Backup contact")}
+        <SelectField label="Submission channel" {...field("channel")} defaultValue={l?.channel ?? ""}>
+          <option value="">Not stated</option>
+          {CHANNELS.map((c) => (
+            <option key={c} value={c}>
+              {CHANNEL_LABELS[c]}
+            </option>
+          ))}
+        </SelectField>
+        <TextField label="Portal address" type="url" {...field("portal_url")} defaultValue={l?.portal_url ?? ""} maxLength={500} hint="Starts with https://" />
+        <TextField label="Login kept in" {...field("credentials_location")} defaultValue={l?.credentials_location ?? ""} maxLength={200} hint={CREDENTIALS_HINT} autoComplete="off" />
+        <TextField label="Support desk" {...field("support_desk")} defaultValue={l?.support_desk ?? ""} maxLength={500} hint="Phone or email of the lender's broker support" />
+        <TextField label="Turn time in hours" inputMode="numeric" {...field("turn_time_hours")} defaultValue={l?.turn_time_hours ?? ""} hint="As the lender states it; leave blank if not stated" />
+        <TextField label="Where the turn time comes from" {...field("turn_time_source")} defaultValue={l?.turn_time_source ?? ""} maxLength={500} />
+        <SelectField label="Bans double funding" {...field("bans_double_funding")} defaultValue={l?.bans_double_funding ?? ""}>
+          <option value="">Not stated</option>
+          <option value="yes">Yes</option>
+          <option value="no">No</option>
+        </SelectField>
+        <TextField label="Next review on" type="date" {...field("next_review_on")} defaultValue={l?.next_review_on ?? ""} />
+      </div>
+      <TextAreaField label="Conduct notes" {...field("conduct_notes")} defaultValue={l?.conduct_notes ?? ""} maxLength={4000} hint="The lender's conduct rules, such as no stacking" />
+      <FormError id={`${p}error`} message={error} />
+      <p role="status" className="min-h-5 text-sm">
+        {status}
+      </p>
+      <div>
+        <Button type="submit" disabled={busy}>
+          {l ? "Save lender" : "Add lender"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+// The status buttons: every status but the current one, each saying what it does. Staff pause or offboard a lender; nobody deletes one
+// here (FR39).
+export function LenderStatusButtons({ lenderId, status }: { lenderId: number; status: LenderStatus }) {
+  const router = useRouter();
+  const { busy, error, submit } = useSubmit();
+  const [result, setResult] = useState("");
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const next = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") as LenderStatus | null;
+    if (!next) return;
+    setResult("");
+    if (!(await submit(() => setLenderStatus({ id: lenderId, status: next })))) return;
+    setResult("Status changed.");
+    router.refresh();
+  }
+
+  return (
+    <form method="post" onSubmit={onSubmit} className="flex flex-col gap-3">
+      <ul className="flex flex-col gap-3">
+        {LENDER_STATUSES.filter((s) => s !== status).map((s) => (
+          <li key={s} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <Button type="submit" name="status" value={s} variant={s === "paused" || s === "offboarded" ? "default" : "outline"} disabled={busy} aria-describedby={`status-${s}-effect`}>
+              {STATUS_BUTTONS[s].button}
+            </Button>
+            <span id={`status-${s}-effect`} className="text-sm text-muted-foreground">
+              {STATUS_BUTTONS[s].effect}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <FormError id="lender-status-error" message={error} />
+      <p role="status" className="min-h-5 text-sm">
+        {result}
+      </p>
+    </form>
+  );
+}

@@ -1,8 +1,8 @@
 import { cityOf } from "@/lib/time";
 
-// What the app shell (sidebar, top bar) needs to know about a client. `pack` reads "HVAC pack v1". `demo`: the client's agency is the
-// demo workspace (agencies.is_demo).
-export type SidebarClient = { id: number; name: string; city: string; pack: string | null; demo: boolean };
+// What the app shell (sidebar, top bar) needs to know about a client. `pack` reads "HVAC pack v1"; `packKey` is the pack's key
+// ("funding" shows the Lenders link). `demo`: the client's agency is the demo workspace (agencies.is_demo).
+export type SidebarClient = { id: number; name: string; city: string; pack: string | null; packKey: string | null; demo: boolean };
 
 // `agencies` is the `agencies(is_demo)` embed of the client list read (src/lib/data/load.ts): an object, or a list in the generated types.
 type ClientRow = {
@@ -23,6 +23,7 @@ export function toSidebarClients(clients: ClientRow[], packs: { key: string; nam
     name: client.name,
     city: cityOf(client.timezone),
     pack: client.pack_key ? `${names.get(client.pack_key) ?? client.pack_key} pack${client.pack_version ? ` v${client.pack_version}` : ""}` : null,
+    packKey: client.pack_key,
     demo: [client.agencies ?? []].flat().some((agency) => agency.is_demo),
   }));
 }

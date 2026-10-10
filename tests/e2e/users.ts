@@ -631,6 +631,54 @@ export async function expireDocumentLink(token: string): Promise<void> {
   must(await adminClient().from("document_links").update({ expires_at: past }).eq("token_hash", tokenHash(token)).select("id").single(), "expire the link");
 }
 
+// ---- lenders (Funding Task 21)
+
+// Two fictional lenders of a funding client, each with criteria sourced "Demo data, not a real lender": "Example Capital (Demo)", active,
+// with an agreement (signed Oct 1, 2026; 30 days' notice, section 4.2; every other term not stated) and a 3% commission rule on its
+// merchant cash advances; and "Sample Funding (Demo)", paused, which bans double funding and states no turn time. Service role: a status is
+// written at insert (lender_set_status changes it afterwards). Returns the two lenders' ids.
+export async function seedFundingLenders(clientId: number): Promise<{ active: number; paused: number }> {
+  const admin = adminClient();
+  const demo = { source: "Demo data, not a real lender", verified_on: "2026-10-01" };
+  const lenders = must(
+    await admin
+      .from("lenders")
+      .insert([
+        {
+          client_id: clientId, name: "Example Capital (Demo)", class: "mca", status: "active", channel: "portal", portal_url: "https://portal.example.com",
+          credentials_location: "Agency password manager, entry Example Capital", turn_time_hours: 24, turn_time_source: "Demo data, not a real lender",
+        },
+        { client_id: clientId, name: "Sample Funding (Demo)", class: "term", status: "paused", bans_double_funding: true },
+      ])
+      .select("id, name"),
+    "make the lenders",
+  );
+  const active = lenders.find((l) => l.name === "Example Capital (Demo)")!.id;
+  const paused = lenders.find((l) => l.name === "Sample Funding (Demo)")!.id;
+  must(
+    await admin
+      .from("lender_criteria")
+      .insert([
+        { client_id: clientId, lender_id: active, product: "Merchant cash advance", min_months: 6, min_avg_deposits_cents: 1_500_000, sources: { min_months: demo, min_avg_deposits_cents: demo } },
+        { client_id: clientId, lender_id: paused, product: "Term loan", min_months: 24, min_score: 650, sources: { min_months: demo, min_score: demo } },
+      ])
+      .select("id"),
+    "enter the criteria",
+  );
+  const agreement = must(
+    await admin.from("lender_agreements").insert({ client_id: clientId, lender_id: active, signed_on: "2026-10-01", notice_days: 30, section_refs: { notice_days: "4.2" } }).select("id").single(),
+    "record the agreement",
+  );
+  must(
+    await admin
+      .from("lender_commission_rules")
+      .insert({ client_id: clientId, agreement_id: agreement.id, product: "Merchant cash advance", rate_bp: 300, basis: "funded_amount" })
+      .select("id"),
+    "add the commission rule",
+  );
+  return { active, paused };
+}
+
 // ---- local mail catcher (Mailpit, same API on the Inbucket port)
 
 const mailUrl = () => process.env.MAILPIT_URL ?? "http://127.0.0.1:54324";

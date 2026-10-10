@@ -2,8 +2,8 @@ import { describe, expect, it, test } from "vitest";
 import { clientIdIn, currentClient, monogram, showDemoBadge, type SidebarClient, toSidebarClients } from "@/lib/shell";
 
 const clients: SidebarClient[] = [
-  { id: 4, name: "Smith Heating", city: "Chicago", pack: "HVAC pack v1", demo: false },
-  { id: 12, name: "Acme", city: "New York", pack: null, demo: false },
+  { id: 4, name: "Smith Heating", city: "Chicago", pack: "HVAC pack v1", packKey: "hvac", demo: false },
+  { id: 12, name: "Acme", city: "New York", pack: null, packKey: null, demo: false },
 ];
 
 describe("toSidebarClients", () => {
@@ -15,10 +15,10 @@ describe("toSidebarClients", () => {
   const row = { id: 1, name: "A", timezone: "America/Chicago", pack_key: "hvac" as string | null, pack_version: 2 as number | null };
 
   it("names the city from the time zone and the pack from the newest version's name", () => {
-    expect(toSidebarClients([row], packs)).toEqual([{ id: 1, name: "A", city: "Chicago", pack: "HVAC pack v2", demo: false }]);
+    expect(toSidebarClients([row], packs)).toEqual([{ id: 1, name: "A", city: "Chicago", pack: "HVAC pack v2", packKey: "hvac", demo: false }]);
   });
   it("has no pack for a client without one, and falls back to the key for a pack that is not listed", () => {
-    expect(toSidebarClients([{ ...row, pack_key: null, pack_version: null }], packs)[0]!.pack).toBeNull();
+    expect(toSidebarClients([{ ...row, pack_key: null, pack_version: null }], packs)[0]).toMatchObject({ pack: null, packKey: null });
     expect(toSidebarClients([{ ...row, pack_key: "roofing", pack_version: 1 }], packs)[0]!.pack).toBe("roofing pack v1");
   });
   it("marks a client of a demo agency, whether the embed arrives as an object or a list", () => {
@@ -61,8 +61,8 @@ describe("monogram", () => {
 });
 
 describe("showDemoBadge", () => {
-  const demo = (id: number): SidebarClient => ({ id, name: `Demo ${id}`, city: "Chicago", pack: null, demo: true });
-  const real = (id: number): SidebarClient => ({ id, name: `Real ${id}`, city: "Chicago", pack: null, demo: false });
+  const demo = (id: number): SidebarClient => ({ id, name: `Demo ${id}`, city: "Chicago", pack: null, packKey: null, demo: true });
+  const real = (id: number): SidebarClient => ({ id, name: `Real ${id}`, city: "Chicago", pack: null, packKey: null, demo: false });
 
   test("on a client's page it follows that client's agency", () => {
     expect(showDemoBadge("/clients/1/contacts", [demo(1)])).toBe(true);

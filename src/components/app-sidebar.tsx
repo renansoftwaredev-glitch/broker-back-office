@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  Building2, Check, ChevronsUpDown, Gauge, Landmark, LayoutDashboard, ListChecks, type LucideIcon, Package, ScrollText, Settings, ShieldAlert, SquareKanban, Tags,
+  Building2, Check, ChevronsUpDown, Gauge, HandCoins, Landmark, LayoutDashboard, ListChecks, type LucideIcon, Package, ScrollText, Settings, ShieldAlert, SquareKanban, Tags,
   UserCog, Users,
 } from "lucide-react";
 import Image from "next/image";
@@ -56,6 +56,8 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
           { href: base, label: "Dashboard", icon: LayoutDashboard, current: mark(base) },
           { href: `${base}/contacts`, label: "Contacts", icon: Users, current: mark(`${base}/contacts`, true) },
           { href: `${base}/pipelines`, label: "Pipelines", icon: SquareKanban, current: mark(`${base}/pipelines`, true) },
+          // a funding client's lenders (Funding Task 21); not on credit-repair or any other pack
+          ...(client?.packKey === "funding" ? [{ href: `${base}/funding/lenders`, label: "Lenders", icon: HandCoins, current: mark(`${base}/funding/lenders`, true) }] : []),
           {
             href: `${base}/settings/locations`,
             label: "Settings",

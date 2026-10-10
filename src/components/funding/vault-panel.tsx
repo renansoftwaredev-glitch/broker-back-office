@@ -38,6 +38,7 @@ export function VaultPanel({
   documents,
   values,
   canOpen,
+  classes,
 }: {
   clientId: number;
   contactId: number | null;
@@ -45,6 +46,7 @@ export function VaultPanel({
   documents: VaultDocumentRow[];
   values?: VaultValueRow[]; // left out on a deal: numbers belong to the contact
   canOpen: boolean;
+  classes?: readonly VaultClass[]; // the document types an upload offers (all by default)
 }) {
   const [item, setItem] = useState<VaultItem | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -98,7 +100,7 @@ export function VaultPanel({
         </div>
       )}
       <Collapsible flat title="Upload a document">
-        <VaultUpload clientId={clientId} contactId={contactId} opportunityId={opportunityId} />
+        <VaultUpload clientId={clientId} contactId={contactId} opportunityId={opportunityId} classes={classes} />
       </Collapsible>
 
       {values && (

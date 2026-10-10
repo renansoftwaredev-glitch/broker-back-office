@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(84);
+select plan(104);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -260,6 +260,39 @@ select throws_ok($$update broker_profiles set phone = '555-1234'$$, '23514', nul
 select throws_ok($$update broker_profiles set trade_references = '[{"name": "A lender", "note": "SSN 123-45-6789"}]'$$, 'CR020', null,
   'an SSN typed into a trade reference is refused (CR020; fix round 1, M6)');
 
+-- ---------------------------------------------------------------- Task 21: a lender's status changes only through lender_set_status
+-- Staff pause or offboard a lender (FR39); the change is audited with the status only. The fixture lender l is active.
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+
+select lives_ok($$select lender_set_status((select l from fx), 'paused')$$, 'staff pause a lender');
+select is((select status from lenders where id = (select l from fx)), 'paused', 'the lender is paused');
+select isnt(coalesce(current_setting('trifecta.lender_status', true), ''), 'on', 'the switch is off again once the status is set');
+select throws_ok($$update lenders set status = 'active' where id = (select l from fx)$$, '42501', null, 'status changes only through lender_set_status');
+select lives_ok($$update lenders set conduct_notes = 'Paused while its portal is down', status = status where id = (select l from fx)$$,
+  'other columns still change directly, and naming the same status is no change');
+select throws_ok($$select lender_set_status((select l from fx), 'closed')$$, '22023', null, 'a status outside the list is refused');
+select throws_ok($$select lender_set_status((select l from fx), null)$$, '22023', null, 'and so is no status');
+select lives_ok($$select lender_set_status((select l from fx), 'paused')$$, 'setting the status it already has is accepted');
+reset role;
+select is((select action || ':' || (after ->> 'status') from audit_log order by id desc limit 1), 'lender.status_changed:paused', 'the status change is audited');
+select is((select array[before::text, after::text, object_type, object_id, actor_user_id::text, client_id::text]
+           from audit_log where action = 'lender.status_changed'),
+  array['{"status": "active"}', '{"status": "paused"}', 'lender', (select l from fx)::text, '44444444-4444-4444-4444-444444444444', (select a from fx)::text],
+  'once, with the status alone before and after, the lender, the actor and the client (an unchanged status writes no row)');
+
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal1'); end $$;
+select throws_ok($$select lender_set_status((select l from fx), 'active')$$, '42501', null, 'without MFA staff cannot change a status');
+do $$ begin perform pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2'); end $$;
+select throws_ok($$select lender_set_status((select l from fx), 'active')$$, '42501', 'client not found',
+  'the other agency''s owner cannot change A''s lender');
+select throws_ok($$select lender_set_status(999999999, 'active')$$, '42501', 'client not found', 'and gets the same answer for a lender that does not exist');
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select throws_ok($$update lenders set status = 'active' where id = (select l from fx)$$, '42501', null, 'nor does an owner change it directly');
+select lives_ok($$select lender_set_status((select l from fx), 'active')$$, 'the owner makes it active again');
+select is((select status from lenders where id = (select l from fx)), 'active', 'and it is active');
+reset role;
+select throws_ok($$update lenders set status = 'offboarded' where id = (select l from fx)$$, '42501', null, 'not even the superuser skips the function');
+
 -- ---------------------------------------------------------------- fix round 1, M4: only owners and admins delete a lender or an agreement
 do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
 
@@ -307,6 +340,19 @@ select is(array(select g.col from (select c.relname || '.' || substring(pg_get_t
   'every listed free-text column refuses a sensitive number');
 select is((select proparallel from pg_proc where oid = 'public.lender_criteria_sourced(jsonb, jsonb)'::regprocedure), 'u'::"char",
   'the source check is parallel unsafe: it opens a subtransaction (fix round 1, M7)');
+-- Task 21
+select ok((select p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig @> array['search_path=""']
+                  and not has_function_privilege('anon', p.oid, 'execute') and has_function_privilege('authenticated', p.oid, 'execute')
+           from pg_proc p where p.oid = 'public.lender_set_status(bigint, text)'::regprocedure),
+  'lender_set_status is a postgres-owned definer with an empty search_path, executable by members and not by anon');
+select ok((select p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig @> array['search_path=""']
+                  and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')
+                  and not has_function_privilege('service_role', p.oid, 'execute')
+           from pg_proc p where p.oid = 'private.lenders_status_guard()'::regprocedure),
+  'the status guard is a postgres-owned definer trigger function that no API role may call (FC1)');
+select is((select pg_get_triggerdef(t.oid) ~ 'BEFORE UPDATE OF status ON public\.lenders FOR EACH ROW' from pg_trigger t
+           where t.tgrelid = 'public.lenders'::regclass and t.tgfoid = 'private.lenders_status_guard()'::regprocedure),
+  true, 'it runs before every update of a lender''s status');
 
 select * from finish();
 rollback;

@@ -1302,6 +1302,9 @@ isOneToOne: false
 "lender_criteria_sourced":
 { Args: { "p_sources": Json,"p_stated": Json }; Returns: boolean
                            },
+"lender_set_status":
+{ Args: { "p_lender_id": number,"p_status": string }; Returns: undefined
+                           },
 "link_authorize":
 { Args: { "p_client_id": number,"p_ip": string,"p_request_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: number
                            },

@@ -28,8 +28,18 @@ async function fileType(file: File, cls: string): Promise<string | null> {
 
 // Uploads a file to the vault: the server issues a data key for a new row, the browser seals the file with it (bound to that row, ruling
 // FR19) and sends the sealed bytes straight to Storage with the signed upload token, then the server checks it arrived. The file's own
-// name is never sent: the vault names it by its type and a number.
-export function VaultUpload({ clientId, contactId, opportunityId }: { clientId: number; contactId: number | null; opportunityId: number | null }) {
+// name is never sent: the vault names it by its type and a number. `classes` narrows the types offered (with one, it is chosen already).
+export function VaultUpload({
+  clientId,
+  contactId,
+  opportunityId,
+  classes = VAULT_CLASSES,
+}: {
+  clientId: number;
+  contactId: number | null;
+  opportunityId: number | null;
+  classes?: readonly VaultClass[];
+}) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   const [busy, setBusy] = useState(false);
@@ -97,11 +107,11 @@ export function VaultUpload({ clientId, contactId, opportunityId }: { clientId: 
 
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
-      <SelectField label="Document type" id="vault_class" defaultValue="" error={fieldErrors.vault_class}>
+      <SelectField label="Document type" id="vault_class" defaultValue={classes.length === 1 ? classes[0] : ""} error={fieldErrors.vault_class}>
         <option value="" disabled>
           Choose a type
         </option>
-        {VAULT_CLASSES.map((cls) => (
+        {classes.map((cls) => (
           <option key={cls} value={cls}>
             {CLASS_LABELS[cls]}
           </option>

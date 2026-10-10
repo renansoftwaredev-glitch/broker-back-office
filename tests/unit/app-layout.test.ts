@@ -56,7 +56,7 @@ test("a failed pack read keeps the clients and names their packs by key", async 
   read.clients = { data: [{ id: 3, name: "Acme", timezone: "America/Chicago", pack_key: "hvac", pack_version: 1, status: "active" }], error: null };
   read.packs = { data: [], error: { code: "XX000", message: "boom" } };
   const tree = await AppLayout({ children: "page" });
-  expect(find(tree, AppSidebar)?.props.clients).toEqual([{ id: 3, name: "Acme", city: "Chicago", pack: "hvac pack v1", demo: false }]);
+  expect(find(tree, AppSidebar)?.props.clients).toEqual([{ id: 3, name: "Acme", city: "Chicago", pack: "hvac pack v1", packKey: "hvac", demo: false }]);
 });
 
 test("with both reads working, nothing is logged and the clients come with their pack names", async () => {
@@ -64,7 +64,7 @@ test("with both reads working, nothing is logged and the clients come with their
   read.clients = { data: [{ id: 3, name: "Acme", timezone: "America/Chicago", pack_key: "hvac", pack_version: 1, status: "active" }], error: null };
   read.packs = { data: [{ key: "hvac", name: "HVAC" }], error: null };
   const tree = await AppLayout({ children: "page" });
-  expect(find(tree, AppSidebar)?.props.clients).toEqual([{ id: 3, name: "Acme", city: "Chicago", pack: "HVAC pack v1", demo: false }]);
+  expect(find(tree, AppSidebar)?.props.clients).toEqual([{ id: 3, name: "Acme", city: "Chicago", pack: "HVAC pack v1", packKey: "hvac", demo: false }]);
   expect(log).not.toHaveBeenCalled();
 });
 

@@ -1,0 +1,219 @@
+import { notFound } from "next/navigation";
+import { AppLink } from "@/components/app-link";
+import { Collapsible } from "@/components/collapsible";
+import { Details, Section } from "@/components/contact-sections";
+import { AgreementForm, type AgreementRow, AgreementTermsList } from "@/components/funding/agreement-form";
+import { CommissionRules } from "@/components/funding/commission-rules";
+import { type CriteriaRow, CriteriaPanel } from "@/components/funding/criteria-form";
+import { type ContactOption, LenderForm, LenderStatusButtons, LenderStatusText } from "@/components/funding/lender-form";
+import { VaultPanel } from "@/components/funding/vault-panel";
+import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
+import { getClientTeam } from "@/lib/data/team";
+import { contactName } from "@/lib/format";
+import { LENDER_CLASS_LABELS } from "@/lib/funding/authorizations";
+import { CHANNEL_LABELS, type Channel, dayWords, type LenderClass, NOT_STATED, turnTimeWords, yesNo } from "@/lib/funding/lenders";
+import type { LenderStatus } from "@/lib/funding/match";
+import { createServerSupabase } from "@/lib/supabase/server";
+import type { VaultClass } from "@/lib/vault/files";
+
+export const metadata = { title: "Lender" };
+
+const AGREEMENT_COLUMNS =
+  "id, program_id, vault_document_id, status, section_refs, signed_on, ends_on, term_months, auto_renew, notice_days, renewal_check_days, clawback_days, clawback_returns_after_repayment, extra_client_fee_allowed, volume_minimum_cents, non_circumvention, prospect_protection, exclusivity, insurance_duty, data_security_duty, counsel_reviewed_on";
+
+// One lender of a funding client (Funding Task 21, spec §5.3; DL §9.1): its contacts, portal and where the login is kept (never the
+// password), its agreements with every unstated term saying so, its commission rules (only for members with money access; the database
+// hides them from anyone else), its criteria per product with their sources, and the status buttons. Staff pause or offboard a lender;
+// nobody deletes one here (FR39).
+export default async function LenderPage({ params }: PageProps<"/clients/[clientId]/funding/lenders/[lenderId]">) {
+  const route = await params;
+  const client = await getClient(parseId(route.clientId));
+  if (client.pack_key !== "funding") notFound();
+  const id = parseId(route.lenderId);
+  const supabase = await createServerSupabase();
+  const mine = { client_id: client.id };
+
+  const [powers, team, lenderResult, programRows, agreementRows, criteriaRows, contactRows, fileRows] = await Promise.all([
+    getClientPowers(client.id),
+    getClientTeam(client.id),
+    supabase
+      .from("lenders")
+      .select(
+        "id, name, class, status, channel, portal_url, credentials_location, support_desk, turn_time_hours, turn_time_source, bans_double_funding, conduct_notes, next_review_on, manager_contact_id, backup_contact_id",
+      )
+      .match({ ...mine, id })
+      .maybeSingle(),
+    supabase.from("lender_programs").select("id, name").match({ ...mine, lender_id: id }).order("name"),
+    supabase.from("lender_agreements").select(AGREEMENT_COLUMNS).match({ ...mine, lender_id: id }).order("id"),
+    supabase.from("lender_criteria").select("*").match({ ...mine, lender_id: id }).order("product"),
+    supabase.from("contacts").select("id, first_name, last_name, email, phone, tags").match(mine).contains("tags", ["lender_contact"]).order("first_name"),
+    // the signed agreement files: the client's own lender agreement documents, on no contact or deal
+    supabase
+      .from("vault_documents")
+      .select("id, class, file_name, status, received_on, uploaded_by, retain_until")
+      .match({ ...mine, class: "lender_agreement" })
+      .is("contact_id", null)
+      .is("opportunity_id", null)
+      .order("id"),
+  ]);
+  const lender = row(lenderResult, "load the lender") ?? notFound();
+  const status = lender.status as LenderStatus;
+  const agreements = rows(agreementRows, "load the agreements").map((a) => ({ ...a, status: a.status as AgreementRow["status"] }));
+  const programs = rows(programRows, "load the programs");
+  const files = rows(fileRows, "load the agreement files");
+  const tagged = rows(contactRows, "load the lender contacts");
+  const hasActiveAgreement = agreements.some((a) => a.status === "active");
+
+  // the manager and backup by name, tagged lender_contact or not any more
+  const named = [lender.manager_contact_id, lender.backup_contact_id].filter((c): c is number => c !== null && !tagged.some((t) => t.id === c));
+  const others = named.length
+    ? rows(await supabase.from("contacts").select("id, first_name, last_name, email, phone").match(mine).in("id", named), "load the lender contacts")
+    : [];
+  const contactOf = (contactId: number | null) => {
+    const c = [...tagged, ...others].find((t) => t.id === contactId);
+    return c ? <AppLink href={`/clients/${client.id}/contacts/${c.id}`}>{contactName(c)}</AppLink> : NOT_STATED;
+  };
+  // the choices: tagged contacts, and the current manager and backup even if no longer tagged, so a save does not clear them
+  const contacts: ContactOption[] = [...tagged, ...others].map((c) => ({ id: c.id, name: contactName(c) }));
+
+  const rules = powers.money
+    ? rows(
+        await supabase
+          .from("lender_commission_rules")
+          .select("id, agreement_id, product, position, rate_bp, basis, payout_timing, payout_days, renewal_rate_bp, section_ref")
+          .match(mine)
+          .in("agreement_id", agreements.map((a) => a.id))
+          .order("id"),
+        "load the commission rules",
+      )
+    : [];
+
+  const emails = new Map(team.map((m) => [m.userId, m.email]));
+  const programName = new Map(programs.map((p) => [p.id, p.name]));
+  const fileName = new Map(files.map((f) => [f.id, f.file_name]));
+  const agreementLabel = (index: number) => `Agreement ${index + 1}`;
+  const portal = lender.portal_url;
+
+  return (
+    <div className="flex min-w-0 flex-col gap-6">
+      <div className="flex flex-col gap-2">
+        <AppLink href={`/clients/${client.id}/funding/lenders`} className="w-fit text-sm">
+          Back to lenders
+        </AppLink>
+        <h1 className="page-title min-w-0 break-words">{lender.name}</h1>
+        <p className="text-sm">
+          <LenderStatusText status={status} hasActiveAgreement={hasActiveAgreement} />
+        </p>
+      </div>
+
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-2">
+        <div className="flex min-w-0 flex-col gap-6">
+          <Section id="details" title="Details">
+            <Details
+              items={[
+                ["Kind", Object.hasOwn(LENDER_CLASS_LABELS, lender.class) ? LENDER_CLASS_LABELS[lender.class as LenderClass] : NOT_STATED],
+                ["Partner manager", contactOf(lender.manager_contact_id)],
+                ["Backup contact", contactOf(lender.backup_contact_id)],
+                ["Channel", lender.channel !== null && Object.hasOwn(CHANNEL_LABELS, lender.channel) ? CHANNEL_LABELS[lender.channel as Channel] : NOT_STATED],
+                ["Support desk", lender.support_desk ?? NOT_STATED],
+                ["Turn time", lender.turn_time_source ? `${turnTimeWords(lender.turn_time_hours)} (source: ${lender.turn_time_source})` : turnTimeWords(lender.turn_time_hours)],
+                ["Bans double funding", yesNo(lender.bans_double_funding)],
+                ["Next review", lender.next_review_on ? dayWords(lender.next_review_on) : NOT_STATED],
+                ["Conduct notes", lender.conduct_notes ?? NOT_STATED],
+              ]}
+            />
+            <p className="text-sm [overflow-wrap:anywhere]">
+              Portal:{" "}
+              {portal?.startsWith("https://") ? (
+                <a href={portal} rel="noopener noreferrer" className="underline underline-offset-4 hover:no-underline">
+                  {portal}
+                </a>
+              ) : (
+                (portal ?? NOT_STATED)
+              )}
+            </p>
+            <p className="text-sm [overflow-wrap:anywhere]">Login kept in: {lender.credentials_location ?? NOT_STATED}</p>
+            <Collapsible flat title="Edit lender">
+              <LenderForm
+                clientId={client.id}
+                contacts={contacts}
+                lender={{
+                  ...lender,
+                  class: lender.class as LenderClass,
+                  channel: lender.channel ?? "",
+                  portal_url: lender.portal_url ?? "",
+                  credentials_location: lender.credentials_location ?? "",
+                  support_desk: lender.support_desk ?? "",
+                  turn_time_hours: lender.turn_time_hours === null ? "" : String(lender.turn_time_hours),
+                  turn_time_source: lender.turn_time_source ?? "",
+                  bans_double_funding: lender.bans_double_funding === null ? "" : lender.bans_double_funding ? "yes" : "no",
+                  conduct_notes: lender.conduct_notes ?? "",
+                  next_review_on: lender.next_review_on ?? "",
+                }}
+              />
+            </Collapsible>
+          </Section>
+
+          <Section id="status" title="Status">
+            <LenderStatusButtons lenderId={lender.id} status={status} />
+          </Section>
+
+          <Section id="criteria" title="Criteria">
+            <CriteriaPanel clientId={client.id} lenderId={lender.id} rows={rows(criteriaRows, "load the criteria") as CriteriaRow[]} />
+          </Section>
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-6">
+          <Section id="agreements" title="Agreements">
+            {agreements.length === 0 && <p className="meta">No agreement recorded yet.</p>}
+            {agreements.map((a, i) => (
+              <article key={a.id} aria-labelledby={`agreement-${a.id}`} className="flex flex-col gap-3 rounded-md border p-4">
+                <h3 id={`agreement-${a.id}`} className="font-medium">
+                  {agreementLabel(i)}
+                  {a.program_id !== null && programName.has(a.program_id) ? `: ${programName.get(a.program_id)}` : ""}
+                </h3>
+                <p className="text-sm">
+                  {a.status === "active" ? "Active" : "Ended"}. Signed file: {a.vault_document_id === null ? "none attached" : (fileName.get(a.vault_document_id) ?? "attached")}
+                </p>
+                <AgreementTermsList agreement={a} />
+                <Collapsible flat title={`Edit ${agreementLabel(i).toLowerCase()}`}>
+                  <AgreementForm clientId={client.id} lenderId={lender.id} agreement={a} programs={programs} files={files.filter((f) => f.status === "stored").map((f) => ({ id: f.id, name: f.file_name }))} />
+                </Collapsible>
+              </article>
+            ))}
+            <Collapsible flat title="Add an agreement">
+              <AgreementForm clientId={client.id} lenderId={lender.id} agreement={null} programs={programs} files={files.filter((f) => f.status === "stored").map((f) => ({ id: f.id, name: f.file_name }))} />
+            </Collapsible>
+            <div className="flex flex-col gap-3 border-t pt-4">
+              <h3 className="font-medium">Agreement files</h3>
+              <VaultPanel
+                clientId={client.id}
+                contactId={null}
+                opportunityId={null}
+                canOpen={powers.vault}
+                classes={["lender_agreement"]}
+                documents={files.map((d) => ({
+                  ...d,
+                  class: d.class as VaultClass,
+                  uploaded_by: d.uploaded_by === null ? "Client link" : (emails.get(d.uploaded_by) ?? "Former team member"),
+                }))}
+              />
+            </div>
+          </Section>
+
+          {powers.money && (
+            <Section id="commission" title="Commission rules">
+              {agreements.length === 0 ? (
+                <p className="meta">Record an agreement first: commission rules belong to an agreement.</p>
+              ) : (
+                agreements.map((a, i) => (
+                  <CommissionRules key={a.id} clientId={client.id} agreementId={a.id} label={agreementLabel(i)} rules={rules.filter((r) => r.agreement_id === a.id)} />
+                ))
+              )}
+            </Section>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
