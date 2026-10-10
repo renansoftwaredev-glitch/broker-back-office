@@ -92,6 +92,16 @@ test("a CR021 refusal (attested figures) is a RecordError too", async () => {
   await expect(store.insertOpportunity({ pipeline_id: 1, stage_id: 1, name: "x" })).rejects.toBeInstanceOf(RecordError);
 });
 
+// Final review I2: a deal GHL has won, in a funding client's funding pipeline, is refused (CR024: funding deals close with Mark funded).
+// That record fails with a plain log text and the import goes on; a plain Error would stop the batch on it for good.
+test("a CR024 refusal (a won funding deal) is a RecordError with a plain log text", async () => {
+  const { fake, store } = setup();
+  fake.fail("opportunities.insert", { code: "CR024", message: "Use Mark funded to close a funding deal." });
+  const deal = store.insertOpportunity({ pipeline_id: 1, stage_id: 1, name: "x", status: "won" });
+  await expect(deal).rejects.toBeInstanceOf(RecordError);
+  await expect(deal).rejects.toThrow("Could not save a deal (database error CR024). Funding deals close with Mark funded in the CRM.");
+});
+
 test("recordConsent adds a row unless the newest one of that contact, channel and purpose already has the status", async () => {
   const { fake, store } = setup();
   const consent = { contact_id: 5, channel: "sms", purpose: "marketing", status: "revoked", source: "ghl_import" } as const;

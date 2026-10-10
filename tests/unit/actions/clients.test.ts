@@ -98,6 +98,14 @@ test("rejects a fractional pack version", async () => {
   expect(result).toMatchObject({ ok: false, fieldErrors: { packVersion: expect.any(String) } });
 });
 
+// FR56: credit repair is on hold (FR55); the form does not offer its pack, and the action refuses it before any database call.
+test("refuses the credit-repair pack while credit repair is on hold", async () => {
+  const result = await createClientWithPack({ ...valid, packKey: "credit-repair" });
+  expect(result).toEqual({ ok: false, error: "Check the highlighted fields.", fieldErrors: { packKey: "Choose a pack" } });
+  expect(supabase.rpc).not.toHaveBeenCalled();
+  expect(await createClientWithPack({ ...valid, packKey: "funding" })).toEqual({ ok: true, data: { clientId: 42 } });
+});
+
 test.each([
   ["no agency", [], /No agency found/],
   ["several agencies", [{ agency_id: 1 }, { agency_id: 2 }], /more than one agency/],

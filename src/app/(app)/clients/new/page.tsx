@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { NewClientForm } from "@/components/new-client-form";
 import { canManageBilling, getMemberRoles, rows } from "@/lib/data/load";
+import { HELD_PACKS } from "@/lib/packs/schema";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "New client" };
@@ -14,8 +15,9 @@ export default async function NewClientPage({ searchParams }: PageProps<"/client
     await supabase.from("packs").select("key, version, name, internal:definition->internal").order("version", { ascending: false }),
     "load the packs",
   );
+  // FR56: a pack on hold (HELD_PACKS) is not offered, so `?pack=` cannot choose it either.
   const latest = new Map<string, (typeof all)[number]>();
-  for (const pack of all) if (!latest.has(pack.key)) latest.set(pack.key, pack);
+  for (const pack of all) if (!latest.has(pack.key) && !HELD_PACKS.includes(pack.key)) latest.set(pack.key, pack);
   // FR33: internal packs stay on offer here (Trifecta's own clients are set up from them), marked as such.
   const packs = [...latest.values()]
     .sort((a, b) => a.name.localeCompare(b.name))

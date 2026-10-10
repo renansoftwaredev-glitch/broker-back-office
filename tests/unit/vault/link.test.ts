@@ -183,7 +183,7 @@ test("linkView gives titles and statuses, the published text of each authorizati
     { id: 26, kind: "authorization", status: "needed", reason: null, title: "Lenders", class: null, authorization_kind: "data_sharing", scope: { lender_ids: [4] }, authorization_texts: text("Sharing with named lenders") },
     { id: 27, kind: "offer", status: "needed", reason: null, title: null, class: null, authorization_kind: null, scope: {}, authorization_texts: null },
   ]);
-  const view = await linkView(scopedDb(client(), 7), { linkId: 3, business: "Hartley Bakery", opportunityId: null, timeZone: "America/Chicago" }); // offers: tests/unit/funding/offers.test.ts
+  const view = await linkView(scopedDb(client(), 7), { linkId: 3, business: "Hartley Bakery", contactId: 11, opportunityId: null, timeZone: "America/Chicago" }); // offers: tests/unit/funding/offers.test.ts
   expect(view).toEqual({
     business: "Hartley Bakery",
     documents: [

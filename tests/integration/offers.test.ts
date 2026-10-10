@@ -7,6 +7,8 @@ import { Secret, TOTP } from "otpauth";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import type { Database } from "@/lib/database.types";
 import { newLinkToken } from "@/lib/proposals/token";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { linkView, resolveDocumentLink } from "@/lib/vault/link";
 import { Fixture, localAdmin, ok } from "./db";
 
 const admin = localAdmin();
@@ -115,4 +117,35 @@ test("stips asked at once on a deal with no open link make one link, with one re
   const link = ok(await admin.from("document_links").select("reminder_task_id").eq("id", links[0]!.id).single(), "read the link");
   const reminder = ok(await admin.from("tasks").select("title").eq("id", link.reminder_task_id!).single(), "read the reminder");
   expect(reminder.title).toBe(`Documents still missing: ${CALLS} of ${CALLS}`);
+});
+
+// Final review M1: a link sees only its own contact's offers. Once the deal belongs to another contact, the old contact's link shows no
+// offer (the page's read, through PostgREST) and chooses none, with the answer an offer that does not exist gets (no oracle).
+test("a link shows and chooses no offer once its deal belongs to another contact", async () => {
+  const { id, submission } = await deal("Kim");
+  const offer = ok(
+    await admin.from("offers").insert({ client_id: clientId, submission_id: submission, opportunity_id: id, amount_cents: 2_000_000 }).select("id").single(),
+    "record the offer",
+  );
+  const { token, hash } = newLinkToken();
+  const published = await owner.rpc("offer_publish", {
+    p_offer_id: offer.id,
+    p_disclosure_document_id: null as unknown as number,
+    p_no_disclosure_reason: "small_provider",
+    p_token_hash: hash,
+    p_expires_at: expires(),
+  });
+  expect(published.error).toBeNull();
+  const link = (await resolveDocumentLink(admin, token))!;
+  expect((await linkView(scopedDb(admin, clientId), link)).offers.map((o) => o.id)).toEqual([offer.id]);
+
+  const other = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Lee" }).select("id").single(), "make another contact");
+  ok(await admin.from("opportunities").update({ contact_id: other.id }).eq("id", id).select("id"), "give the deal to another contact");
+  expect((await linkView(scopedDb(admin, clientId), link)).offers).toEqual([]);
+  const choose = (offerId: number) =>
+    admin.rpc("link_offer_choice", { p_client_id: clientId, p_token_hash: hash, p_offer_id: offerId, p_choice: "accepted", p_user_agent: "Integration" });
+  const [chosen, missing] = [await choose(offer.id), await choose(999_999_999)];
+  expect([chosen.error?.code, chosen.error?.message]).toEqual(["22023", "offer not found"]);
+  expect(chosen.error?.message).toBe(missing.error?.message);
+  expect(ok(await admin.from("offers").select("client_choice").eq("id", offer.id).single(), "read the offer").client_choice).toBeNull();
 });

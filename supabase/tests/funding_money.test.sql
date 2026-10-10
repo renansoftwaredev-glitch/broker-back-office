@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(161);
+select plan(167);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -255,6 +255,43 @@ set local role service_role;
 select throws_ok($$insert into opportunities (client_id, pipeline_id, stage_id, name, status) select a, bf_pipeline, funded, 'x', 'won' from fx$$, 'CR024', null,
   'the service role cannot insert a won funding deal either');
 reset role;
+
+-- final review I1: the rules hold for clients on the funding pack only. Any client may key a pipeline business_funding or personal_funding
+-- (Settings names a pipeline "Business funding"; the GHL import keys it from its name). Client B (pack b2b, agency 1) has such a pipeline
+-- and a deal in it; it is removed again after these tests, so nothing below counts it.
+insert into clients (agency_id, name, pack_key, timezone, created_at)
+  select agency_id, 'B', 'b2b', 'America/Chicago', now() - interval '1 day' from clients where name = 'A';
+insert into pipelines (client_id, key, name)
+  select id, v.k, v.n from clients, (values ('business_funding', 'Business funding'), ('sales', 'Sales')) v (k, n) where name = 'B';
+insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind)
+  select p.client_id, p.id, v.k, v.k, v.pos, v.kind
+  from pipelines p join clients cl on cl.id = p.client_id and cl.name = 'B', (values ('closing', 1, 'open'), ('funded', 2, 'won')) v (k, pos, kind)
+  where p.key = 'business_funding';
+insert into opportunities (client_id, pipeline_id, stage_id, name)
+  select p.client_id, p.id, s.id, 'B deal'
+  from pipelines p join clients cl on cl.id = p.client_id and cl.name = 'B' join pipeline_stages s on s.pipeline_id = p.id and s.key = 'closing';
+create temp table fb as
+select
+  (select id from clients where name = 'B') as b,
+  (select id from opportunities where name = 'B deal') as deal,
+  (select s.id from pipeline_stages s join clients cl on cl.id = s.client_id where cl.name = 'B' and s.key = 'funded') as funded,
+  (select p.id from pipelines p join clients cl on cl.id = p.client_id where cl.name = 'B' and p.key = 'business_funding') as pipeline,
+  (select p.id from pipelines p join clients cl on cl.id = p.client_id where cl.name = 'B' and p.key = 'sales') as sales;
+grant select on fb to authenticated;
+
+select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
+select throws_ok($$select deal_mark_funded((select deal from fb), (select l1 from fx), '2026-10-09', 5000000, 5000000)$$, '22023',
+  'Mark funded is for deals in a funding pipeline.', 'I1: Mark funded refuses a deal of a client on another pack, whatever its pipeline''s key');
+select lives_ok($$update opportunities set status = 'won', stage_id = (select funded from fb) where id = (select deal from fb)$$,
+  'I1: a b2b client''s Business funding deal is won by a plain move ...');
+select lives_ok($$insert into opportunities (client_id, pipeline_id, stage_id, name, status) select b, pipeline, funded, 'B won', 'won' from fb$$,
+  '... and inserted already won (a GHL import of a won deal)');
+select lives_ok($$update pipelines set key = 'business_funding_old' where id = (select pipeline from fb)$$, 'I1: its pipeline''s key can change ...');
+select lives_ok($$update pipelines set key = 'personal_funding' where id = (select sales from fb)$$, '... and another of its pipelines may take a funding key');
+select throws_ok($$update pipelines set key = 'bf_x' where id = (select bf_pipeline from fx)$$, '42501', 'The key of a funding pipeline cannot change.',
+  'the funding client''s pipeline still keeps its key');
+reset role;
+delete from clients where id = (select b from fb);
 
 -- ---------------------------------------------------------------- deal_mark_funded: refusals
 

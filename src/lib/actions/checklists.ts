@@ -18,7 +18,7 @@ export async function addStageChecklist(opportunityId: number, stageId: number):
     const { data, supabase, userId } = await begin(schema, { id: opportunityId, stage_id: stageId });
     const { data: deal, error } = await supabase
       .from("opportunities")
-      .select("id, client_id, contact_id, stage_id, clients(timezone)")
+      .select("id, client_id, contact_id, stage_id, clients(timezone, pack_key)")
       .eq("id", data.id)
       .maybeSingle();
     if (error) throw dbFailure(error, "read the opportunity");
@@ -35,8 +35,9 @@ export async function addStageChecklist(opportunityId: number, stageId: number):
     if (stageError) throw dbFailure(stageError, "read the stage checklist");
     const items = checklistOf(stage?.checklist);
     if (items.length === 0) throw fail("This stage has no checklist.");
-    // Funding Task 14: a business credit deal's Tier 2 checklist opens once TIER2_MIN_VERIFIED of its tradelines are verified on file
-    if (stage?.key === TIER2_STAGE && one(stage.pipelines)?.key === BUSINESS_CREDIT) {
+    // Funding Task 14: a business credit deal's Tier 2 checklist opens once TIER2_MIN_VERIFIED of its tradelines are verified on file. The
+    // funding pack's rule (final review I1): another client's pipeline may carry the same keys.
+    if (client.pack_key === "funding" && stage?.key === TIER2_STAGE && one(stage.pipelines)?.key === BUSINESS_CREDIT) {
       const { data: tradelines, error: tradelineError } = await supabase
         .from("tradelines")
         .select("id, tradeline_reports(id)")

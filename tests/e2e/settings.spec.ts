@@ -336,11 +336,15 @@ test.describe.serial("client settings and packs", () => {
     await expect(page.getByRole("link", { name: /Use this setup/ })).toHaveCount(0);
     await axe(page);
 
-    // Owners and admins still set up Trifecta's own two clients from them.
+    // Owners and admins still set up Trifecta's own funding client from it. FR56: credit repair is on hold (FR55), so the form does not
+    // offer its pack, not even when a link asks for it.
     await page.goto("/clients/new");
     const options = await page.getByLabel("Industry pack (required)").locator("option").allTextContents();
-    expect(options).toEqual(expect.arrayContaining(["Funding brokerage (internal)", "Credit repair (internal)", "HVAC"]));
-    expect(options.filter((o) => o.includes("(internal)"))).toHaveLength(2);
+    expect(options).toEqual(expect.arrayContaining(["Funding brokerage (internal)", "HVAC"]));
+    expect(options.filter((o) => o.includes("(internal)"))).toEqual(["Funding brokerage (internal)"]);
+    expect(options).not.toContainEqual(expect.stringMatching(/Credit repair/));
+    await page.goto("/clients/new?pack=credit-repair");
+    await expect(page.getByLabel("Industry pack (required)")).toHaveValue("");
   });
 
   test("the AI agency setup in plain words: header, summary, pipeline flows, field groups and how to use each part", async ({ page }) => {

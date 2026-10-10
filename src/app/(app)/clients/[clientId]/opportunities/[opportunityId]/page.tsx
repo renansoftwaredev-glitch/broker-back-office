@@ -252,7 +252,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                 ["Added", when(deal.created_at)],
               ]}
             />
-            <MoveStageForm id={id} stages={stages.map(({ id, name, kind }) => ({ id, name, kind }))} current={deal.stage_id} wonByMarkFunded={LENDER_PIPELINES.includes(pipelineKey)} />
+            <MoveStageForm id={id} stages={stages.map(({ id, name, kind }) => ({ id, name, kind }))} current={deal.stage_id} wonByMarkFunded={lenderDeal} />
             {lenderDeal && (
               <MarkFundedForm opportunityId={id} state={mark.state} lenders={mark.lenders} preselected={mark.preselected} today={today} />
             )}

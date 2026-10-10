@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(254);
+select plan(259);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -973,7 +973,22 @@ select throws_ok($$select link_offer_choice(a, token, with_disclosure, 'declined
 select lives_ok($$select link_offer_choice(a, token, with_reason, 'declined', null) from fx, t$$, 'an offer with no disclosure is chosen without one');
 select is((select status from submissions where id = (select sub from t)), 'offer',
   'the client''s choice leaves the submission as it was: acceptance happens with the lender (FR47)');
+-- final review M1: a link sees only its own contact's offers. Client D's third published offer (4400000) shares the disclosure the client
+-- opened above, so the link could choose it; once deal_d belongs to another contact, the old contact's link opens and chooses nothing, with
+-- the answer of an offer that does not exist. deal_d gets its contact back afterwards.
+select lives_ok($$select link_disclosure_key(d, d_token, other_client) from t$$, 'M1: while deal_d is the link contact''s, its offer opens');
 reset role;
+insert into contacts (client_id, first_name) select id, 'cD2' from clients where name = 'D';
+update opportunities set contact_id = (select id from contacts where first_name = 'cD2') where name = 'deal_d';
+set local role service_role;
+select throws_ok($$select link_disclosure_key(d, d_token, other_client) from t$$, '22023', 'offer not found',
+  'M1: once deal_d belongs to another contact, the old link reads no disclosure key ...');
+select throws_ok($$select link_disclosure_open(d, d_token, other_client) from t$$, '22023', 'offer not found', '... opens no disclosure ...');
+select throws_ok($$select link_offer_choice(d, d_token, other_client, 'accepted', 'ua') from t$$, '22023', 'offer not found',
+  '... and chooses no offer, answering as for an offer that does not exist');
+reset role;
+select is((select client_choice from offers where id = (select other_client from t)), null, 'M1: the offer stays unchosen');
+update opportunities set contact_id = (select id from contacts where first_name = 'cD') where name = 'deal_d';
 
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
 select lives_ok($$select submission_set_status(sub, 'accepted', null) from t$$, 'with the client''s choice on the link, the submission is accepted (FR47)');

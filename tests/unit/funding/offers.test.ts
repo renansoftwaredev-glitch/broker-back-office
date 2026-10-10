@@ -390,7 +390,7 @@ describe("offers", () => {
 
 const TOKEN = "Offer_link_fixture_token".padEnd(43, "0");
 const LIVE = { id: 3, client_id: 7, contact_id: 11, opportunity_id: 13, clients: { name: "Hartley Bakery", timezone: "America/Chicago" } };
-const LINK = { linkId: 3, business: "Hartley Bakery", opportunityId: 13, timeZone: "America/Chicago" };
+const LINK = { linkId: 3, business: "Hartley Bakery", contactId: 11, opportunityId: 13, timeZone: "America/Chicago" };
 const row = (id: number, figures: OfferFigures, over: Record<string, unknown> = {}) => ({
   id, ...figures, disclosure_document_id: null, client_choice: null, submissions: { status: "offer", lenders: { name: `Lender ${id} (Demo)` } }, ...over,
 });
@@ -407,7 +407,11 @@ test("linkView.offers: the published offers of the link's deal, the disclosure f
   const view = await linkView(scopedDb(asAdmin(), 7), LINK);
   expect(view.offers.map((o) => [o.id, o.lender, o.hasDisclosure, o.choice])).toEqual([[9, "Example Capital (Demo)", true, null], [10, "Sample Funding (Demo)", false, "accepted"]]);
   const { filters } = adminFake.one("offers.select");
-  expect(filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "opportunity_id", 13], ["not", "published_at", "is", null]]));
+  // final review M1: only while the deal is still the link's contact's (the database checks the same in link_disclosure_key and
+  // link_offer_choice): after the deal's contact changes, the old contact's link shows no offer
+  expect(filters).toEqual(
+    expect.arrayContaining([["eq", "client_id", 7], ["eq", "opportunity_id", 13], ["eq", "submissions.opportunities.contact_id", 11], ["not", "published_at", "is", null]]),
+  );
   expect(JSON.stringify(view)).not.toMatch(/disclosure_document_id|storage|basis/);
 
   adminFake.reset();
@@ -538,6 +542,7 @@ describe("POST /d/[token]/offers", () => {
       figures: offerView({ ...MCA, id: 9, lender: "L", disclosure_document_id: 31, client_choice: null, expired: false }).figures, // M10: only now
     });
     for (const fn of ["rpc.link_disclosure_key", "rpc.link_disclosure_open"]) expect(adminFake.one(fn).payload).toEqual({ p_client_id: 7, p_token_hash: tokenHash(TOKEN), p_offer_id: 9 });
+    expect(adminFake.one("offers.select").filters).toEqual(expect.arrayContaining([["eq", "submissions.opportunities.contact_id", 11]])); // M1: the link's contact
     // fix round 2, N1: the figures are read before the open is logged, so the log is the last step before the answer
     expect(adminFake.calls.map((c) => c.key)).toEqual(["document_links.select", "rpc.link_disclosure_key", "offers.select", "rpc.link_disclosure_open"]);
   });
