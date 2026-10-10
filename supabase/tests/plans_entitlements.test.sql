@@ -15,8 +15,9 @@ end $$;
 
 -- Plans and entitlements (plans plan Task 2, spec §6, §9.1, §10, §12): client_plans, the resolver, the module rule, the plan functions and
 -- the launch backfill. Fixtures (superuser; rolled back at the end; clients back-dated so the settings audit sees them as existing).
--- Agency 1: M owner, D admin, S staff assigned to A; clients A (no pack, 2 locations), F (funding), K (credit-repair), T (ai-agency),
--- and A0 (made after the backfill, so it has no plan row). Agency 2: M2 owner, client C, no saved offer.
+-- Agency 1: M owner, D admin, S staff assigned to A; clients A (no pack, 2 locations), F (funding), K (credit-repair), T (ai-agency: the
+-- overlay may be sold to paying agencies, so the backfill puts it on Complete and an owner marks Trifecta AI Agency by hand, PL6), and A0
+-- (made after the backfill, so it has no plan row). Agency 2: M2 owner, client C, no saved offer.
 -- The private schema is closed to API roles, so private.* calls run as superuser with the actor's claims (`reset role` after pg_temp.as).
 insert into auth.users (id) values
   ('11111111-1111-1111-1111-111111111111'),
@@ -74,10 +75,10 @@ select
 grant select on fx to authenticated;
 
 select is((select array_agg(client_id order by client_id) from client_plans where internal),
-  (select array(select x from unnest(array[t, f, k]) x order by x) from fx),
-  'the launch backfill makes the ai-agency, funding and credit-repair clients own accounts');
-select is((select row(plan_key, internal)::text from client_plans where client_id = (select a from fx)), '(complete,f)',
-  'the launch backfill puts every other client on Complete');
+  (select array(select x from unnest(array[f, k]) x order by x) from fx),
+  'the launch backfill makes the funding and credit-repair clients own accounts');
+select is((select array_agg(row(plan_key, internal)::text order by client_id) from client_plans where client_id in (select a from fx union all select t from fx)),
+  '{"(complete,f)","(complete,f)"}', 'the launch backfill puts every other client on Complete, the ai-agency one included');
 select is((select count(*) from audit_log where action = 'plan.assigned' and actor_user_id is null), 5::bigint,
   'the launch backfill audits each client as the system');
 
@@ -158,12 +159,12 @@ select throws_ok($$select client_plan_set((select a from fx), 'growth', '{}', nu
 
 -- ---------------------------------------------------------------- owner M
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
-select lives_ok($$select client_internal_set((select a0 from fx), true)$$, 'an owner marks an own account');
+select lives_ok($$select client_internal_set((select t from fx), true)$$, 'an owner marks an own account (the go-live step for Trifecta AI Agency)');
 select is((select after from audit_log where action = 'plan.internal_set' order by id desc limit 1), '{"internal": true}'::jsonb,
   'the own-account change is audited');
 
 reset role;
-select is(array(select private.module_client_ids('lender_hub') order by 1), (select array(select x from unnest(array[a, f, k, t, a0]) x order by x) from fx),
+select is(array(select private.module_client_ids('lender_hub') order by 1), (select array(select x from unnest(array[a, f, k, t]) x order by x) from fx),
   'module_client_ids lists the reachable clients where the module is on');
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal1'); end $$;
 reset role;
