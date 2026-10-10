@@ -93,9 +93,10 @@ test("the database computes with the same expression and thresholds as TypeScrip
   expect(markFunded).toContain("* v_rule.rate_bp + 5000) / 10000;");
 });
 
-test("CODE_MESSAGES holds CR024 and CR025 with their exact text", () => {
+test("CODE_MESSAGES holds CR024, CR025 and CR033 with their exact text", () => {
   expect(CODE_MESSAGES).toMatchObject({
     CR024: "Use Mark funded to close a funding deal.",
     CR025: "Save the lender's funding confirmation in the vault first.",
+    CR033: "The funding figures are locked once the deal is marked funded, so the fee and commission stay true. They cannot be edited.",
   });
 });

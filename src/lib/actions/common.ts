@@ -49,6 +49,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   CR023: "Attach the lender's disclosure, or choose why none is needed, before the client sees this offer.",
   CR024: "Use Mark funded to close a funding deal.",
   CR025: "Save the lender's funding confirmation in the vault first.",
+  // a funded deal's funding figures (Task 26, private.lock_funded_figures)
+  CR033: "The funding figures are locked once the deal is marked funded, so the fee and commission stay true. They cannot be edited.",
   // a client (or agency) with an authorization captured in the last 5 years cannot be deleted (ruling FR26)
   CR032: "This client has authorizations that must be kept for 5 years.",
   // a vault item under legal hold blocks its change or delete, and the delete of its contact, client or agency (Task 7, FR22)

@@ -137,6 +137,16 @@ test("update merges custom over the stored values and validates the result; null
   expect(fake.all("opportunities.update")).toHaveLength(2);
 });
 
+test("a funded deal's locked funding figures are refused in words, not as a sign-in problem (CR033, Funding Task 26)", async () => {
+  fake.ok("field_definitions.select", [{ key: "funded_on", type: "date", options: null, required: false }]);
+  fake.ok("opportunities.select", { custom: { funded_on: "2026-10-09" } });
+  fake.fail("opportunities.update", { code: "CR033", message: "any wording at all" });
+  expect(await updateOpportunity({ client_id: 7, id: 21, custom: { funded_on: "2026-10-08" } })).toEqual({
+    ok: false,
+    error: "The funding figures are locked once the deal is marked funded, so the fee and commission stay true. They cannot be edited.",
+  });
+});
+
 test("update validates the owner like create", async () => {
   fake.ok("clients.select", { agency_id: 3 });
   fake.ok("agency_members.select", []);

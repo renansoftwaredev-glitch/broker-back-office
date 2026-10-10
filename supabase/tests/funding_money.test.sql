@@ -393,16 +393,16 @@ select is(
   array['won', (select funded from fx)::text, '5000000', '150000', '3', '3'],
   'it is back at Funded with the same fee line, commission and tasks; the timeline has each move');
 
--- fix round 2 (R2): once marked, the facts the money rests on are frozen
-select throws_ok($$update opportunities set custom = custom || '{"funded_amount": 7000000}' where id = (select deal from fx)$$, '42501',
-  'The funding figures are locked after Mark funded. Ask an owner to void the fee and record a correction.', 'the funded amount is locked after Mark funded');
-select throws_ok($$update opportunities set custom = custom || '{"funded_on": "2026-10-08"}' where id = (select deal from fx)$$, '42501', null,
+-- fix round 2 (R2): once marked, the facts the money rests on are frozen (CR033, fix round 3)
+select throws_ok($$update opportunities set custom = custom || '{"funded_amount": 7000000}' where id = (select deal from fx)$$, 'CR033',
+  'The funding figures are locked once the deal is marked funded, so the fee and commission stay true. They cannot be edited.', 'the funded amount is locked after Mark funded');
+select throws_ok($$update opportunities set custom = custom || '{"funded_on": "2026-10-08"}' where id = (select deal from fx)$$, 'CR033', null,
   'so is the funded date');
-select throws_ok($$update opportunities set custom = custom - 'net_disbursed' where id = (select deal from fx)$$, '42501', null,
+select throws_ok($$update opportunities set custom = custom - 'net_disbursed' where id = (select deal from fx)$$, 'CR033', null,
   'and the net disbursed cannot be removed');
-select throws_ok($$update opportunities set custom = custom || '{"product": "Equipment"}' where id = (select deal from fx)$$, '42501', null,
+select throws_ok($$update opportunities set custom = custom || '{"product": "Equipment"}' where id = (select deal from fx)$$, 'CR033', null,
   'the product is locked too');
-select throws_ok($$update opportunities set custom = custom || '{"sba_deal": false}' where id = (select flagged_sba from fx)$$, '42501', null,
+select throws_ok($$update opportunities set custom = custom || '{"sba_deal": false}' where id = (select flagged_sba from fx)$$, 'CR033', null,
   'and the SBA flag');
 select lives_ok($$update opportunities set custom = custom || '{"use_of_funds": "Ovens"}', name = 'Bakery term loan' where id = (select deal from fx)$$,
   'every other field of a funded deal stays editable');
@@ -431,8 +431,8 @@ select is(deal_mark_funded((select card_deal from fx), (select l1 from fx), '202
 select is((select count(*) from deal_fees) + (select count(*) from commissions), 0::bigint, 'staff without the money grant reads no fee or commission');
 select is((select array_agg(distinct assignee_user_id::text) from tasks where opportunity_id = (select card_deal from fx)),
   array['11111111-1111-1111-1111-111111111111'], 'its money tasks go to the agency owner, not to the caller without the money grant (m5)');
-select throws_ok($$update opportunities set custom = custom || '{"card_product": true}' where id = (select card_deal from fx)$$, '42501',
-  'The funding figures are locked after Mark funded. Ask an owner to void the fee and record a correction.',
+select throws_ok($$update opportunities set custom = custom || '{"card_product": true}' where id = (select card_deal from fx)$$, 'CR033',
+  'The funding figures are locked once the deal is marked funded, so the fee and commission stay true. They cannot be edited.',
   'staff without the money grant cannot change the card flag of a funded deal either (the lock reads the money rows as a definer)');
 select throws_ok($$insert into deal_fees (client_id, opportunity_id, base_cents) select a, sales_deal, 100 from fx$$, '42501', null,
   'staff without the money grant cannot add a fee line');
