@@ -113,6 +113,10 @@ insert into enrollments (client_id, workflow_id, version_id, contact_id, subject
 insert into step_runs (client_id, enrollment_id, node_id, visit_no, status) select client_id, id, 'n_abc123', 1, 'done' from enrollments;
 insert into enrollment_events (client_id, enrollment_id, workflow_id, version, kind) select client_id, id, workflow_id, 1, 'started' from enrollments;
 insert into client_closed_days (client_id, label, starts_on, ends_on) select id, 'Closed', '2026-12-25', '2026-12-25' from clients;
+-- messaging (Task 5): a message per contact, a connection and the sending rules per client
+insert into messages (client_id, contact_id, channel, direction, purpose, status, body) select client_id, id, 'sms', 'out', 'transactional', 'sent', 'Hi' from contacts;
+insert into connections (client_id, provider) select id, 'google' from clients;
+insert into messaging_settings (client_id) select id from clients;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',

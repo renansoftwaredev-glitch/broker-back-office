@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(38);
+select plan(39);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -356,6 +356,10 @@ select is((select array_agg(text order by text) from cases where private.sensiti
   'SQL finds what the TypeScript check finds in every shared case');
 select is((select array_agg(text order by text) from cases where private.sensitive_kind(coalesce(stripped, text)) is not null), null,
   'every value as an import strips it passes the SQL check');
+-- Stored message bodies are masked, not refused (engine Task 5, EN14): private.mask_sensitive takes out exactly what an import strips.
+select is((select array_agg(text order by text) from cases
+           where private.mask_sensitive(text) is distinct from replace(coalesce(stripped, text), '[removed]', '[number removed]')), null,
+  'a stored message masks what an import strips, in every shared case');
 
 select * from finish();
 rollback;

@@ -421,6 +421,26 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"connections": {
+                  Row: {
+                    "account_ref": string | null,"client_id": number,"connected_by": string | null,"created_at": string,"id": number,"last_error_code": string | null,"next_poll_at": string | null,"poll_cursor": string | null,"poll_locked_until": string | null,"provider": string,"scopes": (string)[],"status": string,"updated_at": string,"vault_secret_name": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "account_ref"?: string | null,"client_id": number,"connected_by"?: string | null,"created_at"?: string,"id"?: never,"last_error_code"?: string | null,"next_poll_at"?: string | null,"poll_cursor"?: string | null,"poll_locked_until"?: string | null,"provider": string,"scopes"?: (string)[],"status"?: string,"updated_at"?: string,"vault_secret_name"?: string | null
+                  }
+                  Update: {
+                    "account_ref"?: string | null,"client_id"?: number,"connected_by"?: string | null,"created_at"?: string,"id"?: never,"last_error_code"?: string | null,"next_poll_at"?: string | null,"poll_cursor"?: string | null,"poll_locked_until"?: string | null,"provider"?: string,"scopes"?: (string)[],"status"?: string,"updated_at"?: string,"vault_secret_name"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "connections_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"consents": {
                   Row: {
                     "captured_at": string,"channel": string,"client_id": number,"contact_id": number,"created_at": string,"evidence": string | null,"id": number,"purpose": string,"source": string | null,"status": string,"updated_at": string
@@ -867,6 +887,52 @@ isOneToOne: false
       foreignKeyName: "locations_client_id_fkey"
       columns: ["client_id"]
 isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"messages": {
+                  Row: {
+                    "body": string | null,"channel": string,"client_id": number,"contact_id": number | null,"created_at": string,"direction": string,"enrollment_id": number | null,"error_code": string | null,"id": number,"kind": string | null,"provider": string | null,"provider_id": string | null,"purpose": string | null,"sent_at": string | null,"status": string,"step_run_id": number | null,"subject": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "body"?: string | null,"channel": string,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"direction": string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"sent_at"?: string | null,"status": string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "body"?: string | null,"channel"?: string,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"direction"?: string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"sent_at"?: string | null,"status"?: string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "messages_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "messages_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"messaging_settings": {
+                  Row: {
+                    "a2p_provider": string | null,"a2p_status": string,"client_id": number,"created_at": string,"email_provider": string | null,"holds": NonNullable<Json>,"marketing_sms_per_day": number,"messaging_service_sid": string | null,"paused_reason": string | null,"quiet_end": string,"quiet_start": string,"sms_per_day": number,"sms_provider": string,"stop_confirmation": boolean,"sunday_start": string,"twilio_subaccount_sid": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "a2p_provider"?: string | null,"a2p_status"?: string,"client_id": number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_subaccount_sid"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "a2p_provider"?: string | null,"a2p_status"?: string,"client_id"?: number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_subaccount_sid"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "messaging_settings_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: true
       referencedRelation: "clients"
       referencedColumns: ["id"]
     }
@@ -1612,6 +1678,12 @@ isOneToOne: false
 "commission_returned":
 { Args: { "p_cents": number,"p_commission_id": number,"p_on": string }; Returns: undefined
                            },
+"connection_secret_read":
+{ Args: { "p_client_id": number,"p_name": string }; Returns: string
+                           },
+"connection_secret_store":
+{ Args: { "p_client_id": number,"p_name": string,"p_secret": string }; Returns: string
+                           },
 "contacts_in_segment":
 { Args: { "p_client_id": number,"p_filter": Json }; Returns: {
               "client_id": number,
@@ -1648,6 +1720,9 @@ isOneToOne: false
                            },
 "document_request_review":
 { Args: { "p_reason": string,"p_request_id": number,"p_status": string }; Returns: undefined
+                           },
+"engine_closed_until":
+{ Args: { "p_at": string,"p_client_id": number }; Returns: string
                            },
 "engine_next_fire":
 { Args: { "p_after": string,"p_params": Json,"p_tz": string }; Returns: string
@@ -1762,6 +1837,9 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_page": number,"p_q": string,"p_tag": string }; Returns: {
               "email": string,"first_name": string,"id": number,"last_name": string,"phone": string,"source": string,"tags": (string)[]
             }[]
+                           },
+"send_gate_preview":
+{ Args: { "p_channel": string,"p_client_id": number,"p_contact_id": number,"p_content_class": string,"p_purpose": string,"p_workflow_id": number }; Returns: Json
                            },
 "set_client_assignments":
 { Args: { "p_client_ids": (number)[],"p_member_id": number }; Returns: undefined
