@@ -129,7 +129,7 @@ describe("mapPayload", () => {
   test("an invalid phone is dropped with a warning that holds no value", () => {
     const result = mapPayload(mapping, { first: "Ana", contact: { phone: "555-0199-0000-1" } });
     expect(result.row.phone).toBeUndefined();
-    expect(result.warnings).toEqual(["Phone not valid"]);
+    expect(result.warnings).toEqual(["Phone not valid", "Consent not given"]); // no consent_text in this payload (EN49)
     expect(JSON.stringify(result)).not.toContain("555-0199");
   });
 
@@ -155,6 +155,28 @@ describe("mapPayload", () => {
     expect(result.warnings).toContain(SENSITIVE_REMOVED);
   });
 
+  test("a number holding a card number is dropped like text holding one (EF19)", () => {
+    const budget = mappingSchema.parse({ fields: { custom: { budget: "budget", rooms: "rooms" } } });
+    const result = mapPayload(budget, { budget: 4111111111111111, rooms: 4 });
+    expect(result.row.custom).toEqual({ rooms: 4 });
+    expect(result.warnings).toEqual([SENSITIVE_REMOVED]);
+    expect(JSON.stringify(result)).not.toContain("4111111111111111");
+  });
+
+  test("with an evidence path, consent is recorded only when its value is there and not a no (EN49)", () => {
+    const asked = mappingSchema.parse({ fields: { email: "email" }, consent: { sms: "marketing", email: "transactional", evidence_path: "agree" } });
+    for (const agree of [undefined, null, "", "  ", false, "false", "No", "off", "0", 0]) {
+      const result = mapPayload(asked, { email: "a@b.co", agree });
+      expect(result.consent, String(agree)).toEqual([]);
+      expect(result.warnings, String(agree)).toEqual(["Consent not given"]);
+    }
+    expect(mapPayload(asked, { agree: true }).consent).toEqual([
+      { channel: "sms", purpose: "marketing", evidence: "true" },
+      { channel: "email", purpose: "transactional", evidence: "true" },
+    ]);
+    expect(mapPayload(asked, { agree: "Yes, text me about my quote" }).consent[0]?.evidence).toBe("Yes, text me about my quote");
+  });
+
   test("consent without an evidence path has empty evidence; long evidence is cut to 500 characters", () => {
     const plain = mappingSchema.parse({ fields: { email: "email" }, consent: { email: "marketing" } });
     expect(mapPayload(plain, { email: "a@b.co" }).consent).toEqual([{ channel: "email", purpose: "marketing", evidence: "" }]);
@@ -166,7 +188,7 @@ describe("mapPayload", () => {
     expect(mappingSchema.safeParse({ fields: { email: "" } }).success).toBe(false);
     expect(mappingSchema.safeParse({ fields: {}, consent: { sms: "always" } }).success).toBe(false);
     expect(mappingSchema.safeParse({ fields: { nickname: "n" } }).success).toBe(false);
-    expect(mappingSchema.safeParse({ fields: {}, deal: { name: "Web lead" } }).success).toBe(true);
+    expect(mappingSchema.safeParse({ fields: {}, deal: { name: "Web lead" } }).success).toBe(false); // EN50: deals come from a workflow's create_deal
   });
 
   test("the generic preset maps the usual names and is checked with the Standard Webhooks signature", () => {

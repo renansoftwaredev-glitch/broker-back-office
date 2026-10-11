@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { DbError } from "@/lib/automation/errors";
 import { kickEngine } from "@/lib/automation/kick";
-import { keyMatches, mappingSchema, mapPayload, PRESETS, readPath, verifyStandardWebhook } from "@/lib/automation/webhooks";
+import { keyMatches, type Mapping, mappingSchema, mapPayload, PRESETS, readPath, verifyStandardWebhook } from "@/lib/automation/webhooks";
 import { prepareImportRows } from "@/lib/contacts/prepare-import";
 import type { Database, Json } from "@/lib/database.types";
 import type { FieldDefinition } from "@/lib/fields/validate";
@@ -10,16 +10,18 @@ import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
 
 // Webhooks in (Task 11, spec §3 and §11): a form or tool posts a lead to /api/hooks/in/<public id>. The route checks the size, finds the
-// endpoint, verifies the sender with the endpoint's secret, saves the lead (fill-only, R42; cleaned as a CSV row is, EF19), records the
-// consent the endpoint's mapping names, and queues one engine event: lead.received for a lead source, else webhook.received. The body is
-// never stored or logged. Outside the proxy's session check (src/proxy.ts): the signature or key is what guards it.
+// endpoint, verifies the sender with the endpoint's secret, then in one transaction (webhook_delivery) skips a redelivery, saves the lead
+// (fill-only, R42; cleaned as a CSV row is, EF19), records the consent the mapping names for the addresses the lead gave, and queues one
+// engine event: lead.received for a lead source, else webhook.received. The body is never stored or logged. Outside the proxy's
+// session check (src/proxy.ts): the signature or key is what guards it.
 export const maxDuration = 20;
 
 const MAX_BODY = 262_144; // spec §3
 const PUBLIC_ID = /^[A-Za-z0-9_-]{24}$/;
 
 type Endpoint = Database["public"]["Functions"]["webhook_endpoint_resolve"]["Returns"][number];
-type Answer = { status: number; body: Record<string, unknown> };
+// eventId: the event this delivery added, the only answer that kicks the engine (M6)
+type Answer = { status: number; body: Record<string, unknown>; eventId?: number };
 
 // Every answer, whatever it says, is never cached (spec §11).
 const reply = ({ status, body }: Answer) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -55,7 +57,7 @@ export async function POST(request: Request, context: RouteContext<"/api/hooks/i
     // the endpoint's last delivery and its answer, whatever it was (the Connections page shows it; GHL row Q2)
     const saved = await db.update("webhook_endpoints", { last_delivery_at: new Date().toISOString(), last_status: answer.status }).eq("id", endpoint.id);
     if (saved.error) console.error("webhook status not saved", { code: `DB_${saved.error.code}`, endpointId: endpoint.id });
-    if (answer.body.ok === true && answer.body.duplicate !== true) kickEngine(); // after the answer: the lead's first steps run within the minute
+    if (answer.eventId !== undefined) kickEngine(); // a new event only; after the answer, so the lead's first steps run within the minute
     return reply(answer);
   } catch (error) {
     console.error("webhook failed", { code: failureCode(error) }); // a code only: a message can quote the payload
@@ -129,9 +131,16 @@ async function deliver(db: ScopedDb, endpoint: Endpoint, headers: Headers, raw: 
   const externalId =
     deliveryId(headers.get("webhook-id")) ?? (idPath ? deliveryId(readPath(body, idPath)) : undefined) ?? createHash("sha256").update(raw).digest("hex");
 
-  // 3. the lead: mapped, then cleaned as a CSV row is (phones, emails, limits, custom values; sensitive numbers out, EF19)
+  // 3. the lead: mapped, then cleaned as a CSV row is (phones, emails, limits, custom values; sensitive numbers out, EF19). A stored
+  // mapping of {} means the preset's; one that does not read is logged by code and the generic mapping runs, granting no consent (M5).
   const stored = mappingSchema.safeParse(endpoint.mapping);
-  const mapped = mapPayload(stored.success ? stored.data : preset.mapping, body);
+  let mapping: Mapping = preset.mapping;
+  if (stored.success) mapping = stored.data;
+  else if (JSON.stringify(endpoint.mapping) !== "{}") {
+    console.error("webhook mapping invalid", { code: "MAPPING_INVALID", endpointId: endpoint.id });
+    mapping = { fields: PRESETS.generic!.mapping.fields };
+  }
+  const mapped = mapPayload(mapping, body);
   let defs: FieldDefinition[] = [];
   if (mapped.row.custom) {
     const { data, error } = await db.select("field_definitions", "key, type, options, required").eq("object", "contact");
@@ -143,36 +152,17 @@ async function deliver(db: ScopedDb, endpoint: Endpoint, headers: Headers, raw: 
   const row = prepareImportRows([{ ...mapped.row, custom }], defs).rows[0];
   if (!row) return { status: 200, body: { ok: true } }; // nothing to save, so nothing a contact's workflow could start for
 
-  // A lead is created even when a required custom field is missing: required fields bind people's edits, and a lead is never dropped.
-  const { data: imported, error: importError } = await db.rpc("import_contacts", { p_rows: [{ ...row, missing_required: [] }] as unknown as Json, p_fill_only: true });
-  if (importError) throw new DbError("save the lead", importError.code);
-  const contactId = imported?.[0]?.contact_id;
-  if (contactId == null) throw new DbError("save the lead", "no_contact");
-  // A contact the delivery made is a new lead on the dashboard and HQ (import_contacts marks it imported). Clearing the mark is an
-  // update, so it emits no contact.created: the delivery's one event is the one below (EN35).
-  if (imported?.[0]?.created && endpoint.lead_source) {
-    const { error } = await db.update("contacts", { imported_at: null }).eq("id", contactId);
-    if (error) throw new DbError("mark the lead", error.code);
-  }
-  // Consent before the event, so the lead's first text never runs its gate without it.
-  if (mapped.consent.length > 0) {
-    const { error } = await db.insert(
-      "consents",
-      mapped.consent.map((c) => ({ contact_id: contactId, channel: c.channel, purpose: c.purpose, status: "granted", source: `webhook:${endpoint.name}`, evidence: c.evidence || null })),
-    );
-    if (error) throw new DbError("record the consent", error.code);
-  }
-
-  // 4. one event (the body is not kept: the match keys only); null when this delivery came before
-  const { data: eventId, error: eventError } = await db.rpc("engine_event_add", {
-    p_kind: endpoint.lead_source ? "lead.received" : "webhook.received",
-    p_source: `hook:${endpoint.id}`,
+  // 4. the delivery, in one transaction (EN47): a redelivery is found first and writes nothing; otherwise the fill-only import, the lead
+  // mark, the consents (only to the address the lead gave, EN48) and the one event. A lead is created even when a required custom field
+  // is missing: required fields bind people's edits, and a lead is never dropped.
+  const { data, error } = await db.rpc("webhook_delivery", {
+    p_endpoint_id: endpoint.id,
     p_external_id: externalId,
-    p_subject_type: "contact",
-    p_subject_id: contactId,
-    p_contact_id: contactId,
-    p_payload: { match: { source: "webhook", endpoint_id: endpoint.id } },
+    p_row: { ...row, missing_required: [] } as unknown as Json,
+    p_consents: mapped.consent as unknown as Json,
   });
-  if (eventError) throw new DbError("queue the event", eventError.code);
-  return eventId === null ? { status: 200, body: { ok: true, duplicate: true } } : { status: 200, body: { ok: true } };
+  if (error) throw new DbError("save the delivery", error.code);
+  const delivered = data?.[0];
+  if (!delivered) throw new DbError("save the delivery", "no_result");
+  return delivered.duplicate ? { status: 200, body: { ok: true, duplicate: true } } : { status: 200, body: { ok: true }, eventId: delivered.event_id };
 }

@@ -4,7 +4,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { normalizePhone } from "@/lib/contacts/phone";
 import type { ImportRow } from "@/lib/contacts/prepare-import";
-import { SENSITIVE_REMOVED, stripSensitive } from "@/lib/funding/sensitive";
+import { findSensitive, SENSITIVE_REMOVED, stripSensitive } from "@/lib/funding/sensitive";
 
 export type AuthMode = "standard" | "header_key" | "payload_key";
 
@@ -92,15 +92,17 @@ export const mappingSchema = z.strictObject({
     tags: z.array(path).max(20).optional(),
     custom: z.record(z.string().min(1).max(60), path).optional(),
   }),
+  // With an evidence path, consent is recorded only for a payload whose value there is given (EN49). Deals come from a workflow's
+  // create_deal (Task 17), never from a mapping (EN50).
   consent: z.strictObject({ sms: purpose.optional(), email: purpose.optional(), evidence_path: path.optional() }).optional(),
-  // ponytail: accepted for Task 15's editor; the route creates no deal (a workflow's create_deal step does).
-  deal: z.strictObject({ name: z.string().min(1).max(200) }).optional(),
 });
 export type Mapping = z.infer<typeof mappingSchema>;
 
 export type MappedConsent = { channel: "sms" | "email"; purpose: string; evidence: string };
 
 const EVIDENCE_MAX = 500;
+// What a form sends for an unticked box: consent not given (EN49).
+const NOT_GIVEN = /^\s*(false|no|off|0)?\s*$/i;
 
 /**
  * The import row and consent rows a payload gives under a mapping. Nothing here is refused: an invalid phone is dropped ("Phone not
@@ -142,16 +144,23 @@ export function mapPayload(mapping: Mapping, body: unknown): { row: ImportRow; c
   for (const [key, at] of Object.entries(fields.custom ?? {})) {
     const value = readPath(body, at);
     if (typeof value === "string") custom[key] = clean(value);
+    else if (typeof value === "number" && findSensitive(String(value)) !== null) warnings.add(SENSITIVE_REMOVED); // a card number sent as a number
     else if (typeof value === "number" || typeof value === "boolean") custom[key] = value;
     else if (Array.isArray(value) && value.every((item) => typeof item === "string")) custom[key] = value.map(clean);
   }
   if (Object.keys(custom).length > 0) row.custom = custom;
 
-  const evidence = (text(mapping.consent?.evidence_path) ?? "").slice(0, EVIDENCE_MAX);
+  // Consent is never granted by default: with an evidence path, a missing, empty or "no" value there means no consent row (EN49).
   const consent: MappedConsent[] = [];
-  for (const channel of ["sms", "email"] as const) {
-    const purposeOf = mapping.consent?.[channel];
-    if (purposeOf) consent.push({ channel, purpose: purposeOf, evidence });
+  const at = mapping.consent?.evidence_path;
+  const given = at === undefined ? "" : readPath(body, at) === true ? "true" : text(at);
+  if (at !== undefined && (given === undefined || NOT_GIVEN.test(given))) {
+    if (mapping.consent?.sms || mapping.consent?.email) warnings.add("Consent not given");
+  } else {
+    for (const channel of ["sms", "email"] as const) {
+      const purposeOf = mapping.consent?.[channel];
+      if (purposeOf) consent.push({ channel, purpose: purposeOf, evidence: (given ?? "").slice(0, EVIDENCE_MAX) });
+    }
   }
   return { row, consent, warnings: [...warnings] };
 }

@@ -2025,6 +2025,11 @@ isOneToOne: false
 "vault_value_set":
 { Args: { "p_ciphertext": string,"p_client_id": number,"p_contact_id": number,"p_kek_version": string,"p_kind": string,"p_last4": string,"p_wrapped_key": string }; Returns: number
                            },
+"webhook_delivery":
+{ Args: { "p_client_id": number,"p_consents": Json,"p_endpoint_id": number,"p_external_id": string,"p_row": Json }; Returns: {
+              "contact_id": number,"duplicate": boolean,"event_id": number,"warnings": (string)[]
+            }[]
+                           },
 "webhook_endpoint_create":
 { Args: { "p_client_id": number,"p_direction": string,"p_name": string,"p_preset"?: string,"p_url"?: string }; Returns: {
               "id": number,"public_id": string,"secret": string

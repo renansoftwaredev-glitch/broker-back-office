@@ -149,6 +149,68 @@ test("a duplicate delivery makes one run", async () => {
   expect((await endpointRow(h.id)).last_status).toBe(200);
 });
 
+test("a redelivery after a member revoked consent leaves the revoke in force and creates nothing (EN47)", async () => {
+  const h = await hook("Revoked");
+  const body = lead();
+  expect((await deliver(h.publicId, body, signed(h.secret, "msg_revoke", body))).status).toBe(200);
+  const [contact] = await contactsOf(h.clientId);
+  // the owner records the opt-out and clears the source the lead sent
+  ok(
+    await owner.client.from("consents").insert({ client_id: h.clientId, contact_id: contact!.id, channel: "sms", purpose: "marketing", status: "revoked", source: "staff" }).select("id"),
+    "record the opt-out",
+  );
+  ok(await owner.client.from("contacts").update({ source: null }).eq("id", contact!.id).select("id"), "clear the source");
+  vi.mocked(kickEngine).mockClear();
+  expect(await deliver(h.publicId, body, signed(h.secret, "msg_revoke", body, now() + 10))).toEqual({ status: 200, json: { ok: true, duplicate: true } });
+  expect(await consentsOf(h.clientId)).toEqual([
+    { channel: "sms", purpose: "marketing", status: "granted", source: "webhook:Site form", evidence: "Ticked: texts about my quote" },
+    { channel: "sms", purpose: "marketing", status: "revoked", source: "staff", evidence: null },
+  ]);
+  expect(await contactsOf(h.clientId)).toMatchObject([{ id: contact!.id, source: null }]);
+  expect(eventsOf(h.clientId)).toBe(1);
+  expect(kickEngine).not.toHaveBeenCalled();
+  expect((await endpointRow(h.id)).last_status).toBe(200);
+
+  // a lead with no email or phone cannot be matched again, so only the dedupe keeps it single
+  const nameOnly = JSON.stringify({ first_name: "Nobody" });
+  for (let i = 0; i < 2; i++) expect((await deliver(h.publicId, nameOnly, signed(h.secret, "msg_nobody", nameOnly, now() + i))).status).toBe(200);
+  expect((await contactsOf(h.clientId)).filter((c) => c.first_name === "Nobody")).toHaveLength(1);
+});
+
+test("consent goes only to the number the lead gave (EN48)", async () => {
+  const h = await hook("Other number");
+  ok(await admin.from("contacts").insert({ client_id: h.clientId, first_name: "Ana", email: "ana.lima@example.com", phone: "+12125550188" }).select("id"), "make the contact");
+  const before = eventsOf(h.clientId); // the contact made by hand has its own contact.created
+  const body = lead(); // the same email, another number
+  expect(await deliver(h.publicId, body, signed(h.secret, "msg_other_number", body))).toEqual({ status: 200, json: { ok: true } });
+  expect(await contactsOf(h.clientId)).toMatchObject([{ email: "ana.lima@example.com", phone: "+12125550188" }]); // fill-only keeps the stored number
+  expect(await consentsOf(h.clientId)).toEqual([]); // the lead never gave +12125550188
+  expect(eventsOf(h.clientId)).toBe(before + 1);
+});
+
+test("a stored mapping of {} uses the preset; one that does not read uses the generic mapping with no consent, and says so by code (M5)", async () => {
+  const empty = await hook("Empty mapping", { mapping: {} });
+  const body = lead();
+  expect((await deliver(empty.publicId, body, signed(empty.secret, "msg_empty", body))).status).toBe(200);
+  expect(await contactsOf(empty.clientId)).toMatchObject([{ first_name: "Ana", email: "ana.lima@example.com", source: "Website form" }]);
+  expect(logged).toEqual([]);
+
+  const broken = await hook("Broken mapping", { mapping: { fields: { nickname: "first_name" }, consent: { sms: "marketing" } } });
+  expect((await deliver(broken.publicId, body, signed(broken.secret, "msg_broken_mapping", body))).status).toBe(200);
+  expect(await contactsOf(broken.clientId)).toMatchObject([{ first_name: "Ana", email: "ana.lima@example.com" }]);
+  expect(await consentsOf(broken.clientId)).toEqual([]);
+  expect(logged).toEqual([["webhook mapping invalid", { code: "MAPPING_INVALID", endpointId: broken.id }]]);
+});
+
+test("a delivery with nothing to save answers 200, adds no event and does not kick the engine (M6)", async () => {
+  const h = await hook("Nothing");
+  const body = JSON.stringify({ utm_campaign: "spring" });
+  expect(await deliver(h.publicId, body, signed(h.secret, "msg_nothing", body))).toEqual({ status: 200, json: { ok: true } });
+  expect(await contactsOf(h.clientId)).toEqual([]);
+  expect(eventsOf(h.clientId)).toBe(0);
+  expect(kickEngine).not.toHaveBeenCalled();
+});
+
 test("client A's signature on client B's endpoint is refused", async () => {
   const a = await hook("Client A");
   const b = await hook("Client B");

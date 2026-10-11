@@ -1,0 +1,156 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+select plan(28);
+
+-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
+-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
+  delete from public.agencies;
+end $$;
+
+-- One delivery in one transaction (Task 11 fix round 1: EN47 dedupe first, EN48 consent only to the address given, EN51 created).
+-- Fixtures (superuser; rolled back at the end): M = owner of agency 1. Client A with endpoints EA (lead source "Site form") and EN
+-- (not a lead source, "Orders"); client B with EB. Contacts of A: k (a CSV import: k@example.com, +12125550123) and h (made by hand:
+-- h@example.com, +12125550124).
+insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111');
+insert into agencies (name) values ('agency-1');
+insert into agency_members (agency_id, user_id, role) select id, '11111111-1111-1111-1111-111111111111', 'owner' from agencies;
+insert into clients (agency_id, name, created_at) select id, v.n, now() - interval '1 day' from agencies, (values ('A'), ('B')) v (n);
+insert into webhook_endpoints (client_id, direction, name, public_id, lead_source)
+  select c.id, 'in', v.n, rpad(replace(v.n, ' ', '_'), 24, 'x'), v.l from clients c join (values ('A', 'Site form', true), ('A', 'Orders', false), ('B', 'B form', true)) v (c, n, l) on v.c = c.name;
+insert into contacts (client_id, first_name, email, phone, imported_at)
+  select id, v.f, v.e, v.p, v.i from clients, (values ('k', 'k@example.com', '+12125550123', now()), ('h', 'h@example.com', '+12125550124', null)) v (f, e, p, i)
+  where name = 'A';
+
+create temp table fx as
+select (select id from clients where name = 'A') as a,
+       (select id from webhook_endpoints where name = 'Site form') as ea,
+       (select id from webhook_endpoints where name = 'Orders') as en,
+       (select id from webhook_endpoints where name = 'B form') as eb,
+       (select id from contacts where first_name = 'k') as k,
+       (select id from contacts where first_name = 'h') as h,
+       null::bigint as c1, null::bigint as ev1, null::boolean as dup, null::text[] as w;
+grant select, update on fx to authenticated, service_role;
+
+-- a row as the route sends it (prepareImportRows' shape), and the consents of a mapping with SMS and email
+create function pg_temp.lead(p_first text, p_email text, p_phone text) returns jsonb language sql as $$
+  select jsonb_build_object('first_name', p_first, 'email', p_email, 'phone', p_phone, 'source', 'Website form', 'tags', '[]'::jsonb, 'custom', '{}'::jsonb,
+                            'missing_required', '[]'::jsonb)
+$$;
+create function pg_temp.both_consents() returns jsonb language sql as $$
+  select '[{"channel": "sms", "purpose": "marketing", "evidence": "ticked"}, {"channel": "email", "purpose": "transactional", "evidence": ""}]'::jsonb
+$$;
+grant execute on function pg_temp.lead(text, text, text), pg_temp.both_consents() to service_role;
+create function pg_temp.consents_of(p_contact bigint) returns text[] language sql as $$
+  select coalesce(array_agg(channel || ':' || purpose || ':' || status || ':' || coalesce(source, 'none') || ':' || coalesce(evidence, 'none') order by id), '{}')
+  from consents where contact_id = p_contact
+$$;
+
+-- ---------------------------------------------------------------- a new lead
+
+set local role service_role;
+update fx set (c1, ev1, dup, w) = (select d.contact_id, d.event_id, d.duplicate, d.warnings
+                                   from webhook_delivery(fx.a, fx.ea, 'msg_1', pg_temp.lead('Ana', 'ana@example.com', '+12125550101'), pg_temp.both_consents()) d);
+reset role;
+select ok((select c1 is not null and ev1 is not null and not dup and w = '{}' from fx), 'a new lead: one contact, one event, no warnings');
+select is((select first_name || ' ' || source || ' ' || (imported_at is null) from contacts where id = (select c1 from fx)), 'Ana Website form true',
+  'the contact is saved and counts as a lead');
+select is(pg_temp.consents_of((select c1 from fx)),
+  array['sms:marketing:granted:webhook:Site form:ticked', 'email:transactional:granted:webhook:Site form:none'], 'both consents go to the addresses the lead gave');
+select is((select array[kind, source, external_id, subject_type, subject_id::text, contact_id::text, payload::text] from private.automation_events where id = (select ev1 from fx)),
+  array['lead.received', 'hook:' || (select ea from fx), 'msg_1', 'contact', (select c1 from fx)::text, (select c1 from fx)::text,
+        jsonb_build_object('match', jsonb_build_object('source', 'webhook', 'endpoint_id', (select ea from fx), 'created', true))::text],
+  'one lead.received event about the contact, its match saying the delivery created it (EN51)');
+
+-- ---------------------------------------------------------------- a redelivery writes nothing (EN47)
+
+-- the owner records an opt-out and clears the source; then the sender delivers msg_1 again
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+insert into consents (client_id, contact_id, channel, purpose, status, source) select a, c1, 'sms', 'marketing', 'revoked', 'staff' from fx;
+update contacts set source = null where id = (select c1 from fx);
+set local role service_role;
+update fx set (c1, ev1, dup) = (select coalesce(d.contact_id, fx.c1), d.event_id, d.duplicate
+                                from webhook_delivery(fx.a, fx.ea, 'msg_1', pg_temp.lead('Ana', 'ana@example.com', '+12125550101'), pg_temp.both_consents()) d);
+reset role;
+select ok((select dup and ev1 is null from fx), 'a redelivery is a duplicate and adds no event');
+select is(pg_temp.consents_of((select c1 from fx)),
+  array['sms:marketing:granted:webhook:Site form:ticked', 'email:transactional:granted:webhook:Site form:none', 'sms:marketing:revoked:staff:none'],
+  '... the opt-out stays in force: no consent is granted again');
+select is((select source from contacts where id = (select c1 from fx)), null, '... and a field the owner cleared is not filled again');
+select is((select count(*) from private.automation_events where source = 'hook:' || (select ea from fx) and external_id = 'msg_1'), 1::bigint, '... one event for the id');
+
+delete from contacts where id = (select c1 from fx);
+set local role service_role;
+update fx set dup = (select d.duplicate from webhook_delivery(fx.a, fx.ea, 'msg_1', pg_temp.lead('Ana', 'ana@example.com', '+12125550101'), pg_temp.both_consents()) d);
+reset role;
+select ok((select dup from fx), 'a redelivery after the contact was deleted is a duplicate');
+select is((select count(*) from contacts where email = 'ana@example.com'), 0::bigint, '... and the contact is not made again');
+
+set local role service_role;
+select is((select d.duplicate from webhook_delivery((select a from fx), (select ea from fx), 'msg_2', pg_temp.lead('Nobody', null, null), '[]') d), false,
+  'a lead with no email or phone is saved');
+select is((select d.duplicate from webhook_delivery((select a from fx), (select ea from fx), 'msg_2', pg_temp.lead('Nobody', null, null), '[]') d), true,
+  '... and its redelivery is a duplicate');
+reset role;
+select is((select count(*) from contacts where first_name = 'Nobody'), 1::bigint, '... so there is one contact, not two');
+
+-- ---------------------------------------------------------------- consent only to the address the lead gave (EN48)
+
+set local role service_role;
+update fx set (c1, w) = (select d.contact_id, d.warnings
+                         from webhook_delivery(fx.a, fx.ea, 'msg_3', pg_temp.lead('Kay', 'k@example.com', '+12125550199'), pg_temp.both_consents()) d);
+reset role;
+select ok((select c1 = k and w = array['SMS consent not recorded: the contact''s number is not the one sent'] from fx),
+  'a lead matched by email with another number: the SMS consent is skipped, with a warning that holds no number');
+select is(pg_temp.consents_of((select k from fx)), array['email:transactional:granted:webhook:Site form:none'], '... and only the email consent is recorded');
+select is((select phone || ' ' || (imported_at is not null) from contacts where id = (select k from fx)), '+12125550123 true',
+  '... the stored number is kept (fill-only), and an imported contact stays imported');
+select is((select payload::text from private.automation_events where external_id = 'msg_3'),
+  jsonb_build_object('match', jsonb_build_object('source', 'webhook', 'endpoint_id', (select ea from fx)))::text, '... and the match has no created key');
+
+set local role service_role;
+update fx set w = (select d.warnings from webhook_delivery(fx.a, fx.ea, 'msg_4', pg_temp.lead(null, 'H@Example.COM', '+12125550124'), pg_temp.both_consents()) d);
+reset role;
+select ok((select w = '{}' from fx), 'the email matches in any case');
+select is(pg_temp.consents_of((select h from fx)),
+  array['sms:marketing:granted:webhook:Site form:ticked', 'email:transactional:granted:webhook:Site form:none'], '... so both consents are recorded');
+
+set local role service_role;
+update fx set w = (select d.warnings from webhook_delivery(fx.a, fx.ea, 'msg_5', pg_temp.lead(null, 'other@example.com', '+12125550124'), '[{"channel": "email", "purpose": "marketing", "evidence": "x"}]') d);
+reset role;
+select ok((select w = array['Email consent not recorded: the contact''s email is not the one sent'] from fx),
+  'a lead matched by phone with another email: the email consent is skipped');
+select is((select count(*) from consents where contact_id = (select h from fx) and purpose = 'marketing' and channel = 'email'), 0::bigint, '... and not recorded');
+
+-- ---------------------------------------------------------------- not a lead source; refusals
+
+set local role service_role;
+update fx set ev1 = (select d.event_id from webhook_delivery(fx.a, fx.en, 'order_1', pg_temp.lead('Ola', 'ola@example.com', null), '[]') d);
+reset role;
+select is((select kind || ' ' || (payload -> 'match' ->> 'created') from private.automation_events where id = (select ev1 from fx)), 'webhook.received true',
+  'an endpoint that is not a lead source adds webhook.received');
+select is((select imported_at is not null from contacts where email = 'ola@example.com'), true, '... and its new contact is not counted as a lead');
+
+set local role service_role;
+select throws_ok($$select * from webhook_delivery((select a from fx), (select eb from fx), 'msg_x', pg_temp.lead('X', 'x@example.com', null), '[]')$$, '22023', null,
+  'another client''s endpoint is refused');
+select throws_ok($$select * from webhook_delivery((select a from fx), (select ea from fx), '', pg_temp.lead('X', 'x@example.com', null), '[]')$$, '22023', null,
+  'a delivery needs an id');
+select throws_ok($$select * from webhook_delivery((select a from fx), (select ea from fx), 'msg_v', pg_temp.lead('V', 'v@example.com', '+12125550177'),
+                   '[{"channel": "voice", "purpose": "marketing", "evidence": "x"}]')$$, '22023', null, 'consent is for sms or email only');
+reset role;
+select is((select count(*) from contacts where email in ('x@example.com', 'v@example.com')), 0::bigint, '... and a refused delivery saves nothing');
+
+select is((select array[has_function_privilege('anon', p.oid, 'execute'), has_function_privilege('authenticated', p.oid, 'execute'),
+                        has_function_privilege('service_role', p.oid, 'execute'), p.prosecdef, p.proconfig @> array['search_path=""']]
+           from pg_proc p where p.oid = 'public.webhook_delivery(bigint, bigint, text, jsonb, jsonb)'::regprocedure),
+  array[false, false, true, true, true], 'only the service role delivers; a definer with an empty search path');
+
+select * from finish();
+rollback;
