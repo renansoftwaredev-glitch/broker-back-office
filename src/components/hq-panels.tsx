@@ -60,7 +60,7 @@ const FLAG_ICONS: Record<FlagKey, LucideIcon> = {
   onboarding_slow: Hourglass,
 };
 
-// "Workflow failing" links to the client's workflow list, whose banner names the workflows with failed runs.
+// "Workflow failing" links to the client's workflow list, whose banner names every reason the flag counts, with where to act (EN61).
 export function FlagList({ flags, clientId }: { flags: FlagKey[]; clientId: number }) {
   if (flags.length === 0) return <span className="text-muted-foreground">None</span>;
   return (

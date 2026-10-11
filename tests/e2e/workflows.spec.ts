@@ -204,7 +204,9 @@ test.describe.serial("workflows", () => {
     await seedWorkflowRuns(clientId, "Lead follow-up");
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/workflows`);
-    await expect(page.getByRole("region", { name: "Failed runs" })).toHaveText("1 workflow has failed runs: Lead follow-up");
+    await expect(page.getByRole("region", { name: "Workflow problems" })).toHaveText(
+      "1 workflow has failed runs: Lead follow-up. Retry, skip or remove them in the run log.",
+    );
     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Lead follow-up/ }) });
     await expect(row.getByRole("cell").nth(2)).toHaveText("1"); // active
     await expect(row.getByRole("cell").nth(3)).toHaveText("1"); // waiting

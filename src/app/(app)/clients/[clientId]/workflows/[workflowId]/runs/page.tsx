@@ -201,7 +201,7 @@ export default async function RunLogPage({ params, searchParams }: PageProps<"/c
       )}
 
       {data.setAside.length > 0 && (
-        <section aria-labelledby="set-aside-title" className="card flex min-w-0 flex-col gap-2 p-5">
+        <section id="set-aside" aria-labelledby="set-aside-title" className="card flex min-w-0 scroll-mt-12 flex-col gap-2 p-5">
           <h2 id="set-aside-title" className="section-title">
             Events that could not start this workflow
           </h2>

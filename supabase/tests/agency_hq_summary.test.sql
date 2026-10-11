@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(36);
+select plan(48);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -140,8 +140,9 @@ insert into client_plans (client_id, plan_key, internal) select id, 'starter', f
 insert into client_plans (client_id, internal) select id, true from clients where name = 'T';
 
 -- Workflows (engine Task 16). a-on is on and its live version 2 needs twilio (version 1 needed resend); a-off and b-off are off and need
--- google and twilio; t-on is on. C: c-sched is on with a schedule that stopped (no next fire), c-trash is the same in the trash, c-off the
--- same switched off, c-live a schedule with its next fire set.
+-- google and twilio; t-on is on. C: c-sched is on with a schedule that stopped (no next fire), c-trash is the same in the trash (its
+-- version needs twilio, it also starts by hand), c-off the same switched off, c-live a schedule with its next fire set, c-lead (off) starts
+-- on a new contact or by hand. X (archived, not assigned to staff S): x-on starts on a new contact.
 insert into workflows (client_id, name, draft, enabled, trigger_kinds, next_fire_at, deleted_at)
   select c.id, v.n, '{}', v.enabled, v.kinds, v.next_fire, v.deleted
   from clients c
@@ -151,27 +152,32 @@ insert into workflows (client_id, name, draft, enabled, trigger_kinds, next_fire
     ('B', 'b-off', false, '{contact.created}', null, null),
     ('T', 't-on', true, '{contact.created}', null, null),
     ('C', 'c-sched', true, '{schedule}', null, null),
-    ('C', 'c-trash', true, '{schedule}', null, now()),
+    ('C', 'c-trash', true, '{schedule,manual}', null, now()),
     ('C', 'c-off', false, '{schedule}', null, null),
-    ('C', 'c-live', true, '{schedule}', now() + interval '1 day', null)) v (cn, n, enabled, kinds, next_fire, deleted) on v.cn = c.name;
+    ('C', 'c-live', true, '{schedule}', now() + interval '1 day', null),
+    ('C', 'c-lead', false, '{contact.created,manual}', null, null),
+    ('X', 'x-on', true, '{contact.created}', null, null)) v (cn, n, enabled, kinds, next_fire, deleted) on v.cn = c.name;
 insert into workflow_versions (client_id, workflow_id, version, definition, needs)
   select w.client_id, w.id, v.version, '{}', v.needs
   from workflows w
   join (values ('a-on', 1, '{resend}'::text[]), ('a-on', 2, '{twilio}'), ('a-off', 1, '{google}'), ('b-off', 1, '{twilio}'), ('t-on', 1, '{}'),
-               ('c-sched', 1, '{}'), ('c-trash', 1, '{}'), ('c-off', 1, '{}'), ('c-live', 1, '{}')) v (n, version, needs) on v.n = w.name;
-update workflows w set current_version_id = (select max(v.id) from workflow_versions v where v.workflow_id = w.id);
+               ('c-sched', 1, '{}'), ('c-trash', 1, '{twilio}'), ('c-off', 1, '{}'), ('c-live', 1, '{}'), ('c-lead', 1, '{}'),
+               ('x-on', 1, '{}')) v (n, version, needs) on v.n = w.name;
+update workflows w set current_version_id = (select v.id from workflow_versions v where v.workflow_id = w.id order by v.version desc limit 1);
 
 -- Connections. A: twilio stopped working and a-on needs it (counts); google is needed only by the off workflow, resend only by a-on's old
--- version, microsoft by nothing. B: twilio stopped working, needed only by the off workflow. T: twilio works.
+-- version, microsoft by nothing. B: twilio stopped working, needed only by the off workflow. T: twilio works. C: twilio stopped working,
+-- needed only by the trashed c-trash.
 insert into connections (client_id, provider, status)
   select c.id, v.p, v.st
   from clients c
   join (values ('A', 'twilio', 'invalid'), ('A', 'google', 'invalid'), ('A', 'resend', 'invalid'), ('A', 'microsoft', 'invalid'),
-               ('B', 'twilio', 'invalid'), ('T', 'twilio', 'connected')) v (cn, p, st) on v.cn = c.name;
+               ('B', 'twilio', 'invalid'), ('T', 'twilio', 'connected'), ('C', 'twilio', 'invalid')) v (cn, p, st) on v.cn = c.name;
 
 -- Runs (each its own subject). A: one failed and one a guard paused (count); one running, one completed, one removed. B: one paused
 -- because its workflow is off, a test run that failed and one a guard paused (none count). C: one the visit guard paused (counts), one
--- whose last 6 leases ran out and is leased again (stalled, EN43: counts), and two that are not stalled (no lease; only 5 ran out).
+-- whose last 6 leases ran out and is leased again (stalled, EN43: counts), and two that are not stalled (no lease; only 5 ran out); a
+-- stalled test run, and a failed and a stalled run of the trashed c-trash (none count).
 insert into enrollments (client_id, workflow_id, version_id, subject_type, subject_id, status, error_code, test, expired_leases, locked_until)
   select w.client_id, w.id, w.current_version_id, 'contact', v.subject, v.st, v.code, v.test, v.leases, v.locked
   from workflows w
@@ -187,22 +193,48 @@ insert into enrollments (client_id, workflow_id, version_id, subject_type, subje
     ('c-sched', 1, 'paused', 'LOOP_NODE_VISITS', false, 0, null),
     ('c-sched', 2, 'active', null, false, 6, now() + interval '1 minute'),
     ('c-sched', 3, 'active', null, false, 6, null),
-    ('c-sched', 4, 'active', null, false, 5, now() + interval '1 minute')) v (n, subject, st, code, test, leases, locked) on v.n = w.name;
+    ('c-sched', 4, 'active', null, false, 5, now() + interval '1 minute'),
+    ('c-sched', 5, 'active', null, true, 6, now() + interval '1 minute'),
+    ('c-trash', 1, 'failed', 'TRANSIENT', false, 0, null),
+    ('c-trash', 2, 'active', null, false, 6, now() + interval '1 minute')) v (n, subject, st, code, test, leases, locked) on v.n = w.name;
 
 -- Run history of T: one RUNS_PER_DAY refusal an hour ago (counts); one 25 hours ago, a test line and another refusal reason (none count).
+-- C: a RUNS_PER_DAY refusal of the trashed c-trash an hour ago (does not count).
 insert into enrollment_events (client_id, workflow_id, kind, reason_code, test, created_at)
   select w.client_id, w.id, 'blocked', v.code, v.test, v.at
   from workflows w
   cross join (values ('RUNS_PER_DAY', false, now() - interval '1 hour'), ('RUNS_PER_DAY', false, now() - interval '25 hours'),
                      ('RUNS_PER_DAY', true, now() - interval '1 hour'), ('REENTRY_LIVE', false, now() - interval '1 hour')) v (code, test, at)
   where w.name = 't-on';
+insert into enrollment_events (client_id, workflow_id, kind, reason_code, created_at)
+  select w.client_id, w.id, 'blocked', 'RUNS_PER_DAY', now() - interval '1 hour' from workflows w where w.name = 'c-trash';
 
--- Events of C the matcher set aside with an error: an hour ago (counts) and 25 hours ago (does not); one it matched an hour ago.
+-- Events of C the matcher set aside with an error: a new contact an hour ago (counts, for c-lead) and 25 hours ago (does not); one it
+-- matched an hour ago; a manual start of the trashed c-trash an hour ago (does not count: c-lead also starts by hand, but the start names
+-- c-trash). X: a new contact set aside an hour ago (for x-on).
 insert into private.automation_events (client_id, kind, source, external_id, processed_at, error_code)
   select c.id, 'contact.created', 'test', v.ext, v.at, v.code
   from clients c
   cross join (values ('e1', now() - interval '1 hour', '23514'), ('e2', now() - interval '25 hours', '23514'), ('e3', now() - interval '1 hour', null)) v (ext, at, code)
   where c.name = 'C';
+insert into private.automation_events (client_id, kind, source, external_id, payload, processed_at, error_code)
+  select w.client_id, 'manual', 'test', 'm1', jsonb_build_object('match', jsonb_build_object('workflow_id', w.id)), now() - interval '1 hour', '23514'
+  from workflows w where w.name = 'c-trash';
+insert into private.automation_events (client_id, kind, source, external_id, processed_at, error_code)
+  select id, 'contact.created', 'test', 'x1', now() - interval '1 hour', '23514' from clients where name = 'X';
+
+-- The reasons workflow_problems(client) gives, as reason:workflow (or provider):count, in order.
+create function pg_temp.reasons(p_client text) returns text[] language sql as $$
+  select coalesce(array_agg(x.r order by x.r), '{}')
+  from (select p.reason || ':' || coalesce(w.name, p.provider) || ':' || p.problems as r
+        from public.workflow_problems((select id from public.clients where name = p_client)) p
+        left join public.workflows w on w.id = p.workflow_id) x
+$$;
+-- Clients whose HQ count is not the sum of the reasons the workflow list names (EN61: whoever follows the flag finds why).
+create function pg_temp.disagree() returns bigint language sql as $$
+  select count(*) from public.agency_hq_summary() s
+  where s.workflow_problems <> coalesce((select sum(p.problems) from public.workflow_problems(s.client_id) p), 0)
+$$;
 
 -- ---------------------------------------------------------------- owner M (MFA done)
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
@@ -230,7 +262,13 @@ select is((select workflow_problems from agency_hq_summary() where name = 'A'), 
 select is((select workflow_problems from agency_hq_summary() where name = 'B'), 0, 'runs paused because the workflow is off and test runs do not count');
 select is((select workflow_problems from agency_hq_summary() where name = 'T'), 1, 'a RUNS_PER_DAY refusal in the last 24 hours counts');
 select is((select count(*) from agency_hq_summary() where workflow_problems is null), 0::bigint, 'a client with no runs has 0, not null');
-select is((select count(*) from hq_engine_problems()), 0::bigint, 'the engine problems helper lists none of another agency''s stalled runs or set-aside events');
+select results_eq($$select client_id from hq_engine_problems()$$, $$select id from clients where name = 'X'$$,
+  'owner M''s engine problems are the archived client X''s set-aside event only, none of agency 2''s');
+select is(pg_temp.reasons('A'), array['connection:twilio:1', 'failed:a-on:1', 'paused:a-on:1'], 'the workflow list names A''s reasons: a failed run, a guard pause, a broken connection');
+select is(pg_temp.reasons('T'), array['refused:t-on:1'], 'the workflow list names T''s refusal');
+select is(pg_temp.reasons('B'), '{}'::text[], 'the workflow list names nothing for B');
+select is(pg_temp.reasons('C'), '{}'::text[], 'workflow_problems gives nothing of another agency''s client');
+select is(pg_temp.disagree(), 0::bigint, 'every HQ count is the sum of the reasons the workflow list names (owner M)');
 
 -- ---------------------------------------------------------------- staff S (MFA done)
 reset role;
@@ -240,6 +278,8 @@ set local role authenticated;
 select results_eq($$select name from agency_hq_summary()$$, array['A', 'B', 'T'], 'staff gets the clients RLS shows them');
 select is((select count(*) from agency_hq_summary() where num_nonnulls(billing_status, monthly_fee_cents, term_ends_on, started_on, went_live_on) > 0), 0::bigint, 'staff receives no billing column from agency_hq_summary');
 select is((select array_agg(workflow_problems order by name) from agency_hq_summary()), array[3, 0, 1], 'staff gets the same workflow problem counts for the clients assigned to them');
+select is_empty($$select 1 from hq_engine_problems()$$, 'staff S, not assigned to X, gets no engine problems');
+select is(pg_temp.reasons('A'), array['connection:twilio:1', 'failed:a-on:1', 'paused:a-on:1'], 'staff reads the same reasons for a client assigned to them');
 
 -- ---------------------------------------------------------------- owner M2 of the other agency
 reset role;
@@ -249,6 +289,9 @@ set local role authenticated;
 select results_eq($$select name from agency_hq_summary()$$, array['C'], 'another agency sees only its own client');
 select is((select row(leads_7d, leads_week, last_lead_on)::text from agency_hq_summary() where name = 'C'), '(0,0,)', 'a client with no contacts gets zero leads and no last lead date, not nulls');
 select is((select workflow_problems from agency_hq_summary() where name = 'C'), 4, 'a visit-guard pause, a schedule that stopped, a stalled run and an event set aside in the last 24 hours count');
+select is(pg_temp.reasons('C'), array['paused:c-sched:1', 'schedule:c-sched:1', 'set_aside:c-lead:1', 'stalled:c-sched:1'],
+  'the workflow list names C''s reasons; nothing of the trashed workflow, no stalled test run');
+select is(pg_temp.disagree(), 0::bigint, 'every HQ count is the sum of the reasons the workflow list names (owner M2)');
 
 -- ---------------------------------------------------------------- outsider O
 reset role;
@@ -275,6 +318,11 @@ select is((select array_agg(has_function_privilege(r, 'public.hq_engine_problems
 select ok((select prosecdef and provolatile = 's' and proowner = 'postgres'::regrole and proconfig @> array['search_path=""']
            from pg_proc where oid = 'public.hq_engine_problems()'::regprocedure),
   'the engine problems helper is a stable postgres-owned security definer with an empty search_path');
+select is((select array_agg(has_function_privilege(r, 'public.workflow_problems(bigint)', 'execute') order by r) from unnest(array['anon', 'authenticated', 'service_role']) r),
+  array[false, true, false], 'workflow_problems is executable by authenticated only');
+select ok((select not prosecdef and proconfig @> array['search_path=""'] from pg_proc where oid = 'public.workflow_problems(bigint)'::regprocedure),
+  'workflow_problems is security invoker with an empty search_path');
+select hasnt_index('public', 'workflows', 'workflows_trigger_kinds', 'EN62: the unused GIN index on trigger_kinds is gone');
 
 select * from finish();
 rollback;

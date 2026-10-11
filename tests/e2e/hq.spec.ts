@@ -1,8 +1,8 @@
 import { expect, type Page, test } from "@playwright/test";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
 import {
-  addMemberToAgency, assignClients, createMemberInEmptyAgency, deleteAgency, deleteUserByEmail, enrollTotp, seedAgencyWhereStaff, seedFailedRuns, seedHqClients,
-  seedPublishedWorkflow, setMonthlyFee,
+  addMemberToAgency, assignClients, createMemberInEmptyAgency, deleteAgency, deleteUserByEmail, enrollTotp, seedAgencyWhereStaff, seedConnection, seedFailedRuns,
+  seedHqClients, seedPublishedWorkflow, setMonthlyFee,
 } from "./users";
 
 const ownerEmail = "e2e-hq-owner@example.com"; // this spec's own owner, in an agency of their own, with their own TOTP factor
@@ -135,7 +135,7 @@ test.describe.serial("agency hq", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 
-  // Last in the block: it gives Gamma a flag, which the tests above count.
+  // Near the end of the block: it gives Gamma a flag, which the tests above count.
   test("HQ shows Workflow failing for a client with a failed run and links to its workflows", async ({ page }) => {
     const workflowId = await seedPublishedWorkflow(seeded.gamma, "Missed call follow-up");
     await seedFailedRuns(seeded.gamma, workflowId, 1);
@@ -151,9 +151,25 @@ test.describe.serial("agency hq", () => {
     await link.click();
     await expect(page).toHaveURL(new RegExp(`/clients/${seeded.gamma}/workflows$`));
     await expect(page.getByRole("heading", { level: 1, name: "Workflows" })).toBeVisible();
-    const banner = page.getByRole("region", { name: "Failed runs" });
-    await expect(banner).toContainText("1 workflow has failed runs: Missed call follow-up");
+    const banner = page.getByRole("region", { name: "Workflow problems" });
+    await expect(banner).toHaveText("1 workflow has failed runs: Missed call follow-up. Retry, skip or remove them in the run log.");
     await expect(banner.getByRole("link", { name: "Missed call follow-up" })).toHaveAttribute("href", `/clients/${seeded.gamma}/workflows/${workflowId}/runs?status=failed`);
+  });
+
+  // Last in the block, after the failed run above: the banner names each reason HQ counts, not failed runs only (EN61).
+  test("a broken connection a live workflow needs shows in the workflow list with where to reconnect it", async ({ page }) => {
+    await seedPublishedWorkflow(seeded.gamma, "Text the new lead", { enabled: true, needs: ["twilio"] });
+    await seedConnection(seeded.gamma, "twilio", "invalid");
+    await loginWithMfa(page, owner);
+    await page.goto("/hq");
+    await expect((await cell(page, "HQ Gamma", "Flags")).getByRole("link", { name: "Workflow failing" })).toBeVisible();
+    await page.goto(`/clients/${seeded.gamma}/workflows`);
+    const lines = page.getByRole("region", { name: "Workflow problems" }).getByRole("listitem");
+    await expect(lines).toHaveText([
+      "1 workflow has failed runs: Missed call follow-up. Retry, skip or remove them in the run log.",
+      "Twilio stopped working, and a workflow that is on needs it: reconnect it in Connections.",
+    ]);
+    await expect(lines.nth(1).getByRole("link", { name: "Connections" })).toHaveAttribute("href", `/clients/${seeded.gamma}/settings/connections`);
   });
 });
 

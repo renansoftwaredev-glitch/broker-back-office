@@ -968,9 +968,10 @@ async function liveVersion(admin: ReturnType<typeof adminClient>, workflowId: nu
   return { workflow, version, nodes: (version.definition as Definition).nodes ?? [] };
 }
 
-// A workflow named `name` with version 1 published (a "Contact created" trigger, then one tag step) and switched off, as workflow_publish
-// leaves one, so seedFailedRuns has a live version to put runs on. Off, so no event starts it during a run. Removed with the client.
-export async function seedPublishedWorkflow(clientId: number, name: string): Promise<number> {
+// A workflow named `name` with version 1 published (a "Contact created" trigger, then one tag step), as workflow_publish leaves one, so
+// seedFailedRuns has a live version to put runs on. Off unless `enabled` (no event starts it during a run then: the local engine tick has
+// no address to call); `needs` is the version's connection providers. Removed with the client.
+export async function seedPublishedWorkflow(clientId: number, name: string, { enabled = false, needs = [] as string[] } = {}): Promise<number> {
   const admin = adminClient();
   const definition = {
     schema: 1,
@@ -979,13 +980,19 @@ export async function seedPublishedWorkflow(clientId: number, name: string): Pro
     goals: [],
     nodes: [{ id: "n_tag00001", type: "action", kind: "add_tag", params: { tag: "lead" } }],
   };
-  const workflow = must(await admin.from("workflows").insert({ client_id: clientId, name, draft: definition }).select("id").single(), "make the workflow");
+  const workflow = must(await admin.from("workflows").insert({ client_id: clientId, name, draft: definition, enabled }).select("id").single(), "make the workflow");
   const version = must(
-    await admin.from("workflow_versions").insert({ client_id: clientId, workflow_id: workflow.id, version: 1, definition }).select("id").single(),
+    await admin.from("workflow_versions").insert({ client_id: clientId, workflow_id: workflow.id, version: 1, definition, needs }).select("id").single(),
     "publish the workflow",
   );
   must(await admin.from("workflows").update({ current_version_id: version.id, trigger_kinds: ["contact.created"] }).eq("id", workflow.id).select("id"), "make the version live");
   return workflow.id;
+}
+
+// The client's connection to `provider` in `status` ("invalid": the provider refused its credentials), as the engine leaves one. No secret.
+// Removed with the client.
+export async function seedConnection(clientId: number, provider: string, status: "pending" | "connected" | "invalid"): Promise<void> {
+  must(await adminClient().from("connections").insert({ client_id: clientId, provider, status }).select("id"), "add the connection");
 }
 
 // A contact of the client, as the contacts page would add it. Removed with the client.

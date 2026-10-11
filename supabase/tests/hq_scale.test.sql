@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(8);
+select plan(9);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -97,10 +97,13 @@ select matches(pg_temp.hq_plan(), 'contacts_new_leads_idx', 'the lead counts rea
 select doesnt_match(pg_temp.hq_plan(), 'Seq Scan on contacts', 'no sequential scan of contacts');
 select doesnt_match(pg_temp.hq_plan(), 'Seq Scan on enrollments', 'the problem count reads the partial run index');
 select matches(pg_temp.hq_plan(), 'enrollments_problem_idx', 'the failed and paused runs are read through enrollments_problem_idx');
+select doesnt_match(pg_temp.hq_plan(), 'Seq Scan on enrollment_events_' || to_char(now(), 'YYYY_MM'),
+  'the refusals are read through the run history index, not a scan of this month''s history');
 select is((select sum(workflow_problems) from agency_hq_summary()), 800::bigint, 'each client counts its 5 failed runs, the refusal, the set-aside event and the stalled run');
 
 -- The helper's own plan (a definer: the caller's EXPLAIN shows it as one function scan). Explained as the superuser, with owner M's claims.
 reset role;
-select doesnt_match(pg_temp.plan_of('public.hq_engine_problems()'), 'Seq Scan', 'stalled runs and set-aside events are read through their partial indexes');
+select doesnt_match(pg_temp.plan_of('public.hq_engine_problems()'), 'Seq Scan on (enrollments|automation_events)\M',
+  'stalled runs and set-aside events are read through their partial indexes');
 select * from finish();
 rollback;

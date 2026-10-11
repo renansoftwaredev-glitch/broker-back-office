@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { createWorkflow, setWorkflowEnabled } from "@/lib/actions/workflows";
 import type { WorkflowRow } from "@/lib/automation/load";
+import type { ProblemLine } from "@/lib/automation/problems";
 
 // The Workflows list (engine Task 13): a new workflow by name, then every workflow with its switch (owners and admins; staff see On or
 // Off in words), version, run counts and what it still needs. Switching on asks once, because a live workflow sends real messages.
@@ -53,8 +54,10 @@ export function ConfirmDialog({
 const runsHref = (clientId: number, id: number) => `/clients/${clientId}/workflows/${id}/runs?status=failed`;
 
 // `pausedReason`: the client's workflows are paused (Settings → Connections, Task 15; GHL row O16), and why.
-export function WorkflowList({ clientId, rows, canManage, pausedReason = null }: { clientId: number; rows: WorkflowRow[]; canManage: boolean; pausedReason?: string | null }) {
-  const failing = rows.filter((row) => row.failed > 0);
+// `problems`: every reason Agency HQ's "Workflow failing" counts for this client, each with where to act (EN61; problemLines).
+export function WorkflowList({
+  clientId, rows, canManage, pausedReason = null, problems = [],
+}: { clientId: number; rows: WorkflowRow[]; canManage: boolean; pausedReason?: string | null; problems?: ProblemLine[] }) {
   return (
     <div className="flex flex-col gap-6">
       {pausedReason !== null && (
@@ -63,18 +66,23 @@ export function WorkflowList({ clientId, rows, canManage, pausedReason = null }:
           <p className="[overflow-wrap:anywhere]">Workflows are paused for this client: {pausedReason}. Nothing runs until they are resumed.</p>
         </section>
       )}
-      {failing.length > 0 && (
-        <section aria-label="Failed runs" className="card flex items-start gap-2 border-destructive p-4 text-sm">
+      {problems.length > 0 && (
+        <section aria-label="Workflow problems" className="card flex items-start gap-2 border-destructive p-4 text-sm">
           <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" />
-          <p className="[overflow-wrap:anywhere]">
-            {failing.length} {failing.length === 1 ? "workflow has" : "workflows have"} failed runs:{" "}
-            {failing.map((row, i) => (
-              <span key={row.id}>
-                {i > 0 && ", "}
-                <AppLink href={runsHref(clientId, row.id)}>{row.name}</AppLink>
-              </span>
+          <ul className="flex min-w-0 flex-col gap-1">
+            {problems.map((line) => (
+              <li key={line.key} className="[overflow-wrap:anywhere]">
+                {line.text}
+                {line.links.map((link, i) => (
+                  <span key={link.href}>
+                    {i > 0 && ", "}
+                    <AppLink href={link.href}>{link.text}</AppLink>
+                  </span>
+                ))}
+                {line.then}
+              </li>
             ))}
-          </p>
+          </ul>
         </section>
       )}
       <NewWorkflowForm clientId={clientId} />

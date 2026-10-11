@@ -85,7 +85,7 @@ export function workflowNeeds(def: Def, status: NeedsStatus): string[] {
   return out;
 }
 
-const PROVIDER_WORDS: Record<string, string> = { google: "Google", microsoft: "Microsoft", resend: "Resend", twilio: "Twilio", telnyx: "Telnyx", ghl: "GoHighLevel" };
+export const PROVIDER_WORDS: Record<string, string> = { google: "Google", microsoft: "Microsoft", resend: "Resend", twilio: "Twilio", telnyx: "Telnyx", ghl: "GoHighLevel" };
 
 // The provider the sending settings point at for email or texts, in words ("Microsoft"); null for email when no sender is chosen yet.
 // ponytail: GoHighLevel texting reads "Connect GoHighLevel"; Task 70 gives it its own step ("Turn on GoHighLevel texting").

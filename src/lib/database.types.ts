@@ -1950,7 +1950,7 @@ isOneToOne: false
                            },
 "hq_engine_problems":
 { Args: Record<PropertyKey, never>; Returns: {
-              "client_id": number,"problems": number
+              "client_id": number,"problems": number,"reason": string,"workflow_id": number
             }[]
                            },
 "import_contacts":
@@ -2115,6 +2115,11 @@ isOneToOne: false
                            },
 "workflow_move_runs":
 { Args: { "p_apply": boolean,"p_workflow_id": number }; Returns: number
+                           },
+"workflow_problems":
+{ Args: { "p_client_id": number }; Returns: {
+              "problems": number,"provider": string,"reason": string,"workflow_id": number
+            }[]
                            },
 "workflow_publish":
 { Args: { "p_expected_updated_at": string,"p_needs": (string)[],"p_workflow_id": number }; Returns: number
