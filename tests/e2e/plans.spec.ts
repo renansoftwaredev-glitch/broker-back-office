@@ -1,4 +1,3 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { buildProposal, type ProposalContent } from "../../src/lib/proposals/build";
 import { CATALOG } from "../../src/lib/proposals/catalog";
@@ -6,7 +5,7 @@ import { MONEY_WORDS } from "../../src/lib/funding/money";
 import { OFFER_HELP } from "../../src/lib/proposals/offer";
 import { addDays, localDate } from "../../src/lib/time";
 import { draft, live, offer, roiPack } from "../fixtures/proposal";
-import { type Credentials, expand, hydrated, loginWithMfa, script } from "./helpers";
+import { axe, type Credentials, expand, fillNewClient, hydrated, loginWithMfa, script } from "./helpers";
 import {
   addLocation,
   addMemberToAgency,
@@ -243,11 +242,6 @@ test.describe.serial("plans and entitlements", () => {
   const tabs = (page: Page) => page.getByRole("navigation", { name: "Settings pages" });
   const MONEY = "Monthly fee ($)";
   const LENDER_HUB = "Lender matching, submissions and commissions";
-  // WCAG 2.2 AA, skipping Next's dev tools.
-  const expectNoViolations = async (page: Page) => {
-    const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-    expect(violations.map((v) => v.id)).toEqual([]);
-  };
 
   test("an admin puts a client on Starter with the lender hub add-on and AI Pro, and the fee follows the plan", async ({ page }) => {
     await seedOffer(agencyId, { addons: { lender_hub: 9700 } }); // the launch prices plus a lender hub add-on at $97.00
@@ -298,7 +292,7 @@ test.describe.serial("plans and entitlements", () => {
     await expect(page.getByRole("row", { name: "Calendar and booking In the plan, coming soon" })).toBeVisible();
     await expect(page.getByRole("row", { name: "CRM and pipelines Core" })).toBeVisible();
     await expect(page.getByRole("row", { name: "AI messages and drafts 0 5,000" })).toBeVisible();
-    await expectNoViolations(page);
+    await axe(page);
 
     // Billing: the fee followed the plan, and the plan price now is the same; its AI use too.
     await page.goto(`/clients/${client}/settings/billing`);
@@ -306,7 +300,7 @@ test.describe.serial("plans and entitlements", () => {
     await expect(page.getByText("Plan price now: $641.00")).toBeVisible();
     await expect(page.getByRole("row", { name: "AI messages and drafts 0 5,000" })).toBeVisible();
     await expect(page.getByRole("row", { name: "AI receptionist minutes 0 1,500" })).toBeVisible();
-    await expectNoViolations(page);
+    await axe(page);
 
     // The Audit log names what changed, in words.
     await page.goto(`/agency/audit?client=${client}`);
@@ -438,13 +432,7 @@ test.describe.serial("plans and entitlements", () => {
   const OWN_LINE = "Trifecta's own account: every module, no plan fee.";
   const INTERNAL_PACK = "Funding brokerage (internal)";
   // The New client form, filled and sent; the plan is left as it stands. Each test says where the form should lead.
-  const createClient = async (page: Page, name: string, pack: string) => {
-    await page.getByLabel("Name (required)", { exact: true }).fill(name);
-    await page.getByLabel("Time zone (required)").selectOption("America/Chicago");
-    await page.getByLabel("Location name (required)").fill("Main office");
-    await page.getByLabel("Industry pack (required)").selectOption({ label: pack });
-    await page.getByRole("button", { name: "Create client" }).click();
-  };
+  const createClient = (page: Page, name: string, pack: string) => fillNewClient(page, name, { zone: "America/Chicago", pack });
   const idFromUrl = (page: Page) => Number(/\/clients\/(\d+)\//.exec(page.url())![1]);
 
   // A sent proposal, as seeded straight into the database (the send screen is covered by proposals.spec): the sent version is built from
@@ -538,7 +526,7 @@ test.describe.serial("plans and entitlements", () => {
     await pack.selectOption({ label: INTERNAL_PACK });
     await expect(page.getByText(OWN_LINE)).toBeVisible(); // in place of the Plan select
     await expect(plan).toBeHidden();
-    await expectNoViolations(page);
+    await axe(page);
     await pack.selectOption({ label: "HVAC" });
     await expect(page.getByText(OWN_LINE)).toHaveCount(0);
     await expect(plan).toBeVisible();
@@ -665,7 +653,7 @@ test.describe.serial("plans and entitlements", () => {
     await expect(page.getByRole("heading", LOCKED)).toBeVisible();
     await expect(page.getByRole("link", { name: "Change the plan" })).toHaveAttribute("href", planTab(lenderClient));
     await expect(page.getByText(ASK)).toHaveCount(0);
-    await expectNoViolations(page);
+    await axe(page);
   });
 
   // Funding HQ's number tiles: each is one link named by its figure (hq-panels.tsx)

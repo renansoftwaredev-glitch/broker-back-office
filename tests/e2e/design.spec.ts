@@ -1,8 +1,11 @@
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { expectColor } from "./helpers/color";
-import { type Credentials, hydrated, loginWithMfa, script, signIn } from "./helpers";
-import { createClientAsAdmin, createMember, createMemberInEmptyAgency, deleteAgency, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDesignData, seedImportedContact, seedLongContact } from "./users";
+import { createClientInUi, type Credentials, hydrated, loginWithMfa, script, signIn } from "./helpers";
+import {
+  createClientAsAdmin, createMember, createMemberInEmptyAgency, deleteAgency, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDesignData,
+  seedImportedContact, seedLongContact, signedUp,
+} from "./users";
 
 test("login page: Trifecta title and icons, Petrona loaded, theme from the cookie", async ({ page, context, request }) => {
   await page.goto("/login");
@@ -129,12 +132,7 @@ let seeded = { contactId: 0, dealId: 0 };
 async function createClient(page: Page, name: string) {
   await page.goto("/clients/new");
   await hydrated(page);
-  await page.getByLabel("Name (required)", { exact: true }).fill(name);
-  await page.getByLabel("Time zone (required)").selectOption("America/Chicago");
-  await page.getByLabel("Location name (required)").fill("Main office");
-  await page.getByLabel("Industry pack (required)").selectOption({ label: "HVAC" });
-  await page.getByRole("button", { name: "Create client" }).click();
-  await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/);
+  await createClientInUi(page, name, { zone: "America/Chicago" });
   // No reload: the layout's client list was refreshed by the create action, so the shell already names the new client and offers its pages.
   await expect(page.getByRole("button", { name: `Switch client. Current client: ${name}` })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Dashboard", exact: true })).toBeVisible();
@@ -144,8 +142,7 @@ async function createClient(page: Page, name: string) {
 test.describe.serial("design pass", () => {
   test.beforeAll(async () => {
     script("seed-packs"); // the pack picker reads the packs table; seeding is idempotent
-    const { password } = await createMember(memberEmail);
-    member = { email: memberEmail, password, totpSecret: await enrollTotp(memberEmail, password) };
+    member = await signedUp(memberEmail);
   });
   test.afterAll(async () => {
     await deleteClientsNamed(clientAName);
@@ -838,8 +835,7 @@ test.describe("screenshots", () => {
     expect(shotClientName).toHaveLength(82);
     expect(darkRing, "--ring in the .dark block of src/app/globals.css").toBeTruthy();
     script("seed-packs");
-    const { password } = await createMember(shotEmail);
-    shot = { email: shotEmail, password, totpSecret: await enrollTotp(shotEmail, password) };
+    shot = await signedUp(shotEmail);
     plain = await createMember(plainEmail);
     const context = await browser.newContext();
     try {

@@ -1,9 +1,8 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, test, type Page } from "@playwright/test";
 import { loadAllPacks } from "../../src/lib/packs/load";
 import { INTERNAL_PACK_LABEL, PACK_HELP, packSummary } from "../../src/lib/packs/describe";
-import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
-import { createMember, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
+import { axe, createClientInUi, type Credentials, hydrated, loginWithMfa, script } from "./helpers";
+import { deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
 
 const memberEmail = "e2e-settings@example.com"; // this spec's own member, with its own TOTP factor
 const staffEmail = "e2e-settings-staff@example.com"; // a staff member of the same agency, for what staff see on the packs pages
@@ -12,11 +11,6 @@ const deal = "Furnace replacement";
 let member: Credentials;
 let staff: Credentials;
 let clientUrl = ""; // /clients/<id>, set by the first test
-
-async function axe(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-  expect(violations.map((v) => v.id)).toEqual([]);
-}
 
 async function open(page: Page, path: string) {
   await page.goto(path);
@@ -40,10 +34,8 @@ const swapped = (items: string[], index: number) => items.map((_, i, all) => all
 test.describe.serial("client settings and packs", () => {
   test.beforeAll(async () => {
     script("seed-packs");
-    const { password } = await createMember(memberEmail);
-    member = { email: memberEmail, password, totpSecret: await enrollTotp(memberEmail, password) };
-    const staffMember = await createMember(staffEmail, { role: "staff" });
-    staff = { email: staffEmail, password: staffMember.password, totpSecret: await enrollTotp(staffEmail, staffMember.password) };
+    member = await signedUp(memberEmail);
+    staff = await signedUp(staffEmail, { role: "staff" });
   });
   test.afterAll(async () => {
     await deleteClientsNamed(clientName);
@@ -56,13 +48,7 @@ test.describe.serial("client settings and packs", () => {
 
   test("a client with an HVAC pack, a contact and a deal to edit around", async ({ page }) => {
     await open(page, "/clients/new");
-    await page.getByLabel("Name (required)", { exact: true }).fill(clientName);
-    await page.getByLabel("Time zone (required)").selectOption("America/New_York");
-    await page.getByLabel("Location name (required)").fill("Main office");
-    await page.getByLabel("Industry pack (required)").selectOption({ label: "HVAC" });
-    await page.getByRole("button", { name: "Create client" }).click();
-    await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/);
-    clientUrl = new URL(page.url()).pathname.replace(/\/contacts$/, "");
+    clientUrl = (await createClientInUi(page, clientName)).replace(/\/contacts$/, "");
 
     await open(page, `${clientUrl}/contacts/new`);
     await page.getByLabel("First name").fill("Pat");

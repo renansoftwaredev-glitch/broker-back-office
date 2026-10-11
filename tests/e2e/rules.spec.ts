@@ -1,7 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import { type Credentials, expand, hydrated, localQuery, loginWithMfa } from "./helpers";
-import { createClientAsAdmin, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
+import { axe, type Credentials, expand, hydrated, localQuery, loginWithMfa } from "./helpers";
+import { createClientAsAdmin, createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
 
 // State rules, registrations and the incident register (Funding Task 17). This spec's own owner, admin and staff member (each with a TOTP
 // factor of their own) join the suite's single agency; the owner has a funding client. State rules and incidents belong to the agency, so
@@ -18,16 +17,6 @@ let staff: Credentials;
 let clientId = 0;
 let plainId = 0;
 
-async function axe(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-  expect(violations.map((v) => v.id)).toEqual([]);
-}
-
-async function member(email: string, role: "owner" | "admin" | "staff"): Promise<Credentials> {
-  const made = await createMember(email, { role });
-  return { email, password: made.password, totpSecret: await enrollTotp(email, made.password) };
-}
-
 const clearAgencyRecords = () =>
   localQuery(
     "with r as (delete from public.state_rules s using public.agencies a where a.id = s.agency_id and not a.is_demo returning s.id), " +
@@ -42,9 +31,9 @@ test.describe.serial("state rules, registrations and incidents", () => {
     await deleteClientsNamed(CLIENT); // left by an interrupted run
     await deleteClientsNamed(PLAIN);
     clearAgencyRecords();
-    owner = await member(ownerEmail, "owner");
-    admin = await member(adminEmail, "admin");
-    staff = await member(staffEmail, "staff");
+    owner = await signedUp(ownerEmail, { role: "owner" });
+    admin = await signedUp(adminEmail, { role: "admin" });
+    staff = await signedUp(staffEmail, { role: "staff" });
     clientId = await createPackClient(owner, CLIENT, "funding");
     plainId = await createClientAsAdmin(PLAIN);
   });

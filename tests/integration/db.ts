@@ -1,8 +1,9 @@
 // Helpers for the integration tests: the service-role client of the LOCAL Supabase, and a fixture that makes an agency with clients,
 // GHL connections (a token in Vault), contacts and sync jobs, and removes them again. Never import from app code.
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { Secret, TOTP } from "otpauth";
 import type { Database, Tables, TablesUpdate } from "@/lib/database.types";
 import { isLocalUrl } from "../../scripts/shared";
 
@@ -49,6 +50,32 @@ export const ok = <T>(result: { data: T; error: { code?: string; message?: strin
   return result.data as NonNullable<T>;
 };
 
+/**
+ * A member of the agency with a TOTP factor, signed in with the publishable key and verified just now (MFA fresh), as the app's cookie
+ * session would be. Remove the user again with `removeUser`.
+ */
+export async function signedInMember(admin: SupabaseClient<Database>, agencyId: number, email: string, role: "owner" | "staff" = "owner") {
+  const password = randomBytes(12).toString("hex");
+  const { data, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
+  if (error) throw new Error(`could not create the ${role}: ${error.code}`);
+  ok(await admin.from("agency_members").insert({ agency_id: agencyId, user_id: data.user.id, role }).select("id"), `add the ${role}`);
+  const client = createClient<Database>(need("NEXT_PUBLIC_SUPABASE_URL"), need("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"), { auth: { autoRefreshToken: false, persistSession: false } });
+  const signIn = await client.auth.signInWithPassword({ email, password });
+  if (signIn.error) throw new Error(`could not sign in the ${role}: ${signIn.error.code}`);
+  const { data: factor, error: enrollError } = await client.auth.mfa.enroll({ factorType: "totp" });
+  if (enrollError) throw new Error(`could not enroll the ${role}: ${enrollError.code}`);
+  const verify = await client.auth.mfa.challengeAndVerify({ factorId: factor.id, code: new TOTP({ secret: Secret.fromBase32(factor.totp.secret) }).generate() });
+  if (verify.error) throw new Error(`could not verify the ${role}: ${verify.error.code}`);
+  return { id: data.user.id, client };
+}
+
+/** Deletes the Auth user with this email, if there is one. */
+export async function removeUser(admin: SupabaseClient<Database>, email: string) {
+  const { data } = await admin.auth.admin.listUsers({ perPage: 1000 });
+  const user = data.users.find((u) => u.email === email);
+  if (user) await admin.auth.admin.deleteUser(user.id);
+}
+
 export class Fixture {
   // Run stamp: a GHL location is unique across clients, so locations left behind by an interrupted run must not collide with this one.
   private readonly stamp = randomUUID().slice(0, 8);
@@ -72,6 +99,11 @@ export class Fixture {
     if (count) superuserQuery(deleteAuthorizationsSql(`c.agency_id = ${Number(this.agencyId)}`));
     const { error } = await this.admin.from("agencies").delete().eq("id", this.agencyId);
     if (error) throw new Error(`fixture: could not remove the agency: ${error.code}`);
+  }
+
+  /** A client made after the plans migration is not an own account (the launch backfill missed it): mark it as one (plans Task 8, PE1). */
+  async ownAccount(clientId: number) {
+    ok(await this.admin.from("client_plans").upsert({ client_id: clientId, internal: true }, { onConflict: "client_id" }).select("client_id"), "mark an own account");
   }
 
   /** Removes the clients (and with them their connections, contacts and jobs), so the next test starts with an empty queue. */

@@ -1,13 +1,12 @@
 import { writeFileSync } from "node:fs";
-import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContextOptions, expect, type Page, test } from "@playwright/test";
 import { AUTH_KIND_LABELS } from "../../src/lib/funding/authorizations";
 import { claimProblems } from "../../src/lib/funding/claims";
 import { LINK_COPY } from "../../src/lib/funding/templates";
 import { fromBase64, unseal, unwrapKey } from "../../src/lib/vault/crypto";
 import { documentContext } from "../../src/lib/vault/files";
-import { type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa } from "./helpers";
-import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, expireDocumentLink, LINK_TEXTS, seedDocumentLink, vaultObject } from "./users";
+import { axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, PDF } from "./helpers";
+import { createPackClient, deleteClientsNamed, deleteUserByEmail, expireDocumentLink, LINK_TEXTS, seedDocumentLink, signedUp, vaultObject } from "./users";
 
 // The client's document link, /d/<token> (Funding Task 12), opened in fresh browser contexts with no login. This spec's own owner (with
 // a TOTP factor of its own) makes the funding client; the first link is seeded with the service role, and the owner makes another one on
@@ -17,7 +16,6 @@ import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, 
 const ownerEmail = "e2e-document-link-owner@example.com";
 const CLIENT = "E2E Document Link";
 const TITLE = `${LINK_COPY.heading} ${CLIENT}`;
-const PDF = Buffer.from("%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n");
 const GIF = Buffer.from("GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;", "latin1");
 let owner: Credentials;
 let clientId = 0;
@@ -26,11 +24,6 @@ let staff: Page | null = null; // the owner, signed in once for the staff tests 
 let madeUrl = ""; // the link the owner made on the deal page (Task 13)
 const ID_TITLE = "A government ID for every owner"; // two of the docs_needed stage's "Collect …" items
 const STATEMENTS_TITLE = "3 to 6 months of business bank statements, all pages";
-
-async function axe(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-  expect(violations.map((v) => v.id)).toEqual([]);
-}
 
 // Tool names anywhere in the HTML, head included (rule 12), by the claims check's own rules for them. `next dev` also writes the server's
 // stack for a 404 into the page (React's dev-only debug info), and its file paths hold this checkout's folder ("…\AI CRM Platform\…");
@@ -95,8 +88,7 @@ test.describe.serial("the document link", () => {
   test.beforeAll(async () => {
     deleteE2eAuthorizations(); // left by an interrupted run
     await deleteClientsNamed(CLIENT);
-    const made = await createMember(ownerEmail, { role: "owner" });
-    owner = { email: ownerEmail, password: made.password, totpSecret: await enrollTotp(ownerEmail, made.password) };
+    owner = await signedUp(ownerEmail, { role: "owner" });
     clientId = await createPackClient(owner, CLIENT, "funding");
     seeded = await seedDocumentLink(clientId);
   });

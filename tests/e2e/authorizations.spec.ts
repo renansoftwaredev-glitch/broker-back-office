@@ -1,7 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
-import { type Credentials, hydrated, loginWithMfa } from "./helpers";
-import { createClientAsAdmin, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
+import { expect, test } from "@playwright/test";
+import { axe, type Credentials, hydrated, loginWithMfa } from "./helpers";
+import { createClientAsAdmin, createPackClient, deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
 
 // Authorization texts (Funding Task 10). This spec's own owner (with a TOTP factor of its own) joins the suite's single agency and
 // publishes on its own funding client. A client on no funding or credit-repair pack has no Authorizations tab (ruling FR7).
@@ -14,17 +13,11 @@ let owner: Credentials;
 let clientId = 0;
 let plainId = 0;
 
-async function axe(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-  expect(violations.map((v) => v.id)).toEqual([]);
-}
-
 test.describe.serial("authorization texts", () => {
   test.beforeAll(async () => {
     await deleteClientsNamed(CLIENT); // left by an interrupted run
     await deleteClientsNamed(PLAIN);
-    const made = await createMember(ownerEmail, { role: "owner" });
-    owner = { email: ownerEmail, password: made.password, totpSecret: await enrollTotp(ownerEmail, made.password) };
+    owner = await signedUp(ownerEmail, { role: "owner" });
     clientId = await createPackClient(owner, CLIENT, "funding");
     plainId = await createClientAsAdmin(PLAIN);
   });

@@ -475,6 +475,12 @@ export async function enrollTotp(email: string, password: string) {
   return factor.totp.secret;
 }
 
+// createMember, then TOTP enrollment: the credentials loginWithMfa takes.
+export async function signedUp(email: string, memberOptions?: Parameters<typeof createMember>[1]) {
+  const { password } = await createMember(email, memberOptions);
+  return { email, password, totpSecret: await enrollTotp(email, password) };
+}
+
 // ---- proposals (Task 11)
 
 type Member = { email: string; password: string; totpSecret: string };

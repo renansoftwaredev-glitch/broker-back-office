@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { type Credentials, expand, hydrated, loginWithMfa, script } from "./helpers";
+import { createClientInUi, type Credentials, expand, hydrated, loginWithMfa, script } from "./helpers";
 import { type MockGhl, startMockGhl } from "./mock-ghl";
-import { createMember, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedSyncErrors } from "./users";
+import { deleteClientsNamed, deleteUserByEmail, seedSyncErrors, signedUp } from "./users";
 
 // The GHL and Sync screens of a client's settings. No request goes to GHL: the dev server is started with GHL_BASE_URL pointing at the
 // mock of mock-ghl.ts (playwright.config.ts), which answers the one call a connection check makes.
@@ -26,8 +26,7 @@ test.describe.serial("GHL connection and sync screens", () => {
   test.beforeAll(async () => {
     script("seed-packs");
     mock = await startMockGhl();
-    const { password } = await createMember(memberEmail);
-    member = { email: memberEmail, password, totpSecret: await enrollTotp(memberEmail, password) };
+    member = await signedUp(memberEmail);
   });
   test.afterAll(async () => {
     await mock?.close();
@@ -40,13 +39,7 @@ test.describe.serial("GHL connection and sync screens", () => {
 
   test("a client to connect", async ({ page }) => {
     await open(page, "/clients/new");
-    await page.getByLabel("Name (required)", { exact: true }).fill(clientName);
-    await page.getByLabel("Time zone (required)").selectOption("America/New_York");
-    await page.getByLabel("Location name (required)").fill("Main office");
-    await page.getByLabel("Industry pack (required)").selectOption({ label: "HVAC" });
-    await page.getByRole("button", { name: "Create client" }).click();
-    await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/);
-    clientUrl = new URL(page.url()).pathname.replace(/\/contacts$/, "");
+    clientUrl = (await createClientInUi(page, clientName)).replace(/\/contacts$/, "");
   });
 
   test("the GHL form is checked, a test needs the token, and a saved token is never shown again", async ({ page }) => {

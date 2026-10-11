@@ -1,7 +1,7 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { type Credentials, expand, hydrated, loginWithMfa, script } from "./helpers";
+import { createClientInUi, type Credentials, expand, hydrated, loginWithMfa, script } from "./helpers";
 import { type MockGhl, startMockGhl } from "./mock-ghl";
-import { createMember, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
+import { deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
 
 // The whole core CRM in one run, through the real screens: a client with the HVAC pack, a contact, a deal moved to a won stage, the
 // GHL connection, and a contacts-only export run by the sync worker (POST /api/worker) against the GHL mock of mock-ghl.ts. The second
@@ -54,8 +54,7 @@ test.describe.serial("full CRM flow with a mocked GHL export", () => {
   test.beforeAll(async () => {
     script("seed-packs");
     mock = await startMockGhl();
-    const { password } = await createMember(memberEmail);
-    member = { email: memberEmail, password, totpSecret: await enrollTotp(memberEmail, password) };
+    member = await signedUp(memberEmail);
   });
   test.afterAll(async () => {
     await mock?.close();
@@ -68,13 +67,7 @@ test.describe.serial("full CRM flow with a mocked GHL export", () => {
 
   test("a client with the HVAC pack, a contact and a deal", async ({ page }) => {
     await open(page, "/clients/new");
-    await page.getByLabel("Name (required)", { exact: true }).fill(clientName);
-    await page.getByLabel("Time zone (required)").selectOption("America/New_York");
-    await page.getByLabel("Location name (required)").fill("Main office");
-    await page.getByLabel("Industry pack (required)").selectOption({ label: "HVAC" });
-    await page.getByRole("button", { name: "Create client" }).click();
-    await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/);
-    clientUrl = new URL(page.url()).pathname.replace(/\/contacts$/, "");
+    clientUrl = (await createClientInUi(page, clientName)).replace(/\/contacts$/, "");
 
     await open(page, `${clientUrl}/contacts/new`);
     await page.getByLabel("First name").fill("Pat");

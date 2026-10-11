@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
-import { createMember, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
+import { createClientInUi, type Credentials, hydrated, loginWithMfa, script } from "./helpers";
+import { deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
 
 // The CSV import screen end to end (final review I6): upload, column mapping, preview, import, summary, and the contacts it made.
 
@@ -31,8 +31,7 @@ async function openImport(page: Page, contactsUrl: string) {
 test.describe.serial("CSV import", () => {
   test.beforeAll(async () => {
     script("seed-packs"); // the pack picker reads the packs table; seeding is idempotent
-    const { password } = await createMember(memberEmail);
-    member = { email: memberEmail, password, totpSecret: await enrollTotp(memberEmail, password) };
+    member = await signedUp(memberEmail);
   });
   test.afterAll(async () => {
     await deleteClientsNamed(clientName);
@@ -45,13 +44,7 @@ test.describe.serial("CSV import", () => {
     // a client with the HVAC pack, whose Maintenance plan field is a mapping target
     await page.goto("/clients/new");
     await hydrated(page);
-    await page.getByLabel("Name (required)", { exact: true }).fill(clientName);
-    await page.getByLabel("Time zone (required)").selectOption("America/New_York");
-    await page.getByLabel("Location name (required)").fill("Main office");
-    await page.getByLabel("Industry pack (required)").selectOption({ label: "HVAC" });
-    await page.getByRole("button", { name: "Create client" }).click();
-    await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/);
-    const contactsUrl = new URL(page.url()).pathname;
+    const contactsUrl = await createClientInUi(page, clientName);
 
     // upload
     await openImport(page, contactsUrl);

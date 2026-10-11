@@ -3,13 +3,12 @@
 // TOTP, as the app's cookie session would be. The browser's half (seal, upload to the signed URL, fetch and unseal) is done here the way
 // the components do it.
 import { randomBytes, randomUUID } from "node:crypto";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { Secret, TOTP } from "otpauth";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import type { Database } from "@/lib/database.types";
 import { fromBase64, seal, unseal } from "@/lib/vault/crypto";
 import { documentContext } from "@/lib/vault/files";
-import { Fixture, localAdmin, ok } from "./db";
+import { Fixture, localAdmin, ok, removeUser, signedInMember } from "./db";
 
 process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this run's own KEK unless the environment has one
 
@@ -39,23 +38,9 @@ let documentId: number;
 // A member of the fixture's agency with a TOTP factor, signed in and verified just now (MFA fresh).
 async function member(role: "owner" | "staff"): Promise<Member> {
   const email = `vault-${role}-${stamp}@example.test`;
-  const password = randomBytes(12).toString("hex");
   emails.push(email);
-  const { data, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
-  if (error) throw new Error(`could not create ${role}: ${error.code}`);
-  const id = data.user.id;
-  ok(await admin.from("agency_members").insert({ agency_id: fx.agencyId, user_id: id, role }).select("id"), `add the ${role}`);
+  const { id, client } = await signedInMember(admin, fx.agencyId, email, role);
   if (role === "staff") ok(await admin.from("client_assignments").insert({ agency_id: fx.agencyId, client_id: clientId, user_id: id }).select("client_id"), "assign the staff member");
-  const client = createClient<Database>(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-  const signIn = await client.auth.signInWithPassword({ email, password });
-  if (signIn.error) throw new Error(`could not sign in the ${role}: ${signIn.error.code}`);
-  const { data: factor, error: enrollError } = await client.auth.mfa.enroll({ factorType: "totp" });
-  if (enrollError) throw new Error(`could not enroll the ${role}: ${enrollError.code}`);
-  const code = new TOTP({ secret: Secret.fromBase32(factor.totp.secret) }).generate();
-  const verify = await client.auth.mfa.challengeAndVerify({ factorId: factor.id, code });
-  if (verify.error) throw new Error(`could not verify the ${role}: ${verify.error.code}`);
   return { id, client };
 }
 
@@ -74,11 +59,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (paths.length > 0) await admin.storage.from("vault").remove(paths);
-  for (const email of emails) {
-    const { data } = await admin.auth.admin.listUsers({ perPage: 1000 });
-    const user = data.users.find((u) => u.email === email);
-    if (user) await admin.auth.admin.deleteUser(user.id);
-  }
+  for (const email of emails) await removeUser(admin, email);
   await fx?.cleanup();
 });
 
