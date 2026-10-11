@@ -42,8 +42,9 @@ async function axe(page: Page) {
 const CHECKOUT = [process.cwd()];
 CHECKOUT.push(JSON.stringify(CHECKOUT[0]!).slice(1, -1), JSON.stringify(JSON.stringify(CHECKOUT[0]!).slice(1, -1)).slice(1, -1));
 const SOURCE_PATH = /[\\/]+src(?:[\\/]+[\w.@()[\]-]+)+?\.tsx?\b/g;
-const FILE_URL = /file:\/\/[^\s"'<>)]+/g;
-const NEXT_ASSET = /\/_next\/static\/[^\s"'<>)\\]+/g;
+// file-name characters only, so a tool word joined by "," ";" or "&" is never taken out with the URL
+const FILE_URL = /file:\/\/[\w@%~.:/\\()[\]-]+/g;
+const NEXT_ASSET = /\/_next\/static\/[\w@%~./()[\]-]+/g;
 const withoutPaths = (html: string) =>
   CHECKOUT.reduce((text, path) => text.replaceAll(path, ""), html).replace(FILE_URL, "").replace(NEXT_ASSET, "").replace(SOURCE_PATH, "");
 const toolWords = (html: string) => claimProblems(withoutPaths(html)).filter((problem) => problem.includes("names a tool"));
@@ -69,9 +70,12 @@ test("the tool-word check skips source-file paths, file URLs and dev chunk URLs,
     "[project]/src/lib/supabase/admin.ts [app-rsc] (ecmascript)",
     "at file:///C:/Users/me/app/src/lib/supabase/admin.ts:3:9",
     '<script src="/_next/static/chunks/src_lib_supabase_browser_ts_17s5gloien98b._.js"></script>',
+    '<script src="/_next/static/chunks/src_lib_supabase_browser_ts_17s5gloien98b._.js?v=1760150000000"></script>',
+    '<link rel="preload" href="/_next/static/chunks/node_modules_@supabase_auth-js_dist_module_0abc123._.js" as="script">',
   ])
     expect(toolWords(debug), debug).toEqual([]);
-  expect(toolWords("<p>Your files are kept in Supabase.</p>")).not.toEqual([]);
+  for (const copy of ["<p>Your files are kept in Supabase.</p>", "<p>see /_next/static/a.js,Supabase</p>", 'data-x="/_next/static/a.js&quot;,&quot;Supabase&quot;"'])
+    expect(toolWords(copy), copy).not.toEqual([]);
 });
 // The headers of a private link: not indexed, no referrer, not kept, never framed.
 function privateHeaders(headers: Record<string, string>) {

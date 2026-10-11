@@ -93,13 +93,13 @@ function hrefProblem(href: string): string | null {
   return null;
 }
 
-// A phone number in any shape an address could carry it, raw or URL-encoded: 2125550101, 212-555-0101, 212.555.0101, (212) 555-0101,
-// +1 212 555 0101, %2B12125550101. Ten digits make one; a record id is plain digits too and passes 1,000,000 in time (RO11), so a run of
-// seven is not a phone.
-const PHONE = /(?:\(|%28)?\d{3}(?:\)|%29)?(?:[ .-]|%20)?\d{3}(?:[ .-]|%20)?\d{4}/i;
+// A phone number in any shape an address could carry it, raw or URL-encoded (a space may be "+" or %20): 2125550101, 212-555-0101,
+// 212.555.0101, (212) 555-0101, 212+555+0101, +1 212 555 0101, %2B12125550101. Ten digits make one; a record id is plain digits too and
+// passes 1,000,000 in time (RO11), so a run of seven is not a phone.
+const PHONE = /(?:\(|%28)?\d{3}(?:\)|%29)?(?:[ .+-]|%20)?\d{3}(?:[ .+-]|%20)?\d{4}/i;
 
 test("the phone check finds a phone number in any shape and lets record ids through", () => {
-  for (const phone of ["/contacts/2125550101", "?search=212-555-0101", "212.555.0101", "(212) 555-0101", "%28212%29%20555-0101", "+1 212 555 0101", "%2B12125550101", "tel:+12125550101"])
+  for (const phone of ["/contacts/2125550101", "?search=212-555-0101", "212.555.0101", "(212) 555-0101", "%28212%29%20555-0101", "+1 212 555 0101", "%2B12125550101", "tel:+12125550101", "?search=212+555+0101", "%28212%29+555-0101"])
     expect(phone, phone).toMatch(PHONE);
   for (const id of ["/clients/6117/contacts/1182229", "/clients/12/contacts/345", "/tasks?client=99999999", "/clients/123/pipelines?pipeline=4567"])
     expect(id, id).not.toMatch(PHONE);
