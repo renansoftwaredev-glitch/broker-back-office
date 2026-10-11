@@ -63,7 +63,7 @@ Check: after section 5, invite a second address with `npm run add-member`; the e
 
 **Never invite from the Supabase dashboard** (Authentication, Users, Invite user). It creates an account without a membership, so the person can sign in to nothing. If that happened, invite the same address on the Team page (**Team**, **Invite member**): it adds the membership, and sends the invite again if the person has not accepted the first one.
 
-## 3. Vault secrets for the sync worker
+## 3. Vault secrets for the sync worker and the automation engine
 
 pg_cron calls `POST /api/worker` every minute with two secrets that each environment creates once (SQL editor):
 
@@ -81,6 +81,18 @@ select vault.create_secret('https://<app>/api/vault/dispose', 'vault_dispose_url
 ```
 
 It deletes the keys of vault items whose retention date has passed (never one under a legal hold), keeps each item's row as the disposal record, removes the file through the Storage API, and removes uploads begun more than 2 hours ago that never finished. Check once in the SQL editor that `select count(*) from public.vault_dispose_due(1000);` runs without an error, and that `select rolbypassrls from pg_roles where rolname = 'postgres';` returns `true`: the disposal functions are owned by `postgres` and read `storage.objects`, which has row-level security, so without that attribute they would see no file and remove a begun upload's row while its file is still there. Versioning must stay disabled on the `vault` bucket: with it, a removal keeps the old version (and its `storage.objects` row), so a disposed file would survive and be listed again every night. The day after go-live, `select status, start_time from cron.job_run_details where jobid = (select jobid from cron.job where jobname = 'vault-dispose') order by start_time desc limit 1;` shows `succeeded`, and Vercel's logs show `POST /api/vault/dispose` answered `200` (`401` means `worker_secret` and `WORKER_SECRET` differ).
+
+The automation engine (job `engine-tick`) calls `POST /api/engine` with the same `worker_secret` and one more secret:
+
+```sql
+select vault.create_secret('https://<app>/api/engine', 'engine_url');
+```
+
+While `engine_url` is missing the job does nothing (no automation runs). Check, a few minutes after the deployment in section 6:
+
+1. Versions (EN44): in Supabase, Database, Extensions, read the pg_cron version (or `select extversion from pg_extension where extname = 'pg_cron';`), and read the Postgres version the dashboard shows for the project (15.1.1.61 or later; section 1 already asks for PostgreSQL 16). `select schedule from cron.job where jobname = 'engine-tick';` must say `30 seconds` (pg_cron 1.5 and later run jobs every few seconds). If it says `* * * * *`, the project's pg_cron was older than 1.5 when the migration ran: upgrade the extension, then run `select cron.schedule('engine-tick', '30 seconds', 'select private.call_engine_tick()');` once.
+2. The tick runs every 30 seconds: `select status, start_time from cron.job_run_details where jobid = (select jobid from cron.job where jobname = 'engine-tick') order by start_time desc limit 4;` shows `succeeded` about 30 seconds apart, and Vercel's logs show `POST /api/engine` answered `200` (`401` means `worker_secret` and `WORKER_SECRET` differ, `500` "Engine not configured" means `WORKER_SECRET` is not set).
+3. Nightly maintenance (job `engine-maintenance`, 03:17 UTC) keeps run history and messages 13 months (a funding or credit-repair client's messages 5 years), queued events 7 days and pg_cron's own run history 7 days. The day after go-live, `select status from cron.job_run_details where jobid = (select jobid from cron.job where jobname = 'engine-maintenance') order by start_time desc limit 1;` shows `succeeded`.
 
 Backups: a disposed item's key and value stay in Supabase's database backups until those age out on Supabase's schedule (verified 2026-10-09 at https://supabase.com/docs/guides/platform/backups): daily backups are kept 7 days on Pro, 14 days on Team and up to 30 days on Enterprise; with point-in-time recovery the window chosen (7, 14 or 28 days) applies instead. Storage files are not in database backups ("Database backups do not include objects you store via the Storage API"), so a removed file is gone at once. Restoring a backup older than a disposal brings the key back without its file.
 
@@ -156,9 +168,14 @@ Environment variables (Production), from `.env.example`:
 | `SUPABASE_SERVICE_ROLE_KEY` | The service role key. Server only; never a `NEXT_PUBLIC_` variable |
 | `WORKER_SECRET` | A long random value (for example `openssl rand -hex 32`); the same value as the Vault secret `worker_secret` |
 | `GHL_BASE_URL` | **Not set.** Empty means GoHighLevel itself; the tests point it at a mock |
+| `APP_URL` | `https://<app>` (no trailing slash): every link the app sends or registers (unsubscribe and review links, webhook and OAuth addresses) is built from it (EF14); a step that needs it fails while it is missing |
 | `VAULT_KEK_V1` | Vercel → Settings → Environment Variables: `VAULT_KEK_V1`, 32 random bytes in base64 (for example `openssl rand -base64 32`), Production only; keep a copy offline; losing it loses every vault item. Never a `NEXT_PUBLIC_` variable |
 
 `/api/worker` declares `maxDuration = 60`; the Vercel plan must allow a 60-second function. Check: `curl -X POST https://<app>/api/worker -H "Authorization: Bearer <WORKER_SECRET>"` answers `{"processed":0}` (no jobs yet), and without the header it answers 401.
+
+`/api/engine` declares `maxDuration = 60` too. Check: `curl -X POST https://<app>/api/engine -H "Authorization: Bearer <WORKER_SECRET>"` answers `{"events":0,"started":0,"steps":0}` while no workflow is on, and without the header it answers 401.
+
+Webhooks in and the public links of the automation engine (spec §11, abuse): if the Vercel plan offers Firewall rate limiting, add a rule on each of `/api/hooks/*` (webhooks from forms and providers), `/u/*` (unsubscribe links) and `/r/*` (review links), for example 60 requests a minute per IP. These paths skip the session check (`src/proxy.ts`); each checks its own signature, secret or signed token.
 
 Proposal links (`/p/*`): if the Vercel plan offers Firewall rate limiting, add a rule on `/p/*` (for example 60 requests a minute per IP). Then check that `curl -I https://<app>/p/<any 43 letters>` answers 404 with `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`, a `Cache-Control` containing `private` and `no-store`, `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`. (`next dev` always sends its own `Cache-Control: no-store`, so only a production deployment can show `private`.)
 

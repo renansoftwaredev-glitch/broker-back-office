@@ -241,6 +241,35 @@ test("a tag workflow that feeds itself pauses with a notice and stays on", async
   expect(await count("enrollments", { workflow_id: workflowId })).toBe(1);
 });
 
+test("a person's Retry on a run stopped after its send went out sends nothing again (EN46)", async () => {
+  const c = await client("Retry after send");
+  await emailSettings(c.id);
+  const { workflowId } = await publishWorkflow(fx, c, flow([created], [email("n_mail01", "Thanks, {{contact.first_name}}."), tag("n_tag0001", "after")]));
+  const contactId = await contact(c.id, { email: "ana@example.test" });
+  const mail = fakeEmail();
+  await tick({ providers: { email: mail.sender } });
+  expect(mail.sent).toHaveLength(1);
+  // the run as a pause during the send left it (before EN46 the matcher paused a leased run): at the send, whose step run is done
+  const run = await runOf(workflowId);
+  const step = ok(await admin.from("step_runs").select("visit_no").eq("enrollment_id", run.id).eq("node_id", "n_mail01").single(), "read the step");
+  ok(
+    await admin
+      .from("enrollments")
+      .update({ status: "paused", error_code: "SELF_TRIGGER", node_id: "n_mail01", visit_no: step.visit_no, ended_at: null, locked_until: null })
+      .eq("id", run.id)
+      .select("id"),
+    "rewind the run",
+  );
+  ok(await admin.from("contacts").update({ tags: [] }).eq("id", contactId).select("id"), "clear the tag");
+
+  expect(ok(await owner.client.rpc("enrollment_retry", { p_ids: [run.id] }), "retry the run")).toBe(1);
+  await tick({ providers: { email: mail.sender } });
+  expect(mail.sent).toHaveLength(1);
+  expect(await count("messages", { enrollment_id: run.id })).toBe(1);
+  expect((await runOf(workflowId)).status).toBe("completed");
+  expect((await contactRow(contactId)).tags).toEqual(["after"]); // the run moved past the send and went on
+});
+
 test("version pinning: a run on v1 finishes on v1 after v2 is published", async () => {
   const c = await client("Pinned");
   const { workflowId, versionId } = await publishWorkflow(fx, c, flow([created], [pause("n_wait01", 60), tag("n_tag0001", "v1")]));

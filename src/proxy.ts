@@ -50,13 +50,14 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Everything except the worker and vault disposal endpoints (pg_cron calls them with the worker secret), the auth pages and link
-  // handler, the proposal and document link pages, and Next/static assets.
+  // Everything except the worker, engine and vault disposal endpoints (pg_cron calls them with the worker secret), the webhooks in
+  // (`/api/hooks/`: each checks its own signature or secret), the auth pages and link handler, the proposal and document link pages, the
+  // unsubscribe and review links (`/u/`, `/r/`: their signed token is the only check), and Next/static assets.
   // `/p/` pages and their view action (it posts to the page's own path) run as anon, with no session: the proxy never reads or refreshes
   // a cookie there, and a prospect is never sent to /login. `/d/` (the client's document link and its routes) the same: its token is the
   // only check.
   // Backslashes are doubled on purpose: in a plain string, "\\." is the regex \. (a lone "\." would become "."). Next needs a literal here.
   matcher: [
-    "/((?!api/worker(?:/|$)|api/vault/dispose(?:/|$)|login(?:/|$)|p(?:/|$)|d(?:/|$)|mfa(?:/|$)|auth/confirm(?:/|$)|_next/static|_next/image|favicon\\.ico$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!api/worker(?:/|$)|api/engine(?:/|$)|api/hooks/|api/vault/dispose(?:/|$)|login(?:/|$)|p(?:/|$)|d(?:/|$)|u/|r/|mfa(?:/|$)|auth/confirm(?:/|$)|_next/static|_next/image|favicon\\.ico$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

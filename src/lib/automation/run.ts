@@ -98,12 +98,14 @@ const once = <K, V>(cache: Map<K, Promise<V>>, key: K, load: () => Promise<V>): 
   return value;
 };
 
-export async function runEngine(deps: EngineDeps): Promise<{ events: number; started: number; steps: number }> {
+// `stalled`: steps that went up, so their run waits for its lease to run out (EN43: a database error that stalls on purpose, or a send
+// whose outcome is not recorded yet, EN45b). Each is logged with its code; the route logs the count.
+export async function runEngine(deps: EngineDeps): Promise<{ events: number; started: number; steps: number; stalled: number }> {
   const { admin, now = Date.now, random = Math.random, budgetMs = ENGINE_BUDGET_MS, providers = {}, post = noPost, log = console } = deps;
   const deadline = Date.now() + budgetMs; // wall time, whatever `now` says
   const clients = new Map<number, Promise<ClientFacts & { demo: boolean }>>(); // read once per client per tick
   const versions = new Map<number, Promise<Version | null>>(); // parsed once per version per tick
-  const totals = { events: 0, started: 0, steps: 0 };
+  const totals = { events: 0, started: 0, steps: 0, stalled: 0 };
 
   // One claimed run, one step. A failure here is logged by code and the run's lease runs out, so the next tick takes it again.
   async function step(run: Tables<"enrollments">) {
@@ -117,6 +119,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
       }
       await runStep({ db, run, def: version.def, now: now(), random, demo: client.demo, statusOnly: isStatusOnly(client.packKey), providers, post, log, client, version: version.number });
     } catch (error) {
+      totals.stalled++;
       log.error("engine: a step stopped", { code: failureCode(error), runId: run.id, clientId: run.client_id });
     }
   }

@@ -661,14 +661,14 @@ isOneToOne: false
                   ]
                 },"enrollments": {
                   Row: {
-                    "attempt": number,"caused_by_event_id": number | null,"client_id": number,"contact_id": number | null,"created_at": string,"ended_at": string | null,"error_code": string | null,"first_failed_at": string | null,"goto_counts": NonNullable<Json>,"id": number,"job_id": number | null,"locked_until": string | null,"next_run_at": string | null,"node_id": string | null,"reentry_pending": boolean,"reentry_vars": Json | null,"started_at": string,"started_by": string | null,"status": string,"subject_id": number,"subject_type": string,"test": boolean,"trigger_id": string | null,"updated_at": string,"vars": NonNullable<Json>,"version_id": number | null,"visit_no": number,"wait": NonNullable<Json>,"workflow_id": number
+                    "attempt": number,"caused_by_event_id": number | null,"client_id": number,"contact_id": number | null,"created_at": string,"ended_at": string | null,"error_code": string | null,"expired_leases": number,"first_failed_at": string | null,"goto_counts": NonNullable<Json>,"id": number,"job_id": number | null,"locked_until": string | null,"next_run_at": string | null,"node_id": string | null,"pause_pending": string | null,"reentry_pending": boolean,"reentry_vars": Json | null,"started_at": string,"started_by": string | null,"status": string,"subject_id": number,"subject_type": string,"test": boolean,"trigger_id": string | null,"updated_at": string,"vars": NonNullable<Json>,"version_id": number | null,"visit_no": number,"wait": NonNullable<Json>,"workflow_id": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "attempt"?: number,"caused_by_event_id"?: number | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"error_code"?: string | null,"first_failed_at"?: string | null,"goto_counts"?: NonNullable<Json>,"id"?: never,"job_id"?: number | null,"locked_until"?: string | null,"next_run_at"?: string | null,"node_id"?: string | null,"reentry_pending"?: boolean,"reentry_vars"?: Json | null,"started_at"?: string,"started_by"?: string | null,"status"?: string,"subject_id": number,"subject_type": string,"test"?: boolean,"trigger_id"?: string | null,"updated_at"?: string,"vars"?: NonNullable<Json>,"version_id"?: number | null,"visit_no"?: number,"wait"?: NonNullable<Json>,"workflow_id": number
+                    "attempt"?: number,"caused_by_event_id"?: number | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"error_code"?: string | null,"expired_leases"?: number,"first_failed_at"?: string | null,"goto_counts"?: NonNullable<Json>,"id"?: never,"job_id"?: number | null,"locked_until"?: string | null,"next_run_at"?: string | null,"node_id"?: string | null,"pause_pending"?: string | null,"reentry_pending"?: boolean,"reentry_vars"?: Json | null,"started_at"?: string,"started_by"?: string | null,"status"?: string,"subject_id": number,"subject_type": string,"test"?: boolean,"trigger_id"?: string | null,"updated_at"?: string,"vars"?: NonNullable<Json>,"version_id"?: number | null,"visit_no"?: number,"wait"?: NonNullable<Json>,"workflow_id": number
                   }
                   Update: {
-                    "attempt"?: number,"caused_by_event_id"?: number | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"error_code"?: string | null,"first_failed_at"?: string | null,"goto_counts"?: NonNullable<Json>,"id"?: never,"job_id"?: number | null,"locked_until"?: string | null,"next_run_at"?: string | null,"node_id"?: string | null,"reentry_pending"?: boolean,"reentry_vars"?: Json | null,"started_at"?: string,"started_by"?: string | null,"status"?: string,"subject_id"?: number,"subject_type"?: string,"test"?: boolean,"trigger_id"?: string | null,"updated_at"?: string,"vars"?: NonNullable<Json>,"version_id"?: number | null,"visit_no"?: number,"wait"?: NonNullable<Json>,"workflow_id"?: number
+                    "attempt"?: number,"caused_by_event_id"?: number | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"error_code"?: string | null,"expired_leases"?: number,"first_failed_at"?: string | null,"goto_counts"?: NonNullable<Json>,"id"?: never,"job_id"?: number | null,"locked_until"?: string | null,"next_run_at"?: string | null,"node_id"?: string | null,"pause_pending"?: string | null,"reentry_pending"?: boolean,"reentry_vars"?: Json | null,"started_at"?: string,"started_by"?: string | null,"status"?: string,"subject_id"?: number,"subject_type"?: string,"test"?: boolean,"trigger_id"?: string | null,"updated_at"?: string,"vars"?: NonNullable<Json>,"version_id"?: number | null,"visit_no"?: number,"wait"?: NonNullable<Json>,"workflow_id"?: number
                   }
                   Relationships: [
                     {
@@ -1615,14 +1615,14 @@ isOneToOne: false
                   ]
                 },"workflows": {
                   Row: {
-                    "alerted_on": string | null,"client_id": number,"created_at": string,"created_by": string | null,"current_version_id": number | null,"deleted_at": string | null,"draft": NonNullable<Json>,"enabled": boolean,"folder": string | null,"id": number,"key": string | null,"name": string,"next_fire_at": string | null,"trigger_kinds": (string)[],"updated_at": string
+                    "alerted_on": string | null,"client_id": number,"created_at": string,"created_by": string | null,"current_version_id": number | null,"deleted_at": string | null,"draft": NonNullable<Json>,"enabled": boolean,"enabled_at": string | null,"folder": string | null,"id": number,"key": string | null,"name": string,"next_fire_at": string | null,"trigger_kinds": (string)[],"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "alerted_on"?: string | null,"client_id": number,"created_at"?: string,"created_by"?: string | null,"current_version_id"?: number | null,"deleted_at"?: string | null,"draft": NonNullable<Json>,"enabled"?: boolean,"folder"?: string | null,"id"?: never,"key"?: string | null,"name": string,"next_fire_at"?: string | null,"trigger_kinds"?: (string)[],"updated_at"?: string
+                    "alerted_on"?: string | null,"client_id": number,"created_at"?: string,"created_by"?: string | null,"current_version_id"?: number | null,"deleted_at"?: string | null,"draft": NonNullable<Json>,"enabled"?: boolean,"enabled_at"?: string | null,"folder"?: string | null,"id"?: never,"key"?: string | null,"name": string,"next_fire_at"?: string | null,"trigger_kinds"?: (string)[],"updated_at"?: string
                   }
                   Update: {
-                    "alerted_on"?: string | null,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"current_version_id"?: number | null,"deleted_at"?: string | null,"draft"?: NonNullable<Json>,"enabled"?: boolean,"folder"?: string | null,"id"?: never,"key"?: string | null,"name"?: string,"next_fire_at"?: string | null,"trigger_kinds"?: (string)[],"updated_at"?: string
+                    "alerted_on"?: string | null,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"current_version_id"?: number | null,"deleted_at"?: string | null,"draft"?: NonNullable<Json>,"enabled"?: boolean,"enabled_at"?: string | null,"folder"?: string | null,"id"?: never,"key"?: string | null,"name"?: string,"next_fire_at"?: string | null,"trigger_kinds"?: (string)[],"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -1759,6 +1759,7 @@ isOneToOne: false
 "created_at": string,
 "ended_at": string | null,
 "error_code": string | null,
+"expired_leases": number,
 "first_failed_at": string | null,
 "goto_counts": NonNullable<Json>,
 "id": number,
@@ -1766,6 +1767,7 @@ isOneToOne: false
 "locked_until": string | null,
 "next_run_at": string | null,
 "node_id": string | null,
+"pause_pending": string | null,
 "reentry_pending": boolean,
 "reentry_vars": Json | null,
 "started_at": string,

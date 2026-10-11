@@ -27,6 +27,11 @@ test.each([
   "/dx",
   "/docs",
   "/d-x",
+  "/api/engines",
+  "/api/hooksx",
+  "/users",
+  "/reports",
+  "/rx",
 ])("%s goes through the proxy", (path) => {
   expect(gated(path)).toBe(true);
 });
@@ -50,6 +55,11 @@ test.each([
   "/d/tok/files",
   "/d/tok/files/12",
   "/d",
+  "/api/engine", // the engine tick: pg_cron calls it with the worker secret
+  "/api/hooks/in/abcdefghijklmnopqrstuvwx", // webhooks in: each checks its own signature or secret
+  "/api/hooks/twilio/status",
+  "/u/tok", // unsubscribe and review links: the signed token is the only check
+  "/r/tok",
 ])("%s skips the proxy", (path) => {
   expect(gated(path)).toBe(false);
 });

@@ -13,6 +13,15 @@ const ALLOWED = [
   "src/lib/vault/server.ts", // ruling 54 allows src/lib/vault/**; only this file of it needs the service role
   "src/app/(public)/d/**",
   "src/app/api/vault/**",
+  // ruling 53 (engine plan Task 10): the engine route and its kick, webhooks in, OAuth callbacks, the public unsubscribe and review
+  // links. The action files ruling 53 names (connections.ts, payments.ts, reviews.ts) are added by the task that first imports the
+  // admin client in each.
+  "src/app/api/engine/route.ts",
+  "src/lib/automation/kick.ts",
+  "src/app/api/hooks/**",
+  "src/app/api/oauth/**",
+  "src/app/(public)/u/**",
+  "src/app/(public)/r/**",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 
@@ -26,6 +35,9 @@ test("only the ruling 54 files reach the service-role client", () => {
     .filter((f) => f !== ADMIN_MODULE && SERVICE_ROLE.test(readFileSync(f, "utf8")));
   expect(files.filter((f) => !ALLOWED.some((g) => matchesGlob(f, g)))).toEqual([]);
 });
+
+test("the engine's service-role files are on the allow-list", () =>
+  expect(ALLOWED).toEqual(expect.arrayContaining(["src/app/api/engine/route.ts", "src/lib/automation/kick.ts"])));
 
 test("the admin module stays server-only", () => {
   expect(readFileSync(ADMIN_MODULE, "utf8")).toMatch(/^import "server-only";$/m);

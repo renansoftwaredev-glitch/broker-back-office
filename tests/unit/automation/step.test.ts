@@ -121,6 +121,8 @@ function context(db: ScopedDb, nodes: WorkflowNode[], run: Partial<Tables<"enrol
       test: false,
       reentry_pending: false,
       reentry_vars: null,
+      pause_pending: null,
+      expired_leases: 0,
       caused_by_event_id: null,
       trigger_id: "t_created1",
       started_by: null,
