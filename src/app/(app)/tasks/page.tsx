@@ -6,7 +6,8 @@ import { StatusBadge } from "@/components/status-badge";
 import { SelectField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { getUserId, one, rows } from "@/lib/data/load";
-import { contactName, formatDateTime } from "@/lib/format";
+import { contactName } from "@/lib/contacts/phone";
+import { formatDateTime } from "@/lib/format";
 import { positiveInt } from "@/lib/ids";
 import { createServerSupabase } from "@/lib/supabase/server";
 

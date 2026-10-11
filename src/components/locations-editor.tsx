@@ -8,7 +8,7 @@ import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { upsertLocation } from "@/lib/actions/settings";
-import { formatPhone } from "@/lib/format";
+import { formatPhone } from "@/lib/contacts/phone";
 
 export type LocationRow = { id: number; name: string; address: string | null; phone: string | null; timezone: string | null };
 type Zones = { clientTimeZone: string; timeZones: string[] };

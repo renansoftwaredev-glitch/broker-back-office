@@ -6,7 +6,7 @@ import { NotInPlan } from "@/components/not-in-plan";
 import { canManageBilling, getClient, getClientPowers, getMemberRoles, parseId } from "@/lib/data/load";
 import { loadBroker } from "@/lib/data/lenders";
 import { getClientTeam } from "@/lib/data/team";
-import { formatPhone } from "@/lib/format";
+import { formatPhone } from "@/lib/contacts/phone";
 import { figureWords, referenceTexts } from "@/lib/funding/lenders";
 import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";

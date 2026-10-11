@@ -32,7 +32,8 @@ import { canManageBilling, getClient, getClientPowers, getMemberRoles, getUserId
 import { loadReadiness } from "@/lib/data/readiness";
 import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
-import { contactName, formatCustomValue, formatDateTime, formatMoney } from "@/lib/format";
+import { contactName, formatCustomValue } from "@/lib/contacts/phone";
+import { formatDateTime, formatMoney } from "@/lib/format";
 import type { Supabase } from "@/lib/actions/common";
 import { loadOffer } from "@/lib/proposals/load";
 import { DEFAULT_OFFER, type PlanKey } from "@/lib/proposals/offer";

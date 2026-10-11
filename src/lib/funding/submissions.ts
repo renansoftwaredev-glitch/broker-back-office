@@ -1,7 +1,7 @@
 // The words and contents of the matching panel, the per-lender packages and the send log on a funding deal (Funding Task 24, spec §5.4,
 // §5.5). Pure: the deal page and its panels import it. Every fixed string passes claimProblems (tests). A status, a channel or a vault
 // class never reaches the screen as its code; a vault number reaches it only masked (its last 4), until Reveal opens it with a reason.
-import { contactName, formatCustomValue, formatPhone } from "@/lib/format";
+import { contactName, formatCustomValue, formatPhone } from "@/lib/contacts/phone";
 import { CLASS_LABELS, VALUE_LABELS, type ValueKind, type VaultClass } from "@/lib/vault/files";
 import { CLOSED_STATUSES } from "./deal-facts";
 import { type Criteria, type LenderMatch, nextAfterDecline } from "./match";

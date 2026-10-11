@@ -1,5 +1,5 @@
 import type { Tables } from "@/lib/database.types";
-import { contactName, formatPhone } from "@/lib/format";
+import { contactName, formatPhone } from "@/lib/contacts/phone";
 
 // A tag filter is one tag with no characters that change the meaning of a Postgres array literal.
 export const TAG_FILTER = /^[^,{}"\\]{1,50}$/;

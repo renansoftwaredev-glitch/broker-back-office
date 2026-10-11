@@ -5,7 +5,8 @@ import { EmptyState } from "@/components/empty-state";
 import { PipelineBoard } from "@/components/pipeline-board";
 import { StatusBadge } from "@/components/status-badge";
 import { one, parseId, rows } from "@/lib/data/load";
-import { contactName, formatMoney } from "@/lib/format";
+import { contactName } from "@/lib/contacts/phone";
+import { formatMoney } from "@/lib/format";
 import { positiveInt } from "@/lib/ids";
 import { createServerSupabase } from "@/lib/supabase/server";
 

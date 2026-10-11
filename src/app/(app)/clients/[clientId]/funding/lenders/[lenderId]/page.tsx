@@ -10,7 +10,7 @@ import { VaultPanel } from "@/components/funding/vault-panel";
 import { NotInPlan } from "@/components/not-in-plan";
 import { canManageBilling, getClient, getClientPowers, getMemberRoles, parseId, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
-import { contactName } from "@/lib/format";
+import { contactName } from "@/lib/contacts/phone";
 import { LENDER_CLASS_LABELS } from "@/lib/funding/authorizations";
 import { CHANNEL_LABELS, type Channel, CRITERIA_COLUMNS, dayWords, type LenderClass, NOT_STATED, programHref, turnTimeWords, yesNo } from "@/lib/funding/lenders";
 import type { LenderStatus } from "@/lib/funding/match";

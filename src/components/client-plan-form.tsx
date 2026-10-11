@@ -8,7 +8,7 @@ import { useSubmit } from "@/components/use-submit";
 import { setClientInternal, setClientPlan } from "@/lib/actions/plans";
 import { aiAddonChoices, type AiTier, isCore, type OfferSetup, pendingSetupFees, planFeeCents, sellableAddons } from "@/lib/plans/setup";
 import { MODULE_KEYS, type ModuleKey, MODULES } from "@/lib/proposals/modules";
-import { PLAN_KEYS, type PlanKey, usdExact } from "@/lib/proposals/offer";
+import { PLAN_KEYS, type PlanKey, usdExact } from "@/lib/proposals/plan-keys"; // not offer.ts: its zod schemas would ship to this page
 
 const box = "mt-0.5 size-4 shrink-0 accent-primary";
 const row = "flex min-h-6 items-start gap-2 text-sm";

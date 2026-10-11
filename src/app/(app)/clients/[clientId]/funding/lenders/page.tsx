@@ -3,7 +3,7 @@ import { Section } from "@/components/contact-sections";
 import { Collapsible } from "@/components/collapsible";
 import { type ContactOption, LenderForm, LendersTable, LoadLenderDirectory } from "@/components/funding/lender-form";
 import { NotInPlan } from "@/components/not-in-plan";
-import { contactName } from "@/lib/format";
+import { contactName } from "@/lib/contacts/phone";
 import { canManageBilling, getClient, getClientPowers, getMemberRoles, parseId, rows } from "@/lib/data/load";
 import type { LenderStatus } from "@/lib/funding/match";
 import { moduleOn } from "@/lib/plans/entitlements";

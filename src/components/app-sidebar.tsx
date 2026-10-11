@@ -113,11 +113,12 @@ function Logo({ rail }: { rail: boolean }) {
         alt="Trifecta home"
         width={1153}
         height={288}
+        sizes="136px" // the drawn width (34 px high): the browser fetches a 256 or 384 px copy, not the 1153 px source
         loading={rail ? "eager" : "lazy"}
         className={cn("h-[34px] w-auto", rail && "max-xl:hidden")}
       />
       {rail && (
-        <Image src="/brand/logo-mark-white.png" alt="Trifecta home" width={638} height={523} loading="eager" className="hidden h-[34px] w-auto max-xl:block" />
+        <Image src="/brand/logo-mark-white.png" alt="Trifecta home" width={638} height={523} sizes="42px" loading="eager" className="hidden h-[34px] w-auto max-xl:block" />
       )}
     </Link>
   );

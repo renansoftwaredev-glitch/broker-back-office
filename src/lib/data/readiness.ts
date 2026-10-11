@@ -2,7 +2,8 @@
 // "use server" file: these take the caller's Supabase client, and an export there would be callable from the browser.
 import type { Supabase } from "@/lib/actions/common";
 import { inForce, pullCoversLender } from "@/lib/funding/authorizations";
-import { BUREAU_SCORE_FIELDS, type ReadinessFacts, type ReadinessInputs, readiness, readinessInputsSchema } from "@/lib/funding/readiness";
+import { BUREAU_SCORE_FIELDS, type ReadinessFacts, type ReadinessInputs, readiness } from "@/lib/funding/readiness";
+import { readinessInputsSchema } from "@/lib/funding/readiness-schema";
 import { BUSINESS_CREDIT, verifiedCount } from "@/lib/funding/tradelines";
 import { localDate } from "@/lib/time";
 import { one, row, rows } from "./load";

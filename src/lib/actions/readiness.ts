@@ -2,7 +2,8 @@
 
 import { z } from "zod";
 import type { Json } from "@/lib/database.types";
-import { READINESS_WORDS, readinessInputsSchema } from "@/lib/funding/readiness";
+import { READINESS_WORDS } from "@/lib/funding/readiness";
+import { readinessInputsSchema } from "@/lib/funding/readiness-schema";
 import { localDate } from "@/lib/time";
 import { attempt, begin, dbFailure, fail, invalid, recordId } from "./common";
 import type { ActionResult } from "./result";

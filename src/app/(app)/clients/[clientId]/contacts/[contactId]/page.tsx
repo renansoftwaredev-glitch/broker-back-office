@@ -16,7 +16,8 @@ import { READINESS_WORDS } from "@/lib/funding/readiness";
 import { loadReadiness } from "@/lib/data/readiness";
 import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
-import { contactName, formatDateTime, formatMoney, formatPhone } from "@/lib/format";
+import { contactName, formatPhone } from "@/lib/contacts/phone";
+import { formatDateTime, formatMoney } from "@/lib/format";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { type ValueKind, type VaultClass, vaultActor } from "@/lib/vault/files";
 

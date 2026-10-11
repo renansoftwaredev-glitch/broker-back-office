@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { DoneButton } from "@/components/contact-forms";
 import { EmptyFields } from "@/components/empty-fields";
-import { formatCustomValue, formatDateTime, stageChangeText } from "@/lib/format";
+import { formatCustomValue } from "@/lib/contacts/phone";
+import { formatDateTime, stageChangeText } from "@/lib/format";
 
 // Read-only pieces of the contact page (server components).
 

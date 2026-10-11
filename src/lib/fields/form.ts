@@ -1,4 +1,4 @@
-import { formatPhone } from "@/lib/format";
+import { formatPhone } from "@/lib/contacts/phone";
 
 // A field_definitions row, as a form needs it. Options come from the database as JSON; only the strings are kept.
 export type FieldDef = { key: string; label: string; type: string; options: string[]; required: boolean };

@@ -3,6 +3,7 @@ import { toCents } from "@/lib/money";
 import { AI_TIERS, DEFAULT_SETUP, isCore, offerSetup, USAGE_METRIC_KEYS, type AiTier, type Price, type UsageMetric } from "@/lib/plans/setup";
 import { typedCents } from "./figure";
 import { isLive, MODULE_KEYS, MODULES, TEXT_BACK, TEXT_BACK_CLEARED, TEXT_BACK_MESSAGE, type ModuleKey, type ModuleRegistry } from "./modules";
+import { PLAN_KEYS, type PlanKey, usdExact } from "./plan-keys";
 
 // The agency's plans and prices (spec §7). FR72: pricing.md's approved launch prices; owners change them on Plans and prices. Money is
 // integer cents.
@@ -14,9 +15,8 @@ export const MAX_GROUPS = 6;
 export const MAX_LINES = 12;
 export const MAX_FAQ = 20;
 
-const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
-// "$4,660.00": always two decimals, with thousands commas (PG1).
-export const usdExact = (cents: number): string => usd.format(cents / 100);
+// "$4,660.00" (usdExact) and the plan keys live in plan-keys.ts, which has no zod, for the client components that need only them.
+export { PLAN_KEYS, type PlanKey, usdExact };
 
 // The reminder under every free text a prospect may read: the proposal's note, and each plan's usage, term and line texts.
 export const NO_PROMISES = "No promises of revenue, jobs or return.";
@@ -56,9 +56,6 @@ export const OFFER_HELP = {
 // "497.00": cents as the text a form field shows.
 // Built from whole numbers, so a large value stays exact.
 export const centsToText = (cents: number): string => `${cents < 0 ? "-" : ""}${Math.floor(Math.abs(cents) / 100)}.${String(Math.abs(cents) % 100).padStart(2, "0")}`;
-
-export const PLAN_KEYS = ["starter", "growth", "complete"] as const;
-export type PlanKey = (typeof PLAN_KEYS)[number];
 
 // `monthly_cents` is this line's price per location, per month (PG1).
 export type OfferLine = { module: ModuleKey; title: string; what: string; why: string; monthly_cents: number };

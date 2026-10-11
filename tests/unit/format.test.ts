@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { contactName, formatCustomValue, formatDateTime, formatMoney, formatPhone } from "@/lib/format";
+import { contactName, formatCustomValue, formatPhone } from "@/lib/contacts/phone";
+import { formatDateTime, formatMoney } from "@/lib/format";
 
 describe("formatCustomValue", () => {
   it("shows stored cents as dollars", () => {
