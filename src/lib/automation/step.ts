@@ -456,7 +456,8 @@ async function runInternal(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   try {
     await apply(ctx, buildEffect(node.kind, values, loaded.record, ctx.now), { node_id: nextNodeId(ctx.def, node.id) });
   } catch (error) {
-    await refused(ctx, error, (code) => fail(ctx, node, spec, code));
+    // EN002: nobody in an owner step's turns still reaches the client (engine_effect, Task 68)
+    await refused(ctx, error, (code) => fail(ctx, node, spec, code === "EN002" ? "NO_ASSIGNEE" : code));
   }
 }
 

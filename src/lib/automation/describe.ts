@@ -48,6 +48,9 @@ export const REASON_TEXT: Record<string, string> = {
   CR024: "funding deals are closed with Mark funded",
   CR033: "these funding figures are locked",
   EN001: "that person does not work on this client",
+  // an owner step's turns (Task 68): engine_effect's EN002, which the executor records as NO_ASSIGNEE
+  NO_ASSIGNEE: "nobody in the step can take this contact",
+  EN002: "nobody in the step can take this contact",
   "23503": "a record it needs does not exist",
   "23514": "the record does not allow this change",
   // starting and the loop guards (Tasks 4, 6, 7)
@@ -126,6 +129,7 @@ export function reasonText(code: string | null | undefined): string {
 
 // The task a failed or blocked step leaves when its on_fail makes one (Task 9; the test run shows the same words).
 export function failureTitle(spec: Pick<ActionSpec, "label">, code: string, detail: Record<string, unknown>, channel: "sms" | "email" | undefined): string {
+  if (code === "NO_ASSIGNEE") return "Nobody to assign: check the people in this step";
   let words = code === "NO_CONSENT" ? `no ${channel === "sms" ? "SMS" : "email"} consent` : (REASON_TEXT[code] ?? "it could not be done");
   if (typeof detail.key === "string") words += ` (${detail.key})`;
   return channel ? `${channel === "sms" ? "Text" : "Email"} not sent: ${words}. Contact them another way.` : `Step "${spec.label}" did not run: ${words}.`;

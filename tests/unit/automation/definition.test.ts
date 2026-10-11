@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { actionSpec } from "@/lib/automation/catalog";
 import {
   findNode,
   firstNodeId,
@@ -327,6 +328,53 @@ describe("parseDefinition", () => {
     const params = { tag: "vip", extra: "kept for the executor to refuse" };
     const r = parseDefinition(wf([{ id: "n_keep001", type: "action", kind: "add_tag", params }]), "draft");
     expect(r.ok && r.def.nodes[0]).toMatchObject({ params });
+  });
+});
+
+// Task 68: "Assign an owner" gives one person, or takes turns by shares.
+describe("assign_owner", () => {
+  const M = "11111111-1111-1111-1111-111111111111";
+  const D = "55555555-5555-5555-5555-555555555555";
+  const S = "44444444-4444-4444-4444-444444444444";
+  const owner = (params: unknown) => actionSpec("assign_owner")!.params.safeParse(params);
+  const firstError = (params: unknown) => errorsOf(parseDefinition(wf([{ id: "n_own0001", type: "action", kind: "assign_owner", params }]), "strict"))[0]?.message;
+
+  test("an older assign_owner { user_id } still parses as mode user", () => {
+    expect(owner({ user_id: M })).toMatchObject({ success: true, data: { mode: "user", user_id: M } });
+    expect(owner({ mode: "user", user_id: M })).toMatchObject({ success: true, data: { mode: "user", user_id: M } });
+    expect(parseDefinition(wf([a("assign_owner", { user_id: M })]), "strict").ok).toBe(true);
+    // the draft keeps what the author stored; the executor parses it (Task 9's carry)
+    const r = parseDefinition(wf([{ id: "n_own0001", type: "action", kind: "assign_owner", params: { user_id: M } }]), "strict");
+    expect(r.ok && r.def.nodes[0]).toMatchObject({ params: { user_id: M } });
+    expect(firstError({})).toBe("Choose a person");
+    expect(firstError({ user_id: "somebody" })).toBe("Choose a person");
+    expect(owner({ user_id: M, only_unassigned: true }).success).toBe(false); // one person has no split to keep
+  });
+
+  test("rotate needs 2–20 people with whole-number shares from 1 to 100", () => {
+    const people = (n: number, weight = 1) => Array.from({ length: n }, (_, i) => ({ user_id: `00000000-0000-0000-0000-${String(i + 1).padStart(12, "0")}`, weight }));
+    expect(owner({ mode: "rotate", users: [{ user_id: M, weight: 5 }, { user_id: D, weight: 2 }], only_unassigned: true }).success).toBe(true);
+    expect(owner({ mode: "rotate", users: people(20, 100), only_unassigned: false }).success).toBe(true);
+    // only_unassigned defaults to true, the safe choice
+    expect(owner({ mode: "rotate", users: [{ user_id: M, weight: 1 }, { user_id: S, weight: 1 }] })).toMatchObject({ success: true, data: { only_unassigned: true } });
+    expect(firstError({ mode: "rotate", users: [{ user_id: M, weight: 1 }], only_unassigned: true })).toBe("Tick at least 2 people to take turns");
+    expect(firstError({ mode: "rotate", users: people(21), only_unassigned: true })).toBe("Take turns among 20 people or fewer");
+    expect(firstError({ mode: "rotate", users: [{ user_id: M, weight: 1 }, { user_id: M, weight: 2 }], only_unassigned: true })).toBe("Tick each person once");
+    for (const weight of [0, 101, 1.5]) expect(firstError({ mode: "rotate", users: [{ user_id: M, weight }, { user_id: D, weight: 1 }], only_unassigned: true })).toBe("Use a whole number from 1 to 100");
+    expect(firstError({ mode: "rotate", users: [{ user_id: M, weight: 1 }, { user_id: "somebody", weight: 1 }], only_unassigned: true })).toBe("Choose a person");
+    expect(owner({ mode: "rotate", users: [{ user_id: M, weight: 1 }, { user_id: D, weight: 1 }], only_unassigned: "yes" }).success).toBe(false);
+    expect(owner({ mode: "team", team_id: 1 }).success).toBe(false); // teams wait for #1e
+  });
+
+  test("the card's sentence says how the turns go", () => {
+    const say = (params: unknown) => actionSpec("assign_owner")!.describe(params);
+    expect(say({ user_id: M })).toBe("Make one team member the owner");
+    expect(say({ mode: "rotate", users: [{ user_id: M, weight: 2 }, { user_id: D, weight: 1 }], only_unassigned: true })).toBe(
+      "Take turns among 2 people, shares 2 and 1, only where there is no owner yet",
+    );
+    expect(say({ mode: "rotate", users: [{ user_id: M, weight: 1 }, { user_id: D, weight: 1 }, { user_id: S, weight: 1 }], only_unassigned: false })).toBe(
+      "Take turns among 3 people, an equal share each",
+    );
   });
 });
 

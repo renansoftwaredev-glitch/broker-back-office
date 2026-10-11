@@ -22,7 +22,8 @@ export type OnFailMode = "stop" | "continue" | "task";
 export type ParamField = {
   key: string;
   label: string;
-  input: "text" | "textarea" | "number" | "select" | "checkbox" | "stage" | "tag" | "field" | "endpoint" | "user";
+  // users_weighted: the client's team, each with a tick and a share (assign_owner's one person or turns, Task 68)
+  input: "text" | "textarea" | "number" | "select" | "checkbox" | "stage" | "tag" | "field" | "endpoint" | "user" | "users_weighted";
   options?: string[];
   help?: string;
 };

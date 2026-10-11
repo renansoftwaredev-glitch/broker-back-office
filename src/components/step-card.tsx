@@ -147,8 +147,18 @@ export const numberText = (text: string, value: number | undefined): string =>
 // A whole number typed freely: what is typed stays on screen, and only a number from min to max reaches the step (empty: `onChange(undefined)`
 // when `optional`).
 export function NumberField({
-  id, label, value, min, max, optional = false, hint, onChange,
-}: { id: string; label: string; value: number | undefined; min: number; max: number; optional?: boolean; hint?: string; onChange: (value: number | undefined) => void }) {
+  id, label, name, value, min, max, optional = false, hint, onChange,
+}: {
+  id: string;
+  label: string;
+  name?: string; // the name a screen reader hears when the visible label is shared by several fields ("Share" → "Share for …"); starts with the label
+  value: number | undefined;
+  min: number;
+  max: number;
+  optional?: boolean;
+  hint?: string;
+  onChange: (value: number | undefined) => void;
+}) {
   const [text, setText] = useState(value === undefined ? "" : String(value));
   const [shown, setShown] = useState(value);
   if (value !== shown) {
@@ -161,6 +171,7 @@ export function NumberField({
     <TextField
       id={id}
       label={label}
+      aria-label={name}
       inputMode="numeric"
       value={text}
       hint={hint}
@@ -285,6 +296,47 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
         </SelectField>
       );
     }
+    case "users_weighted": {
+      // assign_owner (Task 68): one ticked person is always the owner (mode user); two or more take turns by their shares (mode rotate),
+      // an equal split and "only people with no owner yet" to start with. Task 1's { user_id } reads as one person. Someone ticked who is
+      // no longer on the client's team stays listed, so they can be unticked (the engine never picks them).
+      const rotate = params.mode === "rotate";
+      const picked = rotate ? (Array.isArray(params.users) ? params.users.filter(isShare) : []) : typeof params.user_id === "string" && params.user_id ? [{ user_id: params.user_id, weight: 1 }] : [];
+      const onlyNew = !rotate || params.only_unassigned !== false;
+      const people = [...options.team, ...picked.filter((p) => !options.team.some((m) => m.id === p.user_id)).map((p) => ({ id: p.user_id, email: "" }))];
+      // the step's order is the team's (role, then email), so ties go the same way however the names were ticked
+      const save = (next: Share[], only = onlyNew) => {
+        const ordered = people.flatMap((m) => next.filter((p) => p.user_id === m.id));
+        onChange(ordered.length >= 2 ? { mode: "rotate", users: ordered, only_unassigned: only } : ordered.length === 1 ? { mode: "user", user_id: ordered[0]!.user_id } : {});
+      };
+      return (
+        <fieldset className="flex min-w-0 flex-col gap-2">
+          <legend className="text-sm font-medium">{field.label}</legend>
+          {field.help && <p className="text-sm text-muted-foreground">{field.help}</p>}
+          {people.map((member, i) => {
+            const at = picked.findIndex((p) => p.user_id === member.id);
+            const name = member.email || "A former team member";
+            return (
+              <div key={member.id} className="flex min-w-0 flex-wrap items-end gap-x-4 gap-y-1">
+                <Check id={`${id}-p${i}`} label={name} checked={at >= 0} onChange={(on) => save(on ? [...picked, { user_id: member.id, weight: 1 }] : picked.filter((p) => p.user_id !== member.id))} />
+                {at >= 0 && picked.length >= 2 && (
+                  <NumberField
+                    id={`${id}-p${i}-share`}
+                    label="Share"
+                    name={`Share for ${name}`}
+                    value={picked[at]!.weight}
+                    min={1}
+                    max={100}
+                    onChange={(weight) => weight !== undefined && save(picked.map((p, j) => (j === at ? { ...p, weight } : p)))}
+                  />
+                )}
+              </div>
+            );
+          })}
+          {picked.length >= 2 && <Check id={`${id}-only`} label="Only people with no owner yet" checked={onlyNew} onChange={(on) => save(picked, on)} />}
+        </fieldset>
+      );
+    }
     case "checkbox": {
       const ticked = Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
       // a funding or credit-repair client's amounts never leave (EN10): not offered, and shown only to be unticked
@@ -312,6 +364,10 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
     }
   }
 }
+
+type Share = { user_id: string; weight: number };
+const isShare = (value: unknown): value is Share =>
+  typeof value === "object" && value !== null && typeof (value as Share).user_id === "string" && typeof (value as Share).weight === "number";
 
 const withoutKeys = (params: Params, keys: string[]) => Object.fromEntries(Object.entries(params).filter(([key]) => !keys.includes(key)));
 

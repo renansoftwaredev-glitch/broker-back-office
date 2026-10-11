@@ -1897,6 +1897,9 @@ isOneToOne: false
 "engine_next_fire":
 { Args: { "p_after": string,"p_params": Json,"p_tz": string }; Returns: string
                            },
+"engine_pick_owner":
+{ Args: { "p_client_id": number,"p_rotation_key": string,"p_users": (string)[],"p_weights": (number)[] }; Returns: string
+                           },
 "engine_stop":
 { Args: { "p_client_id": number,"p_detail": Json,"p_enrollment_id": number,"p_lock": string,"p_reason": string,"p_status": string }; Returns: boolean
                            },

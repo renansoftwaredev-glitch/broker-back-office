@@ -66,8 +66,8 @@ test("every send action has needs and at_most_once delivery", () => {
   expect([actionSpec("send_email")?.sends, actionSpec("send_sms")?.sends]).toEqual(["email", "sms"]);
 });
 
-test("a send that is blocked becomes a task; the other core steps stop the run", () => {
-  for (const spec of ACTIONS) expect(spec.defaultOnFail).toBe(spec.sends ? "task" : "stop");
+test("a send that is blocked becomes a task, as does an owner nobody can be (Task 68); the other core steps stop the run", () => {
+  for (const spec of ACTIONS) expect(spec.defaultOnFail).toBe(spec.sends || spec.kind === "assign_owner" ? "task" : "stop");
 });
 
 test("records change only our own data (internal delivery) and every spec names a known connector and group", () => {
@@ -145,7 +145,9 @@ const ACTION_SAMPLES: [string, unknown][] = [
   ["move_stage", { pipeline_key: "sales", stage_key: "won" }],
   ["create_deal", { name: "Web lead" }],
   ["create_deal", { name: "Web lead", pipeline_key: "sales", stage_key: "new", value_cents: 5000 }],
-  ["assign_owner", { user_id: USER }],
+  // Task 1's { user_id } reads as mode user (definition.test.ts); these are the shapes the builder stores
+  ["assign_owner", { mode: "user", user_id: USER }],
+  ["assign_owner", { mode: "rotate", users: [{ user_id: USER, weight: 2 }, { user_id: "55555555-5555-5555-5555-555555555555", weight: 1 }], only_unassigned: true }],
   ["webhook.send", { endpoint_id: 12, fields: ["contact.first_name", "contact.email", "opportunity.value_cents"] }],
   ["webhook.send", { endpoint_id: 12, fields: [] }],
 ];

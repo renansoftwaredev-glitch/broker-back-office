@@ -520,4 +520,44 @@ test.describe.serial("workflows", () => {
     await expect(copy.getByRole("cell").nth(2)).toHaveText("0"); // no run came across
     await expect(copy.getByRole("cell").nth(5)).toHaveText("Never");
   });
+
+  // Task 68: "Assign an owner" takes turns by shares, set on the card itself: tick two people and type 2 beside one of them.
+  test("an owner sets a 2:1 split in the step card and the draft saves itself", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows`);
+    const form = page.getByRole("form", { name: "New workflow" });
+    await form.getByLabel("Name").fill("Lead sharing");
+    await form.getByRole("button", { name: "Create workflow" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lead sharing");
+    await hydrated(page);
+    await addStep(page, "first", "Assign an owner");
+    const card = page.getByRole("group", { name: "Step 1: Assign an owner" });
+    const people = card.getByRole("group", { name: "Who becomes the owner" });
+
+    // one ticked person is always the owner, with no shares to set
+    await people.getByRole("checkbox", { name: ownerEmail, exact: true }).check();
+    await expect(card.getByText("Make one team member the owner")).toBeVisible();
+    await expect(people.getByLabel(/^Share for/)).toHaveCount(0);
+    // a second one starts the turns, with the safe defaults: an equal split, only people with no owner yet
+    await people.getByRole("checkbox", { name: staffEmail, exact: true }).check();
+    await expect(people.getByLabel(`Share for ${ownerEmail}`)).toHaveValue("1");
+    await expect(people.getByLabel(`Share for ${staffEmail}`)).toHaveValue("1");
+    await expect(people.getByRole("checkbox", { name: "Only people with no owner yet" })).toBeChecked();
+    await expect(card.getByText("Take turns among 2 people, an equal share each, only where there is no owner yet")).toBeVisible();
+    await people.getByLabel(`Share for ${ownerEmail}`).fill("2");
+    await expect(card.getByText("Take turns among 2 people, shares 2 and 1, only where there is no owner yet")).toBeVisible();
+    await saved(page); // no Save button
+
+    await page.reload();
+    await hydrated(page);
+    await expect(people.getByRole("checkbox", { name: ownerEmail, exact: true })).toBeChecked();
+    await expect(people.getByRole("checkbox", { name: staffEmail, exact: true })).toBeChecked();
+    await expect(people.getByLabel(`Share for ${ownerEmail}`)).toHaveValue("2");
+    await expect(people.getByLabel(`Share for ${staffEmail}`)).toHaveValue("1");
+    await expect(people.getByRole("checkbox", { name: "Only people with no owner yet" })).toBeChecked();
+    // the step is complete as it is: the workflow publishes
+    await page.getByRole("button", { name: "Publish" }).click();
+    await expect(page.getByText("Published version 1")).toBeVisible();
+    await axe(page);
+  });
 });

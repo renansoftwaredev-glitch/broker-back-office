@@ -36,7 +36,8 @@ export function buildEffect(kind: string, params: Record<string, unknown>, recor
     case "create_deal":
       return { kind: "deal_create", name: p.name, pipeline_key: p.pipeline_key, stage_key: p.stage_key, value_cents: p.value_cents };
     case "assign_owner":
-      return { kind: "owner_assign", user_id: p.user_id };
+      // turns: the next person is picked inside engine_apply, under the run's lease, so one step key picks once (Task 68)
+      return p.mode === "rotate" ? { kind: "owner_rotate", users: p.users, only_unassigned: p.only_unassigned } : { kind: "owner_assign", user_id: p.user_id };
     case "add_stage_checklist":
       // with no deal (a contact's run) there are no rows, and engine_effect refuses the step (23514)
       return {

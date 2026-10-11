@@ -32,6 +32,30 @@ const who = (to: "owners_and_admins" | { user_id: string }) => (to === "owners_a
 
 const placeholders = "You can use values like {{contact.first_name}}.";
 
+// assign_owner (Task 68): one person, or turns among 2 to 20 people by whole-number shares. Task 1's { user_id } has no mode and is one
+// person, so drafts and versions made before turns existed stay valid; the executor runs on the parsed params (Task 9's carry).
+const share = z.number("Use a whole number from 1 to 100").int("Use a whole number from 1 to 100").min(1, "Use a whole number from 1 to 100").max(100, "Use a whole number from 1 to 100");
+const ownerParams = z.preprocess(
+  (raw) => (typeof raw === "object" && raw !== null && !Array.isArray(raw) && !("mode" in raw) ? { mode: "user", ...raw } : raw),
+  z.discriminatedUnion(
+    "mode",
+    [
+      z.strictObject({ mode: z.literal("user"), user_id: userId }),
+      z.strictObject({
+        mode: z.literal("rotate"),
+        users: z
+          .array(z.strictObject({ user_id: userId, weight: share }), "Tick the people who take turns")
+          .min(2, "Tick at least 2 people to take turns")
+          .max(20, "Take turns among 20 people or fewer")
+          .refine((users) => new Set(users.map((u) => u.user_id)).size === users.length, "Tick each person once"),
+        only_unassigned: z.boolean("Choose whether a record that has an owner is skipped").default(true),
+      }),
+    ],
+    "Choose a person",
+  ),
+);
+const shares = (weights: number[]) => (weights.every((w) => w === weights[0]) ? "an equal share each" : `shares ${weights.slice(0, -1).join(", ")} and ${weights.at(-1)}`);
+
 const coreActions: ActionSpec[] = [
   defineAction({
     kind: "send_email",
@@ -194,11 +218,22 @@ const coreActions: ActionSpec[] = [
     connector: "core",
     group: "Records",
     label: "Assign an owner",
-    params: z.strictObject({ user_id: userId }),
+    params: ownerParams,
     delivery: "internal",
-    defaultOnFail: "stop",
-    fields: [{ key: "user_id", label: "Owner", input: "user" }],
-    describe: () => "Make one team member the owner",
+    // a lead nobody can take still gets the rest of its workflow, and a person is told (NO_ASSIGNEE, EN001)
+    defaultOnFail: "task",
+    fields: [
+      {
+        key: "users",
+        label: "Who becomes the owner",
+        input: "users_weighted",
+        help: "Tick one person, or several to take turns. A share is how many each gets per round: 2 and 1 gives the first person two of every three.",
+      },
+    ],
+    describe: (p) =>
+      p.mode === "user"
+        ? "Make one team member the owner"
+        : `Take turns among ${p.users.length} people, ${shares(p.users.map((u) => u.weight))}${p.only_unassigned ? ", only where there is no owner yet" : ""}`,
   }),
 ];
 
