@@ -2,7 +2,7 @@
 // async functions, and none of this is callable from the browser.
 import { z } from "zod";
 import { normalizePhone } from "@/lib/contacts/phone";
-import type { Json } from "@/lib/database.types";
+import type { Database, Json } from "@/lib/database.types";
 import { mergeCustom, validateCustom } from "@/lib/fields/validate";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { ActionError, type ActionResult, fail } from "./result";
@@ -75,6 +75,11 @@ export function dbFailure(error: DbError, what: string): ActionError {
   console.error(`could not ${what}`, { code: error.code, message: error.message });
   return fail(`Could not ${what}. Please try again.`);
 }
+
+// The generated types call every argument of client_plan_set a string; p_ai_tier is null for "no AI add-on of its own" (the plan's tier, if it
+// has one, applies). One narrowing assertion here, for every caller.
+type PlanSetArgs = Database["public"]["Functions"]["client_plan_set"]["Args"];
+export const planSetArgs = (args: Omit<PlanSetArgs, "p_ai_tier"> & { p_ai_tier: string | null }): PlanSetArgs => args as PlanSetArgs;
 
 // The id of the first row a write returned. No row means the id is not the caller's to change (or does not exist).
 export function writtenId(rows: { id: number }[] | null, error: DbError | null, what: string, notFound: string) {

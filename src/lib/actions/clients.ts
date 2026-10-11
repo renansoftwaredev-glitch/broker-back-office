@@ -2,9 +2,10 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { HELD_PACKS } from "@/lib/packs/schema";
+import { HELD_PACKS, isInternalPack } from "@/lib/packs/schema";
+import { PLAN_KEYS, type PlanKey } from "@/lib/proposals/offer";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { timeZone } from "./common";
+import { planSetArgs, type Supabase, timeZone } from "./common";
 import type { ActionResult } from "./result";
 
 const createClientSchema = z.object({
@@ -21,6 +22,7 @@ const createClientSchema = z.object({
     .regex(/^[a-z0-9_-]+$/, "Choose a pack")
     .refine((key) => !HELD_PACKS.includes(key), "Choose a pack"), // FR56: not offered while on hold
   packVersion: z.number().int("Choose a pack version").min(1, "Choose a pack version"),
+  planKey: z.enum(PLAN_KEYS, { error: "Choose a plan" }),
 });
 
 // Plain messages only: the database error text is never passed on to the user.
@@ -33,17 +35,29 @@ function describeError(error: { code?: string; message?: string }): string {
   return "Could not create the client. Please try again.";
 }
 
-// Creates a client in the caller's agency with its first location and the chosen pack, in one database call.
+// Puts a new client on its plan, with the monthly fee the plan makes. A client made on an internal pack (FR33) is one of Trifecta's own
+// accounts and never gets a plan fee (PL10, PL12): it is marked as an own account instead, which only an owner may do (PL003). Returns false
+// when the call failed or was refused; the client then exists without its plan, and only the error's code is logged.
+async function startOnPlan(supabase: Supabase, clientId: number, planKey: PlanKey, internal: boolean): Promise<boolean> {
+  const call = internal ? "client_internal_set" : "client_plan_set";
+  const { error } = internal
+    ? await supabase.rpc("client_internal_set", { p_client_id: clientId, p_internal: true })
+    : await supabase.rpc("client_plan_set", planSetArgs({ p_client_id: clientId, p_plan_key: planKey, p_addons: [], p_ai_tier: null, p_use_plan_fee: true }));
+  if (error) console.error(`${call} failed`, error.code);
+  return !error;
+}
+
+// Creates a client in the caller's agency with its first location and the chosen pack, in one database call, then puts it on its plan.
 export async function createClientWithPack(
   input: z.input<typeof createClientSchema>,
-): Promise<ActionResult<{ clientId: number }>> {
+): Promise<ActionResult<{ clientId: number; planSet: boolean }>> {
   const parsed = createClientSchema.safeParse(input);
   if (!parsed.success) {
     const fieldErrors: Record<string, string> = {};
     for (const issue of parsed.error.issues) fieldErrors[issue.path.join(".")] ??= issue.message;
     return { ok: false, error: "Check the highlighted fields.", fieldErrors };
   }
-  const { name, timezone, location, packKey, packVersion } = parsed.data;
+  const { name, timezone, location, packKey, packVersion, planKey } = parsed.data;
 
   const supabase = await createServerSupabase();
   const { data: auth } = await supabase.auth.getUser();
@@ -63,6 +77,13 @@ export async function createClientWithPack(
     return { ok: false, error: "Your account belongs to more than one agency, which is not supported yet." };
   }
 
+  // Whether the pack is internal is read from its stored row, never from the input. No row: the create call below refuses it.
+  const { data: pack, error: packError } = await supabase.from("packs").select("definition").match({ key: packKey, version: packVersion }).maybeSingle();
+  if (packError) {
+    console.error("read the pack failed", packError.code);
+    return { ok: false, error: "Could not create the client. Please try again." };
+  }
+
   const { data: clientId, error } = await supabase.rpc("create_client_with_pack", {
     p_agency_id: membership.agency_id,
     p_name: name,
@@ -72,7 +93,8 @@ export async function createClientWithPack(
     p_pack_version: packVersion,
   });
   if (error) return { ok: false, error: describeError(error) };
+  const planSet = await startOnPlan(supabase, clientId, planKey, isInternalPack(pack?.definition));
   // The sidebar's client list is read in the (app) layout, which a client-side navigation does not render again.
   revalidatePath("/", "layout");
-  return { ok: true, data: { clientId } };
+  return { ok: true, data: { clientId, planSet } };
 }

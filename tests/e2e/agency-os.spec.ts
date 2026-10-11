@@ -92,15 +92,16 @@ test.describe.serial("agency os", () => {
     await page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Billing", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/settings/billing$`));
     await hydrated(page);
-    await expect(page.getByLabel("Billing status")).toHaveValue("active"); // no record yet: the defaults
-    await expect(page.getByLabel("Monthly fee ($)")).toHaveValue("0.00");
+    await expect(page.getByLabel("Billing status")).toHaveValue("active");
+    // The form put the new client on Starter with its plan fee: this agency has saved no plans, so that is the launch price.
+    await expect(page.getByLabel("Monthly fee ($)")).toHaveValue("497.00");
     await page.getByLabel("Billing status").selectOption({ label: "Past due" });
-    await page.getByLabel("Monthly fee ($)").fill("497");
+    await page.getByLabel("Monthly fee ($)").fill("525");
     await page.getByLabel("Started on").fill("2026-10-01");
     await page.getByRole("button", { name: "Save billing" }).click();
     await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
     await page.reload();
-    await expect(page.getByLabel("Monthly fee ($)")).toHaveValue("497.00");
+    await expect(page.getByLabel("Monthly fee ($)")).toHaveValue("525.00");
     await expect(page.getByLabel("Billing status")).toHaveValue("past_due");
     await expect(page.getByLabel("Started on")).toHaveValue("2026-10-01");
     await expect(page.getByLabel("Monthly fee ($)")).toHaveAccessibleDescription("Dollars, for example 497 or 497.50");

@@ -4,6 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import { Secret, TOTP } from "otpauth";
 import type { Database, Json } from "../../src/lib/database.types";
 import type { ProposalContent } from "../../src/lib/proposals/build";
+import type { ProposalDraft } from "../../src/lib/proposals/draft";
 import type { ModuleKey } from "../../src/lib/proposals/modules";
 import { DEFAULT_OFFER, PLAN_KEYS, type PlanKey } from "../../src/lib/proposals/offer";
 import { newLinkToken, tokenHash } from "../../src/lib/proposals/token";
@@ -528,18 +529,20 @@ export async function seedDeal(
 }
 
 // A proposal on the deal, sent as version 1 by `senderEmail` with `build(proposalId)` as its content, and a live link that lasts to the end
-// of `validUntil` in the client's time zone (as proposal_send sets it). Service role, so no app code runs. Returns the id and the token.
+// of `validUntil` in the client's time zone (as proposal_send sets it). Service role, so no app code runs. `draft` is the proposal's saved
+// draft (none: the table's empty default). Returns the id and the token.
 export async function seedSentProposal(
   clientId: number,
   dealId: number,
   senderEmail: string,
   build: (proposalId: number) => ProposalContent,
   validUntil: string,
+  draft?: ProposalDraft,
 ): Promise<{ proposalId: number; token: string }> {
   const admin = adminClient();
   const sender = await findUserByEmail(admin, senderEmail);
   if (!sender) throw new Error(`No user ${senderEmail} to send the proposal`);
-  const proposal = must(await admin.from("proposals").insert({ client_id: clientId, opportunity_id: dealId, created_by: sender.id }).select("id").single(), "make the proposal");
+  const proposal = must(await admin.from("proposals").insert({ client_id: clientId, opportunity_id: dealId, created_by: sender.id, ...(draft ? { draft: draft as unknown as NonNullable<Json> } : {}) }).select("id").single(), "make the proposal");
   must(
     await admin
       .from("proposal_versions")

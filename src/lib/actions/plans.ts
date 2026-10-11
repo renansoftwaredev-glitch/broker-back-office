@@ -2,12 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import type { Database } from "@/lib/database.types";
 import { AI_TIERS, type AiTier, isCore, type OfferSetup, offerSetup, sellableAddons } from "@/lib/plans/setup";
 import { loadOfferState } from "@/lib/proposals/load";
 import { MODULE_KEYS, type ModuleKey, MODULES } from "@/lib/proposals/modules";
 import { DEFAULT_OFFER, PLAN_KEYS, type PlanKey } from "@/lib/proposals/offer";
-import { attempt, begin, dbFailure, fail, invalid, recordId } from "./common";
+import { attempt, begin, dbFailure, fail, invalid, planSetArgs, recordId } from "./common";
 import type { ActionResult } from "./result";
 
 // client_plan_set takes any well-formed key (it is for admins, and audited), so this schema and the check against the offer are the guard on
@@ -33,10 +32,6 @@ function addonProblem(addons: ModuleKey[], setup: OfferSetup, plan: PlanKey): st
   const sellable = new Set(sellableAddons(MODULES, setup, plan));
   return addons.some((key) => !sellable.has(key)) ? "This module cannot be added yet." : null;
 }
-
-// The generated types call every argument a string; p_ai_tier is null for "no AI add-on of its own" (the plan's tier, if it has one, applies).
-type PlanSetArgs = Database["public"]["Functions"]["client_plan_set"]["Args"];
-const planSetArgs = (args: Omit<PlanSetArgs, "p_ai_tier"> & { p_ai_tier: string | null }): PlanSetArgs => args as PlanSetArgs;
 
 // Puts a client on a plan with its add-ons and AI add-on and, when asked, sets its monthly fee to what the plan makes (spec §6.2, §10). Only
 // owners and admins may (staff get CR007); the database audits what changed. A price edit on Plans and prices never reaches this fee: only

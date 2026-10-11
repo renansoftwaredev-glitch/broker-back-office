@@ -1,8 +1,26 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { buildProposal, type ProposalContent } from "../../src/lib/proposals/build";
+import { CATALOG } from "../../src/lib/proposals/catalog";
 import { OFFER_HELP } from "../../src/lib/proposals/offer";
+import { addDays, localDate } from "../../src/lib/time";
+import { draft, live, offer, roiPack } from "../fixtures/proposal";
 import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
-import { addLocation, addMemberToAgency, assignClients, createMemberInEmptyAgency, createPackClient, deleteAgency, deleteUserByEmail, enrollTotp, putOnPlan, saveOffer as seedOffer, useAllowance } from "./users";
+import {
+  addLocation,
+  addMemberToAgency,
+  assignClients,
+  createMemberInEmptyAgency,
+  createPackClient,
+  deleteAgency,
+  deleteUserByEmail,
+  enrollTotp,
+  putOnPlan,
+  saveOffer as seedOffer,
+  seedDeal,
+  seedSentProposal,
+  useAllowance,
+} from "./users";
 
 // This spec's own agency and members, each with their own TOTP factor, as proposals.spec.ts: its plans and allowances reach no other spec.
 // Owner M makes the clients and edits Plans and prices; admin D reads them; staff S, assigned to the clients, reads their pages. The agency
@@ -408,5 +426,131 @@ test.describe.serial("plans and entitlements", () => {
     await expect(page.getByRole("row", { name: "AI messages and drafts 0 No cap" })).toBeVisible();
     await page.goto("/agency/audit");
     await expect(page.getByRole("table", { name: "Audit log entries" }).getByRole("row").filter({ hasText: "plan.internal_set" }).first()).toContainText("Changed the own-account setting");
+  });
+
+  // ---- New clients on a plan (Task 7). Each test reads the offer it names (seedOffer starts from the launch plans and prices), so none
+  // depends on what the tests above saved.
+  const PLAN_SELECT = "Plan (required)";
+  const OWN_LINE = "Trifecta's own account: every module, no plan fee.";
+  const INTERNAL_PACK = "Funding brokerage (internal)";
+  // The New client form, filled and sent; the plan is left as it stands. Each test says where the form should lead.
+  const createClient = async (page: Page, name: string, pack: string) => {
+    await page.getByLabel("Name (required)", { exact: true }).fill(name);
+    await page.getByLabel("Time zone (required)").selectOption("America/Chicago");
+    await page.getByLabel("Location name (required)").fill("Main office");
+    await page.getByLabel("Industry pack (required)").selectOption({ label: pack });
+    await page.getByRole("button", { name: "Create client" }).click();
+  };
+  const idFromUrl = (page: Page) => Number(/\/clients\/(\d+)\//.exec(page.url())![1]);
+
+  test("a new client from a proposal's Option A lands on Growth with the Growth fee", async ({ page }) => {
+    await seedOffer(agencyId, {}); // Starter $497.00, Growth $997.00
+    const today = localDate(new Date(), "America/Chicago");
+    const build = (id: number): ProposalContent =>
+      buildProposal({ number: id, draft, pack: roiPack("hvac"), offer, agencyName: "E2E Agency", catalog: CATALOG, modules: live("crm", "ai_agents"), today }).content!;
+    const agencyClient = await createPackClient(owner, "E2E Plans proposals", "ai-agency");
+    const dealId = await seedDeal(agencyClient, { name: "Accepted deal", stageKey: "discovery_held", custom: {}, company: "Accepted Co", contactFirst: "Pat", contactLast: "Hartley", ownerEmail });
+    await seedSentProposal(agencyClient, dealId, ownerEmail, build, addDays(today, 30), { ...draft, option_a: "growth" });
+
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${agencyClient}/opportunities/${dealId}`);
+    const section = page.getByRole("region", { name: "Proposal" });
+    // Option A's plan first, then Starter (Option B)
+    await expect(section.getByRole("link", { name: /^Accepted\?/ })).toHaveText(["Accepted? Create the client on Growth", "Accepted? Create the client on Starter"]);
+    await section.getByRole("link", { name: "Accepted? Create the client on Growth" }).click();
+    await expect(page).toHaveURL(/\/clients\/new\?plan=growth$/);
+    await hydrated(page);
+    const plan = page.getByLabel(PLAN_SELECT);
+    await expect(plan).toHaveValue("growth");
+    await expect(plan.locator("option")).toHaveText(["Starter", "Growth", "Complete"]);
+    await createClient(page, "E2E Plans accepted", "HVAC");
+    await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/);
+    const client = idFromUrl(page);
+
+    await page.goto(planTab(client));
+    await hydrated(page);
+    await expect(page.getByLabel("Growth: $997.00 a month per location")).toBeChecked();
+    await expect(page.getByLabel("Set the monthly fee to the plan price ($997.00)")).toBeChecked(); // the fee followed the plan
+    await expect(page.getByText("No plan yet")).toHaveCount(0);
+    await page.goto(`/clients/${client}/settings/billing`);
+    await expect(page.getByLabel(MONEY)).toHaveValue("997.00");
+    await expect(page.getByText("Plan price now: $997.00")).toBeVisible();
+    await page.goto(`/agency/audit?client=${client}`);
+    await expect(page.getByRole("table", { name: "Audit log entries" }).getByRole("row").filter({ hasText: "plan.assigned" })).toContainText("Changed the plan");
+  });
+
+  test("an unknown ?plan= is ignored, Starter stays chosen, and a client made as it stands is on Starter with its fee", async ({ page }) => {
+    await seedOffer(agencyId, {});
+    await loginWithMfa(page, owner);
+    await page.goto("/clients/new?plan=gold");
+    await hydrated(page);
+    await expect(page.getByLabel(PLAN_SELECT)).toHaveValue("starter");
+    await page.goto("/clients/new?plan=complete&plan=growth"); // a key twice is no key
+    await expect(page.getByLabel(PLAN_SELECT)).toHaveValue("starter");
+    await page.goto("/clients/new?plan=complete");
+    await expect(page.getByLabel(PLAN_SELECT)).toHaveValue("complete");
+    await page.goto("/clients/new?plan=gold");
+    await hydrated(page);
+    await createClient(page, "E2E Plans default", "HVAC");
+    await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/);
+    const client = idFromUrl(page);
+    await page.goto(planTab(client));
+    await expect(page.getByLabel("Starter: $497.00 a month per location")).toBeChecked();
+    await page.goto(`/clients/${client}/settings/billing`);
+    await expect(page.getByLabel(MONEY)).toHaveValue("497.00");
+  });
+
+  test("an owner's new client on an internal pack is Trifecta's own account: no plan choice, no plan fee", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await page.goto("/clients/new");
+    await hydrated(page);
+    const plan = page.getByLabel(PLAN_SELECT);
+    const pack = page.getByLabel("Industry pack (required)");
+    await expect(plan).toBeVisible();
+    await expect(page.getByText(OWN_LINE)).toHaveCount(0);
+    await pack.selectOption({ label: INTERNAL_PACK });
+    await expect(page.getByText(OWN_LINE)).toBeVisible(); // in place of the Plan select
+    await expect(plan).toBeHidden();
+    await expectNoViolations(page);
+    await pack.selectOption({ label: "HVAC" });
+    await expect(page.getByText(OWN_LINE)).toHaveCount(0);
+    await expect(plan).toBeVisible();
+    await createClient(page, "E2E Plans own pack", INTERNAL_PACK);
+    await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/); // the owner could mark it, so nothing needs a second look
+    const client = idFromUrl(page);
+
+    await page.goto(planTab(client));
+    await expect(page.getByText("This is Trifecta's own business account: every module is on and nothing is capped.")).toBeVisible();
+    await page.goto(`/clients/${client}/settings/billing`);
+    await expect(page.getByLabel(MONEY)).toHaveValue("0.00"); // never a plan fee: it would count in Agency HQ's revenue
+    await expect(page.getByText("Plan price now")).toHaveCount(0);
+  });
+
+  test("an admin's new client on an internal pack is created, and the Plan tab asks an owner to mark it", async ({ page }) => {
+    await loginWithMfa(page, admin);
+    await page.goto("/clients/new");
+    await hydrated(page);
+    await createClient(page, "E2E Plans own by admin", INTERNAL_PACK);
+    await expect(page).toHaveURL(/\/clients\/\d+\/settings\/plan\?notice=own$/); // an admin may not mark an own account (PL003)
+    const client = idFromUrl(page);
+    await expect(page.getByRole("status").filter({ hasText: "The client was created. An owner must mark it as Trifecta's own account here." })).toBeVisible();
+    await expect(page.getByText("No plan yet: only the CRM and automations are on.")).toBeVisible(); // no plan, so no plan fee either
+    await expect(page.getByLabel("Trifecta's own business: everything on, no caps.")).toHaveCount(0); // owners only
+    await page.goto(`/clients/${client}/settings/billing`);
+    await expect(page.getByLabel(MONEY)).toHaveValue("0.00");
+  });
+
+  test("the Plan tab shows the New client form's notice for the two known values and nothing for any other", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    const notice = page.getByRole("status").filter({ hasText: "The client was created" });
+    await page.goto(`${planTab(noPlan)}?notice=plan`);
+    await expect(notice).toHaveText("The client was created, but its plan could not be set. Set it here.");
+    await page.goto(`${planTab(noPlan)}?notice=own`);
+    await expect(notice).toHaveText("The client was created. An owner must mark it as Trifecta's own account here.");
+    for (const other of ["gold", "toString", "__proto__"]) {
+      await page.goto(`${planTab(noPlan)}?notice=${other}`);
+      await expect(page.getByRole("button", { name: "Save the plan" })).toBeVisible();
+      await expect(notice).toHaveCount(0);
+    }
   });
 });

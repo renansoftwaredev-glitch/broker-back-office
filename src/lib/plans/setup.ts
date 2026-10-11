@@ -207,3 +207,10 @@ export const hasModule = (ent: ModuleAccess | undefined, key: ModuleKey): boolea
 // A menu lists only what the account can use (spec §8); an item with no module is never hidden.
 export const visibleNav = <T extends { module?: ModuleKey }>(items: T[], ent: ModuleAccess | undefined): T[] =>
   items.filter((item) => item.module === undefined || hasModule(ent, item.module));
+
+// What the Plan tab says to someone sent there from the New client form (as ?notice=<key>): the client was created, but nothing put it on a
+// plan (a failed call) or marked it as Trifecta's own account (a client on an internal pack, made by an admin: only an owner may).
+export const NEW_CLIENT_NOTICES = {
+  plan: "The client was created, but its plan could not be set. Set it here.",
+  own: "The client was created. An owner must mark it as Trifecta's own account here.",
+} as const;

@@ -34,6 +34,9 @@ import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { contactName, formatCustomValue, formatDateTime, formatMoney } from "@/lib/format";
 import type { Supabase } from "@/lib/actions/common";
+import { draftSchema } from "@/lib/proposals/draft";
+import { loadOffer } from "@/lib/proposals/load";
+import { DEFAULT_OFFER, type PlanKey } from "@/lib/proposals/offer";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
 import { type VaultClass, vaultActor } from "@/lib/vault/files";
@@ -102,7 +105,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     supabase.from("tasks").select("id, title, due_at, done_at").match({ ...mine, opportunity_id: id }).order("due_at", { nullsFirst: false }),
     supabase.from("activities").select("id, type, body, created_at").match({ ...mine, opportunity_id: id }).order("created_at", { ascending: false }).limit(HISTORY_LIMIT),
     // Owners and admins only: row-level security gives anyone else no row (spec §3).
-    supabase.from("proposals").select("id, link_expires_at, link_revoked_at, visit_count, proposal_versions(version, sent_at, valid_until)").match({ ...mine, opportunity_id: id }).maybeSingle(),
+    supabase.from("proposals").select("id, draft, link_expires_at, link_revoked_at, visit_count, proposal_versions(version, sent_at, valid_until)").match({ ...mine, opportunity_id: id }).maybeSingle(),
     supabase.from("vault_documents").select("id, class, file_name, status, received_on, uploaded_by, retain_until").match({ ...mine, opportunity_id: id }).order("id"),
   ]);
   const deal = row(dealResult, "load the opportunity") ?? notFound();
@@ -228,6 +231,14 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     readinessContact === null ? null : await loadReadiness(supabase, clientId, readinessContact, client.timezone, chosenLender(submissions, lenders, documents));
   const proposals = client.pack_key === "ai-agency" && canManageBilling(roles, client.agency_id);
   const proposal = row(proposalResult, "load the proposal");
+  // Once a version is sent, the deal offers to create the client on the accepted option's plan: Option A's plan (the draft's), then Starter
+  // (Option B). A draft that does not read leaves Option A unknown, so only Starter is offered. Names are the saved ones.
+  let acceptPlans: { key: PlanKey; name: string }[] = [];
+  if (proposals && proposal && proposal.proposal_versions.length > 0) {
+    const { plans } = (await loadOffer(supabase, client.agency_id)) ?? DEFAULT_OFFER;
+    const draft = draftSchema.safeParse(proposal.draft);
+    acceptPlans = [...(draft.success ? [draft.data.option_a] : []), "starter" as const].map((key) => ({ key, name: plans[key].name }));
+  }
   const values = {
     name: deal.name,
     value: customFormValue("money", deal.value_cents) as string,
@@ -264,7 +275,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
             )}
           </Section>
 
-          {proposals && <ProposalSection clientId={clientId} opportunityId={id} timeZone={client.timezone} proposal={proposal && { ...proposal, versions: proposal.proposal_versions }} />}
+          {proposals && <ProposalSection clientId={clientId} opportunityId={id} timeZone={client.timezone} proposal={proposal && { ...proposal, versions: proposal.proposal_versions }} acceptPlans={acceptPlans} />}
 
           <EditOpportunity clientId={clientId} id={id} fields={fieldDefs} values={values} />
 
