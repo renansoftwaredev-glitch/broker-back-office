@@ -57,6 +57,15 @@ function stub(
       },
       order: () => chain,
       limit: () => chain,
+      in: (column: string, value: unknown) => {
+        filters[column] = value;
+        return chain;
+      },
+      // a list read awaited as it is (Task 76: a calculation's field definitions)
+      then: (resolve: (result: { data: unknown; error: unknown }) => unknown) => {
+        const answer = records[table]?.(filters);
+        return Promise.resolve(resolve({ data: answer?.data ?? null, error: answer?.error ?? null }));
+      },
       maybeSingle: async () => {
         const answer = records[table]?.(filters);
         return answer ? { data: answer.data ?? null, error: answer.error ?? null } : { data: data(), error: null };
@@ -865,5 +874,53 @@ describe("the A/B split", () => {
     expect(db.names()).toEqual(["engine_stop"]);
     expect(db.call("engine_stop")).toMatchObject({ p_status: "failed", p_reason: "SPLIT_NEEDS_RECORD" });
     expect(db.lines).toEqual([]);
+  });
+});
+
+// Task 76: the other-workflow steps and a calculation, the paths the integration tests cannot reach (a workflow switched off between the
+// executor's read and engine_effect's own check; a field a person changed between the read and the write).
+describe("other workflows and calculations", () => {
+  const removeFrom = (id: string, from: unknown): WorkflowNode => ({ id, type: "action", kind: "workflow.remove", params: { from } });
+  const startIn = (id: string): WorkflowNode => ({ id, type: "action", kind: "workflow.start", params: { workflow: { id: 9 } } });
+  const reminders = { workflows: () => ({ data: { id: 9, name: "Reminders", enabled: true, deleted_at: null, trigger_kinds: ["manual"] } }) };
+
+  test("removing them from this workflow ends the run at once, saying a step did it", async () => {
+    const db = stub();
+    await runStep(context(db.db, [removeFrom("n_rem00001", "this"), after]));
+    expect(db.names()).toEqual(["engine_stop"]);
+    expect(db.call("engine_stop")).toMatchObject({ p_status: "exited", p_reason: "REMOVED_BY_STEP" });
+  });
+
+  test("removing them from all workflows ends the others in the step, then this run at its next claim", async () => {
+    const db = stub();
+    await runStep(context(db.db, [removeFrom("n_rem00001", "all"), after]));
+    expect(db.names()).toEqual(["engine_apply"]);
+    expect(db.call("engine_apply")).toMatchObject({ p_effect: { kind: "runs_exit", all_others: true }, p_next: { node_id: "n_rem00001", wait: { stop: "REMOVED_BY_STEP" } } });
+    const next = stub();
+    await runStep(context(next.db, [removeFrom("n_rem00001", "all"), after], { visit_no: 5, wait: { stop: "REMOVED_BY_STEP" } }));
+    expect(next.call("engine_stop")).toMatchObject({ p_status: "exited", p_reason: "REMOVED_BY_STEP" });
+    expect(next.names()).not.toContain("engine_apply");
+  });
+
+  test("a workflow switched off after it was read (EN003) fails into the task that names it", async () => {
+    const db = stub({ engine_apply: (_args, n) => (n === 1 ? { error: { code: "EN003" } } : {}) }, null, null, reminders);
+    await runStep(context(db.db, [startIn("n_add00001"), after]));
+    expect(db.rpcs.filter((r) => r.name === "engine_apply").map((r) => r.args.p_effect)).toEqual([
+      { kind: "run_start", workflow_id: 9 },
+      { kind: "task_create", title: "Could not add them to Reminders: turn it on and give it a 'Started from a contact' trigger", due_at: iso(NOW) },
+    ]);
+    expect(db.lines.map((l) => l.reason_code)).toEqual(["TARGET_NOT_STARTABLE"]);
+  });
+
+  test("a calculation writes only over the value it read; a field changed since is worked out again on the ladder", async () => {
+    const records = {
+      field_definitions: () => ({ data: [{ key: "balance", type: "money", options: null, required: false }] }),
+      contacts: () => ({ data: { custom: { balance: 12_500 } } }),
+    };
+    const db = stub({ engine_apply: () => ({ error: { code: "40001" } }) }, null, null, records);
+    await runStep(context(db.db, [{ id: "n_calc0001", type: "action", kind: "calc", params: { object: "contact", field: "balance", op: "add", amount: 5_000 } }, after]));
+    expect(db.call("engine_apply")).toMatchObject({ p_effect: { kind: "field_set", object: "contact", key: "balance", value: 17_500, expect: 12_500 } });
+    expect(db.names()).toEqual(["engine_apply", "engine_hold"]);
+    expect(db.call("engine_hold")).toMatchObject({ p_reason: "TRANSIENT", p_attempt: 1 });
   });
 });

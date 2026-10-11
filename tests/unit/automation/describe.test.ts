@@ -191,6 +191,17 @@ describe("describeEvent", () => {
     );
     expect(describeEvent(event({ kind: "resumed", reason_code: "CONDITION_WAIT" }), ctx)).toBe("Its conditions were met: went on");
     expect(describeEvent(event({ kind: "removed", reason_code: "REMOVED_BY_WORKFLOW" }), ctx)).toBe("Removed by another workflow");
+    // Task 76: the line names the workflow that removed the run, by the name it has when the log is shown
+    const byName: LogContext = { ...ctx, workflowName: (id) => (id === 12 ? "Booked lead" : undefined) };
+    expect(describeEvent(event({ kind: "removed", reason_code: "REMOVED_BY_WORKFLOW", detail: { by_workflow: 12 } }), byName)).toBe("Removed by the workflow «Booked lead»");
+    expect(describeEvent(event({ kind: "removed", reason_code: "REMOVED_BY_WORKFLOW", detail: { by_workflow: 13 } }), byName)).toBe("Removed by another workflow");
+    expect(describeEvent(event({ kind: "exited", reason_code: "REMOVED_BY_STEP" }), ctx)).toBe("Ended: a step removed it from this workflow");
+    expect(failureTitle({ label: "Add to another workflow" }, "TARGET_NOT_STARTABLE", {}, undefined, "Reminders")).toBe(
+      "Could not add them to Reminders: turn it on and give it a 'Started from a contact' trigger",
+    );
+    expect(failureTitle({ label: "Add to another workflow" }, "TARGET_NOT_STARTABLE", {}, undefined)).toBe(
+      "Could not add them to the other workflow: turn it on and give it a 'Started from a contact' trigger",
+    );
     expect(describeEvent(event({ kind: "skipped", reason_code: "WAIT_PASSED" }), ctx)).toBe("Skipped the next step: the date had already passed");
   });
 

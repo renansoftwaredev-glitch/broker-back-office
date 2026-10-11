@@ -147,6 +147,42 @@ test("a deal workflow's test draws on the deal and says deal; with no deal it is
   expect(none[0]!.detail).toEqual({ branch: 2, path: "p_pathc001", split: true });
 });
 
+// Task 75 re-review (Task 76 carry 8): a whole-business run stops at a split, as the executor stops it (SPLIT_NEEDS_RECORD), and the test
+// promises no path
+test("a split in a workflow for the whole business fails the test with the executor's words and ends it", async () => {
+  const flow = { ...splitFlow([50, 50]), settings: { ...splitFlow([50, 50]).settings, subject: "client" as const } };
+  const steps = await simulateRun(flow, lookups({ subject: { workflowId: 7, type: "client", id: 3 } }));
+  expect(steps.map((s) => [s.nodeId, s.kind, s.reason, s.text])).toEqual([
+    ["n_split1", "failed", "SPLIT_NEEDS_RECORD", "Would fail: a split needs contacts or deals to share out, and this workflow runs for the whole business. The run would stop here."],
+  ]);
+  expect(steps[0]!.text).not.toMatch(/always/);
+});
+
+// Task 76: the other-workflow steps and a calculation are said by their sentence, with the names the builder knows; removing them from
+// this workflow (or from all of them) ends the run here, as the executor ends it
+test("adding to or removing from another workflow and a calculation are said in words; removing from this one ends the test", async () => {
+  const names = {
+    field: (object: string, key: string) => (object === "contact" && key === "next_service_date" ? { label: "Next service date", type: "date" } : undefined),
+    workflow: (ref: { key: string } | { id: number }) => ("id" in ref && ref.id === 9 ? "Nurture" : undefined),
+  };
+  const flow = def([
+    { id: "n_add00001", type: "action", kind: "workflow.start", params: { workflow: { id: 9 } } },
+    { id: "n_calc0001", type: "action", kind: "calc", params: { object: "contact", field: "next_service_date", op: "add_months", amount: 6 } },
+    { id: "n_rem00001", type: "action", kind: "workflow.remove", params: { from: { id: 9 } } },
+    { id: "n_rem00002", type: "action", kind: "workflow.remove", params: { from: "this" } },
+    task("n_after001", "Never"),
+  ]);
+  const steps = await simulateRun(flow, lookups({ names }));
+  expect(steps.map((s) => [s.nodeId, s.kind, s.reason, s.text])).toEqual([
+    ["n_add00001", "step_done", undefined, 'Would add them to the workflow "Nurture"'],
+    ["n_calc0001", "step_done", undefined, "Would add 6 months to Next service date"],
+    ["n_rem00001", "step_done", undefined, 'Would remove them from the workflow "Nurture"'],
+    ["n_rem00002", "exited", "REMOVED_BY_STEP", "Would remove them from this workflow. The run would end here."],
+  ]);
+  const all = await simulateRun(def([{ id: "n_rem00003", type: "action", kind: "workflow.remove", params: { from: "all" } }, task("n_after001", "Never")]), lookups());
+  expect(all.map((s) => [s.kind, s.text])).toEqual([["exited", "Would remove them from every workflow, this one too. The run would end here."]]);
+});
+
 test("messages render with real data; a missing value is shown as the step's failure", async () => {
   const flow = def([
     email("n_mail0001", "Thanks for your request", "Hi {{contact.first_name}}, call us at {{business.phone}}."),

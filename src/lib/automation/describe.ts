@@ -51,6 +51,12 @@ export const REASON_TEXT: Record<string, string> = {
   // an owner step's turns (Task 68): engine_effect's EN002, which the executor records as NO_ASSIGNEE
   NO_ASSIGNEE: "nobody in the step can take this record",
   EN002: "nobody in the step can take this record",
+  // other workflows and calculations (Task 76): engine_effect's EN003 is recorded as TARGET_NOT_STARTABLE
+  TARGET_NOT_STARTABLE: "the other workflow is off or cannot be started by hand",
+  EN003: "the other workflow is off or cannot be started by hand",
+  CALC_DIVIDE_BY_ZERO: "a calculation divided by zero",
+  CALC_TYPE: "the calculation does not fit the field's type",
+  CALC_EMPTY: "a field it calculates with is empty",
   "23503": "a record it needs does not exist",
   "23514": "the record does not allow this change",
   // starting and the loop guards (Tasks 4, 6, 7)
@@ -65,6 +71,7 @@ export const REASON_TEXT: Record<string, string> = {
   GOAL: "it reached its goal",
   REMOVED: "a person removed it",
   REMOVED_BY_WORKFLOW: "another workflow removed it",
+  REMOVED_BY_STEP: "a step removed it from this workflow",
   WAIT_PASSED: "the date had already passed",
   WAIT_MAX: "the wait would be longer than its limit",
   WAIT_TIMEOUT: "the time to wait ran out",
@@ -133,9 +140,11 @@ export function reasonText(code: string | null | undefined): string {
   return "something went wrong";
 }
 
-// The task a failed or blocked step leaves when its on_fail makes one (Task 9; the test run shows the same words).
-export function failureTitle(spec: Pick<ActionSpec, "label">, code: string, detail: Record<string, unknown>, channel: "sms" | "email" | undefined): string {
+// The task a failed or blocked step leaves when its on_fail makes one (Task 9; the test run shows the same words). `workflow`: the name of
+// the workflow "Add to another workflow" could not start (Task 76), read when the step ran.
+export function failureTitle(spec: Pick<ActionSpec, "label">, code: string, detail: Record<string, unknown>, channel: "sms" | "email" | undefined, workflow?: string): string {
   if (code === "NO_ASSIGNEE") return "Nobody to assign: check the people in this step";
+  if (code === "TARGET_NOT_STARTABLE") return `Could not add them to ${workflow ?? "the other workflow"}: turn it on and give it a 'Started from a contact' trigger`;
   let words = code === "NO_CONSENT" ? `no ${channel === "sms" ? "SMS" : "email"} consent` : (REASON_TEXT[code] ?? "it could not be done");
   if (typeof detail.key === "string") words += ` (${detail.key})`;
   return channel ? `${channel === "sms" ? "Text" : "Email"} not sent: ${words}. Contact them another way.` : `Step "${spec.label}" did not run: ${words}.`;
@@ -257,6 +266,7 @@ export type LogContext = {
   zoneOf?: "contact" | "client"; // whose zone `zone` is (the contact's unless said)
   branchLabel?(nodeId: string, branch: number): string;
   pathLabel?(nodeId: string, pathId: string): string | undefined; // a split's path by its id (EN72); undefined when the path is gone
+  workflowName?(id: number): string | undefined; // a workflow of the client by its id (Task 76: the one that removed a run)
 };
 
 // Holds the send gate decides: the message goes out at that time. Other holds try again then.
@@ -379,8 +389,11 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
       return "Retried by a person";
     case "skipped":
       return e.reason_code ? `Skipped the next step: ${reason}` : "Step skipped by a person";
-    case "removed":
-      return e.reason_code === "REMOVED_BY_WORKFLOW" ? "Removed by another workflow" : "Removed by a person";
+    case "removed": {
+      if (e.reason_code !== "REMOVED_BY_WORKFLOW") return "Removed by a person";
+      const by = typeof detail.by_workflow === "number" ? ctx.workflowName?.(detail.by_workflow) : undefined;
+      return by ? `Removed by the workflow «${by}»` : "Removed by another workflow";
+    }
     case "moved":
       return "Moved to the newest version";
     case "approved":

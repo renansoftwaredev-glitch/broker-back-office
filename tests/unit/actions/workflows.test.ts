@@ -199,7 +199,9 @@ test("switching, restoring and moving runs send the workflow and hand back the n
 
 // What runWorkflowTest reads: the workflow, the contact, then the client's facts (clientFacts in load.ts).
 function testRunReads(draft: unknown) {
-  fake.ok("workflows.select", { id: 5, client_id: 7, draft, updated_at: BASE, clients: { pack_key: "hvac" } });
+  fake.okOnce("workflows.select", { id: 5, client_id: 7, draft, updated_at: BASE, clients: { pack_key: "hvac" } });
+  fake.ok("workflows.select", [{ id: 5, key: null, name: "Lead follow-up" }, { id: 9, key: "nurture", name: "Nurture" }]); // the names a sentence uses (Task 76)
+  fake.ok("field_definitions.select", [{ object: "contact", key: "balance", label: "Balance", type: "money" }]);
   fake.ok("contacts.select", { id: 31, first_name: " Wendy ", email: "wendy@example.test", timezone: "America/Chicago" });
   fake.ok("clients.select", { name: "Acme Heating", timezone: "America/Chicago", booking_url: null, review_url: null, agencies: { is_demo: false } });
   fake.ok("locations.select", null);
@@ -209,6 +211,17 @@ function testRunReads(draft: unknown) {
   fake.ok("rpc.send_gate_preview", { decision: "send", first_sms: false });
   fake.ok("rpc.workflow_test_log", 99);
 }
+
+test("a test run says other-workflow steps and calculations by the names their cards show (Task 76)", async () => {
+  testRunReads(
+    draftOf([
+      { id: "n_add00001", type: "action", kind: "workflow.start", params: { workflow: { key: "nurture" } } },
+      { id: "n_calc0001", type: "action", kind: "calc", params: { object: "contact", field: "balance", op: "add", amount: 5_000 } },
+    ]),
+  );
+  const result = await runWorkflowTest({ id: 5, contact_id: 31 });
+  expect(result.ok && result.data.steps.map((s) => s.text)).toEqual(['Would add them to the workflow "Nurture"', "Would add $50.00 to Balance", "The run would end here."]);
+});
 
 test("a test run walks the draft with the contact's data, asks the gate, logs codes only and sends nothing", async () => {
   const wait = { id: "n_wait0001", type: "wait", wait: { kind: "duration", minutes: 60 }, max_days: 90 };

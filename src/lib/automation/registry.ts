@@ -23,7 +23,9 @@ export type ParamField = {
   key: string;
   label: string;
   // users_weighted: the client's team, each with a tick and a share (assign_owner's one person or turns, Task 68)
-  input: "text" | "textarea" | "number" | "select" | "checkbox" | "stage" | "tag" | "field" | "endpoint" | "user" | "users_weighted";
+  // workflow: one of the client's workflows (Task 76); a field keyed "from" also offers this one, every other one and all of them
+  input: "text" | "textarea" | "number" | "select" | "checkbox" | "stage" | "tag" | "field" | "endpoint" | "user" | "users_weighted" | "workflow";
+  // a "field" input's options are the field types it offers
   options?: string[];
   help?: string;
 };
@@ -33,6 +35,7 @@ export type ParamField = {
 export const OPTION_WORDS: Readonly<Record<string, string>> = {
   contact: "Contact",
   opportunity: "Deal",
+  deal: "Deal",
   open: "Open",
   won: "Won",
   lost: "Lost",
@@ -50,7 +53,39 @@ export const OPTION_WORDS: Readonly<Record<string, string>> = {
   "invoice.number": "Invoice number",
   "invoice.total_cents": "Invoice total",
   "invoice.status": "Invoice status",
+  // "Calculate a value" (Task 76): the field types it works on and its operations
+  number: "Number",
+  money: "Money",
+  date: "Date",
+  add: "Add",
+  subtract: "Subtract",
+  multiply: "Multiply by",
+  divide: "Divide by",
+  add_days: "Add days",
+  add_months: "Add months",
+  add_years: "Add years",
+  subtract_days: "Subtract days",
+  subtract_months: "Subtract months",
+  subtract_years: "Subtract years",
 };
+
+/** A workflow as a step names it: a pack template by its key, a workflow built in the client by its id (Task 76). */
+export type WorkflowRef = { key: string } | { id: number };
+
+// What a step's sentence may name: a custom field's label and type, a workflow's name. The builder and the test run know them; without
+// them a sentence reads a field's key as words and says "another workflow".
+export type DescribeNames = {
+  field?(object: string, key: string): { label: string; type: string } | undefined;
+  workflow?(ref: WorkflowRef): string | undefined;
+};
+
+/** The names a sentence uses, from the client's custom fields and workflows. */
+export function describeNames(fields: { object: string; key: string; label: string; type: string }[], workflows: { id: number; key: string | null; name: string }[]): DescribeNames {
+  return {
+    field: (object, key) => fields.find((f) => f.object === object && f.key === key),
+    workflow: (ref) => workflows.find((w) => ("id" in ref ? w.id === ref.id : w.key === ref.key))?.name,
+  };
+}
 
 export type ActionSpec = {
   kind: string;
@@ -66,7 +101,7 @@ export type ActionSpec = {
   textFields?: string[];
   fields: ParamField[];
   // A sentence in plain words for the step card. Safe on any params, including a half-filled draft.
-  describe(params: unknown): string;
+  describe(params: unknown, names?: DescribeNames): string;
 };
 
 export type TriggerSpec = {
@@ -85,14 +120,14 @@ export type TriggerSpec = {
 
 type Typed<S extends { params: z.ZodType; describe(params: unknown): string }, P> = Omit<S, "params" | "describe"> & {
   params: z.ZodType<P>;
-  describe(params: P): string;
+  describe(params: P, names?: DescribeNames): string;
 };
 
 // A spec's `describe` is written for valid params (P). Whatever a draft holds, the spec we return answers with the label instead of throwing.
-const safeDescribe = <P>(spec: { label: string; params: z.ZodType<P>; describe(params: P): string }) =>
-  (raw: unknown): string => {
+const safeDescribe = <P>(spec: { label: string; params: z.ZodType<P>; describe(params: P, names?: DescribeNames): string }) =>
+  (raw: unknown, names?: DescribeNames): string => {
     const parsed = spec.params.safeParse(raw);
-    return parsed.success ? spec.describe(parsed.data) : spec.label;
+    return parsed.success ? spec.describe(parsed.data, names) : spec.label;
   };
 
 // The helpers carry the params type into `describe`, so a spec is written without casts.

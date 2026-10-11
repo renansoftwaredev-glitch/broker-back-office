@@ -10,6 +10,7 @@ import { DbError } from "@/lib/automation/errors";
 import { clientFacts } from "@/lib/automation/load";
 import { connectionProviders, neededConnectors } from "@/lib/automation/needs";
 import { publishErrors } from "@/lib/automation/publish-check";
+import { describeNames } from "@/lib/automation/registry";
 import { type GateDecision, simulateRun, type TestStep } from "@/lib/automation/test-run";
 import { STATUS_ONLY_REFUSED } from "@/lib/connectors/webhooks/spec";
 import { contactName } from "@/lib/format";
@@ -277,8 +278,17 @@ export async function runWorkflowTest(input: { id: number; contact_id: number })
       },
     );
 
+    // the names a step's sentence uses, as its card shows them: field labels and types, workflow names (Task 76)
+    const [fieldRows, workflowRows] = await Promise.all([
+      supabase.from("field_definitions").select("object, key, label, type").eq("client_id", clientId),
+      supabase.from("workflows").select("id, key, name").eq("client_id", clientId),
+    ]);
+    if (fieldRows.error) throw dbFailure(fieldRows.error, "load the custom fields");
+    if (workflowRows.error) throw dbFailure(workflowRows.error, "load the workflows");
+
     const steps = await simulateRun(strict.def, {
       facts: conditionFacts,
+      names: describeNames(fieldRows.data ?? [], workflowRows.data ?? []),
       subject: { workflowId: data.id, type: subject.subject_type, id: subject.subject_id, ...(standIn ? { standIn } : {}) }, // the record a live run is for: a split draws on it
       async gate(channel, purpose, sendAnyway, contentClass, at) {
         const { data: decision, error: gateError } = await supabase.rpc("send_gate_preview", {

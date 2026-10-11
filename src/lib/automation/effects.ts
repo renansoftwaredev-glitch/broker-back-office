@@ -1,18 +1,21 @@
 // What an internal step does to the client's records: the action's parsed (and rendered) params turned into one effect of the fixed list
 // engine_effect applies (Task 7). buildEffect is pure; loadRecord first reads what an effect needs, through the run's scopedDb: the
-// deal's stage checklist (with F's Tier 2 lock) and the field's definition (the custom-field rules members' edits follow).
+// deal's stage checklist (with F's Tier 2 lock), the field's definition (the custom-field rules members' edits follow), the other
+// workflow a step names (Task 76, in the run's own client), and a calculation's result with the value it was worked out from.
 import { checklistOf, checklistTasks } from "@/lib/checklists";
 import type { Json, Tables } from "@/lib/database.types";
 import { validateCustom } from "@/lib/fields/validate";
 import { BUSINESS_CREDIT, TIER2_STAGE, tier2Lock, verifiedCount } from "@/lib/funding/tradelines";
+import { type CalcOp, calculate, isCalcType } from "./calc";
 import type { ChecklistItem } from "@/lib/packs/schema";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { DbError } from "./errors";
 
 export type Effect = { kind: string } & { [key: string]: Json | undefined };
 
-// What loadRecord found: the client's zone (due dates), the deal's stage and its checklist, a field value in its stored form.
-export type EffectRecord = { timezone: string; stage?: { id: number; items: ChecklistItem[] }; value?: Json };
+// What loadRecord found: the client's zone (due dates), the deal's stage and its checklist, a field value in its stored form, the other
+// workflow's id, and for a calculation the value it read (engine_effect writes the result only while the field still holds it).
+export type EffectRecord = { timezone: string; stage?: { id: number; items: ChecklistItem[] }; value?: Json; workflowId?: number; workflowName?: string; expect?: Json };
 
 const HOUR = 3_600_000;
 const dbError = (what: string, error: { code?: string }) => new DbError(what, error.code);
@@ -38,6 +41,16 @@ export function buildEffect(kind: string, params: Record<string, unknown>, recor
     case "assign_owner":
       // turns: the next person is picked inside engine_apply, under the run's lease, so one step key picks once (Task 68)
       return p.mode === "rotate" ? { kind: "owner_rotate", users: p.users, only_unassigned: p.only_unassigned } : { kind: "owner_assign", user_id: p.user_id };
+    case "workflow.start":
+      // TODO(EN32b, Task 83): a run this starts from a call-triggered run inherits the call, but the send gate's text-back refusal reads
+      // only its own workflow's triggers. No trigger is a call trigger yet (registry.test.ts pins that); Task 83 makes the gate follow
+      // enrollments.caused_by_event_id -> automation_events.caused_by_enrollment_id back to a call-started run and refuse the text.
+      return { kind: "run_start", workflow_id: record.workflowId };
+    case "workflow.remove":
+      // "all" ends every other workflow's run here; the executor then ends this run too. A workflow that is gone has no runs to end.
+      return p.from === "all_others" || p.from === "all" ? { kind: "runs_exit", all_others: true } : { kind: "runs_exit", workflow_ids: record.workflowId === undefined ? [] : [record.workflowId] };
+    case "calc":
+      return { kind: "field_set", object: p.object === "deal" ? "opportunity" : "contact", key: p.field, value: record.value, expect: record.expect };
     case "add_stage_checklist":
       // with no deal (a contact's run) there are no rows, and engine_effect refuses the step (23514)
       return {
@@ -52,15 +65,35 @@ export function buildEffect(kind: string, params: Record<string, unknown>, recor
 
 const oneOf = <T>(value: T | T[] | null | undefined): T | null => (Array.isArray(value) ? (value[0] ?? null) : (value ?? null));
 
-// The facts an effect needs, or the code it fails with.
+// Money in the text validateCustom reads (dollars), so the field's own rules convert it to cents once: 17500 is "175.00".
+const centsText = (cents: number) => `${cents < 0 ? "-" : ""}${Math.floor(Math.abs(cents) / 100)}.${String(Math.abs(cents) % 100).padStart(2, "0")}`;
+
+// The facts an effect needs, or the code it fails with (`workflow`: the name of a workflow that cannot be started, for the task title).
 export async function loadRecord(
   db: ScopedDb,
-  run: Pick<Tables<"enrollments">, "subject_type" | "subject_id">,
+  run: Pick<Tables<"enrollments">, "subject_type" | "subject_id" | "contact_id">,
   kind: string,
   params: Record<string, unknown>,
   client: { timezone: string; packKey: string | null },
-): Promise<{ ok: true; record: EffectRecord } | { ok: false; code: string }> {
+): Promise<{ ok: true; record: EffectRecord } | { ok: false; code: string; workflow?: string }> {
   const record: EffectRecord = { timezone: client.timezone };
+
+  if (kind === "workflow.start" || kind === "workflow.remove") {
+    // this, all others and all name no workflow; one named is looked for in the run's client only (scopedDb), never another's
+    const ref = (kind === "workflow.start" ? params.workflow : params.from) as { key: string } | { id: number } | string;
+    if (typeof ref !== "object") return { ok: true, record };
+    const query = db.select("workflows", "id, name, enabled, deleted_at, trigger_kinds");
+    const { data, error } = await ("key" in ref ? query.eq("key", ref.key) : query.eq("id", ref.id)).maybeSingle();
+    if (error) throw dbError("read the other workflow", error);
+    const target = data as { id: number; name: string; enabled: boolean; deleted_at: string | null; trigger_kinds: string[] } | null;
+    // GoHighLevel's rule: only a workflow that is on and can be started from a contact takes them (engine_effect checks again, EN003)
+    if (kind === "workflow.start" && !(target && target.enabled && target.deleted_at === null && target.trigger_kinds.includes("manual"))) {
+      return { ok: false, code: "TARGET_NOT_STARTABLE", ...(target ? { workflow: target.name } : {}) };
+    }
+    return { ok: true, record: target ? { ...record, workflowId: target.id, workflowName: target.name } : record };
+  }
+
+  if (kind === "calc") return loadCalc(db, run, params, record);
 
   if (kind === "set_field") {
     // as checkReferences does for a person's edit: a field the client defines, with a value of its type, stored in its stored form
@@ -95,4 +128,40 @@ export async function loadRecord(
   }
 
   return { ok: true, record };
+}
+
+// "Calculate a value": the field's definition (a number, money or date field the client defines), the record's value now, the amount
+// (a number, or another field's value on the same record), the result in the field's stored form through the field's own rules (what
+// checkReferences runs for a person's edit), and the value it was worked out from. Nothing read here goes into the run's values or history.
+async function loadCalc(
+  db: ScopedDb,
+  run: Pick<Tables<"enrollments">, "subject_type" | "subject_id" | "contact_id">,
+  params: Record<string, unknown>,
+  record: EffectRecord,
+): Promise<{ ok: true; record: EffectRecord } | { ok: false; code: string }> {
+  const object = params.object === "deal" ? "opportunity" : "contact";
+  const field = String(params.field);
+  const from = typeof params.amount === "object" && params.amount !== null ? String((params.amount as { field: unknown }).field) : null;
+  // the run's own deal (a deal workflow) or its contact, as field_set writes them
+  const id = object === "opportunity" ? (run.subject_type === "opportunity" ? run.subject_id : null) : run.contact_id;
+  if (id === null) return { ok: false, code: "23514" };
+  const { data, error } = await db.select("field_definitions", "key, type, options, required").eq("object", object).in("key", from ? [field, from] : [field]);
+  if (error) throw dbError("read the fields", error);
+  const defs = (data ?? []) as { key: string; type: string; options: unknown; required: boolean }[];
+  const def = defs.find((d) => d.key === field);
+  if (!def || (from && !defs.some((d) => d.key === from))) return { ok: false, code: "FIELD_UNKNOWN" };
+  if (!isCalcType(def.type)) return { ok: false, code: "CALC_TYPE" };
+  const { data: row, error: rowError } = await db.select(object === "opportunity" ? "opportunities" : "contacts", "custom").eq("id", id).maybeSingle();
+  if (rowError) throw dbError("read the record", rowError);
+  if (!row) return { ok: false, code: "23503" };
+  const custom = ((row as { custom: Json }).custom ?? {}) as Record<string, Json | undefined>;
+  const current = custom[field] ?? null;
+  const amount = from ? (custom[from] ?? null) : params.amount;
+  if (amount === null || amount === "") return { ok: false, code: "CALC_EMPTY" };
+  if (typeof amount !== "number" || (current !== null && typeof current !== "number" && typeof current !== "string")) return { ok: false, code: "CALC_TYPE" };
+  const result = calculate({ type: def.type, value: current as number | string | null, op: params.op as CalcOp, amount });
+  // an empty field reads as CALC_EMPTY in the run log ("a field it calculates with is empty"), not a message's missing value
+  if (!result.ok) return { ok: false, code: result.code === "MISSING_VALUE" ? "CALC_EMPTY" : result.code };
+  const checked = validateCustom([def], { [field]: def.type === "money" ? centsText(result.value as number) : result.value });
+  return checked.ok ? { ok: true, record: { ...record, value: checked.value[field] as Json, expect: current } } : { ok: false, code: "FIELD_INVALID" };
 }

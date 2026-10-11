@@ -1,6 +1,7 @@
 // The one registry of what a workflow can do and what can start it: the core specs, plus one spread line per connector.
 // Records and stages are named by key, never by id, so a definition is portable across clients and packs.
 import { z } from "zod";
+import { CALC_OPS, CALC_TYPES, calcSentence } from "./calc";
 import { type ActionSpec, type ConnectorKey, defineAction, defineTrigger, type TriggerSpec } from "./registry";
 import { webhookActions, webhookTriggers } from "@/lib/connectors/webhooks/spec";
 
@@ -54,6 +55,21 @@ const ownerParams = z.preprocess(
     "Choose a person",
   ),
 );
+// Task 76: a workflow named by a pack template's key (a template knows no ids) or by its id (built in the client); the executor finds it in
+// the run's own client.
+const workflowRef = z.union(
+  [z.strictObject({ key: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/, "Choose a workflow") }), z.strictObject({ id: z.number().int().positive() })],
+  "Choose a workflow",
+);
+const workflowName = (name: string | undefined) => (name ? `the workflow "${clip(name)}"` : "another workflow");
+// a calculation's amount: a plain decimal (no 1e-7), 0 or more; money added or taken away is in cents
+const calcAmount = z
+  .number("Enter a number")
+  .min(0, "Use a number of 0 or more")
+  .max(100_000_000_000, "That is too large")
+  .refine((n) => /^\d+(\.\d{1,6})?$/.test(String(n)), "Use at most 6 decimal places");
+const words = (key: string) => key.replace(/_/g, " ");
+
 const shares = (weights: number[]) => (weights.every((w) => w === weights[0]) ? "an equal share each" : `shares ${weights.slice(0, -1).join(", ")} and ${weights.at(-1)}`);
 
 const coreActions: ActionSpec[] = [
@@ -234,6 +250,62 @@ const coreActions: ActionSpec[] = [
       p.mode === "user"
         ? "Make one team member the owner"
         : `Take turns among ${p.users.length} people, ${shares(p.users.map((u) => u.weight))}${p.only_unassigned ? ", only where there is no owner yet" : ""}`,
+  }),
+  // Task 76: GoHighLevel's "Add to workflow", "Remove from workflow" and math step. All three change only the client's own records.
+  defineAction({
+    kind: "workflow.start",
+    connector: "core",
+    group: "Records",
+    label: "Add to another workflow",
+    params: z.strictObject({ workflow: workflowRef }),
+    delivery: "internal",
+    // a workflow that is off or cannot be started by hand leaves a person a task, and the run goes on
+    defaultOnFail: "task",
+    fields: [{ key: "workflow", label: "Workflow", input: "workflow", help: "Only a workflow that is on and has a “Started from a contact” trigger can take them." }],
+    describe: ({ workflow }, names) => `Add them to ${workflowName(names?.workflow?.(workflow))}`,
+  }),
+  defineAction({
+    kind: "workflow.remove",
+    connector: "core",
+    group: "Records",
+    label: "Remove from a workflow",
+    params: z.strictObject({ from: z.union([z.enum(["this", "all_others", "all"]), workflowRef], "Choose a workflow") }),
+    delivery: "internal",
+    defaultOnFail: "stop",
+    fields: [{ key: "from", label: "Remove them from", input: "workflow" }],
+    describe: ({ from }, names) =>
+      from === "this" ? "Remove them from this workflow"
+      : from === "all_others" ? "Remove them from every other workflow"
+      : from === "all" ? "Remove them from every workflow, this one too"
+      : `Remove them from ${workflowName(names?.workflow?.(from))}`,
+  }),
+  defineAction({
+    kind: "calc",
+    connector: "core",
+    group: "Records",
+    label: "Calculate a value",
+    params: z
+      .strictObject({
+        object: z.enum(["contact", "deal"], "Choose contact or deal"),
+        field: key("a field"),
+        op: z.enum(CALC_OPS, "Choose what to do"),
+        amount: z.union([calcAmount, z.strictObject({ field: key("a field") })], "Enter a number"),
+      })
+      .refine((p) => !(p.op === "divide" && p.amount === 0), { error: "A number cannot be divided by 0", path: ["amount"] })
+      .refine((p) => !(p.op.includes("_") && typeof p.amount === "number" && !Number.isInteger(p.amount)), { error: "Use a whole number of days, months or years", path: ["amount"] }),
+    delivery: "internal",
+    defaultOnFail: "stop",
+    fields: [
+      { key: "object", label: "Record", input: "select", options: ["contact", "deal"] },
+      { key: "field", label: "Field", input: "field", options: [...CALC_TYPES], help: "A number, money or date field." },
+      { key: "op", label: "Operation", input: "select", options: [...CALC_OPS] },
+      { key: "amount", label: "Amount", input: "number" },
+    ],
+    describe: ({ object, field, op, amount }, names) => {
+      const found = (key: string) => names?.field?.(object === "deal" ? "opportunity" : "contact", key);
+      const by = typeof amount === "number" ? amount : { label: found(amount.field)?.label ?? words(amount.field) };
+      return calcSentence(op, by, { label: found(field)?.label ?? words(field), type: found(field)?.type });
+    },
   }),
 ];
 

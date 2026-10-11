@@ -17,6 +17,10 @@ const CORE_ACTIONS = {
   move_stage: "Move the deal to a stage",
   create_deal: "Create a deal",
   assign_owner: "Assign an owner",
+  // Task 76
+  "workflow.start": "Add to another workflow",
+  "workflow.remove": "Remove from a workflow",
+  calc: "Calculate a value",
 };
 const CORE_TRIGGERS = {
   "contact.created": "Contact created",
@@ -66,8 +70,8 @@ test("every send action has needs and at_most_once delivery", () => {
   expect([actionSpec("send_email")?.sends, actionSpec("send_sms")?.sends]).toEqual(["email", "sms"]);
 });
 
-test("a send that is blocked becomes a task, as does an owner nobody can be (Task 68); the other core steps stop the run", () => {
-  for (const spec of ACTIONS) expect(spec.defaultOnFail).toBe(spec.sends || spec.kind === "assign_owner" ? "task" : "stop");
+test("a send that is blocked becomes a task, as does an owner nobody can be (Task 68) and a workflow that cannot take them (Task 76); the other core steps stop the run", () => {
+  for (const spec of ACTIONS) expect(spec.defaultOnFail).toBe(spec.sends || spec.kind === "assign_owner" || spec.kind === "workflow.start" ? "task" : "stop");
 });
 
 test("records change only our own data (internal delivery) and every spec names a known connector and group", () => {
@@ -150,6 +154,18 @@ const ACTION_SAMPLES: [string, unknown][] = [
   ["assign_owner", { mode: "rotate", users: [{ user_id: USER, weight: 2 }, { user_id: "55555555-5555-5555-5555-555555555555", weight: 1 }], only_unassigned: true }],
   ["webhook.send", { endpoint_id: 12, fields: ["contact.first_name", "contact.email", "opportunity.value_cents"] }],
   ["webhook.send", { endpoint_id: 12, fields: [] }],
+  // Task 76: a pack template names a workflow by key, a workflow built in the client by id
+  ["workflow.start", { workflow: { key: "appointment_reminders" } }],
+  ["workflow.start", { workflow: { id: 42 } }],
+  ["workflow.remove", { from: "all_others" }],
+  ["workflow.remove", { from: "this" }],
+  ["workflow.remove", { from: "all" }],
+  ["workflow.remove", { from: { key: "nurture" } }],
+  ["workflow.remove", { from: { id: 42 } }],
+  ["calc", { object: "contact", field: "next_service_date", op: "add_months", amount: 6 }],
+  ["calc", { object: "deal", field: "balance", op: "add", amount: 5_000 }],
+  ["calc", { object: "contact", field: "balance", op: "multiply", amount: 1.075 }],
+  ["calc", { object: "contact", field: "balance", op: "add", amount: { field: "deposit" } }],
 ];
 
 describe("core action params", () => {
@@ -166,6 +182,9 @@ describe("core action params", () => {
     ["move_stage", { pipeline_key: "sales", stage_key: "won" }, { pipeline_key: "sales" }],
     ["create_deal", { name: "Web lead" }, { name: "" }],
     ["assign_owner", { user_id: USER }, { user_id: "somebody" }],
+    ["workflow.start", { workflow: { id: 7 } }, { workflow: { id: 0 } }],
+    ["workflow.remove", { from: "all_others" }, { from: "everyone" }],
+    ["calc", { object: "contact", field: "visits", op: "add", amount: 1 }, { object: "opportunity", field: "visits", op: "add", amount: 1 }],
   ];
 
   test.each(cases)("%s accepts a filled step and refuses a wrong one", (kind, good, bad) => {
@@ -425,4 +444,84 @@ test("every option a step or a trigger offers has the words the builder shows, n
   expect(options.length).toBeGreaterThan(0);
   for (const option of options) expect(OPTION_WORDS[option], option).toMatch(/^[A-Z][a-z]+( [a-z]+)*$/);
   expect(OPTION_WORDS.opportunity).toBe("Deal");
+});
+
+describe("other workflows and calculations (Task 76)", () => {
+  test("workflow.start, workflow.remove and calc are internal steps in the Records group", () => {
+    for (const kind of ["workflow.start", "workflow.remove", "calc"]) {
+      expect(actionSpec(kind), kind).toMatchObject({ connector: "core", group: "Records", delivery: "internal" });
+      expect(actionSpec(kind)?.sends, kind).toBeUndefined();
+    }
+    // a workflow that cannot take them leaves a task; a removal or a calculation that fails stops the run
+    expect([actionSpec("workflow.start")?.defaultOnFail, actionSpec("workflow.remove")?.defaultOnFail, actionSpec("calc")?.defaultOnFail]).toEqual(["task", "stop", "stop"]);
+    // "Add to another workflow" is one select of the client's workflows; "Remove from" is the same select with this, all others and all
+    expect(actionSpec("workflow.start")?.fields).toEqual([expect.objectContaining({ key: "workflow", input: "workflow" })]);
+    expect(actionSpec("workflow.remove")?.fields).toEqual([expect.objectContaining({ key: "from", input: "workflow" })]);
+    // three selects and a number: the record, a number, money or date field, the operation, and the amount
+    expect(actionSpec("calc")?.fields.map((f) => [f.key, f.input, f.options])).toEqual([
+      ["object", "select", ["contact", "deal"]],
+      ["field", "field", ["number", "money", "date"]],
+      ["op", "select", ["add", "subtract", "multiply", "divide", "add_days", "add_months", "add_years", "subtract_days", "subtract_months", "subtract_years"]],
+      ["amount", "number", undefined],
+    ]);
+  });
+
+  test("a workflow is named by a key or an id; removal also takes this one, all others or all", () => {
+    const start = actionSpec("workflow.start")?.params;
+    const remove = actionSpec("workflow.remove")?.params;
+    const ok = (params: typeof start, value: unknown) => params?.safeParse(value).success;
+    expect(ok(start, { workflow: { key: "nurture" } })).toBe(true);
+    expect(ok(start, { workflow: { id: 12 } })).toBe(true);
+    for (const bad of [{}, { workflow: "this" }, { workflow: { id: 1.5 } }, { workflow: { key: "Nurture Flow" } }, { workflow: { key: "a", id: 1 } }]) expect(ok(start, bad), JSON.stringify(bad)).toBe(false);
+    for (const from of ["this", "all_others", "all", { key: "nurture" }, { id: 3 }]) expect(ok(remove, { from }), JSON.stringify(from)).toBe(true);
+    for (const from of ["others", { id: -1 }, null]) expect(ok(remove, { from }), JSON.stringify(from)).toBe(false);
+    const first = (value: unknown) => {
+      const result = start?.safeParse(value);
+      return result?.success === false ? result.error.issues[0]?.message : "accepted";
+    };
+    expect(first({})).toBe("Choose a workflow");
+  });
+
+  test("a calculation takes a number of 0 or more, whole for dates, and never divides by 0", () => {
+    const params = actionSpec("calc")?.params;
+    const first = (value: unknown) => {
+      const result = params?.safeParse(value);
+      return result?.success === false ? result.error.issues[0]?.message : "accepted";
+    };
+    const step = { object: "contact", field: "balance", op: "add" };
+    expect(first({ ...step, amount: 0.25 })).toBe("accepted");
+    expect(first({ ...step, amount: -5 })).toBe("Use a number of 0 or more");
+    expect(first({ ...step, amount: 1e21 })).toBe("That is too large");
+    expect(first({ ...step, amount: 1e-7 })).toBe("Use at most 6 decimal places");
+    expect(first({ ...step, op: "divide", amount: 0 })).toBe("A number cannot be divided by 0");
+    expect(first({ ...step, op: "add_months", amount: 1.5 })).toBe("Use a whole number of days, months or years");
+    expect(first({ ...step, amount: { field: "deposit" } })).toBe("accepted");
+    expect(first({ object: "contact", op: "add", amount: 1 })).toBe("Choose a field");
+    expect(first({ ...step, op: "plus", amount: 1 })).toBe("Choose what to do");
+  });
+
+  test("their sentences name the workflow and the field when the builder knows them", () => {
+    const names = {
+      field: (object: string, key: string) => (object === "contact" && key === "next_service_date" ? { label: "Next service date", type: "date" } : object === "opportunity" && key === "balance" ? { label: "Balance", type: "money" } : undefined),
+      workflow: (ref: { key: string } | { id: number }) => ("id" in ref && ref.id === 7 ? "Reminders" : "key" in ref && ref.key === "nurture" ? "Nurture" : undefined),
+    };
+    expect(actionSpec("workflow.start")?.describe({ workflow: { id: 7 } }, names)).toBe('Add them to the workflow "Reminders"');
+    expect(actionSpec("workflow.start")?.describe({ workflow: { id: 8 } })).toBe("Add them to another workflow");
+    expect(actionSpec("workflow.remove")?.describe({ from: { key: "nurture" } }, names)).toBe('Remove them from the workflow "Nurture"');
+    expect(actionSpec("workflow.remove")?.describe({ from: "this" })).toBe("Remove them from this workflow");
+    expect(actionSpec("workflow.remove")?.describe({ from: "all_others" })).toBe("Remove them from every other workflow");
+    expect(actionSpec("workflow.remove")?.describe({ from: "all" })).toBe("Remove them from every workflow, this one too");
+    expect(actionSpec("calc")?.describe({ object: "contact", field: "next_service_date", op: "add_months", amount: 6 }, names)).toBe("Add 6 months to Next service date");
+    expect(actionSpec("calc")?.describe({ object: "deal", field: "balance", op: "add", amount: 5_000 }, names)).toBe("Add $50.00 to Balance");
+    // without the builder's names the key is read as words
+    expect(actionSpec("calc")?.describe({ object: "contact", field: "next_service_date", op: "add_months", amount: 6 })).toBe("Add 6 months to next service date");
+  });
+
+  // EN32b (carry to Task 83): a run that "Add to another workflow" starts from a call-triggered run inherits the call; the send gate's
+  // text-back refusal (gate 1) reads only the run's own workflow's triggers. No trigger is a call trigger yet, so nothing can inherit one.
+  // TODO(EN32b, Task 83): when the first call trigger lands, the gate must follow enrollments.caused_by_event_id ->
+  // automation_events.caused_by_enrollment_id back to a call-started run and refuse the text too; then replace this pin with that test.
+  test("no trigger is a call trigger until Task 83 makes text-back refuse a run that inherits a call (EN32b)", () => {
+    expect(TRIGGERS.filter((spec) => spec.call).map((spec) => spec.kind)).toEqual([]);
+  });
 });

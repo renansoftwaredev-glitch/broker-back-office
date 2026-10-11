@@ -4,6 +4,7 @@ import { CircleAlert } from "lucide-react";
 import { createContext, Fragment, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
+import { CALC_OPS, type CalcOp, isCalcType, opsFor as calcOpsFor } from "@/lib/automation/calc";
 import { actionSpec, listActions } from "@/lib/automation/catalog";
 import {
   BRANCH_LIMITS, type BranchWhen, CHOICE_WORDS, type Condition, CONDITION_FIELDS, type ConditionField, type ConditionOp, conditionLabel, describeWhen, dollars, opWords, readsLatestDeal,
@@ -13,7 +14,7 @@ import { duration, recurringWords, stepLabel, triggerSummary, WEEKDAYS } from "@
 import type { BuilderOptions, StepCounts } from "@/lib/automation/load";
 import { senderName } from "@/lib/automation/needs";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
-import { type ActionSpec, type ConnectorKey, OPTION_WORDS, type ParamField } from "@/lib/automation/registry";
+import { type ActionSpec, type ConnectorKey, describeNames, OPTION_WORDS, type ParamField } from "@/lib/automation/registry";
 import { equalShares, SPLIT_PATHS, SPLIT_TOTAL_WORDS, splitNoun } from "@/lib/automation/split";
 import { STATUS_ONLY_REFUSED } from "@/lib/connectors/webhooks/spec";
 import { toCents } from "@/lib/money";
@@ -292,13 +293,47 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
         );
       return choose((options.pipelines.find((p) => p.key === params.pipeline_key)?.stages ?? []).map((s) => [s.key, s.name]), "Choose a stage");
     case "field":
-      return choose(options.fields.filter((f) => f.object === (params.object ?? "contact")).map((f) => [f.key, f.label]), "Choose a field");
+      // options, when given, are the field types it offers
+      return choose(options.fields.filter((f) => f.object === (params.object ?? "contact") && (!field.options || field.options.includes(f.type))).map((f) => [f.key, f.label]), "Choose a field");
     case "endpoint": {
       const direction = where === "step" ? "out" : "in";
       return (
         <SelectField id={id} label={field.label} hint={field.help} value={typeof value === "number" ? String(value) : ""} onChange={(event) => set(event.target.value ? Number(event.target.value) : undefined)}>
           <option value="">{where === "step" ? "Choose a webhook" : "Every webhook"}</option>
           {options.endpoints.filter((e) => e.direction === direction).map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
+        </SelectField>
+      );
+    }
+    case "workflow": {
+      // Task 76: the client's other workflows by name (this one is "This workflow"). "Add to another workflow" can take only one that is
+      // on with a "Started from a contact" trigger: the others are listed, unavailable, with the reason. "Remove from" also offers this
+      // one, every other one and all of them. A step from a pack template names its workflow by key; a choice made here stores the id.
+      const removing = field.key === "from";
+      const ref = typeof value === "object" && value !== null ? (value as { key?: unknown; id?: unknown }) : null;
+      const known = ref ? options.workflows.find((w) => (typeof ref.id === "number" ? w.id === ref.id : w.key === ref.key)) : undefined;
+      const selected = typeof value === "string" ? value : known ? `id:${known.id}` : ref ? "gone" : "";
+      return (
+        <SelectField
+          id={id}
+          label={field.label}
+          hint={field.help}
+          value={selected}
+          onChange={(event) => {
+            const picked = event.target.value;
+            if (picked !== "gone") set(picked.startsWith("id:") ? { id: Number(picked.slice(3)) } : picked || undefined);
+          }}
+        >
+          <option value="">Choose a workflow</option>
+          {removing && WORKFLOW_SCOPES.map(([scope, words]) => <option key={scope} value={scope}>{words}</option>)}
+          {selected === "gone" && <option value="gone">A workflow that no longer exists</option>}
+          {options.workflows.map((w) => {
+            const why = removing ? null : !w.enabled ? "it is off" : !w.manual ? "it has no “Started from a contact” trigger" : null;
+            return (
+              <option key={w.id} value={`id:${w.id}`} disabled={why !== null}>
+                {why ? `${w.name} (${why})` : w.name}
+              </option>
+            );
+          })}
         </SelectField>
       );
     }
@@ -393,6 +428,68 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
 }
 
 type Share = { user_id: string; weight: number };
+
+// "Remove from a workflow" beyond one workflow by name: GoHighLevel's current workflow, all others, and all
+const WORKFLOW_SCOPES = [
+  ["this", "This workflow"],
+  ["all_others", "Every other workflow"],
+  ["all", "Every workflow, this one too"],
+] as const;
+
+// "Calculate a value" (Task 76): the record, one of its number, money or date fields, the operations that fit that field, and the
+// amount: money added or taken away in dollars (kept in cents), a count of days, months or years for a date, else a number. Three
+// selects and a number; the card's sentence above them reads it back ("Add 6 months to Last service").
+const UNIT_MAX: Record<string, number> = { days: 36_500, months: 1_200, years: 100 };
+function CalcFields({ id, params, onChange }: { id: string; params: Params; onChange: (params: Params) => void }) {
+  const { options } = useBuilder();
+  const object = params.object === "contact" || params.object === "deal" ? params.object : "";
+  const fields = options.fields.filter((f) => f.object === (object === "deal" ? "opportunity" : "contact") && isCalcType(f.type));
+  const field = fields.find((f) => f.key === params.field);
+  const type = field && isCalcType(field.type) ? field.type : undefined;
+  const op = (CALC_OPS as readonly unknown[]).includes(params.op) ? (params.op as CalcOp) : undefined;
+  // a step keeps only what is chosen: an empty choice removes its key
+  const set = (patch: Params) => onChange(Object.fromEntries(Object.entries({ ...params, ...patch }).filter(([, v]) => v !== undefined && v !== "")));
+  const amount = typeof params.amount === "number" ? params.amount : undefined;
+  const fromField = typeof params.amount === "object" && params.amount !== null ? fields.find((f) => f.key === (params.amount as { field?: unknown }).field) : undefined;
+  const unit = op?.includes("_") ? op.split("_")[1]! : null;
+  const money = type === "money" && (op === "add" || op === "subtract");
+  const amountLabel = unit ? `How many ${unit}` : op === "multiply" ? "Multiply by" : op === "divide" ? "Divide by" : money ? "Amount in dollars" : "Number";
+  return (
+    <>
+      <SelectField id={`${id}-object`} label="Record" value={object} onChange={(event) => set({ object: event.target.value, field: undefined, op: undefined })}>
+        <option value="">Choose one</option>
+        <option value="contact">Contact</option>
+        <option value="deal">Deal</option>
+      </SelectField>
+      <SelectField
+        id={`${id}-field`}
+        label="Field"
+        hint="A number, money or date field."
+        value={typeof params.field === "string" ? params.field : ""}
+        onChange={(event) => {
+          const next = fields.find((f) => f.key === event.target.value);
+          const nextType = next && isCalcType(next.type) ? next.type : undefined;
+          set({ field: event.target.value, op: op && nextType && calcOpsFor(nextType).includes(op) ? op : undefined });
+        }}
+      >
+        <option value="">Choose a field</option>
+        {typeof params.field === "string" && params.field && !field && <option value={params.field}>A field that no longer exists</option>}
+        {fields.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+      </SelectField>
+      <SelectField id={`${id}-op`} label="Operation" value={op ?? ""} onChange={(event) => set({ op: event.target.value })}>
+        <option value="">Choose one</option>
+        {calcOpsFor(type).map((o) => <option key={o} value={o}>{OPTION_WORDS[o] ?? o}</option>)}
+      </SelectField>
+      {op && fromField && <p className="meta">It uses the value of {fromField.label}. Type a number below to use that number instead.</p>}
+      {op &&
+        (unit ? (
+          <NumberField id={`${id}-amount`} label={amountLabel} value={amount} min={0} max={UNIT_MAX[unit] ?? 100} onChange={(n) => n !== undefined && set({ amount: n })} />
+        ) : (
+          <AmountField id={`${id}-amount`} label={amountLabel} name={amountLabel} money={money} value={amount} onChange={(n) => set({ amount: n })} />
+        ))}
+    </>
+  );
+}
 
 // The people an owner step's card lists: the client's team, then anyone ticked who is no longer on it (so they can be unticked). Each has
 // a name of their own: an email, else a numbered "A team member 1" / "A former team member 2", so a screen reader tells them apart.
@@ -935,13 +1032,17 @@ function StepBody({ node, update }: { node: Node; update: (change: (node: Node) 
       const spec = actionSpec(node.kind);
       if (!spec) return <p className="text-sm">This step is not available any more. Delete it, or restore an earlier version.</p>;
       const params = paramsOf(node.params);
-      const describe = spec.describe(node.params);
+      const describe = spec.describe(node.params, describeNames(builder.options.fields, builder.options.workflows));
       const failMode = node.on_fail?.mode ?? spec.defaultOnFail;
       const set = (patch: Partial<typeof node>) => update((n) => (n.type === "action" ? { ...n, ...patch } : n));
       return (
         <>
           {describe !== spec.label && <p className="text-sm break-words">{describe}</p>}
-          <ParamFields id={node.id} fields={spec.fields} params={params} textFields={spec.textFields} where="step" onChange={(next) => set({ params: next })} />
+          {node.kind === "calc" ? (
+            <CalcFields id={node.id} params={params} onChange={(next) => set({ params: next })} />
+          ) : (
+            <ParamFields id={node.id} fields={spec.fields} params={params} textFields={spec.textFields} where="step" onChange={(next) => set({ params: next })} />
+          )}
           {spec.sends && (
             <SelectField
               id={`${node.id}-purpose`}

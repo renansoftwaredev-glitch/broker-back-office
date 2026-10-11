@@ -12,7 +12,7 @@ import { clientCopyProblem, contentCheck } from "./content";
 import { findNode, firstNodeId, nextNodeId, type WorkflowDefinition, type WorkflowNode } from "./definition";
 import { duration, failureTitle, reasonText, recurringWords } from "./describe";
 import { type PlaceholderContext, renderText } from "./placeholders";
-import type { ActionSpec } from "./registry";
+import type { ActionSpec, DescribeNames } from "./registry";
 import { splitNoun, splitPath, splitSeed } from "./split";
 
 /** What private.send_gate answers (send_gate_preview). */
@@ -43,6 +43,7 @@ export type TestLookups = {
   now: Date;
   canSend?: { email: boolean; sms: boolean }; // a sender is connected (a demo agency's sends count); both by default
   statusOnly?: boolean; // funding and credit-repair clients: the copy rules on the step's own text (EF7)
+  names?: DescribeNames; // the client's field labels and workflow names, so a step reads as its card does (Task 76)
 };
 
 type ActionNode = Extract<WorkflowNode, { type: "action" }>;
@@ -237,8 +238,13 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
       return message(node, spec, spec.sends, texts, emailTexts(params.email_fallback));
     }
     if (spec.delivery !== "internal") {
-      steps.push({ nodeId: node.id, kind: "step_done", text: `Would ${lowerFirst(spec.describe(params))}. Nothing leaves in a test.` });
+      steps.push({ nodeId: node.id, kind: "step_done", text: `Would ${lowerFirst(spec.describe(params, lookups.names))}. Nothing leaves in a test.` });
       return nextNodeId(def, node.id);
+    }
+    // "Remove from a workflow", this one or all of them: the executor ends the run at this step (REMOVED_BY_STEP)
+    if (node.kind === "workflow.remove" && (params.from === "this" || params.from === "all")) {
+      steps.push({ nodeId: node.id, kind: "exited", reason: "REMOVED_BY_STEP", text: `Would ${lowerFirst(spec.describe(params))}. The run would end here.` });
+      return false;
     }
     const values = { ...params };
     for (const field of spec.textFields ?? []) {
@@ -247,7 +253,7 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
       if (!result.ok) return fail(node, spec, result.code, /^[a-z]+\.[A-Za-z0-9_]{1,60}$/.test(result.key) ? { key: result.key } : {});
       values[field] = result.text;
     }
-    steps.push({ nodeId: node.id, kind: "step_done", text: `Would ${lowerFirst(spec.describe(values))}` });
+    steps.push({ nodeId: node.id, kind: "step_done", text: `Would ${lowerFirst(spec.describe(values, lookups.names))}` });
     return nextNodeId(def, node.id);
   }
 
@@ -351,6 +357,12 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
         break;
       }
       case "split": {
+        // a run for the whole business has no contact or deal to share out: the executor stops it here (SPLIT_NEEDS_RECORD), so does the test
+        if (def.settings.subject === "client") {
+          steps.push({ nodeId: node.id, kind: "failed", reason: "SPLIT_NEEDS_RECORD", text: `Would fail: ${reasonText("SPLIT_NEEDS_RECORD")}. The run would stop here.` });
+          next = false;
+          break;
+        }
         // the executor's own draw (step.ts): a hash of the workflow, the step and the record, so this contact takes the path a live run would
         const { workflowId, type, id, standIn } = lookups.subject;
         const index = splitPath(node.paths.map((p) => p.percent), splitSeed(workflowId, node.id, type, id));

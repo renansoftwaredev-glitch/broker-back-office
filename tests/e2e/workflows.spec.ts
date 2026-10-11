@@ -840,4 +840,77 @@ test.describe.serial("workflows", () => {
     await page.getByRole("button", { name: "Publish" }).click();
     await expect(card.getByText("A split shares out contacts or deals; this workflow runs for the whole business, so every run would take the same path.", { exact: true })).toBeVisible();
   });
+
+  // Task 76: GoHighLevel's "Remove from workflow" is one select of this workflow, every other one, all of them, or one of the client's
+  // workflows by name; "Add to another workflow" lists the client's workflows too, and one that cannot take anyone yet is listed as
+  // unavailable with the reason. Each card reads as a sentence, and nothing on it shows a code.
+  test("an owner adds a step that removes the contact from the nurture workflow", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows`);
+    const form = page.getByRole("form", { name: "New workflow" });
+    await form.getByLabel("Name").fill("Nurture");
+    await form.getByRole("button", { name: "Create workflow" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nurture");
+    await open(page, `/clients/${clientId}/workflows`);
+    await form.getByLabel("Name").fill("Booked lead");
+    await form.getByRole("button", { name: "Create workflow" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Booked lead");
+    await hydrated(page);
+
+    await addStep(page, "first", "Remove from a workflow");
+    const card = page.getByRole("group", { name: "Step 1: Remove from a workflow" });
+    const from = card.getByLabel("Remove them from");
+    const offered = await from.locator("option").allTextContents();
+    expect(offered.slice(0, 4)).toEqual(["Choose a workflow", "This workflow", "Every other workflow", "Every workflow, this one too"]);
+    expect(offered).toContain("Nurture");
+    expect(offered).not.toContain("Booked lead"); // this one is "This workflow"
+    await from.selectOption({ label: "Nurture" });
+    await expect(card.getByText('Remove them from the workflow "Nurture"', { exact: true })).toBeVisible();
+    await saved(page);
+
+    await page.reload();
+    await hydrated(page);
+    await expect(card.getByLabel("Remove them from").locator("option:checked")).toHaveText("Nurture");
+    await expect(card.getByText('Remove them from the workflow "Nurture"', { exact: true })).toBeVisible();
+
+    // Nurture was never switched on, so it cannot take anyone yet: listed, with the reason, and not chosen
+    await addStep(page, "last", "Add to another workflow");
+    const add = page.getByRole("group", { name: "Step 2: Add to another workflow" });
+    await expect(add.getByLabel("Workflow").locator("option", { hasText: "Nurture" })).toHaveText("Nurture (it is off)");
+    await expect(add.getByLabel("Workflow").locator("option", { hasText: "Nurture" })).toBeDisabled();
+    await saved(page);
+    const text = `${await card.innerText()} ${await add.innerText()}`.replace(/\{\{[^}]*\}\}/g, "");
+    expect(text).not.toMatch(/[a-z]+_[a-z_]+|[a-z]+\.[a-z_]+|[A-Z]{2,}_[A-Z_]+/);
+    await axe(page);
+  });
+
+  test("an owner adds 6 months to Last service with three selects and a number", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows`);
+    const form = page.getByRole("form", { name: "New workflow" });
+    await form.getByLabel("Name").fill("Service due");
+    await form.getByRole("button", { name: "Create workflow" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Service due");
+    await hydrated(page);
+    await addStep(page, "first", "Calculate a value");
+    const card = page.getByRole("group", { name: "Step 1: Calculate a value" });
+    await card.getByLabel("Record").selectOption({ label: "Contact" });
+    await card.getByLabel("Field", { exact: true }).selectOption({ label: "Last service" });
+    // a date field offers the date operations only
+    expect(await card.getByLabel("Operation").locator("option").allTextContents()).toEqual(["Choose one", "Add days", "Add months", "Add years", "Subtract days", "Subtract months", "Subtract years"]);
+    await card.getByLabel("Operation").selectOption({ label: "Add months" });
+    await card.getByLabel("How many months").fill("6");
+    await expect(card.getByText("Add 6 months to Last service", { exact: true })).toBeVisible();
+    await saved(page);
+    await page.getByRole("button", { name: "Publish" }).click();
+    await expect(page.getByText("Published version 1")).toBeVisible();
+
+    await page.reload();
+    await hydrated(page);
+    await expect(card.getByLabel("How many months")).toHaveValue("6");
+    await expect(card.getByText("Add 6 months to Last service", { exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 375, height: 812 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await axe(page);
+  });
 });

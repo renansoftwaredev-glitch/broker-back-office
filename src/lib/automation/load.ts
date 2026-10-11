@@ -141,6 +141,9 @@ export type BuilderOptions = {
   email: boolean;
   sms: boolean;
   sending: Sending;
+  // the client's other workflows not in the trash (Task 76): "Add to another workflow" can choose one that is on with a "Started from a
+  // contact" trigger (`manual`, from its live version), "Remove from a workflow" any of them
+  workflows: { id: number; key: string | null; name: string; enabled: boolean; manual: boolean }[];
 };
 
 // The builder: the draft as stored with the updated_at the next save must name, the versions, the step counts of the last 30 days, the
@@ -153,7 +156,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
       await supabase.from("workflows").select("id, name, draft, updated_at, enabled, current_version_id").eq("client_id", clientId).eq("id", workflowId).is("deleted_at", null).maybeSingle(),
       "load the workflow",
     ) ?? notFound();
-  const [client, powers, versionRows, countRows, facts, pipelineRows, stageRows, fieldRows, team] = await Promise.all([
+  const [client, powers, versionRows, countRows, facts, pipelineRows, stageRows, fieldRows, team, workflowRows] = await Promise.all([
     getClient(clientId),
     getClientPowers(clientId),
     supabase.from("workflow_versions").select("id, version, published_at").eq("client_id", clientId).eq("workflow_id", workflowId).order("version", { ascending: false }),
@@ -163,6 +166,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
     supabase.from("pipeline_stages").select("pipeline_id, key, name").eq("client_id", clientId).order("position").order("id"),
     supabase.from("field_definitions").select("object, key, label, type, options").eq("client_id", clientId).in("object", ["contact", "opportunity"]).order("position").order("id"),
     getClientTeam(clientId),
+    supabase.from("workflows").select("id, key, name, enabled, trigger_kinds").eq("client_id", clientId).is("deleted_at", null).neq("id", workflowId).order("name").order("id"),
   ]);
   const versions = rows(versionRows, "load the versions");
   const stages = rows(stageRows, "load the stages");
@@ -184,6 +188,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
     email: facts.status.email,
     sms: facts.status.sms,
     sending: facts.status.sending,
+    workflows: rows(workflowRows, "load the workflows").map((w) => ({ id: w.id, key: w.key, name: w.name, enabled: w.enabled, manual: w.trigger_kinds.includes("manual") })),
   };
   return {
     workflow: { id: workflow.id, name: workflow.name, draft: workflow.draft as unknown, updatedAt: workflow.updated_at, enabled: workflow.enabled, currentVersion: current?.version ?? null },
@@ -391,6 +396,13 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
   }))];
   const messageRows = messageIds.length ? rows(await supabase.from("messages").select("id, channel, status").eq("client_id", clientId).in("id", messageIds), "load the messages") : [];
   const messages = new Map(messageRows.map((m) => [m.id, m]));
+  // the workflows that removed a run (Task 76), by the name they have now
+  const removerIds = [...new Set([...history, ...results].flatMap((e) => {
+    const id = (e.detail as { by_workflow?: unknown } | null)?.by_workflow;
+    return typeof id === "number" ? [id] : [];
+  }))];
+  const removers = removerIds.length ? rows(await supabase.from("workflows").select("id, name").eq("client_id", clientId).in("id", removerIds), "load the workflows") : [];
+  const workflowNames = new Map(removers.map((w) => [w.id, w.name]));
   const nameOf = (id: number | null | undefined) => {
     const contact = typeof id === "number" ? contacts.get(id) : undefined;
     return contact ? contactName(contact) : id ? "A deleted contact" : "No contact";
@@ -402,7 +414,10 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
     const names = stepNames(def);
     // one zone per run: the contact's, else the client's (the zone a test run's own words used)
     const contactZone = typeof contactId === "number" ? (contacts.get(contactId)?.timezone ?? null) : null;
-    return describeEvent({ ...e, detail }, { stepLabel: names.name, branchLabel: names.branch, pathLabel: names.path, zone: contactZone ?? zone, zoneOf: contactZone ? "contact" : "client" });
+    return describeEvent(
+      { ...e, detail },
+      { stepLabel: names.name, branchLabel: names.branch, pathLabel: names.path, workflowName: (id) => workflowNames.get(id), zone: contactZone ?? zone, zoneOf: contactZone ? "contact" : "client" },
+    );
   };
 
   const now = Date.now();

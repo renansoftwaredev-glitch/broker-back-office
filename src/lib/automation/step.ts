@@ -223,6 +223,7 @@ type FailOpts = {
   noted?: boolean; // engine_finish (or the gate's "blocked" line) already says what happened
   task?: boolean; // a person must see it, whatever on_fail says (copy and content blocks)
   channel?: "sms" | "email"; // a message step: the task title names it
+  workflow?: string; // "Add to another workflow": the workflow that could not take them, named in the task title (Task 76)
 };
 
 // A permanent failure (spec 4.5): the step's on_fail, or its kind's default. stop fails the run; continue, task and path go on.
@@ -237,7 +238,7 @@ async function fail(ctx: StepContext, node: ActionNode, spec: ActionSpec, code: 
   if (mode === "continue") return void (await apply(ctx, NONE, { node_id: next }));
   if (mode === "path") return void (await apply(ctx, NONE, { node_id: (onFail.mode === "path" && onFail.nodes[0]?.id) || next }));
   // masked: tasks refuse a sensitive number (CR020), which would fail this step again on every claim
-  const title = stripSensitive(("title" in onFail && onFail.title?.trim()) || failureTitle(spec, code, detail, opts.channel)).text;
+  const title = stripSensitive(("title" in onFail && onFail.title?.trim()) || failureTitle(spec, code, detail, opts.channel, opts.workflow)).text;
   await apply(ctx, { kind: "task_create", title, due_at: iso(ctx.now) }, { node_id: next });
 }
 
@@ -514,17 +515,25 @@ async function render(ctx: StepContext, texts: Record<string, string>): Promise<
 }
 
 async function runInternal(ctx: StepContext, node: ActionNode, spec: ActionSpec, params: Record<string, unknown>) {
+  // "Remove from a workflow", this one (GoHighLevel's current workflow): the run ends here, as an End step would, saying why
+  if (node.kind === "workflow.remove" && params.from === "this") return void (await stop(ctx, "exited", "REMOVED_BY_STEP"));
   const texts = Object.fromEntries((spec.textFields ?? []).filter((field) => typeof params[field] === "string").map((field) => [field, params[field] as string]));
   const rendered = Object.keys(texts).length > 0 ? await render(ctx, texts) : { ok: true as const, values: {} };
   if (!rendered.ok) return fail(ctx, node, spec, rendered.code, keyDetail(rendered.key));
   const values = { ...params, ...rendered.values };
   const loaded = await loadRecord(ctx.db, ctx.run, node.kind, values, { timezone: ctx.client.timezone, packKey: ctx.client.packKey });
-  if (!loaded.ok) return fail(ctx, node, spec, loaded.code);
+  if (!loaded.ok) return fail(ctx, node, spec, loaded.code, {}, { workflow: loaded.workflow });
+  // "all" of them: the contact's runs in every other workflow end in this step's apply; this run comes back to the step with a stop mark,
+  // and its next claim ends it (step 2 above, as a reply that stops it does)
+  const next: Next = node.kind === "workflow.remove" && params.from === "all" ? { node_id: node.id, wait: { stop: "REMOVED_BY_STEP" } } : { node_id: nextNodeId(ctx.def, node.id) };
   try {
-    await apply(ctx, buildEffect(node.kind, values, loaded.record, ctx.now), { node_id: nextNodeId(ctx.def, node.id) });
+    await apply(ctx, buildEffect(node.kind, values, loaded.record, ctx.now), next);
   } catch (error) {
-    // EN002: nobody in an owner step's turns still reaches the client (engine_effect, Task 68)
-    await refused(ctx, error, (code) => fail(ctx, node, spec, code === "EN002" ? "NO_ASSIGNEE" : code));
+    // EN002: nobody in an owner step's turns still reaches the client (engine_effect, Task 68); EN003: the other workflow was switched off
+    // (or lost its trigger) since it was read (Task 76); 40001: a calculation's field changed since it was read, so it is worked out again
+    await refused(ctx, error, (code) =>
+      fail(ctx, node, spec, code === "EN002" ? "NO_ASSIGNEE" : code === "EN003" ? "TARGET_NOT_STARTABLE" : code, {}, { workflow: loaded.record.workflowName }),
+    );
   }
 }
 
