@@ -3,12 +3,14 @@ import { AppLink } from "@/components/app-link";
 import { Section } from "@/components/contact-sections";
 import { LoadLenderDirectory } from "@/components/funding/lender-form";
 import { ProgramCard, type ProgramCardData } from "@/components/funding/program-card";
-import { getClient, getClientPowers, one, parseId, rows } from "@/lib/data/load";
+import { NotInPlan } from "@/components/not-in-plan";
+import { canManageBilling, getClient, getClientPowers, getMemberRoles, one, parseId, rows } from "@/lib/data/load";
 import { loadBroker } from "@/lib/data/lenders";
 import { FUNDING_PRODUCTS } from "@/lib/funding/authorizations";
 import { figureWords, packAnswers, PROGRAM_WORDS, readGates, readQuestions } from "@/lib/funding/lenders";
 import type { LenderStatus } from "@/lib/funding/match";
 import { rankPrograms } from "@/lib/funding/programs";
+import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
 
@@ -17,10 +19,12 @@ export const metadata = { title: "Programs" };
 // The program hub of a funding client (Funding Task 22, spec §5.2): every lender program loaded from the research, in three groups by
 // their entry gates against the broker's computed figures, "Open now", "Gates not published" and "Not yet" (each gap in words, no
 // score), programs covering more of the funding pack's products first. Each card has its application pack. Funding clients only; any
-// other client gets a 404. Owners and admins load the programs (Task 21's loadLenderDirectory, carry 1).
+// other client gets a 404. Owners and admins load the programs (Task 21's loadLenderDirectory, carry 1). The lender hub must be on the
+// client's plan (plans spec §9.4): otherwise the locked page.
 export default async function ProgramsPage({ params }: PageProps<"/clients/[clientId]/funding/programs">) {
   const client = await getClient(parseId((await params).clientId));
   if (client.pack_key !== "funding") notFound();
+  if (!(await moduleOn(client.id, "lender_hub"))) return <NotInPlan clientId={client.id} canChange={canManageBilling(await getMemberRoles(), client.agency_id)} />;
   const supabase = await createServerSupabase();
   const mine = { client_id: client.id };
   const [powers, broker, programRows] = await Promise.all([

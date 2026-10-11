@@ -4,7 +4,7 @@
 import { loadAllPacks } from "../../src/lib/packs/load";
 import type { OwnFigure, ProposalDraft, RoiPack } from "../../src/lib/proposals/draft";
 import { MODULE_KEYS, MODULES, type ModuleKey, type ModuleRegistry } from "../../src/lib/proposals/modules";
-import { offerFormSchema, type OfferFormValues } from "../../src/lib/proposals/offer";
+import { DEFAULT_OFFER, offerFormSchema, toOfferForm, type OfferFormValues, type PlanKey } from "../../src/lib/proposals/offer";
 
 export const roiPack = (key: string): RoiPack => {
   const p = loadAllPacks().find((x) => x.key === key)!;
@@ -22,12 +22,17 @@ export const own = (typed: Record<string, string>): Record<string, OwnFigure> =>
 
 type FormPlan = OfferFormValues["plans"]["starter"];
 const line = (title: string, monthly: string, module = "crm") => ({ module, title, what: `${title}: what`, why: `${title}: why`, monthly });
-const plan = (name: string, monthly = "", setup = "", groups: FormPlan["groups"] = []): FormPlan => ({ name, monthly, setup, usage: "", term: "", groups });
+// Each plan carries the default includes and AI tier, so entitlements built from it are a real plan's, not an empty one.
+const defaults = toOfferForm(DEFAULT_OFFER);
+const plan = (key: PlanKey, name: string, monthly = "", setup = "", groups: FormPlan["groups"] = []): FormPlan =>
+  ({ name, monthly, setup, usage: "", term: "", groups, includes: defaults.plans[key].includes, ai_tier: defaults.plans[key].ai_tier });
+const { addon_prices, service_prices, ai } = defaults;
 const form: OfferFormValues = {
+  addon_prices, service_prices, ai,
   plans: {
-    starter: plan("Starter", "497", "497", [{ title: "Your new platform", lines: [line("Every lead in one place", "497")] }]),
-    growth: plan("Growth", "1497", "2500", [{ title: "Your new platform", lines: [line("Every lead in one place", "1497")] }, { title: "Follow-up", lines: [line("Estimate follow-up", "0", "campaigns")] }]),
-    complete: plan("Complete"),
+    starter: plan("starter", "Starter", "497", "497", [{ title: "Your new platform", lines: [line("Every lead in one place", "497")] }]),
+    growth: plan("growth", "Growth", "1497", "2500", [{ title: "Your new platform", lines: [line("Every lead in one place", "1497")] }, { title: "Follow-up", lines: [line("Estimate follow-up", "0", "campaigns")] }]),
+    complete: plan("complete", "Complete"),
   },
   annual_discount: "16.67", answer_rate: "98", text_share: "95", text_seconds: "60", pilot_days: "14", onboarding_days: "7", validity_days: "30",
   booking_url: "https://cal.example.com/renan", reply_email: "renan@example.com", demo_url: "", faq: [],

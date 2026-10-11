@@ -35,7 +35,7 @@ import { isLinkToken, tokenHash } from "@/lib/proposals/token";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { toBase64 } from "@/lib/vault/crypto";
 import { documentContext } from "@/lib/vault/files";
-import { linkView } from "@/lib/vault/link";
+import { linkOfferFigures, linkView } from "@/lib/vault/link";
 import type { Database } from "@/lib/database.types";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fake, FakeSupabase } from "../actions/fake-supabase";
@@ -170,7 +170,11 @@ test("a stip may be deleted only while its request is still only asked (the data
 
 // ---------------------------------------------------------------- the actions
 
-const funding = () => fake.ok("clients.select", { pack_key: "funding" });
+// A funding client, made after the plans migration, so answered as an own account (the launch rule, PL6; plans Task 8, PE1).
+const funding = () => {
+  fake.ok("clients.select", { pack_key: "funding" });
+  fake.ok("rpc.client_entitlements", [{ client_id: 7, all_modules: true, modules: [], usage: {} }]);
+};
 const failure = (code: string, message = `raw database text for ${code}`) => ({ code, message });
 
 describe("setSubmissionStatus", () => {
@@ -400,6 +404,7 @@ const asAdmin = () => adminFake.client() as unknown as SupabaseClient<Database>;
 test("linkView.offers: the published offers of the link's deal, the disclosure first, the lender's figures and the choice", async () => {
   adminFake.reset();
   adminFake.ok("document_requests.select", []);
+  adminFake.ok("rpc.client_module_on", true);
   adminFake.ok("offers.select", [
     { id: 9, ...MCA, disclosure_document_id: 31, client_choice: null, submissions: { status: "offer", lenders: { name: "Example Capital (Demo)" } } },
     { id: 10, ...NONE, disclosure_document_id: null, client_choice: "accepted", submissions: { status: "accepted", lenders: { name: "Sample Funding (Demo)" } } },
@@ -413,6 +418,7 @@ test("linkView.offers: the published offers of the link's deal, the disclosure f
     expect.arrayContaining([["eq", "client_id", 7], ["eq", "opportunity_id", 13], ["eq", "submissions.opportunities.contact_id", 11], ["not", "published_at", "is", null]]),
   );
   expect(JSON.stringify(view)).not.toMatch(/disclosure_document_id|storage|basis/);
+  expect(adminFake.one("rpc.client_module_on").payload).toEqual({ p_client_id: 7, p_module: "lender_hub" });
 
   adminFake.reset();
   adminFake.ok("document_requests.select", []);
@@ -420,9 +426,23 @@ test("linkView.offers: the published offers of the link's deal, the disclosure f
   expect(adminFake.all("offers.select")).toEqual([]); // a link with no deal has no offers
 });
 
+test("PL17: without the lender hub the link lists no offer and reads none; a failed plan read fails the page, never shows them", async () => {
+  adminFake.reset();
+  adminFake.ok("document_requests.select", []);
+  adminFake.ok("offers.select", [row(1, MCA)]);
+  adminFake.ok("rpc.client_module_on", false);
+  expect((await linkView(scopedDb(asAdmin(), 7), LINK)).offers).toEqual([]);
+  expect(await linkOfferFigures(scopedDb(asAdmin(), 7), LINK, 1)).toEqual([]);
+  expect(adminFake.all("offers.select")).toEqual([]);
+  adminFake.fail("rpc.client_module_on", failure("57014", "canceling statement due to statement timeout"));
+  await expect(linkView(scopedDb(asAdmin(), 7), LINK)).rejects.toMatchObject({ code: "57014" });
+  expect(adminFake.all("offers.select")).toEqual([]);
+});
+
 test("fix round 1, I1: an offer of a declined or withdrawn submission leaves the link; a funded one stays with its choice", async () => {
   adminFake.reset();
   adminFake.ok("document_requests.select", []);
+  adminFake.ok("rpc.client_module_on", true);
   adminFake.ok("offers.select", [
     row(1, MCA, { submissions: { status: "declined", lenders: { name: "Pulled Lender (Demo)" } } }),
     row(2, MCA, { submissions: { status: "withdrawn", lenders: { name: "Withdrawn Lender (Demo)" } } }),
@@ -437,6 +457,7 @@ test("fix round 1, I1: an offer of a declined or withdrawn submission leaves the
 test("fix round 1, M8: an offer past its expiry date, in the client's time zone, is shown as expired", async () => {
   adminFake.reset();
   adminFake.ok("document_requests.select", []);
+  adminFake.ok("rpc.client_module_on", true);
   adminFake.ok("offers.select", [row(1, { ...MCA, expires_on: "2000-01-01" }), row(2, { ...MCA, expires_on: "2999-12-31" }), row(3, { ...MCA, expires_on: null })]);
   expect((await linkView(scopedDb(asAdmin(), 7), LINK)).offers.map((o) => [o.id, o.expired])).toEqual([[1, true], [2, false], [3, false]]);
   // the boundary is the client's own today: an offer expiring today is still open there, even where it is already tomorrow in UTC
@@ -449,6 +470,7 @@ test("fix round 1, M8: an offer past its expiry date, in the client's time zone,
 test("fix round 1, M10: an offer with a disclosure carries no figures in the page until the disclosure is opened (or a choice was made)", async () => {
   adminFake.reset();
   adminFake.ok("document_requests.select", []);
+  adminFake.ok("rpc.client_module_on", true);
   adminFake.ok("offers.select", [row(1, MCA, { disclosure_document_id: 31 }), row(2, MCA, { disclosure_document_id: 31, client_choice: "accepted" }), row(3, MCA)]);
   const view = await linkView(scopedDb(asAdmin(), 7), LINK);
   expect(view.offers.map((o) => [o.id, o.figures.length > 0])).toEqual([[1, false], [2, true], [3, true]]);
@@ -531,6 +553,7 @@ describe("POST /d/[token]/offers", () => {
     adminFake.ok("document_links.select", LIVE);
     adminFake.ok("rpc.link_disclosure_key", OPENED);
     adminFake.ok("rpc.link_disclosure_open", OPENED);
+    adminFake.ok("rpc.client_module_on", true);
     adminFake.ok("offers.select", [row(9, MCA, { disclosure_document_id: 31 })]);
     const response = await posted({ offerId: 9, action: "disclosure" });
     expect(response.status).toBe(200);
@@ -544,7 +567,7 @@ describe("POST /d/[token]/offers", () => {
     for (const fn of ["rpc.link_disclosure_key", "rpc.link_disclosure_open"]) expect(adminFake.one(fn).payload).toEqual({ p_client_id: 7, p_token_hash: tokenHash(TOKEN), p_offer_id: 9 });
     expect(adminFake.one("offers.select").filters).toEqual(expect.arrayContaining([["eq", "submissions.opportunities.contact_id", 11]])); // M1: the link's contact
     // fix round 2, N1: the figures are read before the open is logged, so the log is the last step before the answer
-    expect(adminFake.calls.map((c) => c.key)).toEqual(["document_links.select", "rpc.link_disclosure_key", "offers.select", "rpc.link_disclosure_open"]);
+    expect(adminFake.calls.map((c) => c.key)).toEqual(["document_links.select", "rpc.link_disclosure_key", "rpc.client_module_on", "offers.select", "rpc.link_disclosure_open"]);
   });
 
   test("fix round 1, M1: when the key does not open or the URL cannot be signed, nothing is logged as opened and the client is told to try again", async () => {
@@ -561,6 +584,7 @@ describe("POST /d/[token]/offers", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     adminFake.ok("document_links.select", LIVE);
     adminFake.ok("rpc.link_disclosure_key", OPENED);
+    adminFake.ok("rpc.client_module_on", true);
     adminFake.fail("offers.select", failure("57014", "canceling statement due to statement timeout"));
     const response = await posted({ offerId: 9, action: "disclosure" });
     expect([response.status, await response.json()]).toEqual([500, { error: "Try again" }]);
@@ -593,6 +617,13 @@ describe("POST /d/[token]/offers", () => {
     expect([refused.status, await refused.json()]).toEqual([400, { error: LINK_COPY.choiceOnce }]);
     adminFake.fail("rpc.link_offer_choice", failure("22023", "offer not found"));
     refused = await posted({ offerId: 9, action: "choose", choice: "declined" });
+    expect([refused.status, await refused.json()]).toEqual([404, { error: "Not found" }]);
+    // PL17: the client's lender hub is off, so the offer has left the link
+    adminFake.fail("rpc.link_offer_choice", failure("PL001", "Not in your plan."));
+    refused = await posted({ offerId: 9, action: "choose", choice: "declined" });
+    expect([refused.status, await refused.json()]).toEqual([404, { error: "Not found" }]);
+    adminFake.fail("rpc.link_disclosure_key", failure("PL001", "Not in your plan."));
+    refused = await posted({ offerId: 9, action: "disclosure" });
     expect([refused.status, await refused.json()]).toEqual([404, { error: "Not found" }]);
   });
 

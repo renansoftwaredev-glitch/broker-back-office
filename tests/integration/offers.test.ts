@@ -47,6 +47,8 @@ const expires = () => new Date(Date.now() + 14 * 86_400_000).toISOString();
 beforeAll(async () => {
   fx = await Fixture.create(admin);
   clientId = (await fx.client(`Offer Bakery ${stamp}`, { connect: false })).id;
+  // made after the plans migration, so the launch backfill did not make it an own account: mark it as one (plans Task 8, PE1)
+  ok(await admin.from("client_plans").upsert({ client_id: clientId, internal: true }, { onConflict: "client_id" }).select("client_id"), "mark an own account");
   const pipeline = ok(await admin.from("pipelines").insert({ client_id: clientId, key: "business_funding", name: "Business funding" }).select("id").single(), "make a pipeline");
   ok(await admin.from("pipeline_stages").insert({ client_id: clientId, pipeline_id: pipeline.id, key: "decisions_in", name: "Decisions In" }).select("id"), "make a stage");
   ok(await admin.from("lenders").insert({ client_id: clientId, name: "Example Capital (Demo)", class: "term", status: "active" }).select("id"), "add a lender");
@@ -148,4 +150,41 @@ test("a link shows and chooses no offer once its deal belongs to another contact
   expect([chosen.error?.code, chosen.error?.message]).toEqual(["22023", "offer not found"]);
   expect(chosen.error?.message).toBe(missing.error?.message);
   expect(ok(await admin.from("offers").select("client_choice").eq("id", offer.id).single(), "read the offer").client_choice).toBeNull();
+});
+
+// Ruling PL17: the link follows the client's lender hub. On Starter with no add-on the link lists no offer and the choice is refused with
+// PL001; with the add-on the offer is back; as an own account (this file's setting, restored at the end) the client chooses it.
+test("without the lender hub the link lists no offer and refuses the choice; the add-on or an own account brings it back", async () => {
+  const { id, submission } = await deal("Pat");
+  const offer = ok(
+    await admin.from("offers").insert({ client_id: clientId, submission_id: submission, opportunity_id: id, amount_cents: 3_000_000 }).select("id").single(),
+    "record the offer",
+  );
+  const { token, hash } = newLinkToken();
+  const published = await owner.rpc("offer_publish", {
+    p_offer_id: offer.id,
+    p_disclosure_document_id: null as unknown as number,
+    p_no_disclosure_reason: "small_provider",
+    p_token_hash: hash,
+    p_expires_at: expires(),
+  });
+  expect(published.error).toBeNull();
+  const link = (await resolveDocumentLink(admin, token))!;
+  const plan = async (row: { plan_key: "starter" | null; addons: string[]; internal: boolean }) =>
+    ok(await admin.from("client_plans").upsert({ client_id: clientId, ...row }, { onConflict: "client_id" }).select("client_id"), "change the plan");
+  const listed = async () => (await linkView(scopedDb(admin, clientId), link)).offers.map((o) => o.id);
+  const choose = () => admin.rpc("link_offer_choice", { p_client_id: clientId, p_token_hash: hash, p_offer_id: offer.id, p_choice: "accepted", p_user_agent: "Integration" });
+  try {
+    await plan({ plan_key: "starter", addons: [], internal: false });
+    expect(await listed()).toEqual([]);
+    expect((await choose()).error?.code).toBe("PL001");
+    expect(ok(await admin.from("offers").select("client_choice").eq("id", offer.id).single(), "read the offer").client_choice).toBeNull();
+    await plan({ plan_key: "starter", addons: ["lender_hub"], internal: false });
+    expect(await listed()).toEqual([offer.id]);
+  } finally {
+    await plan({ plan_key: null, addons: [], internal: true });
+  }
+  expect(await listed()).toEqual([offer.id]);
+  expect((await choose()).error).toBeNull();
+  expect(ok(await admin.from("offers").select("client_choice").eq("id", offer.id).single(), "read the offer").client_choice).toBe("accepted");
 });

@@ -18,7 +18,7 @@ import { CATALOG } from "@/lib/proposals/catalog";
 import type { ProposalDraft } from "@/lib/proposals/draft";
 import { loadOffer, loadOfferState, loadRoiPacks } from "@/lib/proposals/load";
 import { MODULES } from "@/lib/proposals/modules";
-import { offerFormSchema, type OfferFormValues } from "@/lib/proposals/offer";
+import { DEFAULT_OFFER, offerFormSchema, toOfferForm, type OfferFormValues } from "@/lib/proposals/offer";
 import { tokenHash } from "@/lib/proposals/token";
 import { fake, type Call } from "./fake-supabase";
 
@@ -26,8 +26,10 @@ import { fake, type Call } from "./fake-supabase";
 const hvacDefinition = JSON.parse(JSON.stringify(loadAllPacks().find((p) => p.key === "hvac")));
 type FormPlan = OfferFormValues["plans"]["starter"];
 const line = (title: string, monthly: string, module = "crm") => ({ module, title, what: `${title}: what`, why: `${title}: why`, monthly });
-const plan = (name: string, monthly = "", setup = "", groups: FormPlan["groups"] = []): FormPlan => ({ name, monthly, setup, usage: "", term: "", groups });
+const plan = (name: string, monthly = "", setup = "", groups: FormPlan["groups"] = []): FormPlan => ({ name, monthly, setup, usage: "", term: "", groups, includes: [], ai_tier: "" });
+const { addon_prices, service_prices, ai } = toOfferForm(DEFAULT_OFFER);
 const storedOffer = offerFormSchema.parse({
+  addon_prices, service_prices, ai,
   plans: {
     starter: plan("Starter", "497", "497", [{ title: "Your new platform", lines: [line("Every lead in one place", "497")] }]),
     growth: plan("Growth", "1497", "2500", [{ title: "Your new platform", lines: [line("Every lead in one place", "1497")] }, { title: "Follow-up", lines: [line("Estimate follow-up", "0", "campaigns")] }]),

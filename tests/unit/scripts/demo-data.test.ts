@@ -9,6 +9,8 @@ import { CARD_PRODUCTS } from "@/lib/funding/submissions";
 import { DEFAULT_FEE_BP } from "@/lib/funding/thresholds";
 import { clientFlags, type FlagInput } from "@/lib/hq/flags";
 import { loadAllPacks } from "@/lib/packs/load";
+import { clientCap, offerSetup, usageNotice, usageState } from "@/lib/plans/setup";
+import { DEFAULT_OFFER } from "@/lib/proposals/offer";
 import { addDays, daysBetween, localDate, localPeriod } from "@/lib/time";
 import { generateDataKey, unseal } from "@/lib/vault/crypto";
 import { documentContext, sniffType } from "@/lib/vault/files";
@@ -225,6 +227,73 @@ describe("the plan", () => {
     expect(funding.billing).toBeNull();
   });
 
+  test("the demo has a client near its AI cap and an own account", () => {
+    const setup = offerSetup(DEFAULT_OFFER); // the demo agency saves DEFAULT_OFFER, the FR72 launch prices
+
+    // Own accounts are the clients on the funding and credit-repair packs (FR70) and the agency's own client, which its owner marks by hand
+    // (PL6, PL14): an ai-agency pack alone never makes one, so no other ai-agency client is. An own account is billed nothing (PL10) and has
+    // no AI use counted: it has no cap.
+    expect(clients.filter((c) => c.plan === "own").map((c) => c.key)).toEqual(["trifecta", "funding"]);
+    for (const c of clients) expect(c.plan === "own", c.key).toBe(c.packKey === "funding" || c.packKey === "credit-repair" || c.key === "trifecta");
+    expect(client(clients, "trifecta").packKey).toBe("ai-agency");
+    for (const c of clients.filter((x) => x.plan === "own")) expect([c.billing, c.aiUse], c.key).toEqual([null, {}]);
+
+    // One live client is on Starter, whose AI tier is AI Plus, with 85% of its message cap used this month; the demo staff member sees it.
+    const near = clients.filter((c) => Object.keys(c.aiUse).length > 0);
+    expect(near.map((c) => c.key)).toEqual(["northside"]);
+    const northside = near[0]!;
+    expect(northside.plan).toBe("starter");
+    const tier = setup.ai[setup.plans.starter.ai_tier!];
+    expect(tier.name).toBe("AI Plus");
+    const cap = clientCap(tier.caps.ai_messages, 1); // every demo client has one location
+    expect(cap).toBe(1500);
+    expect(northside.aiUse).toEqual({ ai_messages: 1275 });
+    expect(usageState(1275, cap)).toBe("near");
+    expect(usageNotice("ai_messages", { used: 1275, included: cap })).toBe("Written replies and drafts: 1,275 of 1,500 used this month.");
+    expect(DEMO_STAFF.clientKeys).toContain("northside");
+  });
+
+  test("every other demo client is on a plan, and its billed fees are that plan's launch prices", () => {
+    expect(clients.map((c) => [c.key, c.plan])).toEqual([
+      ["northside", "starter"],
+      ["clearflow", "starter"],
+      ["summit", "growth"], // the custom roofing build; no add-on, which a roofer would not buy
+      ["hartley", "growth"],
+      ["trifecta", "own"],
+      ["funding", "own"],
+    ]);
+    expect(client(clients, "summit").customBuild).not.toBeNull();
+    for (const c of clients) {
+      if (c.plan === "own" || !c.billing) continue;
+      const offered = DEFAULT_OFFER.plans[c.plan];
+      expect([c.billing.monthlyFeeCents, c.billing.setupFeeCents], c.key).toEqual([offered.monthly_cents, offered.setup_cents]);
+    }
+  });
+
+  test("Trifecta (Demo)'s pipeline shows only the launch prices: a deal is a plan's first year, a renewal its 12 months, a demo client's own plan", () => {
+    const prices = (key: "starter" | "growth" | "complete") => ({ key, setup: DEFAULT_OFFER.plans[key].setup_cents! / 100, monthly: DEFAULT_OFFER.plans[key].monthly_cents! / 100 });
+    const plans = (["starter", "growth", "complete"] as const).map(prices);
+    const trifecta = client(clients, "trifecta");
+    const dollars = (d: { valueCents: number }) => d.valueCents / 100;
+
+    // every plan price a deal carries is one plan's launch price, and the deal is worth that plan's first year or its renewal year
+    const priced = trifecta.deals.filter((d) => d.custom.monthly_fee !== undefined);
+    expect(priced.length).toBeGreaterThan(20);
+    for (const d of priced) {
+      const p = plans.find((x) => x.monthly === d.custom.monthly_fee && x.setup === d.custom.setup_fee);
+      expect(p, `${d.name}: ${d.custom.setup_fee} + ${d.custom.monthly_fee}`).toBeDefined();
+      expect([p!.setup + 12 * p!.monthly, 12 * p!.monthly], d.name).toContain(dollars(d));
+    }
+    // a demo client appears again under its own plan's price
+    for (const c of clients) {
+      if (c.plan === "own") continue;
+      const p = prices(c.plan);
+      expect(dollars(trifecta.deals.find((d) => d.name === `${c.name}: onboarding`)!), `${c.key} onboarding`).toBe(p.setup + 12 * p.monthly);
+      const renewal = trifecta.deals.find((d) => d.name === `${c.name}: renewal`);
+      if (renewal) expect(dollars(renewal), `${c.key} renewal`).toBe(12 * p.monthly);
+    }
+  });
+
   test("no demo text names a tool or makes a claim the check refuses", () => {
     const funding = client(clients, "funding");
     const texts: string[] = [];
@@ -438,10 +507,10 @@ describe.each(NOWS.map((now) => [now.toISOString(), now] as const))("dates, rela
     for (const c of clients) {
       const b = c.billing;
       if (!b) continue;
-      expect(b.monthlyFeeCents).toBeGreaterThanOrEqual(49_700);
-      expect(b.monthlyFeeCents).toBeLessThanOrEqual(299_700);
-      expect(b.setupFeeCents).toBeGreaterThanOrEqual(150_000);
-      expect(b.setupFeeCents).toBeLessThanOrEqual(500_000);
+      expect(b.monthlyFeeCents).toBeGreaterThanOrEqual(49_700); // Starter's price
+      expect(b.monthlyFeeCents).toBeLessThanOrEqual(229_700); // Complete's price
+      expect(b.setupFeeCents).toBeGreaterThanOrEqual(49_700);
+      expect(b.setupFeeCents).toBeLessThanOrEqual(299_700);
       expect(b.termEndsOn >= b.startedOn).toBe(true);
       if (b.wentLiveOn) expect(b.wentLiveOn >= b.startedOn).toBe(true);
     }

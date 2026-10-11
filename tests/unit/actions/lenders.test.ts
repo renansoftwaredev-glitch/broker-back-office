@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+vi.mock("server-only", () => ({})); // the lender actions read the plan (src/lib/plans/entitlements.ts)
 vi.mock("@/lib/supabase/server", async () => {
   const { fake } = await import("./fake-supabase");
   return { createServerSupabase: async () => fake.client() };
@@ -29,6 +30,8 @@ const failure = (code: string, message = `raw database text for ${code}`) => ({ 
 
 beforeEach(() => {
   fake.reset();
+  // made after the plans migration, so not an own account by the launch backfill: answer as one (plans Task 8, PE1)
+  fake.ok("rpc.client_entitlements", [{ client_id: 7, all_modules: true, modules: [], usage: {} }]);
   fake.ok("lenders.insert", [{ id: 5 }]);
   fake.ok("lenders.update", [{ id: 5 }]);
   fake.ok("lender_agreements.insert", [{ id: 8 }]);

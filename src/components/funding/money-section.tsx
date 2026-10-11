@@ -68,8 +68,9 @@ function Facts({ label, items }: { label: string; items: [string, ReactNode][] }
 // The fee line, or why there is none; the lender's commission with its payout, variance, clawback window, the clawed-back and returned
 // totals and every clawback and return as its own line (FR53). Every amount in dollars, every day in words, every unset value "not
 // stated", every state in words. Each form calls one money definer; the result line below stays when a form closes, and is cleared when
-// any form inside is sent, so the same result is announced again (fix round 1, M5).
-export function MoneySection({ fee, commission, events, today }: { fee: FeeLine | null; commission: CommissionLine; events: CommissionEvent[]; today: string }) {
+// any form inside is sent, so the same result is announced again (fix round 1, M5). No commission: only the fee line (the lender hub is off
+// for the client's plan, plans spec §9.4; the fee stays on the funding pack).
+export function MoneySection({ fee, commission, events, today }: { fee: FeeLine | null; commission: CommissionLine | null; events: CommissionEvent[]; today: string }) {
   const router = useRouter();
   const [message, setMessage] = useState("");
   const statusRef = useRef<HTMLParagraphElement>(null);
@@ -80,7 +81,7 @@ export function MoneySection({ fee, commission, events, today }: { fee: FeeLine 
     setMessage(text);
     router.refresh();
   };
-  const reason = commission.fee_reason !== null && Object.hasOwn(NO_FEE_TEXT, commission.fee_reason) ? NO_FEE_TEXT[commission.fee_reason as NoFeeReason] : null;
+  const reason = commission !== null && commission.fee_reason !== null && Object.hasOwn(NO_FEE_TEXT, commission.fee_reason) ? NO_FEE_TEXT[commission.fee_reason as NoFeeReason] : null;
 
   return (
     <div className="flex flex-col gap-4" onSubmitCapture={() => setMessage("")}>
@@ -112,63 +113,65 @@ export function MoneySection({ fee, commission, events, today }: { fee: FeeLine 
         )}
       </div>
 
-      <div className="flex flex-col gap-2 border-t pt-3">
-        <h3 className="font-medium">{MONEY_WORDS.commission}</h3>
-        <Facts
-          label={MONEY_WORDS.commission}
-          items={[
-            [MONEY_WORDS.lender, commission.lender],
-            [MONEY_WORDS.expected, money(commission.expected_cents)],
-            [MONEY_WORDS.due, day(commission.due_on)],
-            [MONEY_WORDS.payout, payoutWords(commission, today)],
-            [MONEY_WORDS.received, on(commission.received_cents, commission.received_on)],
-            [MONEY_WORDS.variance, varianceWords(commission.expected_cents, commission.received_cents)],
-            [MONEY_WORDS.clawbackEnds, day(commission.clawback_ends_on)],
-            [MONEY_WORDS.clawedBack, money(commission.clawed_back_cents)],
-            [MONEY_WORDS.returned, money(commission.returned_cents)],
-          ]}
-        />
-        <h4 className="text-sm font-medium">{MONEY_WORDS.events}</h4>
-        {events.length === 0 ? (
-          <p className="text-sm">{MONEY_WORDS.noEvents}</p>
-        ) : (
-          <ul aria-label={MONEY_WORDS.events} className="flex list-disc flex-col gap-1 pl-5 text-sm">
-            {events.map((e) => (
-              <li key={e.id} className="break-words">
-                {eventWords(e)}
-              </li>
-            ))}
-          </ul>
-        )}
-        <Collapsible flat title={MONEY_WORDS.recordPayout}>
-          <PayoutForm id={commission.id} today={today} onDone={() => done(MONEY_WORDS.payoutSaved)} />
-        </Collapsible>
-        {/* offered while something received is not clawed back yet, and a return while less came back than was clawed back; the
-            database holds both caps */}
-        {commission.received_cents !== null && (commission.clawed_back_cents ?? 0) < commission.received_cents && (
-          <Collapsible flat title={MONEY_WORDS.recordClawback}>
-            <ConfirmedForm
-              today={today}
-              withReason
-              button={MONEY_WORDS.clawbackButton}
-              question={MONEY_WORDS.clawbackConfirm}
-              send={(f) => recordClawback({ commission_id: commission.id, amount: f.amount, on: f.on, reason: f.reason })}
-              onDone={() => done(MONEY_WORDS.clawbackSaved)}
-            />
+      {commission && (
+        <div className="flex flex-col gap-2 border-t pt-3">
+          <h3 className="font-medium">{MONEY_WORDS.commission}</h3>
+          <Facts
+            label={MONEY_WORDS.commission}
+            items={[
+              [MONEY_WORDS.lender, commission.lender],
+              [MONEY_WORDS.expected, money(commission.expected_cents)],
+              [MONEY_WORDS.due, day(commission.due_on)],
+              [MONEY_WORDS.payout, payoutWords(commission, today)],
+              [MONEY_WORDS.received, on(commission.received_cents, commission.received_on)],
+              [MONEY_WORDS.variance, varianceWords(commission.expected_cents, commission.received_cents)],
+              [MONEY_WORDS.clawbackEnds, day(commission.clawback_ends_on)],
+              [MONEY_WORDS.clawedBack, money(commission.clawed_back_cents)],
+              [MONEY_WORDS.returned, money(commission.returned_cents)],
+            ]}
+          />
+          <h4 className="text-sm font-medium">{MONEY_WORDS.events}</h4>
+          {events.length === 0 ? (
+            <p className="text-sm">{MONEY_WORDS.noEvents}</p>
+          ) : (
+            <ul aria-label={MONEY_WORDS.events} className="flex list-disc flex-col gap-1 pl-5 text-sm">
+              {events.map((e) => (
+                <li key={e.id} className="break-words">
+                  {eventWords(e)}
+                </li>
+              ))}
+            </ul>
+          )}
+          <Collapsible flat title={MONEY_WORDS.recordPayout}>
+            <PayoutForm id={commission.id} today={today} onDone={() => done(MONEY_WORDS.payoutSaved)} />
           </Collapsible>
-        )}
-        {(commission.returned_cents ?? 0) < (commission.clawed_back_cents ?? 0) && (
-          <Collapsible flat title={MONEY_WORDS.recordReturned}>
-            <ConfirmedForm
-              today={today}
-              button={MONEY_WORDS.returnedButton}
-              question={MONEY_WORDS.returnedConfirm}
-              send={(f) => recordReturned({ commission_id: commission.id, amount: f.amount, on: f.on })}
-              onDone={() => done(MONEY_WORDS.returnedSaved)}
-            />
-          </Collapsible>
-        )}
-      </div>
+          {/* offered while something received is not clawed back yet, and a return while less came back than was clawed back; the
+              database holds both caps */}
+          {commission.received_cents !== null && (commission.clawed_back_cents ?? 0) < commission.received_cents && (
+            <Collapsible flat title={MONEY_WORDS.recordClawback}>
+              <ConfirmedForm
+                today={today}
+                withReason
+                button={MONEY_WORDS.clawbackButton}
+                question={MONEY_WORDS.clawbackConfirm}
+                send={(f) => recordClawback({ commission_id: commission.id, amount: f.amount, on: f.on, reason: f.reason })}
+                onDone={() => done(MONEY_WORDS.clawbackSaved)}
+              />
+            </Collapsible>
+          )}
+          {(commission.returned_cents ?? 0) < (commission.clawed_back_cents ?? 0) && (
+            <Collapsible flat title={MONEY_WORDS.recordReturned}>
+              <ConfirmedForm
+                today={today}
+                button={MONEY_WORDS.returnedButton}
+                question={MONEY_WORDS.returnedConfirm}
+                send={(f) => recordReturned({ commission_id: commission.id, amount: f.amount, on: f.on })}
+                onDone={() => done(MONEY_WORDS.returnedSaved)}
+              />
+            </Collapsible>
+          )}
+        </div>
+      )}
 
       <p ref={statusRef} role="status" tabIndex={-1} className="min-h-5 text-sm">
         {message}

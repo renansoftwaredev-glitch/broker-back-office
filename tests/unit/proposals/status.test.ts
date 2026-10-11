@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { proposalStatus, sentMessage } from "@/lib/proposals/status";
+import { acceptPlanKeys, proposalStatus, sentMessage } from "@/lib/proposals/status";
 
 const NOW = new Date("2026-10-10T12:00:00Z");
 const sent = (over = {}) => ({
@@ -36,4 +36,19 @@ test("after a send: the first send says which version (its new link shows below)
   expect(sentMessage(1, null)).toBe("Sent version 1.");
   expect(sentMessage(2, "on")).toBe("The link you already shared now shows version 2.");
   expect(sentMessage(3, "off")).toBe("Sent version 3. The prospect cannot open it until you make a new link.");
+});
+
+// PL13: the plans a sent proposal can be accepted on follow the latest sent version's Option A, then Starter (Option B).
+test("acceptPlanKeys follows the latest sent version's Option A, then Starter", () => {
+  expect(acceptPlanKeys([{ version: 1, option_a: "growth" }])).toEqual(["growth", "starter"]);
+  expect(acceptPlanKeys([{ version: 1, option_a: "growth" }, { version: 2, option_a: "complete" }])).toEqual(["complete", "starter"]);
+  expect(acceptPlanKeys([{ version: 2, option_a: "complete" }, { version: 1, option_a: "growth" }])).toEqual(["complete", "starter"]); // whatever the order they arrive in
+});
+
+test("acceptPlanKeys offers only Starter when the latest sent version names no plan of the three", () => {
+  expect(acceptPlanKeys([])).toEqual(["starter"]);
+  expect(acceptPlanKeys([{ version: 1, option_a: null }])).toEqual(["starter"]); // a send without options, or a snapshot that does not read
+  expect(acceptPlanKeys([{ version: 1, option_a: "gold" }])).toEqual(["starter"]);
+  expect(acceptPlanKeys([{ version: 1, option_a: "growth" }, { version: 2, option_a: null }])).toEqual(["starter"]); // the older version is not the one the prospect has
+  expect(acceptPlanKeys([{ version: 1, option_a: "starter" }])).toEqual(["starter"]); // never twice
 });

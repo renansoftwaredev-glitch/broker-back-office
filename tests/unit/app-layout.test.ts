@@ -6,6 +6,9 @@ const read = vi.hoisted(() => ({
   packs: { data: [] as unknown[], error: null as { code: string; message: string } | null },
   rolesFail: false,
   role: "owner",
+  entitlements: new Map<number, unknown>(),
+  entitlementsFail: false,
+  asked: [] as number[][],
 }));
 
 vi.mock("@/lib/supabase/server", () => ({
@@ -21,9 +24,20 @@ vi.mock("@/lib/data/load", () => ({
   canManageBilling: (roles: { role: string }[]) => roles.some((m) => m.role === "owner" || m.role === "admin"),
 }));
 
+// The entitlements helper imports server-only, and this file's Supabase mock has no rpc: the read is mocked as a whole.
+vi.mock("@/lib/plans/entitlements", () => ({
+  loadEntitlements: async (_supabase: unknown, ids: number[]) => {
+    read.asked.push(ids);
+    if (read.entitlementsFail) throw new Error("boom");
+    return read.entitlements;
+  },
+}));
+
 import AppLayout from "@/app/(app)/layout";
 import { AppSidebar } from "@/components/app-sidebar";
 import { TopBar } from "@/components/top-bar";
+import { noEntitlements } from "@/lib/plans/setup";
+import { clientNav, type SidebarClient } from "@/lib/shell";
 
 // The first element of this component type in a rendered tree (the layout is an async server component: awaiting it gives the tree).
 function find(node: ReactNode, type: unknown): ReactElement<Record<string, unknown>> | undefined {
@@ -37,6 +51,9 @@ beforeEach(() => {
   read.packs = { data: [], error: null };
   read.rolesFail = false;
   read.role = "owner";
+  read.entitlements = new Map();
+  read.entitlementsFail = false;
+  read.asked = [];
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -99,4 +116,51 @@ test("the owner flag goes to the sidebar and the top bar for owners only", async
   expect(await flags()).toEqual([false, false, true]);
   read.rolesFail = true;
   expect(await flags()).toEqual([false, false, false]);
+});
+
+const acme = { timezone: "America/Chicago", pack_key: "hvac", pack_version: 1, status: "active" };
+
+test("each listed client carries its entitlements from one read for the listed clients, in the sidebar and the top bar", async () => {
+  read.clients = { data: [{ ...acme, id: 3, name: "Acme" }, { ...acme, id: 4, name: "Beta" }], error: null };
+  const calendar = { ...noEntitlements(3), modules: ["crm" as const, "automations" as const, "calendar" as const] };
+  read.entitlements = new Map([[3, calendar]]); // client 4 has no row in the answer
+  const tree = await AppLayout({ children: "page" });
+  expect(read.asked).toEqual([[3, 4]]);
+  for (const props of [find(tree, AppSidebar)?.props, find(tree, TopBar)?.props]) {
+    const listed = props?.clients as SidebarClient[];
+    expect(listed[0]!.entitlements).toEqual({ all: false, modules: ["crm", "automations", "calendar"] });
+    expect(listed[1]!.entitlements).toBeUndefined();
+  }
+});
+
+// The sidebar and the top bar are client components: their props reach the browser. Staff read the notice text (spec §7.3), never the
+// raw used and cap counts, so only the module part of each client's entitlements may get that far.
+test("the sidebar and the top bar get the modules of each client and never its usage counts", async () => {
+  read.clients = { data: [{ ...acme, id: 3, name: "Acme" }], error: null };
+  read.entitlements = new Map([[3, { ...noEntitlements(3), all: true, usage: { ai_messages: { used: 1234, included: 4321 }, ai_voice_minutes: { used: 7, included: null } } }]]);
+  const tree = await AppLayout({ children: "page" });
+  for (const props of [find(tree, AppSidebar)?.props, find(tree, TopBar)?.props]) {
+    const listed = props?.clients as SidebarClient[];
+    expect(listed[0]!.entitlements).toEqual({ all: true, modules: ["crm", "automations"] });
+    expect(Object.keys(listed[0]!.entitlements!).sort()).toEqual(["all", "modules"]);
+    const sent = JSON.stringify(props);
+    for (const leak of ["usage", "1234", "4321", "ai_messages"]) expect(sent).not.toContain(leak);
+  }
+});
+
+// A load that throws must not take the shell down (error.tsx cannot catch it); the clients stay, with no entitlements.
+test("a failed entitlements read leaves the sidebar with core client items only", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  read.clients = { data: [{ ...acme, id: 3, name: "Acme" }], error: null };
+  read.entitlementsFail = true;
+  const tree = await AppLayout({ children: "page" });
+  const listed = find(tree, AppSidebar)?.props.clients as SidebarClient[];
+  expect(listed.map((client) => client.id)).toEqual([3]);
+  expect(listed[0]!.entitlements).toBeUndefined();
+  expect(find(tree, TopBar)?.props.clients).toEqual(listed);
+  const items = [{ label: "Contacts" }, { label: "Lenders", module: "lender_hub" as const }];
+  expect(clientNav(items, listed[0]).map((item) => item.label)).toEqual(["Contacts"]);
+  expect(log).toHaveBeenCalledOnce();
+  expect(log).toHaveBeenCalledWith("could not load the plans of the listed clients", { code: "Error" });
+  expect(JSON.stringify(log.mock.calls)).not.toContain("boom");
 });

@@ -1,16 +1,33 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import type { FormEvent } from "react";
+import { type FormEvent, useState } from "react";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { useSubmit } from "@/components/use-submit";
 import { Button } from "@/components/ui/button";
 import { createClientWithPack } from "@/lib/actions/clients";
+import type { PlanKey } from "@/lib/proposals/offer";
 
-// `pack`: the option chosen at first ("" for none); the page passes only a value from `packs`.
-export function NewClientForm({ packs, timeZones, pack = "" }: { packs: { value: string; label: string }[]; timeZones: string[]; pack?: string }) {
+// `pack`: the option chosen at first ("" for none); the page passes only a value from `packs`. `plan` is the plan chosen at first, one of
+// `plans` (the saved names). A pack marked `internal` makes Trifecta's own account, which has no plan: the plan choice is replaced by a line
+// saying so, and the action decides the same from the stored pack.
+export function NewClientForm({
+  packs,
+  plans,
+  timeZones,
+  pack = "",
+  plan = "starter",
+}: {
+  packs: { value: string; label: string; internal: boolean }[];
+  plans: { key: PlanKey; name: string }[];
+  timeZones: string[];
+  pack?: string;
+  plan?: PlanKey;
+}) {
   const router = useRouter();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const [chosen, setChosen] = useState(pack);
+  const internal = packs.find((p) => p.value === chosen)?.internal === true;
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -25,10 +42,13 @@ export function NewClientForm({ packs, timeZones, pack = "" }: { packs: { value:
           location: { name: text("location.name"), address: text("location.address"), phone: text("location.phone") },
           packKey,
           packVersion: Number(packVersion),
+          planKey: text("planKey") as PlanKey, // the action refuses anything but the three
         }),
       true,
     );
-    if (created) router.push(`/clients/${created.clientId}/contacts`);
+    if (!created) return;
+    // A client whose plan was not set goes to its Plan tab, which says why (see NEW_CLIENT_NOTICES): the action's choice, not this form's.
+    router.push(created.planSet ? `/clients/${created.clientId}/contacts` : `/clients/${created.clientId}/settings/plan?notice=${created.outcome}`);
   }
 
   return (
@@ -56,7 +76,14 @@ export function NewClientForm({ packs, timeZones, pack = "" }: { packs: { value:
           error={fieldErrors["location.phone"]}
         />
       </fieldset>
-      <SelectField label="Industry pack (required)" id="packKey" required defaultValue={pack} error={fieldErrors.packKey ?? fieldErrors.packVersion}>
+      <SelectField
+        label="Industry pack (required)"
+        id="packKey"
+        required
+        value={chosen}
+        onChange={(event) => setChosen(event.target.value)}
+        error={fieldErrors.packKey ?? fieldErrors.packVersion}
+      >
         <option value="" disabled>
           Choose a pack
         </option>
@@ -66,6 +93,19 @@ export function NewClientForm({ packs, timeZones, pack = "" }: { packs: { value:
           </option>
         ))}
       </SelectField>
+      {/* Kept in the form, only hidden, for an internal pack: its value is sent and ignored there, and returns when another pack is chosen. */}
+      <div hidden={internal}>
+        <SelectField label="Plan (required)" id="planKey" required defaultValue={plan} error={fieldErrors.planKey}>
+          {plans.map((p) => (
+            <option key={p.key} value={p.key}>
+              {p.name}
+            </option>
+          ))}
+        </SelectField>
+      </div>
+      <div role="status" className="text-sm empty:sr-only">
+        {internal && "Trifecta's own account: every module, no plan fee."}
+      </div>
       <FormError id="form-error" message={error} />
       <div>
         <Button type="submit" disabled={busy}>

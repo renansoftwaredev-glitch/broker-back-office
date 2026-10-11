@@ -2,11 +2,13 @@ import { notFound } from "next/navigation";
 import { Section } from "@/components/contact-sections";
 import { BrokerProfileForm } from "@/components/funding/broker-profile-form";
 import { VaultPanel } from "@/components/funding/vault-panel";
-import { getClient, getClientPowers, parseId } from "@/lib/data/load";
+import { NotInPlan } from "@/components/not-in-plan";
+import { canManageBilling, getClient, getClientPowers, getMemberRoles, parseId } from "@/lib/data/load";
 import { loadBroker } from "@/lib/data/lenders";
 import { getClientTeam } from "@/lib/data/team";
 import { formatPhone } from "@/lib/format";
 import { figureWords, referenceTexts } from "@/lib/funding/lenders";
+import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
 import { type ValueKind, type VaultClass, vaultActor } from "@/lib/vault/files";
@@ -16,9 +18,11 @@ export const metadata = { title: "Broker profile" };
 // Trifecta Funding's own broker profile (Funding Task 22, spec §5.2), entered once per funding client: the details lenders' programs ask
 // for, the figures computed from the records here (never typed), and in the vault the EIN, the owner's date of birth and SSN (contact_id
 // null, shown masked) and the broker kit (insurance certificate, W-9, voided check, ID copy). Funding clients only; any other gets a 404.
+// The lender hub must be on the client's plan (plans spec §9.4): otherwise the locked page.
 export default async function BrokerProfilePage({ params }: PageProps<"/clients/[clientId]/funding/profile">) {
   const client = await getClient(parseId((await params).clientId));
   if (client.pack_key !== "funding") notFound();
+  if (!(await moduleOn(client.id, "lender_hub"))) return <NotInPlan clientId={client.id} canChange={canManageBilling(await getMemberRoles(), client.agency_id)} />;
   const supabase = await createServerSupabase();
   const [powers, team, broker] = await Promise.all([
     getClientPowers(client.id),

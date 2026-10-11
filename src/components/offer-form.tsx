@@ -10,10 +10,11 @@ import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { saveAgencyOffer } from "@/lib/actions/offer";
 import { toCents } from "@/lib/money";
+import { AI_TIERS, DEFAULT_SETUP, isCore, USAGE_METRIC_KEYS, USAGE_METRICS, type AiTier } from "@/lib/plans/setup";
 import { planOption } from "@/lib/proposals/build";
 import { typedCents } from "@/lib/proposals/figure";
 import { isLive, MODULE_KEYS, MODULES, type ModuleKey, moduleStatusText } from "@/lib/proposals/modules";
-import { MAX_FAQ, MAX_GROUPS, MAX_LINES, NO_PROMISES, OFFER_HELP, type OfferFormValues, type OfferPlan, PLAN_KEYS, type PlanKey, usdExact } from "@/lib/proposals/offer";
+import { MAX_FAQ, MAX_GROUPS, MAX_LINES, NO_PROMISES, OFFER_HELP, type OfferFormValues, type OfferPlan, PLAN_KEYS, type PlanKey, SERVICE_KEYS, type ServiceKey, usdExact } from "@/lib/proposals/offer";
 import { addDays } from "@/lib/time";
 
 type Values = OfferFormValues;
@@ -24,6 +25,26 @@ type Faq = Values["faq"][number];
 
 const PLAN_NAMES: Record<PlanKey, string> = { starter: "Starter", growth: "Growth", complete: "Complete" };
 const MONEY_HINT = "Dollars, for example 497 or 497.50";
+
+const SERVICE_LABELS: Record<ServiceKey, string> = {
+  connection: "Outside software connection, each system",
+  gated_connection: "Connection to a gated system",
+  content_service: "Content done for you",
+};
+// The modules a plan or an AI tier can include (every one but the core), and the core ones, in registry order.
+const OPTIONAL_MODULES = MODULE_KEYS.filter((key) => !isCore(key));
+const CORE_MODULES = MODULE_KEYS.filter(isCore);
+// A module's name, with "(Coming soon)" when it is not live yet.
+const withSoon = (key: ModuleKey): string => (MODULES[key].status === "planned" ? `${MODULES[key].name} (Coming soon)` : MODULES[key].name);
+// Ticks or unticks `key` in a list of the draft, keeping it sorted like the defaults.
+function toggle(list: string[], key: string, on: boolean) {
+  const at = list.indexOf(key);
+  if (on && at === -1) {
+    list.push(key);
+    list.sort();
+  } else if (!on && at !== -1) list.splice(at, 1);
+}
+const blankPrice = () => ({ monthly: "", setup: "" });
 
 const blankLine = (): Line => ({ module: "crm", title: "", what: "", why: "", monthly: "" });
 const blankGroup = (): Group => ({ title: "", lines: [blankLine()] });
@@ -126,6 +147,42 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
       edit((draft) => set(draft, text));
     },
   });
+
+  // The name an AI tier shows as it is typed, so the select and the card's legend follow the Display name field.
+  const tierName = (tier: AiTier) => form.ai[tier].name.trim() || DEFAULT_SETUP.ai[tier].name;
+  // A box for every module a plan or an AI tier can include; `core` also lists the core modules as text. The error of the whole list
+  // (id `<id>`) shows under it and is carried by the first box, which is where focus goes after a failed save.
+  function moduleChecks(id: string, legend: string, hint: string | null, list: (draft: Values) => string[], selected: string[], core: boolean) {
+    const error = fieldErrors[id];
+    const describedBy = [error ? `${id}-error` : undefined, hint ? `${id}-hint` : undefined].filter(Boolean).join(" ") || undefined;
+    return (
+      <fieldset aria-describedby={describedBy} className="flex min-w-0 flex-col gap-2">
+        <legend className="mb-1 text-sm font-medium">{legend}</legend>
+        {hint && <p id={`${id}-hint`} className="meta">{hint}</p>}
+        {core && CORE_MODULES.map((key) => <p key={key} className="min-h-6 text-sm">{`${MODULES[key].name}: Always included`}</p>)}
+        <div className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
+          {OPTIONAL_MODULES.map((key, i) => (
+            <label key={key} className="flex min-h-6 items-center gap-2 text-sm">
+              <input
+                id={`${id}.${key}`}
+                type="checkbox"
+                checked={selected.includes(key)}
+                aria-invalid={i === 0 && error ? true : undefined}
+                aria-describedby={i === 0 && error ? `${id}-error` : undefined}
+                onChange={(event) => {
+                  const on = event.target.checked;
+                  edit((draft) => toggle(list(draft), key, on));
+                }}
+                className="size-4 accent-primary"
+              />
+              {withSoon(key)}
+            </label>
+          ))}
+        </div>
+        <FormError id={`${id}-error`} message={error ?? null} />
+      </fieldset>
+    );
+  }
 
   // Each plan's line check is shown at once; screen readers hear it from a polite copy that follows about 800 ms after typing stops, so
   // they are not read every keystroke.
@@ -321,6 +378,13 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
                     </Button>
                   </div>
                 )}
+                {moduleChecks(`${at}.includes`, "What this plan includes", OFFER_HELP.includes, (d) => d.plans[key].includes, plan.includes, true)}
+                <SelectField label="AI tier included" hint={OFFER_HELP.aiTier} {...field(`${at}.ai_tier`, plan.ai_tier, (d, v) => { d.plans[key].ai_tier = v; })}>
+                  <option value="">None</option>
+                  {AI_TIERS.map((tier) => (
+                    <option key={tier} value={tier}>{tierName(tier)}</option>
+                  ))}
+                </SelectField>
               </Section>
               <section aria-labelledby={`${at}.preview`} className="flex min-w-0 flex-col gap-2 xl:sticky xl:top-4">
                 <h2 id={`${at}.preview`} className="text-sm font-medium">{`Preview: ${plan.name.trim() || PLAN_NAMES[key]} on a proposal`}</h2>
@@ -340,6 +404,61 @@ export function OfferForm({ agencyId, values, readOnly, today }: { agencyId: num
             </div>
           );
         })}
+        <Section legend="Add-ons" hint={OFFER_HELP.addonPrices}>
+          {OPTIONAL_MODULES.map((key) => {
+            // A module an AI tier includes is sold with the tier: the field stays editable so an old price can be cleared.
+            const withTier = AI_TIERS.some((tier) => form.ai[tier].includes.includes(key));
+            const at = `addon_prices.${key}`;
+            const price = form.addon_prices[key] ?? blankPrice();
+            // A module nobody has priced has no entry yet: the first edit makes it.
+            const entry = (d: Values) => (d.addon_prices[key] ??= blankPrice());
+            return (
+              <Row key={key} legend={withSoon(key)}>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <TextField label="Monthly price per location ($)" inputMode="decimal" autoComplete="off" hint={withTier ? "Comes with an AI tier. Only a setup fee can be set; clear this price." : undefined} {...field(`${at}.monthly`, price.monthly, (d, v) => { entry(d).monthly = v; })} />
+                  <TextField label="One-time setup fee ($)" inputMode="decimal" autoComplete="off" {...field(`${at}.setup`, price.setup, (d, v) => { entry(d).setup = v; })} />
+                </div>
+              </Row>
+            );
+          })}
+        </Section>
+        <Section legend="AI add-on" hint={OFFER_HELP.aiAddon}>
+          {AI_TIERS.map((tier) => {
+            const at = `ai.${tier}`;
+            const typed = form.ai[tier];
+            return (
+              <Row key={tier} legend={tierName(tier)}>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <TextField label="Display name" autoComplete="off" {...field(`${at}.name`, typed.name, (d, v) => { d.ai[tier].name = v; })} />
+                  <TextField label="Monthly, per location" inputMode="decimal" autoComplete="off" hint={MONEY_HINT} {...field(`${at}.monthly`, typed.monthly, (d, v) => { d.ai[tier].monthly = v; })} />
+                </div>
+                {moduleChecks(`${at}.includes`, "Includes", null, (d) => d.ai[tier].includes, typed.includes, false)}
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {USAGE_METRIC_KEYS.map((metric) => (
+                    <TextField
+                      key={metric}
+                      label={USAGE_METRICS[metric].label}
+                      inputMode="numeric"
+                      autoComplete="off"
+                      hint="A whole number per location each month. Leave blank for no cap."
+                      {...field(`${at}.caps.${metric}`, typed.caps[metric], (d, v) => { d.ai[tier].caps[metric] = v; })}
+                    />
+                  ))}
+                </div>
+              </Row>
+            );
+          })}
+        </Section>
+        <Section legend="Services" hint={OFFER_HELP.services}>
+          {SERVICE_KEYS.map((key) => (
+            <Row key={key} legend={SERVICE_LABELS[key]}>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <TextField label="Monthly price ($)" inputMode="decimal" autoComplete="off" {...field(`service_prices.${key}.monthly`, form.service_prices[key].monthly, (d, v) => { d.service_prices[key].monthly = v; })} />
+                <TextField label="Setup fee ($)" inputMode="decimal" autoComplete="off" {...field(`service_prices.${key}.setup`, form.service_prices[key].setup, (d, v) => { d.service_prices[key].setup = v; })} />
+              </div>
+            </Row>
+          ))}
+        </Section>
         <Section legend="Annual prepay" hint={OFFER_HELP.annual}>
           <TextField
             label="Annual prepay discount (%)"

@@ -2,13 +2,16 @@ import { notFound } from "next/navigation";
 import { NewClientForm } from "@/components/new-client-form";
 import { canManageBilling, getMemberRoles, rows } from "@/lib/data/load";
 import { HELD_PACKS } from "@/lib/packs/schema";
+import { loadOffer } from "@/lib/proposals/load";
+import { DEFAULT_OFFER, PLAN_KEYS } from "@/lib/proposals/offer";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "New client" };
 
 export default async function NewClientPage({ searchParams }: PageProps<"/clients/new">) {
   // Only owners and admins create clients (the database refuses anyone else); staff get a 404, as the link is not shown to them.
-  if (!canManageBilling(await getMemberRoles())) notFound();
+  const admin = (await getMemberRoles()).find((member) => canManageBilling([member]));
+  if (!admin) notFound();
   const supabase = await createServerSupabase();
   // Highest version first, so the first row seen for a key is its latest version.
   const all = rows(
@@ -21,11 +24,17 @@ export default async function NewClientPage({ searchParams }: PageProps<"/client
   // FR33: internal packs stay on offer here (Trifecta's own clients are set up from them), marked as such.
   const packs = [...latest.values()]
     .sort((a, b) => a.name.localeCompare(b.name))
-    .map((p) => ({ value: `${p.key}@${p.version}`, label: p.internal === true ? `${p.name} (internal)` : p.name }));
+    .map((p) => ({ value: `${p.key}@${p.version}`, label: p.internal === true ? `${p.name} (internal)` : p.name, internal: p.internal === true }));
   // `?pack=<key>` (a pack page's "Use this setup") preselects that pack's newest version, only when the key is one this form offers; any
   // other value is ignored, so the URL never chooses anything the list does not hold.
   const asked = (await searchParams).pack;
   const preset = typeof asked === "string" ? latest.get(asked) : undefined;
+  // The three plans by the names the agency saved (the launch names without a readable offer). `?plan=<key>` follows the same rule as
+  // `?pack=`: only one of the three preselects it, anything else is ignored and Starter stays chosen.
+  const offer = (await loadOffer(supabase, admin.agency_id)) ?? DEFAULT_OFFER;
+  const plans = PLAN_KEYS.map((key) => ({ key, name: offer.plans[key].name }));
+  const askedPlan = (await searchParams).plan;
+  const plan = PLAN_KEYS.find((key) => key === askedPlan);
 
   // The same list the create action accepts (see timeZone in lib/actions/common.ts).
   const timeZones = [...Intl.supportedValuesOf("timeZone"), "UTC"];
@@ -33,7 +42,7 @@ export default async function NewClientPage({ searchParams }: PageProps<"/client
     <div className="flex max-w-xl flex-col gap-6">
       <h1 className="page-title">New client</h1>
       <div className="card p-6">
-        <NewClientForm packs={packs} timeZones={timeZones} pack={preset ? `${preset.key}@${preset.version}` : ""} />
+        <NewClientForm packs={packs} plans={plans} timeZones={timeZones} pack={preset ? `${preset.key}@${preset.version}` : ""} plan={plan} />
       </div>
     </div>
   );

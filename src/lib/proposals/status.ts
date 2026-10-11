@@ -1,4 +1,5 @@
 // The one-line status of a deal's proposal on the deal page (spec §3).
+import { PLAN_KEYS, type PlanKey } from "./offer";
 
 export type ProposalSummary = {
   versions: { version: number; sent_at: string; valid_until: string }[];
@@ -31,4 +32,14 @@ export function proposalStatus(p: ProposalSummary | null, timeZone: string, now:
   const link = p.link_revoked_at ? "; link turned off" : p.link_expires_at && Date.parse(p.link_expires_at) <= now.getTime() ? "; link expired" : "";
   const { sent, until } = versionDays(latest, timeZone);
   return `Sent v${latest.version} ${sent}, valid until ${until}; ${visits}${link}`;
+}
+
+// The plans a sent proposal can be accepted on, in the order the deal page offers them (PL13): Option A's plan from the latest sent version,
+// which is what the prospect was shown (the draft may have changed since), then Starter (Option B). `option_a` is that version's stored
+// Option A key. When the latest version names none of the three plans (a send without options, a snapshot that does not read), or
+// nothing was sent, only Starter is offered.
+export function acceptPlanKeys(versions: { version: number; option_a: string | null }[]): PlanKey[] {
+  const latest = versions.reduce<(typeof versions)[number] | null>((top, v) => (top && top.version > v.version ? top : v), null);
+  const a = PLAN_KEYS.find((key) => key === latest?.option_a);
+  return a && a !== "starter" ? [a, "starter"] : ["starter"];
 }

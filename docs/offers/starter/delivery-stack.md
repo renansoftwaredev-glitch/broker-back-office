@@ -1,8 +1,18 @@
 # Delivery stack: how to deliver Starter now
 
-**Recommendation: GoHighLevel Voice AI + Conversation AI on the AI Employee Unlimited plan ($97 per sub-account per month), one sub-account per client location.** Keep Retell AI as the fallback voice engine if GHL Voice AI fails the test-call checklist. Do not use Vapi for Starter.
+## 0. Delivery options (updated 2026-10-10, approved with [pricing.md](../pricing.md))
 
-Cost to deliver a typical 5-truck shop: **about $165 per location per month** → **about 67% gross margin at $497** (about 57% after one hour of Renan's support time a month) [computed below].
+**Trifecta has no GoHighLevel (GHL) agency account.** An earlier version of this file assumed one (a shared agency plan, the AI Employee and phone usage on Trifecta's bill). Every client is delivered one of three ways ([pricing.md §6](../pricing.md)):
+
+| Option | Client pays Trifecta | Client also pays | Use when |
+|---|---|---|---|
+| **A. Trifecta CRM** | Starter $497/mo + setup (AI Plus included; AI Pro $47 more) | its own Twilio (about $31/mo for a 5-truck shop) and its own card processor | the modules the client needs are live in our app; today only the CRM is, so A waits module by module |
+| **B. The client's own GHL account** (we build and maintain inside it) | a one-time build ($997–$5,997 by scope; $1,497 at Starter level) + an optional care plan ($297 or $697/mo) | GHL directly: its plan ($97/mo Starter holds one business), AI Employee ($50 or $97), phone and email usage | **today's way to deliver this offer**; the client already runs on GHL, wants to own the platform, or needs a feature we have not shipped |
+| **C. Services only** | each service on its own, for example the receptionist at $297/mo + $997 setup | its own tools | the client will not leave its system of record, or needs one fix |
+
+**Recommendation for Starter today: option B,** with GoHighLevel Voice AI + Conversation AI on the client's own AI Employee Unlimited plan ($97 a month, paid by the client to GHL). Keep Retell AI as the fallback voice engine if GHL Voice AI fails the test-call checklist. Do not use Vapi for Starter. Under B, Trifecta's cost is people time only: builds run at a 50% margin and care plans at 54–55% ([pricing.md §6](../pricing.md)).
+
+What the client pays GHL for a typical 5-truck shop under option B: about **$232 a month** ($97 plan + $97 AI Employee + about $38 of phone, text, A2P and Zapier usage) [computed from §5, with the client's own $97 plan in place of the agency-plan share], plus our care plan if it takes one.
 
 Every number is labeled: a link = sourced, **[assumption]** = chosen input, **[computed]** = arithmetic. Prices checked by WebFetch on October 7, 2026 unless noted.
 
@@ -25,7 +35,7 @@ Every number is labeled: a link = sourced, **[assumption]** = chosen input, **[c
 |---|---|---|---|
 | AI voice cost per minute | **$0 extra on AI Employee Unlimited** ($97/mo per sub-account, "Unlimited Voice AI (inbound, outbound, and widget)", fair use) ([HighLevel AI pricing](https://help.gohighlevel.com/support/solutions/articles/155000006652), Sept 28, 2026). Pay-per-use without the plan: engine $0.045 + TTS $0.015–$0.170 + LLM tokens (same source) | $0.055 infra + $0.045 LLM (GPT-4.1) + $0.015 TTS + $0.015 Twilio = **$0.13/min** ([Retell pricing](https://www.retellai.com/pricing)). LLM ranges $0.0016 (GPT-5 nano) to $0.16 | $0.05 hosting + $0.0095–$0.0099 STT + $0.0077–$0.0452 LLM + $0.0146–$0.0238 TTS + $0–$0.014 telephony. Vapi's own estimate: **$82–$129 per 1,000 min** ([Vapi pricing](https://vapi.ai/pricing)) |
 | Phone line cost | Local number $1.15/mo; inbound $0.01165/min (includes forwarding leg); outbound $0.0166/min; recording $0.0025/min ([LC Phone pricing](https://help.gohighlevel.com/support/solutions/articles/48001223556), Sept 29, 2026). "Phone System charges still apply to all phone calls regardless of plan" ([HighLevel AI pricing](https://help.gohighlevel.com/support/solutions/articles/155000006652)) | Number $2/mo; Twilio included in the $0.13 above ([Retell pricing](https://www.retellai.com/pricing)) | Vapi numbers free on the telephony line; Twilio $0.014/min; Telnyx $0.0055/min ([Vapi pricing](https://vapi.ai/pricing)) |
-| Fixed fees | AI Employee $97/sub-account (or $50 with 100 voice minutes) ([GHL pricing](https://www.gohighlevel.com/pricing)) + Renan's agency plan | None; 20 concurrent calls free, then $8/concurrency/mo ([Retell pricing](https://www.retellai.com/pricing)) | Core $29/mo (10 concurrent calls, 5 numbers); Pro $999/mo minimum ([Vapi pricing](https://vapi.ai/pricing)) |
+| Fixed fees | AI Employee $97/sub-account (or $50 with 100 voice minutes) ([GHL pricing](https://www.gohighlevel.com/pricing)) + the client's own GHL plan ($97 Starter), all paid by the client | None; 20 concurrent calls free, then $8/concurrency/mo ([Retell pricing](https://www.retellai.com/pricing)) | Core $29/mo (10 concurrent calls, 5 numbers); Pro $999/mo minimum ([Vapi pricing](https://vapi.ai/pricing)) |
 | Setup effort per client | **Lowest.** Agent, SMS, workflows, calendar and A2P registration live in one sub-account. Voice AI agents, Conversation AI, workflows and calendars all copy over in a snapshot ([Snapshots overview](https://help.gohighlevel.com/support/solutions/articles/48000982511-snapshots-overview)), so the second client is mostly fill-in [assumption: 4–6 hours per client after the first] | Medium. Build the agent in Retell, connect it to GHL with Retell's native GHL integration ([Retell integrations](https://www.retellai.com/integrations)), and still run texts in GHL. Two systems to maintain | Highest. API-first; you configure tools, destinations and webhooks yourself ([Vapi transfer docs](https://docs.vapi.ai/call-forwarding)). Fits a developer, not a one-person sales-led agency |
 | Call transfer | Yes: "transfer calls to human agents based on specific conditions you define" ([GHL Voice AI overview](https://help.gohighlevel.com/support/solutions/articles/155000003911), Sept 17, 2026). Warm transfer and transfer to an outside cell number **not confirmed: test it** | **Best documented.** Cold, warm, and "agentic warm" transfer; private whisper message to the tech; dynamic numbers ([Retell transfer docs](https://docs.retellai.com/build/single-multi-prompt/transfer-call)) | Blind (default) and several warm modes; phone numbers or SIP ([Vapi transfer docs](https://docs.vapi.ai/call-forwarding)) |
 | Booking: Google Calendar | GHL calendars, with the "Appointment Booking" action in the call ([GHL Voice AI overview](https://help.gohighlevel.com/support/solutions/articles/155000003911)). Two-way Google Calendar sync is a GHL calendar feature **[assumption: verify in the account]** | Cal.com and Calendly native; Google through those ([Retell integrations](https://www.retellai.com/integrations)) | Native Google Calendar tool: check availability, create event ([Vapi Google Calendar](https://docs.vapi.ai/tools/google-calendar)) |
@@ -38,8 +48,8 @@ Every number is labeled: a link = sourced, **[assumption]** = chosen input, **[c
 ## 3. Why GHL wins for Starter now
 
 1. **Same cost at typical volume, flat at peak.** At 800 AI minutes a month, GHL and Retell cost within $2 of each other. In a heat wave at 1,600 minutes, GHL rises about $11 and Retell about $104 [computed in §5].
-2. **One system.** Voice, text-back, web-form reply, calendar, contacts, A2P registration and logs are in one sub-account. Renan already has the agency account.
-3. **Copy, not rebuild.** One "HVAC/Plumbing Starter" snapshot carries the agent, Conversation AI bot, workflows and calendar to each new client.
+2. **One system.** Voice, text-back, web-form reply, calendar, contacts, A2P registration and logs are in one account, the client's own.
+3. **Built by hand, from a written recipe.** Snapshots need an agency account, which Trifecta does not have, so each client's agent, Conversation AI bot, workflows and calendar are built inside its account from our written recipe; builds take about 25% more hours than in our own app ([pricing.md §6](../pricing.md)).
 4. **Lowest skill needed.** No code. Renan's time goes to selling.
 
 **When to switch a client to Retell:** if GHL Voice AI fails any of these in testing: the live transfer to the on-call cell, the caller ID shown to the tech, response delay that makes callers talk over the AI [assumption: more than about 1.5 seconds], or reading back addresses correctly. Retell connects to the same GHL sub-account, so only the voice part changes.
@@ -57,6 +67,8 @@ Every number is labeled: a link = sourced, **[assumption]** = chosen input, **[c
 **The gap in the default setup:** a caller who hangs up while the shop's own phones are still ringing never reaches GHL, so no text-back. The fix, when the owner agrees, is to publish the GHL number as the main number on the website, Google Business Profile and ads, and let GHL ring the shop first. That also gives a true answer rate for every call. Whether GHL can ring the team first and then hand to Voice AI is **not confirmed: test it** before offering it. Treat this as a month-2 step, since changing the listed number has local-search side effects [assumption].
 
 ## 5. Cost of goods per client per month
+
+**Read this first (2026-10-10):** this section was written for a Trifecta GHL agency account, which does not exist. Under option B the client pays every GHL line below itself, with its own $97 plan in place of the "Agency plan share" line (about $232 a month for this shop [computed]); Trifecta pays none of it, and its own cost is people time ([pricing.md §6](../pricing.md)). The "margin at $497" lines below no longer apply; they are kept for the volume and per-minute comparisons.
 
 **Typical shop (5-truck HVAC), all assumptions:**
 
@@ -115,9 +127,9 @@ One-time costs per client, paid from the $497 setup: A2P brand + first campaign 
 - Check concurrent-call limits before peak season. Retell: 20 free; Vapi Core: 10 ([Retell](https://www.retellai.com/pricing); [Vapi](https://vapi.ai/pricing)). The GHL limit was not found; **ask GHL support**.
 - Keep the Retell fallback agent built for the snapshot's script, so a switch takes hours, not days.
 
-## 7. Verify in Renan's GHL account before the first sale
+## 7. Verify in the client's GHL account before its build
 
-- [ ] Which agency plan Renan is on. Starter ($97) allows only 3 sub-accounts; Unlimited ($297) rebills phone and email at cost; Agency Pro ($497) allows rebilling with markup ([GHL pricing](https://www.gohighlevel.com/pricing)).
+- [ ] Which GHL plan the client is on. Starter ($97) holds 3 accounts, enough for one business ([GHL pricing](https://www.gohighlevel.com/pricing)); the client pays it directly.
 - [ ] AI Employee Unlimited can be bought per sub-account and covers Voice AI minutes as the help article says.
 - [ ] Voice AI can transfer to an outside cell number and shows the caller's number to the tech.
 - [ ] Two-way Google Calendar sync on a GHL calendar.

@@ -19,7 +19,8 @@ type Opened = { document_id: number; class: VaultClass; storage_path: string; wr
 // "opened"), and only then the browser gets a 60-second URL of the sealed file, its data key, the context it was sealed under and the
 // figures, which the page shows after the disclosure (fix round 1: M1, M10; fix round 2, N1: nothing that fails logs an open). "choose": the client's choice once, with the
 // browser's user agent (link_offer_choice); acceptance itself happens with the lender. A refusal the client can act on is answered in the page's words (400);
-// every other refusal, a dead link and a body that is not one of these is Not found.
+// every other refusal, a dead link and a body that is not one of these is Not found. PL001 (the client's plan has no lender hub, ruling PL17)
+// is Not found too: the page lists no offer then.
 export async function POST(request: Request, { params }: RouteContext<"/d/[token]/offers">) {
   if (!smallBody(request)) return linkNotFound(); // before anything is read or looked up
   const { token } = await params;
@@ -29,7 +30,7 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     if (input.data.action === "disclosure") {
       const args = { p_token_hash: tokenHash(token), p_offer_id: input.data.offerId };
       const { data, error } = await db.rpc("link_disclosure_key", args);
-      if (error?.code === "22023") return linkNotFound();
+      if (error?.code === "22023" || error?.code === "PL001") return linkNotFound();
       if (error) throw Object.assign(new Error("Could not read a disclosure"), { code: error.code });
       const opened = data as Opened;
       const key = await openDataKey(fromBase64(opened.wrapped_key), opened.kek_version);
@@ -49,7 +50,7 @@ export async function POST(request: Request, { params }: RouteContext<"/d/[token
     });
     if (error?.code === "22023" && error.message === "Open the disclosure first.") return linkReply({ error: LINK_COPY.choiceFirst }, 400);
     if (error?.code === "22023" && error.message === "This offer's choice is already recorded.") return linkReply({ error: LINK_COPY.choiceOnce }, 400);
-    if (error?.code === "22023") return linkNotFound();
+    if (error?.code === "22023" || error?.code === "PL001") return linkNotFound();
     if (error) throw Object.assign(new Error("Could not record a choice"), { code: error.code });
     return linkReply({ ok: true });
   });

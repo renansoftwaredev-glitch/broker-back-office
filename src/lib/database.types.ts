@@ -91,14 +91,14 @@ isOneToOne: false
                   ]
                 },"agency_offer": {
                   Row: {
-                    "agency_id": number,"annual_discount_bp": number,"created_at": string,"faq": NonNullable<Json>,"guarantee": NonNullable<Json>,"plans": NonNullable<Json>,"terms": NonNullable<Json>,"updated_at": string,"updated_by": string | null
+                    "addons": NonNullable<Json>,"agency_id": number,"annual_discount_bp": number,"created_at": string,"faq": NonNullable<Json>,"guarantee": NonNullable<Json>,"plans": NonNullable<Json>,"terms": NonNullable<Json>,"updated_at": string,"updated_by": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "agency_id": number,"annual_discount_bp"?: number,"created_at"?: string,"faq"?: NonNullable<Json>,"guarantee"?: NonNullable<Json>,"plans"?: NonNullable<Json>,"terms"?: NonNullable<Json>,"updated_at"?: string,"updated_by"?: string | null
+                    "addons"?: NonNullable<Json>,"agency_id": number,"annual_discount_bp"?: number,"created_at"?: string,"faq"?: NonNullable<Json>,"guarantee"?: NonNullable<Json>,"plans"?: NonNullable<Json>,"terms"?: NonNullable<Json>,"updated_at"?: string,"updated_by"?: string | null
                   }
                   Update: {
-                    "agency_id"?: number,"annual_discount_bp"?: number,"created_at"?: string,"faq"?: NonNullable<Json>,"guarantee"?: NonNullable<Json>,"plans"?: NonNullable<Json>,"terms"?: NonNullable<Json>,"updated_at"?: string,"updated_by"?: string | null
+                    "addons"?: NonNullable<Json>,"agency_id"?: number,"annual_discount_bp"?: number,"created_at"?: string,"faq"?: NonNullable<Json>,"guarantee"?: NonNullable<Json>,"plans"?: NonNullable<Json>,"terms"?: NonNullable<Json>,"updated_at"?: string,"updated_by"?: string | null
                   }
                   Relationships: [
                     {
@@ -321,6 +321,26 @@ isOneToOne: false
       foreignKeyName: "client_grants_client_id_fkey"
       columns: ["client_id"]
 isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"client_plans": {
+                  Row: {
+                    "addons": (string)[],"ai_tier": string | null,"client_id": number,"created_at": string,"internal": boolean,"plan_key": string | null,"updated_at": string,"updated_by": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "addons"?: (string)[],"ai_tier"?: string | null,"client_id": number,"created_at"?: string,"internal"?: boolean,"plan_key"?: string | null,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Update: {
+                    "addons"?: (string)[],"ai_tier"?: string | null,"client_id"?: number,"created_at"?: string,"internal"?: boolean,"plan_key"?: string | null,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "client_plans_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: true
       referencedRelation: "clients"
       referencedColumns: ["id"]
     }
@@ -1515,6 +1535,26 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
+                },"usage_counters": {
+                  Row: {
+                    "client_id": number,"created_at": string,"metric": string,"month": string,"updated_at": string,"used": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"metric": string,"month": string,"updated_at"?: string,"used"?: number
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"metric"?: string,"month"?: string,"updated_at"?: string,"used"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "usage_counters_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"vault_access_log": {
                   Row: {
                     "action": string,"client_id": number,"created_at": string,"id": number,"item_id": number,"item_kind": string,"reason": string | null,"reason_text": string | null,"refusal": string | null,"updated_at": string,"user_id": string | null
@@ -1707,8 +1747,22 @@ isOneToOne: false
 "client_closed_until":
 { Args: { "p_at": string,"p_client_id": number }; Returns: string
                            },
+"client_entitlements":
+{ Args: { "p_client_ids": (number)[] }; Returns: {
+              "all_modules": boolean,"client_id": number,"modules": (string)[],"usage": Json
+            }[]
+                           },
 "client_fee_default_set":
 { Args: { "p_client_id": number,"p_fee_bp": number }; Returns: undefined
+                           },
+"client_internal_set":
+{ Args: { "p_client_id": number,"p_internal": boolean }; Returns: undefined
+                           },
+"client_module_on":
+{ Args: { "p_client_id": number,"p_module": string }; Returns: boolean
+                           },
+"client_plan_set":
+{ Args: { "p_addons": (string)[],"p_ai_tier": string,"p_client_id": number,"p_plan_key": string,"p_use_plan_fee": boolean }; Returns: boolean
                            },
 "client_powers":
 { Args: { "p_client_id": number }; Returns: {
@@ -1986,6 +2040,9 @@ isOneToOne: false
                            },
 "sync_update_contact":
 { Args: { "p_changes": Json,"p_client_id": number,"p_contact_id": number }; Returns: undefined
+                           },
+"usage_take":
+{ Args: { "p_always"?: boolean,"p_client_id": number,"p_metric": string,"p_qty": number }; Returns: string
                            },
 "vault_access_page":
 { Args: { "p_client_id": number,"p_limit": number,"p_offset": number }; Returns: {

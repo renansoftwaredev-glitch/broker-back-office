@@ -49,3 +49,26 @@ test("no row yet, or a row that passes: no notice", async () => {
   expect(text(tree)).not.toContain(NOTICE);
   expect(find(tree, OfferForm)?.props.values).toEqual(toOfferForm(offer));
 });
+
+const SAVE_FIRST = "Save your plans and prices first. Nothing is saved yet, so the launch prices are shown, and proposals with options cannot be sent until an owner saves them.";
+
+test("with no saved offer the page says to save first, and the intro says prices must be set and saved", async () => {
+  fake.ok("agency_offer.select", null);
+  const none = text(await OfferPage());
+  expect(none).toContain(SAVE_FIRST);
+  expect(none).toContain("the booking link and reply email are set and saved;");
+  // An admin reads the same words; a saved offer, or one that does not read (it has its own notice), shows no such line.
+  roles.list = [{ agency_id: 1, role: "admin" }];
+  expect(text(await OfferPage())).toContain(SAVE_FIRST);
+  fake.ok("agency_offer.select", offer);
+  expect(text(await OfferPage())).not.toContain(SAVE_FIRST);
+  fake.ok("agency_offer.select", { ...offer, faq: "nope" });
+  expect(text(await OfferPage())).not.toContain(SAVE_FIRST);
+});
+
+test("a saved offer's add-ons reach the form", async () => {
+  fake.ok("agency_offer.select", { ...offer, addons: { modules: { lender_hub: { monthly_cents: 9_700, setup_cents: 100 } }, ai: { unlimited: { name: "AI Max", caps: { ai_messages: null } } }, services: {} } });
+  const values = find(await OfferPage(), OfferForm)?.props.values as ReturnType<typeof toOfferForm>;
+  expect(values.addon_prices.lender_hub).toEqual({ monthly: "97.00", setup: "1.00" });
+  expect(values.ai.unlimited).toMatchObject({ name: "AI Max", caps: { ai_messages: "" } });
+});

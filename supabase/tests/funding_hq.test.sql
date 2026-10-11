@@ -51,6 +51,7 @@ insert into clients (agency_id, name, pack_key, timezone, status, created_at)
   from agencies a
   join (values ('A', case when extract(hour from now() at time zone 'UTC') >= 10 then 'Pacific/Kiritimati' else 'Pacific/Pago_Pago' end, 'active'),
                ('B', 'UTC', 'active'), ('Z', 'UTC', 'archived')) v (n, tz, st) on a.name = 'agency-1';
+insert into public.client_plans (client_id, internal) select id, true from public.clients on conflict (client_id) do update set internal = true;
 insert into client_assignments (agency_id, client_id, user_id)
   select agency_id, id, u.u::uuid from clients, (values ('44444444-4444-4444-4444-444444444444'), ('66666666-6666-6666-6666-666666666666')) u (u)
   where name = 'A';

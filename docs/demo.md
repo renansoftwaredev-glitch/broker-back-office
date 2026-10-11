@@ -37,7 +37,7 @@ The demo agency can stay in your local database while you work: `npm run test:e2
 
 - Every client name ends in "(Demo)".
 - People are made up. Emails are `@example.com`. Phone numbers are in the reserved fictional range 555-0100 to 555-0199 under real area codes (for example +1 312 555 0123). libphonenumber accepts them as valid, so they pass the app's phone check.
-- Every price and value is sample data, picked near the pack's own ROI inputs (average repair, replacement system, plan price, fee per retained client) or the sales kit's tiers (Starter $497 + $1,500, Growth $1,497 + $2,500, Complete $2,997 + $5,000). The comments in `scripts/demo-data.ts` say where each came from. They are not real contracts.
+- Every price and value is sample data, picked near the pack's own ROI inputs (average repair, replacement system, plan price, fee per retained client) or the plan prices. Those are the launch prices the demo agency saves (FR72: Starter $497 + a $497 setup fee, Growth $997 + $1,497, Complete $2,297 + $2,997): the clients' billing fees and the deal values in Trifecta (Demo)'s own pipeline (a plan's first year, the setup fee plus 12 months, or a renewal's 12 months) are computed from them, so the demo never shows two prices for one plan (see "Plans"). The comments in `scripts/demo-data.ts` say where each came from. They are not real contracts.
 - The packs hold no list of lead sources, so each client's sources (Google Ads, Referral, Storm canvassing, Cold email, and so on) are defined in `scripts/demo-data.ts`.
 - Each client is created through the same database function as the new-client form (`create_client_with_pack`, with the loaded pack's version, 1), called as the signed-in demo owner, so the pack's pipelines, fields, tags, segments and checklists are exactly what a real client gets.
 - The funding client's lenders are fictional and end in "(Demo)"; every criterion says "Demo data, not a real lender". Its people, businesses, amounts, offers, fees and commissions are made up too. The authorization texts are titled "(demo text)" and carry no counsel-reviewed date: they are not reviewed legal wording. Every vault document is the same one-page PDF reading "Demo placeholder", sealed with your local `VAULT_KEK_V1` as the app seals an upload. Nothing in it promises funding or approval.
@@ -56,6 +56,19 @@ All six have 24 to 30 contacts (some created this week by hand, some imported ea
 | Trifecta Funding (Demo) | Funding, New York | **The funding brokerage, end to end.** See "The funding client" below. 26 contacts, 24 deals. No billing record (Trifecta's own business), so HQ shows "No billing record" and one flag: "Funding files stuck". |
 
 On the Agency HQ page this adds up to one client with a payment problem, one renewal in the next 30 days, four clients needing attention, a monthly recurring revenue tile (sample fees), new leads this week and deals won this month.
+
+## Plans
+
+The seed saves the launch offer for the demo agency (`docs/offers/pricing.md`, FR72: Starter $497, Growth $997 and Complete $2,297 a month; AI Plus and AI Pro with their monthly caps) and puts each client on a plan through the Plan tab's own functions, so Plans and prices, the Plan tab and Billing show the launch prices. Each billed client's monthly fee on Billing is its plan's price. Open **Settings, Plan** as the owner (staff do not see that tab).
+
+| Client | Plan | Shows |
+| --- | --- | --- |
+| Northside Heating & Air (Demo) | Starter, with AI Plus | **The usage notice.** 1,275 of its 1,500 monthly AI messages are counted (85%), so its pages open with "Written replies and drafts: 1,275 of 1,500 used this month." Staff see it too (Northside is one of their two clients); Billing and the Plan tab show the figures to owners and admins. The count is a seeded meter reading, made in the month the demo is seeded: no AI feature runs in the demo, and the notice shows only in that month, so run `npm run demo:reset` before a demo after the 1st. |
+| Clearflow Plumbing (Demo) | Starter | A plain Starter client: AI Plus included, nothing counted yet, no notice. |
+| Summit Roofing (Demo) | Growth, no add-on | **The custom build on a plan**, with AI Pro. No add-on: the only live add-on today is the lender hub, which a roofer would not buy. |
+| Hartley & Cole Law (Demo) | Growth | A client still onboarding, on a plan from the start. |
+| Trifecta (Demo) | Own account | **The agency's own account, marked by the demo owner** (the go-live step of `docs/go-live.md`, done in the demo, PL14): the AI agency pack alone never makes an own account (PL6), so the seed marks it as the owner does on the Plan tab. Every module, no caps, no fee, and no billing record, so Agency HQ leaves it out of recurring revenue. |
+| Trifecta Funding (Demo) | Own account | **Trifecta's own business**: every module and no caps, no fee. Its lender pages are open because the lender hub is a module an own account has. |
 
 ## The funding client
 

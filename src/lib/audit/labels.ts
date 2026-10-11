@@ -3,9 +3,9 @@
 // ghl_connection_save (ghl.*), the client_grants trigger (grant.*), vault_legal_hold_set (vault.*), the authorization triggers
 // (authorization_text.*, authorization.*), the tradeline removal trigger (tradeline.*, tradeline_report.*), the incident register's trigger
 // (security_incident.*, read by owners only), lender_set_status (lender.*) and the money audit trigger on fees, commissions, commission
-// events, commission rules and the default client fee (money.*), the engine's workflow and run functions (workflow.*, runs.*), its webhook
-// endpoints (webhook.*) and its settings tables (closed days, sending rules). A code without a label (a later feature's) shows as the code
-// itself.
+// events, commission rules and the default client fee (money.*), client_plan_set, client_internal_set and the launch backfill (plan.*), the
+// engine's workflow and run functions (workflow.*, runs.*), its webhook endpoints (webhook.*) and its settings tables (closed days, sending
+// rules). A code without a label (a later feature's) shows as the code itself.
 const SETTINGS = {
   field_definitions: "a custom field",
   pipelines: "a pipeline",
@@ -65,6 +65,11 @@ export const AUDIT_LABELS: Record<string, string> = {
   "webhook.updated": "Changed a webhook",
   "webhook.rotated": "Made a new webhook secret",
   "webhook.deleted": "Deleted a webhook",
+  "plan.assigned": "Changed the plan",
+  "plan.addon_added": "Added an add-on",
+  "plan.addon_removed": "Removed an add-on",
+  "plan.ai_tier_set": "Changed the AI add-on",
+  "plan.internal_set": "Changed the own-account setting",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

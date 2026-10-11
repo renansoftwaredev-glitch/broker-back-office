@@ -4,12 +4,16 @@ import {
 } from "@/components/funding/hq-panels";
 import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
-import { type FundingFile, fundingTiles, type LenderStat, scorecardRows, stuckReasons, upkeepAlerts } from "@/lib/funding/hq";
+import { type FundingFile, fundingTiles, type LenderStat, scorecardRows, type StuckReason, stuckReasons, upkeepAlerts } from "@/lib/funding/hq";
 import { dayWords } from "@/lib/funding/lenders";
+import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { addDays, daysBetween, localDate } from "@/lib/time";
 
 export const metadata = { title: "Funding HQ" };
+
+// The stuck reasons that come from the lender hub's records: a submission with no decision, an overdue stip, an expiring offer.
+const LENDER_REASONS: StuckReason[] = ["no_decision", "stip", "offer_expiring"];
 
 // A funding client's Funding HQ (Funding Task 29, spec §9.3): the numbers, the stuck files, this year's funded files, the lender
 // scorecard, upkeep and, for owners and admins, vault alerts. Funding clients only; any other client gets a 404. Every figure is read
@@ -17,6 +21,9 @@ export const metadata = { title: "Funding HQ" };
 //  * The fee and commission figures are loaded only for holders of the money power (FR49), so nobody else's page or RSC payload can
 //    carry them, whatever the database would answer.
 //  * Vault alerts are loaded only for owners and admins (the log's own policy says the same).
+//  * Funding HQ is the funding pack's; its lender scorecard, the Upkeep panel (lenders and the broker profile's insurance), the commission
+//    tiles and the stuck reasons that come from submissions (no decision, a stip overdue, an offer expiring) are the lender hub's, read and
+//    shown only when the client's plan holds it (plans spec §9.4).
 // The generated types mark every column of the funding RPCs non-null; the rows are read as the hand-written types of hq.ts.
 export default async function FundingHqPage({ params }: PageProps<"/clients/[clientId]/funding">) {
   const client = await getClient(parseId((await params).clientId));
@@ -27,7 +34,7 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
   const yearStart = `${today.slice(0, 4)}-01-01`;
   const monthStart = `${today.slice(0, 7)}-01`;
   const supabase = await createServerSupabase();
-  const powers = await getClientPowers(id);
+  const [powers, lenderHub] = await Promise.all([getClientPowers(id), moduleOn(id, "lender_hub")]);
   const mine = { client_id: id };
 
   const [fileRows, statRows, profile, moneyRows, fees, commissions, bursts, team] = await Promise.all([
@@ -39,8 +46,8 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
       .rpc("funding_files", { p_client_id: id })
       .or(`stage_kind.eq.open,funded_on.gte.${yearStart},link_created_at.gte.${addDays(monthStart, -1)}`)
       .order("opportunity_id"),
-    supabase.rpc("funding_lender_stats", { p_client_id: id, p_from: yearStart, p_to: today }),
-    supabase.from("broker_profiles").select("insurance_expires_on").match(mine).maybeSingle(),
+    lenderHub ? supabase.rpc("funding_lender_stats", { p_client_id: id, p_from: yearStart, p_to: today }) : null,
+    lenderHub ? supabase.from("broker_profiles").select("insurance_expires_on").match(mine).maybeSingle() : null,
     powers.money ? supabase.rpc("funding_money_stats", { p_client_id: id, p_from: monthStart, p_to: today }) : null,
     powers.money ? supabase.from("deal_fees").select("id", { count: "exact", head: true }).match(mine) : null,
     powers.money ? supabase.from("commissions").select("id", { count: "exact", head: true }).match(mine) : null,
@@ -48,8 +55,8 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
     powers.admin ? getClientTeam(id) : [],
   ]);
   const files = rows(fileRows, "load the funding files") as FundingFile[];
-  const stats = rows(statRows, "load the lender figures") as unknown as LenderStat[]; // decline_codes is typed Json
-  const insurance = row(profile, "load the broker profile")?.insurance_expires_on ?? null;
+  const stats = statRows ? (rows(statRows, "load the lender figures") as unknown as LenderStat[]) : []; // decline_codes is typed Json
+  const insurance = profile ? (row(profile, "load the broker profile")?.insurance_expires_on ?? null) : null;
 
   let money: MoneyFigures | null = null;
   if (moneyRows && fees && commissions) {
@@ -60,7 +67,7 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
   }
 
   const stuck: StuckFile[] = files
-    .map((f) => ({ f, reasons: stuckReasons(f, now).map((r) => r.text) }))
+    .map((f) => ({ f, reasons: stuckReasons(f, now).flatMap((r) => (lenderHub || !LENDER_REASONS.includes(r.reason) ? [r.text] : [])) }))
     .filter(({ reasons }) => reasons.length > 0)
     .sort((a, b) => (a.f.entered_stage_at ?? "~").localeCompare(b.f.entered_stage_at ?? "~") || a.f.opportunity_id - b.f.opportunity_id) // oldest in its stage first
     .map(({ f, reasons }) => ({ id: f.opportunity_id, name: f.name, stage: f.stage_name, reasons }));
@@ -84,11 +91,11 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
         <p className="meta">As of {dayWords(today)}, in {client.name}&apos;s time zone.</p>
         {files.length === 1000 && <p className="meta">Showing the first 1,000 files; some may be missing.</p>}
       </div>
-      <FundingNumbers cells={numberCells(id, fundingTiles(files, today), money)} />
+      <FundingNumbers cells={numberCells(id, fundingTiles(files, today), money, lenderHub)} />
       <StuckFiles clientId={id} files={stuck} />
       <FundedFiles clientId={id} files={funded} />
-      <LenderScorecard clientId={id} rows={scorecardRows(stats)} period={`from ${dayWords(yearStart)} to ${dayWords(today)}`} />
-      <UpkeepList alerts={upkeepAlerts(stats, { insurance_expires_on: insurance }, today)} />
+      {lenderHub && <LenderScorecard clientId={id} rows={scorecardRows(stats)} period={`from ${dayWords(yearStart)} to ${dayWords(today)}`} />}
+      {lenderHub && <UpkeepList alerts={upkeepAlerts(stats, { insurance_expires_on: insurance }, today)} />}
       {alerts && <VaultAlerts clientId={id} bursts={alerts} timeZone={client.timezone} />}
     </div>
   );

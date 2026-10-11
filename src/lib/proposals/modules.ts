@@ -2,33 +2,66 @@
 // as planned or hidden (spec §6). This file is imported by client components, so it must not touch the file system: the check
 // that a live entry's evidence is real lives in module-evidence.ts.
 
-export const MODULE_KEYS = Object.freeze(["crm", "inbox", "ai_agents", "campaigns", "attribution", "website_forms", "calendar", "billing", "integrations", "lender_hub"] as const);
+export const MODULE_KEYS = Object.freeze([
+  "crm", "automations", "inbox", "ai_agents", "campaigns", "attribution", "website_forms", "calendar", "billing", "integrations",
+  "courses", "communities", "affiliates", "online_store", "gift_cards", "lender_hub", "white_label",
+] as const);
 export type ModuleKey = (typeof MODULE_KEYS)[number];
 
 // `roadmap` names what ships the module, in words a prospect reads ("Coming with the AI receptionist"): never an internal roadmap number
 // or phase label such as "(F)".
+// `ghl` only seeds the plan defaults (src/lib/plans/setup.ts, plans spec §4.1): `included` when GoHighLevel includes it for every
+// sub-account (GR §6, so every plan includes it; core keys carry it too), `ai` when it is part of GoHighLevel's paid AI Employee (GR §7, so
+// both AI tiers include it), `extra` when it is beyond what GoHighLevel offers a sub-account (a paid add-on). GR is
+// .superpowers/sdd/2026-10-09-automation-engine/ghl-providers-research.md; each entry's comment names its section.
 export type ModuleEntry = Readonly<{
   name: string;
   roadmap: string;
   status: "live" | "planned";
   delivered_on: "trifecta" | "managed_stack" | null;
   evidence: string | null;
+  ghl: "included" | "ai" | "extra";
 }>;
 export type ModuleRegistry = Readonly<Record<ModuleKey, ModuleEntry>>;
 
 const registry: Record<ModuleKey, ModuleEntry> = {
-  crm: { name: "CRM and pipelines", roadmap: "the core CRM", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/pipelines/page.tsx" },
-  inbox: { name: "Conversations inbox and texting", roadmap: "the conversations inbox", status: "planned", delivered_on: null, evidence: null },
-  ai_agents: { name: "AI receptionist", roadmap: "the AI receptionist", status: "planned", delivered_on: null, evidence: null },
-  campaigns: { name: "Reminders, follow-up and review campaigns", roadmap: "campaigns", status: "planned", delivered_on: null, evidence: null },
-  attribution: { name: "Lead-source tracking and reports", roadmap: "reporting and attribution", status: "planned", delivered_on: null, evidence: null },
-  website_forms: { name: "Website and intake forms", roadmap: "website and intake forms", status: "planned", delivered_on: null, evidence: null },
-  calendar: { name: "Calendar and booking", roadmap: "calendar and booking", status: "planned", delivered_on: null, evidence: null },
-  billing: { name: "Memberships and billing", roadmap: "memberships and billing", status: "planned", delivered_on: null, evidence: null },
-  integrations: { name: "Connections to your other tools", roadmap: "vendor integrations", status: "planned", delivered_on: null, evidence: null },
+  // Core. GR §6 "CRM and pipelines", "unlimited contacts and unlimited users".
+  crm: { name: "CRM and pipelines", roadmap: "the core CRM", status: "live", delivered_on: "trifecta", evidence: "src/app/(app)/clients/[clientId]/pipelines/page.tsx", ghl: "included" },
+  // Core. GR §6 "workflow automation"; FR62. The engine's pull request makes it live.
+  automations: { name: "Workflows and automations", roadmap: "the automation engine", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
+  // GR §6 "unified conversations"; FR66.
+  inbox: { name: "Conversations inbox and texting", roadmap: "the conversations inbox", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
+  // GR §7 AI Employee: Voice and Conversation AI.
+  ai_agents: { name: "AI receptionist", roadmap: "the AI receptionist", status: "planned", delivered_on: null, evidence: null, ghl: "ai" },
+  // GR §6 "reputation management"; reminders and follow-up run on "workflow automation".
+  campaigns: { name: "Reminders, follow-up and review campaigns", roadmap: "campaigns", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
+  // Not in GR §6's list; FR64 and pricing.md §4 put basic reports in every package.
+  attribution: { name: "Lead-source tracking and reports", roadmap: "reporting and attribution", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
+  // GR §6 "website and funnel builder", "domain management", "forms, surveys and quizzes".
+  website_forms: { name: "Website and intake forms", roadmap: "website and intake forms", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
+  // GR §6 "booking calendars".
+  calendar: { name: "Calendar and booking", roadmap: "calendar and booking", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
+  // GR §6 "payments and invoicing"; FR66.
+  billing: { name: "Memberships and billing", roadmap: "memberships and billing", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
+  // GR §6 "API access" [A: the module is wider than API access].
+  integrations: { name: "Connections to your other tools", roadmap: "vendor integrations", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
+  // FR79 (FR67 overrides its Q1): GoHighLevel includes these for every account, so every plan includes them when they ship. Names [A], R3.
+  // GR §6 "courses".
+  courses: { name: "Courses and membership content", roadmap: "courses and membership content", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
+  // GR §6 "communities".
+  communities: { name: "Communities", roadmap: "communities", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
+  // GR §6's client portal "affiliate features".
+  affiliates: { name: "Affiliate manager", roadmap: "the affiliate manager", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
+  // FR79.
+  online_store: { name: "Online store", roadmap: "the online store", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
+  // FR79.
+  gift_cards: { name: "Gift cards", roadmap: "gift cards", status: "planned", delivered_on: null, evidence: null, ghl: "included" },
   // Shipped with the funding work's lender phase (F2, Funding Task 25). Phase labels and "pack" are internal words, so they stay out of
-  // `roadmap`.
-  lender_hub: { name: "Lender matching, submissions and commissions", roadmap: "lender matching", status: "live", delivered_on: "trifecta", evidence: "src/lib/funding/match.ts" },
+  // `roadmap`. GoHighLevel has no lender side.
+  lender_hub: { name: "Lender matching, submissions and commissions", roadmap: "lender matching", status: "live", delivered_on: "trifecta", evidence: "src/lib/funding/match.ts", ghl: "extra" },
+  // Beyond what GoHighLevel includes for a sub-account (FR67, FR74). Its add-on price is seeded in DEFAULT_SETUP (FR81 decision 16); no
+  // plan includes it, and it cannot be taken before the white-label pull request makes it live.
+  white_label: { name: "White-label: your brand and web address in the app", roadmap: "white-label per client", status: "planned", delivered_on: null, evidence: null, ghl: "extra" },
 };
 for (const entry of Object.values(registry)) Object.freeze(entry);
 

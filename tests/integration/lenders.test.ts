@@ -21,6 +21,8 @@ const lenderNamed = async (name: string) => ok(await fx.admin.from("lenders").se
 beforeAll(async () => {
   fx = await Fixture.create();
   clientId = (await fx.client("Lenders", { connect: false, vault: false })).id;
+  // made after the plans migration, so the launch backfill did not make it an own account: mark it as one (plans Task 8, PE1)
+  ok(await fx.admin.from("client_plans").upsert({ client_id: clientId, internal: true }, { onConflict: "client_id" }).select("client_id"), "mark an own account");
 });
 afterAll(async () => {
   await fx.cleanup();

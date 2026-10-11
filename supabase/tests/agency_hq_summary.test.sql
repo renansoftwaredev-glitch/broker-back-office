@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(24);
+select plan(26);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -133,6 +133,11 @@ insert into sync_jobs (client_id, direction, mode, status) select id, 'export', 
 
 -- Billing. A: active, 49700 cents a month.
 insert into client_billing (client_id, monthly_fee_cents) select id, 49700 from clients where name = 'A';
+-- PL15: T is an own account that still has a fee on its billing record (99900), which HQ must leave out of recurring revenue; A is on a plan
+-- (not an own account) and B has no plan row at all.
+insert into client_billing (client_id, monthly_fee_cents) select id, 99900 from clients where name = 'T';
+insert into client_plans (client_id, plan_key, internal) select id, 'starter', false from clients where name = 'A';
+insert into client_plans (client_id, internal) select id, true from clients where name = 'T';
 
 -- ---------------------------------------------------------------- owner M (MFA done)
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
@@ -154,6 +159,8 @@ select is((select leads_7d = 1 and last_lead_on = today - 6 from agency_hq_summa
 select is((select overdue_tasks = 2 and oldest_overdue_on = today - 5 from agency_hq_summary() where name = 'A'), true, 'an open task due in BC or more than 5 years back is ignored');
 select is((select won_month_cents from agency_hq_summary() where name = 'A'), 250::bigint, 'a deal won in the future is not won this month');
 select is((select client_since from agency_hq_summary() where name = 'T'), '2026-01-16'::date, 'client_since is the creation date in the client''s own time zone');
+select is((select row(billing_status, monthly_fee_cents, term_ends_on, started_on, went_live_on)::text from agency_hq_summary() where name = 'T'), '(,,,,)', 'PL15: an own account with a fee on its billing record shows no billing column');
+select is((select coalesce(sum(monthly_fee_cents), 0) from agency_hq_summary() where billing_status in ('active', 'past_due')), 49700::numeric, 'PL15: the recurring revenue the page sums keeps a client on a plan and leaves the own account out');
 
 -- ---------------------------------------------------------------- staff S (MFA done)
 reset role;

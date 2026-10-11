@@ -70,6 +70,8 @@ const uploads = async () => ok(await admin.from("document_links").select("upload
 beforeAll(async () => {
   fx = await Fixture.create(admin);
   clientId = (await fx.client(`Link Bakery ${stamp}`, { connect: false })).id;
+  // made after the plans migration, so the launch backfill did not make it an own account: mark it as one (plans Task 8, PE1)
+  ok(await admin.from("client_plans").upsert({ client_id: clientId, internal: true }, { onConflict: "client_id" }).select("client_id"), "mark an own account");
   contactId = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Robin", email: "robin@example.com" }).select("id").single(), "make a contact").id;
   const body = "I agree that my application may be shared with the lenders named here.";
   const text = ok(

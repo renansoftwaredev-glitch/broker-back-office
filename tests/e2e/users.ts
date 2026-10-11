@@ -4,6 +4,9 @@ import { createClient } from "@supabase/supabase-js";
 import { Secret, TOTP } from "otpauth";
 import type { Database, Json } from "../../src/lib/database.types";
 import type { ProposalContent } from "../../src/lib/proposals/build";
+import type { ProposalDraft } from "../../src/lib/proposals/draft";
+import type { ModuleKey } from "../../src/lib/proposals/modules";
+import { DEFAULT_OFFER, PLAN_KEYS, type PlanKey } from "../../src/lib/proposals/offer";
 import { newLinkToken, tokenHash } from "../../src/lib/proposals/token";
 import { findUserByEmail, isLocalUrl } from "../../scripts/shared";
 import type { Role } from "../../src/lib/team/users";
@@ -501,6 +504,9 @@ export async function createPackClient(member: Member, name: string, packKey: st
     p_agency_id: membership.agency_id, p_name: name, p_timezone: "America/Chicago", p_location: { name: "Main office" }, p_pack_key: packKey, p_pack_version: pack.version,
   });
   if (error) throw error;
+  // The launch rule (FR70, PL6): a client on the internal funding or credit-repair pack is Trifecta's own account. The launch backfill ran
+  // before this client existed, so mark it here (plans Task 8, PE1); a client on any other pack, ai-agency included, gets no plan row.
+  if (packKey === "funding" || packKey === "credit-repair") await putOnPlan(clientId, { internal: true });
   return clientId;
 }
 
@@ -526,18 +532,20 @@ export async function seedDeal(
 }
 
 // A proposal on the deal, sent as version 1 by `senderEmail` with `build(proposalId)` as its content, and a live link that lasts to the end
-// of `validUntil` in the client's time zone (as proposal_send sets it). Service role, so no app code runs. Returns the id and the token.
+// of `validUntil` in the client's time zone (as proposal_send sets it). Service role, so no app code runs. `draft` is the proposal's saved
+// draft (none: the table's empty default). Returns the id and the token.
 export async function seedSentProposal(
   clientId: number,
   dealId: number,
   senderEmail: string,
   build: (proposalId: number) => ProposalContent,
   validUntil: string,
+  draft?: ProposalDraft,
 ): Promise<{ proposalId: number; token: string }> {
   const admin = adminClient();
   const sender = await findUserByEmail(admin, senderEmail);
   if (!sender) throw new Error(`No user ${senderEmail} to send the proposal`);
-  const proposal = must(await admin.from("proposals").insert({ client_id: clientId, opportunity_id: dealId, created_by: sender.id }).select("id").single(), "make the proposal");
+  const proposal = must(await admin.from("proposals").insert({ client_id: clientId, opportunity_id: dealId, created_by: sender.id, ...(draft ? { draft: draft as unknown as NonNullable<Json> } : {}) }).select("id").single(), "make the proposal");
   must(
     await admin
       .from("proposal_versions")
@@ -835,6 +843,68 @@ export async function stateExampleSoftPull(clientId: number): Promise<void> {
       .select("id"),
     "state its pull type",
   );
+}
+
+// ---- plans and entitlements (Task 4)
+
+// A client's plan setup as the Plan tab will save it, written by the service role (no audit row). Every field you leave out is written as its
+// blank (no plan, no add-ons, the plan's own AI tier, not an own account), so a call states the whole setup. A client made after the
+// launch backfill has no row, which reads as the core only.
+export async function putOnPlan(
+  clientId: number,
+  setup: { plan_key?: "starter" | "growth" | "complete" | null; addons?: string[]; ai_tier?: "growth" | "unlimited" | null; internal?: boolean },
+): Promise<void> {
+  const row = { client_id: clientId, plan_key: setup.plan_key ?? null, addons: setup.addons ?? [], ai_tier: setup.ai_tier ?? null, internal: setup.internal ?? false };
+  const { error } = await adminClient().from("client_plans").upsert(row, { onConflict: "client_id" });
+  if (error) throw error;
+}
+
+// A deal's fee line ($4,850: 10% of $48,500 net disbursed) and its lender's commission ($2,500 expected), written with the service
+// role as Mark funded would leave them, so a spec can show which part of the deal's Money section a plan shows (plans Task 8).
+export async function seedDealMoney(clientId: number, dealId: number, lenderId: number): Promise<void> {
+  const admin = adminClient();
+  must(await admin.from("deal_fees").insert({ client_id: clientId, opportunity_id: dealId, base_cents: 4_850_000, rate_bp: 1000 }).select("id"), "add the fee line");
+  must(await admin.from("commissions").insert({ client_id: clientId, opportunity_id: dealId, lender_id: lenderId, expected_cents: 250_000 }).select("id"), "add the commission");
+}
+
+// Counts `quantity` units of a metric against the client's allowance this month, as the AI features will; `p_always` counts them even
+// past the cap, so a spec can take a client to or beyond it in one call. It adds to what is already counted.
+export async function useAllowance(clientId: number, metric: string, quantity: number): Promise<void> {
+  const { error } = await adminClient().rpc("usage_take", { p_client_id: clientId, p_metric: metric, p_qty: quantity, p_always: true });
+  if (error) throw error;
+}
+
+// ---- plans and entitlements (Task 6)
+
+// The agency's saved offer, written by the service role from DEFAULT_OFFER with these prices in cents: a plan's monthly fee (its first line is set
+// to it and the others to 0, so the lines add up to it, as the schema requires) and an add-on's monthly price (its setup fee stays the default's, none for a key with no default).
+// It replaces whatever the agency saved, so a spec can start from the launch setup plus the prices it needs.
+export async function saveOffer(
+  agencyId: number,
+  prices: { plans?: Partial<Record<PlanKey, number>>; addons?: Partial<Record<ModuleKey, number>> },
+): Promise<void> {
+  const plans = Object.fromEntries(
+    PLAN_KEYS.map((key) => {
+      const plan = DEFAULT_OFFER.plans[key];
+      const cents = prices.plans?.[key];
+      // The first line carries the whole price and every other line is 0, so the lines add up to the fee whatever shape the default plan has.
+      const lines = (group: (typeof plan.groups)[number], g: number) => group.lines.map((line, l) => ({ ...line, monthly_cents: g === 0 && l === 0 ? (cents ?? 0) : 0 }));
+      return [key, cents === undefined ? plan : { ...plan, monthly_cents: cents, groups: plan.groups.map((group, g) => ({ ...group, lines: lines(group, g) })) }];
+    }),
+  );
+  const modules = { ...DEFAULT_OFFER.addons.modules };
+  for (const [key, cents] of Object.entries(prices.addons ?? {}) as [ModuleKey, number][]) modules[key] = { monthly_cents: cents, setup_cents: modules[key]?.setup_cents ?? null };
+  const { guarantee, terms, annual_discount_bp, faq, addons } = DEFAULT_OFFER;
+  const { error } = await adminClient()
+    .from("agency_offer")
+    .upsert({ agency_id: agencyId, plans: plans as unknown as NonNullable<Json>, guarantee, terms, annual_discount_bp, faq, addons: { ...addons, modules } as unknown as NonNullable<Json> }, { onConflict: "agency_id" });
+  if (error) throw error;
+}
+
+// A second location for a client, as the Locations tab adds one (service role): a client's prices count every location.
+export async function addLocation(clientId: number, name: string): Promise<void> {
+  const { error } = await adminClient().from("locations").insert({ client_id: clientId, name });
+  if (error) throw error;
 }
 
 // ---- local mail catcher (Mailpit, same API on the Inbucket port)

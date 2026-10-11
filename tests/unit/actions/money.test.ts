@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
+vi.mock("server-only", () => ({})); // the lender actions read the plan (src/lib/plans/entitlements.ts)
 vi.mock("@/lib/supabase/server", async () => {
   const { fake } = await import("./fake-supabase");
   return { createServerSupabase: async () => fake.client() };
@@ -27,7 +28,9 @@ const textOf = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g
 
 beforeEach(() => {
   fake.reset();
-  fake.ok("opportunities.select", { clients: { timezone: TZ } });
+  // made after the plans migration, so not an own account by the launch backfill: answer as one (plans Task 8, PE1)
+  fake.ok("rpc.client_entitlements", [{ client_id: 4, all_modules: true, modules: [], usage: {} }]);
+  fake.ok("opportunities.select", { client_id: 4, clients: { timezone: TZ } });
 });
 
 // ---------------------------------------------------------------- markFunded
@@ -97,6 +100,23 @@ describe("markFunded", () => {
 
   test("a lender must be chosen", async () => {
     expect(await markFunded({ ...mark, lender_id: 0 })).toMatchObject({ ok: false, fieldErrors: { lender_id: "Choose the lender" } });
+    // with the lender hub on, no lender is refused before any call too
+    expect(await markFunded({ ...mark, lender_id: null })).toMatchObject({ ok: false, fieldErrors: { lender_id: "Choose the lender" } });
+    expect(fake.all("rpc.deal_mark_funded")).toEqual([]);
+  });
+
+  test("PL16: without the lender hub the deal is marked funded with no lender; a lender given is refused with PL001", async () => {
+    fake.ok("rpc.client_entitlements", [{ client_id: 4, all_modules: false, modules: ["automations", "crm"], usage: {} }]);
+    fake.ok("rpc.deal_mark_funded", { fee: "created", commission: "off" });
+    expect(await markFunded({ ...mark, lender_id: null })).toEqual({ ok: true, data: { fee: "created", commission: "off" } });
+    expect(fake.one("rpc.deal_mark_funded").payload).toEqual({
+      p_opportunity_id: 21, p_lender_id: null, p_funded_on: today, p_funded_cents: 5_000_000, p_net_disbursed_cents: 4_850_000,
+    });
+    fake.reset();
+    fake.ok("rpc.client_entitlements", [{ client_id: 4, all_modules: false, modules: ["automations", "crm"], usage: {} }]);
+    fake.ok("opportunities.select", { client_id: 4, clients: { timezone: TZ } });
+    expect(await markFunded(mark)).toEqual({ ok: false, error: CODE_MESSAGES.PL001 });
+    expect(fake.all("rpc.deal_mark_funded")).toEqual([]);
   });
 });
 
@@ -182,6 +202,10 @@ describe("words", () => {
     expect(markFundedWords({ fee: "sba", commission: "not_stated" })).toBe(`${MONEY_WORDS.marked} ${NO_FEE_TEXT.sba} ${MONEY_WORDS.commissionNotStated}`);
     expect(markFundedWords({ fee: "exists", commission: "not_stated" })).toBe(MONEY_WORDS.already);
     expect(markFundedWords({ fee: "lender_bars_fee", commission: "exists" })).toBe(MONEY_WORDS.already);
+    // PL16: without the lender hub no commission is kept, so nothing is said of one
+    expect(markFundedWords({ fee: "created", commission: "off" })).toBe(`${MONEY_WORDS.marked} ${MONEY_WORDS.feeMade}`);
+    expect(markFundedWords({ fee: "card_product", commission: "off" })).toBe(`${MONEY_WORDS.marked} ${NO_FEE_TEXT.card_product}`);
+    expect(markFundedWords({ fee: "exists", commission: "off" })).toBe(MONEY_WORDS.already);
   });
 
   test("carry 9: a deal delete has its own message; a legal hold keeps its own", () => {
@@ -334,6 +358,16 @@ describe("MarkFundedForm", () => {
     expect(html).toContain("Sample Funding (Demo)");
   });
 
+  test("PL16: without the lender hub (lenders null) the form has no lender field, only the funding figures and the client fee", () => {
+    const html = form({ lenders: null, fee: "10" });
+    expect(html).not.toContain(MONEY_WORDS.lender);
+    expect(html).not.toContain("<select");
+    for (const label of [MONEY_WORDS.fundedOn, MONEY_WORDS.funded, MONEY_WORDS.net, MONEY_WORDS.feeInput]) {
+      expect(html).toMatch(new RegExp(`<label for="[^"]+"[^>]*>${label.replace(/[()]/g, "\\$&")}</label>`));
+    }
+    expect(claimProblems(textOf(html))).toEqual([]);
+  });
+
   test("submissions with none accepted: the form is not offered, the sentence says why", () => {
     const text = textOf(form({ state: "waiting" }));
     expect(text).toContain("Mark funded opens once the client has chosen an offer and the submission is marked accepted.");
@@ -370,12 +404,14 @@ describe("the client fee percent (FR59)", () => {
     await markFunded({ ...mark, fee: "12.5" });
     expect(fake.one("rpc.deal_mark_funded").payload).toMatchObject({ p_fee_bp: 1250 });
     fake.reset();
-    fake.ok("opportunities.select", { clients: { timezone: TZ } });
+    fake.ok("rpc.client_entitlements", [{ client_id: 4, all_modules: true, modules: [], usage: {} }]);
+    fake.ok("opportunities.select", { client_id: 4, clients: { timezone: TZ } });
     fake.ok("rpc.deal_mark_funded", { fee: "created", commission: "created" });
     await markFunded({ ...mark, fee: "0" });
     expect(fake.one("rpc.deal_mark_funded").payload).toMatchObject({ p_fee_bp: 0 });
     fake.reset();
-    fake.ok("opportunities.select", { clients: { timezone: TZ } });
+    fake.ok("rpc.client_entitlements", [{ client_id: 4, all_modules: true, modules: [], usage: {} }]);
+    fake.ok("opportunities.select", { client_id: 4, clients: { timezone: TZ } });
     fake.ok("rpc.deal_mark_funded", { fee: "created", commission: "created" });
     await markFunded(mark); // staff without the money power: no field, no rate
     expect(fake.one("rpc.deal_mark_funded").payload).not.toHaveProperty("p_fee_bp");

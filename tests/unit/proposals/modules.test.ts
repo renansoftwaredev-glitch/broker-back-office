@@ -9,14 +9,34 @@ import { isLive, MODULE_KEYS, MODULES, moduleStatusText, TEXT_BACK, TEXT_BACK_CL
 // module-evidence.ts imports "server-only", which throws outside a Next.js server build.
 vi.mock("server-only", () => ({}));
 
-test("the ten module keys are exactly the ones the packs use", () => {
+test("every key a pack uses is a module key, and the keys no pack uses are the plan-only ones", () => {
   const used = new Set(loadAllPacks().flatMap((p) => Object.values(p.extensions.modules as Record<string, string[]>).flat()));
-  expect([...used].sort()).toEqual([...MODULE_KEYS].sort());
-  expect(MODULE_KEYS.at(-1)).toBe("lender_hub");
+  for (const key of used) expect(MODULE_KEYS, key).toContain(key);
+  expect(MODULE_KEYS.filter((k) => !used.has(k))).toEqual(["automations", "courses", "communities", "affiliates", "online_store", "gift_cards", "white_label"]);
 });
 
+test("the FR79 keys are planned and GoHighLevel-included", () => {
+  const fr79 = { courses: "Courses and membership content", communities: "Communities", affiliates: "Affiliate manager", online_store: "Online store", gift_cards: "Gift cards" } as const;
+  expect(MODULE_KEYS.slice(MODULE_KEYS.indexOf("integrations") + 1, MODULE_KEYS.indexOf("integrations") + 6)).toEqual(Object.keys(fr79));
+  for (const [key, name] of Object.entries(fr79)) expect(MODULES[key as keyof typeof fr79], key).toMatchObject({ name, status: "planned", delivered_on: null, evidence: null, ghl: "included" });
+});
+
+test("automations is core and comes right after crm; white-label is a planned extra at the end", () => {
+  expect(MODULE_KEYS.slice(0, 2)).toEqual(["crm", "automations"]);
+  expect(MODULES.automations).toEqual({ name: "Workflows and automations", roadmap: "the automation engine", status: "planned", delivered_on: null, evidence: null, ghl: "included" });
+  expect(MODULE_KEYS.at(-1)).toBe("white_label");
+  expect(MODULES.white_label).toEqual({ name: "White-label: your brand and web address in the app", roadmap: "white-label per client", status: "planned", delivered_on: null, evidence: null, ghl: "extra" });
+});
+
+test("each module's GoHighLevel mapping (spec §4.1)", () =>
+  expect(Object.fromEntries(MODULE_KEYS.map((k) => [k, MODULES[k].ghl]))).toEqual({
+    crm: "included", automations: "included", inbox: "included", ai_agents: "ai", campaigns: "included", attribution: "included", website_forms: "included", calendar: "included",
+    billing: "included", integrations: "included", courses: "included", communities: "included", affiliates: "included", online_store: "included", gift_cards: "included",
+    lender_hub: "extra", white_label: "extra",
+  }));
+
 test("the lender hub is live once lender matching ships (Funding Task 25), delivered by Trifecta with the matcher as evidence", () => {
-  expect(MODULES.lender_hub).toEqual({ name: "Lender matching, submissions and commissions", roadmap: "lender matching", status: "live", delivered_on: "trifecta", evidence: "src/lib/funding/match.ts" });
+  expect(MODULES.lender_hub).toEqual({ name: "Lender matching, submissions and commissions", roadmap: "lender matching", status: "live", delivered_on: "trifecta", evidence: "src/lib/funding/match.ts", ghl: "extra" });
   expect(moduleStatusText(MODULES.lender_hub)).toBe("Live");
 });
 

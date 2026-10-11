@@ -121,6 +121,10 @@ insert into messaging_settings (client_id) select id from clients;
 insert into webhook_endpoints (client_id, direction, name, public_id) select id, 'in', 'Hook', rpad('access' || name, 24, 'x') from clients;
 -- the default client fee (Task 36, FR59; written by client_fee_default_set only, read under the money rule): one per client
 insert into client_fee_defaults (client_id, fee_bp) select id, 1200 from clients;
+-- plans (written by client_plan_set and client_internal_set only, read by owners and admins): own accounts
+insert into client_plans (client_id, internal) select id, true from clients;
+-- AI use counted per client and month (written by usage_take only, read by owners and admins): one counter per client
+insert into usage_counters (client_id, metric, month, used) select id, 'ai_messages', date_trunc('month', now())::date, 1 from clients;
 -- the pack create_client_with_pack applies below
 insert into packs (key, version, archetype, name, definition) values
   ('testpack', 1, 'job-estimate', 'Test pack',
@@ -182,8 +186,8 @@ $$;
 -- the client tables only owners and admins read (assigned staff do not), as far as they exist yet
 create function pg_temp.admin_only() returns text[] language sql as $$
   select coalesce(array_agg(t order by t collate "C"), '{}')
-  from unnest(array['audit_log', 'client_billing', 'client_fee_defaults', 'client_grants', 'commission_events', 'commissions', 'contact_merges', 'deal_fees', 'lender_commission_rules', 'proposal_versions',
-                    'proposals', 'vault_access_log']) t
+  from unnest(array['audit_log', 'client_billing', 'client_fee_defaults', 'client_grants', 'client_plans', 'commission_events', 'commissions', 'contact_merges', 'deal_fees', 'lender_commission_rules', 'proposal_versions',
+                    'proposals', 'usage_counters', 'vault_access_log']) t
   where to_regclass('public.' || t) is not null
 $$;
 

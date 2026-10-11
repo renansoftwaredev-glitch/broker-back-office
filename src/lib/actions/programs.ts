@@ -6,13 +6,15 @@ import { requireFundingClient } from "@/lib/data/lenders";
 import { ENTITY_TYPES } from "@/lib/funding/lenders";
 import { isState } from "@/lib/funding/rules";
 import { findSensitive } from "@/lib/funding/sensitive";
-import { attempt, begin, CODE_MESSAGES, dbFailure, email, fail, optionalDay, optionalText, optionalWhole, phone, recordId } from "./common";
+import { requireModule } from "@/lib/plans/entitlements";
+import { attempt, begin, CODE_MESSAGES, dbFailure, email, fail, idOnly, optionalDay, optionalText, optionalWhole, phone, recordId } from "./common";
 import type { ActionResult } from "./result";
 import { openVaultItem } from "./vault";
 
 // The broker profile and the program hub (Funding Task 22, spec §5.2). Renan applies on each lender's own site: the hub tracks the
 // application as a deal and makes its follow-up when he marks it submitted. The programs themselves come from Task 21's
-// loadLenderDirectory (carry 1); vault answers open through Task 8's openVaultItem (carry 6).
+// loadLenderDirectory (carry 1); vault answers open through Task 8's openVaultItem (carry 6). Each needs the lender hub on the client's
+// plan (plans spec §9.4: requireModule, PL001).
 
 const PACK_ONLY = "Programs and the broker profile are for clients on the funding pack.";
 const SENSITIVE = CODE_MESSAGES.CR020!;
@@ -81,6 +83,7 @@ export async function saveBrokerProfile(input: BrokerProfileInput): Promise<Acti
   return attempt(async () => {
     const { data, supabase } = await begin(profileSchema, input);
     await requireFundingClient(supabase, data.client_id, PACK_ONLY);
+    await requireModule(data.client_id, "lender_hub");
     const { data: rows, error } = await supabase.from("broker_profiles").upsert(data, { onConflict: "client_id" }).select("id");
     if (error) throw dbFailure(error, "save the broker profile"); // a sensitive number the check above missed: CR020's words
     const row = rows?.[0];
@@ -108,6 +111,7 @@ export async function startProgram(input: { program_id: number }): Promise<Actio
     if (!program) throw fail("Program not found.");
     const clientId = program.client_id;
     await requireFundingClient(supabase, clientId, PACK_ONLY);
+    await requireModule(clientId, "lender_hub");
 
     let dealId = program.opportunity_id;
     if (dealId === null) {
@@ -160,6 +164,10 @@ export async function startProgram(input: { program_id: number }): Promise<Actio
 export async function markProgramSubmitted(input: { program_id: number }): Promise<ActionResult<{ task_id: number; due_at: string | null }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(programOnly, input);
+    // a program the caller cannot see (or the plan hides) reads as no row and goes on to the function, which refuses it
+    const { data: program, error: readError } = await supabase.from("lender_programs").select("client_id").eq("id", data.program_id).maybeSingle();
+    if (readError) throw dbFailure(readError, "check the program");
+    if (program) await requireModule(program.client_id, "lender_hub");
     const { data: taskId, error } = await supabase.rpc("program_mark_submitted", { p_program_id: data.program_id });
     // both refusals are 22023; the function raises these two texts and no other (fix round 1, I1)
     if (error?.code === "22023") throw fail(error.message === PAST_SUBMITTED ? PAST_SUBMITTED : "Start the application first.");
@@ -175,12 +183,19 @@ export async function markProgramSubmitted(input: { program_id: number }): Promi
 type OpenReason = "review" | "submission" | "client_request" | "other";
 
 // Kapitus asks for the last 4 digits of the owner's SSN (carry 5): the SSN opens through the vault's own open (openVaultItem: the vault
-// power, a reason, MFA in the last 5 minutes, logged first), and only its last 4 digits leave the server.
+// power, a reason, MFA in the last 5 minutes, logged first), and only its last 4 digits leave the server. The application pack is part of
+// the program hub, so the value's client needs the lender hub; a value the caller cannot see goes on to the vault's open, which refuses it.
 export async function openLastFour(input: { id: number; reason: OpenReason; reason_text: string }): Promise<ActionResult<{ value: string } | { stepUp: true }>> {
-  const { id, reason, reason_text } = Object(input) as Partial<typeof input>;
-  const opened = await openVaultItem({ kind: "value", id: id as number, reason: reason as OpenReason, reason_text: reason_text as string });
-  if (!opened.ok) return opened;
-  if ("stepUp" in opened.data) return { ok: true, data: { stepUp: true } };
-  if (!("value" in opened.data)) return { ok: false, error: "Could not open this item. Please try again." };
-  return { ok: true, data: { value: opened.data.value.slice(-4) } };
+  return attempt<{ value: string } | { stepUp: true }>(async () => {
+    const { data, supabase } = await begin(idOnly, input);
+    const { data: value, error } = await supabase.from("vault_values").select("client_id").eq("id", data.id).maybeSingle();
+    if (error) throw dbFailure(error, "check the item");
+    if (value) await requireModule(value.client_id, "lender_hub");
+    const { reason, reason_text } = Object(input) as Partial<typeof input>;
+    const opened = await openVaultItem({ kind: "value", id: data.id, reason: reason as OpenReason, reason_text: reason_text as string });
+    if (!opened.ok) return opened;
+    if ("stepUp" in opened.data) return { ok: true, data: { stepUp: true } };
+    if (!("value" in opened.data)) return { ok: false, error: "Could not open this item. Please try again." };
+    return { ok: true, data: { value: opened.data.value.slice(-4) } };
+  });
 }

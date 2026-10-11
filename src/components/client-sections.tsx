@@ -21,10 +21,10 @@ export function ClientBreadcrumb({ clientId, name }: { clientId: number; name: s
 // A row of tabs on a hairline, always one line: when the window is too narrow the row scrolls inside itself. The hairline is an inset
 // shadow (the tab's brass underline is painted over it, and nothing hangs outside the row to be clipped), and a tab's focus outline is
 // drawn inside the tab, so the row's own scrolling cannot cut it off. The link to the page being shown is marked as the current page.
-// Access and Billing are the last tabs, for owners and admins only (`billing`), with Authorizations and the Vault log between them on
-// funding and credit-repair clients (`authorizations`, ruling FR7; the vault access log, Task 36), and Fees on funding clients (`fees`, the
-// default client fee, FR59). Registrations follows Sync on those clients for everyone who reaches them (`registrations`, ruling FR7), and
-// Connections and Closed days follow for every member (engine Task 15, EF21: staff read them; owners and admins change them).
+// Access, Billing and Plan are the last tabs, for owners and admins only (`billing`), with Authorizations and the Vault log between Access
+// and Billing on funding and credit-repair clients (`authorizations`, ruling FR7; the vault access log, Task 36), and Fees on funding clients
+// (`fees`, the default client fee, FR59). Registrations follows Sync on those clients for everyone who reaches them (`registrations`, ruling FR7),
+// and Connections and Closed days follow for every member (engine Task 15, EF21: staff read them; owners and admins change them).
 export function SettingsSections({
   clientId,
   billing,
@@ -47,7 +47,7 @@ export function SettingsSections({
         ...(registrations ? ["Registrations"] : []),
         "Connections",
         "Closed days",
-        ...(billing ? ["Access", ...(authorizations ? ["Authorizations", "Vault log"] : []), ...(fees ? ["Fees"] : []), "Billing"] : []),
+        ...(billing ? ["Access", ...(authorizations ? ["Authorizations", "Vault log"] : []), ...(fees ? ["Fees"] : []), "Billing", "Plan"] : []),
       ].map((text) => {
         const href = `${base}/${text.toLowerCase().replace(" ", "-")}`;
         return (

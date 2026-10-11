@@ -269,7 +269,11 @@ test("software after each option in proposal mode; no tools, no section", () => 
 });
 
 test("a breakdown sends with no prices set (PG0, F7)", () => {
-  const noPrices = { ...DEFAULT_OFFER, terms: { ...DEFAULT_OFFER.terms, booking_url: "https://cal.example.com/renan" } };
+  // DEFAULT_OFFER carries the launch prices (FR72), so this offer clears them itself.
+  const { starter, growth, complete } = DEFAULT_OFFER.plans;
+  const clear = { monthly_cents: null, setup_cents: null, groups: [] };
+  const plans = { starter: { ...starter, ...clear }, growth: { ...growth, ...clear }, complete: { ...complete, ...clear } };
+  const noPrices = { ...DEFAULT_OFFER, plans, terms: { ...DEFAULT_OFFER.terms, booking_url: "https://cal.example.com/renan" } };
   expect(build({ offer: noPrices, draft: { ...draft, include_options: false } }).blockers).toEqual([]);
   expect(build({ offer: noPrices }).blockers[0]).toBe("Set your plan prices first");
   expect(build({ offer: null, draft: { ...draft, include_options: false } }).blockers).toEqual(["Set the booking link on Plans and prices first."]);

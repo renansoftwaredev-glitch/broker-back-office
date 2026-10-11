@@ -11,7 +11,8 @@ import { useEffect, useId, useRef } from "react";
 import { cn } from "cn";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLinkItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { clientIdIn, currentClient, monogram, type SidebarClient } from "@/lib/shell";
+import type { ModuleKey } from "@/lib/proposals/modules";
+import { clientIdIn, clientNav, currentClient, monogram, type SidebarClient } from "@/lib/shell";
 
 // The ink sidebar. `rail` is the always-present sidebar: it is an icon rail from 768 to 1279 px (labels stay for screen readers, a tooltip
 // names each icon) and full width from 1280 px. Without `rail` it is full width at any size (the sheet that opens below 768 px).
@@ -26,7 +27,8 @@ export function AppSidebar({ clients, offer, owner }: { clients: SidebarClient[]
 }
 
 type Current = "page" | "true" | undefined;
-type Item = { href: string; label: string; icon: LucideIcon; current: Current };
+// `module`: the item shows only when the client's plan holds it (spec §8); an item without one is always shown.
+type Item = { href: string; label: string; icon: LucideIcon; current: Current; module?: ModuleKey };
 
 // Client ids whose pages were opened before the layout's client list had them. The refresh is asked for once per id, however many
 // sidebars (the rail and the sheet) are on the page and however often they render.
@@ -49,7 +51,7 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
   // "page" on the page itself; "true" on a page below it (or, for a section, anywhere in it).
   const mark = (href: string, below = false): Current => (pathname === href ? "page" : below && pathname.startsWith(`${href}/`) ? "true" : undefined);
   const base = `/clients/${id}`;
-  const workspace: Item[] =
+  const clientItems: Item[] =
     id === undefined
       ? []
       : [
@@ -59,12 +61,13 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
           { href: `${base}/contacts`, label: "Contacts", icon: Users, current: mark(`${base}/contacts`, true) },
           { href: `${base}/pipelines`, label: "Pipelines", icon: SquareKanban, current: mark(`${base}/pipelines`, true) },
           { href: `${base}/workflows`, label: "Workflows", icon: Workflow, current: mark(`${base}/workflows`, true) },
-          // a funding client's lenders (Funding Task 21), program hub and broker profile (Task 22); not on credit-repair or any other pack
+          // a funding client's lenders (Funding Task 21), program hub and broker profile (Task 22); not on credit-repair or any other pack,
+          // and only when the client's plan holds the lender hub (plans spec §9.4)
           ...(client?.packKey === "funding"
             ? [
-                { href: `${base}/funding/lenders`, label: "Lenders", icon: HandCoins, current: mark(`${base}/funding/lenders`, true) },
-                { href: `${base}/funding/programs`, label: "Programs", icon: Compass, current: mark(`${base}/funding/programs`) },
-                { href: `${base}/funding/profile`, label: "Broker profile", icon: BadgeCheck, current: mark(`${base}/funding/profile`) },
+                { href: `${base}/funding/lenders`, label: "Lenders", icon: HandCoins, current: mark(`${base}/funding/lenders`, true), module: "lender_hub" as const },
+                { href: `${base}/funding/programs`, label: "Programs", icon: Compass, current: mark(`${base}/funding/programs`), module: "lender_hub" as const },
+                { href: `${base}/funding/profile`, label: "Broker profile", icon: BadgeCheck, current: mark(`${base}/funding/profile`), module: "lender_hub" as const },
               ]
             : []),
           {
@@ -74,6 +77,7 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
             current: pathname.startsWith(`${base}/settings/`) ? "true" : undefined,
           },
         ];
+  const workspace = clientNav(clientItems, client);
   const agency: Item[] = [
     { href: "/hq", label: "HQ", icon: Gauge, current: mark("/hq") },
     { href: "/clients", label: "All clients", icon: Building2, current: mark("/clients") },
