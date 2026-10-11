@@ -25,7 +25,8 @@ export const DESCRIBE_IT_MAX_CHARS = 500;
 export function describeCatalog(): DescribeCatalog {
   return {
     triggers: listTriggers().map(({ kind, label }) => ({ kind, label })),
-    actions: listActions().map(({ kind, label, fields }) => ({ kind, label, fields })),
+    // copies, so a generator that changes what it was given cannot change the builder or the publish check
+    actions: listActions().map(({ kind, label, fields }) => ({ kind, label, fields: fields.map((field) => ({ ...field, ...(field.options && { options: [...field.options] }) })) })),
     placeholders: Object.keys(PLACEHOLDERS), // the values an author may insert (EN42: not the render-only owner name)
     goals: [...GOAL_EVENTS],
   };

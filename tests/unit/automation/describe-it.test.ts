@@ -69,7 +69,32 @@ test("notConfigured answers in plain words, with no tool named", async () => {
   await expect(notConfigured("Text new leads", describeCatalog())).rejects.toThrow(DescribeItUnavailable);
   await expect(notConfigured("Text new leads", describeCatalog())).rejects.toThrow("Describe it is not available yet.");
   expect(await draftFromSentence("Text new leads", notConfigured)).toEqual({ ok: false, errors: [{ nodeId: null, code: "DESCRIBE_UNAVAILABLE", message: "Describe it is not available yet." }] });
-  expect(new DescribeItUnavailable().message).not.toMatch(/claude|ai\b/i);
+  // EN65: no vendor, model or assistant word in the copy, in the error or in the answer
+  const vendorWords = /claude|anthropic|openai|chatgpt|gpt|llm|assistant|\bai\b/i;
+  expect(new DescribeItUnavailable().message).not.toMatch(vendorWords);
+  const answered = await draftFromSentence("Text new leads", notConfigured);
+  expect(answered.ok ? "" : answered.errors.map((error) => error.message).join(" ")).not.toMatch(vendorWords);
+});
+
+test("the catalog is a copy: a generator that changes it leaves the registry as it was", async () => {
+  const before = structuredClone(listActions().map(({ kind, label, fields }) => ({ kind, label, fields })));
+  const catalog = describeCatalog();
+  expect(catalog.actions.some((action) => action.fields.some((field) => field.options?.length))).toBe(true); // there is an options list to change
+  for (const action of catalog.actions) {
+    action.label += "!";
+    for (const field of action.fields) {
+      field.label += "!";
+      field.options?.push("injected");
+    }
+    action.fields.push({ key: "injected", label: "Injected", input: "text" });
+  }
+  catalog.placeholders.push("owner.name");
+  catalog.goals.push("injected");
+  catalog.triggers.push({ kind: "injected", label: "Injected" });
+  expect(listActions().map(({ kind, label, fields }) => ({ kind, label, fields }))).toEqual(before);
+  expect(describeCatalog().goals).toEqual([...GOAL_EVENTS]);
+  expect(describeCatalog().placeholders).not.toContain("owner.name");
+  expect(describeCatalog().triggers.map((trigger) => trigger.kind)).not.toContain("injected");
 });
 
 test("a generator that fails for any other reason is not hidden", async () => {

@@ -88,25 +88,25 @@ export async function createWorkflow(input: { client_id: number; name: string })
   });
 }
 
+const draftInput = z.object({ client_id: recordId("Choose a client"), name, draft: z.unknown() });
+
 // Owners and admins (CR007 for staff): a new workflow from a draft, switched off and unpublished: the table's defaults (not enabled, no
-// version) say so, and the insert grant cannot change them. `mode` is how the draft is read: "strict" for a draft that comes from outside
-// (the describe-it seam), "draft" for a copy of work in progress that auto-save already stored (EN66). It is an argument of this private
-// function, never of an exported action, so no caller from the browser can choose it.
-async function insertDraft(mode: "draft" | "strict", input: { client_id: number; name: string; draft: unknown }): Promise<ActionResult<{ id: number }>> {
-  return attempt(async () => {
-    const { data, supabase, userId } = await begin(z.object({ client_id: recordId("Choose a client"), name, draft: z.unknown() }), input);
-    await requireClientAdmin(supabase, userId, data.client_id);
-    const parsed = parseDefinition(data.draft, mode);
-    if (!parsed.ok) {
-      const failed = refusal(parsed.errors);
-      const count = Object.keys(failed.fieldErrors).length;
-      return { ...failed, error: `Fix ${count} ${count === 1 ? "step" : "steps"} before creating this workflow.` };
-    }
-    if (tooLarge(parsed.def)) throw fail(TOO_LARGE);
-    const { data: rows, error } = await supabase.from("workflows").insert({ client_id: data.client_id, name: data.name, draft: parsed.def as unknown as NonNullable<Json> }).select("id");
-    if (error) throw writeFailure(error, "create the workflow");
-    return writtenId(rows, null, "create the workflow", "Client not found.");
-  });
+// version) say so, and the insert grant cannot change them. The caller has begun the action once (`begin`) and hands over the session and
+// the checked input. `mode` is how the draft is read: "strict" for a draft that comes from outside (the describe-it seam), "draft" for a
+// copy of work in progress that auto-save already stored (EN66). It is an argument of this private function, never of an exported action,
+// so no caller from the browser can choose it.
+async function insertDraft(mode: "draft" | "strict", supabase: Supabase, userId: string, data: z.output<typeof draftInput>): Promise<ActionResult<{ id: number }>> {
+  await requireClientAdmin(supabase, userId, data.client_id);
+  const parsed = parseDefinition(data.draft, mode);
+  if (!parsed.ok) {
+    const failed = refusal(parsed.errors);
+    const count = Object.keys(failed.fieldErrors).length;
+    return { ...failed, error: `Fix ${count} ${count === 1 ? "step" : "steps"} before creating this workflow.` };
+  }
+  if (tooLarge(parsed.def)) throw fail(TOO_LARGE);
+  const { data: rows, error } = await supabase.from("workflows").insert({ client_id: data.client_id, name: data.name, draft: parsed.def as unknown as NonNullable<Json> }).select("id");
+  if (error) throw writeFailure(error, "create the workflow");
+  return writtenId(rows, null, "create the workflow", "Client not found.");
 }
 
 const COPY = " (copy)";
@@ -116,7 +116,10 @@ const copyName = (original: string) => `${original.trim().slice(0, NAME_MAX - CO
 // Owners and admins. A workflow made from a finished draft the describe-it seam built: always read strictly, as a version would be, so
 // a generated draft never skips the strict schema. The person reads it, fixes what the publish check says, and publishes it.
 export async function createDraftWorkflow(input: { client_id: number; name: string; draft: unknown }): Promise<ActionResult<{ id: number }>> {
-  return insertDraft("strict", input);
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(draftInput, input);
+    return insertDraft("strict", supabase, userId, data);
+  });
 }
 
 // Owners and admins. The draft of a workflow, as a new workflow named "<name> (copy)", off and unpublished. Work in progress copies as it
@@ -124,9 +127,9 @@ export async function createDraftWorkflow(input: { client_id: number; name: stri
 // Versions, runs, the switch and the key stay with the original. The client is the source row's, read through row-level security.
 export async function duplicateWorkflow(input: { id: number }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(z.object({ id: workflowId }), input);
+    const { data, supabase, userId } = await begin(z.object({ id: workflowId }), input);
     const source = await readWorkflow(supabase, data.id);
-    return insertDraft("draft", { client_id: source.client_id, name: copyName(source.name), draft: source.draft });
+    return insertDraft("draft", supabase, userId, { client_id: source.client_id, name: copyName(source.name), draft: source.draft });
   });
 }
 

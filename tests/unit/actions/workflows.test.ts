@@ -8,6 +8,7 @@ vi.mock("@/lib/supabase/server", async () => {
 
 import { CONFLICT_MESSAGE } from "@/components/use-auto-save";
 import { CODE_MESSAGES, dbFailure } from "@/lib/actions/common";
+import { parseDefinition } from "@/lib/automation/definition";
 import {
   createDraftWorkflow, createWorkflow, duplicateWorkflow, findContactRuns, moveRunsToCurrent, publishWorkflow, removeRuns, restoreWorkflowVersion, retryRuns, runWorkflowTest, saveWorkflowDraft, setWorkflowEnabled, skipRuns,
   startManualRun,
@@ -377,12 +378,18 @@ test("Duplicate makes a copy named as one, off and unpublished, for the source's
   expect(await duplicateWorkflow({ id: 5 })).toEqual({ ok: true, data: { id: 22 } });
   const read = fake.one("workflows.select");
   expect(read.filters).toEqual(expect.arrayContaining([["eq", "id", 5]]));
+  // the admin check read the source row's client (7), not a client the browser named
+  expect(fake.one("clients.select").filters).toEqual(expect.arrayContaining([["eq", "id", 7]]));
   const payload = fake.one("workflows.insert").payload as Inserted;
   // the client is the source row's; only the name, the client and the draft are written: no key, no enabled_at, no versions, no runs
   expect(Object.keys(payload).sort()).toEqual(["client_id", "draft", "name"]);
   expect(payload.client_id).toBe(7);
   expect(payload.name).toBe("Lead follow-up (copy)");
-  expect(payload.draft).toMatchObject({ nodes: original.nodes, triggers: original.triggers });
+  // the stored draft is exactly the schema's reading of the original: nothing added, nothing dropped, defaults filled in
+  const parsed = parseDefinition(original, "draft");
+  expect(parsed.ok).toBe(true);
+  expect(payload.draft).toEqual(parsed.ok ? parsed.def : null);
+  expect(payload.draft).toEqual({ ...original, settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false }, goals: [] });
   expect(fake.calls.filter((call) => call.key.startsWith("rpc.") || call.key.startsWith("enrollments") || call.key.startsWith("workflow_versions"))).toEqual([]);
 });
 
