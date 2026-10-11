@@ -1,6 +1,19 @@
 import { expect, test } from "vitest";
-import { editList, editNode, numberText, readList } from "@/components/step-card";
+import { editList, editNode, numberText, ownerPeople, readList } from "@/components/step-card";
 import type { WorkflowNode } from "@/lib/automation/definition";
+
+// Task 68 fix round 1: every person on an owner step's card has a name of their own, for a screen reader too
+test("an owner step lists the team, then each ticked person no longer on it by a numbered name", () => {
+  const team = [{ id: "u1", email: "owner@example.com" }, { id: "u2", email: "" }];
+  const picked = [{ user_id: "u1", weight: 1 }, { user_id: "gone-a", weight: 2 }, { user_id: "gone-b", weight: 1 }];
+  expect(ownerPeople(team, picked)).toEqual([
+    { id: "u1", name: "owner@example.com" },
+    { id: "u2", name: "A team member 1" },
+    { id: "gone-a", name: "A former team member 2" },
+    { id: "gone-b", name: "A former team member 3" },
+  ]);
+  expect(ownerPeople(team, []).map((p) => p.id)).toEqual(["u1", "u2"]);
+});
 
 test("a number field keeps what was typed while it means the value, and shows a value that changed elsewhere", () => {
   expect(numberText("30", 30)).toBe("30");

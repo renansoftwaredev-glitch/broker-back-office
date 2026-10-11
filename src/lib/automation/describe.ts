@@ -49,8 +49,8 @@ export const REASON_TEXT: Record<string, string> = {
   CR033: "these funding figures are locked",
   EN001: "that person does not work on this client",
   // an owner step's turns (Task 68): engine_effect's EN002, which the executor records as NO_ASSIGNEE
-  NO_ASSIGNEE: "nobody in the step can take this contact",
-  EN002: "nobody in the step can take this contact",
+  NO_ASSIGNEE: "nobody in the step can take this record",
+  EN002: "nobody in the step can take this record",
   "23503": "a record it needs does not exist",
   "23514": "the record does not allow this change",
   // starting and the loop guards (Tasks 4, 6, 7)
@@ -294,6 +294,7 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
         if (detail.demo === true) return "Demo: not sent";
         return e.test ? `Test: would send the ${channelWord(channel)} «${name}». Nothing was sent.` : `Sent: ${channelWord(channel)} «${name}»`;
       }
+      if (detail.skipped === "has_owner") return "Skipped: already has an owner"; // an owner step's turns, only for those with no owner yet
       return e.test ? `Test: would do «${name}». Nothing was changed.` : `Done: ${name}`;
     case "step_failed":
       return `Failed: ${reason}${key}${then}`;

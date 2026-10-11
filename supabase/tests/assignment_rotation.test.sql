@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(31);
+select plan(37);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -15,7 +15,7 @@ end $$;
 
 -- Round-robin and weighted owner assignment (Task 68). Fixtures (superuser; rolled back at the end): agency 1 with M (owner), D (admin),
 -- S (staff assigned to A) and S0 (staff with no assignment); agency 2 with M2, owner of client C. Client A, back-dated one day: contacts
--- k1 and k3 with no owner, k2 owned by D, deal d of k1; each run has a published workflow of its own that is on. pg_temp.picks(n, users, weights) calls
+-- k1 and k3 with no owner, k2 owned by D, k4 owned by S0 (who does not reach A), deal d of k1, deal d2 of k3 (deleted by a test); each run has a published workflow of its own that is on. pg_temp.picks(n, users, weights) calls
 -- engine_pick_owner n times with a fresh split and returns the count per person, sorted; pg_temp.picks_in_order the people in order.
 insert into auth.users (id, email) values
   ('11111111-1111-1111-1111-111111111111', 'm@example.test'),
@@ -40,12 +40,13 @@ insert into client_assignments (agency_id, client_id, user_id)
 set local engine.bulk = on;
 insert into contacts (client_id, first_name, owner_user_id)
   select c.id, v.n, v.o::uuid
-  from clients c cross join (values ('k1', null), ('k2', '55555555-5555-5555-5555-555555555555'), ('k3', null)) v (n, o)
+  from clients c cross join (values ('k1', null), ('k2', '55555555-5555-5555-5555-555555555555'), ('k3', null),
+                                 ('k4', '77777777-7777-7777-7777-777777777777')) v (n, o)
   where c.name = 'A';
 insert into pipelines (client_id, key, name) select id, 'sales', 'Deals' from clients where name = 'A';
 insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind) select client_id, id, 'new', 'New', 0, 'open' from pipelines;
 insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
-  select s.client_id, s.pipeline_id, s.id, k.id, 'deal-1' from pipeline_stages s join contacts k on k.first_name = 'k1';
+  select s.client_id, s.pipeline_id, s.id, k.id, 'deal-' || right(k.first_name, 1) from pipeline_stages s join contacts k on k.first_name in ('k1', 'k3');
 set local engine.bulk = off;
 
 create temp table who (u uuid primary key, name text not null);
@@ -103,15 +104,30 @@ create function pg_temp.counts(p_key text) returns text language sql as $$
   from private.assignment_rotations r join who w on w.u = r.user_id where r.rotation_key = p_key;
 $$;
 
-create function pg_temp.picks_in_order(p_n int, p_users uuid[], p_weights int[]) returns uuid[] language plpgsql as $$
+-- n picks of one split, in order
+create function pg_temp.pick_n(p_key text, p_n int, p_users uuid[], p_weights int[]) returns uuid[] language plpgsql as $$
 declare
-  v_key text := gen_random_uuid()::text;
   v_got uuid[] := '{}';
 begin
   for i in 1 .. p_n loop
-    v_got := v_got || engine_pick_owner((select id from clients where name = 'A'), v_key, p_users, p_weights);
+    v_got := v_got || engine_pick_owner((select id from clients where name = 'A'), p_key, p_users, p_weights);
   end loop;
   return v_got;
+end $$;
+create function pg_temp.picks_in_order(p_n int, p_users uuid[], p_weights int[]) returns uuid[] language sql as $$
+  select pg_temp.pick_n(gen_random_uuid()::text, p_n, p_users, p_weights);
+$$;
+-- the longest run of one person picked again and again
+create function pg_temp.longest_run(p_picks uuid[]) returns int language plpgsql as $$
+declare
+  v_best int := 0;
+  v_run int := 0;
+begin
+  for i in 1 .. coalesce(cardinality(p_picks), 0) loop
+    v_run := case when i > 1 and p_picks[i] is not distinct from p_picks[i - 1] then v_run + 1 else 1 end;
+    v_best := greatest(v_best, v_run);
+  end loop;
+  return v_best;
 end $$;
 create function pg_temp.picks(p_n int, p_users uuid[], p_weights int[]) returns text language sql as $$
   select string_agg(w.name || ':' || x.n, ',' order by w.name)
@@ -125,15 +141,20 @@ select
   (select id from contacts where first_name = 'k1') as k1,
   (select id from contacts where first_name = 'k2') as k2,
   (select id from contacts where first_name = 'k3') as k3,
-  (select id from opportunities where name = 'deal-1') as d;
-alter table fx add column r1 bigint, add column r2 bigint, add column r3 bigint, add column r4 bigint, add column r5 bigint, add column r6 bigint;
+  (select id from contacts where first_name = 'k4') as k4,
+  (select id from opportunities where name = 'deal-1') as d,
+  (select id from opportunities where name = 'deal-3') as d2;
+alter table fx add column r1 bigint, add column r2 bigint, add column r3 bigint, add column r4 bigint, add column r5 bigint, add column r6 bigint,
+  add column r7 bigint, add column r8 bigint;
 update fx set
   r1 = pg_temp.run(pg_temp.wf(), k1, 'contact', k1, 'n_own01'),
   r2 = pg_temp.run(pg_temp.wf(), k2, 'contact', k2, 'n_own02'),
   r3 = pg_temp.run(pg_temp.wf(), k3, 'contact', k3, 'n_own03'),
   r4 = pg_temp.run(pg_temp.wf(), k2, 'contact', k2, 'n_own04'),
   r5 = pg_temp.run(pg_temp.wf(), k1, 'opportunity', d, 'n_own05'),
-  r6 = pg_temp.run(pg_temp.wf(), k1, 'contact', k1, 'n_own06');
+  r6 = pg_temp.run(pg_temp.wf(), k1, 'contact', k1, 'n_own06'),
+  r7 = pg_temp.run(pg_temp.wf(), k4, 'contact', k4, 'n_own07'),
+  r8 = pg_temp.run(pg_temp.wf(), k3, 'opportunity', d2, 'n_own08');
 grant select on fx, who to service_role, authenticated;
 
 -- ---------------------------------------------------------------- the pick (as the engine calls it)
@@ -166,7 +187,7 @@ select is(engine_pick_owner((select a from fx), 'w:none', array[pg_temp.u('S0'),
 reset role;
 select is(pg_temp.counts('w:none'), '', 'and no counter is made for them');
 
--- a person taken off the step's list keeps their count and is not picked; a person added starts at 0
+-- a person taken off the step's list keeps their count and is not picked; a person added joins level with the others (EN68b)
 set local role service_role;
 select is(array[engine_pick_owner((select a from fx), 'w:list', array[pg_temp.u('M'), pg_temp.u('D')], array[1, 1]),
                 engine_pick_owner((select a from fx), 'w:list', array[pg_temp.u('M'), pg_temp.u('D')], array[1, 1]),
@@ -175,6 +196,26 @@ select is(array[engine_pick_owner((select a from fx), 'w:list', array[pg_temp.u(
   array[pg_temp.u('M'), pg_temp.u('D'), pg_temp.u('S'), pg_temp.u('D')], 'a person taken off the list is not picked');
 reset role;
 select is(pg_temp.counts('w:list'), 'D:2,M:1,S:1', 'and keeps their count');
+
+-- EN68b: a share change, a newcomer and a person coming back take no long run of picks
+set local role service_role;
+select pg_temp.pick_n('w:share', 600, array[pg_temp.u('M'), pg_temp.u('D')], array[1, 1]);
+select cmp_ok(pg_temp.longest_run(pg_temp.pick_n('w:share', 30, array[pg_temp.u('M'), pg_temp.u('D')], array[2, 1])), '<=', 3,
+  'after 300 each at 1:1, a change to 2:1 gives no one more than 3 in a row');
+select pg_temp.pick_n('w:new', 20, array[pg_temp.u('M'), pg_temp.u('D')], array[1, 1]);
+select is(pg_temp.longest_run(pg_temp.pick_n('w:new', 9, array[pg_temp.u('M'), pg_temp.u('D'), pg_temp.u('S')], array[1, 1, 1])), 1,
+  'a newcomer to a split of 10 each takes turns at once: no one gets two in a row');
+select pg_temp.pick_n('w:back', 9, array[pg_temp.u('M'), pg_temp.u('S'), pg_temp.u('D')], array[1, 1, 1]);
+reset role;
+delete from client_assignments where user_id = pg_temp.u('S');
+set local role service_role;
+select pg_temp.pick_n('w:back', 100, array[pg_temp.u('M'), pg_temp.u('S'), pg_temp.u('D')], array[1, 1, 1]);
+reset role;
+insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, pg_temp.u('S') from clients where name = 'A';
+set local role service_role;
+select is(pg_temp.longest_run(pg_temp.pick_n('w:back', 9, array[pg_temp.u('M'), pg_temp.u('S'), pg_temp.u('D')], array[1, 1, 1])), 1,
+  'a person who comes back after 100 picks takes turns at once, not a run of the picks they missed');
+reset role;
 
 -- what the function refuses
 set local role service_role;
@@ -236,6 +277,17 @@ select is((select name from who where u = (select owner_user_id from contacts wh
 -- a deal's run gives the deal its owner
 select pg_temp.apply((select r5 from fx), pg_temp.rotate(array['S', 'M']));
 select is((select name from who where u = (select owner_user_id from opportunities where id = (select d from fx))), 'S', 'a deal''s run makes the deal''s owner');
+
+-- an owner who no longer reaches the client does not count: only unassigned gives the contact a new owner
+select pg_temp.apply((select r7 from fx), pg_temp.rotate(array['M', 'D']));
+select is((select name from who where u = (select owner_user_id from contacts where id = (select k4 from fx))), 'M', 'an owner who left the client counts as no owner');
+
+-- a deal deleted while its run waited uses no turn
+set local engine.bulk = on;
+delete from opportunities where id = (select d2 from fx);
+set local engine.bulk = off;
+select throws_ok($$select pg_temp.apply((select r8 from fx), pg_temp.rotate(array['M', 'D'], false))$$, '23503', null, 'a run whose deal is gone is refused');
+select is(pg_temp.counts(pg_temp.split((select r8 from fx), 'n_own08')), '', 'and uses no turn');
 
 -- nobody in the step reaches the client: the step fails with EN002 and writes nothing
 select throws_ok($$select pg_temp.apply((select r6 from fx), pg_temp.rotate(array['S0', 'M2'], false))$$, 'EN002', null, 'nobody left in the step fails it with EN002');

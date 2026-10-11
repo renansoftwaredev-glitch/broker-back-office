@@ -147,6 +147,14 @@ describe("describeEvent", () => {
     );
   });
 
+  // Task 68 fix round 1: an owner step that found an owner already did nothing, and says so
+  test("a skipped assignment says it already has an owner; nobody to assign names no contact on a deal's run", () => {
+    expect(describeEvent(event({ node_id: "n_own0001", detail: { kind: "owner_rotate", skipped: "has_owner" } }), ctx)).toBe("Skipped: already has an owner");
+    expect(describeEvent(event({ node_id: "n_own0001", detail: { kind: "owner_rotate", user_id: "11111111-1111-1111-1111-111111111111" } }), ctx)).toMatch(/^Done: /);
+    expect(reasonText("NO_ASSIGNEE")).toBe("nobody in the step can take this record");
+    expect(failureTitle({ label: "Assign an owner" }, "NO_ASSIGNEE", {}, undefined)).toBe("Nobody to assign: check the people in this step");
+  });
+
   test("a demo send says Demo: not sent", () => {
     expect(describeEvent(event({ detail: { channel: "email", demo: true } }), ctx)).toBe("Demo: not sent");
   });

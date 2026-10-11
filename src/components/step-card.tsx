@@ -303,7 +303,7 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
       const rotate = params.mode === "rotate";
       const picked = rotate ? (Array.isArray(params.users) ? params.users.filter(isShare) : []) : typeof params.user_id === "string" && params.user_id ? [{ user_id: params.user_id, weight: 1 }] : [];
       const onlyNew = !rotate || params.only_unassigned !== false;
-      const people = [...options.team, ...picked.filter((p) => !options.team.some((m) => m.id === p.user_id)).map((p) => ({ id: p.user_id, email: "" }))];
+      const people = ownerPeople(options.team, picked);
       // the step's order is the team's (role, then email), so ties go the same way however the names were ticked
       const save = (next: Share[], only = onlyNew) => {
         const ordered = people.flatMap((m) => next.filter((p) => p.user_id === m.id));
@@ -315,7 +315,7 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
           {field.help && <p className="text-sm text-muted-foreground">{field.help}</p>}
           {people.map((member, i) => {
             const at = picked.findIndex((p) => p.user_id === member.id);
-            const name = member.email || "A former team member";
+            const { name } = member;
             return (
               <div key={member.id} className="flex min-w-0 flex-wrap items-end gap-x-4 gap-y-1">
                 <Check id={`${id}-p${i}`} label={name} checked={at >= 0} onChange={(on) => save(on ? [...picked, { user_id: member.id, weight: 1 }] : picked.filter((p) => p.user_id !== member.id))} />
@@ -366,6 +366,15 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
 }
 
 type Share = { user_id: string; weight: number };
+
+// The people an owner step's card lists: the client's team, then anyone ticked who is no longer on it (so they can be unticked). Each has
+// a name of their own: an email, else a numbered "A team member 1" / "A former team member 2", so a screen reader tells them apart.
+export function ownerPeople(team: { id: string; email: string }[], picked: Share[]): { id: string; name: string }[] {
+  let unnamed = 0;
+  const rows = [...team.map((m) => ({ id: m.id, email: m.email, former: false })), ...picked.filter((p) => !team.some((m) => m.id === p.user_id)).map((p) => ({ id: p.user_id, email: "", former: true }))];
+  return rows.map((row) => ({ id: row.id, name: row.email || `${row.former ? "A former team member" : "A team member"} ${++unnamed}` }));
+}
+
 const isShare = (value: unknown): value is Share =>
   typeof value === "object" && value !== null && typeof (value as Share).user_id === "string" && typeof (value as Share).weight === "number";
 
