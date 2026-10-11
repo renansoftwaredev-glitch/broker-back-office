@@ -53,6 +53,7 @@ Work through the sections in order. Each step says how to check it.
 | Site URL | `https://<public address of the app>` (no trailing slash) | Invite and reset links are built from it. |
 | Redirect URLs | `https://<public address of the app>/**` | Keeps Auth redirects on the app. |
 | Custom SMTP | Your mail provider | The built-in mail sender is rate-limited and meant for testing; invites and resets would stop arriving. Set it up before inviting anyone from the Team page. |
+| JWT Keys (Settings, JWT Keys), staging and production | **An asymmetric signing key in use** (not the legacy HS256 secret) | With it the app verifies a session itself; with the legacy HS256 secret every check is a call to the Auth server, about one per page. |
 
 **Email templates.** Paste the two templates from the repository:
 

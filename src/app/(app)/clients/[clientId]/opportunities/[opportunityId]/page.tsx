@@ -122,12 +122,13 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const readinessContact = lanes ? deal.contact_id : null;
   // Matching, packages and the send log, on business and personal funding deals (Task 24)
   const lenderDeal = client.pack_key === "funding" && LENDER_PIPELINES.includes(pipelineKey);
-  // The lender sections (matching, submissions, offers, the commission) need the lender hub on the client's plan (plans spec §9.4); the fee
-  // line, the documents and Mark funded stay on the funding pack (ruling PL16: without the hub it asks for no lender and keeps no commission).
-  const lenderHubP = lenderDeal ? moduleOn(clientId, "lender_hub") : Promise.resolve(false);
+  // Unwrapped before any promise below starts, so a failed read here leaves none of them unawaited.
   const documents = rows(vaultDocs, "load the documents");
   const proposals = client.pack_key === "ai-agency" && canManageBilling(roles, client.agency_id);
   const proposal = row(proposalResult, "load the proposal");
+  // The lender sections (matching, submissions, offers, the commission) need the lender hub on the client's plan (plans spec §9.4); the fee
+  // line, the documents and Mark funded stay on the funding pack (ruling PL16: without the hub it asks for no lender and keeps no commission).
+  const lenderHubP = lenderDeal ? moduleOn(clientId, "lender_hub") : Promise.resolve(false);
   // The second round: each read starts as soon as what it needs is known, so the longest chain sets the time, not the sum of the steps.
   // The deal's lenders wait only for the plan, the readiness card only for the lenders (its chosen lender), the money only for the powers.
   const powersP = vault ? getClientPowers(clientId) : null;

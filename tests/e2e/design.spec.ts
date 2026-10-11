@@ -93,6 +93,18 @@ function hrefProblem(href: string): string | null {
   return null;
 }
 
+// A phone number in any shape an address could carry it, raw or URL-encoded: 2125550101, 212-555-0101, 212.555.0101, (212) 555-0101,
+// +1 212 555 0101, %2B12125550101. Ten digits make one; a record id is plain digits too and passes 1,000,000 in time (RO11), so a run of
+// seven is not a phone.
+const PHONE = /(?:\(|%28)?\d{3}(?:\)|%29)?(?:[ .-]|%20)?\d{3}(?:[ .-]|%20)?\d{4}/i;
+
+test("the phone check finds a phone number in any shape and lets record ids through", () => {
+  for (const phone of ["/contacts/2125550101", "?search=212-555-0101", "212.555.0101", "(212) 555-0101", "%28212%29%20555-0101", "+1 212 555 0101", "%2B12125550101", "tel:+12125550101"])
+    expect(phone, phone).toMatch(PHONE);
+  for (const id of ["/clients/6117/contacts/1182229", "/clients/12/contacts/345", "/tasks?client=99999999", "/clients/123/pipelines?pipeline=4567"])
+    expect(id, id).not.toMatch(PHONE);
+});
+
 test("the link allow-list lets ids and route words through and refuses anything else", () => {
   for (const ok of ["/hq", "/clients", "/clients/12/contacts", "/clients/12/contacts/345", "/clients/12/settings/locations", "/tasks?client=12", "/clients/12/pipelines?view=list", "/clients/12/contacts?search=1&page=2&tag=vip&segment=3&pipeline=4"])
     expect(hrefProblem(ok), ok).toBeNull();
@@ -376,7 +388,8 @@ test.describe.serial("design pass", () => {
     expect(all.length).toBeGreaterThan(8);
     for (const href of all.filter((href) => !href.startsWith("#"))) {
       expect(hrefProblem(href), href).toBeNull();
-      expect(href).not.toMatch(/@|\d{7,}|dana|design/i);
+      expect(href).not.toMatch(/@|dana|design/i);
+      expect(href).not.toMatch(PHONE);
     }
   });
 

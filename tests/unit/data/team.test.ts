@@ -53,7 +53,7 @@ test("getClientTeam lists owners, admins and assigned staff only", async () => {
 // The client is getClient's (one read per render, shared with the page), so a client the caller cannot see is its 404, as on the page.
 test("a client the caller cannot see is a 404, and no email is read", async () => {
   fake.ok("clients.select", null);
-  await expect(getClientTeam(7)).rejects.toThrow();
+  await expect(getClientTeam(7)).rejects.toMatchObject({ digest: expect.stringContaining("404") });
   expect(admin.calls).toHaveLength(0);
 });
 

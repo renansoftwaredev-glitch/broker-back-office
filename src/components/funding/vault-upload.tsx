@@ -6,6 +6,7 @@ import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { beginVaultUpload, finishVaultUpload } from "@/lib/actions/vault";
 import { LINK_MAX_FILE_BYTES } from "@/lib/funding/thresholds";
+import { loadBrowserSupabase, OFFLINE_MESSAGE } from "@/lib/supabase/lazy-browser";
 import { fromBase64, seal } from "@/lib/vault/crypto";
 import { CLASS_LABELS, documentContext, isPlainText, sniffType, VAULT_CLASSES, type VaultClass } from "@/lib/vault/files";
 
@@ -77,7 +78,8 @@ export function VaultUpload({
 
     setStatus("Uploading…");
     // sealed bytes only (the bucket takes nothing else), and no cache may keep them
-    const { createBrowserSupabase } = await import("@/lib/supabase/browser"); // loaded on upload, not with the page
+    const createBrowserSupabase = await loadBrowserSupabase(); // loaded on upload, not with the page
+    if (!createBrowserSupabase) return stop(OFFLINE_MESSAGE);
     const sent = await createBrowserSupabase().storage.from("vault").uploadToSignedUrl(path, uploadToken, sealed, { contentType: "application/octet-stream", cacheControl: "0" });
     if (sent.error) return stop("Could not upload the file. Try again.");
     const finished = await finishVaultUpload({ id });
