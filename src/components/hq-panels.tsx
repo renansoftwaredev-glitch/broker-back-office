@@ -1,4 +1,4 @@
-import { AlarmClock, ArrowUpRight, CalendarClock, CreditCard, FileClock, Hourglass, type LucideIcon, RefreshCwOff, TrendingDown } from "lucide-react";
+import { AlarmClock, ArrowUpRight, CalendarClock, CreditCard, FileClock, Hourglass, type LucideIcon, RefreshCwOff, TrendingDown, Workflow } from "lucide-react";
 import Link from "next/link";
 import { AppLink } from "@/components/app-link";
 import { StatusBadge } from "@/components/status-badge";
@@ -54,21 +54,32 @@ const FLAG_ICONS: Record<FlagKey, LucideIcon> = {
   overdue_work: AlarmClock,
   sync_failed: RefreshCwOff,
   funding_stuck: FileClock,
+  workflow_failing: Workflow,
   payment_problem: CreditCard,
   renewal_due: CalendarClock,
   onboarding_slow: Hourglass,
 };
 
-export function FlagList({ flags }: { flags: FlagKey[] }) {
+// "Workflow failing" links to the client's workflow list, whose banner names the workflows with failed runs.
+export function FlagList({ flags, clientId }: { flags: FlagKey[]; clientId: number }) {
   if (flags.length === 0) return <span className="text-muted-foreground">None</span>;
   return (
     <ul className="flex flex-col gap-1">
       {flags.map((flag) => {
         const Icon = FLAG_ICONS[flag];
-        return (
-          <li key={flag} className="flex items-center gap-1.5 whitespace-nowrap">
+        const words = (
+          <>
             <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
             {FLAG_LABELS[flag]}
+          </>
+        );
+        return (
+          <li key={flag} className="flex items-center gap-1.5 whitespace-nowrap">
+            {flag === "workflow_failing" ? (
+              <AppLink href={`/clients/${clientId}/workflows`} className="inline-flex min-h-6 items-center gap-1.5">{words}</AppLink>
+            ) : (
+              words
+            )}
           </li>
         );
       })}
@@ -139,7 +150,7 @@ export function HqTable({ clients, money }: { clients: HqListClient[]; money: bo
               <td className="num">{formatMoney(client.won_month_cents)}</td>
               <td className="num">{formatCount(client.overdue_tasks)}</td>
               <td>{client.last_sync_status ? statusLabel(client.last_sync_status) : "Never"}</td>
-              <td><FlagList flags={client.flags} /></td>
+              <td><FlagList flags={client.flags} clientId={client.client_id} /></td>
             </tr>
           ))}
         </tbody>

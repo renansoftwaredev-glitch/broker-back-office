@@ -21,6 +21,7 @@ const row = (over: Partial<HqRow> = {}): HqRow => ({
   oldest_overdue_on: null,
   last_sync_status: "done",
   funding_stuck: 0,
+  workflow_problems: 0,
   billing_status: null,
   monthly_fee_cents: null,
   term_ends_on: null,
@@ -161,6 +162,12 @@ describe("parseShow", () => {
 describe("toHqRows", () => {
   it("starts every row with no stuck funding files (loadHq counts them from funding_files)", () => {
     expect(toHqRows([row({ funding_stuck: 4 })])[0]!.funding_stuck).toBe(0);
+  });
+
+  it("keeps the database's count of workflow problems, which flags the client", () => {
+    const [hq] = toHqRows([{ ...row(), workflow_problems: 2 }]);
+    expect(hq!.workflow_problems).toBe(2);
+    expect(summarizeHq([hq!], false).clients[0]!.flags).toEqual(["workflow_failing"]);
   });
 
   it("keeps a known billing status, and reads an unknown one or none as no billing record", () => {

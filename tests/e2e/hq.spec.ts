@@ -1,6 +1,9 @@
 import { expect, type Page, test } from "@playwright/test";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
-import { addMemberToAgency, assignClients, createMemberInEmptyAgency, deleteAgency, deleteUserByEmail, enrollTotp, seedAgencyWhereStaff, seedHqClients, setMonthlyFee } from "./users";
+import {
+  addMemberToAgency, assignClients, createMemberInEmptyAgency, deleteAgency, deleteUserByEmail, enrollTotp, seedAgencyWhereStaff, seedFailedRuns, seedHqClients,
+  seedPublishedWorkflow, setMonthlyFee,
+} from "./users";
 
 const ownerEmail = "e2e-hq-owner@example.com"; // this spec's own owner, in an agency of their own, with their own TOTP factor
 const staffEmail = "e2e-hq-staff@example.com"; // a staff member of that agency, with a TOTP factor of their own
@@ -117,7 +120,7 @@ test.describe.serial("agency hq", () => {
     expect(await card.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true); // the table is wider than the card, so the card scrolls
   });
 
-  // Last in the block: it changes Alpha's fee, which the other tests count.
+  // Near the end of the block: it changes Alpha's fee, which the tests above count.
   test("a revenue over $1,000,000 stays inside its tile at 1280 px", async ({ page }) => {
     await setMonthlyFee(seeded.alpha, 100_000_000); // $1,000,000.00 a month; with Beta's $300.00 the tile reads $1,000,300.00
     await loginWithMfa(page, owner);
@@ -130,6 +133,27 @@ test.describe.serial("agency hq", () => {
     const overflowing = await tiles.locator("a, a > span:last-child").evaluateAll((elements) => elements.filter((element) => element.scrollWidth > element.clientWidth).map((element) => element.textContent));
     expect(overflowing).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  });
+
+  // Last in the block: it gives Gamma a flag, which the tests above count.
+  test("HQ shows Workflow failing for a client with a failed run and links to its workflows", async ({ page }) => {
+    const workflowId = await seedPublishedWorkflow(seeded.gamma, "Missed call follow-up");
+    await seedFailedRuns(seeded.gamma, workflowId, 1);
+    await loginWithMfa(page, owner);
+    await page.goto("/hq");
+    await expect(page.getByRole("region", { name: "Agency numbers" }).getByRole("link", { name: /^Clients needing attention 3\./ })).toBeVisible();
+    const flags = await cell(page, "HQ Gamma", "Flags");
+    await expect(flags).toHaveText("Workflow failing");
+    await expect(flags.locator("svg")).toHaveCount(1); // the words plus an icon
+    const link = flags.getByRole("link", { name: "Workflow failing" });
+    await expect(link).toHaveAttribute("href", `/clients/${seeded.gamma}/workflows`);
+    await hydrated(page);
+    await link.click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${seeded.gamma}/workflows$`));
+    await expect(page.getByRole("heading", { level: 1, name: "Workflows" })).toBeVisible();
+    const banner = page.getByRole("region", { name: "Failed runs" });
+    await expect(banner).toContainText("1 workflow has failed runs: Missed call follow-up");
+    await expect(banner.getByRole("link", { name: "Missed call follow-up" })).toHaveAttribute("href", `/clients/${seeded.gamma}/workflows/${workflowId}/runs?status=failed`);
   });
 });
 

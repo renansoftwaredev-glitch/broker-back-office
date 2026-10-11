@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(26);
+select plan(36);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -139,6 +139,71 @@ insert into client_billing (client_id, monthly_fee_cents) select id, 99900 from 
 insert into client_plans (client_id, plan_key, internal) select id, 'starter', false from clients where name = 'A';
 insert into client_plans (client_id, internal) select id, true from clients where name = 'T';
 
+-- Workflows (engine Task 16). a-on is on and its live version 2 needs twilio (version 1 needed resend); a-off and b-off are off and need
+-- google and twilio; t-on is on. C: c-sched is on with a schedule that stopped (no next fire), c-trash is the same in the trash, c-off the
+-- same switched off, c-live a schedule with its next fire set.
+insert into workflows (client_id, name, draft, enabled, trigger_kinds, next_fire_at, deleted_at)
+  select c.id, v.n, '{}', v.enabled, v.kinds, v.next_fire, v.deleted
+  from clients c
+  join (values
+    ('A', 'a-on', true, '{contact.created}'::text[], null::timestamptz, null::timestamptz),
+    ('A', 'a-off', false, '{contact.created}', null, null),
+    ('B', 'b-off', false, '{contact.created}', null, null),
+    ('T', 't-on', true, '{contact.created}', null, null),
+    ('C', 'c-sched', true, '{schedule}', null, null),
+    ('C', 'c-trash', true, '{schedule}', null, now()),
+    ('C', 'c-off', false, '{schedule}', null, null),
+    ('C', 'c-live', true, '{schedule}', now() + interval '1 day', null)) v (cn, n, enabled, kinds, next_fire, deleted) on v.cn = c.name;
+insert into workflow_versions (client_id, workflow_id, version, definition, needs)
+  select w.client_id, w.id, v.version, '{}', v.needs
+  from workflows w
+  join (values ('a-on', 1, '{resend}'::text[]), ('a-on', 2, '{twilio}'), ('a-off', 1, '{google}'), ('b-off', 1, '{twilio}'), ('t-on', 1, '{}'),
+               ('c-sched', 1, '{}'), ('c-trash', 1, '{}'), ('c-off', 1, '{}'), ('c-live', 1, '{}')) v (n, version, needs) on v.n = w.name;
+update workflows w set current_version_id = (select max(v.id) from workflow_versions v where v.workflow_id = w.id);
+
+-- Connections. A: twilio stopped working and a-on needs it (counts); google is needed only by the off workflow, resend only by a-on's old
+-- version, microsoft by nothing. B: twilio stopped working, needed only by the off workflow. T: twilio works.
+insert into connections (client_id, provider, status)
+  select c.id, v.p, v.st
+  from clients c
+  join (values ('A', 'twilio', 'invalid'), ('A', 'google', 'invalid'), ('A', 'resend', 'invalid'), ('A', 'microsoft', 'invalid'),
+               ('B', 'twilio', 'invalid'), ('T', 'twilio', 'connected')) v (cn, p, st) on v.cn = c.name;
+
+-- Runs (each its own subject). A: one failed and one a guard paused (count); one running, one completed, one removed. B: one paused
+-- because its workflow is off, a test run that failed and one a guard paused (none count). C: one the visit guard paused (counts), one
+-- whose last 6 leases ran out and is leased again (stalled, EN43: counts), and two that are not stalled (no lease; only 5 ran out).
+insert into enrollments (client_id, workflow_id, version_id, subject_type, subject_id, status, error_code, test, expired_leases, locked_until)
+  select w.client_id, w.id, w.current_version_id, 'contact', v.subject, v.st, v.code, v.test, v.leases, v.locked
+  from workflows w
+  join (values
+    ('a-on', 1, 'failed', 'TRANSIENT', false, 0, null::timestamptz),
+    ('a-on', 2, 'paused', 'SELF_TRIGGER', false, 0, null),
+    ('a-on', 3, 'active', null, false, 0, null),
+    ('a-on', 4, 'completed', null, false, 0, null),
+    ('a-on', 5, 'exited', 'REMOVED', false, 0, null),
+    ('b-off', 1, 'paused', 'WORKFLOW_OFF', false, 0, null),
+    ('b-off', 2, 'failed', 'TRANSIENT', true, 0, null),
+    ('b-off', 3, 'paused', 'SELF_TRIGGER', true, 0, null),
+    ('c-sched', 1, 'paused', 'LOOP_NODE_VISITS', false, 0, null),
+    ('c-sched', 2, 'active', null, false, 6, now() + interval '1 minute'),
+    ('c-sched', 3, 'active', null, false, 6, null),
+    ('c-sched', 4, 'active', null, false, 5, now() + interval '1 minute')) v (n, subject, st, code, test, leases, locked) on v.n = w.name;
+
+-- Run history of T: one RUNS_PER_DAY refusal an hour ago (counts); one 25 hours ago, a test line and another refusal reason (none count).
+insert into enrollment_events (client_id, workflow_id, kind, reason_code, test, created_at)
+  select w.client_id, w.id, 'blocked', v.code, v.test, v.at
+  from workflows w
+  cross join (values ('RUNS_PER_DAY', false, now() - interval '1 hour'), ('RUNS_PER_DAY', false, now() - interval '25 hours'),
+                     ('RUNS_PER_DAY', true, now() - interval '1 hour'), ('REENTRY_LIVE', false, now() - interval '1 hour')) v (code, test, at)
+  where w.name = 't-on';
+
+-- Events of C the matcher set aside with an error: an hour ago (counts) and 25 hours ago (does not); one it matched an hour ago.
+insert into private.automation_events (client_id, kind, source, external_id, processed_at, error_code)
+  select c.id, 'contact.created', 'test', v.ext, v.at, v.code
+  from clients c
+  cross join (values ('e1', now() - interval '1 hour', '23514'), ('e2', now() - interval '25 hours', '23514'), ('e3', now() - interval '1 hour', null)) v (ext, at, code)
+  where c.name = 'C';
+
 -- ---------------------------------------------------------------- owner M (MFA done)
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
@@ -161,6 +226,11 @@ select is((select won_month_cents from agency_hq_summary() where name = 'A'), 25
 select is((select client_since from agency_hq_summary() where name = 'T'), '2026-01-16'::date, 'client_since is the creation date in the client''s own time zone');
 select is((select row(billing_status, monthly_fee_cents, term_ends_on, started_on, went_live_on)::text from agency_hq_summary() where name = 'T'), '(,,,,)', 'PL15: an own account with a fee on its billing record shows no billing column');
 select is((select coalesce(sum(monthly_fee_cents), 0) from agency_hq_summary() where billing_status in ('active', 'past_due')), 49700::numeric, 'PL15: the recurring revenue the page sums keeps a client on a plan and leaves the own account out');
+select is((select workflow_problems from agency_hq_summary() where name = 'A'), 3, 'failed runs, guard pauses and invalid needed connections count');
+select is((select workflow_problems from agency_hq_summary() where name = 'B'), 0, 'runs paused because the workflow is off and test runs do not count');
+select is((select workflow_problems from agency_hq_summary() where name = 'T'), 1, 'a RUNS_PER_DAY refusal in the last 24 hours counts');
+select is((select count(*) from agency_hq_summary() where workflow_problems is null), 0::bigint, 'a client with no runs has 0, not null');
+select is((select count(*) from hq_engine_problems()), 0::bigint, 'the engine problems helper lists none of another agency''s stalled runs or set-aside events');
 
 -- ---------------------------------------------------------------- staff S (MFA done)
 reset role;
@@ -169,6 +239,7 @@ set local role authenticated;
 
 select results_eq($$select name from agency_hq_summary()$$, array['A', 'B', 'T'], 'staff gets the clients RLS shows them');
 select is((select count(*) from agency_hq_summary() where num_nonnulls(billing_status, monthly_fee_cents, term_ends_on, started_on, went_live_on) > 0), 0::bigint, 'staff receives no billing column from agency_hq_summary');
+select is((select array_agg(workflow_problems order by name) from agency_hq_summary()), array[3, 0, 1], 'staff gets the same workflow problem counts for the clients assigned to them');
 
 -- ---------------------------------------------------------------- owner M2 of the other agency
 reset role;
@@ -177,6 +248,7 @@ set local role authenticated;
 
 select results_eq($$select name from agency_hq_summary()$$, array['C'], 'another agency sees only its own client');
 select is((select row(leads_7d, leads_week, last_lead_on)::text from agency_hq_summary() where name = 'C'), '(0,0,)', 'a client with no contacts gets zero leads and no last lead date, not nulls');
+select is((select workflow_problems from agency_hq_summary() where name = 'C'), 4, 'a visit-guard pause, a schedule that stopped, a stalled run and an event set aside in the last 24 hours count');
 
 -- ---------------------------------------------------------------- outsider O
 reset role;
@@ -191,12 +263,18 @@ set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","a
 set local role authenticated;
 
 select is_empty($$select 1 from agency_hq_summary()$$, 'a member without MFA gets no rows');
+select is_empty($$select 1 from hq_engine_problems()$$, 'a member without MFA gets nothing from the engine problems helper');
 
 -- ---------------------------------------------------------------- catalog
 reset role;
 
 select is((select array[has_function_privilege('anon', 'public.agency_hq_summary()', 'execute'), has_function_privilege('authenticated', 'public.agency_hq_summary()', 'execute')]), array[false, true], 'executable by authenticated only');
 select ok((select not prosecdef and proconfig @> array['search_path=""'] from pg_proc where oid = 'public.agency_hq_summary()'::regprocedure), 'security invoker with an empty search_path');
+select is((select array_agg(has_function_privilege(r, 'public.hq_engine_problems()', 'execute') order by r) from unnest(array['anon', 'authenticated', 'service_role']) r),
+  array[false, true, false], 'the engine problems helper is executable by authenticated only');
+select ok((select prosecdef and provolatile = 's' and proowner = 'postgres'::regrole and proconfig @> array['search_path=""']
+           from pg_proc where oid = 'public.hq_engine_problems()'::regprocedure),
+  'the engine problems helper is a stable postgres-owned security definer with an empty search_path');
 
 select * from finish();
 rollback;

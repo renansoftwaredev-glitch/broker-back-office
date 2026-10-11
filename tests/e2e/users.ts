@@ -968,6 +968,26 @@ async function liveVersion(admin: ReturnType<typeof adminClient>, workflowId: nu
   return { workflow, version, nodes: (version.definition as Definition).nodes ?? [] };
 }
 
+// A workflow named `name` with version 1 published (a "Contact created" trigger, then one tag step) and switched off, as workflow_publish
+// leaves one, so seedFailedRuns has a live version to put runs on. Off, so no event starts it during a run. Removed with the client.
+export async function seedPublishedWorkflow(clientId: number, name: string): Promise<number> {
+  const admin = adminClient();
+  const definition = {
+    schema: 1,
+    triggers: [{ id: "t_created1", kind: "contact.created", params: {} }],
+    settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
+    goals: [],
+    nodes: [{ id: "n_tag00001", type: "action", kind: "add_tag", params: { tag: "lead" } }],
+  };
+  const workflow = must(await admin.from("workflows").insert({ client_id: clientId, name, draft: definition }).select("id").single(), "make the workflow");
+  const version = must(
+    await admin.from("workflow_versions").insert({ client_id: clientId, workflow_id: workflow.id, version: 1, definition }).select("id").single(),
+    "publish the workflow",
+  );
+  must(await admin.from("workflows").update({ current_version_id: version.id, trigger_kinds: ["contact.created"] }).eq("id", workflow.id).select("id"), "make the version live");
+  return workflow.id;
+}
+
 // A contact of the client, as the contacts page would add it. Removed with the client.
 export async function addContact(clientId: number, firstName: string, lastName: string, email: string | null = null): Promise<number> {
   const admin = adminClient();

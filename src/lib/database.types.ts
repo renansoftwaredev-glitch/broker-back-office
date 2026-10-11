@@ -1704,7 +1704,7 @@ isOneToOne: false
                            },
 "agency_hq_summary":
 { Args: Record<PropertyKey, never>; Returns: {
-              "billing_status": string,"client_id": number,"client_since": string,"last_lead_on": string,"last_sync_status": string,"leads_7d": number,"leads_week": number,"monthly_fee_cents": number,"name": string,"oldest_overdue_on": string,"open_value_cents": number,"overdue_tasks": number,"pack_key": string,"pack_version": number,"started_on": string,"term_ends_on": string,"timezone": string,"today": string,"went_live_on": string,"won_month_cents": number
+              "billing_status": string,"client_id": number,"client_since": string,"last_lead_on": string,"last_sync_status": string,"leads_7d": number,"leads_week": number,"monthly_fee_cents": number,"name": string,"oldest_overdue_on": string,"open_value_cents": number,"overdue_tasks": number,"pack_key": string,"pack_version": number,"started_on": string,"term_ends_on": string,"timezone": string,"today": string,"went_live_on": string,"won_month_cents": number,"workflow_problems": number
             }[]
                            },
 "apply_pack":
@@ -1947,6 +1947,11 @@ isOneToOne: false
                            },
 "grant_set":
 { Args: { "p_client_id": number,"p_grant": string,"p_on": boolean,"p_user_id": string }; Returns: undefined
+                           },
+"hq_engine_problems":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "client_id": number,"problems": number
+            }[]
                            },
 "import_contacts":
 { Args: { "p_client_id": number,"p_fill_only"?: boolean,"p_rows": Json }; Returns: {
