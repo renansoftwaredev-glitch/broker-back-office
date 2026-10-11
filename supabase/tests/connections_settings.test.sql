@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(26);
+select plan(27);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -116,6 +116,18 @@ select throws_ok($$update clients set booking_url = 'https://cal.example.com/acm
 select throws_ok($$update clients set review_url = 'https://' || repeat('a', 2041) where id = (select a from fx)$$, '23514', null,
   'a review link over 2,048 characters is refused');
 select throws_ok($$update clients set review_url = 'http://g.page/r/acme' where id = (select a from fx)$$, '23514', null, 'and so is one that is not https');
+
+-- ---------------------------------------------------------------- what members see of an outbound address (EN60, fix round 3)
+
+-- every shape at once, as rows only the superuser writes here (rolled back): a trailing dot never shows the whole host, IPs and one-label
+-- hosts show as before, and an address the patterns cannot read shows nothing
+insert into webhook_endpoints (client_id, direction, name, url)
+select fx.a, 'out', 'probe ' || u.n, u.url
+from fx, (values (1, 'https://tok3n.m.pipedream.net./hook'), (2, 'https://user:pw@tok.example.net.:443/x?y=1'), (3, 'https://localhost/x'),
+                 (4, 'https://localhost./x'), (5, 'https://[::1]/x'), (6, 'https://10.0.0.1/x'), (7, 'https://a..b/x')) u (n, url);
+select is((select array_agg(coalesce(url_domain, 'none') order by name) from webhook_endpoints where name like 'probe %'),
+  array['pipedream.net', 'example.net', 'localhost', 'localhost', '[::1]', '0.1', 'none'],
+  'a trailing dot still shows the domain only; IPs and one-label hosts as before; an unreadable host shows nothing');
 
 select * from finish();
 rollback;

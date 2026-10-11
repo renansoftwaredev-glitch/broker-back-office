@@ -23,20 +23,25 @@ const name = requiredText("Enter a name", 80);
 // Blank is none.
 const optionalPath = z.string().trim().max(200, "Use 200 characters or fewer").transform((text) => text || null).optional();
 
-// An outbound address: https on the standard port, as the sender only posts there (Task 12's safePost refuses anything else).
-const isHttpsAddress = (text: string) => {
+// An outbound address: https on the standard port, as the sender only posts there (Task 12's safePost refuses anything else), and a host
+// that does not end in a dot (the same host, written so that what staff see of it, its domain, would be cut wrong; EN60).
+const urlOf = (text: string) => {
   try {
-    const url = new URL(text);
-    return url.protocol === "https:" && url.port === "" && url.hostname !== "";
+    return new URL(text);
   } catch {
-    return false;
+    return null;
   }
 };
 const httpsAddress = z
   .string()
   .trim()
   .max(2048, "Use 2,048 characters or fewer")
-  .refine(isHttpsAddress, "Use an https address on the standard port, like https://hooks.zapier.com/…");
+  .superRefine((text, ctx) => {
+    const url = urlOf(text);
+    if (!url || url.protocol !== "https:" || url.port !== "" || url.hostname === "") {
+      ctx.addIssue({ code: "custom", message: "Use an https address on the standard port, like https://hooks.zapier.com/…" });
+    } else if (url.hostname.endsWith(".")) ctx.addIssue({ code: "custom", message: "Remove the dot at the end of the address." });
+  });
 const fieldList = z.array(z.enum(WEBHOOK_FIELDS, "Choose values from the list")).max(WEBHOOK_FIELDS.length).transform((list) => [...new Set(list)]);
 
 // A link copied into customer texts as it is: https and no spaces, at most 2,048 characters (the database checks the same). Blank clears it.

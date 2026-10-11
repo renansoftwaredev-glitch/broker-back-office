@@ -71,6 +71,16 @@ test("an endpoint is refused before any write: staff, no APP_URL, a plain-http o
   for (const url of ["http://hooks.example.com/x", "https://hooks.example.com:8443/x", "not a url", `https://h.example.com/${"a".repeat(2050)}`]) {
     expect(await createWebhookEndpoint({ client_id: 7, direction: "out", name: "Zap", url }), url).toMatchObject({ ok: false, fieldErrors: { url: expect.any(String) } });
   }
+  // a host ending in a dot is the same host, written so that what staff see of it would be cut wrong (EN60)
+  for (const url of ["https://tok3n.m.pipedream.net./hook", "https://hooks.example.com."]) {
+    expect(await createWebhookEndpoint({ client_id: 7, direction: "out", name: "Zap", url }), url).toEqual({
+      ok: false,
+      error: "Check the highlighted fields.",
+      fieldErrors: { url: "Remove the dot at the end of the address." },
+    });
+  }
+  fake.ok("webhook_endpoints.select", { client_id: 7, direction: "out" });
+  expect(await updateWebhookEndpoint({ id: 32, url: "https://tok3n.m.pipedream.net./hook" })).toMatchObject({ fieldErrors: { url: "Remove the dot at the end of the address." } });
   expect(await createWebhookEndpoint({ client_id: 7, direction: "out", name: "Zap", url: "https://h.example.com/x", field_list: ["contact.ssn"] })).toMatchObject({
     ok: false,
     fieldErrors: { "field_list.0": "Choose values from the list" },
