@@ -1,6 +1,6 @@
 "use client";
 
-import { CirclePause, TriangleAlert, Workflow } from "lucide-react";
+import { CirclePause, Copy, TriangleAlert, Workflow } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, type RefObject, useId, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
@@ -8,7 +8,7 @@ import { EmptyState } from "@/components/empty-state";
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
-import { createWorkflow, setWorkflowEnabled } from "@/lib/actions/workflows";
+import { createWorkflow, duplicateWorkflow, setWorkflowEnabled } from "@/lib/actions/workflows";
 import type { WorkflowRow } from "@/lib/automation/load";
 import type { ProblemLine } from "@/lib/automation/problems";
 
@@ -124,7 +124,7 @@ function NewWorkflowForm({ clientId }: { clientId: number }) {
 }
 
 // Owners and admins switch a workflow off at once and on after one question. A refusal (WF003: never published) says why, in the
-// question for on and above the table for off.
+// question for on and above the table for off. They also copy one ("Duplicate", Task 18): the copy is off and unpublished, and opens.
 function WorkflowTable({ clientId, rows, canManage }: { clientId: number; rows: WorkflowRow[]; canManage: boolean }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -157,6 +157,15 @@ function WorkflowTable({ clientId, rows, canManage }: { clientId: number; rows: 
     return true;
   }
 
+  async function copy(row: WorkflowRow) {
+    setBusy(true);
+    setMessage("");
+    const result = await duplicateWorkflow({ id: row.id }).catch(() => ({ ok: false as const, error: "Could not reach the server. Check your connection and try again." }));
+    if (result.ok) return router.push(`/clients/${clientId}/workflows/${result.data.id}`); // leaving: the table stays busy
+    setBusy(false);
+    setMessage(`${row.name} was not copied: ${result.error}`);
+  }
+
   return (
     <div className="flex flex-col gap-2">
       <p aria-live="polite" className="min-h-5 text-sm text-destructive">{message}</p>
@@ -186,17 +195,22 @@ function WorkflowTable({ clientId, rows, canManage }: { clientId: number; rows: 
                 </th>
                 <td>
                   {canManage ? (
-                    <Switch
-                      name={row.name}
-                      on={isOn(row)}
-                      busy={busy}
-                      onClick={() => {
-                        if (isOn(row)) return void turn(row, false);
-                        setAsking(row);
-                        setError(null);
-                        dialog.current?.showModal();
-                      }}
-                    />
+                    <div className="flex items-center gap-2">
+                      <Switch
+                        name={row.name}
+                        on={isOn(row)}
+                        busy={busy}
+                        onClick={() => {
+                          if (isOn(row)) return void turn(row, false);
+                          setAsking(row);
+                          setError(null);
+                          dialog.current?.showModal();
+                        }}
+                      />
+                      <Button type="button" variant="ghost" size="icon-sm" disabled={busy} aria-label={`Duplicate ${row.name}`} title={`Duplicate ${row.name}`} onClick={() => void copy(row)}>
+                        <Copy aria-hidden="true" />
+                      </Button>
+                    </div>
                   ) : isOn(row) ? (
                     "On"
                   ) : (

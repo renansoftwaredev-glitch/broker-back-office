@@ -9,7 +9,7 @@ vi.mock("@/lib/supabase/server", async () => {
 import { CONFLICT_MESSAGE } from "@/components/use-auto-save";
 import { CODE_MESSAGES, dbFailure } from "@/lib/actions/common";
 import {
-  createWorkflow, findContactRuns, moveRunsToCurrent, publishWorkflow, removeRuns, restoreWorkflowVersion, retryRuns, runWorkflowTest, saveWorkflowDraft, setWorkflowEnabled, skipRuns,
+  createDraftWorkflow, createWorkflow, duplicateWorkflow, findContactRuns, moveRunsToCurrent, publishWorkflow, removeRuns, restoreWorkflowVersion, retryRuns, runWorkflowTest, saveWorkflowDraft, setWorkflowEnabled, skipRuns,
   startManualRun,
 } from "@/lib/actions/workflows";
 import { fake } from "./fake-supabase";
@@ -308,4 +308,106 @@ test("finding a contact's runs searches in a POST body and never puts the term i
   expect(await findContactRuns({ workflow_id: 5, q: "Pat" })).toEqual({ ok: true, data: { runs: [], note: "Showing runs for the first 50 matching contacts; type more of the name." } });
   const asked = fake.all("enrollments.select").at(-1)!.filters.find((f) => f[0] === "in") as [string, string, number[]];
   expect(asked[2]).toHaveLength(50);
+});
+
+// ---- Task 18: a draft from the describe-it seam, and Duplicate (its first caller)
+
+// The caller's role, read by requireClientAdmin.
+function member(role = "owner") {
+  fake.ok("clients.select", { agency_id: 1 });
+  fake.ok("agency_members.select", { role });
+}
+const ready = draftOf([task("Call them")]);
+type Inserted = { client_id: number; name: string; draft: unknown };
+
+test("createDraftWorkflow creates the workflow switched off and unpublished", async () => {
+  member();
+  fake.ok("workflows.insert", [{ id: 21 }]);
+  expect(await createDraftWorkflow({ client_id: 7, name: " Text new leads ", draft: ready })).toEqual({ ok: true, data: { id: 21 } });
+  const payload = fake.one("workflows.insert").payload as Inserted;
+  // the schema's own value (defaults filled in), and nothing that switches it on or publishes it: the table's defaults are off and no version
+  expect(payload).toEqual({
+    client_id: 7,
+    name: "Text new leads",
+    draft: { ...ready, settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false }, goals: [] },
+  });
+  expect(Object.keys(payload).sort()).toEqual(["client_id", "draft", "name"]);
+});
+
+test("createDraftWorkflow refuses a draft that fails the strict schema", async () => {
+  member();
+  expect(await createDraftWorkflow({ client_id: 7, name: "Text new leads", draft: draftOf([task("")]) })).toEqual({
+    ok: false,
+    error: "Fix 1 step before creating this workflow.",
+    fieldErrors: { n_task0001: "Enter a title" },
+  });
+  // a kind that is not registered, and a draft that is not a workflow at all
+  expect(await createDraftWorkflow({ client_id: 7, name: "x", draft: draftOf([{ id: "n_tele0001", type: "action", kind: "teleport", params: {} }]) })).toMatchObject({ ok: false, fieldErrors: { n_tele0001: expect.any(String) } });
+  expect(await createDraftWorkflow({ client_id: 7, name: "x", draft: "not a workflow" })).toMatchObject({ ok: false });
+  expect(fake.all("workflows.insert")).toEqual([]);
+});
+
+test("createDraftWorkflow refuses staff, a bad name or client, and a draft too large for the database", async () => {
+  member("staff");
+  expect(await createDraftWorkflow({ client_id: 7, name: "x", draft: ready })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+  fake.reset();
+  expect(await createDraftWorkflow({ client_id: 0, name: " ", draft: ready })).toMatchObject({ ok: false, fieldErrors: { client_id: "Choose a client", name: "Enter a name" } });
+  fake.reset();
+  member();
+  // 60 notes of 5,000 two-byte characters pass the schema (each at its limit) and are 600 KB
+  const notes = Array.from({ length: 60 }, (_, i) => ({ id: `n_note${String(i).padStart(4, "0")}`, type: "action", kind: "add_note", params: { text: "é".repeat(5000) } }));
+  expect(await createDraftWorkflow({ client_id: 7, name: "x", draft: draftOf(notes) })).toEqual({ ok: false, error: "This workflow is too large to save. Remove some steps or shorten long messages." });
+  fake.fail("workflows.insert", failure("23514", 'violates check constraint "workflows_draft_check"'));
+  expect(await createDraftWorkflow({ client_id: 7, name: "x", draft: ready })).toEqual({ ok: false, error: "This workflow is too large to save. Remove some steps or shorten long messages." });
+  fake.fail("workflows.insert", failure("42501"));
+  expect(await createDraftWorkflow({ client_id: 7, name: "x", draft: ready })).toMatchObject({ ok: false });
+});
+
+function source(draft: unknown, name = "Lead follow-up") {
+  fake.ok("workflows.select", { id: 5, client_id: 7, name, draft, updated_at: BASE, clients: { pack_key: "hvac" } });
+}
+
+test("Duplicate makes a copy named as one, off and unpublished, for the source's client", async () => {
+  const original = draftOf([task("Call them"), email("transactional")]);
+  source(original);
+  member();
+  fake.ok("workflows.insert", [{ id: 22 }]);
+  expect(await duplicateWorkflow({ id: 5 })).toEqual({ ok: true, data: { id: 22 } });
+  const read = fake.one("workflows.select");
+  expect(read.filters).toEqual(expect.arrayContaining([["eq", "id", 5]]));
+  const payload = fake.one("workflows.insert").payload as Inserted;
+  // the client is the source row's; only the name, the client and the draft are written: no key, no enabled_at, no versions, no runs
+  expect(Object.keys(payload).sort()).toEqual(["client_id", "draft", "name"]);
+  expect(payload.client_id).toBe(7);
+  expect(payload.name).toBe("Lead follow-up (copy)");
+  expect(payload.draft).toMatchObject({ nodes: original.nodes, triggers: original.triggers });
+  expect(fake.calls.filter((call) => call.key.startsWith("rpc.") || call.key.startsWith("enrollments") || call.key.startsWith("workflow_versions"))).toEqual([]);
+});
+
+test("Duplicate keeps a long name inside 120 characters, with the whole of '(copy)'", async () => {
+  for (const name of ["x".repeat(120), `${"x".repeat(112)}😀😀`]) {
+    fake.reset();
+    source(ready, name);
+    member();
+    fake.ok("workflows.insert", [{ id: 22 }]);
+    expect(await duplicateWorkflow({ id: 5 })).toEqual({ ok: true, data: { id: 22 } });
+    const copy = (fake.one("workflows.insert").payload as Inserted).name;
+    expect(copy.endsWith(" (copy)")).toBe(true);
+    expect(copy.length).toBeLessThanOrEqual(120);
+    expect(copy).not.toMatch(/[\uD800-\uDBFF] \(copy\)$/); // no half of an emoji left behind
+  }
+});
+
+test("Duplicate refuses staff, a missing workflow, and a draft that does not pass the strict schema", async () => {
+  source(ready);
+  member("staff");
+  expect(await duplicateWorkflow({ id: 5 })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+  fake.reset();
+  expect(await duplicateWorkflow({ id: 5 })).toEqual({ ok: false, error: "Workflow not found." });
+  fake.reset();
+  source(draftOf([task("")]));
+  member();
+  expect(await duplicateWorkflow({ id: 5 })).toMatchObject({ ok: false, fieldErrors: { n_task0001: "Enter a title" } });
+  expect(await duplicateWorkflow({ id: 0 })).toMatchObject({ ok: false, fieldErrors: { id: expect.any(String) } });
+  expect(fake.all("workflows.insert")).toEqual([]);
 });

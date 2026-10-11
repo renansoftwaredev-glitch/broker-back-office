@@ -33,6 +33,9 @@ const NOT_REASONS: Record<string, string> = {
   EHOSTUNREACH: "as above",
   UND_ERR_CONNECT_TIMEOUT: "as above",
   ZN001: "the gate's internal signal, turned into ZONE_NEEDED",
+  SENTENCE_EMPTY: "a describe-it refusal: its message is shown as it is, and no run ever logs it",
+  SENTENCE_TOO_LONG: "as above",
+  DESCRIBE_UNAVAILABLE: "as above",
 };
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
 

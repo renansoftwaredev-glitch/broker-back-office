@@ -24,7 +24,8 @@ const TOO_LARGE = "This workflow is too large to save. Remove some steps or shor
 const NOT_FOUND = "Workflow not found.";
 
 const workflowId = recordId("Choose a workflow");
-const name = requiredText("Enter a name", 120);
+const NAME_MAX = 120; // workflows.name's check
+const name = requiredText("Enter a name", NAME_MAX);
 // The database's own text of updated_at, microseconds and all, passed on as it came (never through a Date).
 const stamp = z.string().min(1, "Reload the page and try again").max(64);
 
@@ -51,7 +52,7 @@ function refusal(errors: PublishError[]) {
 const paramsOf = (params: unknown): Record<string, unknown> => (typeof params === "object" && params !== null ? (params as Record<string, unknown>) : {});
 
 async function readWorkflow(supabase: Supabase, id: number) {
-  const { data, error } = await supabase.from("workflows").select("id, client_id, draft, updated_at, clients(pack_key)").eq("id", id).is("deleted_at", null).maybeSingle();
+  const { data, error } = await supabase.from("workflows").select("id, client_id, name, draft, updated_at, clients(pack_key)").eq("id", id).is("deleted_at", null).maybeSingle();
   if (error) throw dbFailure(error, "load the workflow");
   if (!data) throw fail(NOT_FOUND);
   return data;
@@ -84,6 +85,40 @@ export async function createWorkflow(input: { client_id: number; name: string })
     };
     const { data: rows, error } = await supabase.from("workflows").insert({ client_id: data.client_id, name: data.name, draft: draft as unknown as NonNullable<Json> }).select("id");
     return writtenId(rows, error, "create the workflow", "Client not found.");
+  });
+}
+
+// Owners and admins (CR007 for staff): a workflow made from a finished draft, such as a copy or one the describe-it seam built. The draft is
+// checked strictly, as a version would be, and the workflow starts switched off and unpublished: the table's defaults (not enabled, no
+// version) say so, and the insert grant cannot change them. The person reads it and publishes it.
+export async function createDraftWorkflow(input: { client_id: number; name: string; draft: unknown }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(z.object({ client_id: recordId("Choose a client"), name, draft: z.unknown() }), input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    const parsed = parseDefinition(data.draft, "strict");
+    if (!parsed.ok) {
+      const failed = refusal(parsed.errors);
+      const count = Object.keys(failed.fieldErrors).length;
+      return { ...failed, error: `Fix ${count} ${count === 1 ? "step" : "steps"} before creating this workflow.` };
+    }
+    if (tooLarge(parsed.def)) throw fail(TOO_LARGE);
+    const { data: rows, error } = await supabase.from("workflows").insert({ client_id: data.client_id, name: data.name, draft: parsed.def as unknown as NonNullable<Json> }).select("id");
+    if (error) throw writeFailure(error, "create the workflow");
+    return writtenId(rows, null, "create the workflow", "Client not found.");
+  });
+}
+
+const COPY = " (copy)";
+// "<name> (copy)", with the name cut so all of it fits (never leaving half of an emoji).
+const copyName = (original: string) => `${original.trim().slice(0, NAME_MAX - COPY.length).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}${COPY}`;
+
+// Owners and admins. The draft of a workflow, as a new workflow named "<name> (copy)" (createDraftWorkflow: strict, off, unpublished).
+// Versions, runs, the switch and the key stay with the original. The client is the source row's, read through row-level security.
+export async function duplicateWorkflow(input: { id: number }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(z.object({ id: workflowId }), input);
+    const source = await readWorkflow(supabase, data.id);
+    return createDraftWorkflow({ client_id: source.client_id, name: copyName(source.name), draft: source.draft });
   });
 }
 

@@ -189,6 +189,7 @@ test.describe.serial("workflows", () => {
     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Lead follow-up/ }) });
     await expect(row.getByRole("cell").first()).toHaveText("Off");
     await expect(page.getByRole("switch")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Duplicate/ })).toHaveCount(0); // copying is for owners and admins too (Task 18)
 
     // staff build drafts: a wait and a task after the trigger, saved with no Save button
     const form = page.getByRole("form", { name: "New workflow" });
@@ -498,5 +499,25 @@ test.describe.serial("workflows", () => {
     await panel.getByRole("button", { name: "Run test" }).click();
     await expect(panel.getByText("Nothing was sent or changed.")).toBeVisible();
     await axe(page);
+  });
+
+  // Task 18: Duplicate copies the draft as a new workflow that is off and unpublished, and opens it. Last in the file: the copy's name
+  // would match the "Lead follow-up" rows the tests above look for.
+  test("an owner duplicates a workflow: the copy is off, never published, and open to edit", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows`);
+    await page.getByRole("button", { name: "Duplicate Lead follow-up", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/workflows/\\d+$`));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lead follow-up (copy)");
+    expect(Number(new URL(page.url()).pathname.split("/").pop())).not.toBe(workflowId);
+    await hydrated(page);
+    await expect(page.getByRole("group", { name: /^Trigger 1/ })).toBeVisible(); // the original's steps came with it
+
+    await page.getByRole("link", { name: "All workflows" }).click();
+    const copy = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Lead follow-up \(copy\)/ }) });
+    await expect(copy.getByRole("switch", { name: "Lead follow-up (copy) is off" })).not.toBeChecked();
+    await expect(copy.getByRole("cell").nth(1)).toHaveText("Draft only");
+    await expect(copy.getByRole("cell").nth(2)).toHaveText("0"); // no run came across
+    await expect(copy.getByRole("cell").nth(5)).toHaveText("Never");
   });
 });
