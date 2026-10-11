@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(38);
+select plan(41);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -285,6 +285,32 @@ select is(private.stale_deal_sweep(), 2, 'switched off and on again, B catches u
 do $$ begin for i in 1 .. 4 loop perform public.engine_match_events(50); end loop; end $$;
 select is((select array_agg(subject_id order by subject_id, id) from enrollments where workflow_id = (select wb from fc)),
           (select array[c15, c15, c20, c20] from fx), 'and starts from them, though it was switched on after the sweep began');
+
+-- ---------------------------------------------------------------- set-aside events count where the matcher would start them
+
+-- A set-aside shared stale event of C (no workflow named) and a set-aside catch-up for B. HQ, the workflow list (hq_engine_problems) and
+-- a workflow's set-aside list follow the matcher's targeting (EN51 attribution): the catch-up counts on B only, as a manual start does.
+alter table fc add column set_shared bigint, add column set_target bigint;
+with e as (
+  insert into private.automation_events (client_id, kind, source, external_id, subject_type, subject_id, contact_id, payload, processed_at, error_code)
+  select c, 'opportunity.stale', 'db', v.x, 'opportunity', c15, null::bigint,
+         jsonb_build_object('match', jsonb_build_object('pipeline_key', 'sales', 'stage_key', 'quote', 'stage_kind', 'open', 'days', 14) || v.target),
+         now(), '22023'
+  from fx cross join (select 'set-aside:shared' as x, '{}'::jsonb as target
+                      union all select 'set-aside:target', jsonb_build_object('workflow_id', wb) from fc) v
+  returning id, external_id)
+update fc set set_shared = (select id from e where external_id = 'set-aside:shared'), set_target = (select id from e where external_id = 'set-aside:target');
+grant select on fc to authenticated;
+set local role authenticated;
+select is((select array_agg(workflow_id::text || ':' || problems order by workflow_id) from public.hq_engine_problems()
+           where client_id = (select c from fx) and reason = 'set_aside'),
+          (select array[wa || ':1', wb || ':2'] from fc),
+          'HQ counts a set-aside shared stale event on every workflow with the trigger, and a set-aside catch-up on its own workflow only');
+select is((select array_agg(id order by id) from public.workflow_set_aside_events((select wa from fc))), (select array[set_shared] from fc),
+          'workflow A lists the shared event, not B''s catch-up');
+select is((select array_agg(id order by id) from public.workflow_set_aside_events((select wb from fc))), (select array[set_shared, set_target] from fc),
+          'workflow B lists both');
+reset role;
 
 select * from finish();
 rollback;

@@ -701,7 +701,7 @@ test.describe.serial("workflows", () => {
 
     await page.getByRole("group", { name: "Trigger 1: Started from a contact" }).getByLabel("Starts when").selectOption({ label: "Deal has not moved" });
     const stale = page.getByRole("group", { name: "Trigger 1: Deal has not moved" });
-    await expect(stale.getByText("Only open deals count. Deals that are already past the days count start at the next hourly check.", { exact: true })).toBeVisible();
+    await expect(stale.getByText("Only open deals count. Deals already past the days count start at the next hourly check after the workflow is switched on.", { exact: true })).toBeVisible();
     const days = stale.getByLabel("Days without a stage change");
     await days.fill("400");
     await expect(stale.getByText("Use a whole number of days from 1 to 365", { exact: true })).toBeVisible();
