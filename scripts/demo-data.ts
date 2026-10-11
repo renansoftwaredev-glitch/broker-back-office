@@ -151,8 +151,9 @@ export type DemoClient = {
   notes: DemoNote[];
   consents: DemoConsent[];
   billing: DemoBilling | null;
-  // The plan the client is on (plans Task 9), or "own": Trifecta's own account, every module and no fee. Only the funding and credit-repair
-  // packs are own accounts (FR70); an ai-agency client has a plan (PL6). No client has an add-on or an AI tier of its own.
+  // The plan the client is on (plans Task 9), or "own": Trifecta's own account, every module and no fee. The clients on the funding and
+  // credit-repair packs are own accounts (FR70), and so is the agency's own client, which an owner marks by hand (PL6, PL14); no pack alone
+  // makes any other ai-agency client one. No client has an add-on or an AI tier of its own.
   plan: PlanKey | "own";
   aiUse: Partial<Record<UsageMetric, number>>; // what this month's meter already holds, as a share of the plan's cap (none for an own account)
   funding?: DemoFunding;
@@ -500,7 +501,9 @@ const FLAVORS: Record<string, Flavor> = {
     }),
     dealCustom: ({ r, clock }, d) => {
       if (d.pipeline === "support") return {};
-      const tier = d.dollars < 10_000 ? [1500, 497] : d.dollars > 30_000 ? [5000, 2997] : [2500, 1497]; // SAMPLE tiers: setup and monthly, from docs/offers/starter
+      // The plan whose first year or renewal this value is (6,461 or 5,964; 13,461 or 11,964; 30,561): its setup fee and monthly price, in dollars.
+      const plan: PlanKey = d.dollars < 10_000 ? "starter" : d.dollars > 20_000 ? "complete" : "growth";
+      const tier = [priced(plan).setup / 100, priced(plan).monthly / 100];
       const industry = /Roof/.test(d.label) ? "Roofing" : /Plumb|Drain/.test(d.label) ? "Plumbing" : /Law|Injury/.test(d.label) ? "Law firm" : "HVAC";
       const sold = d.pipeline !== "sales" || d.status === "won";
       return {
@@ -632,9 +635,20 @@ type Spec = {
 
 // SAMPLE fees, not real contracts: what the plan costs in the offer the demo agency saves (DEFAULT_OFFER, the FR72 launch prices: Starter
 // $497 + $497, Growth $997 + $1,497, Complete $2,297 + $2,997), as the fee that follows a plan is.
+const priced = (plan: PlanKey) => ({
+  monthly: DEFAULT_OFFER.plans[plan].monthly_cents ?? fail(`No monthly price for ${plan}`),
+  setup: DEFAULT_OFFER.plans[plan].setup_cents ?? fail(`No setup fee for ${plan}`),
+}); // in cents
+// Trifecta (Demo)'s own pipeline values, in dollars, from the same prices: a deal is worth the plan's first year (the setup fee plus 12 months
+// of the monthly price), a renewal 12 months. So the demo never shows two prices for one plan.
+const firstYear = (plan: PlanKey) => (priced(plan).setup + 12 * priced(plan).monthly) / 100;
+const renewalYear = (plan: PlanKey) => (12 * priced(plan).monthly) / 100;
+const STARTER = firstYear("starter");
+const GROWTH = firstYear("growth");
+const COMPLETE = firstYear("complete");
 const billing = (tier: PlanKey, status: DemoBilling["status"], startedOn: string, wentLiveOn: string | null, termEndsOn: string, notes: string | null = null): DemoBilling => ({
-  monthlyFeeCents: DEFAULT_OFFER.plans[tier].monthly_cents ?? fail(`No monthly price for ${tier}`),
-  setupFeeCents: DEFAULT_OFFER.plans[tier].setup_cents ?? fail(`No setup fee for ${tier}`),
+  monthlyFeeCents: priced(tier).monthly,
+  setupFeeCents: priced(tier).setup,
   termMonths: 12,
   startedOn,
   wentLiveOn,
@@ -946,27 +960,27 @@ const SPECS: Spec[] = [
     areas: ["312", "214", "720", "646"],
     counts: { fresh: 6, recent: 8, old: 12, imported: 8 },
     maxOverdue: 3,
-    plan: "complete", // a client on the ai-agency pack gets a plan; an owner marks it as an own account by hand at go-live (PL6)
+    plan: "own", // the agency's own account: no pack makes it one (PL6), so the owner marks it (client_internal_set), the go-live step done in the demo (PL14)
     billing: () => null, // the agency's own CRM is not a billed client
-    // Deal values are first-year contract value: setup fee plus 12 months of the retainer (SAMPLE tiers from docs/offers/starter:
-    // Starter 1,500 + 12 x 497 = 7,464; Growth 2,500 + 12 x 1,497 = 20,464; Complete 5,000 + 12 x 2,997 = 40,964); a renewal is 12 months
-    // of the retainer (35,964 and 17,964). The four demo clients appear again in Onboarding, Renewals and Support under their own names.
+    // Deal values are first-year contract value: setup fee plus 12 months of the retainer, at the launch prices (FR72: Starter 497 + 12 x 497
+    // = 6,461; Growth 1,497 + 12 x 997 = 13,461; Complete 2,997 + 12 x 2,297 = 30,561); a renewal is 12 months of the retainer, at the
+    // client's own plan. The four demo clients appear again in Onboarding, Renewals and Support under their own names.
     deals: [
-      ["sales", "sourced", 7464, "Bayfield Heating & Cooling (Demo): Starter plan", { who: "bayfield" }], ["sales", "sourced", 7464, "Ironwood Plumbing (Demo): Starter plan", { who: "ironwood" }],
-      ["sales", "contacted", 20464, "Summerlin Roofing (Demo): Growth plan", { who: "summerlin" }], ["sales", "contacted", 20464, "Larkspur Family Law (Demo): Growth plan", { who: "larkspur" }],
-      ["sales", "replied", 20464, "Redcliff Mechanical (Demo): Growth plan", { who: "redcliff" }], ["sales", "demo_done", 7464, "Tideway Plumbing & Drain (Demo): Starter plan", { who: "tideway" }],
-      ["sales", "discovery_held", 20464, "Prairie Gate Roofing (Demo): Growth plan", { who: "prairie" }], ["sales", "breakdown_delivered", 20464, "Kestrel Air Systems (Demo): Growth plan", { who: "kestrel" }],
-      ["sales", "proposal_sent", 40964, "Halvorsen & Pike Injury Law (Demo): Complete plan", { who: "halvorsen" }], ["sales", "contract_out", 20464, "Copperline Plumbing (Demo): Growth plan", { who: "copperline" }],
-      ["sales", "won", 20464, "Lone Pine Air & Heat (Demo): Growth plan", { who: "lonepine" }], ["sales", "won", 7464, "Westbrook Roofing (Demo): Starter plan", { who: "westbrook" }],
-      ["sales", "lost", 20464, "Hollis Estate Law (Demo): Growth plan", { who: "hollis" }],
-      ["delivery", "paid", 20464, "Lone Pine Air & Heat (Demo): onboarding", { who: "lonepine" }], ["delivery", "intake_sent", 7464, "Westbrook Roofing (Demo): onboarding", { who: "westbrook" }],
-      ["delivery", "intake_complete", 7464, "Ashgrove Plumbing (Demo): onboarding", { who: "ashgrove" }], ["delivery", "compliance_submitted", 20464, "Fairview Climate Control (Demo): onboarding", { who: "fairview" }],
-      ["delivery", "build", 20464, "Hartley & Cole Law (Demo): onboarding", { who: "hartley" }], ["delivery", "internal_test", 20464, "Marlow Heating & Air (Demo): onboarding", { who: "marlow" }],
-      ["delivery", "client_test", 7464, "Dunmore Roofing (Demo): onboarding", { who: "dunmore" }], ["delivery", "soft_launch", 7464, "Pinecrest Plumbing (Demo): onboarding", { who: "pinecrest" }],
-      ["delivery", "live", 20464, "Northside Heating & Air (Demo): onboarding", { who: "northside", lastMonth: true }],
-      ["delivery", "live", 7464, "Clearflow Plumbing (Demo): onboarding", { who: "clearflow", lastMonth: true }],
-      ["delivery", "live", 40964, "Summit Roofing (Demo): onboarding", { who: "summit", lastMonth: true }], ["delivery", "stalled", 20464, "Orchard Lane Law (Demo): onboarding", { who: "orchard" }],
-      ["renewals", "upcoming", 35964, "Summit Roofing (Demo): renewal", { who: "summit" }], ["renewals", "renewal_sent", 17964, "Northside Heating & Air (Demo): renewal", { who: "northside" }],
+      ["sales", "sourced", STARTER, "Bayfield Heating & Cooling (Demo): Starter plan", { who: "bayfield" }], ["sales", "sourced", STARTER, "Ironwood Plumbing (Demo): Starter plan", { who: "ironwood" }],
+      ["sales", "contacted", GROWTH, "Summerlin Roofing (Demo): Growth plan", { who: "summerlin" }], ["sales", "contacted", GROWTH, "Larkspur Family Law (Demo): Growth plan", { who: "larkspur" }],
+      ["sales", "replied", GROWTH, "Redcliff Mechanical (Demo): Growth plan", { who: "redcliff" }], ["sales", "demo_done", STARTER, "Tideway Plumbing & Drain (Demo): Starter plan", { who: "tideway" }],
+      ["sales", "discovery_held", GROWTH, "Prairie Gate Roofing (Demo): Growth plan", { who: "prairie" }], ["sales", "breakdown_delivered", GROWTH, "Kestrel Air Systems (Demo): Growth plan", { who: "kestrel" }],
+      ["sales", "proposal_sent", COMPLETE, "Halvorsen & Pike Injury Law (Demo): Complete plan", { who: "halvorsen" }], ["sales", "contract_out", GROWTH, "Copperline Plumbing (Demo): Growth plan", { who: "copperline" }],
+      ["sales", "won", GROWTH, "Lone Pine Air & Heat (Demo): Growth plan", { who: "lonepine" }], ["sales", "won", STARTER, "Westbrook Roofing (Demo): Starter plan", { who: "westbrook" }],
+      ["sales", "lost", GROWTH, "Hollis Estate Law (Demo): Growth plan", { who: "hollis" }],
+      ["delivery", "paid", GROWTH, "Lone Pine Air & Heat (Demo): onboarding", { who: "lonepine" }], ["delivery", "intake_sent", STARTER, "Westbrook Roofing (Demo): onboarding", { who: "westbrook" }],
+      ["delivery", "intake_complete", STARTER, "Ashgrove Plumbing (Demo): onboarding", { who: "ashgrove" }], ["delivery", "compliance_submitted", GROWTH, "Fairview Climate Control (Demo): onboarding", { who: "fairview" }],
+      ["delivery", "build", GROWTH, "Hartley & Cole Law (Demo): onboarding", { who: "hartley" }], ["delivery", "internal_test", GROWTH, "Marlow Heating & Air (Demo): onboarding", { who: "marlow" }],
+      ["delivery", "client_test", STARTER, "Dunmore Roofing (Demo): onboarding", { who: "dunmore" }], ["delivery", "soft_launch", STARTER, "Pinecrest Plumbing (Demo): onboarding", { who: "pinecrest" }],
+      ["delivery", "live", STARTER, "Northside Heating & Air (Demo): onboarding", { who: "northside", lastMonth: true }],
+      ["delivery", "live", STARTER, "Clearflow Plumbing (Demo): onboarding", { who: "clearflow", lastMonth: true }],
+      ["delivery", "live", GROWTH, "Summit Roofing (Demo): onboarding", { who: "summit", lastMonth: true }], ["delivery", "stalled", GROWTH, "Orchard Lane Law (Demo): onboarding", { who: "orchard" }],
+      ["renewals", "upcoming", renewalYear("growth"), "Summit Roofing (Demo): renewal", { who: "summit" }], ["renewals", "renewal_sent", renewalYear("starter"), "Northside Heating & Air (Demo): renewal", { who: "northside" }],
       ["support", "triaged", 0, "Summit Roofing (Demo): add storm-season greeting", { who: "summit" }], ["support", "in_progress", 0, "Northside Heating & Air (Demo): update after-hours greeting", { who: "northside" }],
     ],
   },

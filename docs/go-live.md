@@ -38,7 +38,7 @@ Work through the sections in order. Each step says how to check it.
 
    **After `db push` on a database that already has staff members**, open **Team** (`/agency/team`) as an owner. The same migration gave each existing staff member every client of their agency except the agency's own client (pack `ai-agency`, which holds your fees), so staff no longer reach that client. Check which clients each staff member now has, and change them with **Assign clients** where needed; give a staff member the agency's own client only if they should see it.
 
-   **After `db push`**, also do the plan steps in section 8, "After the migration": the own accounts and each client's plan.
+   **Plans (section 8).** `db push` applies the plans migrations, but the plan steps in section 8 use the app: do them once the app is deployed (section 6) and an owner is signed in (section 5), not right after `db push`.
 3. **pg_cron and pg_net.** The `worker_cron` migration creates both extensions and schedules the job. Check: `select jobname, schedule from cron.job;` returns `sync-worker` with `* * * * *`. If `db push` stopped at that migration, enable both under Database, Extensions, then push again.
 
 ## 2. Auth settings (Authentication in the dashboard)
@@ -176,7 +176,7 @@ The host's request log records `/d/` and `/p/` paths, and with them each link's 
 
 ## 8. Plans and entitlements
 
-The plans build (`docs/superpowers/specs/2026-10-10-plans-entitlements-design.md`) adds the Plan tab, plan prices, AI tiers with monthly caps, own accounts and the lender hub as a module. Do the first part before launch and the second part after the migrations are applied (section 1) and the app is deployed (section 6).
+The plans build (`docs/superpowers/specs/2026-10-10-plans-entitlements-design.md`) adds the Plan tab, plan prices, AI tiers with monthly caps, own accounts and the lender hub as a module. Both parts use pages of the app, so do them once the app is deployed (section 6) and an owner is signed in (section 5): the first part before launch, the second after the migrations are applied (section 1). On an empty database the migration marks nothing, because there is no client to mark; a client on the `funding` pack that an owner creates is marked as an own account when it is created (PL12). The second part matters for a database that already holds clients.
 
 ### Before launch
 
@@ -184,9 +184,9 @@ The plans build (`docs/superpowers/specs/2026-10-10-plans-entitlements-design.md
 
 ### After the migration
 
-The migration marks the own accounts and puts every other client on Complete, with its fee kept, before anyone opens the app. Then, as an owner:
+On a database that already holds clients, the migration marks the own accounts and puts every other client on Complete, with its fee kept, before anyone opens the app. Then, as an owner:
 
-1. **Check the own accounts.** They are exactly the clients on the `funding` and `credit-repair` packs, which must be Trifecta Funding and, once it exists, Trifecta Credit Solutions (FR70; credit repair is on hold, FR56). Unmark any other on its Plan tab. Check (SQL editor):
+1. **Check the own accounts.** They are exactly the clients on the `funding` and `credit-repair` packs, which must be Trifecta Funding and, once it exists, Trifecta Credit Solutions (FR70; credit repair is on hold, FR56). Unmark any other on its Plan tab. Check its Billing tab: an own account has no monthly fee. If it has one, remove it (clear the Monthly fee box and save: a blank is $0). Agency HQ leaves own accounts out of recurring revenue, but the fee should still be cleared. Check (SQL editor):
 
    ```sql
    select c.id, c.name, c.pack_key
@@ -196,6 +196,6 @@ The migration marks the own accounts and puts every other client on Complete, wi
    ```
 
    Expected: Trifecta Funding, and Trifecta Credit Solutions once it exists. Nothing else yet.
-2. **Mark Trifecta AI Agency as Trifecta's own account (PL6).** Open Trifecta AI Agency's Plan tab and mark it as Trifecta's own account. Check: the query above now also lists Trifecta AI Agency, so the own accounts are exactly the `funding` and `credit-repair` clients plus Trifecta AI Agency.
+2. **Mark Trifecta AI Agency as Trifecta's own account (PL6).** Open Trifecta AI Agency's Plan tab and mark it as Trifecta's own account. Check its Billing tab: an own account has no monthly fee. If it has one, remove it. Check: the query above now also lists Trifecta AI Agency, so the own accounts are exactly the `funding` and `credit-repair` clients plus Trifecta AI Agency.
 3. **Move each client to its real plan.** Every other client is on Complete with its fee kept. Move each client to its real plan on its Plan tab; for a client with more than one location, keep its fee and record the added-location price by hand (FR81 decision 20).
 4. **Later clients.** A client an owner creates later on one of these packs becomes an own account at once; one an admin creates stays unmarked until an owner marks it on its Plan tab.

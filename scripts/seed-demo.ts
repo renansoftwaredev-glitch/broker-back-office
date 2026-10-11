@@ -126,8 +126,9 @@ function writeLogin(owner: DemoUser, staff: DemoUser): string {
 
 // ---------------------------------------------------------------- one client
 
-// The client's plan, through the functions the Plan tab calls, as the demo owner: an own account (FR70: only the funding and credit-repair
-// packs, PL6) is marked by an owner; any other client goes on its plan with no add-on and no AI tier of its own. The fee is not set here:
+// The client's plan, through the functions the Plan tab calls, as the demo owner: an own account is marked by the owner (the funding client,
+// FR70, and the agency's own client, the go-live step of PL6 done in the demo, PL14); any other client goes on its plan with no add-on and no
+// AI tier of its own. The fee is not set here:
 // the billing record below holds the plan's own price. Then the plan's AI use this month is counted through the meter with the service role,
 // as the AI features will; it is a share of the cap, so the meter must allow it.
 async function putOnPlan(db: Db, owner: DemoUser, clientId: number, plan: DemoClient): Promise<void> {
