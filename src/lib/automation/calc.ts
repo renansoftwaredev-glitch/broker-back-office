@@ -16,6 +16,9 @@ const isDateOp = (op: CalcOp) => op.includes("_");
 export const isCalcType = (type: string | undefined): type is CalcType => (CALC_TYPES as readonly string[]).includes(type ?? "");
 /** The operations that fit a field's type: date steps for a date, arithmetic for a number or money; every one when no field is chosen. */
 export const opsFor = (type: CalcType | undefined): CalcOp[] => CALC_OPS.filter((op) => type === undefined || isDateOp(op) === (type === "date"));
+/** The type a field must have to give the amount: money added to or taken from money (both in cents), else a number (a count of days,
+ *  months or years for a date, a plain number otherwise). A money field read as a count or a factor would be read in cents. */
+export const amountFieldType = (target: CalcType, op: CalcOp): "money" | "number" => (target === "money" && (op === "add" || op === "subtract") ? "money" : "number");
 
 type Result = { ok: true; value: number | string } | { ok: false; code: "MISSING_VALUE" | "CALC_DIVIDE_BY_ZERO" | "CALC_TYPE" };
 const TYPE: Result = { ok: false, code: "CALC_TYPE" };

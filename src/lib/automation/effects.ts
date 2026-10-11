@@ -6,7 +6,7 @@ import { checklistOf, checklistTasks } from "@/lib/checklists";
 import type { Json, Tables } from "@/lib/database.types";
 import { validateCustom } from "@/lib/fields/validate";
 import { BUSINESS_CREDIT, TIER2_STAGE, tier2Lock, verifiedCount } from "@/lib/funding/tradelines";
-import { type CalcOp, calculate, isCalcType } from "./calc";
+import { amountFieldType, type CalcOp, calculate, isCalcType } from "./calc";
 import type { ChecklistItem } from "@/lib/packs/schema";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { DbError } from "./errors";
@@ -151,6 +151,9 @@ async function loadCalc(
   const def = defs.find((d) => d.key === field);
   if (!def || (from && !defs.some((d) => d.key === from))) return { ok: false, code: "FIELD_UNKNOWN" };
   if (!isCalcType(def.type)) return { ok: false, code: "CALC_TYPE" };
+  // the field the amount comes from must be the kind the calculation needs (publishing checks it too, but a field's type can change since)
+  const source = from ? defs.find((d) => d.key === from) : undefined;
+  if (source && source.type !== amountFieldType(def.type, params.op as CalcOp)) return { ok: false, code: "CALC_AMOUNT_TYPE" };
   const { data: row, error: rowError } = await db.select(object === "opportunity" ? "opportunities" : "contacts", "custom").eq("id", id).maybeSingle();
   if (rowError) throw dbError("read the record", rowError);
   if (!row) return { ok: false, code: "23503" };

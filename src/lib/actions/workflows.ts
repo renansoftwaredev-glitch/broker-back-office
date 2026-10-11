@@ -166,7 +166,15 @@ export async function publishWorkflow(input: { id: number; base_updated_at: stri
 
     const strict = parseDefinition(row.draft, "strict");
     const loose = strict.ok ? strict : parseDefinition(row.draft, "draft");
-    const errors = [...(strict.ok ? [] : strict.errors), ...(loose.ok ? publishErrors(loose.def) : [])];
+    // a calculation whose amount comes from another field is checked against the client's field types (Task 76), read only when needed
+    const fromField = loose.ok && walkNodes(loose.def).some(({ node }) => node.type === "action" && node.kind === "calc" && typeof paramsOf(node.params).amount === "object");
+    let fields: { object: string; key: string; type: string }[] | undefined;
+    if (fromField) {
+      const { data: found, error: fieldsError } = await supabase.from("field_definitions").select("object, key, type").eq("client_id", row.client_id);
+      if (fieldsError) throw dbFailure(fieldsError, "load the custom fields");
+      fields = found ?? [];
+    }
+    const errors = [...(strict.ok ? [] : strict.errors), ...(loose.ok ? publishErrors(loose.def, fields) : [])];
     // EN10: a funding or credit-repair client's amounts never leave for another tool (the step refuses them at run time too).
     if (loose.ok && isStatusOnly(row.clients?.pack_key ?? null)) {
       for (const { node } of walkNodes(loose.def)) {

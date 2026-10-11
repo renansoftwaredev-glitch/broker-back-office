@@ -57,6 +57,7 @@ export const REASON_TEXT: Record<string, string> = {
   CALC_DIVIDE_BY_ZERO: "a calculation divided by zero",
   CALC_TYPE: "the calculation does not fit the field's type",
   CALC_EMPTY: "a field it calculates with is empty",
+  CALC_AMOUNT_TYPE: "the field the amount comes from is not the right kind for this calculation",
   "23503": "a record it needs does not exist",
   "23514": "the record does not allow this change",
   // starting and the loop guards (Tasks 4, 6, 7)
@@ -124,6 +125,8 @@ export const REASON_TEXT: Record<string, string> = {
   CONDITION_EMPTY: "a condition has no value",
   SPLIT_TOTAL: "a split's paths do not add up to 100%",
   SPLIT_NEEDS_RECORD: "a split needs contacts or deals to share out, and this workflow runs for the whole business",
+  STEP_NEEDS_CONTACT: "this step works on a contact, and this workflow runs for the whole business",
+  STEP_NEEDS_DEAL: "this step changes a deal's field, and this workflow does not run for deals",
 };
 
 // A reason in words, codes the engine builds from parts included: DB_<state> or a bare SQLSTATE (EN43), <PROVIDER>_TIMEOUT,

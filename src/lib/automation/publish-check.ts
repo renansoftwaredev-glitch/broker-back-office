@@ -2,7 +2,8 @@
 // parseDefinition(raw, "strict") has already accepted. They are never part of strict parsing: Task 9 parses every live step strictly,
 // and a cross-reference rule there would fail running workflows when a name changes. Messages are plain words, shown inline in the builder.
 // Task 75 adds SPLIT_TOTAL and SPLIT_NEEDS_RECORD; Task 13 added SEND_NEEDS_CONTACT, Task 73 UNKNOWN_FIELD, UNKNOWN_TRIGGER and CONDITION_EMPTY (Task 74: on
-// condition waits too).
+// condition waits too); Task 76 STEP_NEEDS_CONTACT, STEP_NEEDS_DEAL and, given the client's fields, CALC_AMOUNT_TYPE.
+import { amountFieldType, CALC_OPS, type CalcOp, isCalcType } from "./calc";
 import { actionSpec, triggerSpec } from "./catalog";
 import { type Condition, type ConditionOp, knownField } from "./conditions";
 import { childLists, GOAL_EVENTS, type PublishError, type WorkflowDefinition, type WorkflowNode, walkNodes } from "./definition";
@@ -66,7 +67,9 @@ function subjectErrors(def: WorkflowDefinition): PublishError[] {
     .map(({ id, subjects }) => ({ nodeId: id, code: "SUBJECT_MISMATCH", message: `This trigger starts a workflow for ${words(subjects)}, not for ${SUBJECT_WORDS[def.settings.subject]}.` }));
 }
 
-export function publishErrors(def: WorkflowDefinition): PublishError[] {
+// `fields`: the client's custom fields (object, key, type), for the checks that need their types (a calculation's amount from a field).
+// Without them those checks are left to the run.
+export function publishErrors(def: WorkflowDefinition, fields?: { object: string; key: string; type: string }[]): PublishError[] {
   const errors: PublishError[] = [];
   const add = (nodeId: string | null, code: string, message: string) => errors.push({ nodeId, code, message });
 
@@ -141,7 +144,28 @@ export function publishErrors(def: WorkflowDefinition): PublishError[] {
       // A run for the whole business has no contact, so a message there could only fail (EN42; Task 9 fails it with NO_CONTACT).
       if (spec?.sends && def.settings.subject === "client") add(node.id, "SEND_NEEDS_CONTACT", "A message needs a contact to send to, and this workflow runs for the whole business.");
       if (callTrigger && spec?.sends === "sms") add(node.id, "CALL_TRIGGER_SMS", "Texts cannot follow a call trigger until counsel confirms it.");
+      // Task 76: these steps work on the run's contact (a calculation on a deal's field, on the run's own deal), so in a workflow without
+      // one they could only fail (23514)
+      const needsContact = node.kind === "workflow.start" || (node.kind === "workflow.remove" && params.from !== "this") || (node.kind === "calc" && params.object !== "deal");
+      if (needsContact && def.settings.subject === "client") add(node.id, "STEP_NEEDS_CONTACT", "This step works on a contact, and this workflow runs for the whole business.");
+      if (node.kind === "calc" && params.object === "deal" && def.settings.subject !== "opportunity")
+        add(node.id, "STEP_NEEDS_DEAL", `This step changes a deal's field, so it works only in a workflow that runs for deals; this one runs for ${SUBJECT_WORDS[def.settings.subject]}.`);
+      if (node.kind === "calc" && fields) calcAmountError(node.id, params);
     }
+  }
+
+  // A calculation whose amount comes from another field: that field must be the kind the calculation needs (calc.ts amountFieldType).
+  // Fields the client does not define are left to the run (FIELD_UNKNOWN).
+  function calcAmountError(nodeId: string, params: Record<string, unknown>) {
+    const amount = params.amount;
+    if (typeof amount !== "object" || amount === null || !(CALC_OPS as readonly unknown[]).includes(params.op)) return;
+    const object = params.object === "deal" ? "opportunity" : "contact";
+    const find = (key: unknown) => fields?.find((f) => f.object === object && f.key === key);
+    const target = find(params.field);
+    const source = find((amount as { field?: unknown }).field);
+    if (!target || !isCalcType(target.type) || !source) return;
+    const need = amountFieldType(target.type, params.op as CalcOp);
+    if (source.type !== need) add(nodeId, "CALC_AMOUNT_TYPE", `The field the amount comes from must be a ${need} field.`);
   }
 
   function visit(list: WorkflowNode[], scope: Scope) {

@@ -605,3 +605,69 @@ describe("publishErrors", () => {
     expect(codes(def([eventWait("n_wait001", "message.replied", [send("n_send001", "Hi", { purpose: undefined })])]))).toEqual(one("n_send001", "PURPOSE_MISSING"));
   });
 });
+
+// Task 76 fix round 1 (M1, M2): steps that work on a contact or on the run's deal, and a calculation whose amount comes from a field
+describe("other workflows and calculations", () => {
+  const daily = { triggers: [trigger("t_sched001", "schedule", { daily_at: "07:00" })], settings: settings("client") };
+  const step = (id: string, kind: string, params: unknown): WorkflowNode => ({ id, type: "action", kind, params });
+  const calc = (id: string, object: string, field: string, op: string, amount: unknown): WorkflowNode => step(id, "calc", { object, field, op, amount });
+
+  test("adding to or removing from another workflow, and a contact's calculation, need a contact: not for the whole business", () => {
+    const business = def(
+      [
+        step("n_add00001", "workflow.start", { workflow: { id: 7 } }),
+        step("n_rem00001", "workflow.remove", { from: { id: 7 } }),
+        step("n_rem00002", "workflow.remove", { from: "all_others" }),
+        step("n_rem00003", "workflow.remove", { from: "all" }),
+        step("n_rem00004", "workflow.remove", { from: "this" }), // ending this run needs no contact
+        calc("n_calc0001", "contact", "visits", "add", 1),
+      ],
+      daily,
+    );
+    expect(parseDefinition(business, "strict").ok).toBe(true);
+    expect(codes(business)).toEqual(["n_add00001", "n_rem00001", "n_rem00002", "n_rem00003", "n_calc0001"].map((nodeId) => ({ nodeId, code: "STEP_NEEDS_CONTACT" })));
+    expect(messageOf(business, "STEP_NEEDS_CONTACT")).toBe("This step works on a contact, and this workflow runs for the whole business.");
+    // a contact or a deal workflow has one
+    for (const subject of ["contact", "opportunity"] as const) {
+      const record = subject === "contact" ? {} : { triggers: [trigger("t_done0001", "task.completed")], settings: settings(subject) };
+      expect(codes(def([step("n_add00001", "workflow.start", { workflow: { id: 7 } }), calc("n_calc0001", "contact", "visits", "add", 1)], record)), subject).toEqual([]);
+    }
+  });
+
+  test("a calculation on a deal's field needs a workflow that runs for deals", () => {
+    const onDeal = calc("n_calc0001", "deal", "balance", "add", 5_000);
+    expect(codes(def([onDeal]))).toEqual(one("n_calc0001", "STEP_NEEDS_DEAL"));
+    expect(messageOf(def([onDeal]), "STEP_NEEDS_DEAL")).toBe("This step changes a deal's field, so it works only in a workflow that runs for deals; this one runs for a contact.");
+    expect(codes(def([onDeal], daily))).toEqual(one("n_calc0001", "STEP_NEEDS_DEAL"));
+    expect(codes(def([onDeal], { triggers: [trigger("t_done0001", "task.completed")], settings: settings("opportunity") }))).toEqual([]);
+  });
+
+  test("an amount from another field must be the kind the calculation needs: money for money added or taken away, else a number", () => {
+    const fields = [
+      { object: "contact", key: "balance", type: "money" },
+      { object: "contact", key: "deposit", type: "money" },
+      { object: "contact", key: "visits", type: "number" },
+      { object: "contact", key: "renewal", type: "date" },
+      { object: "contact", key: "term", type: "number" },
+      { object: "opportunity", key: "deposit", type: "number" },
+    ];
+    const check = (node: WorkflowNode) => publishErrors(def([node]), fields).map(({ code, message }) => ({ code, message }));
+    const from = (key: string) => ({ field: key });
+    // fits
+    expect(check(calc("n_calc0001", "contact", "balance", "add", from("deposit")))).toEqual([]);
+    expect(check(calc("n_calc0001", "contact", "balance", "multiply", from("visits")))).toEqual([]);
+    expect(check(calc("n_calc0001", "contact", "visits", "divide", from("term")))).toEqual([]);
+    expect(check(calc("n_calc0001", "contact", "renewal", "add_months", from("term")))).toEqual([]);
+    // does not
+    const money = { code: "CALC_AMOUNT_TYPE", message: "The field the amount comes from must be a money field." };
+    const number = { code: "CALC_AMOUNT_TYPE", message: "The field the amount comes from must be a number field." };
+    expect(check(calc("n_calc0001", "contact", "visits", "add", from("deposit")))).toEqual([number]); // 5000 cents is not 50 visits
+    expect(check(calc("n_calc0001", "contact", "balance", "add", from("visits")))).toEqual([money]);
+    expect(check(calc("n_calc0001", "contact", "balance", "multiply", from("deposit")))).toEqual([number]); // cents times cents
+    expect(check(calc("n_calc0001", "contact", "renewal", "add_days", from("deposit")))).toEqual([number]);
+    expect(check(calc("n_calc0001", "contact", "renewal", "add_days", from("renewal")))).toEqual([number]);
+    // a field the client does not define is the run's to find (FIELD_UNKNOWN); with no field list nothing is checked
+    expect(check(calc("n_calc0001", "contact", "balance", "add", from("gone")))).toEqual([]);
+    expect(codes(def([calc("n_calc0001", "contact", "visits", "add", from("deposit"))]))).toEqual([]);
+  });
+});

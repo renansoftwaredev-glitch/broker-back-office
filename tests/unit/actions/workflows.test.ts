@@ -122,6 +122,27 @@ test("publish returns publish errors by node and never calls workflow_publish", 
   expect(fake.all("rpc.workflow_publish")).toEqual([]);
 });
 
+// Task 76 fix round 1 (M2): a calculation whose amount comes from another field is checked against the client's field types, read only
+// when the draft has one
+test("publish refuses a calculation whose amount comes from a field of the wrong kind", async () => {
+  const calc = (amount: unknown) => ({ id: "n_calc0001", type: "action", kind: "calc", params: { object: "contact", field: "visits", op: "add", amount } });
+  workflow(draftOf([calc({ field: "deposit" })]));
+  fake.ok("field_definitions.select", [{ object: "contact", key: "visits", type: "number" }, { object: "contact", key: "deposit", type: "money" }]);
+  expect(await publishWorkflow({ id: 5, base_updated_at: BASE })).toEqual({
+    ok: false,
+    error: "Fix 1 step before publishing.",
+    fieldErrors: { n_calc0001: "The field the amount comes from must be a number field." },
+  });
+  expect(fake.one("field_definitions.select").filters).toContainEqual(["eq", "client_id", 7]);
+  expect(fake.all("rpc.workflow_publish")).toEqual([]);
+
+  fake.reset();
+  workflow(draftOf([calc(2)]));
+  fake.ok("rpc.workflow_publish", 1);
+  expect(await publishWorkflow({ id: 5, base_updated_at: BASE })).toMatchObject({ ok: true });
+  expect(fake.all("field_definitions.select")).toEqual([]); // a typed amount needs no field list
+});
+
 test("publish passes the connection providers the workflow needs", async () => {
   workflow(draftOf([email("transactional")]));
   fake.ok("messaging_settings.select", null);

@@ -912,6 +912,17 @@ describe("other workflows and calculations", () => {
     expect(db.lines.map((l) => l.reason_code)).toEqual(["TARGET_NOT_STARTABLE"]);
   });
 
+  test("an amount from a field of the wrong kind fails the step in words, and nothing is written (M2)", async () => {
+    const records = {
+      field_definitions: () => ({ data: [{ key: "visits", type: "number", options: null, required: false }, { key: "deposit", type: "money", options: null, required: false }] }),
+      contacts: () => ({ data: { custom: { visits: 10, deposit: 5_000 } } }),
+    };
+    const db = stub({}, null, null, records);
+    await runStep(context(db.db, [{ id: "n_calc0001", type: "action", kind: "calc", params: { object: "contact", field: "visits", op: "add", amount: { field: "deposit" } } }, after]));
+    expect(db.names()).toEqual(["engine_stop"]);
+    expect(db.call("engine_stop")).toMatchObject({ p_status: "failed", p_reason: "CALC_AMOUNT_TYPE" });
+  });
+
   test("a calculation writes only over the value it read; a field changed since is worked out again on the ladder", async () => {
     const records = {
       field_definitions: () => ({ data: [{ key: "balance", type: "money", options: null, required: false }] }),

@@ -522,6 +522,9 @@ describe("other workflows and calculations (Task 76)", () => {
   // TODO(EN32b, Task 83): when the first call trigger lands, the gate must follow enrollments.caused_by_event_id ->
   // automation_events.caused_by_enrollment_id back to a call-started run and refuse the text too; then replace this pin with that test.
   test("no trigger is a call trigger until Task 83 makes text-back refuse a run that inherits a call (EN32b)", () => {
-    expect(TRIGGERS.filter((spec) => spec.call).map((spec) => spec.kind)).toEqual([]);
+    // the send gate's text-back refusal reads the kind (trigger_kinds like 'call.%'), so a call.* kind without the flag counts too
+    const isCall = (spec: { kind: string; call?: true }) => !!spec.call || spec.kind.startsWith("call.");
+    expect(TRIGGERS.filter(isCall).map((spec) => spec.kind)).toEqual([]);
+    expect([isCall({ kind: "call.missed" }), isCall({ kind: "lead.received", call: true }), isCall({ kind: "contact.created" })]).toEqual([true, true, false]);
   });
 });
