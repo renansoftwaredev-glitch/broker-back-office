@@ -98,6 +98,37 @@ test.describe.serial("connections", () => {
     expect(await page.content()).not.toContain("whsec_");
   });
 
+  test("an owner adds an outbound webhook and makes a new secret for it", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, connections());
+    const add = await expand(page, "Add outbound webhook");
+    await add.getByLabel("Name", { exact: true }).fill("Zapier");
+    await add.getByLabel("Address", { exact: true }).fill("https://hooks.example.com/catch/123/abc?team=x");
+    await add.getByLabel("Contact email").check();
+    await add.getByRole("button", { name: "Create", exact: true }).click();
+    const shown = page.getByRole("region", { name: /^Added Zapier\./ });
+    await expect(shown).toContainText("Copy it now: it will not be shown again.");
+    const first = await shown.getByLabel("Secret", { exact: true }).inputValue();
+    expect(first).toMatch(/^whsec_/);
+    await shown.getByRole("button", { name: "I have copied it" }).click();
+    await expect(page.getByRole("heading", { name: "Webhooks", exact: true })).toBeFocused(); // focus does not fall to the page when the box goes
+
+    const card = page.getByRole("region", { name: "Zapier", exact: true });
+    await expect(card).toContainText("Sends data");
+    await expect(card).toContainText("Sends tohooks.example.com");
+    const edit = await expand(page, "Edit Zapier");
+    await expect(edit.getByLabel("Address", { exact: true })).toHaveValue("https://hooks.example.com/catch/123/abc?team=x"); // the owner's to change
+    await expect(edit.getByLabel("Contact email")).toBeChecked();
+
+    const rotate = await expand(page, "New secret for Zapier");
+    await rotate.getByRole("button", { name: "Make a new secret" }).click();
+    const again = page.getByRole("region", { name: "New secret for Zapier." });
+    await expect(again.getByLabel("Secret", { exact: true })).toBeFocused();
+    const second = await again.getByLabel("Secret", { exact: true }).inputValue();
+    expect(second).toMatch(/^whsec_/);
+    expect(second).not.toBe(first);
+  });
+
   test("an owner sets a contact's time zone, and the field says what Not set means", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/contacts`);
@@ -137,6 +168,13 @@ test.describe.serial("connections", () => {
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByLabel("To", { exact: true })).toBeFocused();
     await expect(page.getByText("End on or after the first day")).toBeVisible();
+    await page.getByLabel("To", { exact: true }).fill("2026-11-12");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByRole("status")).toHaveText("Added Inventory.");
+    await page.getByRole("button", { name: "Delete Inventory" }).click();
+    await expect(page.getByRole("status")).toHaveText("Deleted Inventory.");
+    await expect(page.getByRole("row", { name: /Inventory/ })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Closed days", exact: true })).toBeFocused();
   });
 
   test("staff see the cards and no buttons that change them", async ({ page }) => {
@@ -147,6 +185,9 @@ test.describe.serial("connections", () => {
     await expect(tabs.getByRole("link", { name: "Closed days", exact: true })).toBeVisible();
     await expect(page.getByRole("list", { name: "Connections" }).getByRole("listitem")).toHaveCount(2);
     await expect(page.getByRole("region", { name: "Website form", exact: true })).toContainText("On");
+    // an outbound address is a credential (EN59): staff see its host, never the address
+    await expect(page.getByRole("region", { name: "Zapier", exact: true })).toContainText("Sends tohooks.example.com");
+    expect(await page.content()).not.toMatch(/catch\/123|team=x/);
     await expect(page.getByRole("region", { name: "Sending rules" })).toContainText("9:00 AM to 8:00 PM, from 12:00 PM on Sundays, in the contact's time zone");
     await expect(page.getByRole("region", { name: "Workflows for this client" })).toContainText("Workflows run as usual.");
     await expect(page.getByRole("region", { name: "Links in messages" })).toContainText("Booking link");
@@ -190,6 +231,11 @@ test.describe.serial("connections", () => {
     // the sending rules: stricter only
     await open(page, connections());
     const rules = page.getByRole("region", { name: "Sending rules" });
+    await rules.getByLabel("Texts per contact a day, in all").fill("");
+    await rules.getByRole("button", { name: "Save sending rules" }).click();
+    await expect(rules.getByLabel("Texts per contact a day, in all")).toBeFocused();
+    await expect(rules).toContainText("Enter a whole number"); // an emptied limit is no number, never 0
+    await rules.getByLabel("Texts per contact a day, in all").fill("5");
     await rules.getByLabel("Texts stop at").fill("21:00");
     await rules.getByRole("button", { name: "Save sending rules" }).click();
     await expect(rules.getByLabel("Texts stop at")).toBeFocused();

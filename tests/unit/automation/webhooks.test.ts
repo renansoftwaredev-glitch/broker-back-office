@@ -120,8 +120,8 @@ describe("mapPayload", () => {
     });
     expect(result.row).toEqual({ first_name: "Ana", last_name: "Lima", email: "ana@example.com", phone: "+12125550123", source: "Website form", tags: ["roofing"], custom: { budget: 5000 } });
     expect(result.consent).toEqual([
-      { channel: "sms", purpose: "marketing", evidence: "Checked" },
-      { channel: "email", purpose: "transactional", evidence: "Checked" },
+      { channel: "sms", purpose: "marketing", evidence: " Checked " },
+      { channel: "email", purpose: "transactional", evidence: " Checked " },
     ]);
     expect(result.warnings).toEqual([]);
   });
@@ -156,14 +156,14 @@ describe("mapPayload", () => {
   });
 
   test("a number holding a card number is dropped like text holding one (EF19)", () => {
-    const budget = mappingSchema.parse({ fields: { custom: { budget: "budget", rooms: "rooms" } } });
+    const budget = mappingSchema.parse({ fields: { email: "email", custom: { budget: "budget", rooms: "rooms" } } });
     const result = mapPayload(budget, { budget: 4111111111111111, rooms: 4 });
     expect(result.row.custom).toEqual({ rooms: 4 });
     expect(result.warnings).toEqual([SENSITIVE_REMOVED]);
     expect(JSON.stringify(result)).not.toContain("4111111111111111");
   });
 
-  test("with an evidence path, consent counts only on a positive answer there (EN49, EN52b)", () => {
+  test("with an evidence path, consent counts only on a positive answer there, and the evidence is the value sent (EN49, EN52b, EN58)", () => {
     const asked = mappingSchema.parse({ fields: { email: "email" }, consent: { sms: "marketing", email: "transactional", evidence_path: "agree" } });
     const notGiven = [undefined, null, "", "  ", false, "false", "No", "off", "0", 0, "unchecked", "n", "declined", "Yes, text me about my quote", "I agree", 2, {}];
     for (const agree of notGiven) {
@@ -171,7 +171,7 @@ describe("mapPayload", () => {
       expect(result.consent, String(agree)).toEqual([]);
       expect(result.warnings, String(agree)).toEqual(["Consent not given"]);
     }
-    const given = [[true, "true"], ["true", "true"], ["YES", "YES"], [" on ", "on"], ["1", "1"], [1, "1"], ["Checked", "Checked"], ["agree", "agree"], ["Agreed", "Agreed"]] as const;
+    const given = [[true, "true"], ["true", "true"], ["YES", "YES"], [" on ", " on "], ["yes\t", "yes\t"], ["1", "1"], [1, "1"], ["Checked", "Checked"], ["agree", "agree"], ["Agreed\n", "Agreed\n"]] as const;
     for (const [agree, evidence] of given) {
       expect(mapPayload(asked, { agree }).consent, String(agree)).toEqual([
         { channel: "sms", purpose: "marketing", evidence },
@@ -197,6 +197,10 @@ describe("mapPayload", () => {
     expect(mappingSchema.safeParse({ fields: { email: "" } }).success).toBe(false);
     expect(mappingSchema.safeParse({ fields: {}, consent: { sms: "always" } }).success).toBe(false);
     expect(mappingSchema.safeParse({ fields: { nickname: "n" } }).success).toBe(false);
+    // a lead is a person: a mapping with no name, email or phone is refused
+    expect(mappingSchema.safeParse({ fields: { source: "utm.source", tags: ["tags"] } }).error?.issues.map((issue) => [issue.path.join("."), issue.message])).toEqual([
+      ["fields", "Map at least a first name, last name, email or phone"],
+    ]);
     expect(mappingSchema.safeParse({ fields: {}, deal: { name: "Web lead" } }).success).toBe(false); // EN50: deals come from a workflow's create_deal
   });
 

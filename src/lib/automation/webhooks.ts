@@ -5,6 +5,7 @@ import { z } from "zod";
 import { normalizePhone } from "@/lib/contacts/phone";
 import type { ImportRow } from "@/lib/contacts/prepare-import";
 import { findSensitive, SENSITIVE_REMOVED, stripSensitive } from "@/lib/funding/sensitive";
+import { redact } from "./redact";
 
 export type AuthMode = "standard" | "header_key" | "payload_key";
 
@@ -83,15 +84,18 @@ const purpose = z.enum(["marketing", "transactional"], "Choose marketing or tran
 // Every string in `fields` is a path into the payload; `source` may instead be a fixed text ({ const }). `tags` are paths too: each
 // value found (a text, or a list of texts) is a tag. `custom` maps a custom field's key to a path.
 export const mappingSchema = z.strictObject({
-  fields: z.strictObject({
-    first_name: path.optional(),
-    last_name: path.optional(),
-    email: path.optional(),
-    phone: path.optional(),
-    source: z.union([path, z.strictObject({ const: z.string().min(1).max(100) })]).optional(),
-    tags: z.array(path).max(20).optional(),
-    custom: z.record(z.string().min(1).max(60), path).optional(),
-  }),
+  // a lead is a person: at least a name, an email or a phone is mapped
+  fields: z
+    .strictObject({
+      first_name: path.optional(),
+      last_name: path.optional(),
+      email: path.optional(),
+      phone: path.optional(),
+      source: z.union([path, z.strictObject({ const: z.string().min(1).max(100) })]).optional(),
+      tags: z.array(path).max(20).optional(),
+      custom: z.record(z.string().min(1).max(60), path).optional(),
+    })
+    .refine((f) => [f.first_name, f.last_name, f.email, f.phone].some((value) => value !== undefined), "Map at least a first name, last name, email or phone"),
   // With an evidence path, consent is recorded only for a payload that answers yes there (EN49, EN52b); marketing consent needs one
   // (EN52). Deals come from a workflow's create_deal (Task 17), never from a mapping (EN50).
   consent: z
@@ -109,6 +113,8 @@ export type MappedConsent = { channel: "sms" | "email"; purpose: string; evidenc
 // What a form sends for a ticked box (EN52b). Anything else ("unchecked", "n", "declined", "false", a sentence) is no consent: an odd word
 // for yes reads as no, the safe side. webhook_delivery checks the same words again.
 const GIVEN = /^\s*(true|yes|on|1|checked|agreed?)\s*$/i;
+// The evidence kept is the value the form sent (EN58), redacted as message bodies are and cut to this length.
+const EVIDENCE_MAX = 500;
 
 /**
  * The import row and consent rows a payload gives under a mapping. Nothing here is refused: an invalid phone is dropped ("Phone not
@@ -156,18 +162,25 @@ export function mapPayload(mapping: Mapping, body: unknown): { row: ImportRow; c
   }
   if (Object.keys(custom).length > 0) row.custom = custom;
 
-  // Consent is never granted by default: with an evidence path, only a yes there counts (EN49, EN52b), and the evidence is that answer;
-  // marketing consent with no evidence path is not recorded at all (EN52; a mapping stored before the schema said so).
+  // Consent is never granted by default: with an evidence path, only a yes there counts (EN49, EN52b), and the evidence kept is the value
+  // sent there, redacted (EN58); marketing consent with no evidence path is not recorded at all (EN52; a mapping stored before the schema
+  // said so).
   const consent: MappedConsent[] = [];
   const at = mapping.consent?.evidence_path;
   const answer = at === undefined ? undefined : readPath(body, at);
-  const given = scalar(answer === true ? "true" : answer)?.trim();
+  const sent = scalar(answer === true ? "true" : answer);
+  const given = sent !== undefined && GIVEN.test(sent);
+  let evidence = "";
+  if (given) {
+    evidence = String(redact(sent)).slice(0, EVIDENCE_MAX);
+    if (evidence !== sent.slice(0, EVIDENCE_MAX)) warnings.add(SENSITIVE_REMOVED);
+  }
   for (const channel of ["sms", "email"] as const) {
     const purposeOf = mapping.consent?.[channel];
     if (!purposeOf) continue;
-    if (at !== undefined && (given === undefined || !GIVEN.test(given))) warnings.add("Consent not given");
+    if (at !== undefined && !given) warnings.add("Consent not given");
     else if (at === undefined && purposeOf === "marketing") warnings.add("Marketing consent not recorded: no field shows it was given");
-    else consent.push({ channel, purpose: purposeOf, evidence: given ?? "" });
+    else consent.push({ channel, purpose: purposeOf, evidence });
   }
   return { row, consent, warnings: [...warnings] };
 }

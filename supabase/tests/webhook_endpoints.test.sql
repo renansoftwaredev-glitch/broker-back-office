@@ -179,8 +179,8 @@ select is((select array_agg(p.proname || ':' || p.prosecdef || ':' || coalesce(p
                             || has_function_privilege('authenticated', p.oid, 'execute') || ':' || has_function_privilege('service_role', p.oid, 'execute') order by p.proname)
            from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'webhook_endpoint_%'),
   array['webhook_endpoint_create:true:true:false:true:true', 'webhook_endpoint_resolve:false:true:false:false:true',
-        'webhook_endpoint_rotate:true:true:false:true:true'],
-  'create and rotate are member definers with an empty search path; resolve is the service role''s');
+        'webhook_endpoint_rotate:true:true:false:true:true', 'webhook_endpoint_urls:true:true:false:true:false'],
+  'create, rotate and urls (Task 15, EN59) are member definers with an empty search path; resolve is the service role''s');
 select is((select array_agg(p.proname || ':' || p.prosecdef || ':' || pg_get_userbyid(p.proowner) || ':' || coalesce(p.proconfig @> array['search_path=""'], false) || ':'
                             || (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute')
                                 or has_function_privilege('service_role', p.oid, 'execute')))

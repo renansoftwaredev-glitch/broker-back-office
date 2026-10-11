@@ -289,6 +289,9 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
       const ticked = Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
       // a funding or credit-repair client's amounts never leave (EN10): not offered, and shown only to be unticked
       const offered = (field.options ?? []).filter((o) => !statusOnly || !(STATUS_ONLY_REFUSED as readonly string[]).includes(o) || ticked.includes(o));
+      // EN57: the chosen webhook's allow-list decides what leaves; a value it does not allow is marked, so a tick that sends nothing is no surprise
+      const endpoint = options.endpoints.find((e) => e.id === params.endpoint_id);
+      const blocked = (option: string) => !!endpoint && !endpoint.field_list.includes(option);
       return (
         <fieldset className="flex min-w-0 flex-col gap-1.5">
           <legend className="text-sm font-medium">{field.label}</legend>
@@ -298,7 +301,7 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
               <Check
                 key={option}
                 id={`${id}-${option.replace(".", "-")}`}
-                label={OPTION_WORDS[option] ?? option}
+                label={`${OPTION_WORDS[option] ?? option}${blocked(option) ? " (this webhook does not allow it, so it is not sent)" : ""}`}
                 checked={ticked.includes(option)}
                 onChange={(on) => set(on ? [...ticked, option] : ticked.filter((t) => t !== option))}
               />

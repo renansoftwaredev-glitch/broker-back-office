@@ -2,8 +2,9 @@
 // engine_finish (step.ts), so a lost outcome is re-sent with the same step key, and the failure classes are the engine's.
 // - The endpoint is read for the run's own client (scopedDb), so another client's endpoint is never posted to; its secret is read from
 //   Vault for this call only (connection_secret_read) and is never logged, returned or stored.
-// - The body is { type, timestamp, data }, data holding only the ticked values, each passed through Task 5's redaction. A status-only
-//   client (funding, credit-repair) never sends an invoice total (EN10): such a step fails with WEBHOOK_FIELD_NOT_ALLOWED.
+// - The body is { type, timestamp, data }, data holding only the values ticked on the step AND allowed on the endpoint (its field_list,
+//   the owner's allow-list, EN57; an empty list sends none), each passed through Task 5's redaction. A status-only client (funding,
+//   credit-repair) never sends an invoice total (EN10): such a step fails with WEBHOOK_FIELD_NOT_ALLOWED.
 // - Signed as Standard Webhooks: webhook-id is the step key, the same on every attempt of the step, so the receiver can drop a repeat.
 // - Every attempt writes the endpoint's last_delivery_at and last_status (0 when no answer came); that write never changes the outcome.
 // - 2xx is done. Anything else is a ProviderError WEBHOOK_HTTP_<status> for classify: 3xx and 4xx permanent (429 waits for Retry-After;
@@ -13,34 +14,16 @@ import "server-only";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import type { ActionNode } from "@/lib/automation/executors";
 import type { SafePost } from "@/lib/automation/net";
+import { redact } from "@/lib/automation/redact";
 import type { StepContext } from "@/lib/automation/step";
 import { signStandardWebhook } from "@/lib/automation/webhooks";
 import type { Json } from "@/lib/database.types";
-import { findSensitive, stripSensitive } from "@/lib/funding/sensitive";
-import { fold } from "@/lib/proposals/modules";
 import { STATUS_ONLY_REFUSED, type WebhookField } from "./spec";
 
 const refusal = (code: string) => new ProviderError(code, 400, false, null); // nothing was sent
 
-// Task 5's private.redact_text, the same patterns in the same order: document and proposal link tokens (with a scheme, without one, or
-// with %2F for a slash), then SSNs and card numbers (F's stripSensitive, the TypeScript twin of private.mask_sensitive). The numbers are
-// looked for in the folded text (EN41, as messages are checked): fullwidth digits, en-dashes or hidden zero-width characters are the same
-// number to whoever reads it. A value with no such number goes out as it was.
-const LINKS: [RegExp, string][] = [
-  [/https?:\/\/\S*\/d\/[A-Za-z0-9_-]{43}/gi, "[document link]"],
-  [/https?:\/\/\S*\/p\/[A-Za-z0-9_-]{43}/gi, "[proposal link]"],
-  [/[^\s/]*(?:\/|%2f)d(?:\/|%2f)[A-Za-z0-9_-]{43}/gi, "[document link]"],
-  [/[^\s/]*(?:\/|%2f)p(?:\/|%2f)[A-Za-z0-9_-]{43}/gi, "[proposal link]"],
-];
-export function redact(value: Json): Json {
-  if (typeof value === "string") {
-    const text = LINKS.reduce((out, [pattern, words]) => out.replace(pattern, words), value);
-    const folded = fold(text);
-    return findSensitive(folded) ? stripSensitive(folded).text : text;
-  }
-  if (Array.isArray(value)) return value.map(redact);
-  return value;
-}
+// The redaction (Task 5's private.redact_text in TypeScript) lives in automation/redact.ts; re-exported for the existing tests.
+export { redact };
 
 const oneOf = <T>(value: T | T[] | null | undefined): T | null => (Array.isArray(value) ? (value[0] ?? null) : (value ?? null));
 
@@ -74,18 +57,20 @@ export async function sendWebhook(ctx: StepContext, node: ActionNode, key: strin
   const { endpoint_id: endpointId, fields } = node.params as { endpoint_id: number; fields: WebhookField[] };
   if (ctx.statusOnly && fields.some((field) => STATUS_ONLY_REFUSED.includes(field))) throw refusal("WEBHOOK_FIELD_NOT_ALLOWED");
 
-  const { data, error } = await ctx.db.select("webhook_endpoints", "id, direction, url, enabled").eq("id", endpointId).maybeSingle();
+  const { data, error } = await ctx.db.select("webhook_endpoints", "id, direction, url, enabled, field_list").eq("id", endpointId).maybeSingle();
   if (error) throw new DbError("read the webhook", error.code);
-  const endpoint = data as { id: number; direction: string; url: string | null; enabled: boolean } | null;
+  const endpoint = data as { id: number; direction: string; url: string | null; enabled: boolean; field_list: string[] } | null;
   if (!endpoint || endpoint.direction !== "out" || !endpoint.url) throw refusal("WEBHOOK_ENDPOINT_MISSING");
   if (!endpoint.enabled) throw refusal("WEBHOOK_ENDPOINT_OFF");
   const secret = await ctx.db.rpc("connection_secret_read", { p_name: `conn_hook_${endpoint.id}` });
   if (secret.error) throw new DbError("read the webhook secret", secret.error.code);
   if (!secret.data) throw refusal("WEBHOOK_SECRET_MISSING");
 
-  const found = await readValues(ctx, fields);
+  // EN57: the owner's allow-list on the endpoint decides what may leave; a step's other ticks are left out
+  const allowed = fields.filter((field) => endpoint.field_list.includes(field));
+  const found = await readValues(ctx, allowed);
   const values: Record<string, Record<string, Json>> = {};
-  for (const field of fields) {
+  for (const field of allowed) {
     const [object, name] = field.split(".") as [string, string];
     (values[object] ??= {})[name] = redact(found[field] ?? null);
   }

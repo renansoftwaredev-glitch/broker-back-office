@@ -16,7 +16,8 @@ import type { PlaceholderContext } from "./placeholders";
 // Decides what to show only; the database enforces who may publish and switch.
 
 type Supabase = Awaited<ReturnType<typeof createServerSupabase>>;
-type Endpoint = { id: number; name: string; direction: string };
+// field_list: an outbound endpoint's allow-list (EN57); a step sends only the values ticked on it as well
+type Endpoint = { id: number; name: string; direction: string; field_list: string[] };
 
 export type WorkflowRow = {
   id: number;
@@ -41,7 +42,7 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
     supabase.from("locations").select("phone, address").eq("client_id", clientId).order("id").limit(1).maybeSingle(),
     supabase.from("messaging_settings").select("email_provider, sms_provider, a2p_status").eq("client_id", clientId).maybeSingle(),
     supabase.from("connections").select("provider, status").eq("client_id", clientId),
-    supabase.from("webhook_endpoints").select("id, name, direction").eq("client_id", clientId).order("name"),
+    supabase.from("webhook_endpoints").select("id, name, direction, field_list").eq("client_id", clientId).order("name"),
   ]);
   const business = row(client, "load the client") ?? notFound();
   const settingsRow = row(settings, "load the sending settings");

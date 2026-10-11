@@ -64,7 +64,10 @@ test("an endpoint is refused before any write: staff, no APP_URL, a plain-http o
   expect(await createWebhookEndpoint({ client_id: 7, direction: "in", name: "Site form" })).toEqual({ ok: false, error: ADMIN_ONLY });
   fake.ok("agency_members.select", { role: "owner" });
   vi.stubEnv("APP_URL", "");
-  expect(await createWebhookEndpoint({ client_id: 7, direction: "in", name: "Site form" })).toMatchObject({ ok: false, error: expect.stringContaining("APP_URL") });
+  expect(await createWebhookEndpoint({ client_id: 7, direction: "in", name: "Site form" })).toEqual({
+    ok: false,
+    error: "This app's web address is not set up yet, so a webhook address cannot be made. Ask whoever runs the app.",
+  });
   for (const url of ["http://hooks.example.com/x", "https://hooks.example.com:8443/x", "not a url", `https://h.example.com/${"a".repeat(2050)}`]) {
     expect(await createWebhookEndpoint({ client_id: 7, direction: "out", name: "Zap", url }), url).toMatchObject({ ok: false, fieldErrors: { url: expect.any(String) } });
   }
@@ -110,6 +113,17 @@ test("a mapping is saved only when mappingSchema reads it; marketing consent nee
     name: "Site form", mapping, id_path: "lead.id", auth_mode: "standard", header_name: null, payload_key_path: null, lead_source: true,
   });
 
+  // what is left out stays as it is; a new sender check clears the other check's field
+  fake.calls = [];
+  expect(await saveWebhookMapping({ id: 31, mapping })).toEqual({ ok: true, data: { id: 31 } });
+  expect(fake.one("webhook_endpoints.update").payload).toEqual({ mapping });
+  fake.calls = [];
+  expect(await saveWebhookMapping({ id: 31, mapping, auth_mode: "payload_key", payload_key_path: "secret", header_name: "X-Key" })).toEqual({ ok: true, data: { id: 31 } });
+  expect(fake.one("webhook_endpoints.update").payload).toEqual({ mapping, auth_mode: "payload_key", payload_key_path: "secret", header_name: null });
+  fake.calls = [];
+  expect(await saveWebhookMapping({ id: 31, mapping, auth_mode: "header_key", header_name: "X-Key", id_path: "" })).toEqual({ ok: true, data: { id: 31 } });
+  expect(fake.one("webhook_endpoints.update").payload).toEqual({ mapping, auth_mode: "header_key", header_name: "X-Key", payload_key_path: null, id_path: null });
+
   fake.calls = [];
   const noProof = { fields: { email: "email" }, consent: { sms: "marketing" } };
   expect(await saveWebhookMapping({ id: 31, mapping: noProof })).toEqual({
@@ -118,6 +132,10 @@ test("a mapping is saved only when mappingSchema reads it; marketing consent nee
     fieldErrors: { "mapping.consent.evidence_path": "Marketing consent needs the field that shows they agreed" },
   });
   expect(await saveWebhookMapping({ id: 31, mapping: { fields: { nickname: "n" } } })).toMatchObject({ ok: false });
+  expect(await saveWebhookMapping({ id: 31, mapping: { fields: { source: "utm.source" } } })).toMatchObject({
+    ok: false,
+    fieldErrors: { "mapping.fields": "Map at least a first name, last name, email or phone" },
+  });
   expect(await saveWebhookMapping({ id: 31, mapping, auth_mode: "header_key" })).toMatchObject({ ok: false, fieldErrors: { header_name: "Enter the header the key comes in" } });
   expect(await saveWebhookMapping({ id: 31, mapping, auth_mode: "payload_key" })).toMatchObject({ ok: false, fieldErrors: { payload_key_path: "Enter where the key is in the payload" } });
   expect(writes()).toEqual([]);
@@ -139,6 +157,10 @@ test("a wider quiet window is refused before any write", async () => {
   expect(await saveSendingRules({ ...rules, sunday_start: "19:00" })).toMatchObject({ fieldErrors: { sunday_start: "Start Sundays before the window ends" } });
   expect(await saveSendingRules({ ...rules, sms_per_day: 6 })).toMatchObject({ fieldErrors: { sms_per_day: "You can lower this limit, not raise it." } });
   expect(await saveSendingRules({ ...rules, marketing_sms_per_day: 4 })).toMatchObject({ fieldErrors: { marketing_sms_per_day: "You can lower this limit, not raise it." } });
+  // an emptied box is sent as NaN (sending-rules-form.tsx): it is a missing number, never 0
+  expect(await saveSendingRules({ ...rules, sms_per_day: Number.NaN, marketing_sms_per_day: 2.5 })).toMatchObject({
+    fieldErrors: { sms_per_day: "Enter a whole number", marketing_sms_per_day: "Enter a whole number" },
+  });
   expect(writes()).toEqual([]);
   expect(fake.all("agency_members.select")).toEqual([]); // refused before the role check
 });
@@ -206,7 +228,7 @@ test("a closed day ending before it starts is refused", async () => {
     fieldErrors: { ends_on: "End on or after the first day" },
   });
   expect(await saveClosedDay({ client_id: 7, label: "", starts_on: "2026-02-30", ends_on: "", repeats_yearly: false })).toMatchObject({
-    fieldErrors: { label: "Enter a name", starts_on: "Use a date" },
+    fieldErrors: { label: "Enter a label", starts_on: "Use a date" },
   });
   expect(await saveClosedDay({ client_id: 7, label: "Long", starts_on: "2026-01-01", ends_on: "2027-01-02", repeats_yearly: true })).toMatchObject({
     fieldErrors: { ends_on: "A yearly closed time must be shorter than a year" },

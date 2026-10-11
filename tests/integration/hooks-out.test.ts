@@ -11,7 +11,7 @@ import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definiti
 import { ProviderError } from "@/lib/automation/errors";
 import { createSafePost, type SafePost } from "@/lib/automation/net";
 import { verifyStandardWebhook } from "@/lib/automation/webhooks";
-import type { WebhookField } from "@/lib/connectors/webhooks/spec";
+import { WEBHOOK_FIELDS, type WebhookField } from "@/lib/connectors/webhooks/spec";
 import type { Json, TablesInsert } from "@/lib/database.types";
 import { Fixture, localAdmin, type Member, ok } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
@@ -44,9 +44,13 @@ async function client(name: string, values: Partial<TablesInsert<"clients">> = {
 async function contact(clientId: number, values: Partial<TablesInsert<"contacts">> = {}): Promise<number> {
   return ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ana", ...values }).select("id").single(), "make a contact").id;
 }
-// An outbound endpoint made by the client's owner (webhook_endpoint_create): its secret goes to Vault and comes back this once.
-async function endpoint(clientId: number, url = "https://hooks.example.test/catch/1?team=a"): Promise<{ id: number; secret: string; url: string }> {
-  const [made] = ok(await owner.client.rpc("webhook_endpoint_create", { p_client_id: clientId, p_direction: "out", p_name: "Zapier", p_url: url }), "make an endpoint");
+// An outbound endpoint made by the client's owner (webhook_endpoint_create): its secret goes to Vault and comes back this once. It allows
+// every value unless `allowed` says otherwise (EN57: the owner's allow-list).
+async function endpoint(clientId: number, url = "https://hooks.example.test/catch/1?team=a", allowed: readonly WebhookField[] = WEBHOOK_FIELDS): Promise<{ id: number; secret: string; url: string }> {
+  const [made] = ok(
+    await owner.client.rpc("webhook_endpoint_create", { p_client_id: clientId, p_direction: "out", p_name: "Zapier", p_url: url, p_field_list: [...allowed] }),
+    "make an endpoint",
+  );
   return { id: made!.id, secret: made!.secret, url };
 }
 const endpointRow = async (id: number) => ok(await admin.from("webhook_endpoints").select("last_status, last_delivery_at, url, name, updated_at").eq("id", id).single(), "read the endpoint");
@@ -387,4 +391,21 @@ test("another client's endpoint, an inbound one or a switched-off one is never p
   }
   expect(posted).toHaveLength(0);
   expect((await endpointRow(foreign.id)).last_status).toBeNull();
+});
+
+test("a step sends only the values its endpoint allows, and an endpoint that allows none sends no values (EN57)", async () => {
+  const c = await client("Allow list");
+  const narrow = await endpoint(c.id, "https://hooks.example.test/narrow", ["contact.first_name"]);
+  const none = await endpoint(c.id, "https://hooks.example.test/none", []);
+  const ticked: WebhookField[] = ["contact.first_name", "contact.email", "contact.phone"];
+  await publishWorkflow(fx, c, flow([hook(narrow.id, ticked), { ...hook(none.id, ticked), id: "n_hook0002" }]));
+  await contact(c.id, { first_name: "Ana", email: "ana.lima@example.com", phone: "+12125550123" });
+  const { post, posted } = fakePost(200);
+  await tick({ post, log: log() });
+
+  expect(posted.map((p) => [p.url, (JSON.parse(p.body) as { data: unknown }).data])).toEqual([
+    ["https://hooks.example.test/narrow", { contact: { first_name: "Ana" } }],
+    ["https://hooks.example.test/none", {}],
+  ]);
+  expect(posted.map((p) => p.body).join("")).not.toMatch(/ana\.lima|5550123/);
 });

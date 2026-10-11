@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(17);
+select plan(25);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -61,6 +61,25 @@ select is((select array[object_id, coalesce(before::text, 'none'), after::text] 
   array[(select e_out from fx)::text, 'none', '{"changed": ["url"]}'], 'a new outbound URL is audited as the fact of the change');
 select ok(not exists (select 1 from audit_log where coalesce(before::text, '') || coalesce(after::text, '') ~ 'example|s3cret|token'),
   'no audit row holds a URL, a host or a query');
+
+-- ---------------------------------------------------------------- the outbound URL is for owners and admins (EN59)
+
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+select throws_ok($$select url from webhook_endpoints$$, '42501', null, 'staff cannot read an outbound URL');
+select is((select url_host from webhook_endpoints where id = (select e_out from fx)), 'evil.example.net', '... they read its host');
+select throws_ok($$select * from webhook_endpoint_urls((select a from fx))$$, 'CR007', null, '... and cannot read the URLs through the owners'' function');
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal1"}';
+select throws_ok($$select * from webhook_endpoint_urls((select a from fx))$$, '42501', null, 'an admin without MFA cannot either');
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+select throws_ok($$select url from webhook_endpoints$$, '42501', null, 'no member reads the column itself');
+select is((select array_agg(id || ' ' || url) from webhook_endpoint_urls((select a from fx))),
+  array[(select e_out from fx) || ' https://evil.example.net/steal?token=s3cret'], 'an admin with MFA reads the outbound URLs through webhook_endpoint_urls');
+-- rotating a secret changes no column of the endpoint, so it writes webhook.rotated and no webhook.updated row
+select lives_ok($$select webhook_endpoint_rotate((select e_out from fx))$$, 'an admin rotates a secret');
+reset role;
+select is((select string_agg(action, ' ' order by id) from audit_log where action in ('webhook.updated', 'webhook.rotated')),
+  'webhook.updated webhook.updated webhook.rotated', '... which writes webhook.rotated and no webhook.updated row');
 
 -- ---------------------------------------------------------------- a delivery's status line is not an edit (carry 6)
 

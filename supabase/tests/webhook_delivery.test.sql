@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(31);
+select plan(33);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -133,17 +133,26 @@ select is((select count(*) from consents where contact_id = (select h from fx) a
 set local role service_role;
 select is((select d.warnings from webhook_delivery((select a from fx), (select ea from fx), 'msg_6', pg_temp.lead('Mo', 'mo@example.com', '+12125550161'),
              '[{"channel": "sms", "purpose": "marketing", "evidence": ""}, {"channel": "email", "purpose": "marketing", "evidence": "unchecked"}]') d),
-  array['Marketing consent not recorded: the payload did not show it was given', 'Marketing consent not recorded: the payload did not show it was given'],
+  array['Consent not recorded: the payload did not show it was given', 'Consent not recorded: the payload did not show it was given'],
   'marketing consent with no proof, or with an answer that is not a yes, is not recorded');
 select is((select d.warnings from webhook_delivery((select a from fx), (select ea from fx), 'msg_7', pg_temp.lead('Nia', 'nia@example.com', '+12125550162'),
              '[{"channel": "sms", "purpose": "marketing", "evidence": "n"}, {"channel": "sms", "purpose": "marketing", "evidence": "declined"},
                {"channel": "email", "purpose": "marketing", "evidence": " Agreed "}, {"channel": "email", "purpose": "transactional", "evidence": ""}]') d),
-  array['Marketing consent not recorded: the payload did not show it was given', 'Marketing consent not recorded: the payload did not show it was given'],
+  array['Consent not recorded: the payload did not show it was given', 'Consent not recorded: the payload did not show it was given'],
   '"n" and "declined" are not a yes; " Agreed " is one');
 reset role;
 select is((select array_agg(k.email || ':' || c.channel || ':' || c.purpose order by c.id) from consents c join contacts k on k.id = c.contact_id
            where k.email in ('mo@example.com', 'nia@example.com')),
   array['nia@example.com:email:marketing', 'nia@example.com:email:transactional'], '... so only the yes and the transactional consent (no proof needed) are recorded');
+
+-- EN58, M5: any evidence must be a yes, whatever whitespace a form puts around it, transactional consent too; the value sent is kept
+set local role service_role;
+select is((select d.warnings from webhook_delivery((select a from fx), (select ea from fx), 'msg_8', pg_temp.lead('Oli', 'oli@example.com', '+12125550163'),
+             '[{"channel": "sms", "purpose": "marketing", "evidence": "yes\t"}, {"channel": "email", "purpose": "transactional", "evidence": "unchecked"}]') d),
+  array['Consent not recorded: the payload did not show it was given'], 'a "yes" with a tab is a yes; transactional consent whose evidence is not a yes is not recorded');
+reset role;
+select is(pg_temp.consents_of((select id from contacts where email = 'oli@example.com')), array[E'sms:marketing:granted:webhook:Site form:yes\t'],
+  '... and the evidence kept is the value the form sent');
 
 -- ---------------------------------------------------------------- not a lead source; refusals
 

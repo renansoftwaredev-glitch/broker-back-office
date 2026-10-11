@@ -26,7 +26,8 @@ export type EndpointRow = {
   enabled: boolean;
   lastDelivery: string;
   leadSource: boolean;
-  mapping: Mapping; // its own, or its preset's while it has none
+  mapping: Mapping; // its own, or its preset's while it has none (or while its own no longer reads)
+  mappingProblem: string | null; // its own mapping no longer reads: what is wrong, in words
   authMode: AuthMode;
   headerName: string | null;
   payloadKeyPath: string | null;
@@ -49,6 +50,8 @@ const PURPOSES = [
   ["transactional", "Transactional"],
 ] as const;
 const box = "size-4 shrink-0 accent-primary";
+// The Webhooks card's heading (the page's), where focus goes when what had it is gone.
+const focusList = () => document.getElementById("webhooks-title")?.focus();
 
 export function WebhookEndpoints({
   endpoints, admin, clientId, presets, statusOnly,
@@ -63,7 +66,16 @@ export function WebhookEndpoints({
   return (
     <div className="flex flex-col gap-4">
       <p role="status" className="min-h-5 text-sm">{notice}</p>
-      {shown && <SecretBox shown={shown} say={say} onDone={() => setShown(null)} />}
+      {shown && (
+        <SecretBox
+          shown={shown}
+          say={say}
+          onDone={() => {
+            setShown(null);
+            focusList();
+          }}
+        />
+      )}
       {endpoints.length === 0 ? (
         <p className="meta">No webhooks yet.</p>
       ) : (
@@ -194,7 +206,7 @@ function ValueBoxes({ prefix, fields, checked, error }: { prefix: string; fields
   return (
     <fieldset aria-describedby={error ? `${prefix}fields-error` : undefined} className="flex min-w-0 flex-col gap-1.5">
       <legend className="text-sm font-medium">Values to send</legend>
-      <p className="text-sm text-muted-foreground">Only the values you tick may leave this workspace; each workflow step picks from them.</p>
+      <p className="text-sm text-muted-foreground">Only the values ticked here may leave this workspace: a workflow step sends the values ticked both here and on the step.</p>
       <div className="grid gap-1 sm:grid-cols-2">
         {fields.map((field) => (
           <label key={field} className="flex min-h-6 items-center gap-2 text-sm">
@@ -281,7 +293,7 @@ function EndpointCard({ endpoint: e, admin, fields, say, show }: { endpoint: End
               {e.address ? (
                 <CopyField id={`ep-${e.id}-address`} label="Address" labelSuffix={`of ${e.name}`} value={e.address} say={say} />
               ) : (
-                "Not available: this app's own address (APP_URL) is not set."
+                "Not available: this app's web address is not set up yet."
               )}
             </dd>
           </>
@@ -289,6 +301,14 @@ function EndpointCard({ endpoint: e, admin, fields, say, show }: { endpoint: End
           <>
             <dt className="text-muted-foreground">Sends to</dt>
             <dd className="[overflow-wrap:anywhere]">{e.host ?? "—"}</dd>
+          </>
+        )}
+        {e.mappingProblem && (
+          <>
+            <dt className="text-muted-foreground">Field mapping</dt>
+            <dd className="font-medium text-destructive">
+              The saved mapping no longer reads ({e.mappingProblem}). Until it is saved again, leads use the usual names and no consent is recorded.
+            </dd>
           </>
         )}
         <dt className="text-muted-foreground">Last delivery</dt>
@@ -392,7 +412,7 @@ function MappingForm({ endpoint: e, say }: { endpoint: EndpointRow; say: Say }) 
           autoComplete="off"
           {...field("evidence_path", "mapping.consent.evidence_path")}
           defaultValue={consent?.evidence_path ?? ""}
-          hint="The value that shows they ticked the box. Needed for marketing consent, which counts only when it says yes, true, on, 1, checked or agreed."
+          hint="The value that shows they ticked the box. Needed for marketing consent. Consent counts only when it says yes, true, on, 1, checked, agree or agreed."
         />
       </fieldset>
       <fieldset className="flex min-w-0 flex-col gap-3">
@@ -410,7 +430,7 @@ function MappingForm({ endpoint: e, say }: { endpoint: EndpointRow; say: Say }) 
           hint="So a lead sent twice is counted once. Signed senders already send one."
         />
       </fieldset>
-      <FormError id={`${p}error`} message={error} />
+      <FormError id={`${p}error`} message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
       <div>
         <Button type="submit" disabled={busy}>Save changes</Button>
       </div>
@@ -481,6 +501,7 @@ function DeleteForm({ endpoint: e, say }: { endpoint: EndpointRow; say: Say }) {
     event.preventDefault();
     if (!(await submit(() => deleteWebhookEndpoint({ id: e.id })))) return;
     say(`Deleted ${e.name}.`);
+    focusList(); // the card, and the button that had focus, are gone
     router.refresh();
   }
   return (

@@ -13,7 +13,7 @@ import type { ActionResult } from "./result";
 // (requireClientAdmin first, then row-level security and the definers check again); any member who reaches a contact sets its zone. A
 // webhook's secret leaves the database only in the answer to create or rotate: it is shown once and never stored, logged or sent again.
 
-const NO_APP_URL = "This app's own address is not set (APP_URL), so a webhook address cannot be made. Ask whoever runs the app to set it.";
+const NO_APP_URL = "This app's web address is not set up yet, so a webhook address cannot be made. Ask whoever runs the app.";
 const ENDPOINT_NOT_FOUND = "Webhook not found.";
 const WIDER = "You can make the window shorter, not longer.";
 const HIGHER = "You can lower this limit, not raise it.";
@@ -173,18 +173,21 @@ export async function saveWebhookMapping(input: {
     const { data, supabase, userId } = await begin(mappingInput, input);
     const endpoint = await adminEndpoint(supabase, userId, data.id);
     if (endpoint.direction !== "in") throw fail("Only an inbound webhook has a field mapping.");
-    const mode = data.auth_mode ?? "standard";
+    // Only what was given changes; a new sender check clears the other check's field.
+    const mode = data.auth_mode;
     const { data: rows, error } = await supabase
       .from("webhook_endpoints")
-      .update({
-        ...(data.name === undefined ? {} : { name: data.name }),
-        mapping: data.mapping as NonNullable<Json>,
-        id_path: data.id_path ?? null,
-        auth_mode: mode,
-        header_name: mode === "header_key" ? data.header_name! : null,
-        payload_key_path: mode === "payload_key" ? data.payload_key_path! : null,
-        ...(data.lead_source === undefined ? {} : { lead_source: data.lead_source }),
-      })
+      .update(
+        changes({
+          name: data.name,
+          mapping: data.mapping as NonNullable<Json>,
+          id_path: data.id_path,
+          auth_mode: mode,
+          header_name: mode === undefined || mode === "header_key" ? data.header_name : null,
+          payload_key_path: mode === undefined || mode === "payload_key" ? data.payload_key_path : null,
+          lead_source: data.lead_source,
+        }),
+      )
       .eq("id", data.id)
       .select("id");
     return writtenId(rows, error, "save the mapping", ENDPOINT_NOT_FOUND);
@@ -339,7 +342,7 @@ const day = z.string().trim().refine((text) => isDay(text) && text < "2200-01-01
 const closedDaySchema = z
   .object({
     client_id: clientId,
-    label: name,
+    label: requiredText("Enter a label", 80),
     starts_on: day,
     // blank: the closed time is one day
     ends_on: z.string().trim().refine((text) => text === "" || (isDay(text) && text < "2200-01-01"), "Use a date"),

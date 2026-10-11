@@ -24,13 +24,6 @@ const addressOf = (publicId: string) => {
     return null;
   }
 };
-const hostOf = (url: string | null) => {
-  try {
-    return url ? new URL(url).host : null;
-  } catch {
-    return null;
-  }
-};
 
 export default async function ConnectionsPage({ params }: PageProps<"/clients/[clientId]/settings/connections">) {
   const clientId = parseId((await params).clientId);
@@ -42,7 +35,7 @@ export default async function ConnectionsPage({ params }: PageProps<"/clients/[c
     supabase.from("connections").select("provider, status").eq("client_id", clientId),
     supabase
       .from("webhook_endpoints")
-      .select("id, name, direction, public_id, url, enabled, last_delivery_at, last_status, lead_source, mapping, preset, auth_mode, header_name, payload_key_path, id_path, field_list")
+      .select("id, name, direction, public_id, url_host, enabled, last_delivery_at, last_status, lead_source, mapping, preset, auth_mode, header_name, payload_key_path, id_path, field_list")
       .eq("client_id", clientId)
       .order("name")
       .order("id"),
@@ -55,6 +48,11 @@ export default async function ConnectionsPage({ params }: PageProps<"/clients/[c
   ]);
   const admin = powers.admin;
   const endpointRows = rows(endpoints, "load the webhooks");
+  // EN59: an outbound URL is a credential; members read its host, owners and admins the whole address through a definer
+  const urls = new Map<number, string>();
+  if (admin && endpointRows.some((e) => e.direction === "out")) {
+    for (const u of rows(await supabase.rpc("webhook_endpoint_urls", { p_client_id: clientId }), "load the webhook addresses")) urls.set(u.id, u.url);
+  }
   const s = row(settings, "load the sending rules");
   const holds = (s?.holds ?? {}) as { all?: unknown; workflows?: unknown };
   const rules: SendingRules = s
@@ -71,17 +69,20 @@ export default async function ConnectionsPage({ params }: PageProps<"/clients/[c
   const shown: EndpointRow[] = endpointRows.map((e) => {
     const own = mappingSchema.safeParse(e.mapping);
     const preset = PRESETS[e.preset ?? "generic"] ?? PRESETS.generic!;
+    // {} is "use the preset's"; anything else that no longer reads is said, not hidden (the route then uses the usual names, no consent)
+    const broken = !own.success && JSON.stringify(e.mapping) !== "{}";
     return {
       id: e.id,
       name: e.name,
       direction: e.direction === "out" ? "out" : "in",
       address: e.public_id ? addressOf(e.public_id) : null,
-      host: hostOf(e.url),
-      url: admin ? e.url : null, // the full outbound address only to those who may change it
+      host: e.url_host,
+      url: urls.get(e.id) ?? null, // the full outbound address only to those who may change it
       enabled: e.enabled,
       lastDelivery: deliveryWords(e.last_delivery_at, e.last_status, client.timezone),
       leadSource: e.lead_source,
       mapping: own.success ? own.data : preset.mapping,
+      mappingProblem: broken ? (own.error?.issues[0]?.message ?? "it does not read") : null,
       authMode: e.auth_mode as AuthMode,
       headerName: e.header_name,
       payloadKeyPath: e.payload_key_path,
@@ -96,7 +97,7 @@ export default async function ConnectionsPage({ params }: PageProps<"/clients/[c
       <ConnectionsPanel facts={{ connections: rows(connections, "load the connections"), endpoints: endpointRows }} />
 
       <section aria-labelledby="webhooks-title" className="card flex min-w-0 flex-col gap-3 p-5">
-        <h2 id="webhooks-title" className="section-title">Webhooks</h2>
+        <h2 id="webhooks-title" tabIndex={-1} className="section-title outline-none">Webhooks</h2>
         <p className="meta max-w-prose">
           Inbound webhooks take leads from forms and other tools; outbound ones send values workflows choose to a tool such as Zapier. Each is signed
           with its own secret.

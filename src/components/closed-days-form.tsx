@@ -23,7 +23,7 @@ export function ClosedDays({ clientId, days, admin }: { clientId: number; days: 
   return (
     <div className="flex flex-col gap-6">
       <section aria-labelledby="closed-list-title" className="card flex min-w-0 flex-col gap-3 p-5">
-        <h2 id="closed-list-title" className="section-title">Closed days</h2>
+        <h2 id="closed-list-title" tabIndex={-1} className="section-title outline-none">Closed days</h2>
         {days.length === 0 ? (
           <p className="meta">No closed days yet.</p>
         ) : (
@@ -46,7 +46,13 @@ export function ClosedDays({ clientId, days, admin }: { clientId: number; days: 
                     <td>{r.repeats_yearly ? "Every year" : "Once"}</td>
                     {admin && (
                       <td>
-                        <DeleteDay row={r} onDeleted={() => setStatus(`Deleted ${r.label}.`)} />
+                        <DeleteDay
+                          row={r}
+                          onDeleted={() => {
+                            setStatus(`Deleted ${r.label}.`);
+                            document.getElementById("closed-list-title")?.focus(); // its row, and the button that had focus, are gone
+                          }}
+                        />
                       </td>
                     )}
                   </tr>

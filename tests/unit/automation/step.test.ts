@@ -38,7 +38,7 @@ function stub(answers: Record<string, (args: Record<string, unknown>, n: number)
     const filters: Record<string, unknown> = {};
     const data = () => {
       if (table === "contacts") return { first_name: "Ana" };
-      if (table === "webhook_endpoints") return { id: 5, direction: "out", url: "https://hooks.example.test/in", enabled: true };
+      if (table === "webhook_endpoints") return { id: 5, direction: "out", url: "https://hooks.example.test/in", enabled: true, field_list: ["contact.first_name"] };
       if (table !== "step_runs" || !stepRow) return null;
       return stepRow.visit_no === undefined || filters.visit_no === stepRow.visit_no ? stepRow : null;
     };

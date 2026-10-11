@@ -65,6 +65,8 @@ export function SendingRulesForm({ clientId, rules, workflows, admin }: { client
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const text = (name: string) => String(data.get(name) ?? "");
+    // an emptied box is no number at all ("Enter a whole number"), never 0
+    const whole = (name: string) => (text(name).trim() === "" ? Number.NaN : Number(text(name)));
     setStatus("");
     const saved = await submit(() =>
       saveSendingRules({
@@ -72,8 +74,8 @@ export function SendingRulesForm({ clientId, rules, workflows, admin }: { client
         quiet_start: text("quiet_start"),
         quiet_end: text("quiet_end"),
         sunday_start: text("sunday_start"),
-        marketing_sms_per_day: Number(text("marketing_sms_per_day")),
-        sms_per_day: Number(text("sms_per_day")),
+        marketing_sms_per_day: whole("marketing_sms_per_day"),
+        sms_per_day: whole("sms_per_day"),
         hold_all: data.get("hold_all") === "on",
         held_workflow_ids: data.getAll("held").map(Number),
       }),
