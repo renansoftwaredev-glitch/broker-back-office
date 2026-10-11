@@ -235,6 +235,11 @@ const PUBLISH_CASES: [string, WorkflowDefinition, Expected][] = [
   ["control: custom fields of a contact or a deal are known", def([ifElse("n_if00001", [[task("n_task001")]], [], { any: [{ all: [{ field: "contact.custom.budget", op: "gte", value: 5 }, { field: "deal.custom.size", op: "is_empty" }] }] })]), []],
   ["UNKNOWN_TRIGGER: a condition on a trigger the workflow no longer has", def([ifElse("n_if00001", [[task("n_task001")]], [], condition("run.trigger", "eq", "t_gone01"))]), one("n_if00001", "UNKNOWN_TRIGGER")],
   ["control: a condition on one of the workflow's triggers", def([ifElse("n_if00001", [[task("n_task001")]], [], condition("run.trigger", "neq", "t_new0001"))]), []],
+  // CONDITION_EMPTY (fix round 1): an empty value is missing (ruling 26), so the row could never hold
+  ["CONDITION_EMPTY: includes with no tag", def([ifElse("n_if00001", [[task("n_task001")]], [], condition("contact.tags", "contains", ""))]), one("n_if00001", "CONDITION_EMPTY")],
+  ["CONDITION_EMPTY: a blank value for is not", def([ifElse("n_if00001", [[task("n_task001")]], [], condition("contact.source", "neq", "  "))]), one("n_if00001", "CONDITION_EMPTY")],
+  ["CONDITION_EMPTY: an empty range", def([ifElse("n_if00001", [[task("n_task001")]], [], condition("deal.value_cents", "gte", ""))]), one("n_if00001", "CONDITION_EMPTY")],
+  ["control: is empty needs no value, and 0 is a value", def([ifElse("n_if00001", [[task("n_task001")]], [], { any: [{ all: [{ field: "contact.email", op: "is_empty" }, { field: "deal.value_cents", op: "lte", value: 0 }] }] })]), []],
   // UNKNOWN_EVENT (Task 1 review carry)
   ["UNKNOWN_EVENT: a goal on an event that does not exist", def([task("n_task001")], { goals: [{ on: "payment.recieved", then: { exit: true } }] }), one(null, "UNKNOWN_EVENT")],
   ["UNKNOWN_EVENT: an event wait on an event that does not exist", def([eventWait("n_wait001", "message.answered")]), one("n_wait001", "UNKNOWN_EVENT")],
@@ -306,6 +311,7 @@ describe("publishErrors", () => {
     expect(messageOf(def([text("n_text001", "Hi")], { triggers: [trigger("t_call0001", "test.call")] }), "CALL_TRIGGER_SMS")).toBe("Texts cannot follow a call trigger until counsel confirms it.");
     expect(messageOf(def([ifElse("n_if00001", [[]], [], condition("deal.colour", "eq", "red"))]), "UNKNOWN_FIELD")).toBe("This condition uses a field that does not exist.");
     expect(messageOf(def([ifElse("n_if00001", [[]], [], condition("run.trigger", "eq", "t_gone01"))]), "UNKNOWN_TRIGGER")).toBe("This condition names a trigger this workflow no longer has.");
+    expect(messageOf(def([ifElse("n_if00001", [[]], [], condition("contact.tags", "contains", ""))]), "CONDITION_EMPTY")).toBe("Enter a value in every condition of this step.");
   });
 
   test("UNKNOWN_EVENT names the event, for a wait and for a goal", () => {

@@ -1,12 +1,14 @@
 // The publish checks (spec section 3): rules that look across the whole workflow, so they run when a version is made, on a definition
 // parseDefinition(raw, "strict") has already accepted. They are never part of strict parsing: Task 9 parses every live step strictly,
 // and a cross-reference rule there would fail running workflows when a name changes. Messages are plain words, shown inline in the builder.
-// Task 75 adds SPLIT_TOTAL; Task 13 added SEND_NEEDS_CONTACT, Task 73 UNKNOWN_FIELD and UNKNOWN_TRIGGER.
+// Task 75 adds SPLIT_TOTAL; Task 13 added SEND_NEEDS_CONTACT, Task 73 UNKNOWN_FIELD, UNKNOWN_TRIGGER and CONDITION_EMPTY.
 import { actionSpec, triggerSpec } from "./catalog";
-import { knownField } from "./conditions";
+import { type ConditionOp, knownField } from "./conditions";
 import { childLists, GOAL_EVENTS, type PublishError, type WorkflowDefinition, type WorkflowNode, walkNodes } from "./definition";
 import { PLACEHOLDERS, placeholderFamily, placeholderKeys, strayBraces } from "./placeholders";
 import { SUBJECT_TYPES, type SubjectType } from "./registry";
+
+const VALUE_OPS: ConditionOp[] = ["eq", "neq", "contains", "gte", "lte"];
 
 const SUBJECT_WORDS: Record<SubjectType, string> = { contact: "a contact", opportunity: "a deal", invoice: "an invoice", appointment: "an appointment", client: "the whole business" };
 const words = (subjects: SubjectType[]) => subjects.map((subject) => SUBJECT_WORDS[subject]).join(" or ");
@@ -93,6 +95,9 @@ export function publishErrors(def: WorkflowDefinition): PublishError[] {
       if (conditions.some((c) => !knownField(c.field))) add(node.id, "UNKNOWN_FIELD", "This condition uses a field that does not exist.");
       if (conditions.some((c) => c.field === "run.trigger" && c.value !== undefined && !triggerIds.has(String(c.value))))
         add(node.id, "UNKNOWN_TRIGGER", "This condition names a trigger this workflow no longer has.");
+      // an empty value is missing (ruling 26), so "is", "is not", "includes" or a range on one never holds: a row left blank
+      if (conditions.some((c) => VALUE_OPS.includes(c.op) && typeof c.value === "string" && c.value.trim() === ""))
+        add(node.id, "CONDITION_EMPTY", "Enter a value in every condition of this step.");
     } else if (node.type === "approval") {
       if (walkNodes({ nodes: node.on_timeout }).some((inner) => inner.node.type === "action" && actionSpec(inner.node.kind)?.sends)) add(node.id, "APPROVAL_TIMEOUT_SENDS", "A timed-out approval never sends.");
     } else if (node.type === "action") {

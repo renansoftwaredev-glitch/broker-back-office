@@ -17,7 +17,7 @@ const OFFLINE = "Could not reach the server. Check your connection and try again
 export function TestRunPanel({ clientId, workflowId, enqueue }: { clientId: number; workflowId: number; enqueue: <R>(task: () => Promise<R>) => Promise<R> }) {
   const [found, setFound] = useState<ContactListRow[] | null>(null);
   const [chosen, setChosen] = useState<ContactListRow | null>(null);
-  const [result, setResult] = useState<{ name: string; steps: TestStep[] } | null>(null);
+  const [result, setResult] = useState<{ name: string; steps: TestStep[]; deal?: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const resultRef = useRef<HTMLDivElement>(null);
@@ -47,7 +47,7 @@ export function TestRunPanel({ clientId, workflowId, enqueue }: { clientId: numb
     const answer = await enqueue(() => runWorkflowTest({ id: workflowId, contact_id: chosen.id })).catch(() => ({ ok: false as const, error: OFFLINE }));
     setBusy(false);
     if (!answer.ok) return setError(answer.error);
-    setResult({ name: chosen.name, steps: answer.data.steps });
+    setResult({ name: chosen.name, steps: answer.data.steps, deal: answer.data.deal });
   }
 
   return (
@@ -95,6 +95,12 @@ export function TestRunPanel({ clientId, workflowId, enqueue }: { clientId: numb
             <h3 id="test-result-title" className="font-medium [overflow-wrap:anywhere]">
               Test with {result.name}
             </h3>
+            {/* a deal workflow: which deal the test read (Task 73) */}
+            {result.deal !== undefined && (
+              <p className="[overflow-wrap:anywhere]">
+                {result.deal === null ? "This contact has no deal, so conditions on a deal are not met." : `On their most recently updated deal, «${result.deal}».`}
+              </p>
+            )}
             <ol className="flex list-decimal flex-col gap-3 pl-5">
               {result.steps.map((step, i) => (
                 <li key={i} className="[overflow-wrap:anywhere]">

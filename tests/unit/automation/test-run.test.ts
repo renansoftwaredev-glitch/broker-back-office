@@ -75,7 +75,7 @@ test("a branch is chosen from the contact's data and the other is skipped", asyn
   ]);
   const yes = await simulateRun(flow, lookups({ facts: facts({ contact: { tags: ["vip"] } }) }));
   expect(yes.map((s) => [s.nodeId, s.kind, s.text])).toEqual([
-    ["n_branch01", "branch", "Branch «VIP» matches"],
+    ["n_branch01", "branch", "Path «VIP» matches"],
     ["n_vip00001", "step_done", 'Would create the task "Call the VIP"'],
     ["n_after001", "step_done", 'Would create the task "Follow up with Wendy"'],
     ["", "completed", "The run would end here."],
@@ -83,7 +83,7 @@ test("a branch is chosen from the contact's data and the other is skipped", asyn
   expect(yes[0]!.detail).toEqual({ branch: 0 });
   const no = await simulateRun(flow, lookups());
   expect(no.map((s) => s.nodeId)).toEqual(["n_branch01", "n_other001", "n_after001", ""]);
-  expect(no[0]).toMatchObject({ text: "No branch matches: goes to Otherwise", detail: { branch: "else" } });
+  expect(no[0]).toMatchObject({ text: "No path matches: goes to Otherwise", detail: { branch: "else" } });
 });
 
 test("messages render with real data; a missing value is shown as the step's failure", async () => {
@@ -239,7 +239,7 @@ test("the test run takes the branch the contact's deal matches", async () => {
   const deal = (value_cents: number) => facts({ deal: { pipeline_key: "sales", stage_key: "new", stage_kind: "open", status: "open", value_cents, created_at: "2026-10-10T15:00:00Z", custom: {} } });
   const big = await simulateRun(flow, lookups({ facts: deal(600000) }));
   expect(big.map((s) => [s.nodeId, s.text])).toEqual([
-    ["n_branch01", "Branch «Big deal» matches"],
+    ["n_branch01", "Path «Big deal» matches"],
     ["n_big00001", 'Would create the task "Call the owner"'],
     ["", "The run would end here."],
   ]);
@@ -249,9 +249,26 @@ test("the test run takes the branch the contact's deal matches", async () => {
   expect((await simulateRun(flow, lookups())).map((s) => s.nodeId)).toEqual(["n_branch01", "n_small001", ""]);
 });
 
+// A branch after a wait is decided at the time the run reaches it, in a test as live (step.ts reads facts with the step's own clock).
+test("wait 10 days, then if Contact created more than 30 days ago: a contact made 25 days ago takes the path", async () => {
+  const old: BranchWhen = { any: [{ all: [{ field: "contact.created_at", op: "older_than_days", value: 30 }] }] };
+  const flow = def([
+    { id: "n_wait0001", type: "wait", wait: { kind: "duration", minutes: 10 * 1_440 }, max_days: 90 },
+    { id: "n_branch01", type: "if_else", branches: [{ label: "Old", when: old, nodes: [task("n_old00001", "Win them back")] }], else: [] },
+  ]);
+  const made25DaysAgo = facts({ contact: { email: null, phone: null, source: null, tags: [], created_at: new Date(NOW.getTime() - 25 * 86_400_000).toISOString(), custom: {} } });
+  const steps = await simulateRun(flow, lookups({ facts: made25DaysAgo }));
+  expect(steps.map((s) => [s.nodeId, s.text])).toEqual([
+    ["n_wait0001", "Would wait 10 days, until Wed, Oct 21, 10:00 AM America/Chicago."],
+    ["n_branch01", "Path «Old» matches"],
+    ["n_old00001", 'Would create the task "Win them back"'],
+    ["", "The run would end here."],
+  ]);
+});
+
 test("a test run has no trigger: a condition on it is not met, and the step says so", async () => {
   const byForm: BranchWhen = { any: [{ all: [{ field: "run.trigger", op: "eq", value: "t_manual01" }] }] };
   const flow = def([{ id: "n_branch01", type: "if_else", branches: [{ label: "From the form", when: byForm, nodes: [] }], else: [] }]);
   const steps = await simulateRun(flow, lookups());
-  expect(steps[0]).toMatchObject({ kind: "branch", detail: { branch: "else" }, text: "No branch matches: goes to Otherwise. No trigger in a test run." });
+  expect(steps[0]).toMatchObject({ kind: "branch", detail: { branch: "else" }, text: "No path matches: goes to Otherwise. No trigger in a test run." });
 });

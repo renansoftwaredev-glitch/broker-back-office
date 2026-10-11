@@ -242,7 +242,7 @@ function stepNames(def: WorkflowDefinition | null) {
     },
     branch(id: string, index: number): string {
       const node = list[find(id)];
-      return (node?.type === "if_else" ? node.branches[index]?.label.trim() : "") || `Branch ${index + 1}`;
+      return (node?.type === "if_else" ? node.branches[index]?.label.trim() : "") || `Path ${index + 1}`;
     },
   };
 }

@@ -167,7 +167,7 @@ describe("describeEvent", () => {
     expect(describeEvent(event({ kind: "step_failed", reason_code: "MISSING_VALUE", detail: { key: "business.booking_link", then: "task" } }), ctx)).toBe(
       "Failed: a value in the message is empty (business.booking_link) → task created",
     );
-    expect(describeEvent(event({ kind: "branch", detail: { branch: "else" } }), ctx)).toBe("No branch matched: took Otherwise");
+    expect(describeEvent(event({ kind: "branch", detail: { branch: "else" } }), ctx)).toBe("No path matched: took Otherwise");
     expect(describeEvent(event({ kind: "branch", detail: { branch: 1 } }), { ...ctx, branchLabel: (_id, i) => ["VIP", "Others"][i]! })).toBe("Took «Others»");
     expect(describeEvent(event({ kind: "waiting", detail: { until: "2026-10-12T14:00:00Z" } }), ctx)).toBe("Waiting until 9:00 AM Mon (contact's zone America/Chicago)");
     expect(describeEvent(event({ kind: "paused", reason_code: "SELF_TRIGGER" }), ctx)).toBe("Paused: the workflow started itself again");

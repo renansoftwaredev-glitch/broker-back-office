@@ -102,7 +102,6 @@ export type ConditionFacts = {
   run: { trigger: string | null };
 };
 
-const DAY = 86_400_000;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const NUMBER = /^-?\d+(\.\d+)?$/;
 const NO_RECORD = Symbol("no record");
@@ -122,12 +121,13 @@ const numberOf = (value: unknown): number => (typeof value === "number" ? value 
 const compare = (op: ConditionOp, a: number | string, b: number | string): boolean =>
   op === "eq" ? a === b : op === "neq" ? a !== b : op === "gte" ? a >= b : op === "lte" ? a <= b : false;
 
-// "YYYY-MM-DD" today in the client's zone (a zone the runtime does not know counts in UTC).
-function today(facts: ConditionFacts): string {
+// The "YYYY-MM-DD" day an instant falls on in the client's zone (a zone the runtime does not know counts in UTC). Ruling EN70: a day is the
+// client's, here and in the contact list (contacts_in_segment).
+function dayOf(ms: number, zone: string): string {
   try {
-    return localDate(new Date(facts.now), facts.zone);
+    return localDate(new Date(ms), zone);
   } catch {
-    return new Date(facts.now).toISOString().slice(0, 10);
+    return new Date(ms).toISOString().slice(0, 10);
   }
 }
 
@@ -175,17 +175,19 @@ function holds(c: Condition, facts: ConditionFacts): boolean {
     // a calendar date (a date field): whole days in the client's zone
     if (days !== undefined) {
       if (typeof days !== "number" || !Number.isInteger(days) || days < 1) return false;
-      const cutoff = addDays(today(facts), -days);
+      const cutoff = addDays(dayOf(facts.now, facts.zone), -days);
       return c.op === "older_than_days" ? value < cutoff : value >= cutoff;
     }
     return typeof c.value === "string" && DATE.test(c.value) && compare(c.op, value, c.value);
   }
   const at = CONDITION_FIELDS.find((f) => f.key === c.field)?.type === "date" ? Date.parse(value) : Number.NaN;
   if (!Number.isNaN(at)) {
-    // an instant (created_at): days back from now, or compared with an instant (a date is its midnight in the client's zone)
+    // an instant (created_at): whole days back from today, by the day it fell on in the client's zone (EN70); or compared with an instant
+    // (a date alone is its midnight in the client's zone)
     if (days !== undefined) {
       if (typeof days !== "number" || !Number.isInteger(days) || days < 1) return false;
-      return c.op === "older_than_days" ? at < facts.now - days * DAY : at >= facts.now - days * DAY;
+      const cutoff = addDays(dayOf(facts.now, facts.zone), -days);
+      return c.op === "older_than_days" ? dayOf(at, facts.zone) < cutoff : dayOf(at, facts.zone) >= cutoff;
     }
     const other = instantOf(c.value, facts.zone);
     return !Number.isNaN(other) && compare(c.op, at, other);
@@ -273,8 +275,9 @@ export function conditionLabel(field: string, custom: { object: string; key: str
   return match[1] === "deal" ? `Deal ${lowerFirst(def.label)}` : def.label;
 }
 
-// The operator in words (the builder's select says the same). A date compares by its day.
+// The operator in words (the builder's select says the same). A date compares by its day; tags "include" or "do not include".
 export function opWords(op: ConditionOp, type: ConditionField["type"] | undefined): string {
+  if (type === "tags" && op === "neq") return "does not include";
   if (type === "date" && op === "gte") return "is on or after";
   if (type === "date" && op === "lte") return "is on or before";
   return {

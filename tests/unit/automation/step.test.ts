@@ -557,3 +557,22 @@ describe("branches on the run's records", () => {
     expect(refused.call("engine_stop")).toMatchObject({ p_status: "failed", p_reason: "22023" });
   });
 });
+
+// The live side of the test-run case: the branch after a 10-day wait is decided with the step's own clock (ctx.now), 35 days after the
+// contact was made, so "more than 30 days ago" holds.
+test("a branch after a wait reads the contact's age at the time the run reaches it", async () => {
+  const old: WorkflowNode = {
+    id: "n_if000001",
+    type: "if_else",
+    branches: [{ label: "Old", when: { any: [{ all: [{ field: "contact.created_at", op: "older_than_days", value: 30 }] }] }, nodes: [tag("n_old00001")] }],
+    else: [tag("n_else0001")],
+  };
+  const made = iso(NOW - 25 * 86_400_000);
+  const at = async (now: number) => {
+    const db = stub({}, null, null, { contacts: () => ({ data: { email: null, phone: null, source: null, tags: [], created_at: made, custom: {} } }) });
+    await runStep({ ...context(db.db, [old]), now });
+    return (db.call("engine_apply")?.p_next as { node_id: string }).node_id;
+  };
+  expect(await at(NOW)).toBe("n_else0001");
+  expect(await at(NOW + 10 * 86_400_000)).toBe("n_old00001");
+});

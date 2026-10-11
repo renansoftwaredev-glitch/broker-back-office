@@ -588,6 +588,7 @@ test.describe.serial("workflows", () => {
     const second = path.getByRole("group", { name: "Or all of these are true (set 2)" });
     await expect(second.getByLabel("Field of condition 1").locator("option:checked")).toHaveText("Tags");
     await expect(second.getByLabel("Compare condition 1").locator("option:checked")).toHaveText("includes");
+    await expect(second.getByLabel("Compare condition 1").locator("option")).toHaveText(["includes", "does not include", "is empty", "is not empty"]);
     await second.getByLabel("Value of condition 1").fill("vip");
     await expect(card.getByText("Takes this path when: Deal value is at least $5,000.00, or tags include vip", { exact: true })).toBeVisible();
     await expect(card.getByRole("list", { name: "Steps for everyone else" })).toBeVisible(); // the fixed path for every other run

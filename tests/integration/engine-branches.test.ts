@@ -7,7 +7,7 @@ import { type BranchWhen, branchWhenSchema, loadFacts, matchesWhen } from "@/lib
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import type { Json, TablesInsert } from "@/lib/database.types";
 import type { SegmentFilter } from "@/lib/segments/schema";
-import { addDays, localDate } from "@/lib/time";
+import { addDays, localDate, wallClockToIso } from "@/lib/time";
 import { Fixture, localAdmin, type Member, ok } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 
@@ -25,8 +25,8 @@ const flow = (triggers: WorkflowDefinition["triggers"], nodes: WorkflowNode[], s
 });
 const ifElse = (when: BranchWhen, yes: string, no: string): WorkflowNode => ({ id: "n_if000001", type: "if_else", branches: [{ label: "Yes", when, nodes: [tag("n_yes00001", yes)] }], else: [tag("n_no000001", no)] });
 
-async function client(name: string) {
-  return ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name, timezone: "America/Chicago" }).select("id").single(), "make a client");
+async function client(name: string, timezone = "America/Chicago") {
+  return ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name, timezone }).select("id").single(), "make a client");
 }
 async function contact(clientId: number, values: Partial<TablesInsert<"contacts">> = {}): Promise<number> {
   return ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ana", ...values }).select("id").single(), "make a contact").id;
@@ -202,13 +202,62 @@ test("contact conditions agree with contacts_in_segment", async () => {
     { all: [{ field: "custom.colours", op: "eq", value: "red" }, { field: "custom.member", op: "eq", value: true }] },
     { all: [{ field: "custom.notes", op: "is_empty" }, { field: "custom.colours", op: "neq", value: "blue" }] },
   ];
-  const facts = await Promise.all(ids.map((id) => loadFacts(owner.client, { client_id: c.id, contact_id: id, subject_type: "contact", subject_id: id, trigger_id: null }, Date.now(), "America/Chicago")));
+  await agree(c.id, "America/Chicago", ids, filters);
+});
+
+// For each filter: what a branch decides for each contact equals the contact list's answer, both for the whole client and asked one contact
+// at a time (E1's p_contact_id, the engine's trigger-filter form). Returns the branch's answers.
+async function agree(clientId: number, zone: string, ids: number[], filters: SegmentFilter[]): Promise<boolean[][]> {
+  const now = Date.now();
+  const facts = await Promise.all(ids.map((id) => loadFacts(owner.client, { client_id: clientId, contact_id: id, subject_type: "contact", subject_id: id, trigger_id: null }, now, zone)));
+  const answers: boolean[][] = [];
   for (const filter of filters) {
-    const { data, error } = await owner.client.rpc("contacts_in_segment", { p_client_id: c.id, p_filter: filter as unknown as Json }).select("id");
-    if (error) throw new Error(`contacts_in_segment: ${error.code}`);
-    const members = new Set((data ?? []).map((row) => row.id));
+    const list = async (contactId?: number) => {
+      const { data, error } = await owner.client.rpc("contacts_in_segment", { p_client_id: clientId, p_filter: filter as unknown as Json, ...(contactId ? { p_contact_id: contactId } : {}) }).select("id");
+      if (error) throw new Error(`contacts_in_segment: ${error.code}`);
+      return new Set((data ?? []).map((row) => row.id));
+    };
+    const members = await list();
+    const one = await Promise.all(ids.map(async (id) => (await list(id)).has(id)));
     const when = branchWhenSchema.parse(filter); // the v1 filter, every field prefixed "contact."
     const branch = facts.map((f) => matchesWhen(when, f));
     expect(branch, JSON.stringify(filter)).toEqual(ids.map((id) => members.has(id)));
+    expect(one, `${JSON.stringify(filter)}, one contact at a time`).toEqual(branch);
+    answers.push(branch);
   }
+  return answers;
+}
+
+// EN70: a day is the client's, in the contact list as in a branch. The client's zone is one whose date differs from UTC's right now
+// (Kiritimati is UTC+14, Pago Pago UTC-11: one of them always does), and each value sits on the client's own day boundary, so counting in
+// UTC would put some contacts on the other side.
+test("contact conditions agree with contacts_in_segment across the client's midnight (EN70)", async () => {
+  const now = new Date();
+  const zone = localDate(now, "Pacific/Kiritimati") !== now.toISOString().slice(0, 10) ? "Pacific/Kiritimati" : "Pacific/Pago_Pago";
+  const c = await client("Client day", zone);
+  ok(await admin.from("field_definitions").insert({ client_id: c.id, object: "contact", key: "renewal", label: "Renewal", type: "date" }).select("id"), "make the custom field");
+  const today = localDate(now, zone);
+  const midnight = Date.parse(wallClockToIso(`${addDays(today, -30)}T00:00`, zone)!); // the client's midnight 30 days back
+  const rows: Partial<TablesInsert<"contacts">>[] = [
+    { first_name: "Renews30", custom: { renewal: addDays(today, -30) } },
+    { first_name: "Renews31", custom: { renewal: addDays(today, -31) } },
+    { first_name: "MadeBefore", created_at: new Date(midnight - 60_000).toISOString() }, // 11:59 PM there, 31 days back
+    { first_name: "MadeAfter", created_at: new Date(midnight + 60_000).toISOString() }, // 12:01 AM there, 30 days back
+  ];
+  const ids: number[] = [];
+  for (const row of rows) ids.push(await contact(c.id, { ...row, imported_at: now.toISOString() }));
+  const answers = await agree(c.id, zone, ids, [
+    { all: [{ field: "custom.renewal", op: "older_than_days", value: 30 }] },
+    { all: [{ field: "custom.renewal", op: "newer_than_days", value: 30 }] },
+    { all: [{ field: "created_at", op: "older_than_days", value: 30 }] },
+    { all: [{ field: "created_at", op: "newer_than_days", value: 30 }] },
+    { all: [{ field: "created_at", op: "gte", value: addDays(today, -30) }] }, // a date alone: its midnight there
+  ]);
+  expect(answers).toEqual([
+    [false, true, false, false],
+    [true, false, false, false],
+    [false, false, true, false],
+    [true, true, false, true],
+    [true, true, false, true],
+  ]);
 });

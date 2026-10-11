@@ -233,7 +233,8 @@ export async function moveRunsToCurrent(input: { id: number; apply: boolean }): 
 // branch is decided, each message rendered and put to the send gate (send_gate_preview, asked for the time the run would reach it), and
 // waits are fast-forwarded. Nothing is applied and nothing is sent. The steps are logged as a test run (workflow_test_log): codes and
 // times only; the rendered messages go back to the page and are never stored.
-export async function runWorkflowTest(input: { id: number; contact_id: number }): Promise<ActionResult<{ steps: TestStep[] }>> {
+// `deal` (a deal workflow only): the name of the deal the test read, null when the contact has none.
+export async function runWorkflowTest(input: { id: number; contact_id: number }): Promise<ActionResult<{ steps: TestStep[]; deal?: string | null }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(z.object({ id: workflowId, contact_id: recordId("Choose a contact") }), input);
     const row = await readWorkflow(supabase, data.id);
@@ -249,9 +250,26 @@ export async function runWorkflowTest(input: { id: number; contact_id: number })
     const facts = await clientFacts(supabase, row.client_id);
     const clientId = row.client_id;
     const now = new Date();
-    // what the branches read, as the executor reads it (Task 73), through this member's row-level security; a test has no trigger, and
-    // its run is the contact's, so the deal is the contact's most recently updated open deal
-    const conditionFacts = await loadFacts(supabase, { client_id: clientId, contact_id: contact.id, subject_type: "contact", subject_id: contact.id, trigger_id: null }, now.getTime(), facts.context.client.timezone).catch(
+    // A deal workflow's run reads its own deal, whatever its status: the test takes the contact's most recently updated deal and says which.
+    // Any other run reads the contact's most recently updated open deal (loadFacts).
+    let subject: { subject_type: "contact" | "opportunity"; subject_id: number } = { subject_type: "contact", subject_id: contact.id };
+    let deal: string | null | undefined;
+    if (strict.def.settings.subject === "opportunity") {
+      const { data: latest, error: dealError } = await supabase
+        .from("opportunities")
+        .select("id, name")
+        .eq("client_id", clientId)
+        .eq("contact_id", contact.id)
+        .order("updated_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (dealError) throw dbFailure(dealError, "load the contact's deal");
+      deal = latest?.name ?? null;
+      if (latest) subject = { subject_type: "opportunity", subject_id: latest.id };
+    }
+    // what the branches read, as the executor reads it (Task 73), through this member's row-level security; a test has no trigger
+    const conditionFacts = await loadFacts(supabase, { client_id: clientId, contact_id: contact.id, ...subject, trigger_id: null }, now.getTime(), facts.context.client.timezone).catch(
       (error: unknown) => {
         throw error instanceof DbError ? dbFailure({ code: error.code, message: "" }, "read the contact's records") : error;
       },
@@ -290,7 +308,7 @@ export async function runWorkflowTest(input: { id: number; contact_id: number })
     const logged = steps.map((step) => ({ node_id: step.nodeId || null, kind: step.kind, reason_code: step.reason ?? null, detail: step.detail ?? {} }));
     const { error: logError } = await supabase.rpc("workflow_test_log", { p_workflow_id: data.id, p_contact_id: contact.id, p_steps: logged as unknown as Json });
     if (logError) throw dbFailure(logError, "save the test run");
-    return { ok: true, data: { steps } };
+    return { ok: true, data: { steps, ...(deal === undefined ? {} : { deal }) } };
   });
 }
 

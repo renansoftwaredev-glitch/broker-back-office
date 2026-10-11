@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { type BranchWhen, branchWhenSchema, type Condition, type ConditionFacts, conditionLabel, describeWhen, matchesWhen } from "@/lib/automation/conditions";
+import { type BranchWhen, branchWhenSchema, type Condition, type ConditionFacts, conditionLabel, describeWhen, matchesWhen, opWords } from "@/lib/automation/conditions";
 
 // Sunday 2026-10-11 15:00 UTC (10:00 AM in Chicago)
 const NOW = Date.parse("2026-10-11T15:00:00Z");
@@ -135,7 +135,7 @@ test("money compares in cents and numbers as numbers", () => {
   expect(matchesWhen(one({ field: "contact.custom.budget", op: "eq", value: 0 }), facts({ contact: { custom: { budget: 0 } } }))).toBe(true);
 });
 
-test("days count from now; a date field counts whole days in the client's zone", () => {
+test("days count back from today; a date field counts whole days in the client's zone", () => {
   const created = (days: number) => facts({ contact: { created_at: new Date(NOW - days * DAY).toISOString() } });
   const older = one({ field: "contact.created_at", op: "older_than_days", value: 30 });
   const newer = one({ field: "contact.created_at", op: "newer_than_days", value: 30 });
@@ -150,10 +150,28 @@ test("days count from now; a date field counts whole days in the client's zone",
   expect(matchesWhen(one({ field: "contact.custom.renewal", op: "lte", value: "2026-10-08" }), facts(late))).toBe(false);
 });
 
+// EN70: a day is the client's. 10:00 AM in Chicago on Oct 11; 30 days back is Sep 11 there. A contact made at 11:59 PM Chicago time on
+// Sep 10 (04:59 UTC on Sep 11) is more than 30 days old; one made a minute after midnight there is not, though both are over 30 x 24 hours.
+test("the day a contact was made counts in the client's zone (EN70)", () => {
+  const made = (iso: string) => facts({ contact: { created_at: iso } });
+  const older = one({ field: "contact.created_at", op: "older_than_days", value: 30 });
+  const newer = one({ field: "contact.created_at", op: "newer_than_days", value: 30 });
+  expect([matchesWhen(older, made("2026-09-11T04:59:00Z")), matchesWhen(newer, made("2026-09-11T04:59:00Z"))]).toEqual([true, false]);
+  expect([matchesWhen(older, made("2026-09-11T05:01:00Z")), matchesWhen(newer, made("2026-09-11T05:01:00Z"))]).toEqual([false, true]);
+  // the same instants in a client on UTC both fall on Sep 11
+  expect(matchesWhen(older, facts({ zone: "UTC", contact: { created_at: "2026-09-11T04:59:00Z" } }))).toBe(false);
+});
+
 test("tags, lists and yes or no fields", () => {
   expect(matchesWhen(one({ field: "contact.tags", op: "contains", value: "hot" }), facts())).toBe(false);
   expect(matchesWhen(one({ field: "contact.tags", op: "is_empty" }), facts({ contact: { tags: [] } }))).toBe(true);
   expect(matchesWhen(one({ field: "contact.tags", op: "not_empty" }), facts())).toBe(true);
+  // "does not include": a contact without the tag, none at all included
+  expect(opWords("neq", "tags")).toBe("does not include");
+  expect(matchesWhen(one({ field: "contact.tags", op: "neq", value: "vip" }), facts())).toBe(false);
+  expect(matchesWhen(one({ field: "contact.tags", op: "neq", value: "hot" }), facts())).toBe(true);
+  expect(matchesWhen(one({ field: "contact.tags", op: "neq", value: "hot" }), facts({ contact: { tags: [] } }))).toBe(true);
+  expect(describeWhen(one({ field: "contact.tags", op: "neq", value: "hot" }), label)).toBe("Tags do not include hot");
   // a list field holds the option (as the contact list reads it: one that lacks it, even an empty list, "is not" it)
   const colours = (value: unknown) => facts({ contact: { custom: { colours: value } } });
   expect(matchesWhen(one({ field: "contact.custom.colours", op: "eq", value: "red" }), colours(["red", "blue"]))).toBe(true);

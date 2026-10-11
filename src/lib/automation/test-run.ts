@@ -298,11 +298,12 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
         next = await wait(node);
         break;
       case "if_else": {
-        // the executor's own matcher on the same records (step.ts), so a test and a live run take the same path
-        const index = node.branches.findIndex((b) => matchesWhen(b.when, lookups.facts));
+        // the executor's own matcher on the same records (step.ts), at the time the run would reach it (after the waits before it), so a
+        // test and a live run take the same path
+        const index = node.branches.findIndex((b) => matchesWhen(b.when, { ...lookups.facts, now }));
         const branch = node.branches[index];
         const byTrigger = lookups.facts.run.trigger === null && node.branches.some((b) => b.when.any.some((set) => set.all.some((c) => c.field === "run.trigger")));
-        const said = branch ? `Branch «${branch.label.trim() || `Branch ${index + 1}`}» matches` : "No branch matches: goes to Otherwise";
+        const said = branch ? `Path «${branch.label.trim() || `Path ${index + 1}`}» matches` : "No path matches: goes to Otherwise";
         steps.push({ nodeId: node.id, kind: "branch", detail: { branch: index >= 0 ? index : "else" }, text: byTrigger ? `${said}. No trigger in a test run.` : said });
         next = (branch ? branch.nodes : node.else)[0]?.id ?? nextNodeId(def, node.id);
         break;

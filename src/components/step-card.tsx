@@ -522,7 +522,7 @@ function choicesOf(field: ConditionField | undefined, options: Pick<BuilderOptio
 function opsFor(field: ConditionField | undefined): ConditionOp[] {
   switch (field?.type) {
     case "tags":
-      return ["contains", "is_empty", "not_empty"];
+      return ["contains", "neq", "is_empty", "not_empty"];
     case "number":
     case "money":
       return ["gte", "lte", "eq", "neq", "is_empty", "not_empty"];

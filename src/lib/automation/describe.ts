@@ -113,6 +113,7 @@ export const REASON_TEXT: Record<string, string> = {
   APPROVAL_TIMEOUT_SENDS: "a timed-out approval never sends",
   UNKNOWN_FIELD: "a condition uses a field that does not exist",
   UNKNOWN_TRIGGER: "a condition names a trigger the workflow no longer has",
+  CONDITION_EMPTY: "a condition has no value",
 };
 
 // A reason in words, codes the engine builds from parts included: DB_<state> or a bare SQLSTATE (EN43), <PROVIDER>_TIMEOUT,
@@ -315,9 +316,9 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
       return `Blocked: ${words}${then}`;
     }
     case "branch": {
-      if (detail.branch === "else") return "No branch matched: took Otherwise";
+      if (detail.branch === "else") return "No path matched: took Otherwise";
       const index = typeof detail.branch === "number" ? detail.branch : 0;
-      return `Took ${e.node_id && ctx.branchLabel ? `«${ctx.branchLabel(e.node_id, index)}»` : `branch ${index + 1}`}`;
+      return `Took ${e.node_id && ctx.branchLabel ? `«${ctx.branchLabel(e.node_id, index)}»` : `path ${index + 1}`}`;
     }
     case "waiting": {
       const when = atTime(detail.until, ctx.zone, e.created_at, ctx.zoneOf);

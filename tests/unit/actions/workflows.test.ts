@@ -256,6 +256,45 @@ test("an email to a contact with no address is blocked in the test, as engine_be
   expect(result.ok && result.data.steps[0]).toMatchObject({ kind: "blocked", reason: "NO_EMAIL", detail: { channel: "email", then: "task" } });
 });
 
+// Task 73 fix round 1: a deal workflow's run reads its own deal, whatever its status; the test takes the contact's most recently updated deal
+// (of any status), reads that deal as the run would, and names it.
+test("a deal workflow's test reads the contact's most recently updated deal of any status, and names it", async () => {
+  const won = { any: [{ all: [{ field: "deal.status", op: "eq", value: "won" }] }] };
+  const dealFlow = draftOf([{ id: "n_if000001", type: "if_else", branches: [{ label: "Won", when: won, nodes: [task("Thank them")] }], else: [] }], {
+    settings: { subject: "opportunity" },
+  });
+  testRunReads(dealFlow);
+  fake.okOnce("opportunities.select", { id: 64, name: "Roof job" }); // the latest deal, any status
+  fake.ok("opportunities.select", { status: "won", value_cents: 900000, created_at: BASE, custom: {}, pipelines: { key: "sales" }, pipeline_stages: { key: "won", kind: "won" } });
+  const result = await runWorkflowTest({ id: 5, contact_id: 31 });
+  expect(result.ok && result.data).toMatchObject({ deal: "Roof job", steps: [{ kind: "branch", text: "Path «Won» matches" }, { kind: "step_done" }, { kind: "completed" }] });
+  const [latest, read] = fake.all("opportunities.select");
+  expect(latest!.filters).toEqual([
+    ["eq", "client_id", 7],
+    ["eq", "contact_id", 31],
+    ["order", "updated_at", { ascending: false }],
+    ["order", "id", { ascending: false }],
+    ["limit", 1],
+    ["maybeSingle"],
+  ]);
+  expect(read!.filters).toContainEqual(["eq", "id", 64]);
+  expect(read!.filters).not.toContainEqual(["eq", "status", "open"]);
+  // the deal's name is shown, never logged
+  expect(JSON.stringify(fake.one("rpc.workflow_test_log").payload)).not.toContain("Roof job");
+
+  // a contact with no deal: said so, and the deal conditions are not met
+  fake.reset();
+  testRunReads(dealFlow);
+  fake.ok("opportunities.select", null);
+  const none = await runWorkflowTest({ id: 5, contact_id: 31 });
+  expect(none.ok && none.data).toMatchObject({ deal: null, steps: [{ text: "No path matches: goes to Otherwise" }, { kind: "completed" }] });
+  // a contact workflow's test names no deal
+  fake.reset();
+  testRunReads(draftOf([task("Call")]));
+  const contactRun = await runWorkflowTest({ id: 5, contact_id: 31 });
+  expect(contactRun.ok && "deal" in contactRun.data).toBe(false);
+});
+
 test("bulk retry, skip and remove are for owners and admins, and leave runs at their step limit to Remove (carry 2)", async () => {
   fake.ok("enrollments.select", [
     { id: 1, client_id: 7, status: "failed", error_code: "TRANSIENT" },
