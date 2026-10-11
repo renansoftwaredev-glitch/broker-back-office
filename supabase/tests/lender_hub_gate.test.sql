@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(25);
+select plan(33);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -17,7 +17,8 @@ end $$;
 -- user, so the row guard lets them in; rolled back at the end; clients back-dated so the settings audit sees them as existing).
 -- Agency 1: M owner, D admin. A on Starter with no add-on, L on Starter plus the lender_hub add-on, K Trifecta's own account. One lender
 -- each for A and L; A's names a contact of A as its manager (on delete set null). A has a deal, a sent submission with a stip asked of the
--- client, and the link request for it (PL2: the client's file marks the stip received through stip_request_received).
+-- client, and the link request for it (PL2: the client's file marks the stip received through stip_request_received). PL1b: A and L each
+-- have a deal already marked funded (a commission on file, its figures stored); K gets a lender and one too, near the end.
 -- The private schema is closed to API roles, so a definer's write is shown as superuser with the actor's claims (`reset role`).
 insert into auth.users (id) values
   ('11111111-1111-1111-1111-111111111111'),
@@ -52,6 +53,25 @@ insert into document_links (client_id, contact_id, opportunity_id, token_hash, e
   select client_id, contact_id, id, sha256(convert_to('lender-hub-gate', 'UTF8')), now() + interval '14 days' from opportunities;
 insert into document_requests (client_id, link_id, kind, position, title, class, stip_id)
   select l.client_id, l.id, 'stip', 1, 'Lease copy', 'business_document', (select id from submission_stips) from document_links l;
+-- marked_deal(client, lender): a business funding deal at Closing whose figures Mark funded stored and whose commission is on file, so a
+-- second deal_mark_funded with the same figures takes its already-marked path (the deal back to Funded; core rows only).
+create function pg_temp.marked_deal(p_client bigint, p_lender bigint) returns bigint language plpgsql as $$
+declare
+  v_pipeline bigint;
+  v_stage bigint;
+  v_deal bigint;
+begin
+  insert into pipelines (client_id, key, name) values (p_client, 'business_funding', 'Business funding') returning id into v_pipeline;
+  insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind) values (p_client, v_pipeline, 'closing', 'Closing', 1, 'open')
+    returning id into v_stage;
+  insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind) values (p_client, v_pipeline, 'funded', 'Funded', 2, 'won');
+  insert into opportunities (client_id, pipeline_id, stage_id, name, custom)
+    values (p_client, v_pipeline, v_stage, 'marked', '{"funded_on": "2026-10-01", "funded_amount": 5000000, "net_disbursed": 4850000}')
+    returning id into v_deal;
+  insert into commissions (client_id, opportunity_id, lender_id) values (p_client, v_deal, p_lender);
+  return v_deal;
+end $$;
+select pg_temp.marked_deal(l.client_id, l.id) from lenders l;
 
 create temp table fx as
 select
@@ -63,7 +83,10 @@ select
   (select id from contacts where first_name = 'Manager') as manager_a,
   (select p.id from lender_programs p join clients c on c.id = p.client_id where c.name = 'A') as program_a,
   (select id from submission_stips) as stip_a,
-  (select id from document_requests) as request_a;
+  (select id from document_requests) as request_a,
+  (select l.id from lenders l join clients c on c.id = l.client_id where c.name = 'L') as lender_l,
+  (select o.id from opportunities o join clients c on c.id = o.client_id where c.name = 'A' and o.name = 'marked') as marked_a,
+  (select o.id from opportunities o join clients c on c.id = o.client_id where c.name = 'L' and o.name = 'marked') as marked_l;
 grant select on fx to authenticated;
 
 -- as(user, aal): the user's JWT claims, and role authenticated (`reset role` afterwards keeps the claims for superuser calls).
@@ -88,6 +111,17 @@ select throws_ok($$select package_check((select deal_a from fx), (select lender_
 select throws_ok($$select program_mark_submitted((select program_a from fx))$$, 'PL001', null,
   'program_mark_submitted refuses a client without the lender hub with PL001');
 select lives_ok($$delete from contacts where id = (select manager_a from fx)$$, 'deleting a contact a hidden lender names still works');
+-- PL1b: lender_set_status returns without a write for the status a lender already has, and deal_mark_funded's already-marked path writes
+-- only core rows, so the row guard never sees either; both check the lender hub after their access check
+select throws_ok($$select lender_set_status((select lender_a from fx), 'prospect')$$, 'PL001', null,
+  'lender_set_status refuses a client without the lender hub with PL001, even for the status the lender already has');
+select throws_ok($$select lender_set_status((select lender_a from fx), 'paused')$$, 'PL001', null, '... and for a new status');
+select throws_ok($$select deal_mark_funded((select marked_a from fx), (select lender_a from fx), '2026-10-01', 5000000, 4850000)$$, 'PL001', null,
+  'deal_mark_funded refuses a client without the lender hub with PL001, even on a deal already marked funded');
+select lives_ok($$select lender_set_status((select lender_l from fx), 'applying')$$, 'lender_set_status still works for a client with the add-on');
+select is((select status from lenders where id = (select lender_l from fx)), 'applying', '... and the status changes');
+select is((select deal_mark_funded(marked_l, lender_l, '2026-10-01', 5000000, 4850000) ->> 'commission' from fx), 'not_stated',
+  'deal_mark_funded still works for a client with the add-on, on a deal already marked funded');
 
 -- ---------------------------------------------------------------- superuser with M's claims (what a definer's write looks like)
 reset role;
@@ -114,6 +148,16 @@ select is((select client_plan_set(k, 'starter', '{}', null, true) from fx), fals
 select is((select monthly_fee_cents from client_billing where client_id = (select k from fx)), 12300::bigint, '... and the own account''s fee is unchanged');
 select is((select client_plan_set(l, 'growth', '{lender_hub}', null, true) from fx), true, 'a client that is not an own account still gets the plan fee');
 select is((select monthly_fee_cents from client_billing where client_id = (select l from fx)), 99700::bigint, '... Growth''s launch price for one location');
+reset role;
+
+-- ---------------------------------------------------------------- PL1b: an own account keeps both (K gets a lender and a marked deal)
+insert into lenders (client_id, name, class) select k, 'Lender K', 'term' from fx;
+create temp table fk as select l.id as lender_k, pg_temp.marked_deal(l.client_id, l.id) as marked_k from lenders l where l.name = 'Lender K';
+grant select on fk to authenticated;
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select lives_ok($$select lender_set_status((select lender_k from fk), 'paused')$$, 'lender_set_status still works for an own account');
+select is((select deal_mark_funded(marked_k, lender_k, '2026-10-01', 5000000, 4850000) ->> 'commission' from fk), 'not_stated',
+  'deal_mark_funded still works for an own account, on a deal already marked funded');
 reset role;
 
 -- ---------------------------------------------------------------- catalog

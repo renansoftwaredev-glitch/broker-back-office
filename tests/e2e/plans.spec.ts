@@ -18,6 +18,7 @@ import {
   putOnPlan,
   saveOffer as seedOffer,
   seedDeal,
+  seedDealMoney,
   seedFundingLenders,
   seedSentProposal,
   useAllowance,
@@ -648,9 +649,10 @@ test.describe.serial("plans and entitlements", () => {
     await expect(page.getByRole("link", { name: "Example Capital (Demo)" })).toBeVisible(); // nothing was deleted
     await hydrated(page);
     await lenderMenu(page, true);
-    for (const address of lenderPages(lenderClient).slice(1)) {
+    const titles = ["Example Capital (Demo)", "Programs", "Broker profile"]; // a lender's page is headed by its name
+    for (const [i, address] of lenderPages(lenderClient).slice(1).entries()) {
       await page.goto(address);
-      await expect(page.getByRole("heading", { level: 1 })).not.toHaveText(LOCKED.name);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(titles[i]!);
     }
   });
 
@@ -662,5 +664,41 @@ test.describe.serial("plans and entitlements", () => {
     await expect(page.getByRole("link", { name: "Change the plan" })).toHaveAttribute("href", planTab(lenderClient));
     await expect(page.getByText(ASK)).toHaveCount(0);
     await expectNoViolations(page);
+  });
+
+  test("without the lender hub a funding deal shows only its fee line and Funding HQ no lender panels; the add-on brings them back", async ({ page }) => {
+    // Still on Starter with no add-on. A deal at Closing (Mark funded's stage) with a fee line and its lender's commission on file.
+    const dealId = await seedDeal(lenderClient, {
+      name: "E2E Plans lender hub deal", stageKey: "closing", pipelineKey: "business_funding", custom: {}, company: "Lender Hub Bakery", contactFirst: "Robin",
+      contactLast: "Baker", ownerEmail,
+    });
+    await seedDealMoney(lenderClient, dealId, lenderId);
+    const sections = (page: Page) => ({
+      lenders: page.getByRole("heading", { level: 2, name: "Lenders", exact: true }),
+      markFunded: page.getByText("Mark funded", { exact: true }),
+      money: page.getByRole("heading", { level: 2, name: "Money", exact: true }),
+      fee: page.getByRole("heading", { name: "Client fee", exact: true }),
+      commission: page.getByRole("heading", { name: "Lender commission", exact: true }),
+      upkeep: page.getByRole("heading", { level: 2, name: "Upkeep", exact: true }),
+      stuck: page.getByRole("heading", { level: 2, name: "Stuck files", exact: true }),
+    });
+    const s = sections(page);
+    await loginWithMfa(page, owner); // an owner holds the money power, so the page loads the Money section
+    await page.goto(`/clients/${lenderClient}/opportunities/${dealId}`);
+    await expect(page.getByRole("heading", { level: 1, name: "E2E Plans lender hub deal" })).toBeVisible();
+    await expect(s.money).toBeVisible();
+    await expect(s.fee).toBeVisible();
+    await expect(page.getByText("$4,850", { exact: true })).toBeVisible(); // the fee line stays on the funding pack
+    for (const hidden of [s.lenders, s.markFunded, s.commission]) await expect(hidden).toHaveCount(0);
+    await page.goto(`/clients/${lenderClient}/funding`);
+    await expect(page.getByRole("heading", { level: 1, name: "Funding HQ" })).toBeVisible();
+    await expect(s.stuck).toBeVisible(); // Funding HQ stays on the pack
+    for (const hidden of [s.lenders, s.upkeep]) await expect(hidden).toHaveCount(0);
+
+    await putOnPlan(lenderClient, { plan_key: "starter", addons: ["lender_hub"] });
+    await page.goto(`/clients/${lenderClient}/opportunities/${dealId}`);
+    for (const shown of [s.lenders, s.markFunded, s.money, s.fee, s.commission]) await expect(shown).toBeVisible();
+    await page.goto(`/clients/${lenderClient}/funding`);
+    for (const shown of [s.lenders, s.upkeep, s.stuck]) await expect(shown).toBeVisible();
   });
 });

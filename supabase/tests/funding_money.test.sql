@@ -262,6 +262,7 @@ reset role;
 -- and a deal in it; it is removed again after these tests, so nothing below counts it.
 insert into clients (agency_id, name, pack_key, timezone, created_at)
   select agency_id, 'B', 'b2b', 'America/Chicago', now() - interval '1 day' from clients where name = 'A';
+insert into public.client_plans (client_id, internal) select id, true from public.clients on conflict (client_id) do update set internal = true;
 insert into pipelines (client_id, key, name)
   select id, v.k, v.n from clients, (values ('business_funding', 'Business funding'), ('sales', 'Sales')) v (k, n) where name = 'B';
 insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind)

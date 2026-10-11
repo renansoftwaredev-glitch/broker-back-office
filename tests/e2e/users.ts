@@ -859,6 +859,14 @@ export async function putOnPlan(
   if (error) throw error;
 }
 
+// A deal's fee line ($4,850: 10% of $48,500 net disbursed) and its lender's commission ($2,500 expected), written with the service
+// role as Mark funded would leave them, so a spec can show which part of the deal's Money section a plan shows (plans Task 8).
+export async function seedDealMoney(clientId: number, dealId: number, lenderId: number): Promise<void> {
+  const admin = adminClient();
+  must(await admin.from("deal_fees").insert({ client_id: clientId, opportunity_id: dealId, base_cents: 4_850_000, rate_bp: 1000 }).select("id"), "add the fee line");
+  must(await admin.from("commissions").insert({ client_id: clientId, opportunity_id: dealId, lender_id: lenderId, expected_cents: 250_000 }).select("id"), "add the commission");
+}
+
 // Counts `quantity` units of a metric against the client's allowance this month, as the AI features will; `p_always` counts them even
 // past the cap, so a spec can take a client to or beyond it in one call. It adds to what is already counted.
 export async function useAllowance(clientId: number, metric: string, quantity: number): Promise<void> {

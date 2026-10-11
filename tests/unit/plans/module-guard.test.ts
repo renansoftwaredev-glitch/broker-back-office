@@ -29,30 +29,63 @@ const GATED_ACTIONS: Partial<Record<ModuleKey, (string | { file: string; actions
   ],
 };
 
-// The body of each exported function of a file, by name.
-function exportedBodies(file: string): Map<string, string> {
-  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+const isExported = (node: ts.Node) => ts.canHaveModifiers(node) && (ts.getModifiers(node) ?? []).some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
+
+// What a file exports, from its source: the body of each exported function by name (a function declaration, or a variable whose value is
+// an arrow function or a function expression), and every other value it exports (a variable with any other value, a re-export, a default
+// export), which the scan cannot read. Type exports are neither.
+function exportsOf(text: string) {
+  const source = ts.createSourceFile("scanned.ts", text, ts.ScriptTarget.Latest, true);
   const bodies = new Map<string, string>();
+  const other: string[] = [];
   for (const node of source.statements) {
-    if (ts.isFunctionDeclaration(node) && node.name && node.body && ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export) {
-      bodies.set(node.name.text, node.body.getText(source));
-    }
+    if (ts.isFunctionDeclaration(node) && isExported(node)) {
+      if (node.name && node.body) bodies.set(node.name.text, node.body.getText(source));
+      else other.push("a function with no name or body");
+    } else if (ts.isVariableStatement(node) && isExported(node)) {
+      for (const declaration of node.declarationList.declarations) {
+        const value = declaration.initializer;
+        if (value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value))) bodies.set(declaration.name.getText(source), value.body.getText(source));
+        else other.push(declaration.name.getText(source));
+      }
+    } else if ((ts.isExportDeclaration(node) && !node.isTypeOnly) || ts.isExportAssignment(node)) other.push(node.getText(source));
   }
-  return bodies;
+  return { bodies, other };
+}
+
+// The problems of one entry: each gated action that does not call requireModule with the key (or is missing), and, for a file whose every
+// export is gated, each export that is not a function the scan can read. None means the entry is gated.
+function scanProblems(text: string, key: string, actions?: string[]): string[] {
+  const { bodies, other } = exportsOf(text);
+  const call = new RegExp(`requireModule\\([^)]*"${key}"\\)`);
+  const names = actions ?? [...bodies.keys()];
+  return [
+    ...(names.length === 0 ? ["no exported action"] : []),
+    ...names.filter((name) => !call.test(bodies.get(name) ?? "")),
+    ...(actions ? [] : other.map((name) => `${name} is not a function`)),
+  ];
 }
 
 const entries = Object.entries(GATED_ACTIONS).flatMap(([key, list]) => (list ?? []).map((entry) => [key, entry] as const));
 
 test.each(entries)("every gated action of %s in %o calls requireModule", (key, entry) => {
   const file = typeof entry === "string" ? entry : entry.file;
-  const bodies = exportedBodies(file);
-  const names = typeof entry === "string" ? [...bodies.keys()] : entry.actions;
-  expect(names.length, file).toBeGreaterThan(0);
-  const call = new RegExp(`requireModule\\([^)]*"${key}"\\)`);
-  for (const name of names) {
-    expect(bodies.has(name), `${file} exports ${name}`).toBe(true);
-    expect(bodies.get(name), `${name} in ${file}`).toMatch(call);
-  }
+  expect(scanProblems(readFileSync(file, "utf8"), key, typeof entry === "string" ? undefined : entry.actions), file).toEqual([]);
+});
+
+test("the scan catches an exported arrow function that does not check the module, and an export it cannot read", () => {
+  const source = [
+    '"use server";',
+    'export async function gated(input: { client_id: number }) { await requireModule(input.client_id, "lender_hub"); }',
+    'export const quick = async (id: number) => requireModule(id, "lender_hub");',
+    "export const ungated = async (input: { client_id: number }) => { return input.client_id; };",
+    "export const wrapped = withRetry(async () => 1);",
+    "export type Input = { client_id: number };",
+  ].join("\n");
+  expect(scanProblems(source, "lender_hub")).toEqual(["ungated", "wrapped is not a function"]);
+  // a mixed file is checked for the actions it names only
+  expect(scanProblems(source, "lender_hub", ["gated", "quick"])).toEqual([]);
+  expect(scanProblems(source, "lender_hub", ["gated", "missing"])).toEqual(["missing"]);
 });
 
 const lender = {
