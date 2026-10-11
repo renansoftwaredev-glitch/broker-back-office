@@ -432,3 +432,59 @@ It is pre-existing; this task does not cause it.
    - The controller may want to reword that line.
 5. **e2e cold start.** The first e2e attempt timed out on MFA in test 1, on a cold dev server in this container. The rerun passed 31/31.
    This is environmental, and I made no code change for it.
+
+## Fix round 1b (pre-review)
+
+Status: DONE. Commit: `b2bdaee fix(engine): stale catch-ups count on their own workflow; help text says when they start` (5 files, staged by
+path; not pushed). It applies EN84 and the rulings on concerns 2 and 3 (progress.md, last lines).
+
+### Changed, file by file
+- **`supabase/migrations/20261011204017_stale_set_aside_targeting.sql`** (made with `npx supabase migration new stale_set_aside_targeting`):
+  - `public.hq_engine_problems()` and `public.workflow_set_aside_events(bigint)` are re-created from their newest bodies,
+    20261011091914_pack_template_needs.sql. I checked every migration that defines them, and none is later.
+  - `agency_hq_summary` and `workflow_problems` read `hq_engine_problems()`, so they follow without being re-created.
+  - In each function, the only change is the targeting predicate, copied from the matcher's (20261011201030), plus comments:
+    ```
+    - and (a.kind <> 'manual' or a.payload -> 'match' ->> 'workflow_id' = <workflow>::text)
+    + and ((a.kind <> 'manual' and not (a.kind = 'opportunity.stale' and a.payload #> '{match,workflow_id}' is not null))
+    +      or a.payload -> 'match' ->> 'workflow_id' = <workflow>::text)
+    ```
+  - Grants restated exactly as before:
+    - `hq_engine_problems`: revoked from public, anon and service_role; granted to authenticated.
+    - `workflow_set_aside_events`: revoked from public and anon; granted to authenticated.
+  - **Mirrored, not shared.** A shared private predicate would have meant re-creating `engine_match_events` once more. The coordinator said
+    to share it only if the matcher change stayed minimal, so I mirrored the predicate in the same words.
+- **`src/lib/automation/catalog.ts`**: the help text is now exactly "Only open deals count. Deals already past the days count start at the next
+  hourly check after the workflow is switched on." (EN84). The code comment above the trigger says the catch-up is keyed on the switch-on
+  only.
+- **Tests:**
+  - `tests/unit/automation/registry.test.ts`: the help is now pinned with `toBe`, the exact text.
+  - `tests/e2e/workflows.spec.ts`: line 704 (the only spec that pinned the text, found by grep) now has the new text.
+  - `supabase/tests/stale_deals.test.sql` (38 → 41): two set-aside events of client C are inserted: a shared one (no workflow named) and a
+    catch-up naming B. As M (authenticated, aal2):
+    - 39: `hq_engine_problems()` counts set_aside A:1 and B:2. The shared event counts on both workflows; the catch-up counts on B only.
+    - 40: `workflow_set_aside_events(A)` lists the shared event only.
+    - 41: `workflow_set_aside_events(B)` lists both.
+
+### TDD evidence
+- **RED** (tests first; DB at 20261011201030):
+  - pgTAP: `Failed 2/41`, tests 39 (have `{488:2,489:2}`, want `{488:1,489:2}`) and 40 (have both ids, want the shared one only).
+  - Registry: 1 failed, 107 passed.
+- **GREEN** (`migration up --local`): 41/41 and 108/108.
+- **Mutant:** in `workflow_set_aside_events`, I changed the `or` branch to name only manual events, so a catch-up is hidden even from its own
+  workflow. Test 41 fails, and the body restored from the migration passes.
+
+### Counts
+| Check | Result |
+|---|---|
+| `npm run test:db` | 57 files, 3395 tests, PASS (stale_deals 38 → 41) |
+| `npx vitest run tests/unit/automation/registry.test.ts` | 108 passed |
+| `npm run test:int -- tests/integration/engine.test.ts` | 1 file, 42 passed |
+| `npm run gen:types` | no change to `src/lib/database.types.ts` (signatures unchanged) |
+| `npm run typecheck` / `npm run lint` | clean / clean (exit 0) |
+| e2e `workflows.spec.ts` (needed because the spec pinned the help text) | 31 passed (4.7 m). The pre-existing stream line printed once during test 5, with the same digest `4029228173` |
+| `npm run demo:reset` | run last |
+
+### Concern 3 (accepted)
+ponytail: switching on a workflow over many already-stale deals adds one catch-up per deal in one statement (76,490 in 9.0 s on the
+100k-deal probe), and the matcher then drains them in rounds of 50. If one client ever has that many, split the catch-up by client.
