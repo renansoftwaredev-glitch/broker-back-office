@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, type Request, test } from "@playwright/test";
+import { expect, type Page, type Request, type Route, test } from "@playwright/test";
 import { splitPath, splitSeed } from "../../src/lib/automation/split";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
 import {
@@ -1010,6 +1010,9 @@ test.describe.serial("workflows", () => {
   // in two clicks) and filters by it. The filters live in the address, which a bookmark keeps: names, statuses, folders and trigger kinds
   // only, and anything else is dropped. "Needs attention" says its rule in words, and its count is the list it opens.
   const workflowsTable = (page: Page) => page.getByRole("table", { name: "Workflows" });
+  // the connection drops for server actions only (fix round 1, M3): every POST that carries a Next action is aborted
+  const offline = (route: Route) => (route.request().method() === "POST" && route.request().headers()["next-action"] ? route.abort() : route.fallback());
+  const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
   const workflowNames = (page: Page) => workflowsTable(page).locator("tbody th[scope=row] a");
   test("an owner moves a workflow into a folder and filters by it; the URL holds filters only", async ({ page }) => {
     await loginWithMfa(page, owner);
@@ -1093,12 +1096,24 @@ test.describe.serial("workflows", () => {
     await expect(menu).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Actions for Review request" })).toBeFocused();
 
-    await page.getByRole("button", { name: "Actions for Old promo" }).click();
-    await page.getByRole("menuitem", { name: "Delete" }).click();
+    // a delete that does not get through is said in words, and focus is back on the row's menu button (carry 12)
+    const actions = page.getByRole("button", { name: "Actions for Old promo" });
     const dialog = page.getByRole("dialog", { name: "Delete Old promo?" });
+    await page.route("**/*", offline);
+    await actions.click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
     await expect(dialog).toContainText("You can restore it for 90 days. 2 contacts still in it will be removed.");
     await dialog.getByRole("button", { name: "Delete", exact: true }).click();
-    await expect(page.getByText("Deleted Old promo. You can restore it from Deleted for 90 days.", { exact: true })).toBeVisible();
+    await expect(page.getByText(`Old promo was not deleted: ${UNREACHABLE}`, { exact: true })).toBeVisible();
+    await expect(dialog).toBeHidden();
+    await expect(actions).toBeFocused();
+    await page.unroute("**/*", offline);
+
+    // then it goes, and focus moves to the sentence that says so (the row is gone)
+    await actions.click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(page.getByText("Deleted Old promo. You can restore it from Deleted for 90 days.", { exact: true })).toBeFocused();
     await expect(workflowNames(page).filter({ hasText: "Old promo" })).toHaveCount(0);
 
     await page.getByRole("navigation", { name: "Workflow views" }).getByRole("link", { name: "Deleted", exact: true }).click();
@@ -1106,8 +1121,15 @@ test.describe.serial("workflows", () => {
     const row = page.getByRole("table", { name: "Deleted workflows" }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Old promo" }) });
     await expect(row.getByRole("cell").first()).toHaveText(/^Deleted [A-Z][a-z]{2} \d{1,2} · removed for good [A-Z][a-z]{2} \d{1,2}$/);
     await axe(page);
-    await row.getByRole("button", { name: "Restore Old promo" }).click(); // one click
-    await expect(page.getByText("Restored Old promo. It is off.", { exact: true })).toBeVisible();
+    // a restore that does not get through keeps focus on Restore and says why
+    const restore = row.getByRole("button", { name: "Restore Old promo" });
+    await page.route("**/*", offline);
+    await restore.click();
+    await expect(page.getByText(`Old promo was not restored: ${UNREACHABLE}`, { exact: true })).toBeVisible();
+    await expect(restore).toBeFocused();
+    await page.unroute("**/*", offline);
+    await restore.click(); // one click
+    await expect(page.getByText("Restored Old promo. It is off.", { exact: true })).toBeFocused();
     await expect(row).toHaveCount(0);
 
     await page.getByRole("navigation", { name: "Workflow views" }).getByRole("link", { name: "All", exact: true }).click();

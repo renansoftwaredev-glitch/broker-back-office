@@ -59,6 +59,9 @@ export const AUDIT_LABELS: Record<string, string> = {
   // delete and restore (engine Task 78)
   "workflow.deleted": "Deleted a workflow",
   "workflow.restored": "Restored a workflow",
+  // adding contacts in bulk (engine Task 77)
+  "workflow.bulk_started": "Added contacts to a workflow in bulk",
+  "workflow.bulk_cancelled": "Cancelled the rest of a bulk add",
   "runs.retried": "Retried workflow runs",
   "runs.skipped": "Skipped a step of workflow runs",
   "runs.removed": "Removed contacts from a workflow",

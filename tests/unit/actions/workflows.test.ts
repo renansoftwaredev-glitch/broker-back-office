@@ -195,7 +195,7 @@ test("WF001, WF003 and WF004 map to their sentences", async () => {
   fake.fail("rpc.workflow_set_enabled", failure("WF003"));
   expect(await setWorkflowEnabled({ id: 5, enabled: true })).toEqual({ ok: false, error: "Publish the workflow before turning it on." });
   expect(dbFailure(failure("WF004"), "start the workflow").result.error).toBe("This workflow cannot be started by hand.");
-  expect(dbFailure(failure("WF007"), "switch").result.error).toBe("Restore this workflow before turning it on.");
+  expect(dbFailure(failure("WF007"), "switch").result.error).toBe("This workflow is in Deleted. Restore it first.");
   expect(dbFailure(failure("WF002"), "publish").result.error).toMatch(/^This workflow cannot be published as it is/);
   expect(CODE_MESSAGES.NO_PHONE).toBe("This contact has no phone number, so no text can go to them.");
 });
@@ -721,6 +721,13 @@ test("delete is for owners and admins, of a workflow that is off (WF009); restor
   fake.ok("workflows.select", { client_id: 7 });
   expect(await restoreWorkflow({ id: 5 })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
   expect(fake.calls.filter((c) => c.key.startsWith("rpc."))).toEqual([]);
+});
+
+// Fix round 1 (I1): a workflow in the trash takes no version into its draft, no publish and no move of runs (WF007 in the database), in words
+test("restoring a version into a deleted workflow's draft says to restore the workflow first", async () => {
+  fake.fail("rpc.workflow_restore_version", failure("WF007"));
+  expect(await restoreWorkflowVersion({ id: 5, version: 1 })).toEqual({ ok: false, error: "This workflow is in Deleted. Restore it first." });
+  expect(fake.all("workflows.select")).toEqual([]); // nothing read after the refusal
 });
 
 test("moving a workflow to a folder writes the folder and nothing else; row-level security decides who may", async () => {

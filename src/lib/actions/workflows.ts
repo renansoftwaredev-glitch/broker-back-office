@@ -227,7 +227,8 @@ export async function setWorkflowEnabled(input: { id: number; enabled: boolean }
   });
 }
 
-// Any member who reaches the client: the version's definition becomes the draft, which the builder shows from here.
+// Any member who reaches the client: the version's definition becomes the draft, which the builder shows from here. Not for a workflow in
+// the trash (WF007, Task 78).
 export async function restoreWorkflowVersion(input: { id: number; version: number }): Promise<ActionResult<{ updated_at: string; draft: unknown }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(z.object({ id: workflowId, version: recordId("Choose a version") }), input);
@@ -525,9 +526,8 @@ export async function previewBulkAdd(input: { workflow_id: number; selection: Bu
 
 // Owners and admins (requireClientAdmin, then the definer again: CR007). Now (at null) or at a wall-clock time in the CLIENT's zone, never
 // the browser's (a time in a spring-forward gap is the moment the clocks change, as the engine's private.local_instant reads it: EN80); all
-// at once, or `batch.size` contacts every
-// `batch.every` minutes, hours or days. The database takes a snapshot of the selection and queues one start per contact (WF004, WF005,
-// WF006, WF008 refuse with nothing written).
+// at once, or `batch.size` contacts every `batch.every` minutes, hours or days. The database takes a snapshot of the selection and queues one
+// start per contact (WF004, WF005, WF006, WF008 refuse with nothing written).
 export async function startBulkAdd(input: {
   workflow_id: number;
   selection: BulkSelection;

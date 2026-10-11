@@ -68,7 +68,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   WF005: "Pick 10,000 contacts or fewer.",
   WF006: "The last batch would start more than a year from now. Use bigger batches or a shorter gap.",
   WF008: "No contacts match, so nothing was started.",
-  WF007: "Restore this workflow before turning it on.",
+  // a workflow in the trash: switching it on, publishing, restoring a version into its draft, moving its runs (Tasks 4, 78)
+  WF007: "This workflow is in Deleted. Restore it first.",
   // deleting a workflow (engine Task 78; WF009 by ruling EN77)
   WF009: "Turn the workflow off before deleting it.",
   // the send gate's block for a text to a contact with no phone number (engine Task 5)

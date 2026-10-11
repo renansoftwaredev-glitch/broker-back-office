@@ -2,7 +2,7 @@
 
 import { CirclePause, Copy, EllipsisVertical, TriangleAlert, Workflow } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, type ReactNode, type RefObject, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
 import { FormError, TextField } from "@/components/text-field";
@@ -63,7 +63,8 @@ export function ConfirmDialog({
 
 const runsHref = (clientId: number, id: number) => `/clients/${clientId}/workflows/${id}/runs?status=failed`;
 
-type Say = (text: string, error?: boolean) => void;
+// `focus`: the row that was acted on is gone or has moved, so focus goes to the sentence (fix round 1, M2: never lost to the page)
+type Say = (text: string, error?: boolean, focus?: boolean) => void;
 
 // `pausedReason`: the client's workflows are paused (Settings → Connections, Task 15; GHL row O16), and why.
 // `problems`: every reason Agency HQ's "Workflow failing" counts for this client, each with where to act (EN61; problemLines).
@@ -83,8 +84,12 @@ export function WorkflowList({
   filters?: ReactNode;
 }) {
   // one place where what happened is said (a refusal in red), kept while the rows below change
-  const [notice, setNotice] = useState({ text: "", error: true });
-  const say: Say = (text, error = true) => setNotice({ text, error });
+  const noticeRef = useRef<HTMLParagraphElement>(null);
+  const [notice, setNotice] = useState({ text: "", error: true, focus: 0 });
+  const say: Say = (text, error = true, focus = false) => setNotice((current) => ({ text, error, focus: focus ? current.focus + 1 : current.focus }));
+  useEffect(() => {
+    if (notice.focus) noticeRef.current?.focus();
+  }, [notice.focus]);
   return (
     <div className="flex flex-col gap-6">
       {pausedReason !== null && (
@@ -115,7 +120,9 @@ export function WorkflowList({
       <NewWorkflowForm clientId={clientId} />
       {filters}
       <div className="flex flex-col gap-2">
-        <p aria-live="polite" className={`min-h-5 text-sm [overflow-wrap:anywhere] ${notice.error ? "text-destructive" : ""}`}>{notice.text}</p>
+        <p ref={noticeRef} tabIndex={-1} aria-live="polite" className={`min-h-5 text-sm [overflow-wrap:anywhere] ${notice.error ? "text-destructive" : ""}`}>
+          {notice.text}
+        </p>
         {deleted ? (
           <DeletedTable rows={rows} canManage={canManage} say={say} />
         ) : total === 0 ? (
@@ -169,13 +176,14 @@ function byFolder(rows: WorkflowRow[]) {
 // Owners and admins switch a workflow off at once and on after one question. A refusal (WF003: never published) says why, in the
 // question for on and above the table for off. They also copy one ("Duplicate", Task 18): the copy is off and unpublished, in the same
 // folder, and opens. Every member files a workflow in a folder from its menu; owners and admins delete one that is off from there too. After
-// a refusal, focus is back on that row's menu button.
+// a refusal, focus is back on that row's menu button; after a move or a delete (the row moves or goes), on the sentence that says so.
 function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: number; rows: WorkflowRow[]; canManage: boolean; folders: string[]; say: Say }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const deleteDialog = useRef<HTMLDialogElement>(null);
   const folderDialog = useRef<HTMLDialogElement>(null);
   const menus = useRef(new Map<number, HTMLElement>());
+  const settled = useRef(false); // a dialog closes after its action went through: focus goes to the sentence, not back to the menu
   const [asking, setAsking] = useState<WorkflowRow | null>(null);
   const [target, setTarget] = useState<WorkflowRow | null>(null); // the row a Delete or New folder question is about
   // a switch the server has not confirmed yet, shown until fresh rows arrive: new rows always win (Task 13 carry)
@@ -190,6 +198,16 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
   const [folderError, setFolderError] = useState<string | null>(null);
   const isOn = (row: WorkflowRow) => switched[row.id] ?? row.enabled;
   const focusMenu = (row: WorkflowRow | null) => row && menus.current.get(row.id)?.focus();
+  // a dialog's close: back to the row's menu button (Cancel, Escape, a refusal), unless its action went through
+  const afterDialog = () => {
+    if (settled.current) settled.current = false;
+    else focusMenu(target);
+  };
+  const closeSettled = (ref: RefObject<HTMLDialogElement | null>) => {
+    if (!ref.current?.open) return;
+    settled.current = true;
+    ref.current.close();
+  };
   const grouped = rows.some((row) => row.folder !== null);
   const inUse = (row: WorkflowRow) => row.active + row.failed; // what Delete ends (EN78): live runs that are not paused
 
@@ -225,12 +243,13 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
     const result = await moveToFolder({ id: row.id, folder }).catch(unreachable);
     setBusy(false);
     if (!result.ok && "fieldErrors" in result && result.fieldErrors?.folder) return setFolderError(result.fieldErrors.folder); // a name to fix
-    folderDialog.current?.close();
     if (!result.ok) {
+      folderDialog.current?.close();
       say(`${row.name} was not moved: ${result.error}`);
       return focusMenu(row);
     }
-    say(folder === null ? `Took ${row.name} out of its folder.` : `Moved ${row.name} to ${folder}.`, false);
+    closeSettled(folderDialog);
+    say(folder === null ? `Took ${row.name} out of its folder.` : `Moved ${row.name} to ${folder}.`, false, true);
     router.refresh();
   }
 
@@ -239,9 +258,12 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
     say("");
     const result = await deleteWorkflow({ id: row.id }).catch(unreachable);
     setBusy(false);
-    deleteDialog.current?.close(); // focus goes back to the row's menu button (onClose)
-    if (!result.ok) return say(`${row.name} was not deleted: ${result.error}`);
-    say(`Deleted ${row.name}. You can restore it from Deleted for 90 days.`, false);
+    if (!result.ok) {
+      deleteDialog.current?.close(); // focus goes back to the row's menu button (afterDialog)
+      return say(`${row.name} was not deleted: ${result.error}`);
+    }
+    closeSettled(deleteDialog);
+    say(`Deleted ${row.name}. You can restore it from Deleted for 90 days.`, false, true);
     router.refresh();
   }
 
@@ -402,7 +424,7 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
           confirmLabel="Delete"
           busy={busy}
           error={null}
-          onClose={() => focusMenu(target)}
+          onClose={afterDialog}
           onConfirm={() => target && void remove(target)}
         >
           <p>
@@ -411,7 +433,7 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
           </p>
         </ConfirmDialog>
       )}
-      <NewFolderDialog dialogRef={folderDialog} row={target} busy={busy} error={folderError} onClose={() => focusMenu(target)} onMove={(row, name) => void move(row, name)} />
+      <NewFolderDialog dialogRef={folderDialog} row={target} busy={busy} error={folderError} onClose={afterDialog} onMove={(row, name) => void move(row, name)} />
     </>
   );
 }
@@ -460,7 +482,8 @@ function NewFolderDialog({
 }
 
 // The trash: each workflow with when it was deleted and when it goes for good; owners and admins bring one back, off, with one click.
-// Restore keeps focus while it works (focusableWhenDisabled), so after a refusal focus is still on it.
+// Restore keeps focus while it works (focusableWhenDisabled), so after a refusal focus is still on it; after a restore the row goes, and
+// focus moves to the sentence that says so.
 function DeletedTable({ rows, canManage, say }: { rows: WorkflowRow[]; canManage: boolean; say: Say }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -472,7 +495,7 @@ function DeletedTable({ rows, canManage, say }: { rows: WorkflowRow[]; canManage
     const result = await restoreWorkflow({ id: row.id }).catch(unreachable);
     setBusy(false);
     if (!result.ok) return say(`${row.name} was not restored: ${result.error}`);
-    say(`Restored ${row.name}. It is off.`, false);
+    say(`Restored ${row.name}. It is off.`, false, true);
     router.refresh();
   }
 

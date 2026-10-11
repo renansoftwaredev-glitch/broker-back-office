@@ -23,6 +23,7 @@ const CODES = [
   "money.lender_commission_rules.insert", "money.lender_commission_rules.update", "money.lender_commission_rules.delete",
   "money.client_fee_defaults.insert", "money.client_fee_defaults.update", "money.client_fee_defaults.delete", "money.deal_fees.insert",
   "workflow.published", "workflow.enabled", "workflow.disabled", "workflow.runs_moved", "workflow.deleted", "workflow.restored",
+  "workflow.bulk_started", "workflow.bulk_cancelled",
   "runs.retried", "runs.skipped", "runs.removed", "runs.started",
   "webhook.created", "webhook.updated", "webhook.rotated", "webhook.deleted",
   "plan.assigned", "plan.addon_added", "plan.addon_removed", "plan.ai_tier_set", "plan.internal_set",
@@ -59,6 +60,8 @@ test("every action code the database writes has a label in words, and no label i
   expect(auditLabel("workflow.runs_moved")).toBe("Moved running contacts to the newest version");
   expect(auditLabel("workflow.deleted")).toBe("Deleted a workflow"); // engine Task 78
   expect(auditLabel("workflow.restored")).toBe("Restored a workflow");
+  expect(auditLabel("workflow.bulk_started")).toBe("Added contacts to a workflow in bulk"); // engine Task 77 (Task 78 fix round 1, M1)
+  expect(auditLabel("workflow.bulk_cancelled")).toBe("Cancelled the rest of a bulk add");
   expect(auditLabel("runs.retried")).toBe("Retried workflow runs");
   expect(auditLabel("runs.skipped")).toBe("Skipped a step of workflow runs");
   expect(auditLabel("runs.removed")).toBe("Removed contacts from a workflow");
