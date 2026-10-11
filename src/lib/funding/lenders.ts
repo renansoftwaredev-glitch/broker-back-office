@@ -1,8 +1,10 @@
 // The words and fields of the lender screens (Funding Task 21, spec §5.3). Pure: the lender pages, their forms and the actions import it.
 // A code (a class, a status, a channel, a criterion column) never reaches a screen as itself: each one has its words here, and what a
 // lender or an agreement does not state reads "not stated", never a market figure (spec §5.3; DL §4.2).
-import { formatMoney } from "@/lib/format";
+import { dayWords, formatMoney, plural } from "@/lib/format";
+import { dollarsText } from "@/lib/money";
 import { pct, usd } from "@/lib/proposals/figure";
+import { isRecord } from "@/lib/record";
 import { CLASS_LABELS, type VaultClass } from "@/lib/vault/files";
 import { LENDER_CLASS_LABELS } from "./authorizations";
 import { LENDER_STATUS_WORDS, type LenderStatus } from "./match";
@@ -39,13 +41,11 @@ export const CHANNELS = ["portal", "email", "api", "online_application"] as cons
 export type Channel = (typeof CHANNELS)[number];
 export const CHANNEL_LABELS: Record<Channel, string> = { portal: "Lender portal", email: "Email", api: "API", online_application: "Online application" };
 
-const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
 export const turnTimeWords = (hours: number | null) => (hours === null ? NOT_STATED : plural(hours, "hour"));
 export const yesNo = (value: boolean | null) => (value === null ? NOT_STATED : value ? "Yes" : "No");
 
-// A date column ("2027-01-31") as "Jan 31, 2027": a calendar day, so read in UTC.
-export const dayWords = (iso: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(iso));
+export { dayWords };
 
 export type LenderListRow = {
   id: number;
@@ -107,7 +107,7 @@ export const AGREEMENT_FILE = "Attach the signed agreement file (a lender agreem
 export function termFormValue(kind: TermKind, value: string | number | boolean | null): string {
   if (value === null) return "";
   if (kind === "yesno") return value ? "yes" : "no";
-  if (kind === "money") return (Number(value) / 100).toFixed(2);
+  if (kind === "money") return dollarsText(Number(value));
   return String(value);
 }
 
@@ -122,7 +122,7 @@ function termValue(kind: TermKind, value: string | number | boolean): string {
 
 // Each term in words: its value and, beside a stated term, the section it comes from; "not stated" for every null.
 export function agreementTermWords(terms: AgreementTerms, sectionRefs: unknown): { key: TermKey; label: string; value: string; section: string | null }[] {
-  const refs = typeof sectionRefs === "object" && sectionRefs !== null && !Array.isArray(sectionRefs) ? (sectionRefs as Record<string, unknown>) : {};
+  const refs = isRecord(sectionRefs) ? sectionRefs : {};
   return AGREEMENT_TERMS.map(({ key, label, kind }) => {
     const value = terms[key];
     const ref = refs[key];
@@ -228,7 +228,7 @@ export function criterionWords(key: CriterionKey, value: Exclude<CriterionValue,
 export function criterionFormValue(key: CriterionKey, value: CriterionValue): string | string[] {
   if (value === null) return "";
   const kind = CRITERIA.find((c) => c.key === key)!.kind;
-  if (kind === "money") return (Number(value) / 100).toFixed(2);
+  if (kind === "money") return dollarsText(Number(value));
   if (kind === "percent") return percentFormValue(Number(value));
   if (kind === "entity" || kind === "documents") return value as string[];
   if (kind === "states") return (value as string[]).join(", ");
@@ -289,7 +289,6 @@ export const figureWords = (f: BrokerFigures) =>
 const GATE_KINDS: readonly string[] = ["months_in_business", "monthly_funded_volume_cents", "monthly_submissions", "insurance", "secure_site"];
 // A gate this page cannot read is never met: gateGap says "has a requirement that is not a number".
 const UNREADABLE_GATE: Gate = { kind: "monthly_submissions", value: true, source: "", url: "", verified_on: "" };
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 // lender_programs.gates and .questions as stored (jsonb; the directory load writes them, and a member could write anything).
 export function readGates(value: unknown): Gate[] {

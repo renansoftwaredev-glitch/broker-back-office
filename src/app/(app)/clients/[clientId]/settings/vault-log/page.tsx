@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
-import { getClient, getClientPowers, parseId, rows } from "@/lib/data/load";
+import { getClient, getClientPowers, param, parseId, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { isFundingPack } from "@/lib/funding/authorizations";
 import { positiveInt } from "@/lib/ids";
@@ -12,7 +12,6 @@ export const metadata = { title: "Vault access log" };
 const PER_PAGE = 50;
 // fix round 1, M2: a page past this one shows "No older entries" (its offset stays inside the function's int)
 const MAX_PAGE = 1_000_000;
-const param = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
 
 // The client's vault access log (Funding Task 36, FR58), 50 rows to a page, newest first: when (the client's time zone), who, what (the
 // item's class and number, never a file name or a value), the deal or contact it belongs to, the action and the reason given. Funding and credit-repair clients only, and

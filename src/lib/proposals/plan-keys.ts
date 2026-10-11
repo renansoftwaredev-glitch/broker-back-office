@@ -4,6 +4,5 @@
 export const PLAN_KEYS = ["starter", "growth", "complete"] as const;
 export type PlanKey = (typeof PLAN_KEYS)[number];
 
-const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 // "$4,660.00": always two decimals, with thousands commas (PG1).
-export const usdExact = (cents: number): string => usd.format(cents / 100);
+export { formatMoney as usdExact } from "@/lib/money";

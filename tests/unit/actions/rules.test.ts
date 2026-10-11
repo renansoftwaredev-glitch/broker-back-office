@@ -54,6 +54,15 @@ test("a funding client's registration is saved with the bond in cents", async ()
   });
 });
 
+test("a bond that is not an amount, or a renewal that is not a day, names the example in the message", async () => {
+  expect(await saveRegistration({ ...registration, bond: "ten", renews_on: "2027-02-30" })).toEqual({
+    ok: false,
+    error: "Check the highlighted fields.",
+    fieldErrors: { renews_on: "Use a date", bond: "Enter an amount like 10000 or 10000.50" },
+  });
+  expect(writes()).toEqual([]);
+});
+
 test("loading the rules adds only the missing ones, matched by agency and state; an edited rule is left as it is", async () => {
   fake.ok("agency_members.select", [{ agency_id: 1, role: "owner" }]);
   fake.ok("state_rules.upsert", [{ id: 1 }, { id: 2 }]);

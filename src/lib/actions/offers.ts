@@ -7,11 +7,11 @@ import { CHOICE_FIRST, DECISION_STATUSES, DECLINE_CODES, NO_DISCLOSURE_REASONS, 
 import { statusWords } from "@/lib/funding/submissions";
 import { LINK_COPY, queueClientMessage, type TemplateKey } from "@/lib/funding/templates";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
-import { MAX_VALUE_CENTS, toCents } from "@/lib/money";
 import { requireModule } from "@/lib/plans/entitlements";
+import { DAY_MS } from "@/lib/time";
 import { newLinkToken } from "@/lib/proposals/token";
 import { documentLinkPath } from "@/lib/vault/link";
-import { ActionError, attempt, begin, dbFailure, fail, optionalDay, optionalWhole, recordId, requiredText, type Supabase, writtenId } from "./common";
+import { ActionError, attempt, begin, blankText, dbFailure, fail, optionalDay, optionalDollars, optionalWhole, recordId, requiredText, type Supabase, writtenId } from "./common";
 import type { ActionResult } from "./result";
 
 // The lender's answers on a funding deal (Funding Task 25, spec §5.6): the status of a sent submission, its stips (conditions), and its
@@ -21,7 +21,6 @@ import type { ActionResult } from "./result";
 // Each needs the lender hub on the client's plan (plans spec §9.4: requireModule, PL001); a row the plan hides reads as not found.
 
 const PACK_ONLY = "Lender submissions are for deals of clients on the funding pack.";
-const DAY_MS = 86_400_000;
 
 async function submissionOf(supabase: Supabase, id: number) {
   const { data, error } = await supabase.from("submissions").select("client_id, opportunity_id, status").eq("id", id).maybeSingle();
@@ -173,40 +172,24 @@ export async function askClientForStip(input: { stip_id: number }): Promise<Acti
 
 // ---------------------------------------------------------------- offers
 
-// Blank is null (not stated); "5,000" and "$5000.50" read as dollars.
-const dollars = z
-  .string()
-  .trim()
-  .transform((text, ctx) => {
-    if (text === "") return null;
-    const cents = toCents(text.replace(/^\$/, "").replaceAll(",", ""));
-    if (cents === null || cents > MAX_VALUE_CENTS) ctx.issues.push({ code: "custom", message: "Enter an amount like 5000 or 5000.50", input: text });
-    return cents;
-  });
-const stated = (max: number) =>
-  z
-    .string()
-    .trim()
-    .max(max, `Use ${max} characters or fewer`)
-    .transform((value) => value || null);
-
+// A figure left blank is null: not stated.
 const offerSchema = z.object({
   submission_id: recordId(),
   id: recordId().optional(),
-  amount: dollars,
-  net_disbursed: dollars,
-  total_repayment: dollars,
+  amount: optionalDollars(),
+  net_disbursed: optionalDollars(),
+  total_repayment: optionalDollars(),
   term_months: optionalWhole(0, 1200),
-  payment: dollars,
-  payment_frequency: stated(60),
-  fees_text: stated(2000),
-  prepayment_text: stated(2000),
+  payment: optionalDollars(),
+  payment_frequency: blankText(60),
+  fees_text: blankText(2000),
+  prepayment_text: blankText(2000),
   personal_guarantee: z.enum(["yes", "no", ""], { error: "Choose yes, no or not stated" }).transform((v) => (v === "" ? null : v === "yes")),
-  collateral_text: stated(2000),
-  holdback_text: stated(2000),
-  rate_text: stated(2000),
+  collateral_text: blankText(2000),
+  holdback_text: blankText(2000),
+  rate_text: blankText(2000),
   expires_on: optionalDay,
-  basis_amount: dollars,
+  basis_amount: optionalDollars(),
 });
 
 export type OfferInput = { [K in keyof z.input<typeof offerSchema>]: z.input<typeof offerSchema>[K] };

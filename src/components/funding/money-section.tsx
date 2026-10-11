@@ -11,6 +11,7 @@ import { recordClawback, recordCommission, recordReturned, updateFee } from "@/l
 import type { ActionResult } from "@/lib/actions/result";
 import { dayWords } from "@/lib/funding/lenders";
 import { FEE_STATUS_WORDS, FEE_STATUSES, MONEY_WORDS, NO_FEE_TEXT, type NoFeeReason, payoutWords, varianceWords } from "@/lib/funding/money";
+import { dollarsText } from "@/lib/money";
 import { pct, usd } from "@/lib/proposals/figure";
 
 export type FeeLine = {
@@ -215,7 +216,7 @@ function FeeForm({ fee, onDone }: { fee: FeeLine; onDone: () => void }) {
           label={MONEY_WORDS.paidAmount}
           id={`${p}paid`}
           inputMode="decimal"
-          defaultValue={fee.paid_cents === null ? "" : (fee.paid_cents / 100).toFixed(2)}
+          defaultValue={dollarsText(fee.paid_cents)}
           error={fieldErrors.paid ?? null}
         />
       </div>

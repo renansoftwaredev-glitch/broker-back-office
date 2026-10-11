@@ -1,6 +1,7 @@
 // What a plan, an add-on and an AI tier turn on, and the rules every surface shares (plans spec §4–7, §10). Pure: imported by client
 // components and by server code alike, so it touches no database and no file system. The SQL side (private.default_setup,
 // private.offer_setup, private.client_setup) applies the same rules; the pinning tests keep the two equal.
+import { formatMoney } from "@/lib/money";
 import { MODULE_KEYS, MODULES, type ModuleKey, type ModuleRegistry } from "@/lib/proposals/modules";
 import type { AgencyOffer, PlanKey } from "@/lib/proposals/offer";
 
@@ -135,16 +136,15 @@ export function pendingSetupFees(input: {
 // price counts as 0, as in clientFeeCents and SQL). A tier at or below the plan's is not offered: it would add nothing. `tier: null` is "no
 // tier of its own", which also stands for an own tier equal to the plan's.
 export function aiAddonChoices(setup: OfferSetup, planTier: AiTier | null): { tier: AiTier | null; label: string }[] {
-  const usd = (cents: number) => (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" }); // offer.ts holds usdExact but imports this module
   const name = (tier: AiTier) => setup.ai[tier].name;
   const above = AI_TIERS.filter((tier) => planTier === null || AI_TIERS.indexOf(tier) > AI_TIERS.indexOf(planTier));
   return [
     { tier: null, label: planTier === null ? "None" : `Included in the plan: ${name(planTier)}` },
     ...above.map((tier) => {
       const price = setup.ai[tier].monthly_cents;
-      if (planTier === null) return { tier, label: `${name(tier)}: ${price === null ? "no monthly price set" : `${usd(price)} a month per location`}` };
+      if (planTier === null) return { tier, label: `${name(tier)}: ${price === null ? "no monthly price set" : `${formatMoney(price)} a month per location`}` };
       const more = price === null ? 0 : price - (setup.ai[planTier].monthly_cents ?? 0);
-      return { tier, label: `${name(tier)} instead of ${name(planTier)}: ${more > 0 ? `${usd(more)} more a month per location` : "no change to the fee"}` };
+      return { tier, label: `${name(tier)} instead of ${name(planTier)}: ${more > 0 ? `${formatMoney(more)} more a month per location` : "no change to the fee"}` };
     }),
   ];
 }

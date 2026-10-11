@@ -7,7 +7,8 @@ import { FormError, SelectField, TextAreaField, TextField } from "@/components/t
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { removeRegistration, saveIncident, saveIncidentNotices, saveRegistration, seedStateRules } from "@/lib/actions/rules";
-import { formatMoney } from "@/lib/format";
+import { dayWords, formatMoney } from "@/lib/format";
+import { dollarsText } from "@/lib/money";
 import { consumersText } from "@/lib/funding/incidents";
 import {
   REGISTRATION_KIND_LABELS, REGISTRATION_KINDS, REGISTRATION_STATUS_LABELS, REGISTRATION_STATUSES, type RegistrationKind, type RegistrationStatus, STATE_RULES,
@@ -62,7 +63,6 @@ export type RegistrationRow = {
   bond_expires_on: string | null;
 };
 
-const dollars = (cents: number | null) => (cents === null ? "" : (cents / 100).toFixed(2));
 
 // Records a registration, or saves one (`registration`). Owners and admins.
 function RegistrationForm({ clientId, registration: r }: { clientId: number; registration: RegistrationRow | null }) {
@@ -127,7 +127,7 @@ function RegistrationForm({ clientId, registration: r }: { clientId: number; reg
           ))}
         </SelectField>
         <TextField label="Renews on" type="date" {...field("renews_on")} defaultValue={r?.renews_on ?? ""} />
-        <TextField label="Bond amount" inputMode="decimal" {...field("bond")} defaultValue={dollars(r?.bond_cents ?? null)} hint="In dollars; leave blank if none" />
+        <TextField label="Bond amount" inputMode="decimal" {...field("bond")} defaultValue={dollarsText(r?.bond_cents ?? null)} hint="In dollars; leave blank if none" />
         <TextField label="Bond expires on" type="date" {...field("bond_expires_on")} defaultValue={r?.bond_expires_on ?? ""} />
       </div>
       <FormError id={`${p}error`} message={error} />
@@ -144,7 +144,7 @@ function RegistrationForm({ clientId, registration: r }: { clientId: number; reg
 }
 
 // A date column ("2027-01-31") as "Jan 31, 2027": a calendar day, so read in UTC.
-const day = (iso: string | null) => (iso ? new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(iso)) : "Not recorded");
+const day = (iso: string | null) => (iso ? dayWords(iso) : "Not recorded");
 
 // The client's registrations, each with its facts; owners and admins (`admin`) edit and remove them and add new ones. A removed record
 // leaves the page, so the panel says the result.

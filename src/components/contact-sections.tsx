@@ -3,6 +3,7 @@ import { DoneButton } from "@/components/contact-forms";
 import { EmptyFields } from "@/components/empty-fields";
 import { formatCustomValue } from "@/lib/contacts/phone";
 import { formatDateTime, stageChangeText } from "@/lib/format";
+import { isRecord } from "@/lib/record";
 
 // Read-only pieces of the contact page (server components).
 
@@ -99,7 +100,7 @@ export function Timeline({ activities, timeZone, stageNames = NO_NAMES, dealName
   return (
     <ol className="flex flex-col gap-3">
       {activities.map((activity) => {
-        const body = typeof activity.body === "object" && activity.body !== null && !Array.isArray(activity.body) ? activity.body : {};
+        const body = isRecord(activity.body) ? activity.body : {};
         const text = "text" in body && typeof body.text === "string" ? body.text : activity.type === "stage_change" ? stageChangeText(body, stageNames, dealNames.get(activity.opportunity_id ?? 0)) : "";
         return (
           <li key={activity.id} className="min-w-0 rounded-md border p-3">

@@ -1,4 +1,5 @@
 import { formatPhone } from "@/lib/contacts/phone";
+import { dollarsText } from "@/lib/money";
 
 // A field_definitions row, as a form needs it. Options come from the database as JSON; only the strings are kept.
 export type FieldDef = { key: string; label: string; type: string; options: string[]; required: boolean };
@@ -18,7 +19,7 @@ export function toFieldDefs(defs: { key: string; label: string; type: string; op
 export function customFormValue(type: string, value: unknown): string | string[] {
   if (value == null) return type === "multi-select" ? [] : "";
   if (type === "multi-select") return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
-  if (type === "money") return typeof value === "number" ? (value / 100).toFixed(2) : "";
+  if (type === "money") return typeof value === "number" ? dollarsText(value) : "";
   if (type === "boolean") return value === true ? "true" : value === false ? "false" : "";
   if (type === "phone") return typeof value === "string" ? formatPhone(value) : "";
   return typeof value === "string" || typeof value === "number" ? String(value) : "";

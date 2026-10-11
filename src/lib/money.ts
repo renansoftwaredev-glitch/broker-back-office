@@ -1,6 +1,13 @@
 // The largest deal value, $1,000,000,000.00 (the database check opportunities_value_cents_cap): larger sums overflow the HQ totals.
 export const MAX_VALUE_CENTS = 100_000_000_000;
 
+const exactUsd = /* @__PURE__ */ new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+// "$4,660.00": always two decimals, with thousands commas.
+export const formatMoney = (cents: number): string => exactUsd.format(cents / 100);
+
+// Integer cents as the text of a dollars field: 125000 is "1250.00"; null and undefined are "" (a blank field).
+export const dollarsText = (cents: number | null | undefined): string => (cents == null ? "" : (cents / 100).toFixed(2));
+
 // Dollars ("7500.50" or 7500.5) to integer cents, read from the digits so floating point cannot shift a cent.
 // Null when the text is not an amount. Kept apart from the field validation so a form can use it without its weight.
 export function toCents(raw: unknown): number | null {

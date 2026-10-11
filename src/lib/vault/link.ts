@@ -7,6 +7,7 @@ import { OFF_LINK_STATUSES, type OfferFigures, type OfferView, offerView } from 
 import { LINK_MAX_BODY_BYTES } from "@/lib/funding/thresholds";
 import { formatMoney } from "@/lib/format";
 import { isLinkToken, tokenHash } from "@/lib/proposals/token";
+import { isRecord } from "@/lib/record";
 import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
 import { localDate } from "@/lib/time";
 
@@ -50,7 +51,6 @@ export async function resolveDocumentLink(admin: SupabaseClient<Database>, token
 export type ScopeLine = { label: string; value: string };
 export type ScopeView = { details: ScopeLine[]; figures: ScopeLine[] };
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const words = (value: unknown) =>
   Array.isArray(value) && value.length > 0 && value.every((v) => typeof v === "string" && v.trim() !== "") ? value.join(", ") : null;
 const text = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value : null);
@@ -88,7 +88,7 @@ const LENDER_NAMES: Partial<Record<AuthKind, string>> = {
 // said in full, never a blank line. `kind` is the request's authorization kind: lender names are said under its heading, and only for
 // a kind that has one.
 export function describeScope(scope: unknown, kind: string | null = null): ScopeView | null {
-  if (!isObject(scope)) return null;
+  if (!isRecord(scope)) return null;
   const namesLabel = kind !== null && Object.hasOwn(LENDER_NAMES, kind) ? LENDER_NAMES[kind as AuthKind]! : null;
   const ids = scope.lender_ids;
   const namedIds = Array.isArray(ids) && ids.length > 0 && ids.every((id) => Number.isSafeInteger(id) && id > 0) && Array.isArray(scope.lender_names) && scope.lender_names.length === ids.length;
@@ -114,7 +114,7 @@ export function describeScope(scope: unknown, kind: string | null = null): Scope
   const figures: ScopeLine[] = [];
   if (Object.hasOwn(scope, "attested")) {
     const attested = scope.attested;
-    if (!isObject(attested) || Object.keys(attested).length === 0) return null;
+    if (!isRecord(attested) || Object.keys(attested).length === 0) return null;
     if (Object.keys(attested).some((key) => !FIGURES.some(([known]) => known === key))) return null;
     for (const [key, label] of FIGURES) {
       if (!Object.hasOwn(attested, key)) continue;

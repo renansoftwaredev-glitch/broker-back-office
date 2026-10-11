@@ -1,7 +1,9 @@
 // The lender program directory and the fit ranking (Funding Task 19). The directory is the machine copy of the direct-lender research
 // (DL §2.2 to §3.2), read 2026-10-08; every number keeps the page it came from, and what a page does not state is null. Pure: pages and
 // actions import it, and it touches no database. The hub (Task 22) shows each gap in words and never a score.
+import { plural } from "@/lib/format";
 import { usd } from "@/lib/proposals/figure";
+import { DAY_MS } from "@/lib/time";
 import type { LENDER_CLASS_LABELS } from "./authorizations";
 import directory from "./program-directory.json" with { type: "json" }; // the attribute lets Node and Playwright load it too
 
@@ -62,7 +64,6 @@ export type BrokerFigures = {
   secureSite: boolean;
 };
 
-const DAY = 86_400_000;
 type Ymd = [number, number, number];
 
 // "2026-10-09" as [2026, 10, 9]; null for anything else, including a day that does not exist ("2026-02-31").
@@ -73,7 +74,7 @@ function ymd(iso: string): Ymd | null {
   const t = new Date(Date.UTC(y, mo - 1, d));
   return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d ? [y, mo, d] : null;
 }
-const dayNo = ([y, mo, d]: Ymd) => Date.UTC(y, mo - 1, d) / DAY;
+const dayNo = ([y, mo, d]: Ymd) => Date.UTC(y, mo - 1, d) / DAY_MS;
 const https = (url: string | null) => url !== null && /^https:\/\/\S+$/i.test(url.trim());
 
 // ponytail: a timestamp counts on its UTC day, so one sent near midnight in another zone can fall a day either side of the 30-day edge.
@@ -108,7 +109,7 @@ export function brokerFigures(
   }
   const submissions30d = input.submissions.filter(({ submitted_at }) => {
     const sent = Date.parse(submitted_at);
-    const back = todayNo - Math.floor(sent / DAY);
+    const back = todayNo - Math.floor(sent / DAY_MS);
     return !Number.isNaN(sent) && back >= 0 && back < 30;
   }).length;
   // In date only before its expiry day: a policy can end at 12:01 am on the date it names (M8).
@@ -124,7 +125,6 @@ export function brokerFigures(
   };
 }
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // null when the gate is met; otherwise what is missing, in words.
 export function gateGap(gate: Gate, f: BrokerFigures): string | null {

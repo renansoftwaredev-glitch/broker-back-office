@@ -7,6 +7,9 @@ import { ROLES, type Role } from "@/lib/team/users";
 // A route id ("12") as a number; anything else is a 404.
 export const parseId = (raw: string): number => positiveInt(raw) ?? notFound();
 
+// A search parameter (the first one when it repeats) as text; "" when it is missing.
+export const param = (value: string | string[] | undefined): string => (Array.isArray(value) ? value[0] : value) ?? "";
+
 type Result<T> = { data: T; error: { code?: string } | null };
 
 // A failed query becomes an error page. Only the error code is logged: the message can carry row values.

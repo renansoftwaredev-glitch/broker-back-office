@@ -9,11 +9,10 @@ import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { askClientForStip, deleteStip, saveStip } from "@/lib/actions/offers";
 import { OFFER_WORDS as W, STIP_SET_STATUSES, STIP_STATUS_WORDS, stipWords } from "@/lib/funding/offers";
+import { dayWords } from "@/lib/format";
 import { renderTemplate } from "@/lib/funding/templates";
 
 export type StipRow = { id: number; title: string; requested_on: string; due_on: string | null; status: string; deletable: boolean };
-const dayFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-const day = (date: string) => dayFormat.format(Date.parse(`${date}T00:00:00Z`)); // "2026-10-15" is "Oct 15, 2026"
 export type MessageNames = { business: string; firstName: string }; // the client's business name and the contact's first name
 
 // A sent submission's stips (conditions; Funding Task 25, spec §5.6): each with when it was asked, when it is due and its status in words.
@@ -81,7 +80,7 @@ function StipItem({ submissionId, stip, open, onMade, onDeleted }: {
         <span className="min-w-0 font-medium break-words">{stip.title}</span>
         <span>{stipWords(stip.status)}</span>
       </div>
-      <p className="meta">{[`${W.requestedOn} ${day(stip.requested_on)}`, ...(stip.due_on ? [`${W.dueOn} ${day(stip.due_on)}`] : [])].join(", ")}</p>
+      <p className="meta">{[`${W.requestedOn} ${dayWords(stip.requested_on)}`, ...(stip.due_on ? [`${W.dueOn} ${dayWords(stip.due_on)}`] : [])].join(", ")}</p>
       {open && (
         <div className="flex flex-wrap items-start gap-3">
           {stip.status === "requested" && (

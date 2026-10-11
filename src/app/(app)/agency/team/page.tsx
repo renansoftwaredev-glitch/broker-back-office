@@ -1,8 +1,8 @@
 import { Building2 } from "lucide-react";
-import { notFound } from "next/navigation";
 import { EmptyState } from "@/components/empty-state";
 import { TeamTable } from "@/components/team-table";
-import { getMemberRoles, getUserId, rows } from "@/lib/data/load";
+import { administeredAgencies } from "@/lib/data/administered";
+import { getUserId, rows } from "@/lib/data/load";
 import { getAgencyTeam } from "@/lib/data/team";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -12,8 +12,7 @@ export const metadata = { title: "Team" };
 // owns or administers more than one agency is told so instead (not supported yet). The database enforces every team rule; the table
 // offers only what it allows.
 export default async function TeamPage() {
-  const administered = (await getMemberRoles()).filter((m) => m.role === "owner" || m.role === "admin");
-  if (administered.length === 0) notFound();
+  const administered = await administeredAgencies();
   if (administered.length > 1)
     return (
       <div className="flex flex-col gap-6">

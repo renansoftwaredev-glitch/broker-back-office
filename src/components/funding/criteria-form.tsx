@@ -9,6 +9,7 @@ import { useSubmit } from "@/components/use-submit";
 import { saveCriteria } from "@/lib/actions/lenders";
 import { FUNDING_PRODUCTS } from "@/lib/funding/authorizations";
 import { CRITERIA, type CriterionKey, type CriterionValue, criterionFormValue, criterionWords, dayWords, ENTITY_TYPES } from "@/lib/funding/lenders";
+import { isRecord } from "@/lib/record";
 import { CLASS_LABELS, VAULT_CLASSES } from "@/lib/vault/files";
 
 // A lender's criteria per product (Funding Task 21, spec §5.3; FR41): each stated criterion with where it comes from and the day it was
@@ -19,7 +20,7 @@ export type CriteriaRow = { id: number; product: string; sources: unknown } & Re
 
 const box = "size-4 shrink-0 accent-primary";
 const sourcesOf = (sources: unknown): Partial<Record<CriterionKey, Source>> =>
-  typeof sources === "object" && sources !== null && !Array.isArray(sources) ? (sources as Partial<Record<CriterionKey, Source>>) : {};
+  isRecord(sources) ? (sources as Partial<Record<CriterionKey, Source>>) : {};
 const link = (href: string, text: string) => (
   <a href={href} rel="noopener noreferrer" className="underline underline-offset-4 hover:no-underline">
     {text}

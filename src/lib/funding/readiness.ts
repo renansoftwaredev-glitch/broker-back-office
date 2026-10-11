@@ -2,7 +2,7 @@
 // ready" per lane with the blockers, the inputs that cannot be judged yet and the ones that need a refresh. There is no weighted formula
 // and no score, because no source gives weights (BC §8.2); each rule uses a sourced threshold, and an input with no sourced cutoff is
 // shown without a pass or fail.
-import { formatMoney } from "@/lib/format";
+import { dayWords, formatMoney, plural } from "@/lib/format";
 import { daysBetween } from "@/lib/time";
 import type { ReadinessInputs } from "./readiness-schema";
 import { READINESS_MAX_UTILIZATION, READINESS_REFRESH_DAYS, TIER2_MIN_VERIFIED } from "./thresholds";
@@ -63,12 +63,8 @@ export type Lane = { ready: number; total: number; blockers: string[]; notYet: s
 // "Personal: 3 of 8 ready"
 export const laneText = (name: string, lane: Lane) => `${name}: ${lane.ready} of ${lane.total} ready`;
 
-const dayFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-// "2026-10-01" → "Oct 1, 2026"
-export const formatDay = (date: string) => dayFormat.format(Date.parse(`${date}T00:00:00Z`));
 // 0.31 → "31%"; 3600 basis points → "36%"
 const pct = (share: number) => `${Math.round(share * 1000) / 10}%`;
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 type Verdict = { kind: "ready" } | { kind: "blockers" | "notYet"; text: string };
 const READY: Verdict = { kind: "ready" };
@@ -99,7 +95,7 @@ export function readiness(
   // An input with no sourced cutoff: its value and date, never a pass or fail.
   function show<T>(into: Lane, name: string, input: Dated<T> | null | undefined, text: (value: T) => string) {
     if (!input) return;
-    into.shown.push({ label: name, value: `${text(input.value)} (as of ${formatDay(input.as_of)})` });
+    into.shown.push({ label: name, value: `${text(input.value)} (as of ${dayWords(input.as_of)})` });
     if (isStale(input)) into.stale.push(`${name}: needs refresh`);
   }
   const atMost = (name: string, share: number) =>

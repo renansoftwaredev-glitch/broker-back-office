@@ -3,7 +3,8 @@
 // the lender's figures are shown as stated: a missing one is "not stated", never filled in, and nothing works out an APR or a rate. The
 // one figure computed here, total cost, says so in its label.
 import type { Tables } from "@/lib/database.types";
-import { formatMoney } from "@/lib/format";
+import { dayWords, formatMoney } from "@/lib/format";
+import { DAY_MS } from "@/lib/time";
 import { LINK_COPY } from "./link-copy";
 
 export type OfferFigures = Pick<
@@ -16,7 +17,6 @@ export type OfferFigures = Pick<
 export const computedTotalCost = (o: OfferFigures): { value: number; label: "computed" } | null =>
   o.total_repayment_cents === null || o.net_disbursed_cents === null ? null : { value: o.total_repayment_cents - o.net_disbursed_cents, label: "computed" };
 
-const dayFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 const money = (cents: number | null) => (cents === null ? LINK_COPY.notStated : formatMoney(cents));
 const text = (value: string | null) => (value === null || value.trim() === "" ? LINK_COPY.notStated : value);
 
@@ -34,7 +34,7 @@ const FIGURES: [label: string, say: (o: OfferFigures) => string][] = [
   [LINK_COPY.figurePrepayment, (o) => text(o.prepayment_text)],
   [LINK_COPY.figureGuarantee, (o) => (o.personal_guarantee === null ? LINK_COPY.notStated : o.personal_guarantee ? LINK_COPY.yes : LINK_COPY.no)],
   [LINK_COPY.figureCollateral, (o) => text(o.collateral_text)],
-  [LINK_COPY.figureExpires, (o) => (o.expires_on === null ? LINK_COPY.notStated : dayFormat.format(Date.parse(`${o.expires_on}T00:00:00Z`)))],
+  [LINK_COPY.figureExpires, (o) => (o.expires_on === null ? LINK_COPY.notStated : dayWords(o.expires_on))],
 ];
 
 // One row per figure, one value per offer: the lender's figures unchanged ("not stated" when missing), then "Total cost (computed)",
@@ -183,7 +183,6 @@ export const OFFER_WORDS = {
 
 // ---------------------------------------------------------------- clocks (carry 10)
 
-const DAY_MS = 86_400_000;
 const days = (from: string, to: number) => {
   const n = Math.floor((to - Date.parse(from)) / DAY_MS);
   return `${n} ${n === 1 ? "day" : "days"}`;

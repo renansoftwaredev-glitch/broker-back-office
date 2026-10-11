@@ -5,7 +5,7 @@ import { EmptyState } from "@/components/empty-state";
 import { StatusBadge } from "@/components/status-badge";
 import { SelectField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
-import { getUserId, one, rows } from "@/lib/data/load";
+import { getUserId, one, param, rows } from "@/lib/data/load";
 import { contactName } from "@/lib/contacts/phone";
 import { formatDateTime } from "@/lib/format";
 import { positiveInt } from "@/lib/ids";
@@ -15,7 +15,6 @@ export const metadata = { title: "My tasks" };
 
 const TASK_LIMIT = 200;
 const isPast = (iso: string) => new Date(iso).getTime() < Date.now(); // read when the page is rendered, which is on every request
-const param = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
 
 // The signed-in user's open tasks across every client they can see, soonest due first and undated ones last.
 // The client filter is an id, so it lives in the URL.

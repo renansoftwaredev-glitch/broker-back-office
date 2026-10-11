@@ -2,22 +2,22 @@ import "server-only";
 import { cache } from "react";
 import { CODE_MESSAGES, fail, type Supabase } from "@/lib/actions/common";
 import { MODULE_KEYS, type ModuleKey } from "@/lib/proposals/modules";
+import { isRecord } from "@/lib/record";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { type Entitlements, hasModule, isCore, noEntitlements, USAGE_METRIC_KEYS } from "./setup";
 
 type Row = { client_id: number; all_modules: boolean; modules: string[]; usage: unknown };
 
 const isModuleKey = (key: string): key is ModuleKey => (MODULE_KEYS as readonly string[]).includes(key);
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 // One answer of public.client_entitlements as the TypeScript shape. A module this code does not know is left out (it grants nothing here),
 // and so is a usage entry that is not { used: number, included: number | null }: no entry means no notice.
 function toEntitlements(row: Row): Entitlements {
   const usage: Entitlements["usage"] = {};
-  const counted = isObject(row.usage) ? row.usage : {};
+  const counted = isRecord(row.usage) ? row.usage : {};
   for (const metric of USAGE_METRIC_KEYS) {
     const entry = counted[metric];
-    if (isObject(entry) && typeof entry.used === "number" && (entry.included === null || typeof entry.included === "number")) usage[metric] = { used: entry.used, included: entry.included };
+    if (isRecord(entry) && typeof entry.used === "number" && (entry.included === null || typeof entry.included === "number")) usage[metric] = { used: entry.used, included: entry.included };
   }
   return { client_id: row.client_id, all: row.all_modules, modules: row.modules.filter(isModuleKey), usage };
 }

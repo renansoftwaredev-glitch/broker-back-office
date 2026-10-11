@@ -4,7 +4,7 @@ import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
 import { PipelineBoard } from "@/components/pipeline-board";
 import { StatusBadge } from "@/components/status-badge";
-import { one, parseId, rows } from "@/lib/data/load";
+import { one, param, parseId, rows } from "@/lib/data/load";
 import { contactName } from "@/lib/contacts/phone";
 import { formatMoney } from "@/lib/format";
 import { positiveInt } from "@/lib/ids";
@@ -17,7 +17,6 @@ const VIEWS = [
   { label: "Board", list: false },
   { label: "List", list: true },
 ];
-const param = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
 
 // One pipeline at a time, as a board or a list. The pipeline and the view are ids and words, so they live in the URL.
 export default async function PipelinesPage({ params, searchParams }: PageProps<"/clients/[clientId]/pipelines">) {

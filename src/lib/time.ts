@@ -18,7 +18,7 @@ function offsetMinutes(ms: number, timeZone: string): number {
   return Math.round((shownAsUtc - Math.floor(ms / 1000) * 1000) / 60_000);
 }
 
-const DAY = 86_400_000;
+export const DAY_MS = 86_400_000;
 
 // What a <input type="datetime-local"> holds ("2026-12-01T09:00", a wall-clock time with no zone), read as that time
 // in `timeZone`, returned as an ISO instant ("2026-12-01T14:00:00.000Z"). Null when the text is not a real date and time.
@@ -35,8 +35,8 @@ export function wallClockToIso(local: string, timeZone: string): string | null {
   // The wall reading is within 14 hours of the real instant, so a day either side of it is before and after any
   // change that could affect this time. Try the offset from before the change first: that gives the first
   // occurrence of a repeated time, and a skipped time lands ahead by the gap (it is the answer when neither fits).
-  const before = offsetMinutes(wall - DAY, timeZone);
-  const after = offsetMinutes(wall + DAY, timeZone);
+  const before = offsetMinutes(wall - DAY_MS, timeZone);
+  const after = offsetMinutes(wall + DAY_MS, timeZone);
   const early = wall - before * 60_000;
   if (offsetMinutes(early, timeZone) === before) return new Date(early).toISOString();
   const late = wall - after * 60_000;
@@ -54,11 +54,11 @@ function dateMs(date: string): number {
 
 // Whole calendar days from one "YYYY-MM-DD" date to another (negative when `to` is earlier). Both are read as UTC dates, so
 // daylight-saving changes cannot move the count. Throws a RangeError on a malformed date.
-export const daysBetween = (from: string, to: string): number => Math.round((dateMs(to) - dateMs(from)) / DAY);
+export const daysBetween = (from: string, to: string): number => Math.round((dateMs(to) - dateMs(from)) / DAY_MS);
 
 // The "YYYY-MM-DD" date `days` calendar days after `date` (before it when negative), by the same UTC date arithmetic.
 // Throws a RangeError on a malformed date.
-export const addDays = (date: string, days: number): string => new Date(dateMs(date) + days * DAY).toISOString().slice(0, 10);
+export const addDays = (date: string, days: number): string => new Date(dateMs(date) + days * DAY_MS).toISOString().slice(0, 10);
 
 // The "YYYY-MM-DD" calendar date it is at `now` in `timeZone`. Throws a RangeError for a time zone name Intl does not know.
 export function localDate(now: Date, timeZone: string): string {
@@ -83,8 +83,8 @@ export function localPeriod(unit: "day" | "week" | "month", now: Date, timeZone:
   ) as Record<"year" | "month" | "day", number>;
   // The local date as a UTC date, so stepping by days or months needs no zone rules.
   const today = Date.UTC(parts.year, parts.month - 1, parts.day);
-  const first = new Date(unit === "month" ? Date.UTC(parts.year, parts.month - 1, 1) : today - (unit === "week" ? (new Date(today).getUTCDay() + 6) % 7 : 0) * DAY);
-  const next = new Date(unit === "month" ? Date.UTC(parts.year, parts.month, 1) : first.getTime() + (unit === "week" ? 7 : 1) * DAY);
+  const first = new Date(unit === "month" ? Date.UTC(parts.year, parts.month - 1, 1) : today - (unit === "week" ? (new Date(today).getUTCDay() + 6) % 7 : 0) * DAY_MS);
+  const next = new Date(unit === "month" ? Date.UTC(parts.year, parts.month, 1) : first.getTime() + (unit === "week" ? 7 : 1) * DAY_MS);
   const midnight = (date: Date) => {
     const iso = wallClockToIso(`${date.toISOString().slice(0, 10)}T00:00`, timeZone);
     if (!iso) throw new Error(`Could not read midnight of ${date.toISOString().slice(0, 10)} in ${timeZone}`);

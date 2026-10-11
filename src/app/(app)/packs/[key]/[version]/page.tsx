@@ -5,6 +5,7 @@ import { PackFields, PackKeepInMind, PackPipelines, PackSavedLists, PackSummary,
 import { StatusBadge } from "@/components/status-badge";
 import { buttonVariants } from "@/components/ui/button";
 import { canManageBilling, getMemberRoles, row, rows } from "@/lib/data/load";
+import { dayWords } from "@/lib/format";
 import { positiveInt } from "@/lib/ids";
 import { INTERNAL_PACK_LABEL, PACK_HELP } from "@/lib/packs/describe";
 import { isInternalPack, packSchema } from "@/lib/packs/schema";
@@ -34,7 +35,7 @@ export default async function PackPage({ params }: PageProps<"/packs/[key]/[vers
   // An internal pack (FR33) is never offered from here.
   const internal = isInternalPack(pack.definition);
   const canUse = canManageBilling(roles) && versions[0]?.version === version && !internal;
-  const published = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(pack.published_at));
+  const published = dayWords(pack.published_at);
 
   return (
     <div className="flex min-w-0 flex-col gap-6">

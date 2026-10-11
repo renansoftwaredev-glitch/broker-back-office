@@ -7,6 +7,7 @@ import { CARD_PRODUCTS } from "@/lib/funding/submissions";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS, LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
 import { MAX_VALUE_CENTS } from "@/lib/money";
 import { newLinkToken } from "@/lib/proposals/token";
+import { DAY_MS } from "@/lib/time";
 import { LINK_CLASSES, type VaultClass } from "@/lib/vault/files";
 import { documentLinkPath } from "@/lib/vault/link";
 import { attempt, begin, dbFailure, fail, idOnly, invalid, recordId, requiredText, writtenId } from "./common";
@@ -17,7 +18,6 @@ import type { ActionResult } from "./result";
 // client, after MFA. The link's token leaves once, in the path returned to the member who made it; only its hash is stored, and it is
 // never logged. The database adds the one reminder task ("Documents still missing: N of N", FC34).
 
-const DAY_MS = 86_400_000;
 const NOT_IN_FORCE = "This authorization is no longer in force, so there is nothing to revoke.";
 
 // Staff type these and the client reads them (FC32): no promise, no tool name.

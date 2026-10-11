@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronRight, Info } from "lucide-react";
 import { Section } from "@/components/contact-sections";
 import { StatusBadge } from "@/components/status-badge";
+import { plural } from "@/lib/format";
 import { describeFilter, dueWords, fieldTypeWords, flagWords, PACK_HELP, packSummary, segmentSentence } from "@/lib/packs/describe";
 import type { PackDefinition } from "@/lib/packs/schema";
 
@@ -9,7 +10,6 @@ import type { PackDefinition } from "@/lib/packs/schema";
 
 const help = (text: string) => <p className="meta max-w-prose">{text}</p>;
 const none = (what: string) => <p className="meta">This pack has no {what}.</p>;
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 // "4 pipelines · 25 fields · …": on the detail page each count links to its section.
 export function PackSummary({ pack, links = false }: { pack: Parameters<typeof packSummary>[0]; links?: boolean }) {

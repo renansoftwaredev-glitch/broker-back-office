@@ -5,11 +5,12 @@ import { inForce, pullCoversLender } from "@/lib/funding/authorizations";
 import { BUREAU_SCORE_FIELDS, type ReadinessFacts, type ReadinessInputs, readiness } from "@/lib/funding/readiness";
 import { readinessInputsSchema } from "@/lib/funding/readiness-schema";
 import { BUSINESS_CREDIT, verifiedCount } from "@/lib/funding/tradelines";
+import { isRecord } from "@/lib/record";
 import { localDate } from "@/lib/time";
 import { one, row, rows } from "./load";
 
 const PERSONAL_FUNDING = "personal_funding";
-const fields = (custom: unknown): Record<string, unknown> => (typeof custom === "object" && custom !== null && !Array.isArray(custom) ? (custom as Record<string, unknown>) : {});
+const fields = (custom: unknown): Record<string, unknown> => (isRecord(custom) ? custom : {});
 const cents = (value: unknown) => (Number.isSafeInteger(value) ? (value as number) : null);
 
 // The facts the inputs do not hold: the verified tradelines on the contact's business credit deals (a tradeline with a tradeline_reports

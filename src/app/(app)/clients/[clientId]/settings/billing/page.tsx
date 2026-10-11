@@ -3,6 +3,7 @@ import { BillingForm } from "@/components/billing-form";
 import { AiUse } from "@/components/usage-notice";
 import { canManageBilling, getClient, getMemberRoles, parseId, row } from "@/lib/data/load";
 import { isBillingStatus } from "@/lib/hq/flags";
+import { dollarsText } from "@/lib/money";
 import { getEntitlements } from "@/lib/plans/entitlements";
 import { offerSetup, planFeeCents } from "@/lib/plans/setup";
 import { loadOfferState, UNREADABLE_OFFER } from "@/lib/proposals/load";
@@ -10,8 +11,6 @@ import { DEFAULT_OFFER, usdExact } from "@/lib/proposals/offer";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Billing settings" };
-
-const dollars = (cents: number) => (cents / 100).toFixed(2);
 
 // Owners and admins only. Anyone else gets a 404, as for a page that does not exist; the database refuses staff the row as well. Above the
 // fee: what the client's plan, add-ons and AI add-on come to now, so a fee set by hand that differs from it shows (plans spec §10, FR69: a
@@ -35,8 +34,8 @@ export default async function BillingSettingsPage({ params }: PageProps<"/client
   // No record yet: the defaults the database would give.
   const values = {
     billing_status: record && isBillingStatus(record.billing_status) ? record.billing_status : "active",
-    monthly_fee: dollars(record?.monthly_fee_cents ?? 0),
-    setup_fee: dollars(record?.setup_fee_cents ?? 0),
+    monthly_fee: dollarsText(record?.monthly_fee_cents ?? 0),
+    setup_fee: dollarsText(record?.setup_fee_cents ?? 0),
     term_months: record?.term_months?.toString() ?? "",
     started_on: record?.started_on ?? "",
     went_live_on: record?.went_live_on ?? "",
