@@ -31,13 +31,14 @@ function describeError(error: { code?: string; message?: string }): string {
   // The clients insert policy is owner/admin-only (with MFA): staff, or a session without MFA, land here.
   if (error.code === "42501") return "Only owners and admins can create clients.";
   if (error.code === "23514") return "Use international format for the phone number, for example +14155550123.";
-  console.error("create_client_with_pack failed", error);
+  console.error("create_client_with_pack failed", error.code); // the code only: the message can name tables and rows
   return "Could not create the client. Please try again.";
 }
 
 // Puts a new client on its plan, with the monthly fee the plan makes. A client made on an internal pack (FR33) is one of Trifecta's own
 // accounts and never gets a plan fee (PL10, PL12): it is marked as an own account instead, which only an owner may do (PL003). Returns false
-// when the call failed or was refused; the client then exists without its plan, and only the error's code is logged.
+// when the call failed or was refused; the client then exists without its plan, and only the error's code is logged. `outcome` is the choice
+// made here, from the stored pack: the form words and routes the follow-up from it, not from what it believed when it was sent.
 async function startOnPlan(supabase: Supabase, clientId: number, planKey: PlanKey, internal: boolean): Promise<boolean> {
   const call = internal ? "client_internal_set" : "client_plan_set";
   const { error } = internal
@@ -50,7 +51,7 @@ async function startOnPlan(supabase: Supabase, clientId: number, planKey: PlanKe
 // Creates a client in the caller's agency with its first location and the chosen pack, in one database call, then puts it on its plan.
 export async function createClientWithPack(
   input: z.input<typeof createClientSchema>,
-): Promise<ActionResult<{ clientId: number; planSet: boolean }>> {
+): Promise<ActionResult<{ clientId: number; planSet: boolean; outcome: "plan" | "own" }>> {
   const parsed = createClientSchema.safeParse(input);
   if (!parsed.success) {
     const fieldErrors: Record<string, string> = {};
@@ -93,8 +94,9 @@ export async function createClientWithPack(
     p_pack_version: packVersion,
   });
   if (error) return { ok: false, error: describeError(error) };
-  const planSet = await startOnPlan(supabase, clientId, planKey, isInternalPack(pack?.definition));
+  const internal = isInternalPack(pack?.definition);
+  const planSet = await startOnPlan(supabase, clientId, planKey, internal);
   // The sidebar's client list is read in the (app) layout, which a client-side navigation does not render again.
   revalidatePath("/", "layout");
-  return { ok: true, data: { clientId, planSet } };
+  return { ok: true, data: { clientId, planSet, outcome: internal ? "own" : "plan" } };
 }

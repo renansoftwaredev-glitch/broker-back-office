@@ -214,3 +214,12 @@ export const NEW_CLIENT_NOTICES = {
   plan: "The client was created, but its plan could not be set. Set it here.",
   own: "The client was created. An owner must mark it as Trifecta's own account here.",
 } as const;
+
+// The notice for `?notice=<asked>`, only while it is still true of the client: "plan" while it has no plan and is not an own account (which
+// needs none), "own" while it is not one. Any other value shows nothing.
+export function newClientNotice(asked: unknown, client: { plan_key: string | null; internal: boolean }): string | null {
+  if (typeof asked !== "string" || !Object.hasOwn(NEW_CLIENT_NOTICES, asked)) return null;
+  const key = asked as keyof typeof NEW_CLIENT_NOTICES;
+  const open = key === "plan" ? client.plan_key === null && !client.internal : !client.internal;
+  return open ? NEW_CLIENT_NOTICES[key] : null;
+}

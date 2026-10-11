@@ -6,7 +6,6 @@ import { FormError, SelectField, TextField } from "@/components/text-field";
 import { useSubmit } from "@/components/use-submit";
 import { Button } from "@/components/ui/button";
 import { createClientWithPack } from "@/lib/actions/clients";
-import { NEW_CLIENT_NOTICES } from "@/lib/plans/setup";
 import type { PlanKey } from "@/lib/proposals/offer";
 
 // `pack`: the option chosen at first ("" for none); the page passes only a value from `packs`. `plan` is the plan chosen at first, one of
@@ -48,9 +47,8 @@ export function NewClientForm({
       true,
     );
     if (!created) return;
-    // A client whose plan was not set goes to its Plan tab, which says why (see NEW_CLIENT_NOTICES).
-    const notice: keyof typeof NEW_CLIENT_NOTICES = internal ? "own" : "plan";
-    router.push(created.planSet ? `/clients/${created.clientId}/contacts` : `/clients/${created.clientId}/settings/plan?notice=${notice}`);
+    // A client whose plan was not set goes to its Plan tab, which says why (see NEW_CLIENT_NOTICES): the action's choice, not this form's.
+    router.push(created.planSet ? `/clients/${created.clientId}/contacts` : `/clients/${created.clientId}/settings/plan?notice=${created.outcome}`);
   }
 
   return (
@@ -82,7 +80,7 @@ export function NewClientForm({
         label="Industry pack (required)"
         id="packKey"
         required
-        defaultValue={pack}
+        value={chosen}
         onChange={(event) => setChosen(event.target.value)}
         error={fieldErrors.packKey ?? fieldErrors.packVersion}
       >
@@ -105,7 +103,7 @@ export function NewClientForm({
           ))}
         </SelectField>
       </div>
-      <div role="status" className="text-sm empty:hidden">
+      <div role="status" className="text-sm empty:sr-only">
         {internal && "Trifecta's own account: every module, no plan fee."}
       </div>
       <FormError id="form-error" message={error} />

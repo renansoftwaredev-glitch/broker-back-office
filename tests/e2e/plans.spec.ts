@@ -443,25 +443,33 @@ test.describe.serial("plans and entitlements", () => {
   };
   const idFromUrl = (page: Page) => Number(/\/clients\/(\d+)\//.exec(page.url())![1]);
 
-  test("a new client from a proposal's Option A lands on Growth with the Growth fee", async ({ page }) => {
-    await seedOffer(agencyId, {}); // Starter $497.00, Growth $997.00
+  // A sent proposal, as seeded straight into the database (the send screen is covered by proposals.spec): the sent version is built from
+  // `sent`, the saved draft is `saved`. A draft edited after the send must not change what the prospect was shown (PL13).
+  const sentProposal = async (name: string, sent: Partial<typeof draft>, saved: typeof draft) => {
     const today = localDate(new Date(), "America/Chicago");
     const build = (id: number): ProposalContent =>
-      buildProposal({ number: id, draft, pack: roiPack("hvac"), offer, agencyName: "E2E Agency", catalog: CATALOG, modules: live("crm", "ai_agents"), today }).content!;
-    const agencyClient = await createPackClient(owner, "E2E Plans proposals", "ai-agency");
-    const dealId = await seedDeal(agencyClient, { name: "Accepted deal", stageKey: "discovery_held", custom: {}, company: "Accepted Co", contactFirst: "Pat", contactLast: "Hartley", ownerEmail });
-    await seedSentProposal(agencyClient, dealId, ownerEmail, build, addDays(today, 30), { ...draft, option_a: "growth" });
+      buildProposal({ number: id, draft: { ...draft, ...sent }, pack: roiPack("hvac"), offer, agencyName: "E2E Agency", catalog: CATALOG, modules: live("crm", "ai_agents"), today }).content!;
+    const agencyClient = await createPackClient(owner, name, "ai-agency");
+    const dealId = await seedDeal(agencyClient, { name: `${name} deal`, stageKey: "discovery_held", custom: {}, company: `${name} Co`, contactFirst: "Pat", contactLast: "Hartley", ownerEmail });
+    await seedSentProposal(agencyClient, dealId, ownerEmail, build, addDays(today, 30), saved);
+    return `/clients/${agencyClient}/opportunities/${dealId}`;
+  };
+  const acceptLinks = (page: Page) => page.getByRole("region", { name: "Proposal" }).getByRole("link", { name: /^Accepted\?/ });
+
+  test("a new client from a sent proposal lands on the sent version's Option A, not the draft's, with that plan's fee", async ({ page }) => {
+    await seedOffer(agencyId, {}); // Starter $497.00, Growth $997.00, Complete $2,297.00
+    // Sent with Option A Complete; the draft says Growth since (an edit after the send).
+    const deal = await sentProposal("E2E Plans proposals", { option_a: "complete" }, { ...draft, option_a: "growth" });
 
     await loginWithMfa(page, owner);
-    await page.goto(`/clients/${agencyClient}/opportunities/${dealId}`);
-    const section = page.getByRole("region", { name: "Proposal" });
-    // Option A's plan first, then Starter (Option B)
-    await expect(section.getByRole("link", { name: /^Accepted\?/ })).toHaveText(["Accepted? Create the client on Growth", "Accepted? Create the client on Starter"]);
-    await section.getByRole("link", { name: "Accepted? Create the client on Growth" }).click();
-    await expect(page).toHaveURL(/\/clients\/new\?plan=growth$/);
+    await page.goto(deal);
+    // The sent version's Option A first, then Starter (Option B)
+    await expect(acceptLinks(page)).toHaveText(["Accepted? Create the client on Complete", "Accepted? Create the client on Starter"]);
+    await acceptLinks(page).first().click();
+    await expect(page).toHaveURL(/\/clients\/new\?plan=complete$/);
     await hydrated(page);
     const plan = page.getByLabel(PLAN_SELECT);
-    await expect(plan).toHaveValue("growth");
+    await expect(plan).toHaveValue("complete");
     await expect(plan.locator("option")).toHaveText(["Starter", "Growth", "Complete"]);
     await createClient(page, "E2E Plans accepted", "HVAC");
     await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/);
@@ -469,14 +477,29 @@ test.describe.serial("plans and entitlements", () => {
 
     await page.goto(planTab(client));
     await hydrated(page);
-    await expect(page.getByLabel("Growth: $997.00 a month per location")).toBeChecked();
-    await expect(page.getByLabel("Set the monthly fee to the plan price ($997.00)")).toBeChecked(); // the fee followed the plan
+    await expect(page.getByLabel("Complete: $2,297.00 a month per location")).toBeChecked();
+    await expect(page.getByLabel("Set the monthly fee to the plan price ($2,297.00)")).toBeChecked(); // the fee followed the plan
     await expect(page.getByText("No plan yet")).toHaveCount(0);
     await page.goto(`/clients/${client}/settings/billing`);
-    await expect(page.getByLabel(MONEY)).toHaveValue("997.00");
-    await expect(page.getByText("Plan price now: $997.00")).toBeVisible();
+    await expect(page.getByLabel(MONEY)).toHaveValue("2297.00");
+    await expect(page.getByText("Plan price now: $2,297.00")).toBeVisible();
     await page.goto(`/agency/audit?client=${client}`);
     await expect(page.getByRole("table", { name: "Audit log entries" }).getByRole("row").filter({ hasText: "plan.assigned" })).toContainText("Changed the plan");
+
+    // Growth as sent: the other plan the first test could have meant
+    const growth = await sentProposal("E2E Plans proposals growth", { option_a: "growth" }, { ...draft, option_a: "complete" });
+    await page.goto(growth);
+    await expect(acceptLinks(page)).toHaveText(["Accepted? Create the client on Growth", "Accepted? Create the client on Starter"]);
+  });
+
+  test("a sent version that names no Option A offers only Starter", async ({ page }) => {
+    await seedOffer(agencyId, {});
+    const deal = await sentProposal("E2E Plans breakdown", { include_options: false }, { ...draft, option_a: "growth" }); // a send without options
+    await loginWithMfa(page, owner);
+    await page.goto(deal);
+    await expect(acceptLinks(page)).toHaveText(["Accepted? Create the client on Starter"]);
+    await acceptLinks(page).click();
+    await expect(page).toHaveURL(/\/clients\/new\?plan=starter$/);
   });
 
   test("an unknown ?plan= is ignored, Starter stays chosen, and a client made as it stands is on Starter with its fee", async ({ page }) => {
@@ -540,13 +563,32 @@ test.describe.serial("plans and entitlements", () => {
     await expect(page.getByLabel(MONEY)).toHaveValue("0.00");
   });
 
-  test("the Plan tab shows the New client form's notice for the two known values and nothing for any other", async ({ page }) => {
+  test("the Plan tab shows the New client form's notice only while it is true, and nothing for any other value", async ({ page }) => {
+    const withPlan = await createPackClient(owner, "E2E Plans notice plan", "hvac");
+    await putOnPlan(withPlan, { plan_key: "starter" });
+    const own = await createPackClient(owner, "E2E Plans notice own", "hvac");
+    await putOnPlan(own, { plan_key: null, internal: true });
     await loginWithMfa(page, owner);
     const notice = page.getByRole("status").filter({ hasText: "The client was created" });
+    const PLAN_NOTICE = "The client was created, but its plan could not be set. Set it here.";
+    const OWN_NOTICE = "The client was created. An owner must mark it as Trifecta's own account here.";
+    // A client with no plan that is not an own account: both are true
     await page.goto(`${planTab(noPlan)}?notice=plan`);
-    await expect(notice).toHaveText("The client was created, but its plan could not be set. Set it here.");
+    await expect(notice).toHaveText(PLAN_NOTICE);
     await page.goto(`${planTab(noPlan)}?notice=own`);
-    await expect(notice).toHaveText("The client was created. An owner must mark it as Trifecta's own account here.");
+    await expect(notice).toHaveText(OWN_NOTICE);
+    // Its plan was set since: "plan" is no longer true, "own" still is
+    await page.goto(`${planTab(withPlan)}?notice=plan`);
+    await expect(page.getByRole("button", { name: "Save the plan" })).toBeVisible();
+    await expect(notice).toHaveCount(0);
+    await page.goto(`${planTab(withPlan)}?notice=own`);
+    await expect(notice).toHaveText(OWN_NOTICE);
+    // An owner marked it since: neither is true
+    for (const asked of ["plan", "own"]) {
+      await page.goto(`${planTab(own)}?notice=${asked}`);
+      await expect(page.getByText("This is Trifecta's own business account")).toBeVisible();
+      await expect(notice).toHaveCount(0);
+    }
     for (const other of ["gold", "toString", "__proto__"]) {
       await page.goto(`${planTab(noPlan)}?notice=${other}`);
       await expect(page.getByRole("button", { name: "Save the plan" })).toBeVisible();

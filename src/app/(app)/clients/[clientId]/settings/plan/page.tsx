@@ -3,7 +3,7 @@ import { ClientPlanForm, OwnAccountForm } from "@/components/client-plan-form";
 import { AiUse } from "@/components/usage-notice";
 import { canManageBilling, getAgencyRole, getClient, getMemberRoles, parseId, row } from "@/lib/data/load";
 import { getEntitlements } from "@/lib/plans/entitlements";
-import { AI_TIERS, defaultFeeChoice, moduleReason, NEW_CLIENT_NOTICES, offerSetup, planFeeCents } from "@/lib/plans/setup";
+import { AI_TIERS, defaultFeeChoice, moduleReason, newClientNotice, offerSetup, planFeeCents } from "@/lib/plans/setup";
 import { loadOfferState, UNREADABLE_OFFER } from "@/lib/proposals/load";
 import { MODULE_KEYS, MODULES } from "@/lib/proposals/modules";
 import { DEFAULT_OFFER, PLAN_KEYS, type PlanKey } from "@/lib/proposals/offer";
@@ -14,13 +14,11 @@ export const metadata = { title: "Plan" };
 // The client's plan, add-ons, AI add-on and monthly fee (plans spec §6.2, §10), and what is on now. Owners and admins only: anyone else gets
 // a 404, as for a page that does not exist; the database refuses staff the plan row and its functions as well. With no saved offer the
 // launch setup is shown, as the database reads it. The New client form sends someone here with ?notice=plan or ?notice=own when the client
-// was created but its plan was not set; any other value shows nothing.
+// was created but its plan was not set; the notice shows only while it is still true (newClientNotice), and any other value shows nothing.
 export default async function PlanSettingsPage({ params, searchParams }: PageProps<"/clients/[clientId]/settings/plan">) {
   const client = await getClient(parseId((await params).clientId));
   if (!canManageBilling(await getMemberRoles(), client.agency_id)) notFound();
   const owner = (await getAgencyRole(client.agency_id)) === "owner";
-  const asked = (await searchParams).notice;
-  const notice = typeof asked === "string" && Object.hasOwn(NEW_CLIENT_NOTICES, asked) ? NEW_CLIENT_NOTICES[asked as keyof typeof NEW_CLIENT_NOTICES] : null;
   const supabase = await createServerSupabase();
   const [{ offer, unreadable }, planRow, locationRows, billing, entitlements] = await Promise.all([
     loadOfferState(supabase, client.agency_id),
@@ -41,6 +39,7 @@ export default async function PlanSettingsPage({ params, searchParams }: PagePro
     addons: MODULE_KEYS.filter((key) => held.addons.includes(key)),
     ai_tier: AI_TIERS.find((tier) => tier === held.ai_tier) ?? null,
   };
+  const notice = newClientNotice((await searchParams).notice, { plan_key: saved.plan_key, internal: held.internal });
   const planName = (key: PlanKey) => ({ name: priced.plans[key].name, setup_cents: priced.plans[key].setup_cents });
   const plans = { starter: planName("starter"), growth: planName("growth"), complete: planName("complete") };
   // The fee the saved setup makes decides which fee choice the form starts on: a fee set by hand is kept unless the person changes it. With

@@ -63,7 +63,7 @@ afterEach(() => {
 });
 
 test("creates the client in the caller's agency with one create call, then sets its plan", async () => {
-  expect(await createClientWithPack(valid)).toEqual({ ok: true, data: { clientId: 42, planSet: true } });
+  expect(await createClientWithPack(valid)).toEqual({ ok: true, data: { clientId: 42, planSet: true, outcome: "plan" } });
   expect(supabase.rpc).toHaveBeenCalledTimes(2);
   expect(supabase.rpc).toHaveBeenNthCalledWith(1, "create_client_with_pack", {
     p_agency_id: 7,
@@ -76,7 +76,7 @@ test("creates the client in the caller's agency with one create call, then sets 
 });
 
 test("a new client is put on its plan with the plan fee", async () => {
-  expect(await createClientWithPack({ ...valid, planKey: "growth" })).toEqual({ ok: true, data: { clientId: 42, planSet: true } });
+  expect(await createClientWithPack({ ...valid, planKey: "growth" })).toEqual({ ok: true, data: { clientId: 42, planSet: true, outcome: "plan" } });
   expect(supabase.rpc).toHaveBeenNthCalledWith(2, "client_plan_set", { p_client_id: 42, p_plan_key: "growth", p_addons: [], p_ai_tier: null, p_use_plan_fee: true });
   expect(calls("client_internal_set")).toHaveLength(0);
 });
@@ -84,7 +84,7 @@ test("a new client is put on its plan with the plan fee", async () => {
 test("a failed plan call still returns the client, with planSet false, and logs only its code", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   supabase.planResult = { data: null, error: { code: "XX000", message: 'relation "secret_table" exploded' } };
-  expect(await createClientWithPack(valid)).toEqual({ ok: true, data: { clientId: 42, planSet: false } });
+  expect(await createClientWithPack(valid)).toEqual({ ok: true, data: { clientId: 42, planSet: false, outcome: "plan" } });
   expect(log).toHaveBeenCalledOnce();
   expect(JSON.stringify(log.mock.calls)).toContain("XX000");
   expect(JSON.stringify(log.mock.calls)).not.toContain("secret_table");
@@ -103,7 +103,7 @@ test("a plan outside the three is refused before any call", async () => {
 // marks it as an own account instead. The pack's flag is read from its stored row, never from what the browser sent.
 test("a client on an internal pack is marked as an own account and gets no plan", async () => {
   supabase.pack = { data: { definition: { internal: true } }, error: null };
-  expect(await createClientWithPack({ ...valid, packKey: "funding" })).toEqual({ ok: true, data: { clientId: 42, planSet: true } });
+  expect(await createClientWithPack({ ...valid, packKey: "funding" })).toEqual({ ok: true, data: { clientId: 42, planSet: true, outcome: "own" } });
   expect(supabase.packMatch).toHaveBeenCalledWith({ key: "funding", version: 1 });
   expect(supabase.rpc).toHaveBeenCalledTimes(2);
   expect(supabase.rpc).toHaveBeenNthCalledWith(2, "client_internal_set", { p_client_id: 42, p_internal: true });
@@ -114,16 +114,17 @@ test("an admin's client on an internal pack is created, planSet is false, and on
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   supabase.pack = { data: { definition: { internal: true } }, error: null };
   supabase.planResult = { data: null, error: { code: "PL003", message: "Only an owner can mark an account as Trifecta's own." } };
-  expect(await createClientWithPack({ ...valid, packKey: "funding" })).toEqual({ ok: true, data: { clientId: 42, planSet: false } });
+  expect(await createClientWithPack({ ...valid, packKey: "funding" })).toEqual({ ok: true, data: { clientId: 42, planSet: false, outcome: "own" } });
   expect(calls("client_plan_set")).toHaveLength(0); // never falls back to a plan and its fee
   expect(log).toHaveBeenCalledOnce();
   expect(JSON.stringify(log.mock.calls)).toContain("PL003");
+  expect(JSON.stringify(log.mock.calls)).not.toContain("Only an owner"); // the code, not the database's message
   expect(revalidate).toHaveBeenCalledOnce();
 });
 
 test("the pack's internal flag comes from the stored pack, not from the input", async () => {
   // a browser claiming the pack is internal does not stop the plan: the stored definition has no such flag
-  expect(await createClientWithPack(unchecked({ ...valid, internal: true, definition: { internal: true } }))).toEqual({ ok: true, data: { clientId: 42, planSet: true } });
+  expect(await createClientWithPack(unchecked({ ...valid, internal: true, definition: { internal: true } }))).toEqual({ ok: true, data: { clientId: 42, planSet: true, outcome: "plan" } });
   expect(calls("client_plan_set")).toHaveLength(1);
   expect(calls("client_internal_set")).toHaveLength(0);
   // only internal: true counts in a stored definition (FR33)
@@ -139,6 +140,8 @@ test("a failed read of the pack creates nothing", async () => {
   expect(await createClientWithPack(valid)).toEqual({ ok: false, error: "Could not create the client. Please try again." });
   expect(supabase.rpc).not.toHaveBeenCalled();
   expect(log).toHaveBeenCalledOnce();
+  expect(JSON.stringify(log.mock.calls)).toContain("XX000");
+  expect(JSON.stringify(log.mock.calls)).not.toContain("permission denied");
 });
 
 test("a pack with no stored row is left to the create call, which refuses it", async () => {
@@ -195,7 +198,7 @@ test("refuses the credit-repair pack while credit repair is on hold", async () =
   const result = await createClientWithPack({ ...valid, packKey: "credit-repair" });
   expect(result).toEqual({ ok: false, error: "Check the highlighted fields.", fieldErrors: { packKey: "Choose a pack" } });
   expect(supabase.rpc).not.toHaveBeenCalled();
-  expect(await createClientWithPack({ ...valid, packKey: "funding" })).toEqual({ ok: true, data: { clientId: 42, planSet: true } });
+  expect(await createClientWithPack({ ...valid, packKey: "funding" })).toEqual({ ok: true, data: { clientId: 42, planSet: true, outcome: "plan" } });
 });
 
 test.each([
@@ -234,7 +237,9 @@ test("an unknown database error does not leak its text", async () => {
   supabase.rpcResult = { data: null, error: { code: "XX000", message: 'relation "secret_table" exploded' } };
   const result = await createClientWithPack(valid);
   expect(result).toEqual({ ok: false, error: "Could not create the client. Please try again." });
-  expect(log).toHaveBeenCalledOnce(); // the real error is logged server-side
+  expect(log).toHaveBeenCalledOnce(); // the real error is logged server-side, as its code only
+  expect(JSON.stringify(log.mock.calls)).toContain("XX000");
+  expect(JSON.stringify(log.mock.calls)).not.toContain("secret_table");
   expect(supabase.rpc).toHaveBeenCalledOnce(); // no client, so no plan call
 });
 
@@ -245,4 +250,6 @@ test("a failed agency lookup returns a plain message and never calls the databas
   expect(result).toEqual({ ok: false, error: "Could not create the client. Please try again." });
   expect(supabase.rpc).not.toHaveBeenCalled();
   expect(log).toHaveBeenCalledOnce();
+  expect(JSON.stringify(log.mock.calls)).toContain("XX000");
+  expect(JSON.stringify(log.mock.calls)).not.toContain("agency_members");
 });

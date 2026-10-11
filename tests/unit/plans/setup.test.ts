@@ -10,6 +10,7 @@ import {
   hasModule,
   isCore,
   moduleReason,
+  newClientNotice,
   noEntitlements,
   offerSetup,
   pendingSetupFees,
@@ -287,3 +288,20 @@ test("sellableAddons leaves out core, included, AI-tier and planned modules", ()
 });
 test.each([[null, 54400, 1, "plan"], [0, 54400, 1, "plan"], [49700, 49700, 1, "plan"], [45000, 49700, 1, "keep"], [0, null, 2, "keep"], [99400, 99400, 2, "keep"]] as const)("defaultFeeChoice(%s, %s, %i) is %s", (current, oldFee, locations, choice) =>
   expect(defaultFeeChoice(current, oldFee, locations)).toBe(choice)); // more than one location: keep (FR81 decision 20)
+// What the Plan tab says after the New client form (?notice=): only while it is still true.
+test("newClientNotice shows the plan notice only for a client with no plan that is not an own account", () => {
+  const plan = "The client was created, but its plan could not be set. Set it here.";
+  expect(newClientNotice("plan", { plan_key: null, internal: false })).toBe(plan);
+  expect(newClientNotice("plan", { plan_key: "starter", internal: false })).toBeNull(); // set since
+  expect(newClientNotice("plan", { plan_key: null, internal: true })).toBeNull(); // marked since: an own account needs no plan
+  expect(newClientNotice("plan", { plan_key: "growth", internal: true })).toBeNull();
+});
+test("newClientNotice shows the own-account notice only while the client is not an own account", () => {
+  const own = "The client was created. An owner must mark it as Trifecta's own account here.";
+  expect(newClientNotice("own", { plan_key: null, internal: false })).toBe(own);
+  expect(newClientNotice("own", { plan_key: "starter", internal: false })).toBe(own); // a plan set by hand does not mark it
+  expect(newClientNotice("own", { plan_key: null, internal: true })).toBeNull(); // an owner marked it since
+});
+test.each([undefined, "", "gold", "toString", "__proto__", "constructor", ["plan", "own"], 1])("newClientNotice shows nothing for %j", (asked) => {
+  expect(newClientNotice(asked, { plan_key: null, internal: false })).toBeNull();
+});
