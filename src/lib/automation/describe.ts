@@ -1,6 +1,7 @@
 // The run log in plain words (spec 9, like src/lib/sync/describe.ts): a sentence for every reason code the engine writes, one for every
 // history line, why a run started, and the names of steps and triggers. Names are joined in when a page renders, never stored.
 // No server imports: the run log (server), the builder's test panel (client) and the executor's task titles (step.ts) read it.
+import { formatCount } from "@/lib/format";
 import { actionSpec, triggerSpec } from "./catalog";
 import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "./definition";
 import { type ActionSpec, OPTION_WORDS } from "./registry";
@@ -249,18 +250,44 @@ export function startReason(
 }
 
 /** Where a bulk add stands (Task 77), in words. EN75: once the workflow is off, or was turned on again after the add was made, none of the
- *  batches still waiting will start (each is skipped as it comes due), so the list says so instead of showing them as waiting forever. */
+ *  batches still waiting will start (each is skipped as it comes due), and none will once a version without the "Started from a contact"
+ *  trigger is live (the matcher starts manual events only for a workflow that has one), so the list says so instead of showing them as
+ *  waiting forever. */
 export function bulkState(
   job: { created_at: string; cancelled_at: string | null; cancelled_contacts: number },
   pending: number,
-  workflow: { enabled: boolean; enabled_at: string | null },
+  workflow: { enabled: boolean; enabled_at: string | null; trigger_kinds: string[] },
 ): { state: string; stopped: boolean } {
-  if (job.cancelled_at !== null) return { state: `Cancelled: ${job.cancelled_contacts} not added`, stopped: false };
+  if (job.cancelled_at !== null) return { state: `Cancelled: ${formatCount(job.cancelled_contacts)} not added`, stopped: false };
   if (pending === 0) return { state: "Done", stopped: false };
   if (!workflow.enabled || (workflow.enabled_at !== null && Date.parse(workflow.enabled_at) > Date.parse(job.created_at))) {
     return { state: "Stopped: the workflow was turned off", stopped: true };
   }
+  if (!workflow.trigger_kinds.includes("manual")) return { state: "Stopped: the workflow no longer starts by hand", stopped: true };
   return { state: "Adding", stopped: false };
+}
+
+/** A bulk add's preview in one paragraph (Task 77): "312 contacts. 40 are already in this workflow and will be skipped. 25 have not agreed
+ *  to marketing texts: their texts will not be sent." The contacts already in are worded by the workflow's re-entry rule, as the preview
+ *  counted them: skipped (after the last run ends: a live run; never: any earlier run) or, for "queue", started again later. */
+export function bulkPreviewSentence(p: { total: number; already_in: number; no_marketing_sms: number; no_marketing_email: number; reentry: string }): string {
+  if (p.total === 0) return "No contacts match.";
+  const n = (count: number, one: string, many: string) => `${formatCount(count)} ${count === 1 ? one : many}`;
+  const parts = [`${n(p.total, "contact", "contacts")}.`];
+  if (p.total > 10_000) parts.push("Pick 10,000 contacts or fewer.");
+  if (p.already_in) {
+    const one = p.already_in === 1;
+    parts.push(
+      p.reentry === "never"
+        ? `${formatCount(p.already_in)} ${one ? "has" : "have"} been in this workflow before and will be skipped.`
+        : p.reentry === "queue"
+          ? `${formatCount(p.already_in)} ${one ? "is" : "are"} already in this workflow; ${one ? "it" : "they"} will start again when ${one ? "its" : "their"} current run ends.`
+          : `${formatCount(p.already_in)} ${one ? "is" : "are"} already in this workflow and will be skipped.`,
+    );
+  }
+  if (p.no_marketing_sms) parts.push(`${n(p.no_marketing_sms, "has", "have")} not agreed to marketing texts: their texts will not be sent.`);
+  if (p.no_marketing_email) parts.push(`${n(p.no_marketing_email, "has", "have")} not agreed to marketing emails: their marketing emails will not be sent.`);
+  return parts.join(" ");
 }
 
 /** A run's status in words. */

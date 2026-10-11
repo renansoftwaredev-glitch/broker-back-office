@@ -140,7 +140,7 @@ test("the send gate still applies: a contact without consent gets no text and th
 
   // the preview says so first; it holds nothing back itself
   const { data: preview } = await owner.client.rpc("enrollment_job_preview", { p_workflow_id: workflowId, p_selection: { ids: [agreed, notAgreed] } });
-  expect(preview?.[0]).toEqual({ total: 2, already_in: 0, no_marketing_sms: 1, no_marketing_email: 2 });
+  expect(preview?.[0]).toEqual({ total: 2, already_in: 0, no_marketing_sms: 1, no_marketing_email: 2, reentry: "after_end" });
   await bulkAdd(workflowId, { ids: [agreed, notAgreed] }, "Chosen contacts");
   const sms = fakeSms();
   await tick({ providers: { sms: sms.sender } });

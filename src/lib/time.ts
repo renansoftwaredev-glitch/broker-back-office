@@ -23,7 +23,8 @@ const DAY = 86_400_000;
 // What a <input type="datetime-local"> holds ("2026-12-01T09:00", a wall-clock time with no zone), read as that time
 // in `timeZone`, returned as an ISO instant ("2026-12-01T14:00:00.000Z"). Null when the text is not a real date and time.
 // Around a daylight-saving change, in any zone: a time that happens twice (clocks go back) is read as its first
-// occurrence, and a time that never happens (clocks go forward) is moved ahead by the length of the gap.
+// occurrence, and a time that never happens (clocks go forward) is the moment the clocks change (2:30 in a 2:00-to-3:00
+// gap is 3:00). That is the engine's own rule, private.local_instant (ruling EN80), so the app and the engine agree.
 export function wallClockToIso(local: string, timeZone: string): string | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(local);
   if (!match) return null;
@@ -34,14 +35,24 @@ export function wallClockToIso(local: string, timeZone: string): string | null {
 
   // The wall reading is within 14 hours of the real instant, so a day either side of it is before and after any
   // change that could affect this time. Try the offset from before the change first: that gives the first
-  // occurrence of a repeated time, and a skipped time lands ahead by the gap (it is the answer when neither fits).
+  // occurrence of a repeated time.
   const before = offsetMinutes(wall - DAY, timeZone);
   const after = offsetMinutes(wall + DAY, timeZone);
   const early = wall - before * 60_000;
   if (offsetMinutes(early, timeZone) === before) return new Date(early).toISOString();
   const late = wall - after * 60_000;
   if (offsetMinutes(late, timeZone) === after) return new Date(late).toISOString();
-  return new Date(early).toISOString();
+  // Neither fits: the clocks skip this time. The change lies between `late` (still the old offset) and `early` (already the new
+  // one); changes fall on whole minutes, so halve the span down to the first minute with the new offset.
+  if (!(late < early)) return new Date(early).toISOString();
+  let lo = late;
+  let hi = early;
+  while (hi - lo > 60_000) {
+    const mid = lo + Math.max(1, Math.floor((hi - lo) / 120_000)) * 60_000; // whole minutes, and always a step forward
+    if (offsetMinutes(mid, timeZone) === before) lo = mid;
+    else hi = mid;
+  }
+  return new Date(hi).toISOString();
 }
 
 // A "YYYY-MM-DD" date as the instant of its UTC midnight. Throws a RangeError for anything else, including a day that does not

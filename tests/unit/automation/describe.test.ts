@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import {
-  atTime, bulkState, deliveryWords, describeEvent, duration, failureTitle, type LogContext, type LogEvent, REASON_TEXT, reasonText, runStatus, startReason, stepLabel, stepName, triggerSummary,
+  atTime, bulkPreviewSentence, bulkState, deliveryWords, describeEvent, duration, failureTitle, type LogContext, type LogEvent, REASON_TEXT, reasonText, runStatus, startReason, stepLabel, stepName, triggerSummary,
 } from "@/lib/automation/describe";
 
 const ctx: LogContext = { stepLabel: (id) => (id === "n_mail01" ? "Thanks for your request" : "Call them"), zone: "America/Chicago" };
@@ -111,13 +111,38 @@ describe("startReason", () => {
   });
   test("a bulk add's state: adding, done, cancelled, or stopped once the workflow is off or was turned on again after it (EN75)", () => {
     const job = { created_at: "2026-10-11T10:00:00Z", cancelled_at: null, cancelled_contacts: 0 };
-    const on = { enabled: true, enabled_at: "2026-10-01T00:00:00Z" };
+    const on = { enabled: true, enabled_at: "2026-10-01T00:00:00Z", trigger_kinds: ["manual"] };
     expect(bulkState(job, 3, on)).toEqual({ state: "Adding", stopped: false });
     expect(bulkState(job, 0, on)).toEqual({ state: "Done", stopped: false });
     expect(bulkState({ ...job, cancelled_at: "2026-10-11T11:00:00Z", cancelled_contacts: 3 }, 0, on)).toEqual({ state: "Cancelled: 3 not added", stopped: false });
-    expect(bulkState(job, 3, { enabled: false, enabled_at: on.enabled_at })).toEqual({ state: "Stopped: the workflow was turned off", stopped: true });
-    expect(bulkState(job, 3, { enabled: true, enabled_at: "2026-10-11T10:30:00Z" })).toEqual({ state: "Stopped: the workflow was turned off", stopped: true });
-    expect(bulkState(job, 0, { enabled: false, enabled_at: null })).toEqual({ state: "Done", stopped: false }); // nothing left to stop
+    expect(bulkState(job, 3, { ...on, enabled: false })).toEqual({ state: "Stopped: the workflow was turned off", stopped: true });
+    expect(bulkState(job, 3, { ...on, enabled_at: "2026-10-11T10:30:00Z" })).toEqual({ state: "Stopped: the workflow was turned off", stopped: true });
+    expect(bulkState(job, 0, { ...on, enabled: false, enabled_at: null })).toEqual({ state: "Done", stopped: false }); // nothing left to stop
+    // M5: a version published without the "Started from a contact" trigger takes no one by hand: the batches left are skipped
+    expect(bulkState(job, 3, { ...on, trigger_kinds: ["contact.created"] })).toEqual({ state: "Stopped: the workflow no longer starts by hand", stopped: true });
+    // M8: counts read like every other number
+    expect(bulkState({ ...job, cancelled_at: "2026-10-11T11:00:00Z", cancelled_contacts: 1000 }, 0, on).state).toBe("Cancelled: 1,000 not added");
+  });
+  test("the preview sentence follows the workflow's re-entry rule (I1)", () => {
+    const p = { total: 312, already_in: 40, no_marketing_sms: 25, no_marketing_email: 0 };
+    expect(bulkPreviewSentence({ ...p, reentry: "after_end" })).toBe(
+      "312 contacts. 40 are already in this workflow and will be skipped. 25 have not agreed to marketing texts: their texts will not be sent.",
+    );
+    expect(bulkPreviewSentence({ ...p, reentry: "never" })).toBe(
+      "312 contacts. 40 have been in this workflow before and will be skipped. 25 have not agreed to marketing texts: their texts will not be sent.",
+    );
+    expect(bulkPreviewSentence({ ...p, reentry: "queue" })).toBe(
+      "312 contacts. 40 are already in this workflow; they will start again when their current run ends. 25 have not agreed to marketing texts: their texts will not be sent.",
+    );
+    // one of each, the email count, and a list over the limit
+    const one = { total: 1, already_in: 1, no_marketing_sms: 1, no_marketing_email: 1 };
+    expect(bulkPreviewSentence({ ...one, reentry: "after_end" })).toBe(
+      "1 contact. 1 is already in this workflow and will be skipped. 1 has not agreed to marketing texts: their texts will not be sent. 1 has not agreed to marketing emails: their marketing emails will not be sent.",
+    );
+    expect(bulkPreviewSentence({ ...one, reentry: "never" })).toMatch(/^1 contact\. 1 has been in this workflow before and will be skipped\./);
+    expect(bulkPreviewSentence({ ...one, reentry: "queue" })).toMatch(/^1 contact\. 1 is already in this workflow; it will start again when its current run ends\./);
+    expect(bulkPreviewSentence({ total: 10_001, already_in: 0, no_marketing_sms: 0, no_marketing_email: 0, reentry: "after_end" })).toBe("10,001 contacts. Pick 10,000 contacts or fewer.");
+    expect(bulkPreviewSentence({ total: 0, already_in: 0, no_marketing_sms: 0, no_marketing_email: 0, reentry: "after_end" })).toBe("No contacts match.");
   });
   test("a trigger's summary names its values in words", () => {
     expect(triggerSummary({ id: "t_stage001", kind: "opportunity.stage_entered", params: { stage_kind: "won" } })).toBe("Deal entered a stage: Won");

@@ -1,9 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, type Request, test } from "@playwright/test";
 import { splitPath, splitSeed } from "../../src/lib/automation/split";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
 import {
-  addContact, createClientAsAdmin, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, matchEvents, seedBulkList, seedFailedRuns, seedLiveRun, seedPublishedWorkflow,
+  addContact, countBulkAdds, createClientAsAdmin, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, matchEvents, seedBulkList, seedFailedRuns, seedLiveRun, seedPublishedWorkflow,
   seedSplitLines, seedStepResults, seedWorkflowRuns, tagContact,
 } from "./users";
 
@@ -952,6 +952,18 @@ test.describe.serial("workflows", () => {
     await add.getByLabel("Contacts per batch").fill("2");
     await add.getByLabel("Every", { exact: true }).fill("1");
     await add.getByLabel("Minutes, hours or days").selectOption({ label: "days" });
+    // Enter in a field never starts it (I2): only the Start button does. A start would post a server action at once.
+    const posted: string[] = [];
+    const onRequest = (request: Request) => {
+      if (request.method() === "POST" && request.headers()["next-action"]) posted.push(request.url());
+    };
+    page.on("request", onRequest);
+    await add.getByLabel("Contacts per batch").press("Enter");
+    await add.getByLabel("Every", { exact: true }).press("Enter");
+    await page.waitForTimeout(1_000); // the request an Enter set off would have been sent by now
+    page.off("request", onRequest);
+    expect(posted).toEqual([]);
+    expect(await countBulkAdds(reviewId)).toBe(0);
     await add.getByRole("button", { name: "Start", exact: true }).click();
     await expect(add.getByText("Adding 5 contacts: 2 now, then 2 every 1 day. The run log shows how far it has got.", { exact: true })).toBeVisible();
     expect(page.url()).not.toMatch(/segment|filter|ids/);

@@ -93,9 +93,8 @@ function when(ms: number, zone: string, from: number): string {
   return `${day} ${parts.hour}:${parts.minute} ${parts.dayPeriod} ${zone}`;
 }
 
-// The test's clock through a recurring wait: the next chosen day at its time in `zone`, strictly after `after`. ponytail: the live run asks
-// private.next_fire, which moves a time the clocks skip to the moment they change (wallClockToIso moves it by the gap), so on those nights
-// the test's clock can differ from the run's by the gap; the words are the same.
+// The test's clock through a recurring wait: the next chosen day at its time in `zone`, strictly after `after`. The live run asks
+// private.next_fire, which reads a time the clocks skip as the moment they change, as wallClockToIso does (ruling EN80).
 function nextRecurring(w: { weekdays?: number[]; month_days?: number[]; at: string }, zone: string, after: number): number {
   try {
     const today = localDate(new Date(after), zone);

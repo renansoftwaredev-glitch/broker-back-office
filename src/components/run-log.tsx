@@ -283,8 +283,8 @@ export function BulkAdds({ rows, canManage }: { rows: BulkRow[]; canManage: bool
         Bulk adds
       </h2>
       <p className="meta">
-        Skipped: already in this workflow, or could not start (the workflow was turned off, or the contact was deleted). Turning the workflow
-        off stops the batches still waiting.
+        Skipped: already in this workflow, the workflow was turned off or no longer starts by hand, or the contact was deleted. Turning the
+        workflow off stops the batches still waiting.
       </p>
       <p ref={noticeRef} tabIndex={-1} aria-live="polite" className="min-h-5 text-sm font-medium outline-offset-2">
         {notice}

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(46);
+select plan(55);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -51,12 +51,12 @@ set local engine.bulk = off;
 insert into segments (client_id, name, filter)
   select id, 'Last year', '{"all": [{"field": "tags", "op": "contains", "value": "last-year"}]}' from clients where name = 'A';
 
--- a published workflow of A: on, with the trigger kinds and subject given
-create function pg_temp.wf(p_name text, p_kinds text[], p_subject text default 'contact') returns bigint
+-- a published workflow of A: on, with the trigger kinds, subject and re-entry rule given
+create function pg_temp.wf(p_name text, p_kinds text[], p_subject text default 'contact', p_reentry text default 'after_end') returns bigint
 language plpgsql as $$
 declare
   v_client bigint := (select id from clients where name = 'A');
-  v_def jsonb := jsonb_build_object('schema', 1, 'settings', jsonb_build_object('subject', p_subject, 'reentry', 'after_end'), 'goals', '[]'::jsonb,
+  v_def jsonb := jsonb_build_object('schema', 1, 'settings', jsonb_build_object('subject', p_subject, 'reentry', p_reentry), 'goals', '[]'::jsonb,
                                     'triggers', (select jsonb_agg(jsonb_build_object('id', 't_trig' || lpad(i::text, 4, '0'), 'kind', k, 'params', '{}'::jsonb))
                                                  from unnest(p_kinds) with ordinality as t (k, i)),
                                     'nodes', '[{"id": "n_exit0001", "type": "exit"}]'::jsonb);
@@ -78,15 +78,20 @@ select
   pg_temp.wf('wm', '{manual,contact.created}') as wm,
   pg_temp.wf('wx', '{contact.created}') as wx,
   pg_temp.wf('wd', '{manual}', 'opportunity') as wd,
+  pg_temp.wf('wn', '{manual}', 'contact', 'never') as wn,
+  pg_temp.wf('wq', '{manual}', 'contact', 'queue') as wq,
   jsonb_build_object('segment_id', (select id from segments)) as sel,
   '{"filter": {"all": [{"field": "tags", "op": "contains", "value": "big"}]}}'::jsonb as big,
   pg_temp.k('kc') as kc, -- C's contact: no member of agency 1 can read it
   null::bigint as j, null::bigint as j2, null::bigint as j3;
 grant select on fx to authenticated;
--- k1 is already in a live run of wm
-insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, node_id, next_run_at)
-  select w.client_id, w.id, w.current_version_id, pg_temp.k('k1'), 'contact', pg_temp.k('k1'), 'n_exit0001', now() + interval '1 day'
-  from workflows w where w.id = (select wm from fx);
+-- k1 is already in a live run of wm, and k5's run of wm has ended. For the re-entry modes (I1): wn ("never") has k3's ended run and k4's
+-- live one; wq ("queue") has k1's live run.
+insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, node_id, next_run_at, status, ended_at)
+  select w.client_id, w.id, w.current_version_id, pg_temp.k(v.k), 'contact', pg_temp.k(v.k), 'n_exit0001', now() + interval '1 day', v.s,
+         case when v.s = 'completed' then now() end
+  from (values ('wm', 'k1', 'active'), ('wm', 'k5', 'completed'), ('wn', 'k3', 'completed'), ('wn', 'k4', 'active'), ('wq', 'k1', 'active')) v (w, k, s)
+  join workflows w on w.name = v.w;
 -- consents: k2 agreed to marketing texts. For the id selection: k6 agreed, then took it back (the newest row wins); k7 has two rows at
 -- the same time, the higher id agreeing (the tie goes to the highest id); k8 has none (not agreed); k6 also agreed to marketing email.
 insert into consents (client_id, contact_id, channel, purpose, status, captured_at)
@@ -100,6 +105,12 @@ set local role authenticated;
 select throws_ok($$select enrollment_job_create((select wm from fx), (select sel from fx), 'Last year', null, null, null)$$, 'CR007', null, 'staff cannot start a bulk add');
 select is((select row(total, already_in, no_marketing_sms)::text from enrollment_job_preview((select wm from fx), (select sel from fx))), '(5,1,4)',
   'the preview counts who is already in and who has no marketing text consent');
+select is((select row(already_in, reentry)::text from enrollment_job_preview((select wm from fx), (select sel from fx))), '(1,after_end)',
+  'after the last run ends: only a live run holds a contact back (k5''s ended run does not)');
+select is((select row(already_in, reentry)::text from enrollment_job_preview((select wn from fx), (select sel from fx))), '(2,never)',
+  'never: every earlier run holds a contact back, ended ones too (k3 and k4)');
+select is((select row(already_in, reentry)::text from enrollment_job_preview((select wq from fx), (select sel from fx))), '(1,queue)',
+  'queue: a live run (k1), which the preview reports as queued, not skipped');
 select is((select row(total, no_marketing_sms, no_marketing_email)::text
            from enrollment_job_preview((select wm from fx), jsonb_build_object('ids', jsonb_build_array(pg_temp.k('k6'), pg_temp.k('k7'), pg_temp.k('k8'))))),
   '(3,2,2)', 'consent is the latest row: newest time, then highest id; a contact with no row has not agreed');
@@ -208,6 +219,13 @@ set local role authenticated;
 select is((select row(pending, started, skipped, next_at)::text from enrollment_job_status((select j2 from fx))), '(0,2,2,)',
   'and the status adds up: 2 started + 2 skipped + 0 waiting = 4');
 
+-- ---------------------------------------------------------------- an owner without MFA (aal1) is refused by all four (M7)
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
+select throws_ok($$select enrollment_job_preview((select wm from fx), (select sel from fx))$$, '42501', null, 'aal1: no preview');
+select throws_ok($$select enrollment_job_create((select wm from fx), (select sel from fx), 'Last year', null, null, null)$$, '42501', null, 'aal1: no add');
+select throws_ok($$select enrollment_job_cancel((select j2 from fx))$$, '42501', null, 'aal1: no cancel');
+select throws_ok($$select enrollment_job_status((select j2 from fx))$$, '42501', null, 'aal1: no status');
+
 -- ---------------------------------------------------------------- another agency, and the API
 set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 select is((select count(*) from enrollment_jobs), 0::bigint, 'another agency sees no job');
@@ -224,6 +242,12 @@ select is((select count(*) from pg_proc p
 select is((select count(*) from pg_proc p where p.proname = 'enrollment_job_contacts' and p.pronamespace = 'private'::regnamespace
              and not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('service_role', p.oid, 'execute')),
   1::bigint, 'the selection helper is called by the definers only');
+
+-- EN80: one daylight-saving rule. The engine's helper reads a time the clocks skip as the moment they change, and a time that happens twice as
+-- its first occurrence; src/lib/time.ts wallClockToIso (which reads a bulk add's set time) is pinned to these same instants in
+-- tests/unit/time.test.ts.
+select is(private.local_instant('2027-03-14 02:30', 'America/Chicago'), '2027-03-14 08:00+00'::timestamptz, 'a skipped 2:30 is 3:00, when the clocks change');
+select is(private.local_instant('2026-11-01 01:30', 'America/New_York'), '2026-11-01 05:30+00'::timestamptz, 'a repeated 1:30 is its first occurrence');
 
 select * from finish();
 rollback;

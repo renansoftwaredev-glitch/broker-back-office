@@ -1938,7 +1938,7 @@ isOneToOne: false
                            },
 "enrollment_job_preview":
 { Args: { "p_selection": Json,"p_workflow_id": number }; Returns: {
-              "already_in": number,"no_marketing_email": number,"no_marketing_sms": number,"total": number
+              "already_in": number,"no_marketing_email": number,"no_marketing_sms": number,"reentry": string,"total": number
             }[]
                            },
 "enrollment_job_status":

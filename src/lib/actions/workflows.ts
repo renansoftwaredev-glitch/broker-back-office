@@ -14,6 +14,7 @@ import { describeNames } from "@/lib/automation/registry";
 import { type GateDecision, simulateRun, type TestStep } from "@/lib/automation/test-run";
 import { STATUS_ONLY_REFUSED } from "@/lib/connectors/webhooks/spec";
 import { contactName } from "@/lib/format";
+import { stripSensitive } from "@/lib/funding/sensitive";
 import { describeFilter } from "@/lib/packs/describe";
 import { segmentFilterSchema } from "@/lib/segments/schema";
 import { wallClockToIso } from "@/lib/time";
@@ -394,7 +395,8 @@ const bulkSelection = z.union([
   z.strictObject({ ids: z.array(recordId("Choose a contact")).min(1, "Choose at least one contact").max(BULK_LIMIT, CODE_MESSAGES.WF005!) }),
 ]);
 export type BulkSelection = z.input<typeof bulkSelection>;
-export type BulkPreview = { total: number; already_in: number; no_marketing_sms: number; no_marketing_email: number };
+// `reentry`: the live version's re-entry rule, which decides how `already_in` was counted and how it is worded (I1)
+export type BulkPreview = { total: number; already_in: number; no_marketing_sms: number; no_marketing_email: number; reentry: string };
 
 const BATCH_SIZE = "Use 1 to 1,000 contacts per batch.";
 const TOO_CLOSE = "Leave at least 5 minutes between batches.";
@@ -414,13 +416,25 @@ export type BulkBatch = z.input<typeof bulkBatch>;
 // what <input type="datetime-local"> holds: a wall-clock time, read in the client's zone on the server
 const wallClock = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "Enter a date and time.");
 
+// An SSN or card number is removed (M9); the rest is kept as written, to at most 100 characters (the database counts characters, not
+// UTF-16 units).
 const clipLabel = (text: string) => {
-  const chars = Array.from(text.trim()); // the database counts characters, not UTF-16 units
+  const chars = Array.from(stripSensitive(text.trim()).text);
   return chars.length > LABEL_MAX ? `${chars.slice(0, LABEL_MAX - 1).join("")}…` : chars.join("");
 };
 
-// The words the run log shows for a selection: the saved list's name, the conditions, or how many contacts were chosen. Never contact data.
-async function selectionLabel(supabase: Supabase, clientId: number, selection: z.output<typeof bulkSelection>): Promise<string> {
+async function countSelection(supabase: Supabase, workflow: number, selection: z.output<typeof bulkSelection>): Promise<BulkPreview> {
+  const { data: rows, error } = await supabase.rpc("enrollment_job_preview", { p_workflow_id: workflow, p_selection: selection as Json });
+  if (error) throw dbFailure(error, "count the contacts");
+  const row = rows?.[0];
+  if (!row) throw fail("Could not count the contacts. Please try again.");
+  return row;
+}
+
+// The words the run log shows for a selection: the saved list's name, the conditions in words, or how many of the chosen contacts are this
+// client's (M6: the database's count, as the job's total will be; an id of another client or of a contact that is gone is not counted).
+// A condition's value is shown as typed (it is in the saved filter already), except an SSN or card number (clipLabel).
+async function selectionLabel(supabase: Supabase, clientId: number, workflow: number, selection: z.output<typeof bulkSelection>): Promise<string> {
   if ("segment_id" in selection) {
     const { data, error } = await supabase.from("segments").select("name").eq("client_id", clientId).eq("id", selection.segment_id).maybeSingle();
     if (error) throw dbFailure(error, "load the saved list");
@@ -432,19 +446,16 @@ async function selectionLabel(supabase: Supabase, clientId: number, selection: z
     if (error) throw dbFailure(error, "load the custom fields");
     return clipLabel(`Everyone who matches: ${describeFilter(selection.filter, new Map((data ?? []).map((f) => [f.key, f.label])))}`);
   }
-  return `${selection.ids.length} chosen ${selection.ids.length === 1 ? "contact" : "contacts"}`;
+  const { total } = await countSelection(supabase, workflow, selection);
+  return `${total} chosen ${total === 1 ? "contact" : "contacts"}`;
 }
 
-// Any member who reaches the client: who the selection holds, who is already in this workflow (re-entry skips them), and who has not
-// agreed to marketing texts or emails (the send gate holds those messages; the preview only says so).
+// Any member who reaches the client: who the selection holds, who is already in this workflow (counted and worded by its re-entry rule),
+// and who has not agreed to marketing texts or emails (the send gate holds those messages; the preview only says so).
 export async function previewBulkAdd(input: { workflow_id: number; selection: BulkSelection }): Promise<ActionResult<BulkPreview>> {
   return attempt(async () => {
     const { data, supabase } = await begin(z.object({ workflow_id: workflowId, selection: bulkSelection }), input);
-    const { data: rows, error } = await supabase.rpc("enrollment_job_preview", { p_workflow_id: data.workflow_id, p_selection: data.selection as Json });
-    if (error) throw dbFailure(error, "count the contacts");
-    const row = rows?.[0];
-    if (!row) throw fail("Could not count the contacts. Please try again.");
-    return { ok: true, data: row };
+    return { ok: true, data: await countSelection(supabase, data.workflow_id, data.selection) };
   });
 }
 
@@ -475,7 +486,7 @@ export async function startBulkAdd(input: {
     const { data: id, error: createError } = await supabase.rpc("enrollment_job_create", {
       p_workflow_id: data.workflow_id,
       p_selection: selection as Json,
-      p_selection_label: await selectionLabel(supabase, workflow.client_id, selection),
+      p_selection_label: await selectionLabel(supabase, workflow.client_id, data.workflow_id, selection),
       p_start_at: startAt as string,
       p_batch_size: (data.batch?.size ?? null) as number,
       p_every_minutes: (data.batch ? data.batch.every * UNIT_MINUTES[data.batch.unit] : null) as number,

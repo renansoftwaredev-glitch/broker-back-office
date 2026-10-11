@@ -577,10 +577,11 @@ async function at(now: Date, run: () => Promise<void>) {
   }
 }
 
-test("a bulk add at a set time reads it in the client's zone, a time in the spring-forward gap moving on, and spreads 50 a day", async () => {
+test("a bulk add at a set time reads it in the client's zone, a time in the spring-forward gap as the change, and spreads 50 a day", async () => {
   await at(NOW_77, async () => {
     bulkReads();
-    // 2:30 AM on 2027-03-14 never happens in Chicago (clocks go from 2:00 to 3:00): it moves on by the gap, to 3:30 CDT (Task 74's rule)
+    // 2:30 AM on 2027-03-14 never happens in Chicago (clocks go from 2:00 to 3:00): it is 3:00 CDT, the moment they change, the engine's
+    // rule (private.local_instant, ruling EN80)
     expect(await startBulkAdd({ workflow_id: 5, selection: { segment_id: 3 }, at: "2027-03-14T02:30", batch: { size: 50, every: 1, unit: "days" } })).toEqual({
       ok: true,
       data: { id: 42, total: 312 },
@@ -589,7 +590,7 @@ test("a bulk add at a set time reads it in the client's zone, a time in the spri
       p_workflow_id: 5,
       p_selection: { segment_id: 3 },
       p_selection_label: "Last year",
-      p_start_at: "2027-03-14T08:30:00.000Z",
+      p_start_at: "2027-03-14T08:00:00.000Z",
       p_batch_size: 50,
       p_every_minutes: 1440,
     });
@@ -601,16 +602,28 @@ test("a bulk add at a set time reads it in the client's zone, a time in the spri
   });
 });
 
-test("a filter is named by its conditions, and chosen contacts by their count", async () => {
+test("a filter is named by its conditions with sensitive numbers removed, and chosen contacts by how many are this client's", async () => {
   bulkReads();
-  fake.ok("field_definitions.select", [{ key: "plan", label: "Service plan" }]);
-  const filter = { all: [{ field: "tags", op: "contains" as const, value: "vip" }, { field: "custom.plan", op: "eq" as const, value: "Gold" }] };
+  fake.ok("field_definitions.select", [{ key: "plan", label: "Service plan" }, { key: "ref", label: "Reference" }]);
+  const filter = {
+    all: [
+      { field: "tags", op: "contains" as const, value: "vip" },
+      { field: "custom.plan", op: "eq" as const, value: "Gold" },
+      { field: "custom.ref", op: "eq" as const, value: "123-45-6789" },
+    ],
+  };
   expect(await startBulkAdd({ workflow_id: 5, selection: { filter }, at: null, batch: null })).toMatchObject({ ok: true });
-  expect(fake.one("rpc.enrollment_job_create").payload).toMatchObject({ p_selection: { filter }, p_selection_label: "Everyone who matches: Tags include vip and Service plan is Gold" });
+  expect(fake.one("rpc.enrollment_job_create").payload).toMatchObject({
+    p_selection: { filter },
+    p_selection_label: "Everyone who matches: Tags include vip and Service plan is Gold and Reference is [removed]", // M9
+  });
+  // M6: 3 ids sent, one of them another client's (or gone): the label counts the 2 the database resolves, as the job's total will
   fake.reset();
   bulkReads();
-  expect(await startBulkAdd({ workflow_id: 5, selection: { ids: [3, 4, 3] }, at: null, batch: null })).toMatchObject({ ok: true });
-  expect(fake.one("rpc.enrollment_job_create").payload).toMatchObject({ p_selection: { ids: [3, 4] }, p_selection_label: "2 chosen contacts" });
+  fake.ok("rpc.enrollment_job_preview", [{ total: 2, already_in: 0, no_marketing_sms: 0, no_marketing_email: 0, reentry: "after_end" }]);
+  expect(await startBulkAdd({ workflow_id: 5, selection: { ids: [3, 4, 3, 99] }, at: null, batch: null })).toMatchObject({ ok: true });
+  expect(fake.one("rpc.enrollment_job_preview").payload).toEqual({ p_workflow_id: 5, p_selection: { ids: [3, 4, 99] } });
+  expect(fake.one("rpc.enrollment_job_create").payload).toMatchObject({ p_selection: { ids: [3, 4, 99] }, p_selection_label: "2 chosen contacts" });
 });
 
 test("a bulk add refuses a past or far time and a gap outside 5 minutes to 7 days at the field, and staff, before the database", async () => {
@@ -652,8 +665,11 @@ test("the database's refusals of a bulk add read in plain words", async () => {
 });
 
 test("the preview sends the selection in the request body, and Cancel the rest is for owners and admins", async () => {
-  fake.ok("rpc.enrollment_job_preview", [{ total: 312, already_in: 40, no_marketing_sms: 25, no_marketing_email: 30 }]);
-  expect(await previewBulkAdd({ workflow_id: 5, selection: { segment_id: 3 } })).toEqual({ ok: true, data: { total: 312, already_in: 40, no_marketing_sms: 25, no_marketing_email: 30 } });
+  fake.ok("rpc.enrollment_job_preview", [{ total: 312, already_in: 40, no_marketing_sms: 25, no_marketing_email: 30, reentry: "queue" }]);
+  expect(await previewBulkAdd({ workflow_id: 5, selection: { segment_id: 3 } })).toEqual({
+    ok: true,
+    data: { total: 312, already_in: 40, no_marketing_sms: 25, no_marketing_email: 30, reentry: "queue" },
+  });
   expect(fake.one("rpc.enrollment_job_preview").payload).toEqual({ p_workflow_id: 5, p_selection: { segment_id: 3 } });
   expect(await previewBulkAdd({ workflow_id: 5, selection: { segment_id: 3, ids: [1] } as never })).toMatchObject({ ok: false });
 

@@ -1011,6 +1011,13 @@ export async function seedBulkList(clientId: number, name: string, n: number, ag
   return contacts.map((c) => c.id);
 }
 
+// How many bulk adds a workflow has (Task 77), as the database holds them.
+export async function countBulkAdds(workflowId: number): Promise<number> {
+  const { count, error } = await adminClient().from("enrollment_jobs").select("id", { count: "exact", head: true }).eq("workflow_id", workflowId);
+  if (error) throw new Error(`could not count the bulk adds: ${error.code}`);
+  return count ?? 0;
+}
+
 // A live run of a published workflow for a contact, waiting a day at its first step (never due during a run). Removed with the client.
 export async function seedLiveRun(workflowId: number, contactId: number): Promise<void> {
   const admin = adminClient();

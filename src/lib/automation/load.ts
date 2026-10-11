@@ -315,7 +315,7 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
     row(
       await supabase
         .from("workflows")
-        .select("id, name, draft, enabled, enabled_at, current_version_id")
+        .select("id, name, draft, enabled, enabled_at, current_version_id, trigger_kinds")
         .eq("client_id", clientId)
         .eq("id", workflowId)
         .is("deleted_at", null)
@@ -485,7 +485,8 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
   return {
     workflow: { id: workflow.id, name: workflow.name, enabled: workflow.enabled },
     canManage: powers.admin,
-    // EN75: a workflow turned off, or off and on, since a bulk add was made starts none of its remaining batches; the list says so
+    // EN75: a workflow turned off, or off and on, since a bulk add was made, or no longer started by hand, starts none of its remaining
+    // batches; the list says so
     bulk: jobs.map((job, i): BulkRow => {
       const status = statuses[i]!;
       const { state, stopped } = bulkState(job, status.pending, workflow);
@@ -498,7 +499,8 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
         waiting: status.pending,
         next: status.pending > 0 && !stopped && status.next_at ? when(status.next_at) : "—",
         state,
-        canCancel: powers.admin && job.cancelled_at === null && status.pending > 0,
+        // a repeat cancel is allowed: an event a matcher round held during the first one, and gave back, can still be stopped (M4)
+        canCancel: powers.admin && status.pending > 0,
       };
     }),
     versions: versions.map((v) => v.version),

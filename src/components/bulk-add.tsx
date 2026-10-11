@@ -4,14 +4,16 @@ import { type FormEvent, useEffect, useRef, useState, useTransition } from "reac
 import { FilterRows } from "@/components/step-card";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
-import { type BulkBatch, type BulkPreview, type BulkSelection, previewBulkAdd, startBulkAdd } from "@/lib/actions/workflows";
+import { type BulkBatch, type BulkSelection, previewBulkAdd, startBulkAdd } from "@/lib/actions/workflows";
+import { bulkPreviewSentence } from "@/lib/automation/describe";
 import { formatCount } from "@/lib/format";
 import type { SegmentFilter } from "@/lib/segments/schema";
 
 // The builder's "Add contacts" (engine Task 77; GoHighLevel's bulk add to a workflow): who (a saved list, or everyone who matches contact
 // conditions), the preview in words before anything starts, when (now, or at a set time in the client's zone), and whether to spread them
 // out in batches. Owners and admins start it; staff see the preview only. The selection goes to the server in the request body, never in
-// an address. Start is disabled while the request runs, so a double click makes one bulk add; a refused Start keeps focus on Start.
+// an address. Only the Start button starts it (never Enter in a field: the form has no submit button and its submit does nothing). Start is
+// disabled while the request runs, so a double click makes one bulk add; a refused Start keeps focus on Start.
 
 const OFFLINE = "Could not reach the server. Check your connection and try again.";
 const EVERYONE = "everyone";
@@ -19,20 +21,6 @@ const UNITS = ["minutes", "hours", "days"] as const;
 const HOLD_MS = 400; // the preview waits this long after the last change (a typed value changes the filter on every key)
 
 const many = (n: number, one: string, more: string) => `${formatCount(n)} ${n === 1 ? one : more}`;
-
-/** The preview in one paragraph: "312 contacts. 40 are already in this workflow and will be skipped. 25 have not agreed to marketing
- *  texts: their texts will not be sent." */
-export function previewSentence(p: BulkPreview): string {
-  if (p.total === 0) return "No contacts match.";
-  const parts = [`${many(p.total, "contact", "contacts")}.`];
-  if (p.total > 10_000) parts.push("Pick 10,000 contacts or fewer.");
-  if (p.already_in) parts.push(`${formatCount(p.already_in)} ${p.already_in === 1 ? "is" : "are"} already in this workflow and will be skipped.`);
-  if (p.no_marketing_sms) parts.push(`${formatCount(p.no_marketing_sms)} ${p.no_marketing_sms === 1 ? "has" : "have"} not agreed to marketing texts: their texts will not be sent.`);
-  if (p.no_marketing_email) {
-    parts.push(`${formatCount(p.no_marketing_email)} ${p.no_marketing_email === 1 ? "has" : "have"} not agreed to marketing emails: their marketing emails will not be sent.`);
-  }
-  return parts.join(" ");
-}
 
 // "Adding 5 contacts: 2 now, then 2 every 1 day."
 function startedSentence(total: number, now: boolean, batch: BulkBatch | null): string {
@@ -70,7 +58,7 @@ export function BulkAdd({
     const timer = setTimeout(async () => {
       const result = await previewBulkAdd({ workflow_id: workflowId, selection: JSON.parse(selectionKey) as BulkSelection }).catch(() => ({ ok: false as const, error: OFFLINE }));
       if (!current) return;
-      setPreview(result.ok ? previewSentence(result.data) : "fieldErrors" in result && result.fieldErrors ? "Finish the conditions to see who they hold." : result.error);
+      setPreview(result.ok ? bulkPreviewSentence(result.data) : "fieldErrors" in result && result.fieldErrors ? "Finish the conditions to see who they hold." : result.error);
     }, HOLD_MS);
     return () => {
       current = false;
@@ -83,8 +71,7 @@ export function BulkAdd({
     if (error && !pending) startRef.current?.focus();
   }, [error, pending]);
 
-  function start(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function start() {
     if (pending) return;
     if (!selection) return setError("Choose who to add.");
     const batch = spread ? { size: Number(size), every: Number(every), unit } : null;
@@ -108,7 +95,7 @@ export function BulkAdd({
       {!startable ? (
         <p>Add the &apos;Started from a contact&apos; trigger and turn the workflow on first.</p>
       ) : (
-        <form method="post" aria-labelledby="bulk-title" noValidate onSubmit={start} className="flex min-w-0 flex-col gap-4">
+        <form method="post" aria-labelledby="bulk-title" noValidate onSubmit={(event: FormEvent<HTMLFormElement>) => event.preventDefault()} className="flex min-w-0 flex-col gap-4">
           <p className="meta">
             Start this workflow for a saved list or for everyone who matches, now, at a set time or a few at a time. Every message still checks
             consent and quiet hours when it is sent.
@@ -185,7 +172,7 @@ export function BulkAdd({
 
           {canManage ? (
             <div>
-              <Button ref={startRef} type="submit" disabled={pending}>
+              <Button ref={startRef} type="button" disabled={pending} onClick={start}>
                 Start
               </Button>
             </div>

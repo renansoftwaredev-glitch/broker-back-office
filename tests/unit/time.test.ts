@@ -20,8 +20,9 @@ describe("wallClockToIso", () => {
     expect(wallClockToIso("2026-03-08T03:30", NY)).toBe("2026-03-08T07:30:00.000Z"); // EDT
   });
 
-  it("moves a time that never happens ahead by the gap", () => {
-    expect(wallClockToIso("2026-03-08T02:30", NY)).toBe("2026-03-08T07:30:00.000Z"); // 3:30 EDT
+  // EN80: one rule with the engine (private.local_instant): a time the clocks skip is the moment they change
+  it("reads a time that never happens as the moment the clocks change", () => {
+    expect(wallClockToIso("2026-03-08T02:30", NY)).toBe("2026-03-08T07:00:00.000Z"); // 3:00 EDT
   });
 
   it("is right on both sides of the fall-back change (2026-11-01 02:00 -> 01:00)", () => {
@@ -40,8 +41,8 @@ describe("wallClockToIso", () => {
       expect(wallClockToIso("2026-03-29T01:30", BERLIN)).toBe("2026-03-29T00:30:00.000Z"); // CET, UTC+1
       expect(wallClockToIso("2026-03-29T03:30", BERLIN)).toBe("2026-03-29T01:30:00.000Z"); // CEST, UTC+2
     });
-    it("moves a time that never happens ahead by the gap", () => {
-      expect(wallClockToIso("2026-03-29T02:30", BERLIN)).toBe("2026-03-29T01:30:00.000Z"); // 03:30 CEST
+    it("reads a time that never happens as the moment the clocks change", () => {
+      expect(wallClockToIso("2026-03-29T02:30", BERLIN)).toBe("2026-03-29T01:00:00.000Z"); // 03:00 CEST
     });
     it("is right on both sides of the fall-back change (2026-10-25 03:00 -> 02:00)", () => {
       expect(wallClockToIso("2026-10-25T01:30", BERLIN)).toBe("2026-10-24T23:30:00.000Z"); // CEST
@@ -58,8 +59,8 @@ describe("wallClockToIso", () => {
       expect(wallClockToIso("2026-10-04T01:30", SYDNEY)).toBe("2026-10-03T15:30:00.000Z"); // AEST, UTC+10
       expect(wallClockToIso("2026-10-04T03:30", SYDNEY)).toBe("2026-10-03T16:30:00.000Z"); // AEDT, UTC+11
     });
-    it("moves a time that never happens ahead by the gap", () => {
-      expect(wallClockToIso("2026-10-04T02:30", SYDNEY)).toBe("2026-10-03T16:30:00.000Z"); // 03:30 AEDT
+    it("reads a time that never happens as the moment the clocks change", () => {
+      expect(wallClockToIso("2026-10-04T02:30", SYDNEY)).toBe("2026-10-03T16:00:00.000Z"); // 03:00 AEDT
     });
     it("is right on both sides of the fall-back change (2026-04-05 03:00 -> 02:00)", () => {
       expect(wallClockToIso("2026-04-05T01:30", SYDNEY)).toBe("2026-04-04T14:30:00.000Z"); // AEDT
@@ -68,6 +69,22 @@ describe("wallClockToIso", () => {
     it("reads a time that happens twice as its first occurrence", () => {
       expect(wallClockToIso("2026-04-05T02:30", SYDNEY)).toBe("2026-04-04T15:30:00.000Z"); // AEDT, before the change
     });
+  });
+
+  // EN80: the same instants private.local_instant gives for the same readings (read from the local database on 2026-10-11; the pgTAP file
+  // enrollment_jobs.test.sql pins the first two on the SQL side): a skipped time is the change, a repeated time its first occurrence.
+  it("agrees with the engine's private.local_instant in gaps and overlaps", () => {
+    const cases: [string, string, string][] = [
+      ["2027-03-14T02:30", "America/Chicago", "2027-03-14T08:00:00.000Z"], // a bulk add's set time in the spring-forward gap
+      ["2026-11-01T01:30", NY, "2026-11-01T05:30:00.000Z"], // fall back: the first 1:30 (EDT)
+      ["2026-03-08T02:30", NY, "2026-03-08T07:00:00.000Z"],
+      ["2026-03-29T02:30", "Europe/Berlin", "2026-03-29T01:00:00.000Z"],
+      ["2026-10-25T02:30", "Europe/Berlin", "2026-10-25T00:30:00.000Z"],
+      ["2026-10-04T02:30", "Australia/Sydney", "2026-10-03T16:00:00.000Z"],
+      ["2026-04-05T02:30", "Australia/Sydney", "2026-04-04T15:30:00.000Z"],
+      ["2026-10-04T02:15", "Australia/Lord_Howe", "2026-10-03T15:30:00.000Z"], // a half-hour gap: 2:00 to 2:30
+    ];
+    for (const [local, zone, instant] of cases) expect(wallClockToIso(local, zone), `${local} ${zone}`).toBe(instant);
   });
 
   it("round-trips with the display format", () => {
