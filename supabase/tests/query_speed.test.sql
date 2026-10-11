@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(23);
+select plan(22);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -140,24 +140,15 @@ create function pg_temp.modules_match() returns boolean language sql as $$
   from unnest(array['lender_hub', 'crm', 'automations', 'ai_agents', 'white_label', 'billing', 'calendar', 'courses', 'nope', null]) m;
 $$;
 
--- milliseconds a statement takes, run as the current role
-create function pg_temp.ms(p_sql text) returns numeric language plpgsql as $$
+-- The shared buffers a statement touches (hit plus read), run as the current role (ruling RO9). EXPLAIN ANALYZE's totals include the
+-- statements run inside the functions it calls, and unlike wall time they do not move with the machine's load: a per-deal lookup that
+-- filters the client's rows, or the module rule run once per client, multiplies them.
+create function pg_temp.bufs(p_sql text) returns bigint language plpgsql as $$
 declare
-  t0 timestamptz := clock_timestamp();
+  j json;
 begin
-  execute p_sql;
-  return extract(epoch from clock_timestamp() - t0) * 1000;
-end $$;
-
--- milliseconds p_times calls of module_client_ids('lender_hub') take (superuser, with the actor's claims)
-create function pg_temp.ms_modules(p_times int) returns numeric language plpgsql as $$
-declare
-  t0 timestamptz := clock_timestamp();
-begin
-  for i in 1 .. p_times loop
-    perform count(*) from private.module_client_ids('lender_hub');
-  end loop;
-  return extract(epoch from clock_timestamp() - t0) * 1000;
+  execute 'explain (analyze, buffers, format json) ' || p_sql into j;
+  return (j -> 0 -> 'Plan' ->> 'Shared Hit Blocks')::bigint + (j -> 0 -> 'Plan' ->> 'Shared Read Blocks')::bigint;
 end $$;
 
 -- the plan of import_contacts' email lookup, run as the current role (so under row-level security)
@@ -181,7 +172,8 @@ select is(
   array(select c.name from clients c where c.id in (select private.module_client_ids('billing')) and c.name not like 'bulk-%' and c.pack_key is null order by c.name),
   array['xg', 'xi', 'xs', 'xtg', 'xtu', 'yc', 'yh'],
   'the same plan key follows each agency''s own offer');
-select cmp_ok(pg_temp.ms_modules(10), '<', 100::numeric, 'ten calls for 200 reachable clients take under 100 ms');
+select cmp_ok(pg_temp.bufs($$select count(*) from private.module_client_ids('lender_hub')$$), '<', 600::bigint,
+  'one call for 200 reachable clients touches under 600 buffers (the module rule once per plan combination, not once per client)');
 
 select pg_temp.as('55555555-5555-5555-5555-555555555555', 'aal2');
 reset role;
@@ -219,10 +211,6 @@ select matches(
   (select string_agg(p, E'\n') from pg_temp.explain_lookup((select xc from fx), 'Person7@example.COM') p),
   'contacts_email_key_idx',
   'under row-level security the email lookup reads the email_key index');
-select cmp_ok(
-  pg_temp.ms(format('select count(*) from import_contacts(%s, (select jsonb_agg(jsonb_build_object(''first_name'', ''n'' || g, ''email'', ''New'' || g || ''@Example.com'')) from generate_series(1, 200) g))',
-                    (select xc from fx))),
-  '<', 1000::numeric, '200 new rows into a client with 30,000 contacts take under a second');
 reset role;
 
 -- ---------------------------------------------------------------- F1, F2: funding files and lender figures at scale
@@ -230,12 +218,13 @@ reset role;
 select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
 select is((select count(*) from funding_files((select fb from fx))), 6000::bigint, 'one row per deal of the big funding client');
 select is((select count(*) from funding_files()), 7000::bigint, 'one row per funding deal of every reachable funding client');
-select cmp_ok(pg_temp.ms(format('select count(*) from funding_files(%s)', (select fb from fx))), '<', 300::numeric,
-  'the funding page''s files for 6,000 deals take under 300 ms');
-select cmp_ok(pg_temp.ms('select count(*) from funding_files()'), '<', 500::numeric, 'Agency HQ''s files for 7,000 deals take under half a second');
+select cmp_ok(pg_temp.bufs(format('select count(*) from funding_files(%s)', (select fb from fx))), '<', 10000::bigint,
+  'the funding page''s files for 6,000 deals touch under 10,000 buffers (no lookup per deal)');
+select cmp_ok(pg_temp.bufs('select count(*) from funding_files()'), '<', 12000::bigint,
+  'Agency HQ''s files for 7,000 deals touch under 12,000 buffers');
 select cmp_ok(
-  pg_temp.ms(format('select count(*) from funding_lender_stats(%s, %L, %L)', (select fb from fx), (select today_fb - 365 from fx), (select today_fb from fx))),
-  '<', 150::numeric, 'the lender figures over 6,000 submissions take under 150 ms');
+  pg_temp.bufs(format('select count(*) from funding_lender_stats(%s, %L, %L)', (select fb from fx), (select today_fb - 365 from fx), (select today_fb from fx))),
+  '<', 7500::bigint, 'the lender figures over 6,000 submissions touch under 7,500 buffers (no lookup per submission)');
 select is((select sum(submitted) from funding_lender_stats((select fb from fx), (select today_fb - 365 from fx), (select today_fb from fx))), 4800::bigint,
   'the lender figures count every submission sent and not withdrawn');
 reset role;

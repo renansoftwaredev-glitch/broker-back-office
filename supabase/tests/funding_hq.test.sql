@@ -714,7 +714,8 @@ create function pg_temp.stats_diff() returns bigint language sql as $$
   from (select a from fx union all select b from fx union all select fake from fx) ids (c),
        (select today_a - 30, today_a from fx union all select '2000-01-01'::date, '2100-01-01'::date) p (f, t);
 $$;
--- the rows compared, so an equality over nothing cannot pass
+-- the rows compared (the reference's files, A's lenders and B's lenders, over all time), pinned for each caller so an equality over
+-- nothing cannot pass
 create function pg_temp.compared() returns bigint[] language sql as $$
   select array[(select count(*) from pg_temp.funding_files_v1()),
                (select count(*) from pg_temp.funding_lender_stats_v1((select a from fx), '2000-01-01', '2100-01-01')),
@@ -726,19 +727,19 @@ select is(pg_temp.compared(), array[7, 4, 2]::bigint[], 'owner: the reference re
 select is(pg_temp.files_diff(), 0::bigint, 'owner: funding_files answers the same rows as its previous body');
 select is(pg_temp.stats_diff(), 0::bigint, 'owner: funding_lender_stats answers the same rows as its previous body');
 select pg_temp.as('77777777-7777-7777-7777-777777777777', 'aal2');
-select is(pg_temp.files_diff() + pg_temp.stats_diff(), 0::bigint, 'admin: the same rows');
+select is(array[pg_temp.files_diff(), pg_temp.stats_diff()] || pg_temp.compared(), array[0, 0, 7, 4, 2]::bigint[], 'admin: the same rows (7 files, 4 and 2 lenders)');
 select pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2');
-select is(pg_temp.files_diff() + pg_temp.stats_diff(), 0::bigint, 'staff without the money grant: the same rows');
+select is(array[pg_temp.files_diff(), pg_temp.stats_diff()] || pg_temp.compared(), array[0, 0, 2, 4, 0]::bigint[], 'staff without the money grant: the same rows (A only: 2 files, 4 lenders)');
 select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
-select is(pg_temp.files_diff() + pg_temp.stats_diff(), 0::bigint, 'staff with the money grant: the same rows');
+select is(array[pg_temp.files_diff(), pg_temp.stats_diff()] || pg_temp.compared(), array[0, 0, 2, 4, 0]::bigint[], 'staff with the money grant: the same rows (A only: 2 files, 4 lenders)');
 select pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2');
-select is(pg_temp.files_diff() + pg_temp.stats_diff(), 0::bigint, 'owner of another agency: the same rows (none)');
+select is(array[pg_temp.files_diff(), pg_temp.stats_diff()] || pg_temp.compared(), array[0, 0, 0, 0, 0]::bigint[], 'owner of another agency: the same rows (none)');
 select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal1');
-select is(pg_temp.files_diff() + pg_temp.stats_diff(), 0::bigint, 'no MFA: the same rows (none)');
+select is(array[pg_temp.files_diff(), pg_temp.stats_diff()] || pg_temp.compared(), array[0, 0, 0, 0, 0]::bigint[], 'no MFA: the same rows (none)');
 reset role;
 update client_plans set internal = false, plan_key = 'complete', addons = '{}' where client_id = (select a from fx);
 select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
-select is(pg_temp.files_diff() + pg_temp.stats_diff(), 0::bigint, 'client A without the lender hub: the same rows');
+select is(array[pg_temp.files_diff(), pg_temp.stats_diff()] || pg_temp.compared(), array[0, 0, 7, 0, 2]::bigint[], 'client A without the lender hub: the same rows (its files stay, its lenders are hidden)');
 
 select * from finish();
 rollback;

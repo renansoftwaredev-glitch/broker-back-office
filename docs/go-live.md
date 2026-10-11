@@ -34,6 +34,8 @@ Work through the sections in order. Each step says how to check it.
    select id, client_id, value_cents from public.opportunities where value_cents > 100000000000;
    ```
 
+   **Before a production `db push` that includes `20261011050729_perf_contacts_email_key`**, check the size of the contacts table (`select count(*) from public.contacts;`). That migration adds a stored column, which rewrites the whole table while it holds a lock that blocks every read and write of contacts. Above about 1 million rows, run that `db push` in a maintenance window.
+
    **The funding branch's migrations reach staging only with Renan's go-ahead.** The staging project's `db push` of those migrations runs only after Renan says so, in a terminal linked to the staging project; no one runs it as a side step of other work.
 
    **After `db push` on a database that already has staff members**, open **Team** (`/agency/team`) as an owner. The same migration gave each existing staff member every client of their agency except the agency's own client (pack `ai-agency`, which holds your fees), so staff no longer reach that client. Check which clients each staff member now has, and change them with **Assign clients** where needed; give a staff member the agency's own client only if they should see it.
