@@ -447,11 +447,14 @@ async function runBranch(ctx: StepContext, node: Extract<WorkflowNode, { type: "
 // An A/B split (Task 75): one internal step that reads nothing. The path is a hash of the workflow, the step and the run's record
 // (split.ts), so a retry, a re-entry, a new version and a test run all take the same one, and a run moved onto a split whose paths changed
 // takes the path the new shape gives. It is applied once through engine_apply, with one branch line (held until the apply succeeds, so a
-// lost lease writes none). The line keeps the path's number only, like a branch's.
+// lost lease writes none). The line keeps the path's number and its id (EN72: the id stays with the path through renames and moves, and
+// the counts are kept by it), never a name. A split shares out contacts or deals; a run for the whole business would give every run one
+// path, so it stops here (publishing and run.ts refuse such a version first, EN74).
 async function runSplit(ctx: StepContext, node: Extract<WorkflowNode, { type: "split" }>) {
   const { run } = ctx;
+  if (run.subject_type === "client") return void (await stop(ctx, "failed", "SPLIT_NEEDS_RECORD"));
   const index = splitPath(node.paths.map((path) => path.percent), splitSeed(run.workflow_id, node.id, run.subject_type, run.subject_id));
-  line(ctx, "branch", null, { branch: index, split: true });
+  line(ctx, "branch", null, { branch: index, path: node.paths[index]?.id ?? null, split: true });
   await apply(ctx, NONE, { node_id: node.paths[index]?.nodes[0]?.id ?? nextNodeId(ctx.def, node.id) });
 }
 

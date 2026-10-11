@@ -95,6 +95,7 @@ function Editor({ clientId, data, initial }: { clientId: number; data: Data; ini
     counts,
     splits,
     errors,
+    announce: setAnnouncement,
     insert(list, index, node) {
       setNodes((nodes) => editList(nodes, list, (items) => [...items.slice(0, index), node, ...items.slice(index)]));
       focusNext.current = cardId(node.id);

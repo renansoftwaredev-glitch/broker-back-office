@@ -2146,7 +2146,7 @@ isOneToOne: false
                            },
 "workflow_split_counts":
 { Args: { "p_node_id": string,"p_workflow_id": number }; Returns: {
-              "path": number,"runs": number
+              "path_id": string,"runs": number
             }[]
                            },
 "workflow_step_counts":

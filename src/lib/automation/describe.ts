@@ -116,6 +116,7 @@ export const REASON_TEXT: Record<string, string> = {
   UNKNOWN_TRIGGER: "a condition names a trigger the workflow no longer has",
   CONDITION_EMPTY: "a condition has no value",
   SPLIT_TOTAL: "a split's paths do not add up to 100%",
+  SPLIT_NEEDS_RECORD: "a split needs contacts or deals to share out, and this workflow runs for the whole business",
 };
 
 // A reason in words, codes the engine builds from parts included: DB_<state> or a bare SQLSTATE (EN43), <PROVIDER>_TIMEOUT,
@@ -255,6 +256,7 @@ export type LogContext = {
   zone: string | null; // the zone times are shown in: the contact's, else the client's (the run log passes one); null for Eastern time
   zoneOf?: "contact" | "client"; // whose zone `zone` is (the contact's unless said)
   branchLabel?(nodeId: string, branch: number): string;
+  pathLabel?(nodeId: string, pathId: string): string | undefined; // a split's path by its id (EN72); undefined when the path is gone
 };
 
 // Holds the send gate decides: the message goes out at that time. Other holds try again then.
@@ -345,8 +347,13 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
     case "branch": {
       if (detail.branch === "else") return "No path matched: took Otherwise";
       const index = typeof detail.branch === "number" ? detail.branch : 0;
+      // an A/B split's line says so and names the path by its id, so a path renamed or moved since reads by the name it has now (Task 75, EN72)
+      if (detail.split === true && typeof detail.path === "string" && e.node_id && ctx.pathLabel) {
+        const name = ctx.pathLabel(e.node_id, detail.path);
+        return name === undefined ? "Split: took a path that was removed since" : `Split: took «${name}»`;
+      }
       const path = e.node_id && ctx.branchLabel ? `«${ctx.branchLabel(e.node_id, index)}»` : `path ${index + 1}`;
-      return detail.split === true ? `Split: took ${path}` : `Took ${path}`; // an A/B split's line says so (Task 75)
+      return detail.split === true ? `Split: took ${path}` : `Took ${path}`;
     }
     case "waiting": {
       const when = atTime(detail.until, ctx.zone, e.created_at, ctx.zoneOf);

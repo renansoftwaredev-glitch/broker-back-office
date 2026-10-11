@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(26);
+select plan(28);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -106,6 +106,18 @@ select is(pg_temp.log_lines((select run from logged where who = 'M')),
   || 'completed|{}|t',
   'one line per step in the normal log format, in order, all marked test, the member named on the start line only; a detail keeps only the known keys (no message text)');
 select is((select count(*) from workflow_run_counts((select a from fx))), 0::bigint, 'the counts on the list leave the test run out');
+
+-- an A/B split's line keeps the path's number, its id and the split mark (so the run log reads it as a live line); a path that is not an id, a split
+-- mark that is not true and any other key are dropped (Task 75, EN72)
+insert into logged select 'M-split', workflow_test_log((select w1 from fx), (select ka from fx),
+  '[{"node_id": "n_split001", "kind": "branch", "reason_code": null, "detail": {"branch": 1, "path": "p_longpath1", "split": true, "text": "Hi ka"}},
+    {"node_id": "n_split001", "kind": "branch", "reason_code": null, "detail": {"branch": 0, "path": "Wendy", "split": "yes"}}]'::jsonb);
+select is(pg_temp.log_lines((select run from logged where who = 'M-split')),
+  'started|{}|t|t,'
+  || 'branch|n_split001|{"path": "p_longpath1", "split": true, "branch": 1}|t,'
+  || 'branch|n_split001|{"branch": 0}|t',
+  'a split line keeps the path number, its id and the split mark; anything else in a detail is dropped');
+select is((select count(*) from workflow_split_counts((select w1 from fx), 'n_split001')), 0::bigint, 'and the split line of a test run is never counted');
 
 select throws_ok($$select workflow_test_log((select w1 from fx), (select kc from fx), pg_temp.steps())$$, '23503', null,
   'a contact of another client is refused');

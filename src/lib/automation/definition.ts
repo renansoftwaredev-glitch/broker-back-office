@@ -6,7 +6,7 @@ import { type SegmentFilter, segmentFilterSchema } from "@/lib/segments/schema";
 import { actionSpec, triggerSpec } from "./catalog";
 import { type BranchWhen, branchWhenSchema } from "./conditions";
 import { SUBJECT_TYPES, type SubjectType } from "./registry";
-import { SPLIT_PATHS } from "./split";
+import { fnv1a, SPLIT_PATHS } from "./split";
 
 // Spec section 3 and the amendments [A].
 export const LIMITS = { steps: 100, branches: 10, depth: 5, goals: 5, triggers: 10, waitDefaultDays: 90, waitMaxDays: 365, gotoDefault: 3, gotoMax: 20 } as const;
@@ -38,7 +38,9 @@ export type WorkflowNode =
   | { id: string; type: "if_else"; branches: { label: string; when: BranchWhen; nodes: WorkflowNode[] }[]; else: WorkflowNode[] } // when: Task 73's sets
   // Task 75: the A/B split. A contact takes one path, by a hash of the workflow, step and contact (split.ts); the percents add up to 100
   // (a publish check, SPLIT_TOTAL, so a draft that is part way there still saves). At most SPLIT_PATHS.max paths, below LIMITS.branches.
-  | { id: string; type: "split"; paths: { label: string; percent: number; nodes: WorkflowNode[] }[] }
+  // Each path has an id of its own (EN72) that stays with it when it is renamed or moved: the history names the path taken by it and the
+  // counts are kept by it. An older draft's paths have none: parseDefinition gives each one, made from the step's id and the path's place.
+  | { id: string; type: "split"; paths: { id: string; label: string; percent: number; nodes: WorkflowNode[] }[] }
   | { id: string; type: "go_to"; target: string; max: number }
   | { id: string; type: "exit" }
   | { id: string; type: "approval"; approver: { role: "owner_or_admin" } | { user_id: string }; reviews: string[]; timeout_hours: number; on_timeout: WorkflowNode[] };
@@ -84,6 +86,8 @@ const onFailSchema: z.ZodType<OnFail> = z.discriminatedUnion("mode", [
 
 const maxMinutes = LIMITS.waitMaxDays * 24 * 60;
 const PATH_NAME_MAX = 40;
+const PATH_ID_WORDS = "A path id is p_ and 6 to 16 lowercase letters or digits";
+const pathId = z.string(PATH_ID_WORDS).regex(/^p_[a-z0-9]{6,16}$/, PATH_ID_WORDS);
 const PERCENT_WORDS = "Use a whole percent from 1 to 99";
 /** A time of day, "HH:MM" (a recurring wait's `at`; the builder's time field). */
 export const TIME_OF_DAY = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -178,6 +182,7 @@ const nodeSchema: z.ZodType<WorkflowNode> = z.discriminatedUnion("type", [
     paths: z
       .array(
         z.strictObject({
+          id: pathId.default(""), // "" (none given) is filled in by parseDefinition
           label: z.string().max(PATH_NAME_MAX, `A path name can have at most ${PATH_NAME_MAX} characters`).refine((label) => label.trim() !== "", "Name each path"),
           percent: z.number(PERCENT_WORDS).int(PERCENT_WORDS).min(1, PERCENT_WORDS).max(99, PERCENT_WORDS),
           get nodes(): z.ZodType<WorkflowNode[]> {
@@ -274,6 +279,8 @@ const ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 const randomId = (prefix: string, random: () => number) => prefix + Array.from({ length: 10 }, () => ID_ALPHABET[Math.floor(random() * ID_ALPHABET.length) % ID_ALPHABET.length]).join("");
 export const newNodeId = (random: () => number = Math.random): string => randomId("n_", random);
 export const newTriggerId = (random: () => number = Math.random): string => randomId("t_", random);
+/** A split path's id (EN72). */
+export const newPathId = (random: () => number = Math.random): string => randomId("p_", random);
 
 // ---- parseDefinition
 
@@ -294,6 +301,17 @@ function idAt(raw: unknown, path: PropertyKey[]): string | null {
   return found;
 }
 
+// An older draft's split paths have no id: each gets one made from its step's id and its place, so every read of the same draft gives the
+// same ids, and the builder saves them with the draft from then on.
+function fillPathIds(def: WorkflowDefinition) {
+  for (const { node } of walkNodes(def)) {
+    if (node.type !== "split") continue;
+    node.paths.forEach((path, i) => {
+      if (path.id === "") path.id = `p_${fnv1a(`${node.id}:${i}`).toString(36).padStart(7, "0")}`;
+    });
+  }
+}
+
 function duplicateIds(def: WorkflowDefinition): PublishError[] {
   const seen = new Set<string>();
   const errors: PublishError[] = [];
@@ -301,6 +319,10 @@ function duplicateIds(def: WorkflowDefinition): PublishError[] {
   for (const { id, what } of ids) {
     if (seen.has(id)) errors.push({ nodeId: id, code: "DUPLICATE_ID", message: `Two ${what} share the same id.` });
     else seen.add(id);
+  }
+  // a path is named within its split
+  for (const { node } of walkNodes(def)) {
+    if (node.type === "split" && new Set(node.paths.map((path) => path.id)).size < node.paths.length) errors.push({ nodeId: node.id, code: "DUPLICATE_ID", message: "Two paths share the same id." });
   }
   return errors;
 }
@@ -353,6 +375,7 @@ export function parseDefinition(raw: unknown, mode: "draft" | "strict"): { ok: t
       }));
       return { ok: false, errors };
     }
+    fillPathIds(parsed.data);
     const errors = [...duplicateIds(parsed.data), ...(mode === "strict" ? strictErrors(parsed.data) : [])];
     return errors.length ? { ok: false, errors: errors.slice(0, MAX_ERRORS) } : { ok: true, def: parsed.data };
   } catch (error) {

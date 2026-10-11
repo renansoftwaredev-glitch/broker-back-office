@@ -172,6 +172,14 @@ describe("describeEvent", () => {
     // an A/B split (Task 75): the line says it was a split and which path
     expect(describeEvent(event({ kind: "branch", detail: { branch: 1, split: true } }), { ...ctx, branchLabel: (_id, i) => ["Short email", "Long email"][i]! })).toBe("Split: took «Long email»");
     expect(describeEvent(event({ kind: "branch", detail: { branch: 0, split: true } }), ctx)).toBe("Split: took path 1");
+    // EN72: the line names the path by its id, so a path renamed or moved since is read by the name it has now; one removed says so
+    const names: Record<string, string> = { p_shortpath: "Short email (new)", p_longpath1: "Long email" };
+    const named = { ...ctx, pathLabel: (_node: string, path: string) => names[path], branchLabel: () => "WRONG: by place" };
+    expect(describeEvent(event({ kind: "branch", detail: { branch: 0, path: "p_shortpath", split: true } }), named)).toBe("Split: took «Short email (new)»");
+    expect(describeEvent(event({ kind: "branch", detail: { branch: 1, path: "p_longpath1", split: true } }), named)).toBe("Split: took «Long email»");
+    expect(describeEvent(event({ kind: "branch", detail: { branch: 1, path: "p_gonepath1", split: true } }), named)).toBe("Split: took a path that was removed since");
+    // a test run's line reads the same as a live one
+    expect(describeEvent(event({ kind: "branch", test: true, detail: { branch: 0, path: "p_shortpath", split: true } }), named)).toBe("Split: took «Short email (new)»");
     expect(describeEvent(event({ kind: "waiting", detail: { until: "2026-10-12T14:00:00Z" } }), ctx)).toBe("Waiting until 9:00 AM Mon (contact's zone America/Chicago)");
     expect(describeEvent(event({ kind: "paused", reason_code: "SELF_TRIGGER" }), ctx)).toBe("Paused: the workflow started itself again");
     expect(describeEvent(event({ kind: "exited", reason_code: "REPLIED" }), ctx)).toBe("Ended: they replied");

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { ACTIONS, TRIGGERS } from "@/lib/automation/catalog";
 import type { BranchWhen, Condition } from "@/lib/automation/conditions";
 import { GOAL_EVENTS, parseDefinition, type WorkflowDefinition, type WorkflowNode } from "@/lib/automation/definition";
-import { publishErrors } from "@/lib/automation/publish-check";
+import { publishErrors, RUN_CHECKS } from "@/lib/automation/publish-check";
 import { defineAction, defineTrigger } from "@/lib/automation/registry";
 
 // publishErrors reads the registry. These specs exist only while this file runs: a call trigger and an event with values (neither is
@@ -52,7 +52,7 @@ const ifElse = (id: string, branches: WorkflowNode[][], elseNodes: WorkflowNode[
 const split = (id: string, percents: number[], steps: WorkflowNode[][] = []): WorkflowNode => ({
   id,
   type: "split",
-  paths: percents.map((percent, i) => ({ label: `Path ${String.fromCharCode(65 + i)}`, percent, nodes: steps[i] ?? [] })),
+  paths: percents.map((percent, i) => ({ id: `p_path000${i}`, label: `Path ${String.fromCharCode(65 + i)}`, percent, nodes: steps[i] ?? [] })),
 });
 const condition = (field: string, op: Condition["op"], value?: string | number): BranchWhen => ({ any: [{ all: [{ field, op, ...(value === undefined ? {} : { value }) }] }] });
 const conditionWait = (id: string, when: BranchWhen): WorkflowNode => ({ id, type: "wait", wait: { kind: "conditions", when, recheck_minutes: 60, on_timeout: [] }, max_days: 30 });
@@ -282,6 +282,13 @@ const PUBLISH_CASES: [string, WorkflowDefinition, Expected][] = [
   ["SPLIT_TOTAL: three paths of 30", def([split("n_split01", [30, 30, 30])]), one("n_split01", "SPLIT_TOTAL")],
   ["SPLIT_TOTAL: 99 and 2", def([split("n_split01", [99, 2])]), one("n_split01", "SPLIT_TOTAL")],
   ["SPLIT_TOTAL: each split on its own, one inside a path of another", def([split("n_outer01", [50, 50], [[split("n_inner01", [70, 20])]])]), one("n_inner01", "SPLIT_TOTAL")],
+  // SPLIT_NEEDS_RECORD (EN74): a run for the whole business has no contact or deal, so every run would draw the same path
+  ["SPLIT_NEEDS_RECORD: a split in a whole-business workflow", def([split("n_split01", [50, 50])], { triggers: [trigger("t_sched001", "schedule", { daily_at: "07:00" })], settings: settings("client") }), one("n_split01", "SPLIT_NEEDS_RECORD")],
+  [
+    "SPLIT_NEEDS_RECORD: inside a path of another split, and a total that is wrong as well (both said, the subject first)",
+    def([split("n_outer01", [50, 50], [[split("n_inner01", [70, 20])]])], { triggers: [trigger("t_sched001", "schedule", { daily_at: "07:00" })], settings: settings("client") }),
+    [{ nodeId: "n_outer01", code: "SPLIT_NEEDS_RECORD" }, { nodeId: "n_inner01", code: "SPLIT_NEEDS_RECORD" }, { nodeId: "n_inner01", code: "SPLIT_TOTAL" }],
+  ],
   ["SPLIT_TOTAL: a split inside an if/else path", def([ifElse("n_if00001", [[split("n_split01", [10, 10, 10, 10, 10])]])]), one("n_split01", "SPLIT_TOTAL")],
 ];
 
@@ -313,6 +320,28 @@ describe("publishErrors", () => {
   test.each(PUBLISH_CASES)("%s: the case is a structurally valid definition, so only a publish check refuses it", (_name, definition) =>
     expect(parseDefinition(definition, "strict").ok).toBe(true),
   );
+
+  test("a split is for contacts and deals: a contact workflow and a deal workflow may have one, a whole-business workflow may not", () => {
+    const fifty = [split("n_split01", [50, 50])];
+    expect(publishErrors(def(fifty))).toEqual([]);
+    expect(publishErrors(def(fifty, { triggers: [trigger("t_stage001", "opportunity.stage_entered", { stage_kind: "won" })], settings: settings("opportunity") }))).toEqual([]);
+    expect(messageOf(def(fifty, { triggers: [trigger("t_sched001", "schedule", { daily_at: "07:00" })], settings: settings("client") }), "SPLIT_NEEDS_RECORD")).toBe(
+      "A split shares out contacts or deals; this workflow runs for the whole business, so every run would take the same path.",
+    );
+  });
+
+  // The engine checks a version again before it runs a step (run.ts): a version published through the RPC, which checks less, still cannot
+  // run a split that does not add up or that sits in a whole-business workflow.
+  test("a live version is checked again for a split that does not add up and for a split in a whole-business workflow", () => {
+    expect([...RUN_CHECKS]).toEqual(expect.arrayContaining(["SPLIT_TOTAL", "SPLIT_NEEDS_RECORD"]));
+    const whole = { triggers: [trigger("t_sched001", "schedule", { daily_at: "07:00" })], settings: settings("client") };
+    // the only thing wrong with each is the split, so the run check is the one that stops it
+    expect(publishErrors(def([split("n_split01", [60, 30])])).map((e) => e.code)).toEqual(["SPLIT_TOTAL"]);
+    expect(publishErrors(def([split("n_split01", [50, 50])], whole)).map((e) => e.code)).toEqual(["SPLIT_NEEDS_RECORD"]);
+    for (const definition of [def([split("n_split01", [60, 30])]), def([split("n_split01", [50, 50])], whole)]) {
+      expect(publishErrors(definition).some((e) => RUN_CHECKS.has(e.code))).toBe(true);
+    }
+  });
 
   test("a split that adds up to 100 passes, in any number of paths", () => {
     for (const percents of [[50, 50], [1, 99], [99, 1], [34, 33, 33], [25, 25, 25, 25], [20, 20, 20, 20, 20], [10, 20, 70]]) expect(publishErrors(def([split("n_split01", percents)])), `${percents}`).toEqual([]);

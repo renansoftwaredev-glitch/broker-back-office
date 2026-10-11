@@ -43,9 +43,9 @@ test("steps are found and changed in any list of the tree", () => {
 // Task 75: a split's paths are lists of their own ("path:<i>"), found and changed like a branch's, in the tree and inside each other
 test("a split's paths are lists the builder reads and changes, one path at a time, wherever the split sits", () => {
   const task = (id: string): WorkflowNode => ({ id, type: "action", kind: "create_task", params: { title: id } });
-  const inner: WorkflowNode = { id: "n_inner001", type: "split", paths: [{ label: "X", percent: 50, nodes: [task("n_xone0001")] }, { label: "Y", percent: 50, nodes: [] }] };
+  const inner: WorkflowNode = { id: "n_inner001", type: "split", paths: [{ id: "p_xpath001", label: "X", percent: 50, nodes: [task("n_xone0001")] }, { id: "p_ypath001", label: "Y", percent: 50, nodes: [] }] };
   const nodes: WorkflowNode[] = [
-    { id: "n_split001", type: "split", paths: [{ label: "A", percent: 40, nodes: [task("n_aone0001")] }, { label: "B", percent: 60, nodes: [inner] }] },
+    { id: "n_split001", type: "split", paths: [{ id: "p_apath001", label: "A", percent: 40, nodes: [task("n_aone0001")] }, { id: "p_bpath001", label: "B", percent: 60, nodes: [inner] }] },
   ];
   expect(readList(nodes, { parent: "n_split001", slot: "path:0" }).map((n) => n.id)).toEqual(["n_aone0001"]);
   expect(readList(nodes, { parent: "n_split001", slot: "path:1" }).map((n) => n.id)).toEqual(["n_inner001"]);

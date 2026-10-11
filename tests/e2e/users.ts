@@ -959,7 +959,7 @@ export async function seedWorkflowRuns(clientId: number, workflowName: string): 
 
 // ---- the run log (engine Task 14; Task 16 reuses seedFailedRuns, EF45)
 
-type Definition = { nodes?: { id: string; type?: string; kind?: string }[] };
+type Definition = { nodes?: { id: string; type?: string; kind?: string; paths?: { id: string }[] }[] };
 
 async function liveVersion(admin: ReturnType<typeof adminClient>, workflowId: number) {
   const workflow = must(await admin.from("workflows").select("id, client_id, current_version_id").eq("id", workflowId).single(), "find the workflow");
@@ -1038,6 +1038,8 @@ export async function seedSplitLines(workflowId: number, perPath: number[]): Pro
   const { workflow, version, nodes } = await liveVersion(admin, workflowId);
   const split = nodes.find((node) => node.type === "split");
   if (!split) throw new Error("the live version has no split");
+  const pathIds = split.paths?.map((path) => path.id) ?? [];
+  if (pathIds.length < perPath.length) throw new Error("the split has fewer paths than counts");
   const took = [...perPath.flatMap((n, path) => Array.from({ length: n }, () => path)), 0]; // the last is the test run, on path 0
   const contacts = must(
     await admin.from("contacts").insert(took.map((_, i) => ({ client_id: workflow.client_id, first_name: "Split run", last_name: String(i + 1) }))).select("id").order("id"),
@@ -1065,7 +1067,7 @@ export async function seedSplitLines(workflowId: number, perPath: number[]): Pro
   must(
     await admin
       .from("enrollment_events")
-      .insert(runs.map((run, i) => ({ client_id: workflow.client_id, enrollment_id: run.id, workflow_id: workflowId, version: version.version, node_id: split.id, kind: "branch", detail: { branch: took[i]!, split: true }, test: run.test })))
+      .insert(runs.map((run, i) => ({ client_id: workflow.client_id, enrollment_id: run.id, workflow_id: workflowId, version: version.version, node_id: split.id, kind: "branch", detail: { branch: took[i]!, path: pathIds[took[i]!]!, split: true }, test: run.test })))
       .select("id"),
     "add the split lines",
   );

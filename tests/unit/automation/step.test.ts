@@ -733,8 +733,9 @@ describe("a wait that changed kind under a run, and closed days at a condition w
 // retry, a re-entry, a new version and a test run all take the same one; it is decided and applied once, through engine_apply, with one
 // history line that is written only if the step was applied.
 describe("the A/B split", () => {
-  const taggedPath = (label: string, percent: number, id: string): { label: string; percent: number; nodes: WorkflowNode[] } => ({ label, percent, nodes: [{ id, type: "action", kind: "add_tag", params: { tag: label } }] });
-  const split = (paths: { label: string; percent: number; nodes: WorkflowNode[] }[]): WorkflowNode => ({ id: "n_split001", type: "split", paths });
+  type SplitPath = { id: string; label: string; percent: number; nodes: WorkflowNode[] };
+  const taggedPath = (label: string, percent: number, id: string): SplitPath => ({ id: `p_path${label}01`, label, percent, nodes: [{ id, type: "action", kind: "add_tag", params: { tag: label } }] });
+  const split = (paths: SplitPath[]): WorkflowNode => ({ id: "n_split001", type: "split", paths });
   const fiftyFifty = split([taggedPath("a", 50, "n_patha001"), taggedPath("b", 50, "n_pathb001")]);
   const expectedPath = (percents: number[], subjectType: string, subjectId: number) => splitPath(percents, splitSeed(5, "n_split001", subjectType, subjectId));
   const asContact = (id: number) => ({ contact_id: id, subject_type: "contact" as const, subject_id: id });
@@ -751,15 +752,31 @@ describe("the A/B split", () => {
     expect(new Set([42, 43, 44, 45, 46].map((id) => expectedPath([50, 50], "contact", id)))).toEqual(new Set([0, 1]));
   });
 
-  test("the history line is a branch line that says it was a split, and which path", async () => {
+  test("the history line is a branch line that says it was a split, and names the path by its id (EN72)", async () => {
     const db = stub();
-    await runStep(context(db.db, [fiftyFifty, after], asContact(43)));
-    const index = expectedPath([50, 50], "contact", 43);
-    expect(db.lines).toEqual([{ enrollment_id: 11, workflow_id: 5, version: 1, node_id: "n_split001", kind: "branch", reason_code: null, detail: { branch: index, split: true }, test: false }]);
+    await runStep(context(db.db, [fiftyFifty, after], asContact(46))); // slot 66: the second path
+    expect(expectedPath([50, 50], "contact", 46)).toBe(1);
+    expect(db.lines).toEqual([{ enrollment_id: 11, workflow_id: 5, version: 1, node_id: "n_split001", kind: "branch", reason_code: null, detail: { branch: 1, path: "p_pathb01", split: true }, test: false }]);
+  });
+
+  test("a renamed path keeps its id in the line, and a path moved to another place keeps its id with it", async () => {
+    const renamed = split([{ ...taggedPath("a", 50, "n_patha001"), label: "Short email" }, { ...taggedPath("b", 50, "n_pathb001"), label: "Long email" }]);
+    const swapped = split([taggedPath("b", 50, "n_pathb001"), taggedPath("a", 50, "n_patha001")]);
+    for (const id of [42, 46]) {
+      const [plain, again, moved] = [stub(), stub(), stub()];
+      await runStep(context(plain.db, [fiftyFifty, after], asContact(id)));
+      await runStep(context(again.db, [renamed, after], asContact(id)));
+      await runStep(context(moved.db, [swapped, after], asContact(id)));
+      // renamed: the same id, the same path
+      expect(again.lines[0]!.detail, `contact ${id}`).toEqual(plain.lines[0]!.detail);
+      // moved: the contact's slot picks the path in that place, and the line names that path's id
+      const place = expectedPath([50, 50], "contact", id);
+      expect(moved.lines[0]!.detail).toEqual({ branch: place, path: place === 0 ? "p_pathb01" : "p_patha01", split: true });
+    }
   });
 
   test("an empty path goes straight past the split", async () => {
-    const empty = split([{ label: "a", percent: 50, nodes: [] }, { label: "b", percent: 50, nodes: [] }]);
+    const empty = split([{ id: "p_pathaa01", label: "a", percent: 50, nodes: [] }, { id: "p_pathbb01", label: "b", percent: 50, nodes: [] }]);
     const db = stub();
     await runStep(context(db.db, [empty, after], asContact(42)));
     expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
@@ -767,7 +784,7 @@ describe("the A/B split", () => {
   });
 
   test("a split at the end of the workflow with an empty path ends the run", async () => {
-    const empty = split([{ label: "a", percent: 50, nodes: [] }, { label: "b", percent: 50, nodes: [] }]);
+    const empty = split([{ id: "p_pathaa01", label: "a", percent: 50, nodes: [] }, { id: "p_pathbb01", label: "b", percent: 50, nodes: [] }]);
     const db = stub();
     await runStep(context(db.db, [empty], asContact(42)));
     expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: null } });
@@ -800,27 +817,31 @@ describe("the A/B split", () => {
   });
 
   test("a deal draws on the deal, a contact on the contact: the kind of record is in the seed", async () => {
-    // in this workflow number 46 is in slot 32 as a contact (the first path) and in slot 55 as a deal (the second)
-    expect([expectedPath([50, 50], "contact", 46), expectedPath([50, 50], "opportunity", 46)]).toEqual([0, 1]);
+    // in this workflow number 43 is in slot 39 as a contact (the first path) and in slot 62 as a deal (the second)
+    expect([expectedPath([50, 50], "contact", 43), expectedPath([50, 50], "opportunity", 43)]).toEqual([0, 1]);
     const deal = stub();
-    await runStep(context(deal.db, [fiftyFifty, after], { contact_id: 21, subject_type: "opportunity", subject_id: 46 }));
-    expect(deal.lines[0]!.detail).toEqual({ branch: 1, split: true });
+    await runStep(context(deal.db, [fiftyFifty, after], { contact_id: 21, subject_type: "opportunity", subject_id: 43 }));
+    expect(deal.lines[0]!.detail).toEqual({ branch: 1, path: "p_pathb01", split: true });
     expect(deal.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_pathb001" } });
   });
 
   test("a run moved onto a split whose paths changed takes the path the new shape gives, in range", async () => {
     // the same step, in a version with three paths and other shares
     const three = split([taggedPath("a", 10, "n_patha001"), taggedPath("b", 10, "n_pathb001"), taggedPath("c", 80, "n_pathc001")]);
+    const seen = new Set<number>();
     for (const id of [42, 43, 44, 45, 46, 47]) {
       const before = stub();
       await runStep(context(before.db, [fiftyFifty, after], asContact(id)));
       const moved = stub();
       await runStep(context(moved.db, [three, after], asContact(id)));
       const index = expectedPath([10, 10, 80], "contact", id);
+      seen.add(index);
       expect(moved.call("engine_apply")?.p_next, `contact ${id}`).toEqual({ node_id: ["n_patha001", "n_pathb001", "n_pathc001"][index] });
-      expect(moved.lines[0]!.detail).toEqual({ branch: index, split: true });
-      expect(before.lines[0]!.detail).toEqual({ branch: expectedPath([50, 50], "contact", id), split: true });
+      expect(moved.lines[0]!.detail).toEqual({ branch: index, path: ["p_patha01", "p_pathb01", "p_pathc01"][index], split: true });
+      const was = expectedPath([50, 50], "contact", id);
+      expect(before.lines[0]!.detail).toEqual({ branch: was, path: ["p_patha01", "p_pathb01"][was], split: true });
     }
+    expect(seen).toEqual(new Set([0, 1, 2])); // these contacts reach all three paths of the new shape
   });
 
   test("a split that does not add up to 100 still answers a step that exists (no undefined, no NaN)", async () => {
@@ -836,9 +857,13 @@ describe("the A/B split", () => {
     expect([...nodeIds].sort()).toEqual(["n_patha001", "n_pathb001"]);
   });
 
-  test("a run for the whole business (no contact) draws on the business", async () => {
+  // EN74: a split shares out contacts or deals. A version with one in a whole-business workflow never gets this far (the publish check and
+  // the run check in run.ts refuse it); a run that does would give every run the same path, so the step stops it and says why.
+  test("a run for the whole business is stopped, not given one path for everyone", async () => {
     const db = stub();
     await runStep(context(db.db, [fiftyFifty, after], { contact_id: null, subject_type: "client", subject_id: 3 }));
-    expect(db.lines[0]!.detail).toEqual({ branch: expectedPath([50, 50], "client", 3), split: true });
+    expect(db.names()).toEqual(["engine_stop"]);
+    expect(db.call("engine_stop")).toMatchObject({ p_status: "failed", p_reason: "SPLIT_NEEDS_RECORD" });
+    expect(db.lines).toEqual([]);
   });
 });

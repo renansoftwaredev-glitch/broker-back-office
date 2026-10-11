@@ -91,24 +91,24 @@ test("a branch is chosen from the contact's data and the other is skipped", asyn
 // Task 75: the test shows the path the executor would really take for this contact (split.ts: a hash of the workflow, step and record)
 const splitFlow = (percents: number[]) =>
   def([
-    { id: "n_split1", type: "split", paths: percents.map((percent, i) => ({ label: `Path ${"ABC"[i]}`, percent, nodes: i < 2 ? [task(`n_path${i}000`, `Task ${"ABC"[i]}`)] : [] })) },
+    { id: "n_split1", type: "split", paths: percents.map((percent, i) => ({ id: `p_path${"abc"[i]}001`, label: `Path ${"ABC"[i]}`, percent, nodes: i < 2 ? [task(`n_path${i}000`, `Task ${"ABC"[i]}`)] : [] })) },
     task("n_after001", "After"),
   ]);
 
 test("a split shows the path this contact always takes", async () => {
   const flow = splitFlow([50, 50]);
-  const steps = await simulateRun(flow, lookups()); // contact 42 is in slot 42: the first path at 50/50
+  const steps = await simulateRun(flow, lookups()); // contact 42 is in slot 22: the first path at 50/50
   expect(steps.map((s) => [s.nodeId, s.kind, s.text])).toEqual([
     ["n_split1", "branch", "Would take Path A (50%): this contact always takes this path"],
     ["n_path0000", "step_done", 'Would create the task "Task A"'],
     ["n_after001", "step_done", 'Would create the task "After"'],
     ["", "completed", "The run would end here."],
   ]);
-  expect(steps[0]!.detail).toEqual({ branch: 0 });
-  // another contact, in slot 61, takes the other path; the same contact takes the same one every time
-  const other = await simulateRun(flow, lookups({ subject: { workflowId: 7, type: "contact", id: 43 } }));
+  expect(steps[0]!.detail).toEqual({ branch: 0, path: "p_patha001", split: true }); // the same line a live run writes (the log keeps the path's id)
+  // another contact, in slot 59, takes the other path; the same contact takes the same one every time
+  const other = await simulateRun(flow, lookups({ subject: { workflowId: 7, type: "contact", id: 45 } }));
   expect(other.map((s) => s.nodeId)).toEqual(["n_split1", "n_path1000", "n_after001", ""]);
-  expect(other[0]).toMatchObject({ text: "Would take Path B (50%): this contact always takes this path", detail: { branch: 1 } });
+  expect(other[0]).toMatchObject({ text: "Would take Path B (50%): this contact always takes this path", detail: { branch: 1, path: "p_pathb001", split: true } });
   expect(await simulateRun(flow, lookups())).toEqual(steps);
 });
 
@@ -116,22 +116,35 @@ test("the test takes the path the executor takes, whatever the shares are", asyn
   for (const percents of [[50, 50], [70, 30], [1, 99], [34, 33, 33]]) {
     for (let id = 1; id <= 40; id++) {
       const steps = await simulateRun(splitFlow(percents), lookups({ subject: { workflowId: 7, type: "contact", id } }));
-      expect(steps[0]!.detail, `${percents} contact ${id}`).toEqual({ branch: splitPath(percents, splitSeed(7, "n_split1", "contact", id)) });
+      const branch = splitPath(percents, splitSeed(7, "n_split1", "contact", id));
+      expect(steps[0]!.detail, `${percents} contact ${id}`).toEqual({ branch, path: `p_path${"abc"[branch]}001`, split: true });
     }
   }
 });
 
-test("a split path with no steps goes straight on, and a deal draws on its own", async () => {
+test("a split path with no steps goes straight on", async () => {
   const flow = splitFlow([34, 33, 33]);
-  // contact 45 is in slot 99: the third path, which has no steps
-  const steps = await simulateRun(flow, lookups({ subject: { workflowId: 7, type: "contact", id: 45 } }));
+  // contact 9 is in slot 77: the third path, which has no steps
+  const steps = await simulateRun(flow, lookups({ subject: { workflowId: 7, type: "contact", id: 9 } }));
   expect(steps.map((s) => [s.nodeId, s.text])).toEqual([
     ["n_split1", "Would take Path C (33%): this contact always takes this path"],
     ["n_after001", 'Would create the task "After"'],
     ["", "The run would end here."],
   ]);
+});
+
+// Words use the noun of the record the run is for, and a deal workflow tested on a contact with no deal promises nothing
+test("a deal workflow's test draws on the deal and says deal; with no deal it is only an example and does not say always", async () => {
+  const flow = splitFlow([34, 33, 33]);
   const deal = await simulateRun(flow, lookups({ subject: { workflowId: 7, type: "opportunity", id: 45 } }));
-  expect(deal[0]!.detail).toEqual({ branch: splitPath([34, 33, 33], splitSeed(7, "n_split1", "opportunity", 45)) });
+  const branch = splitPath([34, 33, 33], splitSeed(7, "n_split1", "opportunity", 45));
+  expect(deal[0]!.detail).toEqual({ branch, path: `p_path${"abc"[branch]}001`, split: true });
+  expect(deal[0]!.text).toBe(`Would take Path ${"ABC"[branch]} (${[34, 33, 33][branch]}%): this deal always takes this path`);
+  // the contact has no deal: the draw on the contact is a stand-in, and each deal will take its own path
+  const none = await simulateRun(flow, lookups({ subject: { workflowId: 7, type: "contact", id: 9, standIn: true } }));
+  expect(none[0]!.text).toBe("Would take Path C (33%) as an example: this contact has no deal, and each deal takes its own path.");
+  expect(none[0]!.text).not.toMatch(/always/);
+  expect(none[0]!.detail).toEqual({ branch: 2, path: "p_pathc001", split: true });
 });
 
 test("messages render with real data; a missing value is shown as the step's failure", async () => {

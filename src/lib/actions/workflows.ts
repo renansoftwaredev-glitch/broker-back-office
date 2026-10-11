@@ -254,6 +254,7 @@ export async function runWorkflowTest(input: { id: number; contact_id: number })
     // Any other run reads the contact's most recently updated deal of any status too (loadFacts, EN71).
     let subject: { subject_type: "contact" | "opportunity"; subject_id: number } = { subject_type: "contact", subject_id: contact.id };
     let deal: string | null | undefined;
+    let standIn = false; // a deal workflow tested on a contact with no deal: the contact stands in for the draw
     if (strict.def.settings.subject === "opportunity") {
       const { data: latest, error: dealError } = await supabase
         .from("opportunities")
@@ -267,6 +268,7 @@ export async function runWorkflowTest(input: { id: number; contact_id: number })
       if (dealError) throw dbFailure(dealError, "load the contact's deal");
       deal = latest?.name ?? null;
       if (latest) subject = { subject_type: "opportunity", subject_id: latest.id };
+      else standIn = true;
     }
     // what the branches read, as the executor reads it (Task 73), through this member's row-level security; a test has no trigger
     const conditionFacts = await loadFacts(supabase, { client_id: clientId, contact_id: contact.id, ...subject, trigger_id: null }, now.getTime(), facts.context.client.timezone).catch(
@@ -277,7 +279,7 @@ export async function runWorkflowTest(input: { id: number; contact_id: number })
 
     const steps = await simulateRun(strict.def, {
       facts: conditionFacts,
-      subject: { workflowId: data.id, type: subject.subject_type, id: subject.subject_id }, // the record a live run is for: a split draws on it
+      subject: { workflowId: data.id, type: subject.subject_type, id: subject.subject_id, ...(standIn ? { standIn } : {}) }, // the record a live run is for: a split draws on it
       async gate(channel, purpose, sendAnyway, contentClass, at) {
         const { data: decision, error: gateError } = await supabase.rpc("send_gate_preview", {
           p_client_id: clientId,

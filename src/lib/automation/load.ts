@@ -122,14 +122,13 @@ export async function loadWorkflows(clientId: number): Promise<WorkflowRow[]> {
 
 export type StepCounts = Record<string, { reached: number; held: number; failed: number }>;
 
-/** The runs that took each path of an A/B split (Task 75) over the last 30 days, by the path's number: [52, 48] for two paths; 0 for a
- *  path no run took. One grouped query (workflow_split_counts), through the member's row-level security, test runs left out. */
-export async function splitCounts(workflowId: number, nodeId: string): Promise<number[]> {
+/** The runs that took each path of an A/B split (Task 75) over the last 30 days, by the path's id (EN72): { p_ab12cd34: 52, p_ef56gh78: 48 }.
+ *  A path no run took is not in it. The id stays with a path through renames and moves, so its count does too, and a path taken out of the
+ *  split drops out. One grouped query (workflow_split_counts), through the member's row-level security, test runs left out. */
+export async function splitCounts(workflowId: number, nodeId: string): Promise<Record<string, number>> {
   const supabase = await createServerSupabase();
   const found = rows(await supabase.rpc("workflow_split_counts", { p_workflow_id: workflowId, p_node_id: nodeId }), "load the split counts");
-  const counts: number[] = [];
-  for (const { path, runs } of found) counts[path] = runs;
-  return Array.from(counts, (runs) => runs ?? 0); // a path no run took is a gap until here
+  return Object.fromEntries(found.map(({ path_id, runs }) => [path_id, runs]));
 }
 
 export type BuilderOptions = {
@@ -167,7 +166,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
   ]);
   const versions = rows(versionRows, "load the versions");
   const stages = rows(stageRows, "load the stages");
-  // each split of the draft: the runs per path (the card shows them beside the shares)
+  // each split of the draft: the runs per path id (the card shows them beside the shares)
   const draft = draftOf(workflow.draft);
   const splitIds = draft ? walkNodes(draft).flatMap(({ node }) => (node.type === "split" ? [node.id] : [])) : [];
   const splits = Object.fromEntries(await Promise.all(splitIds.map(async (id) => [id, await splitCounts(workflowId, id)] as const)));
@@ -254,6 +253,11 @@ function stepNames(def: WorkflowDefinition | null) {
     name(id: string): string {
       const node = list[find(id)];
       return node ? stepName(node) : "a step";
+    },
+    // a split's path by its id (EN72): its name now, undefined when the path is gone
+    path(id: string, pathId: string): string | undefined {
+      const node = list[find(id)];
+      return node?.type === "split" ? node.paths.find((p) => p.id === pathId)?.label.trim() || undefined : undefined;
     },
     branch(id: string, index: number): string {
       const node = list[find(id)];
@@ -398,7 +402,7 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
     const names = stepNames(def);
     // one zone per run: the contact's, else the client's (the zone a test run's own words used)
     const contactZone = typeof contactId === "number" ? (contacts.get(contactId)?.timezone ?? null) : null;
-    return describeEvent({ ...e, detail }, { stepLabel: names.name, branchLabel: names.branch, zone: contactZone ?? zone, zoneOf: contactZone ? "contact" : "client" });
+    return describeEvent({ ...e, detail }, { stepLabel: names.name, branchLabel: names.branch, pathLabel: names.path, zone: contactZone ?? zone, zoneOf: contactZone ? "contact" : "client" });
   };
 
   const now = Date.now();

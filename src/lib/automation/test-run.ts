@@ -13,7 +13,7 @@ import { findNode, firstNodeId, nextNodeId, type WorkflowDefinition, type Workfl
 import { duration, failureTitle, reasonText, recurringWords } from "./describe";
 import { type PlaceholderContext, renderText } from "./placeholders";
 import type { ActionSpec } from "./registry";
-import { splitPath, splitSeed } from "./split";
+import { splitNoun, splitPath, splitSeed } from "./split";
 
 /** What private.send_gate answers (send_gate_preview). */
 export type GateDecision = { decision: "send" | "hold" | "block"; reason?: string; until?: string; fallback?: "email" | "task" | "none"; first_sms?: boolean };
@@ -27,13 +27,15 @@ export type TestStep = {
   kind: TestStepKind;
   text: string;
   reason?: string;
-  detail?: Record<string, string | number>;
+  detail?: Record<string, string | number | boolean>;
   rendered?: { subject?: string; body: string };
 };
 
 export type TestLookups = {
   facts: ConditionFacts; // what the branches read (Task 73), as loadFacts reads it for the executor; a test run has no trigger
-  subject: { workflowId: number; type: string; id: number }; // the record a live run would be for (its subject_type and subject_id): a split draws on it
+  // the record a live run would be for (its subject_type and subject_id): a split draws on it. `standIn`: a deal workflow tested on a contact
+  // with no deal has no deal to draw on, so the contact stands in and the test promises nothing
+  subject: { workflowId: number; type: string; id: number; standIn?: boolean };
   gate(channel: "sms" | "email", purpose: string, sendAnyway: boolean, contentClass: ContentClass | null, at: Date): Promise<GateDecision>;
   closedUntil(at: Date): Promise<Date | null>;
   context: PlaceholderContext;
@@ -350,11 +352,17 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
       }
       case "split": {
         // the executor's own draw (step.ts): a hash of the workflow, the step and the record, so this contact takes the path a live run would
-        const { workflowId, type, id } = lookups.subject;
+        const { workflowId, type, id, standIn } = lookups.subject;
         const index = splitPath(node.paths.map((p) => p.percent), splitSeed(workflowId, node.id, type, id));
         const path = node.paths[index];
         const said = `${path?.label.trim() || `Path ${index + 1}`} (${path?.percent ?? 0}%)`;
-        steps.push({ nodeId: node.id, kind: "branch", detail: { branch: index }, text: `Would take ${said}: this contact always takes this path` });
+        steps.push({
+          nodeId: node.id,
+          kind: "branch",
+          // the live line's detail: the path's number and id (the log keeps the path's id and the split mark, so the run log reads it as a live line)
+          detail: { branch: index, ...(path ? { path: path.id } : {}), split: true },
+          text: standIn ? `Would take ${said} as an example: this contact has no deal, and each deal takes its own path.` : `Would take ${said}: this ${splitNoun(type)} always takes this path`,
+        });
         next = path?.nodes[0]?.id ?? nextNodeId(def, node.id);
         break;
       }

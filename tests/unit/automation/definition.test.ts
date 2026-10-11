@@ -6,6 +6,7 @@ import {
   GOAL_EVENTS,
   LIMITS,
   newNodeId,
+  newPathId,
   newTriggerId,
   nextNodeId,
   parseDefinition,
@@ -559,7 +560,8 @@ describe("tree helpers", () => {
 
 // Task 75: the A/B split. Its percentages adding up to 100 is a publish check (SPLIT_TOTAL), so a draft with 60 and 30 still saves.
 describe("split", () => {
-  const path = (percent: unknown, nodes: unknown[] = [], label: unknown = "Path") => ({ label, percent, nodes });
+  // `id` left out is an older draft's path
+  const path = (percent: unknown, nodes: unknown[] = [], label: unknown = "Path", id?: unknown) => ({ ...(id === undefined ? {} : { id }), label, percent, nodes });
   const split = (id: string, paths: unknown[]) => ({ id, type: "split", paths });
   const messageOf = (r: ReturnType<typeof parseDefinition>) => errorsOf(r)[0]?.message;
   const both = (nodes: unknown[]) => (["draft", "strict"] as const).map((mode) => parseDefinition(wf(nodes), mode));
@@ -640,6 +642,46 @@ describe("split", () => {
     for (let i = 0; i < LIMITS.depth; i++) inner = [split(nid(), [path(50, inner), path(50)])];
     expect(parseDefinition(wf(inner), "strict").ok).toBe(true);
     expect(errorsOf(parseDefinition(wf([split(nid(), [path(50, inner), path(50)])]), "strict")).map((e) => e.code)).toEqual(["TOO_DEEP"]);
+  });
+
+  // EN72: a path has an id that stays with it when it is renamed or moved, so the history and the counts name it by that
+  test("a path carries an id: p_ and 6 to 16 lowercase letters or digits, kept as given", () => {
+    const r = parseDefinition(wf([split("n_split01", [path(50, [], "A", "p_first001"), path(50, [], "B", "p_second02")])]), "strict");
+    if (!r.ok) throw new Error(JSON.stringify(r.errors));
+    expect(r.def.nodes[0]).toMatchObject({ paths: [{ id: "p_first001", label: "A" }, { id: "p_second02", label: "B" }] });
+    for (const id of ["first001", "P_first001", "p_short", "p_" + "a".repeat(17), "p_first-01", "", 5, null]) {
+      for (const result of both([split("n_split01", [path(50, [], "A", id), path(50)])])) {
+        expect(result.ok, `${String(id)}`).toBe(false);
+        expect(messageOf(result), `${String(id)}`).toBe("A path id is p_ and 6 to 16 lowercase letters or digits");
+      }
+    }
+  });
+
+  test("an older draft whose paths have no id gets one each, made from the step and the place, the same on every read", () => {
+    const old = wf([split("n_split01", [path(50), path(50)]), split("n_split02", [path(50), path(50)])]);
+    const [one, two] = [parseDefinition(old, "strict"), parseDefinition(old, "strict")];
+    if (!one.ok || !two.ok) throw new Error("fixture");
+    const ids = (r: typeof one) => r.def.nodes.flatMap((node) => (node.type === "split" ? node.paths.map((p) => p.id) : []));
+    expect(ids(one)).toEqual(ids(two));
+    expect(new Set(ids(one)).size).toBe(4); // all four differ
+    for (const id of ids(one)) expect(id).toMatch(/^p_[a-z0-9]{6,16}$/);
+    // saved with those ids, the draft reads back the same ids
+    expect(ids(parseDefinition(JSON.parse(JSON.stringify(one.def)), "strict") as typeof one)).toEqual(ids(one));
+  });
+
+  test("two paths of one split may not share an id", () => {
+    for (const r of both([split("n_split01", [path(50, [], "A", "p_same0001"), path(50, [], "B", "p_same0001")])])) {
+      expect(errorsOf(r).map((e) => [e.code, e.nodeId, e.message])).toEqual([["DUPLICATE_ID", "n_split01", "Two paths share the same id."]]);
+    }
+    // the same ids in two different splits are fine: a path is named within its split
+    for (const r of both([split("n_split01", [path(50, [], "A", "p_same0001"), path(50)]), split("n_split02", [path(50, [], "A", "p_same0001"), path(50)])])) expect(r.ok).toBe(true);
+  });
+
+  test("newPathId makes ids the schema accepts", () => {
+    expect(newPathId(() => 0.5)).toMatch(/^p_[a-z0-9]{6,16}$/);
+    for (const edge of [0, 0.999999999, 1]) expect(newPathId(() => edge)).toMatch(/^p_[a-z0-9]{6,16}$/);
+    expect(parseDefinition(wf([split("n_split01", [path(50, [], "A", newPathId()), path(50, [], "B", newPathId())])]), "strict").ok).toBe(true);
+    expect(new Set(Array.from({ length: 1000 }, () => newPathId())).size).toBe(1000);
   });
 
   test("a split's step ids must differ from every other id", () => {

@@ -8,13 +8,13 @@ import { actionSpec, listActions } from "@/lib/automation/catalog";
 import {
   BRANCH_LIMITS, type BranchWhen, CHOICE_WORDS, type Condition, CONDITION_FIELDS, type ConditionField, type ConditionOp, conditionLabel, describeWhen, dollars, opWords, readsLatestDeal,
 } from "@/lib/automation/conditions";
-import { GOAL_EVENTS, newNodeId, type OnFail, TIME_OF_DAY, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
+import { GOAL_EVENTS, newNodeId, newPathId, type OnFail, TIME_OF_DAY, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
 import { duration, recurringWords, stepLabel, triggerSummary, WEEKDAYS } from "@/lib/automation/describe";
 import type { BuilderOptions, StepCounts } from "@/lib/automation/load";
 import { senderName } from "@/lib/automation/needs";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
 import { type ActionSpec, type ConnectorKey, OPTION_WORDS, type ParamField } from "@/lib/automation/registry";
-import { equalShares, SPLIT_PATHS, SPLIT_TOTAL_WORDS } from "@/lib/automation/split";
+import { equalShares, SPLIT_PATHS, SPLIT_TOTAL_WORDS, splitNoun } from "@/lib/automation/split";
 import { STATUS_ONLY_REFUSED } from "@/lib/connectors/webhooks/spec";
 import { toCents } from "@/lib/money";
 import type { SegmentFilter } from "@/lib/segments/schema";
@@ -113,7 +113,7 @@ function newStep(choice: string, first: string | null): Node {
   const id = newNodeId();
   if (choice === "wait") return { id, type: "wait", wait: { kind: "duration", minutes: 60 }, max_days: 90 };
   if (choice === "if_else") return { id, type: "if_else", branches: [newPath(1)], else: [] };
-  if (choice === "split") return { id, type: "split", paths: equalShares(2).map((percent, i) => ({ label: `Path ${PATH_LETTERS[i]}`, percent, nodes: [] })) }; // two paths, 50 and 50
+  if (choice === "split") return { id, type: "split", paths: equalShares(2).map((percent, i) => ({ id: newPathId(), label: `Path ${PATH_LETTERS[i]}`, percent, nodes: [] })) }; // two paths, 50 and 50
   if (choice === "go_to") return { id, type: "go_to", target: first ?? "", max: 3 };
   if (choice === "exit") return { id, type: "exit" };
   return { id, type: "action", kind: choice.slice("action:".length), params: {} }; // params present: a step without the key is not a draft
@@ -150,12 +150,14 @@ export type Builder = {
   statusOnly: boolean;
   timezone: string;
   counts: StepCounts;
-  splits: Record<string, number[]>; // each split step's runs per path over the last 30 days (Task 75)
+  splits: Record<string, Record<string, number>>; // each split step's runs per path id over the last 30 days (Task 75)
   errors: Record<string, string>;
   insert(list: ListRef, index: number, node: Node): void;
   move(list: ListRef, index: number, by: -1 | 1): void;
   remove(list: ListRef, index: number): void;
   update(id: string, change: (node: Node) => Node): void;
+  announce(text: string): void; // a polite live line for a screen reader
+
 };
 export const BuilderContext = createContext<Builder | null>(null);
 const useBuilder = () => useContext(BuilderContext)!;
@@ -822,7 +824,8 @@ function AddStep({ list, index, where }: { list: ListRef; index: number; where: 
           </optgroup>
         ))}
         <optgroup label="Flow">
-          {FLOW.map(([value, words]) => <option key={value} value={value}>{words}</option>)}
+          {/* a split shares out contacts or deals: a workflow for the whole business has neither (EN74) */}
+          {FLOW.filter(([value]) => value !== "split" || def.settings.subject !== "client").map(([value, words]) => <option key={value} value={value}>{words}</option>)}
         </optgroup>
       </SelectField>
       <Button
@@ -1118,19 +1121,29 @@ function SplitBody({ node, update }: { node: Extract<Node, { type: "split" }>; u
   const setPaths = (change: (paths: SplitPaths) => SplitPaths) => update((n) => (n.type === "split" ? { ...n, paths: change(n.paths) } : n));
   const total = node.paths.reduce((sum, path) => sum + path.percent, 0);
   const nameOf = (i: number) => node.paths[i]?.label.trim() || `Path ${i + 1}`;
-  const counts = builder.splits[node.id] ?? [];
+  const counts = builder.splits[node.id] ?? {};
+  const noun = splitNoun(builder.def.settings.subject); // "contact" or "deal"
   // said once: at the top of the card when a publish check already said it (CardError), else below the paths
   const published = builder.errors[node.id] === SPLIT_TOTAL_WORDS;
   const totalId = `${node.id}-total`;
   const errorId = total === 100 ? undefined : published ? `${node.id}-error` : totalId;
   const equal = (paths: SplitPaths) => paths.map((path, i) => ({ ...path, percent: equalShares(paths.length)[i]! }));
+  // After a path is added or taken away, focus goes to a path's name (the new one, or the one before the one taken away), and the new
+  // shares are announced (the builder's polite live line).
+  const focusPath = useRef<number | null>(null);
+  useEffect(() => {
+    if (focusPath.current === null) return;
+    document.getElementById(`${node.id}-p${focusPath.current}-label`)?.focus();
+    focusPath.current = null;
+  }, [node.id, node.paths]);
+  const shared = (paths: SplitPaths) => `Percents shared out again: ${paths.map((path) => path.percent).join(", ")}.`;
   return (
     <>
-      <p className="meta">Each contact takes one of these paths, and always the same one again. The percents must add up to 100.</p>
+      <p className="meta">Each {noun} takes one of these paths, and always the same one again. The percents must add up to 100.</p>
       {node.paths.map((path, i) => (
-        <Nested key={i} title={`${nameOf(i)} (${path.percent}%)`}>
+        <Nested key={path.id} title={`${nameOf(i)} (${path.percent}%)`}>
           <div className="flex flex-wrap items-end gap-2">
-            <PathName id={`${node.id}-p${i}-label`} value={path.label} onChange={(label) => setPaths((paths) => paths.map((p, j) => (j === i ? { ...p, label } : p)))} />
+            <PathName id={`${node.id}-p${i}-label`} value={path.label} onChange={(label) => setPaths((paths) => paths.map((p) => (p.id === path.id ? { ...p, label } : p)))} />
             <NumberField
               id={`${node.id}-p${i}-percent`}
               label="Percent"
@@ -1139,7 +1152,7 @@ function SplitBody({ node, update }: { node: Extract<Node, { type: "split" }>; u
               min={1}
               max={99}
               errorId={errorId}
-              onChange={(percent) => percent !== undefined && setPaths((paths) => paths.map((p, j) => (j === i ? { ...p, percent } : p)))}
+              onChange={(percent) => percent !== undefined && setPaths((paths) => paths.map((p) => (p.id === path.id ? { ...p, percent } : p)))}
             />
           </div>
           <StepList list={{ parent: node.id, slot: `path:${i}` }} nodes={path.nodes} label={`Steps of ${nameOf(i)}`} />
@@ -1152,7 +1165,10 @@ function SplitBody({ node, update }: { node: Extract<Node, { type: "split" }>; u
                 onClick={() => {
                   const lost = walkNodes({ nodes: path.nodes }).length;
                   if (lost && !agreed(`Remove this path and its ${steps(lost)}?`)) return;
-                  setPaths((paths) => equal(paths.filter((_, j) => j !== i)));
+                  const left = equal(node.paths.filter((p) => p.id !== path.id));
+                  setPaths(() => left);
+                  focusPath.current = Math.max(i - 1, 0);
+                  builder.announce(`Removed ${nameOf(i)}. ${shared(left)}`);
                 }}
               >
                 Remove this path<span className="sr-only"> ({nameOf(i)})</span>
@@ -1171,7 +1187,10 @@ function SplitBody({ node, update }: { node: Extract<Node, { type: "split" }>; u
               onClick={() => {
                 // the next letter after the ones in use by position, skipping a name already taken
                 const letter = [...PATH_LETTERS.slice(node.paths.length), ...PATH_LETTERS].find((l) => !node.paths.some((p) => p.label === `Path ${l}`)) ?? String(node.paths.length + 1);
-                setPaths((paths) => equal([...paths, { label: `Path ${letter}`, percent: 1, nodes: [] }]));
+                const added = equal([...node.paths, { id: newPathId(), label: `Path ${letter}`, percent: 1, nodes: [] }]);
+                setPaths(() => added);
+                focusPath.current = added.length - 1;
+                builder.announce(`Added Path ${letter}. ${shared(added)}`);
               }}
             >
               Add a path
@@ -1183,7 +1202,7 @@ function SplitBody({ node, update }: { node: Extract<Node, { type: "split" }>; u
       <p className="text-sm">Total: {total}%</p>
       {total !== 100 && !published && <FormError id={totalId} message={SPLIT_TOTAL_WORDS} />}
       <p className="text-sm break-words">
-        {node.paths.map((path, i) => `${nameOf(i)} (${path.percent}%): ${counts[i] ?? 0}`).join(" · ")} in the last 30 days
+        {node.paths.map((path, i) => `${nameOf(i)} (${path.percent}%): ${counts[path.id] ?? 0}`).join(" · ")} in the last 30 days
       </p>
     </>
   );

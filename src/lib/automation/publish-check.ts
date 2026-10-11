@@ -1,7 +1,7 @@
 // The publish checks (spec section 3): rules that look across the whole workflow, so they run when a version is made, on a definition
 // parseDefinition(raw, "strict") has already accepted. They are never part of strict parsing: Task 9 parses every live step strictly,
 // and a cross-reference rule there would fail running workflows when a name changes. Messages are plain words, shown inline in the builder.
-// Task 75 adds SPLIT_TOTAL; Task 13 added SEND_NEEDS_CONTACT, Task 73 UNKNOWN_FIELD, UNKNOWN_TRIGGER and CONDITION_EMPTY (Task 74: on
+// Task 75 adds SPLIT_TOTAL and SPLIT_NEEDS_RECORD; Task 13 added SEND_NEEDS_CONTACT, Task 73 UNKNOWN_FIELD, UNKNOWN_TRIGGER and CONDITION_EMPTY (Task 74: on
 // condition waits too).
 import { actionSpec, triggerSpec } from "./catalog";
 import { type Condition, type ConditionOp, knownField } from "./conditions";
@@ -11,6 +11,12 @@ import { SUBJECT_TYPES, type SubjectType } from "./registry";
 import { SPLIT_TOTAL_WORDS } from "./split";
 
 const VALUE_OPS: ConditionOp[] = ["eq", "neq", "contains", "gte", "lte"];
+
+// What publishing checks and running relies on: run.ts checks a version again before it runs a step, because an owner can publish through
+// the RPC directly, which checks less (carry 8): goal and event-wait events that exist, go_to and goal targets that exist, triggers that fit
+// the workflow's subject, a split's paths that add up to 100 (a version that does not would send its last path the rest, with no one the
+// wiser), and a split only where there are contacts or deals to share out (a whole-business run would draw one path for everyone; EN74).
+export const RUN_CHECKS: ReadonlySet<string> = new Set(["UNKNOWN_EVENT", "GOTO_TARGET", "SUBJECT_MISMATCH", "SPLIT_TOTAL", "SPLIT_NEEDS_RECORD"]);
 
 const SUBJECT_WORDS: Record<SubjectType, string> = { contact: "a contact", opportunity: "a deal", invoice: "an invoice", appointment: "an appointment", client: "the whole business" };
 const words = (subjects: SubjectType[]) => subjects.map((subject) => SUBJECT_WORDS[subject]).join(" or ");
@@ -105,6 +111,8 @@ export function publishErrors(def: WorkflowDefinition): PublishError[] {
     } else if (node.type === "if_else") {
       checkConditions(node, node.branches.flatMap((branch) => branch.when.any.flatMap((set) => set.all)));
     } else if (node.type === "split") {
+      // a run for the whole business has no contact or deal to share out: every run would draw the same path (EN74)
+      if (def.settings.subject === "client") add(node.id, "SPLIT_NEEDS_RECORD", "A split shares out contacts or deals; this workflow runs for the whole business, so every run would take the same path.");
       if (node.paths.reduce((sum, path) => sum + path.percent, 0) !== 100) add(node.id, "SPLIT_TOTAL", SPLIT_TOTAL_WORDS);
     } else if (node.type === "approval") {
       if (walkNodes({ nodes: node.on_timeout }).some((inner) => inner.node.type === "action" && actionSpec(inner.node.kind)?.sends)) add(node.id, "APPROVAL_TIMEOUT_SENDS", "A timed-out approval never sends.");

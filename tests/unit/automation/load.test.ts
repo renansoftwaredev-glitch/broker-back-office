@@ -79,13 +79,13 @@ test("the run log reads only known filters from its address: codes, numbers and 
 });
 
 // Task 75: the card's counts per path come from one grouped query (workflow_split_counts), not a read of every run.
-test("splitCounts gives the runs per path of one split, and zero for a path no run took", async () => {
-  fake.ok("rpc.workflow_split_counts", [{ path: 0, runs: 52 }, { path: 2, runs: 3 }]);
-  expect(await splitCounts(9, "n_split001")).toEqual([52, 0, 3]);
+test("splitCounts gives the runs per path id of one split (EN72): a renamed or moved path keeps its count, a path with none is simply absent", async () => {
+  fake.ok("rpc.workflow_split_counts", [{ path_id: "p_firstpath", runs: 52 }, { path_id: "p_thirdpath", runs: 3 }]);
+  expect(await splitCounts(9, "n_split001")).toEqual({ p_firstpath: 52, p_thirdpath: 3 });
   expect(fake.all("rpc.workflow_split_counts")).toHaveLength(1);
   expect(fake.one("rpc.workflow_split_counts").payload).toEqual({ p_workflow_id: 9, p_node_id: "n_split001" });
   fake.ok("rpc.workflow_split_counts", []);
-  expect(await splitCounts(9, "n_split001")).toEqual([]);
+  expect(await splitCounts(9, "n_split001")).toEqual({});
 });
 
 test("splitCounts does not hide a database error as zeros", async () => {

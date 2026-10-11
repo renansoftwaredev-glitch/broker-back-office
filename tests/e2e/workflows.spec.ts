@@ -713,14 +713,23 @@ test.describe.serial("workflows", () => {
     await card.getByLabel("Path name").nth(0).fill("Short email");
     await card.getByLabel("Path name").nth(1).fill("Long email");
 
-    // a third path shares the percents out again (34, 33, 33); taking it away goes back to 50 and 50
+    // the card speaks of contacts in a contact workflow
+    await expect(card.getByText("Each contact takes one of these paths, and always the same one again.", { exact: false })).toBeVisible();
+
+    // a third path shares the percents out again (34, 33, 33), takes focus at its name and is announced; taking it away goes back to 50
+    // and 50, with focus on the path before it
+    const announced = page.locator("p.sr-only[aria-live=polite]");
     await card.getByRole("button", { name: "Add a path" }).click();
     await expect(card.getByLabel("Percent for Path C")).toHaveValue("33");
     await expect(card.getByLabel("Percent for Short email")).toHaveValue("34");
     await expect(card.getByText("Total: 100%", { exact: true })).toBeVisible();
+    await expect(card.getByLabel("Path name").nth(2)).toBeFocused();
+    await expect(announced).toHaveText("Added Path C. Percents shared out again: 34, 33, 33.");
     await card.getByRole("button", { name: "Remove this path (Path C)" }).click();
     await expect(card.getByLabel("Percent for Short email")).toHaveValue("50");
     await expect(card.getByLabel("Path name")).toHaveCount(2);
+    await expect(card.getByLabel("Path name").nth(1)).toBeFocused();
+    await expect(announced).toHaveText("Removed Path C. Percents shared out again: 50, 50.");
 
     // percents that do not add up: the card says so beside the paths, the fields are marked, and publishing says it on the card too
     await card.getByLabel("Percent for Short email").fill("60");
@@ -759,16 +768,34 @@ test.describe.serial("workflows", () => {
     await expect(again.getByText("Short email (60%): 3 · Long email (40%): 2 in the last 30 days", { exact: true })).toBeVisible();
     await expect(again.getByText(/^Reached 5 · Held 0 · Failed 0/)).toBeVisible();
 
-    // a test run takes the path the contact would really take: the same draw as a live run's
+    // the counts belong to the path, not to its name or its place (EN72): renamed, a path keeps its count; with a path added, the others
+    // keep theirs and the new one has none; and a path taken out takes its count with it
+    await again.getByLabel("Path name").nth(0).fill("Quick email");
+    await expect(again.getByText("Quick email (60%): 3 · Long email (40%): 2 in the last 30 days", { exact: true })).toBeVisible();
+    await again.getByRole("button", { name: "Add a path" }).click();
+    await expect(again.getByText("Quick email (34%): 3 · Long email (33%): 2 · Path C (33%): 0 in the last 30 days", { exact: true })).toBeVisible();
+    page.once("dialog", (dialog) => dialog.accept()); // the path has a step
+    await again.getByRole("button", { name: "Remove this path (Quick email)" }).click();
+    await expect(again.getByText("Long email (50%): 2 · Path C (50%): 0 in the last 30 days", { exact: true })).toBeVisible();
+    await saved(page);
+
+    // a test run takes the path the contact would really take: the same draw as a live run's, on the draft as it stands now
     const panel = page.getByRole("region", { name: "Test run" });
     await panel.getByLabel("Contact", { exact: true }).fill("Wen");
     await panel.getByRole("button", { name: "Find" }).click();
     await expect(panel.getByRole("radio", { name: /Wendy Tester/ })).toBeChecked();
     await panel.getByRole("button", { name: "Run test" }).click();
-    const path = splitPath([60, 40], splitSeed(splitWorkflowId, splitStep, "contact", wendyId));
-    await expect(panel.getByRole("listitem").first()).toHaveText(`Would take ${path === 0 ? "Short email (60%)" : "Long email (40%)"}: this contact always takes this path`);
-    await expect(panel.getByRole("listitem")).toHaveCount(path === 0 ? 3 : 2); // the short email's task, then the end
+    const path = splitPath([50, 50], splitSeed(splitWorkflowId, splitStep, "contact", wendyId));
+    await expect(panel.getByRole("listitem").first()).toHaveText(`Would take ${path === 0 ? "Long email (50%)" : "Path C (50%)"}: this contact always takes this path`);
+    await expect(panel.getByRole("listitem")).toHaveCount(2); // neither path has a step now: the split, then the end
     await expect(panel.getByText("Nothing was sent or changed.")).toBeVisible();
+    // the run log reads the test's line like a live split line, by the name the path has now
+    await page.getByRole("link", { name: "Run log" }).click();
+    await page.getByRole("link", { name: "Wendy Tester" }).first().click();
+    await expect(page.getByRole("region", { name: /^Timeline: Wendy Tester/ }).getByText(/^Split: took «(Long email|Path C)»$/)).toBeVisible();
+    await page.goBack();
+    await page.goBack();
+    await hydrated(page);
 
     // words, never codes; a phone fits it; axe is clean
     const text = (await again.innerText()).replace(/\{\{[^}]*\}\}/g, "");
@@ -776,5 +803,41 @@ test.describe.serial("workflows", () => {
     await page.setViewportSize({ width: 375, height: 812 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await axe(page);
+  });
+
+  // Task 75 fix round 1 (EN74): a split shares out contacts or deals, so a workflow for the whole business does not offer one, and one that
+  // was switched to the whole business after it had a split says so when it is published.
+  test("a split is offered for contacts and deals, not for the whole business", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows`);
+    const form = page.getByRole("form", { name: "New workflow" });
+    await form.getByLabel("Name").fill("Split subjects");
+    await form.getByRole("button", { name: "Create workflow" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Split subjects");
+    await hydrated(page);
+    // what the add menu offers, opened and closed again
+    const offered = async () => {
+      await page.getByRole("list", { name: "Steps", exact: true }).getByRole("button", { name: /^Add a step here/ }).first().click();
+      const options = await page.getByLabel(/^Step to add/).locator("option").allTextContents();
+      await page.getByRole("button", { name: "Cancel" }).click();
+      return options;
+    };
+    const who = page.getByLabel("Who it runs for");
+    expect(await offered()).toContain("Split");
+    await who.selectOption({ label: "Deals" });
+    expect(await offered()).toContain("Split");
+    await who.selectOption({ label: "The whole business" });
+    const whole = await offered();
+    expect(whole).not.toContain("Split");
+    expect(whole).toContain("Wait");
+
+    // a split added for contacts, then the workflow switched to the whole business: publishing says why it cannot
+    await who.selectOption({ label: "Contacts" });
+    await addStep(page, "first", "Split");
+    const card = page.getByRole("group", { name: "Step 1: Split" });
+    await who.selectOption({ label: "The whole business" });
+    await saved(page);
+    await page.getByRole("button", { name: "Publish" }).click();
+    await expect(card.getByText("A split shares out contacts or deals; this workflow runs for the whole business, so every run would take the same path.", { exact: true })).toBeVisible();
   });
 });

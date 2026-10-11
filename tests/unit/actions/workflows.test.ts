@@ -297,16 +297,21 @@ test("a deal workflow's test reads the contact's most recently updated deal of a
 });
 
 // Task 75: the test shows the path a live run for this contact would take: the draw is on the workflow, the step and the run's record.
-test("a test run of a split takes the path this contact would really take, and logs only its number", async () => {
+test("a test run of a split takes the path this contact would really take, and logs its number and id, never a name", async () => {
   const note = (id: string) => ({ id, type: "action", kind: "add_note", params: { text: "Hello" } });
-  const split = { id: "n_split001", type: "split", paths: [{ label: "Short", percent: 50, nodes: [note("n_short001")] }, { label: "Long", percent: 50, nodes: [note("n_long0001")] }] };
+  const split = {
+    id: "n_split001",
+    type: "split",
+    paths: [{ id: "p_shortpath", label: "Short", percent: 50, nodes: [note("n_short001")] }, { id: "p_longpath1", label: "Long", percent: 50, nodes: [note("n_long0001")] }],
+  };
   testRunReads(draftOf([split]));
   const result = await runWorkflowTest({ id: 5, contact_id: 31 });
   const index = splitPath([50, 50], splitSeed(5, "n_split001", "contact", 31));
   const steps = result.ok ? result.data.steps : [];
   expect(steps.map((s) => s.nodeId)).toEqual(["n_split001", index === 0 ? "n_short001" : "n_long0001", ""]);
-  expect(steps[0]).toMatchObject({ kind: "branch", detail: { branch: index }, text: `Would take ${["Short", "Long"][index]} (50%): this contact always takes this path` });
-  expect((fake.one("rpc.workflow_test_log").payload as { p_steps: unknown[] }).p_steps[0]).toEqual({ node_id: "n_split001", kind: "branch", reason_code: null, detail: { branch: index } });
+  const pathId = ["p_shortpath", "p_longpath1"][index];
+  expect(steps[0]).toMatchObject({ kind: "branch", detail: { branch: index, path: pathId, split: true }, text: `Would take ${["Short", "Long"][index]} (50%): this contact always takes this path` });
+  expect((fake.one("rpc.workflow_test_log").payload as { p_steps: unknown[] }).p_steps[0]).toEqual({ node_id: "n_split001", kind: "branch", reason_code: null, detail: { branch: index, path: pathId, split: true } });
 
   // a deal workflow draws on the deal it reads, as its live run does
   fake.reset();
@@ -314,7 +319,18 @@ test("a test run of a split takes the path this contact would really take, and l
   fake.okOnce("opportunities.select", { id: 64, name: "Roof job" });
   fake.ok("opportunities.select", { status: "open", value_cents: 1, created_at: BASE, custom: {}, pipelines: { key: "sales" }, pipeline_stages: { key: "new", kind: "open" } });
   const deal = await runWorkflowTest({ id: 5, contact_id: 31 });
-  expect(deal.ok && deal.data.steps[0]).toMatchObject({ detail: { branch: splitPath([50, 50], splitSeed(5, "n_split001", "opportunity", 64)) } });
+  expect(deal.ok && deal.data.steps[0]).toMatchObject({
+    detail: { branch: splitPath([50, 50], splitSeed(5, "n_split001", "opportunity", 64)) },
+    text: expect.stringMatching(/: this deal always takes this path$/),
+  });
+
+  // a contact with no deal: the contact stands in, and the test says it is only an example
+  fake.reset();
+  testRunReads(draftOf([split], { settings: { subject: "opportunity" } }));
+  fake.ok("opportunities.select", null);
+  const none = await runWorkflowTest({ id: 5, contact_id: 31 });
+  expect(none.ok && none.data.steps[0]!.text).toMatch(/ as an example: this contact has no deal, and each deal takes its own path.$/);
+  expect(none.ok && none.data.steps[0]!.text).not.toMatch(/always/);
 });
 
 test("bulk retry, skip and remove are for owners and admins, and leave runs at their step limit to Remove (carry 2)", async () => {
