@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
+vi.mock("server-only", () => ({})); // the lender actions read the plan (src/lib/plans/entitlements.ts)
 vi.mock("@/lib/supabase/server", async () => {
   const { fake } = await import("./fake-supabase");
   return { createServerSupabase: async () => fake.client() };
@@ -27,7 +28,9 @@ const textOf = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g
 
 beforeEach(() => {
   fake.reset();
-  fake.ok("opportunities.select", { clients: { timezone: TZ } });
+  // made after the plans migration, so not an own account by the launch backfill: answer as one (plans Task 8, PE1)
+  fake.ok("rpc.client_entitlements", [{ client_id: 4, all_modules: true, modules: [], usage: {} }]);
+  fake.ok("opportunities.select", { client_id: 4, clients: { timezone: TZ } });
 });
 
 // ---------------------------------------------------------------- markFunded
@@ -370,12 +373,14 @@ describe("the client fee percent (FR59)", () => {
     await markFunded({ ...mark, fee: "12.5" });
     expect(fake.one("rpc.deal_mark_funded").payload).toMatchObject({ p_fee_bp: 1250 });
     fake.reset();
-    fake.ok("opportunities.select", { clients: { timezone: TZ } });
+    fake.ok("rpc.client_entitlements", [{ client_id: 4, all_modules: true, modules: [], usage: {} }]);
+    fake.ok("opportunities.select", { client_id: 4, clients: { timezone: TZ } });
     fake.ok("rpc.deal_mark_funded", { fee: "created", commission: "created" });
     await markFunded({ ...mark, fee: "0" });
     expect(fake.one("rpc.deal_mark_funded").payload).toMatchObject({ p_fee_bp: 0 });
     fake.reset();
-    fake.ok("opportunities.select", { clients: { timezone: TZ } });
+    fake.ok("rpc.client_entitlements", [{ client_id: 4, all_modules: true, modules: [], usage: {} }]);
+    fake.ok("opportunities.select", { client_id: 4, clients: { timezone: TZ } });
     fake.ok("rpc.deal_mark_funded", { fee: "created", commission: "created" });
     await markFunded(mark); // staff without the money power: no field, no rate
     expect(fake.one("rpc.deal_mark_funded").payload).not.toHaveProperty("p_fee_bp");

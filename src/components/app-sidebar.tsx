@@ -60,12 +60,13 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
           { href: base, label: "Dashboard", icon: LayoutDashboard, current: mark(base) },
           { href: `${base}/contacts`, label: "Contacts", icon: Users, current: mark(`${base}/contacts`, true) },
           { href: `${base}/pipelines`, label: "Pipelines", icon: SquareKanban, current: mark(`${base}/pipelines`, true) },
-          // a funding client's lenders (Funding Task 21), program hub and broker profile (Task 22); not on credit-repair or any other pack
+          // a funding client's lenders (Funding Task 21), program hub and broker profile (Task 22); not on credit-repair or any other pack,
+          // and only when the client's plan holds the lender hub (plans spec §9.4)
           ...(client?.packKey === "funding"
             ? [
-                { href: `${base}/funding/lenders`, label: "Lenders", icon: HandCoins, current: mark(`${base}/funding/lenders`, true) },
-                { href: `${base}/funding/programs`, label: "Programs", icon: Compass, current: mark(`${base}/funding/programs`) },
-                { href: `${base}/funding/profile`, label: "Broker profile", icon: BadgeCheck, current: mark(`${base}/funding/profile`) },
+                { href: `${base}/funding/lenders`, label: "Lenders", icon: HandCoins, current: mark(`${base}/funding/lenders`, true), module: "lender_hub" as const },
+                { href: `${base}/funding/programs`, label: "Programs", icon: Compass, current: mark(`${base}/funding/programs`), module: "lender_hub" as const },
+                { href: `${base}/funding/profile`, label: "Broker profile", icon: BadgeCheck, current: mark(`${base}/funding/profile`), module: "lender_hub" as const },
               ]
             : []),
           {

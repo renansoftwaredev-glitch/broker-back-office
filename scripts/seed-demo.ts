@@ -138,6 +138,11 @@ async function seedClient(db: Db, owner: DemoUser, agencyId: number, plan: DemoC
     }),
     `create ${plan.name}`,
   );
+  // The launch rule (FR70, PL6): a client on the internal funding or credit-repair pack is Trifecta's own account, with every module (the
+  // lender hub included). The launch backfill ran before the demo existed, so mark it here (plans Task 8). Task 9 puts the others on plans.
+  if (plan.packKey === "funding" || plan.packKey === "credit-repair") {
+    must(await db.from("client_plans").upsert({ client_id: clientId, internal: true }, { onConflict: "client_id" }).select("client_id"), `mark ${plan.name} as an own account`);
+  }
 
   // The custom build, on top of the pack: what the settings screens would add by hand.
   if (plan.customBuild) {

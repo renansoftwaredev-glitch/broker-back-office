@@ -37,6 +37,7 @@ import type { Supabase } from "@/lib/actions/common";
 import { loadOffer } from "@/lib/proposals/load";
 import { DEFAULT_OFFER, type PlanKey } from "@/lib/proposals/offer";
 import { acceptPlanKeys } from "@/lib/proposals/status";
+import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
 import { type VaultClass, vaultActor } from "@/lib/vault/files";
@@ -120,6 +121,9 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const readinessContact = lanes ? deal.contact_id : null;
   // Matching, packages and the send log, on business and personal funding deals (Task 24)
   const lenderDeal = client.pack_key === "funding" && LENDER_PIPELINES.includes(pipelineKey);
+  // The lender sections (matching, submissions, offers, Mark funded, the commission) need the lender hub on the client's plan (plans spec
+  // §9.4); the fee line and the documents stay on the funding pack.
+  const lenderHub = lenderDeal && (await moduleOn(clientId, "lender_hub"));
   const [powers, team, link, tradelineRows, dealLenders] = vault
     ? await Promise.all([
         getClientPowers(clientId),
@@ -135,21 +139,26 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
               .order("id")
               .then((result) => rows(result, "load the tradelines"))
           : [],
-        lenderDeal ? loadDealLenders(supabase, clientId, id, deal.contact_id) : null,
+        lenderHub ? loadDealLenders(supabase, clientId, id, deal.contact_id) : null,
       ])
     : [null, [], null, [], null];
-  // Money (Task 27): fee line and commission, loaded only for holders of the money power, so nobody else's page carries any of it
+  // Money (Task 27): fee line and commission, loaded only for holders of the money power, so nobody else's page carries any of it. The
+  // commission, its clawbacks and returns, and Mark funded's starting fee are the lender hub's; the fee line stays on the funding pack.
   const money =
     lenderDeal && powers?.money
       ? await Promise.all([
           supabase.from("deal_fees").select("id, base_cents, rate_bp, amount_cents, status, invoice_ref, invoiced_on, paid_on, paid_cents").match({ ...mine, opportunity_id: id }).maybeSingle(),
-          supabase
-            .from("commissions")
-            .select("id, lender_id, expected_cents, due_on, late_on, received_cents, received_on, clawback_ends_on, clawed_back_cents, clawed_back_on, clawback_reason, returned_cents, returned_on, fee_reason")
-            .match({ ...mine, opportunity_id: id })
-            .maybeSingle(),
-          supabase.from("commission_events").select("id, kind, cents, on_date, reason, commissions!inner(opportunity_id)").match({ ...mine, "commissions.opportunity_id": id }).order("id"),
-          supabase.from("client_fee_defaults").select("fee_bp").match(mine).maybeSingle(), // Task 36: Mark funded starts from it (FR59)
+          lenderHub
+            ? supabase
+                .from("commissions")
+                .select("id, lender_id, expected_cents, due_on, late_on, received_cents, received_on, clawback_ends_on, clawed_back_cents, clawed_back_on, clawback_reason, returned_cents, returned_on, fee_reason")
+                .match({ ...mine, opportunity_id: id })
+                .maybeSingle()
+            : null,
+          lenderHub
+            ? supabase.from("commission_events").select("id, kind, cents, on_date, reason, commissions!inner(opportunity_id)").match({ ...mine, "commissions.opportunity_id": id }).order("id")
+            : null,
+          lenderHub ? supabase.from("client_fee_defaults").select("fee_bp").match(mine).maybeSingle() : null, // Task 36: Mark funded starts from it (FR59)
         ])
       : null;
   const emails = new Map(team.map((m) => [m.userId, m.email]));
@@ -223,10 +232,10 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const mark = markFundedState({ pipelineKey, stageKey: stage?.key ?? null, status: deal.status, submissions, lenders });
   const today = localDate(new Date(), client.timezone);
   const fee = money && row(money[0], "load the fee line");
-  const commission = money && row(money[1], "load the commission");
-  const events = money ? rows(money[2], "load the clawbacks and returns").map(({ id, kind, cents, on_date, reason }) => ({ id, kind, cents, on_date, reason })) : [];
+  const commission = money?.[1] ? row(money[1], "load the commission") : null;
+  const events = money?.[2] ? rows(money[2], "load the clawbacks and returns").map(({ id, kind, cents, on_date, reason }) => ({ id, kind, cents, on_date, reason })) : [];
   // the client fee Mark funded offers money holders, in percent: the client's default, else 10% (FR59); nobody else gets the field
-  const feeDefault = money ? feePercent(row(money[3], "load the client fee")?.fee_bp ?? DEFAULT_FEE_BP) : null;
+  const feeDefault = money?.[3] ? feePercent(row(money[3], "load the client fee")?.fee_bp ?? DEFAULT_FEE_BP) : null;
   const readinessCard =
     readinessContact === null ? null : await loadReadiness(supabase, clientId, readinessContact, client.timezone, chosenLender(submissions, lenders, documents));
   const proposals = client.pack_key === "ai-agency" && canManageBilling(roles, client.agency_id);
@@ -270,7 +279,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
               ]}
             />
             <MoveStageForm id={id} stages={stages.map(({ id, name, kind }) => ({ id, name, kind }))} current={deal.stage_id} wonByMarkFunded={lenderDeal} />
-            {lenderDeal && (
+            {lenderHub && (
               <MarkFundedForm opportunityId={id} state={mark.state} lenders={mark.lenders} preselected={mark.preselected} today={today} fee={feeDefault} />
             )}
           </Section>
@@ -312,11 +321,11 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
             </Section>
           )}
 
-          {commission && (
+          {(fee || commission) && (
             <Section id="money" title="Money">
               <MoneySection
                 fee={fee}
-                commission={{ ...commission, lender: lenders.find((l) => l.id === commission.lender_id)?.name ?? "A lender" }}
+                commission={commission && { ...commission, lender: lenders.find((l) => l.id === commission.lender_id)?.name ?? "A lender" }}
                 events={events}
                 today={today}
               />

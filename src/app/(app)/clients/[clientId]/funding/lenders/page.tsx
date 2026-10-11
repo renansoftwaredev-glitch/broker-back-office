@@ -2,19 +2,23 @@ import { notFound } from "next/navigation";
 import { Section } from "@/components/contact-sections";
 import { Collapsible } from "@/components/collapsible";
 import { type ContactOption, LenderForm, LendersTable, LoadLenderDirectory } from "@/components/funding/lender-form";
+import { NotInPlan } from "@/components/not-in-plan";
 import { contactName } from "@/lib/format";
-import { getClient, getClientPowers, parseId, rows } from "@/lib/data/load";
+import { canManageBilling, getClient, getClientPowers, getMemberRoles, parseId, rows } from "@/lib/data/load";
 import type { LenderStatus } from "@/lib/funding/match";
+import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Lenders" };
 
 // The lenders of a funding client (Funding Task 21, spec §5.3): Trifecta Funding's lender relationships, each in words (kind, status,
 // channel, turn time, whether an agreement is active). Funding clients only; any other client gets a 404, as for a page that does not
-// exist. Whoever reaches the client reads and adds lenders; owners and admins load the program directory.
+// exist. Whoever reaches the client reads and adds lenders; owners and admins load the program directory. The lender hub must be on the
+// client's plan (plans spec §9.4): otherwise the locked page.
 export default async function LendersPage({ params }: PageProps<"/clients/[clientId]/funding/lenders">) {
   const client = await getClient(parseId((await params).clientId));
   if (client.pack_key !== "funding") notFound();
+  if (!(await moduleOn(client.id, "lender_hub"))) return <NotInPlan clientId={client.id} canChange={canManageBilling(await getMemberRoles(), client.agency_id)} />;
   const supabase = await createServerSupabase();
   const mine = { client_id: client.id };
   const [powers, lenderRows, contactRows] = await Promise.all([

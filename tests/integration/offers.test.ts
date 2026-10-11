@@ -47,6 +47,8 @@ const expires = () => new Date(Date.now() + 14 * 86_400_000).toISOString();
 beforeAll(async () => {
   fx = await Fixture.create(admin);
   clientId = (await fx.client(`Offer Bakery ${stamp}`, { connect: false })).id;
+  // made after the plans migration, so the launch backfill did not make it an own account: mark it as one (plans Task 8, PE1)
+  ok(await admin.from("client_plans").upsert({ client_id: clientId, internal: true }, { onConflict: "client_id" }).select("client_id"), "mark an own account");
   const pipeline = ok(await admin.from("pipelines").insert({ client_id: clientId, key: "business_funding", name: "Business funding" }).select("id").single(), "make a pipeline");
   ok(await admin.from("pipeline_stages").insert({ client_id: clientId, pipeline_id: pipeline.id, key: "decisions_in", name: "Decisions In" }).select("id"), "make a stage");
   ok(await admin.from("lenders").insert({ client_id: clientId, name: "Example Capital (Demo)", class: "term", status: "active" }).select("id"), "add a lender");

@@ -4,26 +4,31 @@ import { z } from "zod";
 import { requireFundingClient } from "@/lib/data/lenders";
 import { FUNDING_PRODUCTS } from "@/lib/funding/authorizations";
 import { CARD_PRODUCTS, PACKAGE_CHANNELS } from "@/lib/funding/submissions";
+import { requireModule } from "@/lib/plans/entitlements";
 import { attempt, begin, dbFailure, fail, recordId, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 // Packaging a funding deal for a lender and recording it as sent (Funding Task 24, spec §5.4, §5.5). The database decides: package_check
 // names what is missing (each also a task on the deal), submission_package refuses a package the check does not pass, or a stacking
 // situation without the acknowledgement (CR022), and submission_mark_sent runs the check again at the send. Nothing here sends anything
-// to a lender: the person submits on the lender's portal or from their own mailbox, then marks it submitted.
+// to a lender: the person submits on the lender's portal or from their own mailbox, then marks it submitted. Each needs the lender hub on
+// the client's plan (plans spec §9.4: requireModule, PL001).
 
 const ALREADY_SENT = "This submission was already sent.";
 const PACK_ONLY = "Lender submissions are for deals of clients on the funding pack.";
 
 // fix round 1, M8: as the other lender actions, a client on another pack is refused before anything is called. A deal or submission the
-// caller cannot see reads as no row and goes on to the function, which refuses it as it refuses any other (no oracle).
-async function fundingOnly(supabase: Supabase, of: { opportunity_id: number } | { submission_id: number }) {
+// caller cannot see reads as no row and goes on to the function, which refuses it as it refuses any other (no oracle); so does a
+// submission the plan hides (the row guard and package_check answer PL001). Returns the client's id, or null for no row.
+async function fundingOnly(supabase: Supabase, of: { opportunity_id: number } | { submission_id: number }): Promise<number | null> {
   const { data, error } =
     "opportunity_id" in of
       ? await supabase.from("opportunities").select("client_id").eq("id", of.opportunity_id).maybeSingle()
       : await supabase.from("submissions").select("client_id").eq("id", of.submission_id).maybeSingle();
   if (error) throw dbFailure(error, "check the deal");
-  if (data) await requireFundingClient(supabase, data.client_id, PACK_ONLY);
+  if (!data) return null;
+  await requireFundingClient(supabase, data.client_id, PACK_ONLY);
+  return data.client_id;
 }
 
 const target = z
@@ -55,7 +60,8 @@ type Problem = { code: string; message: string };
 export async function checkPackage(input: CheckInput): Promise<ActionResult<{ ok: boolean; problems: Problem[] }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(target, input);
-    await fundingOnly(supabase, data);
+    const clientId = await fundingOnly(supabase, data);
+    if (clientId !== null) await requireModule(clientId, "lender_hub");
     const { data: check, error } = await supabase.rpc("package_check", {
       p_opportunity_id: data.opportunity_id,
       p_lender_id: data.lender_id,
@@ -72,7 +78,8 @@ export async function checkPackage(input: CheckInput): Promise<ActionResult<{ ok
 export async function packageSubmission(input: CheckInput & { channel: "portal" | "email"; stacking_ack: boolean }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(packageSchema, input);
-    await fundingOnly(supabase, data);
+    const clientId = await fundingOnly(supabase, data);
+    if (clientId !== null) await requireModule(clientId, "lender_hub");
     const { data: id, error } = await supabase.rpc("submission_package", {
       p_opportunity_id: data.opportunity_id,
       p_lender_id: data.lender_id,
@@ -97,7 +104,8 @@ const sentSchema = z.object({
 export async function markSubmissionSent(input: { submission_id: number; document_ids: number[]; field_keys: string[] }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(sentSchema, input);
-    await fundingOnly(supabase, data);
+    const clientId = await fundingOnly(supabase, data);
+    if (clientId !== null) await requireModule(clientId, "lender_hub");
     const { error } = await supabase.rpc("submission_mark_sent", {
       p_submission_id: data.submission_id,
       p_document_ids: data.document_ids,
@@ -114,7 +122,8 @@ export async function markSubmissionSent(input: { submission_id: number; documen
 export async function withdrawSubmission(input: { submission_id: number }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(z.object({ submission_id: recordId() }), input);
-    await fundingOnly(supabase, data);
+    const clientId = await fundingOnly(supabase, data);
+    if (clientId !== null) await requireModule(clientId, "lender_hub");
     const { error } = await supabase.rpc("submission_set_status", { p_submission_id: data.submission_id, p_status: "withdrawn", p_decline_code: null as unknown as string });
     if (error?.code === "22023") throw fail("This submission can no longer be withdrawn.");
     if (error) throw dbFailure(error, "withdraw the submission");

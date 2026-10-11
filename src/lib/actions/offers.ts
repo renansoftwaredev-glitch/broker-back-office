@@ -8,6 +8,7 @@ import { statusWords } from "@/lib/funding/submissions";
 import { LINK_COPY, queueClientMessage, type TemplateKey } from "@/lib/funding/templates";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
 import { MAX_VALUE_CENTS, toCents } from "@/lib/money";
+import { requireModule } from "@/lib/plans/entitlements";
 import { newLinkToken } from "@/lib/proposals/token";
 import { documentLinkPath } from "@/lib/vault/link";
 import { ActionError, attempt, begin, dbFailure, fail, optionalDay, optionalWhole, recordId, requiredText, type Supabase, writtenId } from "./common";
@@ -17,6 +18,7 @@ import type { ActionResult } from "./result";
 // offers with the disclosure gate. The database decides each rule (submission_set_status, offer_publish, stip_ask_client and the guards);
 // these check the input, the pack and what the client will read, and say every refusal in words. A link made here (when the deal has no
 // open link) leaves once, in the result's `link`; only its hash is stored (FC44). The message to the client is a task (queueClientMessage).
+// Each needs the lender hub on the client's plan (plans spec §9.4: requireModule, PL001); a row the plan hides reads as not found.
 
 const PACK_ONLY = "Lender submissions are for deals of clients on the funding pack.";
 const DAY_MS = 86_400_000;
@@ -72,6 +74,7 @@ export async function setSubmissionStatus(input: {
   return attempt(async () => {
     const { data, supabase } = await begin(statusSchema, input);
     const sub = await submissionOf(supabase, data.submission_id);
+    await requireModule(sub.client_id, "lender_hub");
     const { error } = await supabase.rpc("submission_set_status", {
       p_submission_id: data.submission_id,
       p_status: data.status,
@@ -98,6 +101,7 @@ export async function saveStip(input: { submission_id: number; id?: number; titl
   return attempt(async () => {
     const { data, supabase } = await begin(stipSchema, input);
     const sub = await submissionOf(supabase, data.submission_id);
+    await requireModule(sub.client_id, "lender_hub");
     const fields = { title: data.title, due_on: data.due_on, ...(data.status ? { status: data.status } : {}) };
     const { data: rows, error } =
       data.id === undefined
@@ -115,6 +119,7 @@ export async function deleteStip(input: { id: number }): Promise<ActionResult<{ 
     if (readError) throw dbFailure(readError, "check the condition");
     if (!stip) throw fail("Condition not found.");
     await requireFundingClient(supabase, stip.client_id, PACK_ONLY);
+    await requireModule(stip.client_id, "lender_hub");
     const { data: rows, error } = await supabase.from("submission_stips").delete().eq("id", data.id).select("id");
     if (error?.code === "22023") throw fail("The client already sent a file for this condition. Mark it cleared instead.");
     return writtenId(rows, error, "delete the condition", "Condition not found.");
@@ -141,6 +146,7 @@ export async function askClientForStip(input: { stip_id: number }): Promise<Acti
     if (readError) throw dbFailure(readError, "check the condition");
     if (!stip) throw fail("Condition not found.");
     await requireFundingClient(supabase, stip.client_id, PACK_ONLY);
+    await requireModule(stip.client_id, "lender_hub");
     const problem = claimProblems(stip.title)[0];
     if (problem) throw fail(`The client reads this title. ${problem}`);
 
@@ -210,6 +216,7 @@ export async function saveOffer(input: OfferInput): Promise<ActionResult<{ id: n
   return attempt(async () => {
     const { data, supabase } = await begin(offerSchema, input);
     const sub = await submissionOf(supabase, data.submission_id);
+    await requireModule(sub.client_id, "lender_hub");
     const figures = {
       amount_cents: data.amount,
       net_disbursed_cents: data.net_disbursed,
@@ -285,6 +292,7 @@ export async function publishOffer(input: {
     if (readError) throw dbFailure(readError, "check the offer");
     if (!offer) throw fail("Offer not found.");
     await requireFundingClient(supabase, offer.client_id, PACK_ONLY);
+    await requireModule(offer.client_id, "lender_hub");
     // the client reads the lender's name and words (FC32); a lender document may say pre-approved
     const read: [string, string | null][] = [["Lender", offer.submissions.lenders.name], ...READ_BY_CLIENT.map(([key, label]): [string, string | null] => [label, offer[key]])];
     for (const [label, value] of read) {

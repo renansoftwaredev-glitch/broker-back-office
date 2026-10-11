@@ -504,6 +504,9 @@ export async function createPackClient(member: Member, name: string, packKey: st
     p_agency_id: membership.agency_id, p_name: name, p_timezone: "America/Chicago", p_location: { name: "Main office" }, p_pack_key: packKey, p_pack_version: pack.version,
   });
   if (error) throw error;
+  // The launch rule (FR70, PL6): a client on the internal funding or credit-repair pack is Trifecta's own account. The launch backfill ran
+  // before this client existed, so mark it here (plans Task 8, PE1); a client on any other pack, ai-agency included, gets no plan row.
+  if (packKey === "funding" || packKey === "credit-repair") await putOnPlan(clientId, { internal: true });
   return clientId;
 }
 

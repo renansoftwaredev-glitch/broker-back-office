@@ -52,6 +52,7 @@ insert into agency_members (agency_id, user_id, role)
 insert into clients (agency_id, name, pack_key, timezone, created_at)
   select a.id, v.n, 'funding', 'America/Chicago', now() - interval '1 day'
   from agencies a join (values ('agency-1', 'A'), ('agency-2', 'C')) v (an, n) on v.an = a.name;
+insert into public.client_plans (client_id, internal) select id, true from public.clients on conflict (client_id) do update set internal = true;
 insert into client_assignments (agency_id, client_id, user_id)
   select agency_id, id, u.u::uuid from clients, (values ('44444444-4444-4444-4444-444444444444'), ('66666666-6666-6666-6666-666666666666')) u (u)
   where name = 'A';

@@ -170,7 +170,11 @@ test("a stip may be deleted only while its request is still only asked (the data
 
 // ---------------------------------------------------------------- the actions
 
-const funding = () => fake.ok("clients.select", { pack_key: "funding" });
+// A funding client, made after the plans migration, so answered as an own account (the launch rule, PL6; plans Task 8, PE1).
+const funding = () => {
+  fake.ok("clients.select", { pack_key: "funding" });
+  fake.ok("rpc.client_entitlements", [{ client_id: 7, all_modules: true, modules: [], usage: {} }]);
+};
 const failure = (code: string, message = `raw database text for ${code}`) => ({ code, message });
 
 describe("setSubmissionStatus", () => {

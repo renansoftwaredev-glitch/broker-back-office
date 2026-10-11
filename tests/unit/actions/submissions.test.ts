@@ -32,7 +32,11 @@ const failure = (code: string, message = `raw database text for ${code}`) => ({ 
 const input = { opportunity_id: 21, lender_id: 5, product: "Merchant cash advance", issuer: null };
 const textOf = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/\s+/g, " ");
 
-beforeEach(() => fake.reset());
+beforeEach(() => {
+  fake.reset();
+  // made after the plans migration, so not an own account by the launch backfill: answer as one (plans Task 8, PE1)
+  fake.ok("rpc.client_entitlements", [{ client_id: 7, all_modules: true, modules: [], usage: {} }]);
+});
 
 // ---------------------------------------------------------------- the actions
 

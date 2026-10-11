@@ -410,7 +410,7 @@ select is(
   (select count(*) from pg_class c
    where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
      and (select coalesce(string_agg(distinct p.cmd, ',' order by p.cmd), '')
-          from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname)
+          from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname and p.permissive = 'PERMISSIVE')
          <> case
               when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'audit_log', 'client_grants',
                                  'vault_documents', 'vault_values', 'vault_access_log', 'authorizations', 'submissions', 'deal_fees', 'commissions',

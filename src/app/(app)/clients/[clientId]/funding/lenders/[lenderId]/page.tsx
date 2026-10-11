@@ -7,12 +7,14 @@ import { CommissionRules } from "@/components/funding/commission-rules";
 import { type CriteriaRow, CriteriaPanel } from "@/components/funding/criteria-form";
 import { type ContactOption, LenderForm, LenderStatusButtons, LenderStatusText } from "@/components/funding/lender-form";
 import { VaultPanel } from "@/components/funding/vault-panel";
-import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
+import { NotInPlan } from "@/components/not-in-plan";
+import { canManageBilling, getClient, getClientPowers, getMemberRoles, parseId, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { contactName } from "@/lib/format";
 import { LENDER_CLASS_LABELS } from "@/lib/funding/authorizations";
 import { CHANNEL_LABELS, type Channel, CRITERIA_COLUMNS, dayWords, type LenderClass, NOT_STATED, programHref, turnTimeWords, yesNo } from "@/lib/funding/lenders";
 import type { LenderStatus } from "@/lib/funding/match";
+import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { type VaultClass, vaultActor } from "@/lib/vault/files";
 
@@ -24,11 +26,12 @@ const AGREEMENT_COLUMNS =
 // One lender of a funding client (Funding Task 21, spec §5.3; DL §9.1): its contacts, portal and where the login is kept (never the
 // password), its agreements with every unstated term saying so, its commission rules (only for members with money access; the database
 // hides them from anyone else), its criteria per product with their sources, and the status buttons. Staff pause or offboard a lender;
-// nobody deletes one here (FR39).
+// nobody deletes one here (FR39). The lender hub must be on the client's plan (plans spec §9.4): otherwise the locked page.
 export default async function LenderPage({ params }: PageProps<"/clients/[clientId]/funding/lenders/[lenderId]">) {
   const route = await params;
   const client = await getClient(parseId(route.clientId));
   if (client.pack_key !== "funding") notFound();
+  if (!(await moduleOn(client.id, "lender_hub"))) return <NotInPlan clientId={client.id} canChange={canManageBilling(await getMemberRoles(), client.agency_id)} />;
   const id = parseId(route.lenderId);
   const supabase = await createServerSupabase();
   const mine = { client_id: client.id };

@@ -18,6 +18,7 @@ import {
   putOnPlan,
   saveOffer as seedOffer,
   seedDeal,
+  seedFundingLenders,
   seedSentProposal,
   useAllowance,
 } from "./users";
@@ -594,5 +595,72 @@ test.describe.serial("plans and entitlements", () => {
       await expect(page.getByRole("button", { name: "Save the plan" })).toBeVisible();
       await expect(notice).toHaveCount(0);
     }
+  });
+
+  // ---- The lender hub as the first gated module (Task 8). createPackClient makes a funding client Trifecta's own account (PL6); putOnPlan
+  // then puts it on Starter with no add-on, as an outside broker would be, so its lender pages lock. Staff S is assigned to it. The desktop
+  // rail and the mobile menu sheet share one item list (clientNav), so the menu is checked in both.
+  let lenderClient = 0;
+  let lenderId = 0;
+  const lenderPages = (id: number) => ["funding/lenders", `funding/lenders/${lenderId}`, "funding/programs", "funding/profile"].map((p) => `/clients/${id}/${p}`);
+  const lenderMenu = async (page: Page, shown: boolean) => {
+    const check = async (menu: Locator) => {
+      await expect(menu.getByRole("link", { name: "Funding HQ", exact: true })).toBeVisible(); // Funding HQ stays on the pack
+      for (const name of ["Lenders", "Programs", "Broker profile"]) {
+        if (shown) await expect(menu.getByRole("link", { name, exact: true })).toBeVisible();
+        else await expect(menu.getByRole("link", { name, exact: true })).toHaveCount(0);
+      }
+    };
+    await check(page.locator("aside").getByRole("navigation", { name: "Main" }));
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.getByRole("button", { name: "Open navigation" }).click();
+    await check(page.getByRole("dialog", { name: "Navigation" }).getByRole("navigation", { name: "Main" }));
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 1280, height: 720 });
+  };
+  const LOCKED = { level: 1, name: "Not in your plan" } as const;
+  const ASK = "An owner or admin of your agency can add it.";
+
+  test("staff see no lender pages in the menu and the locked page at a lender address", async ({ page }) => {
+    lenderClient = await createPackClient(owner, "E2E Plans lender hub", "funding");
+    lenderId = (await seedFundingLenders(lenderClient)).active;
+    await putOnPlan(lenderClient, { plan_key: "starter" });
+    await assignClients(staffEmail, [lenderClient]);
+    await loginWithMfa(page, staff);
+    await page.goto(`/clients/${lenderClient}/funding`);
+    await expect(page.getByRole("heading", { level: 1, name: "Funding HQ" })).toBeVisible();
+    await hydrated(page);
+    await lenderMenu(page, false);
+    for (const address of lenderPages(lenderClient)) {
+      await page.goto(address);
+      await expect(page.getByRole("heading", LOCKED)).toBeVisible();
+      await expect(page.getByText(ASK)).toBeVisible();
+      await expect(page.getByRole("link", { name: "Change the plan" })).toHaveCount(0);
+      await expect(page.getByText("Example Capital (Demo)")).toHaveCount(0); // nothing of the hidden lenders
+    }
+  });
+
+  test("after the add-on, the same staff member opens the lender page", async ({ page }) => {
+    await putOnPlan(lenderClient, { plan_key: "starter", addons: ["lender_hub"] });
+    await loginWithMfa(page, staff);
+    await page.goto(lenderPages(lenderClient)[0]!);
+    await expect(page.getByRole("heading", { level: 1, name: "Lenders" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Example Capital (Demo)" })).toBeVisible(); // nothing was deleted
+    await hydrated(page);
+    await lenderMenu(page, true);
+    for (const address of lenderPages(lenderClient).slice(1)) {
+      await page.goto(address);
+      await expect(page.getByRole("heading", { level: 1 })).not.toHaveText(LOCKED.name);
+    }
+  });
+
+  test("an owner on the locked page gets the Change the plan link", async ({ page }) => {
+    await putOnPlan(lenderClient, { plan_key: "starter" });
+    await loginWithMfa(page, owner);
+    await page.goto(lenderPages(lenderClient)[2]!);
+    await expect(page.getByRole("heading", LOCKED)).toBeVisible();
+    await expect(page.getByRole("link", { name: "Change the plan" })).toHaveAttribute("href", planTab(lenderClient));
+    await expect(page.getByText(ASK)).toHaveCount(0);
+    await expectNoViolations(page);
   });
 });

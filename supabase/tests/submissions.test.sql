@@ -39,6 +39,7 @@ insert into agency_members (agency_id, user_id, role)
 insert into clients (agency_id, name, pack_key, timezone, created_at)
   select a.id, v.n, 'funding', 'America/Chicago', now() - interval '1 day'
   from agencies a join (values ('agency-1', 'A'), ('agency-2', 'C')) v (an, n) on v.an = a.name;
+insert into public.client_plans (client_id, internal) select id, true from public.clients on conflict (client_id) do update set internal = true;
 insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'A';
 insert into contacts (client_id, first_name) select id, 'c' || name from clients;
 insert into pipelines (client_id, key, name) select id, 'business_funding', 'Business funding' from clients;
@@ -708,6 +709,7 @@ alter table document_requests drop constraint document_requests_client_id_fkey,
 alter table document_requests drop constraint document_requests_client_id_link_id_fkey,
   add constraint document_requests_client_id_link_id_fkey foreign key (client_id, link_id) references document_links (client_id, id) on delete cascade;
 insert into clients (agency_id, name, pack_key, created_at) select id, 'B', 'funding', now() - interval '1 day' from agencies where name = 'agency-1';
+insert into public.client_plans (client_id, internal) select id, true from public.clients on conflict (client_id) do update set internal = true;
 insert into contacts (client_id, first_name) select id, 'cB' from clients where name = 'B';
 insert into pipelines (client_id, key, name) select id, 'business_funding', 'Business funding' from clients where name = 'B';
 insert into pipeline_stages (client_id, pipeline_id, key, name)
@@ -803,6 +805,7 @@ insert into submission_stips (client_id, submission_id, title)
 insert into submission_stips (client_id, submission_id, title)
   select u.client_id, u.id, 'Stip new' from submissions u join opportunities o on o.id = u.opportunity_id where o.name = 'deal_new';
 insert into clients (agency_id, name, pack_key, created_at) select id, 'D', 'funding', now() - interval '1 day' from agencies where name = 'agency-1';
+insert into public.client_plans (client_id, internal) select id, true from public.clients on conflict (client_id) do update set internal = true;
 insert into contacts (client_id, first_name) select id, 'cD' from clients where name = 'D';
 insert into pipelines (client_id, key, name) select id, 'business_funding', 'Business funding' from clients where name = 'D';
 insert into pipeline_stages (client_id, pipeline_id, key, name)

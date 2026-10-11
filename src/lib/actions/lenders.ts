@@ -16,12 +16,14 @@ import { cleanFigure } from "@/lib/proposals/figure";
 import { addDays, localDate } from "@/lib/time";
 import { VAULT_CLASSES } from "@/lib/vault/files";
 import { requireFundingClient as requirePack } from "@/lib/data/lenders";
+import { requireModule } from "@/lib/plans/entitlements";
 import { attempt, BEFORE_2200, begin, dbFailure, fail, invalid, isDay, optionalDay, optionalWhole, recordId, requiredText, type Supabase, writtenId } from "./common";
 import type { ActionResult } from "./result";
 
 // The lender screens' actions (Funding Task 21, spec §5.3). Members who reach a funding client keep its lenders, agreements and criteria;
 // commission rules are money (the money rule); a status changes only through lender_set_status, which audits it; staff pause or offboard a
-// lender rather than delete it (FR39). The database checks every rule again; these check first so the message is plain.
+// lender rather than delete it (FR39). The database checks every rule again; these check first so the message is plain. Each needs the
+// lender hub on the client's plan (plans spec §9.4: requireModule, PL001).
 
 // ---------------------------------------------------------------- fields
 
@@ -125,6 +127,7 @@ export async function saveLender(input: LenderInput): Promise<ActionResult<{ id:
   return attempt(async () => {
     const { data, supabase } = await begin(lenderSchema, input);
     await requireFundingClient(supabase, data.client_id);
+    await requireModule(data.client_id, "lender_hub");
     const { client_id, id, ...fields } = data;
     const { data: rows, error } =
       id === undefined
@@ -147,7 +150,10 @@ export async function setLenderStatus(input: { id: number; status: LenderStatus 
     // a lender the caller cannot see reads as no row: lender_set_status then refuses it, as it refuses an id that does not exist
     const { data: lender, error: readError } = await supabase.from("lenders").select("client_id").eq("id", data.id).maybeSingle();
     if (readError) throw dbFailure(readError, "check the lender");
-    if (lender) await requireFundingClient(supabase, lender.client_id);
+    if (lender) {
+      await requireFundingClient(supabase, lender.client_id);
+      await requireModule(lender.client_id, "lender_hub");
+    }
     const { error } = await supabase.rpc("lender_set_status", { p_lender_id: data.id, p_status: data.status });
     if (error) throw dbFailure(error, "change the status");
     return { ok: true, data: { id: data.id } };
@@ -160,6 +166,7 @@ export async function loadLenderDirectory(input: { client_id: number }): Promise
   return attempt(async () => {
     const { data, supabase } = await begin(z.object({ client_id: recordId() }), input);
     await requireFundingClient(supabase, data.client_id);
+    await requireModule(data.client_id, "lender_hub");
     await requirePower(supabase, data.client_id, "admin", "Only owners and admins can load the programs.");
     const loaded = await addLenderDirectory(supabase, data.client_id);
     if (loaded.error) throw dbFailure(loaded.error, "load the programs");
@@ -204,6 +211,7 @@ const agreementSchema = z
 export async function saveAgreement(input: AgreementInput): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(agreementSchema, input);
+    await requireModule(data.client_id, "lender_hub");
     const { client_id, lender_id, id, terms, section_refs, ...rest } = data;
     const refs = Object.fromEntries(Object.entries(section_refs).filter(([key, ref]) => ref && terms[key as TermKey] !== null));
     // each term parsed by its kind above, so it has its column's type
@@ -258,6 +266,7 @@ const ruleSchema = z.object({
 export async function saveCommissionRule(input: CommissionRuleInput): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(ruleSchema, input);
+    await requireModule(data.client_id, "lender_hub");
     await requirePower(supabase, data.client_id, "money", MONEY_ONLY);
     const { client_id, agreement_id, id, rate, renewal_rate, ...rest } = data;
     const fields = { ...rest, rate_bp: rate, renewal_rate_bp: renewal_rate };
@@ -360,6 +369,7 @@ const criteriaSchema = z
 export async function saveCriteria(input: CriteriaInput): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(criteriaSchema, input);
+    await requireModule(data.client_id, "lender_hub");
     const stated = CRITERION_KEYS.filter((key) => data.values[key] !== null);
     const sources = Object.fromEntries(
       stated.map((key) => {
