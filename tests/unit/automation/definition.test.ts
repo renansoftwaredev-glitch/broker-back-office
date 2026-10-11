@@ -29,17 +29,31 @@ describe("parseDefinition", () => {
       parseDefinition(wf([a("add_tag", { tag: "new" }), { id: "n_wait01", type: "wait", wait: { kind: "duration", minutes: 15 } }, a("create_task", { title: "Call", due_in_hours: 1 })]), "strict").ok,
     ).toBe(true));
 
-  test("settings default to contact, after_end, no stop on reply, no pause on closed days", () => {
+  test("settings default to contact, after_end, no stop on reply, no pause on closed days, the contact's time zone", () => {
     const r = parseDefinition(wf([]), "strict");
-    expect(r.ok && r.def.settings).toEqual({ subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false });
+    expect(r.ok && r.def.settings).toEqual({ subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false, timezone: "contact" });
   });
 
   test("settings take the values they are given and refuse unknown ones", () => {
-    const set = { subject: "opportunity", reentry: "queue", stop_on_reply: true, pause_on_closed_days: true };
+    const set = { subject: "opportunity", reentry: "queue", stop_on_reply: true, pause_on_closed_days: true, timezone: "business" };
     const r = parseDefinition(wf([], { settings: set }), "strict");
     expect(r.ok && r.def.settings).toEqual(set);
     expect(parseDefinition(wf([], { settings: { subject: "company" } }), "draft").ok).toBe(false);
     expect(parseDefinition(wf([], { settings: { reentry: "always" } }), "draft").ok).toBe(false);
+  });
+
+  // Task 74 (GoHighLevel's workflow time zone): days and hours follow the contact's zone (the business's when the contact has none), or
+  // the business's.
+  test("settings.timezone defaults to contact", () => {
+    const zone = (settings: unknown) => {
+      const r = parseDefinition(wf([], { settings }), "draft");
+      return r.ok ? r.def.settings.timezone : "refused";
+    };
+    expect(zone({})).toBe("contact");
+    expect(zone({ timezone: "business" })).toBe("business");
+    expect(zone({ timezone: "contact" })).toBe("contact");
+    expect(zone({ timezone: "client" })).toBe("refused");
+    expect(zone({ timezone: "America/Chicago" })).toBe("refused");
   });
 
   test("the else list is required, even when empty", () => {
@@ -50,6 +64,9 @@ describe("parseDefinition", () => {
   test("an if_else needs one to ten branches", () => {
     expect(parseDefinition(wf([ifElse("n_if0001", [])]), "draft").ok).toBe(false);
     expect(parseDefinition(wf([ifElse("n_if0001", Array.from({ length: LIMITS.branches }, () => branch()))]), "strict").ok).toBe(true);
+    // the builder calls them paths (Task 73)
+    expect(errorsOf(parseDefinition(wf([ifElse("n_if0001", [])]), "draft"))[0]?.message).toBe("An if/else needs at least one path");
+    expect(errorsOf(parseDefinition(wf([ifElse("n_if0001", Array.from({ length: LIMITS.branches + 1 }, () => branch()))]), "draft"))[0]?.message).toBe("An if/else can have at most 10 paths");
   });
 
   // Task 73: a branch's conditions are sets joined by OR, each a list joined by AND. A branch saved before (one contact filter) is read as
@@ -120,6 +137,76 @@ describe("parseDefinition", () => {
     const refused = errorsOf(wait(1441, { max_days: 1 }));
     expect(refused[0]).toMatchObject({ nodeId: "n_wait01", code: "INVALID_STRUCTURE" });
     expect(refused[0]?.message).not.toMatch(/nodes\./);
+  });
+
+  // Task 74: "every Tuesday and Thursday at 9:00" (GoHighLevel's wait for a day and time)
+  test("a recurring wait needs weekdays or month days, not both, and month days stop at 28", () => {
+    const wait = (w: Record<string, unknown>, mode: "draft" | "strict" = "strict") => parseDefinition(wf([{ id: "n_wait01", type: "wait", wait: { kind: "recurring", at: "09:00", ...w } }]), mode);
+    expect(wait({ weekdays: [2, 4] }).ok).toBe(true);
+    expect(wait({ weekdays: [0, 6] }).ok).toBe(true);
+    expect(wait({ weekdays: [0, 1, 2, 3, 4, 5, 6] }).ok).toBe(true);
+    expect(wait({ month_days: [1, 15, 28] }).ok).toBe(true);
+    expect(wait({ weekdays: [2], at: "23:59" }).ok).toBe(true);
+    expect(wait({}).ok).toBe(false); // neither
+    expect(wait({ weekdays: [2], month_days: [1] }).ok).toBe(false); // both
+    expect(wait({ month_days: [29] }).ok).toBe(false);
+    expect(wait({ month_days: [0] }).ok).toBe(false);
+    expect(wait({ weekdays: [7] }).ok).toBe(false);
+    expect(wait({ weekdays: [-1] }).ok).toBe(false);
+    expect(wait({ weekdays: [1.5] }).ok).toBe(false);
+    expect(wait({ weekdays: [2, 2] }).ok).toBe(false); // each day once
+    expect(wait({ month_days: [15, 15] }).ok).toBe(false);
+    expect(wait({ weekdays: [2], at: "9:00" }).ok).toBe(false);
+    expect(wait({ weekdays: [2], at: "24:00" }).ok).toBe(false);
+    expect(wait({ weekdays: [2], at: "09:00", timeout_minutes: 5 }).ok).toBe(false);
+    // a card whose days are not ticked yet saves as a draft, and cannot be published
+    expect(wait({ weekdays: [] }, "draft").ok).toBe(true);
+    expect(errorsOf(wait({ weekdays: [] }))).toEqual([{ nodeId: "n_wait01", code: "INVALID_PARAMS", message: "Choose at least one day for this wait." }]);
+    expect(errorsOf(wait({ month_days: [] }))).toEqual([{ nodeId: "n_wait01", code: "INVALID_PARAMS", message: "Choose at least one day for this wait." }]);
+    const refused = errorsOf(wait({ weekdays: [2], month_days: [1] }));
+    expect(refused[0]).toMatchObject({ nodeId: "n_wait01", code: "INVALID_STRUCTURE", message: "Choose days of the week or days of the month, not both" });
+  });
+
+  // Task 74: "wait until the deal is won, give up after 30 days" (GoHighLevel's wait until conditions are met)
+  test("a condition wait re-checks every 60 minutes by default and accepts 15 to 1440", () => {
+    const won = { any: [{ all: [{ field: "deal.status", op: "eq", value: "won" }] }] };
+    const wait = (w: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+      parseDefinition(wf([{ id: "n_wait01", type: "wait", wait: { kind: "conditions", when: won, on_timeout: [tag()], ...w }, ...extra }]), "strict");
+    const r = wait({});
+    expect(r.ok && r.def.nodes[0]).toMatchObject({ wait: { kind: "conditions", when: won, recheck_minutes: 60 }, max_days: 90 });
+    expect(wait({ recheck_minutes: 15 }).ok).toBe(true);
+    expect(wait({ recheck_minutes: 1440 }).ok).toBe(true);
+    expect(wait({ recheck_minutes: 14 }).ok).toBe(false);
+    expect(wait({ recheck_minutes: 1441 }).ok).toBe(false);
+    expect(wait({ recheck_minutes: 30.5 }).ok).toBe(false);
+    expect(wait({ on_timeout: undefined }).ok).toBe(false); // the steps after giving up are a list, even when empty
+    expect(wait({ on_timeout: [] }).ok).toBe(true);
+    expect(wait({ when: { any: [] } }).ok).toBe(false);
+    // the branches' conditions: an older contact filter reads as one set of contact fields
+    const old = wait({ when: { all: [{ field: "tags", op: "contains", value: "vip" }] } });
+    expect(old.ok && old.def.nodes[0]).toMatchObject({ wait: { when: { any: [{ all: [{ field: "contact.tags", op: "contains", value: "vip" }] }] } } });
+    // EN18: a timeout in minutes, at most max_days of them, decides when it gives up; else max_days does
+    expect(wait({ timeout_minutes: 30 * 1440 }, { max_days: 30 }).ok).toBe(true);
+    expect(wait({ timeout_minutes: 30 * 1440 + 1 }, { max_days: 30 }).ok).toBe(false);
+    expect(wait({ timeout_minutes: 0 }).ok).toBe(false);
+  });
+
+  test("a condition wait's give-up steps rejoin the main line after it, as an event wait's do", () => {
+    const r = parseDefinition(
+      wf([
+        {
+          id: "n_wait001",
+          type: "wait",
+          wait: { kind: "conditions", when: { any: [{ all: [] }] }, on_timeout: [{ id: "n_gone001", type: "action", kind: "add_tag", params: { tag: "a" } }, { id: "n_gone002", type: "action", kind: "add_tag", params: { tag: "b" } }] },
+        },
+        { id: "n_last001", type: "exit" },
+      ]),
+      "strict",
+    );
+    if (!r.ok) throw new Error(JSON.stringify(r.errors));
+    expect(walkNodes(r.def).map(({ node, depth }) => `${node.id}:${depth}`)).toEqual(["n_wait001:0", "n_gone001:1", "n_gone002:1", "n_last001:0"]);
+    expect([nextNodeId(r.def, "n_wait001"), nextNodeId(r.def, "n_gone001"), nextNodeId(r.def, "n_gone002")]).toEqual(["n_last001", "n_gone002", "n_last001"]);
+    expect(findNode(r.def, "n_gone002")).toMatchObject({ params: { tag: "b" } });
   });
 
   test("a timeout belongs to an event wait only", () => {

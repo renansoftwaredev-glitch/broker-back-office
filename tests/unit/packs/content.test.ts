@@ -781,7 +781,7 @@ test("speed to lead: a new lead gets a deal, a tag, a reply, a nudge after 15 mi
   if (!parsed.ok) throw new Error("does not parse");
   const def = parsed.def;
   expect(def.triggers).toEqual([{ id: "t_lead01", kind: "lead.received", params: {} }]);
-  expect(def.settings).toEqual({ subject: "contact", reentry: "after_end", stop_on_reply: true, pause_on_closed_days: false });
+  expect(def.settings).toEqual({ subject: "contact", reentry: "after_end", stop_on_reply: true, pause_on_closed_days: false, timezone: "contact" });
   expect(walkNodes(def).map(({ node, depth }) => `${depth}:${node.type === "action" ? node.kind : node.type}`)).toEqual([
     "0:create_deal", "0:add_tag", "0:send_email", "0:wait", "1:send_email", "0:create_task",
   ]);

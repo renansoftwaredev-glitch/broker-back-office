@@ -266,6 +266,67 @@ test("wait 10 days, then if Contact created more than 30 days ago: a contact mad
   ]);
 });
 
+// Task 74. "Contact created more than N days ago" after a wait shows the test's clock moved on through it (carry 2): Wendy was made on
+// Oct 1, so 11 days have not passed on Sunday Oct 11 and have by Tuesday Oct 13.
+const madeMoreThan = (days: number): BranchWhen => ({ any: [{ all: [{ field: "contact.created_at", op: "older_than_days", value: days }] }] });
+const ifOld = (days: number): WorkflowNode => ({ id: "n_branch01", type: "if_else", branches: [{ label: "Old", when: madeMoreThan(days), nodes: [task("n_old00001", "Win them back")] }], else: [] });
+
+test("a recurring wait is described in the chosen zone, not computed", async () => {
+  const tuesday: WorkflowNode = { id: "n_wait0001", type: "wait", wait: { kind: "recurring", weekdays: [2], at: "09:00" }, max_days: 90 };
+  // the contact's zone (Los Angeles) by default
+  const steps = await simulateRun(def([tuesday, ifOld(11)]), lookups({ zone: "America/Los_Angeles" }));
+  expect(steps.map((s) => [s.nodeId, s.kind, s.text])).toEqual([
+    ["n_wait0001", "waiting", "Would wait until the next Tuesday at 9:00 AM (contact's time zone)."],
+    ["n_branch01", "branch", "Path «Old» matches"],
+    ["n_old00001", "step_done", 'Would create the task "Win them back"'],
+    ["", "completed", "The run would end here."],
+  ]);
+  // the log keeps the time the test's clock moved to: Tuesday 9:00 AM in Los Angeles
+  expect(steps[0]!.detail).toEqual({ until: "2026-10-13T16:00:00.000Z" });
+  // the business's zone (Chicago)
+  const business = await simulateRun(def([tuesday], { timezone: "business" }), lookups({ zone: "America/Los_Angeles" }));
+  expect(business[0]).toMatchObject({ text: "Would wait until the next Tuesday at 9:00 AM (business's time zone).", detail: { until: "2026-10-13T14:00:00.000Z" } });
+  // several days read as one sentence, in order
+  const words = async (wait: Record<string, unknown>) =>
+    (await simulateRun(def([{ id: "n_wait0001", type: "wait", wait: { kind: "recurring", ...wait }, max_days: 90 } as WorkflowNode]), lookups()))[0]!.text;
+  expect(await words({ weekdays: [4, 2], at: "09:00" })).toBe("Would wait until the next Tuesday or Thursday at 9:00 AM (contact's time zone).");
+  expect(await words({ weekdays: [1, 3, 5], at: "17:30" })).toBe("Would wait until the next Monday, Wednesday or Friday at 5:30 PM (contact's time zone).");
+  expect(await words({ month_days: [15, 1, 22], at: "00:05" })).toBe("Would wait until the next 1st, 15th or 22nd of the month at 12:05 AM (contact's time zone).");
+  // longer than its limit: the run would end, as live
+  const tooLong = await simulateRun(def([{ id: "n_wait0001", type: "wait", wait: { kind: "recurring", month_days: [28], at: "09:00" }, max_days: 1 }]), lookups());
+  expect(tooLong).toEqual([{ nodeId: "n_wait0001", kind: "exited", reason: "WAIT_MAX", text: "The wait would be longer than its limit, so the run would end here." }]);
+});
+
+test("a condition wait not met in the test goes down its gave-up-waiting steps", async () => {
+  const won: BranchWhen = { any: [{ all: [{ field: "deal.status", op: "eq", value: "won" }] }] };
+  const flow = def([
+    { id: "n_wait0001", type: "wait", wait: { kind: "conditions", when: won, recheck_minutes: 60, on_timeout: [task("n_gave0001", "Ask why")] }, max_days: 30 },
+    ifOld(30),
+  ]);
+  const notMet = await simulateRun(flow, lookups());
+  expect(notMet.map((s) => [s.nodeId, s.kind, s.text])).toEqual([
+    ["n_wait0001", "resumed", "Conditions not met in the test: after 30 days it goes down the 'gave up waiting' steps."],
+    ["n_gave0001", "step_done", 'Would create the task "Ask why"'],
+    // the give-up steps rejoin the main line, 30 days later on the test's clock: Wendy was made 40 days before
+    ["n_branch01", "branch", "Path «Old» matches"],
+    ["n_old00001", "step_done", 'Would create the task "Win them back"'],
+    ["", "completed", "The run would end here."],
+  ]);
+  expect(notMet[0]).toMatchObject({ reason: "WAIT_TIMEOUT", detail: { until: "2026-11-10T15:00:00.000Z" } });
+  // met: it goes on at once, and the clock stays
+  const deal = { pipeline_key: "sales", stage_key: "won", stage_kind: "won", status: "won", value_cents: 100, created_at: "2026-10-10T15:00:00Z", custom: {} };
+  const met = await simulateRun(flow, lookups({ facts: facts({ deal }) }));
+  expect(met.map((s) => [s.nodeId, s.kind, s.text])).toEqual([
+    ["n_wait0001", "resumed", "Conditions met: goes on."],
+    ["n_branch01", "branch", "No path matches: goes to Otherwise"],
+    ["", "completed", "The run would end here."],
+  ]);
+  expect(met[0]!.reason).toBe("CONDITION_WAIT");
+  // with no steps of its own for giving up, it goes on; EN18: a timeout in minutes decides when
+  const plain = await simulateRun(def([{ id: "n_wait0001", type: "wait", wait: { kind: "conditions", when: won, recheck_minutes: 60, timeout_minutes: 120, on_timeout: [] }, max_days: 30 }]), lookups());
+  expect(plain[0]).toMatchObject({ text: "Conditions not met in the test: after 2 hours it goes on.", detail: { until: "2026-10-11T17:00:00.000Z" } });
+});
+
 test("a test run has no trigger: a condition on it is not met, and the step says so", async () => {
   const byForm: BranchWhen = { any: [{ all: [{ field: "run.trigger", op: "eq", value: "t_manual01" }] }] };
   const flow = def([{ id: "n_branch01", type: "if_else", branches: [{ label: "From the form", when: byForm, nodes: [] }], else: [] }]);

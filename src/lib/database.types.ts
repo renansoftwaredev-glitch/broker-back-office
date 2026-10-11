@@ -1896,7 +1896,7 @@ isOneToOne: false
 { Args: { "p_limit": number }; Returns: Json
                            },
 "engine_next_fire":
-{ Args: { "p_after": string,"p_params": Json,"p_tz": string }; Returns: string
+{ Args: { "p_after": string,"p_client_id": number,"p_params": Json,"p_tz": string }; Returns: string
                            },
 "engine_pick_owner":
 { Args: { "p_client_id": number,"p_rotation_key": string,"p_users": (string)[],"p_weights": (number)[] }; Returns: string

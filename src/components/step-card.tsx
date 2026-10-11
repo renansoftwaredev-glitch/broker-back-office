@@ -9,7 +9,7 @@ import {
   BRANCH_LIMITS, type BranchWhen, CHOICE_WORDS, type Condition, CONDITION_FIELDS, type ConditionField, type ConditionOp, conditionLabel, describeWhen, dollars, opWords,
 } from "@/lib/automation/conditions";
 import { GOAL_EVENTS, newNodeId, type OnFail, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
-import { stepLabel, triggerSummary } from "@/lib/automation/describe";
+import { recurringWords, stepLabel, triggerSummary } from "@/lib/automation/describe";
 import type { BuilderOptions, StepCounts } from "@/lib/automation/load";
 import { senderName } from "@/lib/automation/needs";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
@@ -19,9 +19,9 @@ import { toCents } from "@/lib/money";
 import type { SegmentFilter } from "@/lib/segments/schema";
 import { addDays, localDate, wallClockToIso } from "@/lib/time";
 
-// The builder's step list: one card per step, in order, with "Add a step here" between them. Branches, an on_fail path and an event wait's
-// timeout list are lists of their own, indented under their step. Everything works from the keyboard: steps move with Move up and Move
-// down (no dragging), and focus follows the step that was added, moved or deleted.
+// The builder's step list: one card per step, in order, with "Add a step here" between them. Branches, an on_fail path and an event or
+// condition wait's timeout list are lists of their own, indented under their step. Everything works from the keyboard: steps move with
+// Move up and Move down (no dragging), and focus follows the step that was added, moved or deleted.
 
 type Node = WorkflowNode;
 type Params = Record<string, unknown>;
@@ -34,7 +34,7 @@ const listKey = (list: ListRef) => `${list.parent ?? "root"}-${list.slot.replace
 
 function childList(node: Node, slot: string): Node[] {
   if (slot === "on_fail" && node.type === "action" && node.on_fail?.mode === "path") return node.on_fail.nodes;
-  if (slot === "on_timeout" && node.type === "wait" && node.wait.kind === "event") return node.wait.on_timeout;
+  if (slot === "on_timeout" && node.type === "wait" && "on_timeout" in node.wait) return node.wait.on_timeout;
   if (slot === "on_timeout" && node.type === "approval") return node.on_timeout;
   if (slot === "else" && node.type === "if_else") return node.else;
   if (slot.startsWith("branch:") && node.type === "if_else") return node.branches[Number(slot.slice(7))]?.nodes ?? [];
@@ -43,7 +43,7 @@ function childList(node: Node, slot: string): Node[] {
 
 function setChildList(node: Node, slot: string, nodes: Node[]): Node {
   if (slot === "on_fail" && node.type === "action") return { ...node, on_fail: { mode: "path", nodes } };
-  if (slot === "on_timeout" && node.type === "wait" && node.wait.kind === "event") return { ...node, wait: { ...node.wait, on_timeout: nodes } };
+  if (slot === "on_timeout" && node.type === "wait" && "on_timeout" in node.wait) return { ...node, wait: { ...node.wait, on_timeout: nodes } };
   if (slot === "on_timeout" && node.type === "approval") return { ...node, on_timeout: nodes };
   if (slot === "else" && node.type === "if_else") return { ...node, else: nodes };
   if (slot.startsWith("branch:") && node.type === "if_else") {
@@ -55,7 +55,7 @@ function setChildList(node: Node, slot: string, nodes: Node[]): Node {
 
 const slotsOf = (node: Node): string[] => {
   if (node.type === "action") return node.on_fail?.mode === "path" ? ["on_fail"] : [];
-  if (node.type === "wait") return node.wait.kind === "event" ? ["on_timeout"] : [];
+  if (node.type === "wait") return "on_timeout" in node.wait ? ["on_timeout"] : [];
   if (node.type === "if_else") return [...node.branches.map((_, i) => `branch:${i}`), "else"];
   return node.type === "approval" ? ["on_timeout"] : [];
 };
@@ -667,9 +667,9 @@ function ConditionRow({ id, n, condition, fields, onChange, onRemove }: { id: st
   );
 }
 
-// A path's conditions: sets joined by OR, each a list of conditions joined by AND (GoHighLevel's If/Else groups), and the sentence they
-// make. Every control is a native field with its own name, so the whole editor works from the keyboard.
-function ConditionSets({ id, path, when, onChange }: { id: string; path: string; when: BranchWhen; onChange: (when: BranchWhen) => void }) {
+// A path's (or a condition wait's) conditions: sets joined by OR, each a list of conditions joined by AND (GoHighLevel's If/Else groups),
+// and the sentence they make, after `lead`. Every control is a native field with its own name, so the whole editor works from the keyboard.
+function ConditionSets({ id, legend, lead, when, onChange }: { id: string; legend: string; lead: string; when: BranchWhen; onChange: (when: BranchWhen) => void }) {
   const { options, def } = useBuilder();
   const fields = conditionFields(options);
   const sets = when.any;
@@ -683,7 +683,7 @@ function ConditionSets({ id, path, when, onChange }: { id: string; path: string;
   };
   return (
     <fieldset className="flex min-w-0 flex-col gap-2">
-      <legend className="text-sm font-medium">Takes {path} when</legend>
+      <legend className="text-sm font-medium">{legend}</legend>
       {sets.map((set, s) => (
         <Fragment key={s}>
           {s > 0 && <p className="text-sm font-medium">Or</p>}
@@ -726,7 +726,9 @@ function ConditionSets({ id, path, when, onChange }: { id: string; path: string;
           </Button>
         </div>
       )}
-      <p className="text-sm break-words">Takes this path when: {describeWhen(when, (key) => conditionLabel(key, options.fields), words)}</p>
+      <p className="text-sm break-words">
+        {lead}: {describeWhen(when, (key) => conditionLabel(key, options.fields), words)}
+      </p>
     </fieldset>
   );
 }
@@ -989,7 +991,13 @@ function StepBody({ node, update }: { node: Node; update: (change: (node: Node) 
                   value={branch.label}
                   onChange={(event) => setBranches((branches) => branches.map((b, j) => (j === i ? { ...b, label: event.target.value } : b)))}
                 />
-                <ConditionSets id={`${node.id}-b${i}`} path={name} when={branch.when} onChange={(when) => setBranches((branches) => branches.map((b, j) => (j === i ? { ...b, when } : b)))} />
+                <ConditionSets
+                  id={`${node.id}-b${i}`}
+                  legend={`Takes ${name} when`}
+                  lead="Takes this path when"
+                  when={branch.when}
+                  onChange={(when) => setBranches((branches) => branches.map((b, j) => (j === i ? { ...b, when } : b)))}
+                />
                 <StepList list={{ parent: node.id, slot: `branch:${i}` }} nodes={branch.nodes} label={`Steps of ${name}`} />
                 {node.branches.length > 1 && (
                   <div>
@@ -1058,9 +1066,116 @@ const UNITS = [
   ["days", 1440],
 ] as const;
 
-function WaitBody({ node, update, zone }: { node: Extract<Node, { type: "wait" }>; update: (change: (node: Node) => Node) => void; zone: string }) {
+type WaitNode = Extract<Node, { type: "wait" }>;
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+const dayWords = (n: number) => (n === 1 ? "1 day" : `${n} days`);
+
+// A time of day typed freely: what is typed stays on screen, and only a whole "HH:MM" reaches the step.
+function TimeField({ id, label, hint, value, onChange }: { id: string; label: string; hint: string; value: string; onChange: (value: string) => void }) {
+  const [text, setText] = useState(value);
+  const [shown, setShown] = useState(value);
+  if (value !== shown) {
+    setShown(value);
+    setText(value);
+  }
+  return (
+    <TextField
+      id={id}
+      label={label}
+      type="time"
+      hint={hint}
+      value={text}
+      error={TIME.test(text) ? null : "Choose a time"}
+      onChange={(event) => {
+        setText(event.target.value);
+        if (TIME.test(event.target.value)) onChange(event.target.value);
+      }}
+    />
+  );
+}
+
+// Days of the month typed as numbers ("1, 15"): what is typed stays on screen, and only days from 1 to 28, each once, reach the step.
+function MonthDaysField({ id, days, onChange }: { id: string; days: number[]; onChange: (days: number[]) => void }) {
+  const parse = (text: string): number[] | null => {
+    const parts = text.split(/[\s,]+/).filter(Boolean);
+    const numbers = parts.map(Number);
+    return numbers.every((n) => Number.isInteger(n) && n >= 1 && n <= 28) ? [...new Set(numbers)].sort((a, b) => a - b) : null;
+  };
+  const [text, setText] = useState(days.join(", "));
+  const [shown, setShown] = useState(days);
+  if (days !== shown) {
+    setShown(days);
+    if (parse(text)?.join() !== days.join()) setText(days.join(", "));
+  }
+  return (
+    <TextField
+      id={id}
+      label="Days of the month"
+      hint="From 1 to 28, separated by commas, such as 1, 15."
+      autoComplete="off"
+      value={text}
+      error={parse(text) ? null : "Use days from 1 to 28, separated by commas"}
+      onChange={(event) => {
+        setText(event.target.value);
+        const next = parse(event.target.value);
+        if (next) onChange(next);
+      }}
+    />
+  );
+}
+
+// "Every Tuesday and Thursday at 9 AM": days of the week as checkboxes (or days of the month as numbers) and a time, read back as a
+// sentence in the workflow's zone (settings.timezone).
+function RecurringFields({ node, wait, setWait }: { node: WaitNode; wait: Extract<WaitNode["wait"], { kind: "recurring" }>; setWait: (wait: WaitNode["wait"]) => void }) {
+  const { def, timezone } = useBuilder();
+  const weekly = wait.month_days === undefined;
+  const chosen = wait.weekdays ?? wait.month_days ?? [];
+  const business = def.settings.timezone === "business";
+  return (
+    <>
+      <SelectField
+        id={`${node.id}-repeat`}
+        label="Repeats on"
+        value={weekly ? "week" : "month"}
+        onChange={(event) => setWait(event.target.value === "month" ? { kind: "recurring", month_days: [], at: wait.at } : { kind: "recurring", weekdays: [], at: wait.at })}
+      >
+        <option value="week">Days of the week</option>
+        <option value="month">Days of the month</option>
+      </SelectField>
+      {weekly ? (
+        <fieldset className="flex min-w-0 flex-col gap-1.5">
+          <legend className="text-sm font-medium">On these days</legend>
+          <div className="grid grid-cols-2 gap-1 sm:grid-cols-4">
+            {WEEKDAYS.map((name, day) => (
+              <Check
+                key={name}
+                id={`${node.id}-day${day}`}
+                label={name}
+                checked={chosen.includes(day)}
+                onChange={(on) => setWait({ kind: "recurring", weekdays: on ? [...chosen, day].sort((a, b) => a - b) : chosen.filter((d) => d !== day), at: wait.at })}
+              />
+            ))}
+          </div>
+        </fieldset>
+      ) : (
+        <MonthDaysField id={`${node.id}-month-days`} days={chosen} onChange={(month_days) => setWait({ kind: "recurring", month_days, at: wait.at })} />
+      )}
+      <TimeField
+        id={`${node.id}-time`}
+        label="At"
+        hint={business ? `In the business's time zone, ${timezone}.` : "In the contact's time zone (the business's when unknown)."}
+        value={wait.at}
+        onChange={(at) => setWait({ ...wait, at })}
+      />
+      <p className="text-sm break-words">{chosen.length ? `Waits until ${recurringWords(wait, def.settings.timezone)}.` : "Choose at least one day."}</p>
+    </>
+  );
+}
+
+function WaitBody({ node, update, zone }: { node: WaitNode; update: (change: (node: Node) => Node) => void; zone: string }) {
   const wait = node.wait;
-  const setWait = (next: Extract<Node, { type: "wait" }>["wait"]) => update((n) => (n.type === "wait" ? { ...n, wait: next } : n));
+  const setWait = (next: WaitNode["wait"]) => update((n) => (n.type === "wait" ? { ...n, wait: next } : n));
   const unitOf = (minutes: number) => [...UNITS].reverse().find(([, size]) => minutes % size === 0) ?? UNITS[0];
   const [unit, setUnit] = useState<(typeof UNITS)[number]>(wait.kind === "duration" ? unitOf(wait.minutes) : UNITS[1]);
   if (wait.kind === "record") return <p className="text-sm">Waits for a date on the record.</p>;
@@ -1072,18 +1187,44 @@ function WaitBody({ node, update, zone }: { node: Extract<Node, { type: "wait" }
         value={wait.kind}
         onChange={(event) => {
           const kind = event.target.value;
-          const lost = wait.kind === "event" ? walkNodes({ nodes: wait.on_timeout }).length : 0;
+          const lost = "on_timeout" in wait ? walkNodes({ nodes: wait.on_timeout }).length : 0;
           if (lost && !agreed(`Delete the ${steps(lost)} that run when the wait runs out?`)) return;
           if (kind === "duration") setWait({ kind, minutes: 60 });
           if (kind === "until") setWait({ kind, at: tomorrowNine(zone) });
           if (kind === "event") setWait({ kind, event: "message.replied", on_timeout: [] });
+          if (kind === "recurring") setWait({ kind, weekdays: [], at: "09:00" }); // no day ticked yet: the owner ticks theirs
+          if (kind === "conditions") setWait({ kind, when: { any: [{ all: [NEW_CONDITION] }] }, recheck_minutes: 60, on_timeout: [] });
           if (kind === "duration") setUnit(UNITS[1]);
         }}
       >
         <option value="duration">For a length of time</option>
         <option value="until">Until a date and time</option>
         <option value="event">Until something happens</option>
+        <option value="recurring">Until a day of the week or month</option>
+        <option value="conditions">Until conditions are met</option>
       </SelectField>
+      {wait.kind === "recurring" && <RecurringFields node={node} wait={wait} setWait={setWait} />}
+      {wait.kind === "conditions" && (
+        <>
+          <ConditionSets id={`${node.id}-when`} legend="Goes on when" lead="Waits until" when={wait.when} onChange={(when) => setWait({ ...wait, when })} />
+          <NumberField
+            id={`${node.id}-recheck`}
+            label="Check again every (minutes)"
+            hint="It also checks at once when something happens to the contact or the deal."
+            value={wait.recheck_minutes}
+            min={15}
+            max={1440}
+            onChange={(minutes) => minutes !== undefined && setWait({ ...wait, recheck_minutes: minutes })}
+          />
+          <NumberField id={`${node.id}-days`} label="Give up after (days)" value={node.max_days} min={1} max={365} onChange={(max_days) => max_days !== undefined && update((n) => (n.type === "wait" ? { ...n, max_days } : n))} />
+          <p className="text-sm">
+            Checks again every {wait.recheck_minutes} minutes and gives up after {wait.timeout_minutes === undefined ? dayWords(node.max_days) : `${wait.timeout_minutes} minutes`}.
+          </p>
+          <Nested title="If it gives up waiting">
+            <StepList list={{ parent: node.id, slot: "on_timeout" }} nodes={wait.on_timeout} label="Steps if it gives up waiting" />
+          </Nested>
+        </>
+      )}
       {wait.kind === "duration" && (
         <div className="flex flex-wrap items-end gap-2">
           <NumberField

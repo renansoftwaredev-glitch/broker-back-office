@@ -613,4 +613,74 @@ test.describe.serial("workflows", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await axe(page);
   });
+  // Task 74: "every Tuesday and Thursday at 9 AM" is two checkboxes and a time; "wait until the deal is won, give up after 30 days" is one
+  // condition row and one number. The cards read both back as sentences, in the zone the settings choose.
+  test("an owner sets a Tuesday and Thursday 9 AM wait and the card reads it back", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows`);
+    const form = page.getByRole("form", { name: "New workflow" });
+    await form.getByLabel("Name").fill("Weekly check-in");
+    await form.getByRole("button", { name: "Create workflow" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Weekly check-in");
+    await hydrated(page);
+
+    // the recurring wait
+    await addStep(page, "first", "Wait");
+    const weekly = page.getByRole("group", { name: "Step 1: Wait" });
+    await expect(weekly.getByLabel("Wait", { exact: true }).locator("option")).toHaveText([
+      "For a length of time",
+      "Until a date and time",
+      "Until something happens",
+      "Until a day of the week or month",
+      "Until conditions are met",
+    ]);
+    await weekly.getByLabel("Wait", { exact: true }).selectOption({ label: "Until a day of the week or month" });
+    await expect(weekly.getByText("Choose at least one day.", { exact: true })).toBeVisible();
+    const days = weekly.getByRole("group", { name: "On these days" });
+    await days.getByRole("checkbox", { name: "Tuesday", exact: true }).check();
+    await days.getByRole("checkbox", { name: "Thursday", exact: true }).check();
+    await weekly.getByLabel("At", { exact: true }).fill("09:00");
+    await expect(weekly.getByText("Waits until the next Tuesday or Thursday at 9:00 AM (contact's time zone).", { exact: true })).toBeVisible();
+    // the zone the days and hours follow, in the settings
+    const zone = page.getByLabel("Days and hours follow");
+    await expect(zone.locator("option")).toHaveText(["The contact's time zone (the business's when unknown)", "The business's time zone"]);
+    await zone.selectOption({ label: "The business's time zone" });
+    await expect(weekly.getByText("Waits until the next Tuesday or Thursday at 9:00 AM (business's time zone).", { exact: true })).toBeVisible();
+
+    // the condition wait
+    await addStep(page, "last", "Wait");
+    const won = page.getByRole("group", { name: "Step 2: Wait" });
+    await won.getByLabel("Wait", { exact: true }).selectOption({ label: "Until conditions are met" });
+    const when = won.getByRole("group", { name: "Goes on when" }).getByRole("group", { name: "All of these are true" });
+    await when.getByLabel("Field of condition 1").selectOption({ label: "Deal status" });
+    await when.getByLabel("Value of condition 1").selectOption({ label: "Won" });
+    await won.getByLabel("Give up after (days)").fill("30");
+    await expect(won.getByText("Waits until: Deal status is Won", { exact: true })).toBeVisible();
+    await expect(won.getByText("Checks again every 60 minutes and gives up after 30 days.", { exact: true })).toBeVisible();
+    await expect(won.getByRole("list", { name: "Steps if it gives up waiting" })).toBeVisible();
+    await saved(page);
+
+    // both come back after a reload, in words, with no codes on the cards
+    await page.reload();
+    await hydrated(page);
+    await expect(page.getByRole("group", { name: "On these days" }).getByRole("checkbox", { name: "Tuesday", exact: true })).toBeChecked();
+    await expect(page.getByRole("group", { name: "On these days" }).getByRole("checkbox", { name: "Monday", exact: true })).not.toBeChecked();
+    await expect(page.getByLabel("Days and hours follow")).toHaveValue("business");
+    await expect(page.getByText("Waits until the next Tuesday or Thursday at 9:00 AM (business's time zone).", { exact: true })).toBeVisible();
+    await expect(page.getByText("Waits until: Deal status is Won", { exact: true })).toBeVisible();
+    for (const name of ["Step 1: Wait", "Step 2: Wait"]) {
+      const text = await page.getByRole("group", { name }).innerText();
+      expect(text).not.toMatch(/[a-z]+_[a-z_]+|[a-z]+\.[a-z_]+|[A-Z]{2,}_[A-Z_]+/);
+    }
+    // month days are numbers typed in one field
+    await page.getByRole("group", { name: "Step 1: Wait" }).getByLabel("Repeats on").selectOption({ label: "Days of the month" });
+    await page.getByRole("group", { name: "Step 1: Wait" }).getByLabel("Days of the month").fill("15, 1");
+    await expect(page.getByText("Waits until the next 1st or 15th of the month at 9:00 AM (business's time zone).", { exact: true })).toBeVisible();
+    await saved(page);
+    await page.getByRole("button", { name: "Publish" }).click();
+    await expect(page.getByText("Published version 1")).toBeVisible();
+    await page.setViewportSize({ width: 375, height: 812 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await axe(page);
+  });
 });

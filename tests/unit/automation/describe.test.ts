@@ -174,6 +174,11 @@ describe("describeEvent", () => {
     expect(describeEvent(event({ kind: "exited", reason_code: "REPLIED" }), ctx)).toBe("Ended: they replied");
     expect(describeEvent(event({ kind: "exited" }), ctx)).toBe("Ended at an End step");
     expect(describeEvent(event({ kind: "resumed", reason_code: "WAIT_TIMEOUT" }), ctx)).toBe("The time to wait ran out: went on");
+    // a condition wait (Task 74): its line keeps the time it gives up; its quiet re-checks write none
+    expect(describeEvent(event({ kind: "waiting", reason_code: "CONDITION_WAIT", detail: { until: "2026-11-10T15:00:00Z" } }), ctx)).toBe(
+      "Waiting until its conditions are met, at most until 9:00 AM Tue, Nov 10 (contact's zone America/Chicago)",
+    );
+    expect(describeEvent(event({ kind: "resumed", reason_code: "CONDITION_WAIT" }), ctx)).toBe("Its conditions were met: went on");
     expect(describeEvent(event({ kind: "removed", reason_code: "REMOVED_BY_WORKFLOW" }), ctx)).toBe("Removed by another workflow");
     expect(describeEvent(event({ kind: "skipped", reason_code: "WAIT_PASSED" }), ctx)).toBe("Skipped the next step: the date had already passed");
   });

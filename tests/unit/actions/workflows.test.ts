@@ -369,7 +369,7 @@ test("createDraftWorkflow creates the workflow switched off and unpublished", as
   expect(payload).toEqual({
     client_id: 7,
     name: "Text new leads",
-    draft: { ...ready, settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false }, goals: [] },
+    draft: { ...ready, settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false, timezone: "contact" }, goals: [] },
   });
   expect(Object.keys(payload).sort()).toEqual(["client_id", "draft", "name"]);
 });
@@ -428,7 +428,7 @@ test("Duplicate makes a copy named as one, off and unpublished, for the source's
   const parsed = parseDefinition(original, "draft");
   expect(parsed.ok).toBe(true);
   expect(payload.draft).toEqual(parsed.ok ? parsed.def : null);
-  expect(payload.draft).toEqual({ ...original, settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false }, goals: [] });
+  expect(payload.draft).toEqual({ ...original, settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false, timezone: "contact" }, goals: [] });
   expect(fake.calls.filter((call) => call.key.startsWith("rpc.") || call.key.startsWith("enrollments") || call.key.startsWith("workflow_versions"))).toEqual([]);
 });
 

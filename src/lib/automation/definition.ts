@@ -23,7 +23,12 @@ type Wait =
   | { kind: "duration"; minutes: number }
   | { kind: "until"; at: string } // an instant: ISO 8601 date and time with its offset (EN19)
   | { kind: "record"; field: "appointment.starts_at" | "invoice.due_on"; offset_minutes: number }
-  | { kind: "event"; event: string; timeout_minutes?: number; on_timeout: WorkflowNode[] }; // on_timeout runs after timeout_minutes, else after max_days (EN18)
+  | { kind: "event"; event: string; timeout_minutes?: number; on_timeout: WorkflowNode[] } // on_timeout runs after timeout_minutes, else after max_days (EN18)
+  // Task 74: the next of these days at a local time ("HH:MM") in the workflow's zone (settings.timezone); weekdays 0 = Sunday … 6
+  | { kind: "recurring"; weekdays?: number[]; month_days?: number[]; at: string }
+  // Task 74: until the run's records meet `when` (Task 73's conditions), checked every recheck_minutes and at once on any event for the
+  // run; on_timeout after timeout_minutes, else after max_days (EN18)
+  | { kind: "conditions"; when: BranchWhen; recheck_minutes: number; timeout_minutes?: number; on_timeout: WorkflowNode[] };
 
 // Every new node type that holds lists of nodes also gets a case in `childLists` below.
 export type WorkflowNode =
@@ -39,7 +44,9 @@ export type WorkflowTrigger = { id: string; kind: string; params: unknown; filte
 export type WorkflowDefinition = {
   schema: 1;
   triggers: WorkflowTrigger[];
-  settings: { subject: SubjectType; reentry: "never" | "after_end" | "queue"; stop_on_reply: boolean; pause_on_closed_days: boolean };
+  // timezone (Task 74): the zone a wait's days and hours follow: the contact's (the business's when the contact has none), or the
+  // business's. Parsing fills in "contact"; a definition built by hand may leave it out, which reads the same.
+  settings: { subject: SubjectType; reentry: "never" | "after_end" | "queue"; stop_on_reply: boolean; pause_on_closed_days: boolean; timezone?: "contact" | "business" };
   goals: { on: string; then: { exit: true } | { go_to: string } }[];
   nodes: WorkflowNode[];
 };
@@ -72,6 +79,13 @@ const onFailSchema: z.ZodType<OnFail> = z.discriminatedUnion("mode", [
 ]);
 
 const maxMinutes = LIMITS.waitMaxDays * 24 * 60;
+// A list of days, each once. An empty list saves as a draft (the card's days are not ticked yet); strict mode refuses it.
+const days = (min: number, max: number, words: string) =>
+  z
+    .array(z.number().int(words).min(min, words).max(max, words))
+    .max(max - min + 1)
+    .refine((list) => new Set(list).size === list.length, "Choose each day once");
+const waitTimeout = z.number().int("Use a whole number of minutes").min(1, "Wait at least a minute");
 const waitSchema: z.ZodType<Wait> = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("duration"), minutes: z.number().int().min(1, "Wait at least a minute").max(maxMinutes, `Wait at most ${LIMITS.waitMaxDays} days`) }),
   z.strictObject({ kind: z.literal("until"), at: z.iso.datetime({ offset: true, error: "Choose a date and time, with its time zone" }) }),
@@ -83,7 +97,24 @@ const waitSchema: z.ZodType<Wait> = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("event"),
     event: z.string(),
-    timeout_minutes: z.number().int("Use a whole number of minutes").min(1, "Wait at least a minute").optional(),
+    timeout_minutes: waitTimeout.optional(),
+    get on_timeout(): z.ZodType<WorkflowNode[]> {
+      return nodeList();
+    },
+  }),
+  z
+    .strictObject({
+      kind: z.literal("recurring"),
+      weekdays: days(0, 6, "A day of the week is 0 (Sunday) to 6 (Saturday)").optional(),
+      month_days: days(1, 28, "A day of the month is 1 to 28").optional(),
+      at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Choose a time"),
+    })
+    .refine((w) => (w.weekdays === undefined) !== (w.month_days === undefined), "Choose days of the week or days of the month, not both"),
+  z.strictObject({
+    kind: z.literal("conditions"),
+    when: branchWhenSchema,
+    recheck_minutes: z.number().int("Use a whole number of minutes").min(15, "Check at most every 15 minutes").max(1440, "Check at least once a day").default(60), // [A]
+    timeout_minutes: waitTimeout.optional(),
     get on_timeout(): z.ZodType<WorkflowNode[]> {
       return nodeList();
     },
@@ -110,7 +141,7 @@ const nodeSchema: z.ZodType<WorkflowNode> = z.discriminatedUnion("type", [
       if_passed: z.enum(["continue", "skip", "exit"]).optional(),
     })
     // Runs on the output, so max_days is the defaulted one.
-    .refine((node) => node.wait.kind !== "event" || node.wait.timeout_minutes === undefined || node.wait.timeout_minutes <= node.max_days * 24 * 60, {
+    .refine((node) => !("timeout_minutes" in node.wait) || node.wait.timeout_minutes === undefined || node.wait.timeout_minutes <= node.max_days * 24 * 60, {
       error: "The timeout cannot be longer than the wait's limit",
       path: ["wait", "timeout_minutes"],
     }),
@@ -127,8 +158,8 @@ const nodeSchema: z.ZodType<WorkflowNode> = z.discriminatedUnion("type", [
           },
         }),
       )
-      .min(1, "An if/else needs at least one branch")
-      .max(LIMITS.branches, `An if/else can have at most ${LIMITS.branches} branches`),
+      .min(1, "An if/else needs at least one path")
+      .max(LIMITS.branches, `An if/else can have at most ${LIMITS.branches} paths`),
     get else(): z.ZodType<WorkflowNode[]> {
       return nodeList();
     },
@@ -157,6 +188,7 @@ const settingsSchema = z.strictObject({
   reentry: z.enum(["never", "after_end", "queue"]).default("after_end"),
   stop_on_reply: z.boolean().default(false),
   pause_on_closed_days: z.boolean().default(false),
+  timezone: z.enum(["contact", "business"]).default("contact"),
 });
 
 const definitionSchema: z.ZodType<WorkflowDefinition> = z.strictObject({
@@ -180,7 +212,7 @@ export const childLists = (node: WorkflowNode): [string, WorkflowNode[]][] => {
     case "action":
       return node.on_fail?.mode === "path" ? [[".on_fail.nodes", node.on_fail.nodes]] : [];
     case "wait":
-      return node.wait.kind === "event" ? [[".wait.on_timeout", node.wait.on_timeout]] : [];
+      return node.wait.kind === "event" || node.wait.kind === "conditions" ? [[".wait.on_timeout", node.wait.on_timeout]] : [];
     case "if_else":
       return [...node.branches.map((branch, i): [string, WorkflowNode[]] => [`.branches[${i}].nodes`, branch.nodes]), [".else", node.else]];
     case "approval":
@@ -265,7 +297,11 @@ function strictErrors(def: WorkflowDefinition): PublishError[] {
   const tooDeep = all.find(({ depth }) => depth > LIMITS.depth);
   if (tooDeep) errors.push({ nodeId: tooDeep.node.id, code: "TOO_DEEP", message: `Steps can sit at most ${LIMITS.depth} levels deep.` });
   for (const trigger of def.triggers) errors.push(...kindErrors(trigger.id, "trigger", trigger.kind, triggerSpec(trigger.kind), trigger.params));
-  for (const { node } of all) if (node.type === "action") errors.push(...kindErrors(node.id, "step", node.kind, actionSpec(node.kind), node.params));
+  for (const { node } of all) {
+    if (node.type === "action") errors.push(...kindErrors(node.id, "step", node.kind, actionSpec(node.kind), node.params));
+    if (node.type === "wait" && node.wait.kind === "recurring" && !(node.wait.weekdays ?? node.wait.month_days ?? []).length)
+      errors.push({ nodeId: node.id, code: "INVALID_PARAMS", message: "Choose at least one day for this wait." });
+  }
   return errors;
 }
 

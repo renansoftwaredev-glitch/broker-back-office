@@ -68,6 +68,7 @@ export const REASON_TEXT: Record<string, string> = {
   WAIT_PASSED: "the date had already passed",
   WAIT_MAX: "the wait would be longer than its limit",
   WAIT_TIMEOUT: "the time to wait ran out",
+  CONDITION_WAIT: "waiting until its conditions are met",
   INVALID_DEFINITION: "this version of the workflow cannot be read",
   NOT_BUILT: "this kind of step is not available yet",
   INTERRUPTED: "the step was cut off before its outcome was known",
@@ -185,6 +186,21 @@ export function triggerSummary(trigger: WorkflowTrigger, endpoints: { id: number
     return typeof value === "number" ? [String(value)] : [];
   });
   return values.length ? `${spec.label}: ${values.join(", ")}` : spec.label;
+}
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const ordinal = (n: number) => `${n}${n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th"}`;
+// "Tuesday", "Tuesday or Thursday", "Monday, Wednesday or Friday"
+const either = (items: string[]) => (items.length > 1 ? `${items.slice(0, -1).join(", ")} or ${items.at(-1)}` : (items[0] ?? ""));
+
+/** A recurring wait's time in words (Task 74), never computed: "the next Tuesday or Thursday at 9:00 AM (contact's time zone)". The zone
+ *  is the workflow's setting (settings.timezone). */
+export function recurringWords(w: { weekdays?: number[]; month_days?: number[]; at: string }, zone: "contact" | "business" | undefined): string {
+  const sorted = (list: number[]) => [...list].sort((a, b) => a - b);
+  const days = w.weekdays ? either(sorted(w.weekdays).map((d) => WEEKDAYS[d] ?? "")) : `${either(sorted(w.month_days ?? []).map(ordinal))} of the month`;
+  const [hour = 0, minute = 0] = w.at.split(":").map(Number);
+  const time = `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
+  return `the next ${days} at ${time} (${zone === "business" ? "business's" : "contact's"} time zone)`;
 }
 
 /** Why a run started. Task 77 adds "Added in bulk by <name> (<list>)". */
@@ -322,10 +338,13 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
     }
     case "waiting": {
       const when = atTime(detail.until, ctx.zone, e.created_at, ctx.zoneOf);
+      // a condition wait's line keeps the time it gives up
+      if (e.reason_code === "CONDITION_WAIT") return when ? `Waiting until its conditions are met, at most until ${when}` : "Waiting until its conditions are met";
       return when ? `Waiting until ${when}` : "Waiting";
     }
     case "resumed":
       if (e.reason_code === "WAIT_TIMEOUT") return "The time to wait ran out: went on";
+      if (e.reason_code === "CONDITION_WAIT") return "Its conditions were met: went on";
       return detail.event_id !== undefined ? "What it waited for happened: went on" : "Went on again";
     case "goal":
       return "Reached a goal";

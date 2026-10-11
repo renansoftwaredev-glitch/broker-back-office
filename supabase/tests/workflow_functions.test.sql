@@ -293,10 +293,10 @@ select is(private.next_fire('{"weekdays": [1], "at": "09:00"}', 'America/Chicago
 select is(private.next_fire('{"daily_at": "09:00"}', 'America/Chicago', '2026-10-14 14:00Z'), '2026-10-15 14:00:00+00', 'daily: strictly after, so exactly 09:00 gives tomorrow');
 select is(private.next_fire('{"monthly_day": 1, "at": "00:30"}', 'America/Chicago', '2026-10-31 12:00Z'), '2026-11-01 05:30:00+00', 'monthly: 00:30 on the fall-back day is still daylight time');
 select throws_ok($$select private.next_fire('{"weekdays": [7], "at": "09:00"}', 'America/Chicago', now())$$, '22023', null, 'a weekday is 0 to 6');
-select ok(not has_function_privilege('authenticated', 'public.engine_next_fire(jsonb,text,timestamptz)', 'execute'), 'engine_next_fire is for the service role only');
-select ok(has_function_privilege('service_role', 'public.engine_next_fire(jsonb,text,timestamptz)', 'execute')
-          and not has_function_privilege('anon', 'public.engine_next_fire(jsonb,text,timestamptz)', 'execute')
-          and (select prosecdef and proconfig @> array['search_path=""'] from pg_proc where oid = 'public.engine_next_fire(jsonb,text,timestamptz)'::regprocedure),
+select ok(not has_function_privilege('authenticated', 'public.engine_next_fire(bigint,jsonb,text,timestamptz)', 'execute'), 'engine_next_fire is for the service role only');
+select ok(has_function_privilege('service_role', 'public.engine_next_fire(bigint,jsonb,text,timestamptz)', 'execute')
+          and not has_function_privilege('anon', 'public.engine_next_fire(bigint,jsonb,text,timestamptz)', 'execute')
+          and (select prosecdef and proconfig @> array['search_path=""'] from pg_proc where oid = 'public.engine_next_fire(bigint,jsonb,text,timestamptz)'::regprocedure),
   'the service role calls it through a definer (it cannot use schema private)');
 
 -- catalog

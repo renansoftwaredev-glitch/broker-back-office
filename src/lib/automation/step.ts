@@ -68,7 +68,7 @@ type GateDecision = { go: false; decision: "hold" | "block"; reason?: string; un
 type Begun = { applied: false } | { existing: string } | GateDecision | { go: true; step_run_id: number; message_id: number | null; first_sms: boolean; to: Json };
 
 // The keys Task 4, Task 6 and this file keep in enrollments.wait.
-type RunWait = { node?: string; until?: string; event?: string; timeout_at?: string; fired?: string; event_id?: number; stop?: string; skip?: boolean };
+type RunWait = { node?: string; until?: string; event?: string; timeout_at?: string; conditions?: boolean; fired?: string; event_id?: number; stop?: string; skip?: boolean };
 
 // ---------------------------------------------------------------- errors
 
@@ -157,9 +157,16 @@ async function leased(ctx: RunContext, name: "engine_hold" | "engine_stop" | "en
   return done;
 }
 
-// The history line keeps the time it waits for, so the run log can say when it goes on (Task 14).
-const hold = (ctx: RunContext, until: string, reason: string, opts: { attempt?: number; detail?: Detail; release?: boolean } = {}) =>
-  leased(ctx, "engine_hold", { p_until: until, p_reason: reason, p_detail: { until, ...opts.detail }, p_attempt: opts.attempt ?? ctx.run.attempt, p_release: opts.release ?? false });
+// The history line keeps the time it waits for, so the run log can say when it goes on (Task 14); a quiet hold writes none.
+const hold = (ctx: RunContext, until: string, reason: string, opts: { attempt?: number; detail?: Detail; release?: boolean; quiet?: boolean } = {}) =>
+  leased(ctx, "engine_hold", {
+    p_until: until,
+    p_reason: reason,
+    p_detail: { until, ...opts.detail },
+    p_attempt: opts.attempt ?? ctx.run.attempt,
+    p_release: opts.release ?? false,
+    p_quiet: opts.quiet ?? false,
+  });
 
 const stop = (ctx: RunContext, status: "failed" | "exited", reason: string | null, detail: Detail = {}) =>
   leased(ctx, "engine_stop", { p_status: status, p_reason: reason, p_detail: detail });
@@ -321,19 +328,22 @@ type WaitNode = Extract<WorkflowNode, { type: "wait" }>;
 
 // A wait sets itself on arrival (the run stays at the node with wait = {node, until} or {node, event, timeout_at}, due at that time) and
 // moves on when it wakes there: when its event fired, or when it was claimed at its time (the database's clock, M7). Woken early (a
-// retry), it waits on.
+// retry), it waits on. A recurring wait is a wait until its next day and time; a condition wait has its own rules (runConditions).
 async function runWait(ctx: StepContext, node: WaitNode, wait: RunWait) {
   const { def } = ctx;
   const w = node.wait;
   const next = nextNodeId(def, node.id);
   if (w.kind === "record") return void (await stop(ctx, "failed", "NOT_BUILT")); // Tasks 22 and 24 add the readers (EF18)
+  if (w.kind === "conditions") return runConditions(ctx, node, w, wait);
 
   if (wait.node !== node.id) {
     let until: number;
     if (w.kind === "duration") until = ctx.now + w.minutes * MINUTE;
     else if (w.kind === "until") until = Date.parse(w.at);
+    else if (w.kind === "recurring") until = await nextFire(ctx, w);
     // EN18: an event wait's own timeout, else its limit
     else until = ctx.now + (w.timeout_minutes ?? node.max_days * 1_440) * MINUTE;
+    if (Number.isNaN(until)) return void (await stop(ctx, "failed", "INVALID_DEFINITION")); // no next time: not a recurring wait's days
     if (until <= ctx.now) return passed(ctx, node);
     if (until - ctx.now > node.max_days * DAY) return void (await stop(ctx, "exited", "WAIT_MAX"));
     const time = iso(until);
@@ -358,6 +368,50 @@ async function runWait(ctx: StepContext, node: WaitNode, wait: RunWait) {
     return void (await apply(ctx, NONE, { node_id: w.on_timeout[0]?.id ?? next }));
   }
   await apply(ctx, NONE, { node_id: next });
+}
+
+// The recurring wait's next day and time after now, in the workflow's zone (settings.timezone): the contact's, else the client's (null:
+// engine_next_fire reads the client's). private.next_fire keeps the local time across daylight-saving changes, moves a time the clocks
+// skip to the moment they change, and fires a time that happens twice once, at its first occurrence.
+async function nextFire(ctx: StepContext, w: Extract<WaitNode["wait"], { kind: "recurring" }>): Promise<number> {
+  let zone: string | null = null;
+  if (ctx.def.settings.timezone !== "business" && ctx.run.contact_id !== null) {
+    const { data, error } = await ctx.db.select("contacts", "timezone").eq("id", ctx.run.contact_id).maybeSingle();
+    if (error) throw new DbError("read the contact's time zone", error.code);
+    zone = (data as { timezone: string | null } | null)?.timezone ?? null;
+  }
+  const days = w.weekdays ? { weekdays: w.weekdays } : { month_days: w.month_days };
+  const at = await call<string | null>(ctx, "engine_next_fire", { p_params: { ...days, at: w.at }, p_tz: zone, p_after: iso(ctx.now) });
+  return typeof at === "string" ? Date.parse(at) : Number.NaN;
+}
+
+// A condition wait (Task 74): the run's records are read and checked with the branches' own matcher and facts (Task 73: the client's day,
+// EN70) on arrival and at every visit after. Met, it goes on at once. Not met on arrival, it waits (wait.conditions with its give-up
+// time, one "waiting" line) and comes back every recheck_minutes, or at once when an event for its contact or subject arrives
+// (engine_match_events; one that arrives while this step holds the run is marked late, so the write below leaves it due now). A re-check
+// that is not met holds quietly (no history line, no visit) until the next check, never past the give-up time; at the give-up time it
+// takes its on_timeout steps (EN18: timeout_minutes, else max_days).
+async function runConditions(ctx: StepContext, node: WaitNode, w: Extract<WaitNode["wait"], { kind: "conditions" }>, wait: RunWait) {
+  const next = nextNodeId(ctx.def, node.id);
+  const facts = await loadFacts(ctx.db, { ...ctx.run, subject_type: ctx.run.subject_type as SubjectType }, ctx.now, ctx.client.timezone);
+  const arriving = wait.node !== node.id;
+  if (matchesWhen(w.when, facts)) {
+    if (!arriving) line(ctx, "resumed", "CONDITION_WAIT");
+    return void (await apply(ctx, NONE, { node_id: next }));
+  }
+  if (arriving) {
+    const timeout = iso(ctx.now + (w.timeout_minutes ?? node.max_days * 1_440) * MINUTE);
+    line(ctx, "waiting", "CONDITION_WAIT", { until: timeout });
+    const check = iso(Math.min(ctx.now + w.recheck_minutes * MINUTE, Date.parse(timeout)));
+    return void (await apply(ctx, NONE, { node_id: node.id, next_run_at: check, wait: { node: node.id, conditions: true, timeout_at: timeout } }));
+  }
+  const timeout = wait.timeout_at ? Date.parse(wait.timeout_at) : Number.NaN;
+  // the claim compared next_run_at with the database's clock (M7): claimed at its give-up time (or with no give-up time to read), it gives up
+  if (!((ms(ctx.run.next_run_at) ?? Number.POSITIVE_INFINITY) < timeout)) {
+    line(ctx, "resumed", "WAIT_TIMEOUT");
+    return void (await apply(ctx, NONE, { node_id: w.on_timeout[0]?.id ?? next }));
+  }
+  await hold(ctx, iso(Math.min(ctx.now + w.recheck_minutes * MINUTE, timeout)), "CONDITION_WAIT", { quiet: true });
 }
 
 // A date that has already passed when the run reaches it: go on (the default), skip the step after it, or end the run.

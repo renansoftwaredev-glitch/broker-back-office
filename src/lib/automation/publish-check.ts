@@ -1,9 +1,10 @@
 // The publish checks (spec section 3): rules that look across the whole workflow, so they run when a version is made, on a definition
 // parseDefinition(raw, "strict") has already accepted. They are never part of strict parsing: Task 9 parses every live step strictly,
 // and a cross-reference rule there would fail running workflows when a name changes. Messages are plain words, shown inline in the builder.
-// Task 75 adds SPLIT_TOTAL; Task 13 added SEND_NEEDS_CONTACT, Task 73 UNKNOWN_FIELD, UNKNOWN_TRIGGER and CONDITION_EMPTY.
+// Task 75 adds SPLIT_TOTAL; Task 13 added SEND_NEEDS_CONTACT, Task 73 UNKNOWN_FIELD, UNKNOWN_TRIGGER and CONDITION_EMPTY (Task 74: on
+// condition waits too).
 import { actionSpec, triggerSpec } from "./catalog";
-import { type ConditionOp, knownField } from "./conditions";
+import { type Condition, type ConditionOp, knownField } from "./conditions";
 import { childLists, GOAL_EVENTS, type PublishError, type WorkflowDefinition, type WorkflowNode, walkNodes } from "./definition";
 import { PLACEHOLDERS, placeholderFamily, placeholderKeys, strayBraces } from "./placeholders";
 import { SUBJECT_TYPES, type SubjectType } from "./registry";
@@ -82,22 +83,26 @@ export function publishErrors(def: WorkflowDefinition): PublishError[] {
     if ("go_to" in goal.then && !order.has(goal.then.go_to)) add(null, "GOTO_TARGET", `The goal "${goal.on}" goes to a step that does not exist.`);
   }
 
+  // An if/else's paths, or a condition wait's (Task 74): each code once per step, so its card shows one message.
+  function checkConditions(node: WorkflowNode, conditions: Condition[]) {
+    if (conditions.some((c) => !knownField(c.field))) add(node.id, "UNKNOWN_FIELD", "This condition uses a field that does not exist.");
+    if (conditions.some((c) => c.field === "run.trigger" && c.value !== undefined && !triggerIds.has(String(c.value))))
+      add(node.id, "UNKNOWN_TRIGGER", "This condition names a trigger this workflow no longer has.");
+    // an empty value is missing (ruling 26), so "is", "is not", "includes" or a range on one never holds: a row left blank
+    if (conditions.some((c) => VALUE_OPS.includes(c.op) && typeof c.value === "string" && c.value.trim() === ""))
+      add(node.id, "CONDITION_EMPTY", "Enter a value in every condition of this step.");
+  }
+
   function check(node: WorkflowNode, scope: Scope) {
     if (node.type === "wait") {
       if (node.wait.kind === "duration" && node.wait.minutes > node.max_days * 24 * 60) add(node.id, "WAIT_TOO_LONG", `This wait is longer than its limit of ${node.max_days} days.`);
       if (node.wait.kind === "event" && !GOAL_EVENTS.includes(node.wait.event)) add(node.id, "UNKNOWN_EVENT", `This step waits for "${node.wait.event}", which is not an event a workflow can wait for.`);
+      if (node.wait.kind === "conditions") checkConditions(node, node.wait.when.any.flatMap((set) => set.all));
     } else if (node.type === "go_to") {
       const target = order.get(node.target);
       if (target === undefined || target >= (order.get(node.id) ?? 0)) add(node.id, "GOTO_TARGET", "Go back to an earlier step.");
     } else if (node.type === "if_else") {
-      // each code once per if/else: its card shows one message
-      const conditions = node.branches.flatMap((branch) => branch.when.any.flatMap((set) => set.all));
-      if (conditions.some((c) => !knownField(c.field))) add(node.id, "UNKNOWN_FIELD", "This condition uses a field that does not exist.");
-      if (conditions.some((c) => c.field === "run.trigger" && c.value !== undefined && !triggerIds.has(String(c.value))))
-        add(node.id, "UNKNOWN_TRIGGER", "This condition names a trigger this workflow no longer has.");
-      // an empty value is missing (ruling 26), so "is", "is not", "includes" or a range on one never holds: a row left blank
-      if (conditions.some((c) => VALUE_OPS.includes(c.op) && typeof c.value === "string" && c.value.trim() === ""))
-        add(node.id, "CONDITION_EMPTY", "Enter a value in every condition of this step.");
+      checkConditions(node, node.branches.flatMap((branch) => branch.when.any.flatMap((set) => set.all)));
     } else if (node.type === "approval") {
       if (walkNodes({ nodes: node.on_timeout }).some((inner) => inner.node.type === "action" && actionSpec(inner.node.kind)?.sends)) add(node.id, "APPROVAL_TIMEOUT_SENDS", "A timed-out approval never sends.");
     } else if (node.type === "action") {

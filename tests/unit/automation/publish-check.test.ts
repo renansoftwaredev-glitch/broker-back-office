@@ -49,6 +49,7 @@ const ifElse = (id: string, branches: WorkflowNode[][], elseNodes: WorkflowNode[
   else: elseNodes,
 });
 const condition = (field: string, op: Condition["op"], value?: string | number): BranchWhen => ({ any: [{ all: [{ field, op, ...(value === undefined ? {} : { value }) }] }] });
+const conditionWait = (id: string, when: BranchWhen): WorkflowNode => ({ id, type: "wait", wait: { kind: "conditions", when, recheck_minutes: 60, on_timeout: [] }, max_days: 30 });
 const trigger = (id: string, kind: string, params: unknown = {}) => ({ id, kind, params });
 const def = (nodes: WorkflowNode[], extra: Partial<WorkflowDefinition> = {}): WorkflowDefinition => ({
   schema: 1,
@@ -240,6 +241,11 @@ const PUBLISH_CASES: [string, WorkflowDefinition, Expected][] = [
   ["CONDITION_EMPTY: a blank value for is not", def([ifElse("n_if00001", [[task("n_task001")]], [], condition("contact.source", "neq", "  "))]), one("n_if00001", "CONDITION_EMPTY")],
   ["CONDITION_EMPTY: an empty range", def([ifElse("n_if00001", [[task("n_task001")]], [], condition("deal.value_cents", "gte", ""))]), one("n_if00001", "CONDITION_EMPTY")],
   ["control: is empty needs no value, and 0 is a value", def([ifElse("n_if00001", [[task("n_task001")]], [], { any: [{ all: [{ field: "contact.email", op: "is_empty" }, { field: "deal.value_cents", op: "lte", value: 0 }] }] })]), []],
+  // the same checks on a condition wait's conditions (Task 74)
+  ["UNKNOWN_FIELD: a condition wait on a field that does not exist", def([conditionWait("n_wait001", condition("deal.colour", "eq", "red"))]), one("n_wait001", "UNKNOWN_FIELD")],
+  ["UNKNOWN_TRIGGER: a condition wait on a trigger the workflow no longer has", def([conditionWait("n_wait001", condition("run.trigger", "eq", "t_gone01"))]), one("n_wait001", "UNKNOWN_TRIGGER")],
+  ["CONDITION_EMPTY: a condition wait's row left blank", def([conditionWait("n_wait001", condition("contact.tags", "contains", ""))]), one("n_wait001", "CONDITION_EMPTY")],
+  ["control: a condition wait until the deal is won", def([conditionWait("n_wait001", condition("deal.status", "eq", "won"))]), []],
   // UNKNOWN_EVENT (Task 1 review carry)
   ["UNKNOWN_EVENT: a goal on an event that does not exist", def([task("n_task001")], { goals: [{ on: "payment.recieved", then: { exit: true } }] }), one(null, "UNKNOWN_EVENT")],
   ["UNKNOWN_EVENT: an event wait on an event that does not exist", def([eventWait("n_wait001", "message.answered")]), one("n_wait001", "UNKNOWN_EVENT")],

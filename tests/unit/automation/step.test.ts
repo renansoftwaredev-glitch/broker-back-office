@@ -576,3 +576,101 @@ test("a branch after a wait reads the contact's age at the time the run reaches 
   expect(await at(NOW)).toBe("n_else0001");
   expect(await at(NOW + 10 * 86_400_000)).toBe("n_old00001");
 });
+
+// Task 74: the recurring wait asks the database for its next day and time (private.next_fire) in the workflow's zone, and the condition
+// wait checks the run's records with the branches' own matcher on arrival and at each re-check.
+describe("recurring and condition waits", () => {
+  const tuesday: WorkflowNode = { id: "n_wait0001", type: "wait", wait: { kind: "recurring", weekdays: [2, 4], at: "09:00" }, max_days: 90 };
+
+  test("a recurring wait asks for the next Tuesday or Thursday 9:00 in the contact's zone, else the business's, and waits until then", async () => {
+    const zones: Record<string, unknown>[] = [];
+    const ask = (zone: string | null, timezone: "contact" | "business" = "contact", run: Partial<Tables<"enrollments">> = {}) => {
+      const db = stub({ engine_next_fire: () => ({ data: "2026-10-13T16:00:00+00:00" }) }, null, null, { contacts: (filters) => (zones.push(filters), { data: { timezone: zone } }) });
+      return { db, done: runStep(context(db.db, [tuesday, after], run, { settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false, timezone } })) };
+    };
+    const la = ask("America/Los_Angeles");
+    await la.done;
+    expect(la.db.call("engine_next_fire")).toEqual({ p_params: { weekdays: [2, 4], at: "09:00" }, p_tz: "America/Los_Angeles", p_after: iso(NOW) });
+    expect(zones).toEqual([{ id: 21 }]);
+    expect(la.db.call("engine_apply")?.p_next).toEqual({ node_id: "n_wait0001", next_run_at: "2026-10-13T16:00:00.000Z", wait: { node: "n_wait0001", until: "2026-10-13T16:00:00.000Z" } });
+    expect(la.db.lines).toEqual([expect.objectContaining({ kind: "waiting", detail: { until: "2026-10-13T16:00:00.000Z" } })]);
+    // a contact with no zone, the business's setting, and a run with no contact: the client's zone (null: engine_next_fire reads it)
+    const none = ask(null);
+    await none.done;
+    expect(none.db.call("engine_next_fire")?.p_tz).toBeNull();
+    zones.length = 0;
+    const business = ask("America/Los_Angeles", "business");
+    await business.done;
+    expect(business.db.call("engine_next_fire")?.p_tz).toBeNull();
+    const noContact = ask("America/Los_Angeles", "contact", { contact_id: null, subject_type: "client", subject_id: 3 });
+    await noContact.done;
+    expect(noContact.db.call("engine_next_fire")?.p_tz).toBeNull();
+    expect(zones).toEqual([]); // nothing read for either
+    // woken at its time it goes on, like a duration wait
+    const woken = stub();
+    await runStep(context(woken.db, [tuesday, after], { wait: { node: "n_wait0001", until: "2026-10-13T16:00:00.000Z" }, next_run_at: "2026-10-13T16:00:00.000Z" }));
+    expect(woken.names()).toEqual(["engine_apply"]);
+    expect(woken.call("engine_apply")?.p_next).toEqual({ node_id: "n_after001" });
+  });
+
+  test("a recurring wait longer than its limit ends the run", async () => {
+    const db = stub({ engine_next_fire: () => ({ data: iso(NOW + 2 * 86_400_000) }) });
+    await runStep(context(db.db, [{ ...tuesday, max_days: 1 } as WorkflowNode, after]));
+    expect(db.call("engine_stop")).toMatchObject({ p_status: "exited", p_reason: "WAIT_MAX" });
+  });
+
+  const won: Extract<WorkflowNode, { type: "wait" }> = {
+    id: "n_wait0001",
+    type: "wait",
+    wait: { kind: "conditions", when: { any: [{ all: [{ field: "deal.status", op: "eq", value: "won" }] }] }, recheck_minutes: 60, on_timeout: [tag("n_gave0001")] },
+    max_days: 30,
+  };
+  const dealOf = (status: string) => ({ opportunities: () => ({ data: { status, value_cents: 1, created_at: iso(NOW), custom: {}, pipelines: { key: "sales" }, pipeline_stages: { key: status, kind: status } } }) });
+  const timeout = iso(NOW + 30 * 86_400_000);
+  const waitingRun = (nextRunAt: number) => ({ wait: { node: "n_wait0001", conditions: true, timeout_at: timeout }, next_run_at: iso(nextRunAt) });
+
+  test("a condition met on arrival goes on at once; not met, it waits with its give-up time and checks again in recheck_minutes", async () => {
+    const met = stub({}, null, null, dealOf("won"));
+    await runStep(context(met.db, [won, after]));
+    expect(met.call("engine_apply")?.p_next).toEqual({ node_id: "n_after001" });
+    expect(met.lines).toEqual([]);
+    const open = stub({}, null, null, dealOf("open"));
+    await runStep(context(open.db, [won, after]));
+    expect(open.call("engine_apply")?.p_next).toEqual({ node_id: "n_wait0001", next_run_at: iso(NOW + 3_600_000), wait: { node: "n_wait0001", conditions: true, timeout_at: timeout } });
+    expect(open.lines).toEqual([expect.objectContaining({ kind: "waiting", reason_code: "CONDITION_WAIT", detail: { until: timeout } })]);
+  });
+
+  test("a re-check not met holds quietly until the next check, never past the give-up time", async () => {
+    const open = stub({}, null, null, dealOf("open"));
+    await runStep(context(open.db, [won, after], waitingRun(NOW)));
+    expect(open.names()).toEqual(["engine_hold"]);
+    expect(open.call("engine_hold")).toMatchObject({ p_until: iso(NOW + 3_600_000), p_reason: "CONDITION_WAIT", p_quiet: true, p_attempt: 0 });
+    expect(open.lines).toEqual([]);
+    // ten minutes before it gives up: the hold ends at the give-up time
+    const late = stub({}, null, null, dealOf("open"));
+    await runStep({ ...context(late.db, [won, after], waitingRun(NOW)), now: Date.parse(timeout) - 600_000 });
+    expect(late.call("engine_hold")?.p_until).toBe(timeout);
+  });
+
+  test("a re-check that is met goes on with a resumed line; at its give-up time it takes its own steps", async () => {
+    const met = stub({}, null, null, dealOf("won"));
+    await runStep(context(met.db, [won, after], waitingRun(NOW)));
+    expect(met.call("engine_apply")?.p_next).toEqual({ node_id: "n_after001" });
+    expect(met.lines).toEqual([expect.objectContaining({ kind: "resumed", reason_code: "CONDITION_WAIT" })]);
+    // claimed at its give-up time (the database's clock, M7), even with the app's clock behind
+    const gaveUp = stub({}, null, null, dealOf("open"));
+    await runStep(context(gaveUp.db, [won, after], waitingRun(Date.parse(timeout))));
+    expect(gaveUp.call("engine_apply")?.p_next).toEqual({ node_id: "n_gave0001" });
+    expect(gaveUp.lines).toEqual([expect.objectContaining({ kind: "resumed", reason_code: "WAIT_TIMEOUT" })]);
+    // met at the last moment still goes on
+    const lastMoment = stub({}, null, null, dealOf("won"));
+    await runStep(context(lastMoment.db, [won, after], waitingRun(Date.parse(timeout))));
+    expect(lastMoment.call("engine_apply")?.p_next).toEqual({ node_id: "n_after001" });
+  });
+
+  test("EN18: a condition wait's timeout in minutes decides when it gives up", async () => {
+    const db = stub({}, null, null, dealOf("open"));
+    await runStep(context(db.db, [{ ...won, wait: { ...won.wait, timeout_minutes: 30 } as typeof won.wait }, after]));
+    expect(db.call("engine_apply")?.p_next).toEqual({ node_id: "n_wait0001", next_run_at: iso(NOW + 1_800_000), wait: { node: "n_wait0001", conditions: true, timeout_at: iso(NOW + 1_800_000) } });
+  });
+});

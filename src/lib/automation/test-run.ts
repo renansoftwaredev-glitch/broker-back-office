@@ -1,15 +1,16 @@
 // The test run (spec 9): one contact walks the workflow the way the executor (step.ts) would take it, with that contact's real data, and
 // every step is said in plain words. Branches are decided, messages are rendered and put to the send gate (asked for the time the run
 // would reach them), waits are fast-forwarded and an event wait goes down its timeout path. Nothing is applied and nothing is sent: the
-// lookups are its only calls. No server imports; the action (runWorkflowTest) passes lookups that only read.
+// lookups are its only calls. No server imports; the action (runWorkflowTest) passes lookups that only read. A recurring wait is said in
+// words and moves the test's clock to its next day and time; a condition wait is checked once, with the test's facts at the test's clock.
 // ponytail: a record step's own checks (a field that exists, a deal to move) are not simulated; the run would find those when it runs.
 import type { ContentClass } from "@/lib/funding/templates";
-import { localDate } from "@/lib/time";
+import { addDays, localDate, wallClockToIso } from "@/lib/time";
 import { actionSpec } from "./catalog";
 import { type ConditionFacts, matchesWhen } from "./conditions";
 import { clientCopyProblem, contentCheck } from "./content";
 import { findNode, firstNodeId, nextNodeId, type WorkflowDefinition, type WorkflowNode } from "./definition";
-import { failureTitle, reasonText } from "./describe";
+import { failureTitle, reasonText, recurringWords } from "./describe";
 import { type PlaceholderContext, renderText } from "./placeholders";
 import type { ActionSpec } from "./registry";
 
@@ -90,6 +91,25 @@ function when(ms: number, zone: string, from: number): string {
   }
   const day = ms - from > 6 * DAY ? `${parts.weekday}, ${parts.month} ${parts.day},` : parts.weekday;
   return `${day} ${parts.hour}:${parts.minute} ${parts.dayPeriod} ${zone}`;
+}
+
+// The test's clock through a recurring wait: the next chosen day at its time in `zone`, strictly after `after`. ponytail: the live run asks
+// private.next_fire, which moves a time the clocks skip to the moment they change (wallClockToIso moves it by the gap), so on those nights
+// the test's clock can differ from the run's by the gap; the words are the same.
+function nextRecurring(w: { weekdays?: number[]; month_days?: number[]; at: string }, zone: string, after: number): number {
+  try {
+    const today = localDate(new Date(after), zone);
+    for (let i = 0; i <= 31; i++) {
+      const day = addDays(today, i);
+      const date = new Date(`${day}T00:00:00Z`);
+      if (!(w.weekdays ? w.weekdays.includes(date.getUTCDay()) : (w.month_days ?? []).includes(date.getUTCDate()))) continue;
+      const at = Date.parse(wallClockToIso(`${day}T${w.at}`, zone) ?? "");
+      if (at > after) return at;
+    }
+    return after; // no day chosen: a draft, which a test never runs
+  } catch {
+    return zone === "UTC" ? after : nextRecurring(w, "UTC", after); // a zone the runtime does not know
+  }
 }
 
 // send_sms's email fallback (Task 30 adds the param), as step.ts reads it.
@@ -239,7 +259,26 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
       steps.push({ nodeId: node.id, kind: "failed", reason: "NOT_BUILT", text: "This kind of wait is not available yet: the run would stop here." });
       return false;
     }
-    const until = w.kind === "duration" ? now + w.minutes * MINUTE : w.kind === "until" ? Date.parse(w.at) : now + (w.timeout_minutes ?? node.max_days * 1_440) * MINUTE;
+    if (w.kind === "conditions") {
+      // checked once, as the executor checks it (step.ts runConditions), with the test's facts at the time the run would reach it
+      if (matchesWhen(w.when, { ...lookups.facts, now })) {
+        steps.push({ nodeId: node.id, kind: "resumed", reason: "CONDITION_WAIT", text: "Conditions met: goes on." });
+        return next;
+      }
+      const minutes = w.timeout_minutes ?? node.max_days * 1_440; // EN18
+      const gaveUp = now + minutes * MINUTE;
+      const then = w.on_timeout.length ? "goes down the 'gave up waiting' steps" : "goes on";
+      steps.push({ nodeId: node.id, kind: "resumed", reason: "WAIT_TIMEOUT", detail: { until: iso(gaveUp) }, text: `Conditions not met in the test: after ${duration(minutes)} it ${then}.` });
+      now = gaveUp;
+      return w.on_timeout[0]?.id ?? next;
+    }
+    // a recurring wait's days and hours follow the workflow's zone setting: the contact's (lookups.zone: theirs, else the client's) or the client's
+    const recurringZone = def.settings.timezone === "business" ? lookups.context.client.timezone : lookups.zone;
+    const until =
+      w.kind === "duration" ? now + w.minutes * MINUTE
+      : w.kind === "until" ? Date.parse(w.at)
+      : w.kind === "recurring" ? nextRecurring(w, recurringZone, now)
+      : now + (w.timeout_minutes ?? node.max_days * 1_440) * MINUTE;
     if (until <= now) {
       if (node.if_passed === "exit") {
         steps.push({ nodeId: node.id, kind: "exited", reason: "WAIT_PASSED", text: "The date has passed, so the run would end here." });
@@ -264,7 +303,11 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
       now = until;
       return w.on_timeout[0]?.id ?? next;
     }
-    steps.push({ nodeId: node.id, kind: "waiting", detail, text: w.kind === "duration" ? `Would wait ${duration(w.minutes)}, until ${at(until)}.` : `Would wait until ${at(until)}.` });
+    const text =
+      w.kind === "duration" ? `Would wait ${duration(w.minutes)}, until ${at(until)}.`
+      : w.kind === "recurring" ? `Would wait until ${recurringWords(w, def.settings.timezone)}.`
+      : `Would wait until ${at(until)}.`;
+    steps.push({ nodeId: node.id, kind: "waiting", detail, text });
     now = until;
     return next;
   }

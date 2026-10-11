@@ -246,6 +246,17 @@ function Editor({ clientId, data, initial }: { clientId: number; data: Data; ini
           >
             {Object.entries(REENTRY_WORDS).map(([value, words]) => <option key={value} value={value}>{words}</option>)}
           </SelectField>
+          {/* Task 74, GoHighLevel's workflow time zone: the zone a wait on a day and time follows (Task 81's send window will too) */}
+          <SelectField
+            id="settings-timezone"
+            label="Days and hours follow"
+            hint="For waits until a day of the week or month."
+            value={def.settings.timezone ?? "contact"}
+            onChange={(event) => setSettings({ timezone: event.target.value as NonNullable<WorkflowDefinition["settings"]["timezone"]> })}
+          >
+            <option value="contact">The contact&apos;s time zone (the business&apos;s when unknown)</option>
+            <option value="business">The business&apos;s time zone</option>
+          </SelectField>
           <label className="flex min-h-6 items-center gap-2 text-sm">
             <input type="checkbox" className="size-4" checked={def.settings.stop_on_reply} onChange={(event) => setSettings({ stop_on_reply: event.target.checked })} />
             Stop when they reply
