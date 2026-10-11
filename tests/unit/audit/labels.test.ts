@@ -8,7 +8,9 @@ import { AUDIT_LABELS, auditLabel, SETTINGS_ACTION } from "@/lib/audit/labels";
 const CODES = [
   "member.invited", "member.role_changed", "member.assignments_changed", "member.removed", "ghl.connection_saved",
   "client.created", "client.updated", "client.deleted",
-  ...["field_definitions", "pipelines", "pipeline_stages", "locations", "client_billing"].flatMap((table) => ["insert", "update", "delete"].map((op) => `settings.${table}.${op}`)),
+  ...["field_definitions", "pipelines", "pipeline_stages", "locations", "client_billing", "client_closed_days", "messaging_settings"].flatMap((table) =>
+    ["insert", "update", "delete"].map((op) => `settings.${table}.${op}`),
+  ),
   "settings.agency_offer.insert", "settings.agency_offer.update",
   "grant.added", "grant.removed",
   "vault.legal_hold",
@@ -21,6 +23,7 @@ const CODES = [
   "money.client_fee_defaults.insert", "money.client_fee_defaults.update", "money.client_fee_defaults.delete", "money.deal_fees.insert",
   "workflow.published", "workflow.enabled", "workflow.disabled", "workflow.runs_moved",
   "runs.retried", "runs.skipped", "runs.removed", "runs.started",
+  "webhook.created", "webhook.updated", "webhook.rotated", "webhook.deleted",
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {
@@ -56,10 +59,17 @@ test("every action code the database writes has a label in words, and no label i
   expect(auditLabel("runs.skipped")).toBe("Skipped a step of workflow runs");
   expect(auditLabel("runs.removed")).toBe("Removed contacts from a workflow");
   expect(auditLabel("runs.started")).toBe("Started a workflow by hand");
+  // engine Task 15: webhook endpoints (webhook_endpoint_create, _rotate, the edit and delete triggers) and the engine's settings tables
+  expect(auditLabel("webhook.created")).toBe("Added a webhook");
+  expect(auditLabel("webhook.updated")).toBe("Changed a webhook");
+  expect(auditLabel("webhook.rotated")).toBe("Made a new webhook secret");
+  expect(auditLabel("webhook.deleted")).toBe("Deleted a webhook");
+  expect(auditLabel("settings.client_closed_days.insert")).toBe("Added a closed day");
+  expect(auditLabel("settings.messaging_settings.update")).toBe("Changed the sending rules");
 });
 
 test("a code without a label shows as itself, and the Settings area is settings, client and ghl", () => {
   expect(auditLabel("grant.created")).toBe("grant.created");
-  expect(CODES.filter((code) => SETTINGS_ACTION.test(code))).toHaveLength(21);
+  expect(CODES.filter((code) => SETTINGS_ACTION.test(code))).toHaveLength(27);
   expect(SETTINGS_ACTION.test("member.removed")).toBe(false);
 });

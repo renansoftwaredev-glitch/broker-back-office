@@ -1,0 +1,129 @@
+import { ConnectionsPanel } from "@/components/connections-panel";
+import { MessageLinksForm, PauseWorkflowsForm, type SendingRules, SendingRulesForm } from "@/components/sending-rules-form";
+import { type EndpointRow, WebhookEndpoints } from "@/components/webhook-endpoints";
+import { appUrl } from "@/lib/app-url";
+import { isStatusOnly } from "@/lib/automation/content";
+import { deliveryWords } from "@/lib/automation/describe";
+import { type AuthMode, mappingSchema, PRESETS } from "@/lib/automation/webhooks";
+import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
+import { createServerSupabase } from "@/lib/supabase/server";
+
+export const metadata = { title: "Connection settings" };
+
+// A client's connections (engine Task 15): the connection cards, its webhooks, its sending rules, pausing its workflows, and the links its
+// messages carry. Every member who reaches the client reads all of it; owners and admins change it (EF21).
+
+// The defaults the gate reads when a client has no sending settings yet (messaging_settings' column defaults).
+const DEFAULT_RULES: SendingRules = { quiet_start: "09:00", quiet_end: "20:00", sunday_start: "12:00", marketing_sms_per_day: 3, sms_per_day: 5, hold_all: false, held_workflow_ids: [] };
+
+// The address senders post to, or null while APP_URL is not set (the card says so).
+const addressOf = (publicId: string) => {
+  try {
+    return appUrl(`/api/hooks/in/${publicId}`);
+  } catch {
+    return null;
+  }
+};
+const hostOf = (url: string | null) => {
+  try {
+    return url ? new URL(url).host : null;
+  } catch {
+    return null;
+  }
+};
+
+export default async function ConnectionsPage({ params }: PageProps<"/clients/[clientId]/settings/connections">) {
+  const clientId = parseId((await params).clientId);
+  const supabase = await createServerSupabase();
+  const [client, powers, links, connections, endpoints, settings, workflows] = await Promise.all([
+    getClient(clientId),
+    getClientPowers(clientId),
+    supabase.from("clients").select("booking_url, review_url").eq("id", clientId).maybeSingle(),
+    supabase.from("connections").select("provider, status").eq("client_id", clientId),
+    supabase
+      .from("webhook_endpoints")
+      .select("id, name, direction, public_id, url, enabled, last_delivery_at, last_status, lead_source, mapping, preset, auth_mode, header_name, payload_key_path, id_path, field_list")
+      .eq("client_id", clientId)
+      .order("name")
+      .order("id"),
+    supabase
+      .from("messaging_settings")
+      .select("quiet_start, quiet_end, sunday_start, marketing_sms_per_day, sms_per_day, holds, paused_reason")
+      .eq("client_id", clientId)
+      .maybeSingle(),
+    supabase.from("workflows").select("id, name").eq("client_id", clientId).is("deleted_at", null).order("name").order("id"),
+  ]);
+  const admin = powers.admin;
+  const endpointRows = rows(endpoints, "load the webhooks");
+  const s = row(settings, "load the sending rules");
+  const holds = (s?.holds ?? {}) as { all?: unknown; workflows?: unknown };
+  const rules: SendingRules = s
+    ? {
+        quiet_start: s.quiet_start.slice(0, 5),
+        quiet_end: s.quiet_end.slice(0, 5),
+        sunday_start: s.sunday_start.slice(0, 5),
+        marketing_sms_per_day: s.marketing_sms_per_day,
+        sms_per_day: s.sms_per_day,
+        hold_all: holds.all === true,
+        held_workflow_ids: Array.isArray(holds.workflows) ? holds.workflows.filter((id): id is number => typeof id === "number") : [],
+      }
+    : DEFAULT_RULES;
+  const shown: EndpointRow[] = endpointRows.map((e) => {
+    const own = mappingSchema.safeParse(e.mapping);
+    const preset = PRESETS[e.preset ?? "generic"] ?? PRESETS.generic!;
+    return {
+      id: e.id,
+      name: e.name,
+      direction: e.direction === "out" ? "out" : "in",
+      address: e.public_id ? addressOf(e.public_id) : null,
+      host: hostOf(e.url),
+      url: admin ? e.url : null, // the full outbound address only to those who may change it
+      enabled: e.enabled,
+      lastDelivery: deliveryWords(e.last_delivery_at, e.last_status, client.timezone),
+      leadSource: e.lead_source,
+      mapping: own.success ? own.data : preset.mapping,
+      authMode: e.auth_mode as AuthMode,
+      headerName: e.header_name,
+      payloadKeyPath: e.payload_key_path,
+      idPath: e.id_path,
+      fieldList: e.field_list,
+    };
+  });
+  const business = row(links, "load the message links");
+
+  return (
+    <div className="flex min-w-0 flex-col gap-6">
+      <ConnectionsPanel facts={{ connections: rows(connections, "load the connections"), endpoints: endpointRows }} />
+
+      <section aria-labelledby="webhooks-title" className="card flex min-w-0 flex-col gap-3 p-5">
+        <h2 id="webhooks-title" className="section-title">Webhooks</h2>
+        <p className="meta max-w-prose">
+          Inbound webhooks take leads from forms and other tools; outbound ones send values workflows choose to a tool such as Zapier. Each is signed
+          with its own secret.
+        </p>
+        <WebhookEndpoints
+          endpoints={shown}
+          admin={admin}
+          clientId={clientId}
+          presets={Object.entries(PRESETS).map(([key, preset]) => ({ key, label: preset.label }))}
+          statusOnly={isStatusOnly(client.pack_key)}
+        />
+      </section>
+
+      <section aria-labelledby="rules-title" className="card flex min-w-0 flex-col gap-3 p-5">
+        <h2 id="rules-title" className="section-title">Sending rules</h2>
+        <SendingRulesForm clientId={clientId} rules={rules} workflows={rows(workflows, "load the workflows")} admin={admin} />
+      </section>
+
+      <section aria-labelledby="pause-title" className="card flex min-w-0 flex-col gap-3 p-5">
+        <h2 id="pause-title" className="section-title">Workflows for this client</h2>
+        <PauseWorkflowsForm clientId={clientId} reason={s?.paused_reason ?? null} admin={admin} />
+      </section>
+
+      <section aria-labelledby="links-title" className="card flex min-w-0 flex-col gap-3 p-5">
+        <h2 id="links-title" className="section-title">Links in messages</h2>
+        <MessageLinksForm clientId={clientId} bookingUrl={business?.booking_url ?? null} reviewUrl={business?.review_url ?? null} admin={admin} />
+      </section>
+    </div>
+  );
+}

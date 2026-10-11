@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { ContactAutomations } from "@/components/contact-automations";
-import { ConsentForm, NoteForm, TaskForm } from "@/components/contact-forms";
+import { ConsentForm, NoteForm, TaskForm, TimezoneForm } from "@/components/contact-forms";
 import { Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { DeleteContactButton } from "@/components/delete-contact-button";
 import { EditContact } from "@/components/edit-contact";
@@ -20,6 +20,7 @@ import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { contactName, formatDateTime, formatMoney, formatPhone } from "@/lib/format";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { CONTACT_ZONES, NO_CONTACT_ZONE } from "@/lib/time";
 import { type ValueKind, type VaultClass, vaultActor } from "@/lib/vault/files";
 
 export const metadata = { title: "Contact" };
@@ -112,10 +113,14 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
                 ["Phone", formatPhone(contact.phone)],
                 ["Source", contact.source],
                 ["Tags", contact.tags.join(", ")],
+                ["Time zone", contact.timezone ? contact.timezone.replaceAll("_", " ") : NO_CONTACT_ZONE],
                 ["Added", when(contact.created_at)],
               ]}
             />
             <EditContact flat clientId={clientId} contactId={contactId} fields={fieldDefs} tagOptions={client.tag_options} values={values} />
+            <Collapsible flat title="Change time zone">
+              <TimezoneForm contactId={contactId} timezone={contact.timezone} zones={CONTACT_ZONES} />
+            </Collapsible>
           </Section>
 
           {fieldDefs.length > 0 && (

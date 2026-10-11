@@ -23,7 +23,8 @@ export function ClientBreadcrumb({ clientId, name }: { clientId: number; name: s
 // drawn inside the tab, so the row's own scrolling cannot cut it off. The link to the page being shown is marked as the current page.
 // Access and Billing are the last tabs, for owners and admins only (`billing`), with Authorizations and the Vault log between them on
 // funding and credit-repair clients (`authorizations`, ruling FR7; the vault access log, Task 36), and Fees on funding clients (`fees`, the
-// default client fee, FR59). Registrations follows Sync on those clients for everyone who reaches them (`registrations`, ruling FR7).
+// default client fee, FR59). Registrations follows Sync on those clients for everyone who reaches them (`registrations`, ruling FR7), and
+// Connections and Closed days follow for every member (engine Task 15, EF21: staff read them; owners and admins change them).
 export function SettingsSections({
   clientId,
   billing,
@@ -44,6 +45,8 @@ export function SettingsSections({
       {[
         ...["Locations", "Fields", "Pipelines", "Tags", "GHL", "Sync"],
         ...(registrations ? ["Registrations"] : []),
+        "Connections",
+        "Closed days",
         ...(billing ? ["Access", ...(authorizations ? ["Authorizations", "Vault log"] : []), ...(fees ? ["Fees"] : []), "Billing"] : []),
       ].map((text) => {
         const href = `${base}/${text.toLowerCase().replace(" ", "-")}`;

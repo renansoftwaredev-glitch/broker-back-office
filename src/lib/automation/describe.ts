@@ -261,6 +261,15 @@ export function atTime(iso: unknown, zone: string | null, from?: string, zoneOf:
   return `${parts.hour}:${parts.minute} ${parts.dayPeriod} ${parts.weekday}${far ? `, ${parts.month} ${parts.day}` : ""} (${zone ? `${whose} ${zone}` : "Eastern time"})`;
 }
 
+// A webhook endpoint's last delivery, in or out (Connections page, Task 15): "Delivered Oct 9, 9:02 AM (answer 200)", "Failed … (answer
+// 503)", and status 0, a delivery that got no answer (Task 12), "Failed … (no answer)". The time is in the client's zone.
+export function deliveryWords(at: string | null, status: number | null, zone: string): string {
+  if (at === null || status === null) return "No delivery yet";
+  const when = new Intl.DateTimeFormat("en-US", { timeZone: zone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(at));
+  if (status >= 200 && status < 300) return `Delivered ${when} (answer ${status})`;
+  return `Failed ${when} (${status === 0 ? "no answer" : `answer ${status}`})`;
+}
+
 const channelOf = (detail: Record<string, unknown>) => (detail.channel === "sms" || detail.channel === "email" ? detail.channel : undefined);
 const channelWord = (channel: "sms" | "email") => (channel === "sms" ? "text" : "email");
 

@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import {
-  atTime, describeEvent, failureTitle, type LogContext, type LogEvent, REASON_TEXT, reasonText, runStatus, startReason, stepName, triggerSummary,
+  atTime, deliveryWords, describeEvent, failureTitle, type LogContext, type LogEvent, REASON_TEXT, reasonText, runStatus, startReason, stepName, triggerSummary,
 } from "@/lib/automation/describe";
 
 const ctx: LogContext = { stepLabel: (id) => (id === "n_mail01" ? "Thanks for your request" : "Call them"), zone: "America/Chicago" };
@@ -188,4 +188,14 @@ test("a step's name is its author's words: an email's subject, a text's first wo
   expect(stepName({ id: "n_text0001", type: "action", kind: "send_sms", params: { body: "We are on our way to you now, see you very soon" } })).toBe("We are on our way to you now, see you ve…");
   expect(stepName({ id: "n_wait0001", type: "wait", wait: { kind: "duration", minutes: 15 }, max_days: 90 })).toBe("Wait");
   expect(atTime("not a date", "America/Chicago")).toBeNull();
+});
+
+test("a webhook's last delivery in words, in the client's zone; status 0 is no answer (Task 15)", () => {
+  const at = "2026-10-09T14:02:00Z"; // 9:02 AM in Chicago
+  expect(deliveryWords(at, 200, "America/Chicago")).toBe("Delivered Oct 9, 9:02 AM (answer 200)");
+  expect(deliveryWords(at, 204, "America/Chicago")).toBe("Delivered Oct 9, 9:02 AM (answer 204)");
+  expect(deliveryWords(at, 503, "America/Chicago")).toBe("Failed Oct 9, 9:02 AM (answer 503)");
+  expect(deliveryWords(at, 401, "America/Chicago")).toBe("Failed Oct 9, 9:02 AM (answer 401)");
+  expect(deliveryWords(at, 0, "America/Chicago")).toBe("Failed Oct 9, 9:02 AM (no answer)");
+  expect(deliveryWords(null, null, "America/Chicago")).toBe("No delivery yet");
 });

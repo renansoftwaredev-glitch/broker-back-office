@@ -1,14 +1,15 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import type { FormEvent } from "react";
+import { type FormEvent, useState } from "react";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { useSubmit } from "@/components/use-submit";
 import { Button } from "@/components/ui/button";
 import { addNote } from "@/lib/actions/activities";
+import { saveContactTimezone } from "@/lib/actions/connections";
 import { recordConsent } from "@/lib/actions/consents";
 import { completeTask, createTask } from "@/lib/actions/tasks";
-import { wallClockToIso } from "@/lib/time";
+import { NO_CONTACT_ZONE, wallClockToIso } from "@/lib/time";
 
 // The small forms on a contact's page. Each sends one action, then refreshes the page's server data in place.
 
@@ -149,6 +150,40 @@ export function ConsentForm({ contactId }: { contactId: number }) {
       <TextField label="Evidence (optional)" id="consent-evidence" autoComplete="off" error={fieldErrors.evidence} />
       <Button type="submit" disabled={busy} className="mt-6">Record consent</Button>
       <FormError id="consent-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
+    </form>
+  );
+}
+
+// The contact's own time zone, which decides when texts may go. `zones` comes from the server (the list the action checks), so the page
+// and the check agree; a stored zone outside it stays selectable until it is changed.
+export function TimezoneForm({ contactId, timezone, zones }: { contactId: number; timezone: string | null; zones: readonly string[] }) {
+  const router = useRouter();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const [status, setStatus] = useState("");
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const zone = String(new FormData(event.currentTarget).get("timezone") ?? "");
+    setStatus("");
+    if (await submit(() => saveContactTimezone({ contact_id: contactId, timezone: zone }))) {
+      setStatus(zone ? `Saved: ${zone.replaceAll("_", " ")}.` : "Saved: not set.");
+      router.refresh();
+    }
+  }
+
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+      <SelectField label="Time zone" id="timezone" defaultValue={timezone ?? ""} error={fieldErrors.timezone} hint={NO_CONTACT_ZONE}>
+        <option value="">Not set</option>
+        {[...(timezone && !zones.includes(timezone) ? [timezone] : []), ...zones].map((zone) => (
+          <option key={zone} value={zone}>{zone.replaceAll("_", " ")}</option>
+        ))}
+      </SelectField>
+      <FormError id="timezone-form-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
+      <p role="status" className="min-h-5 text-sm">{status}</p>
+      <div>
+        <Button type="submit" disabled={busy}>Save time zone</Button>
+      </div>
     </form>
   );
 }

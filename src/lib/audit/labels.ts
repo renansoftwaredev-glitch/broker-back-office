@@ -3,14 +3,18 @@
 // ghl_connection_save (ghl.*), the client_grants trigger (grant.*), vault_legal_hold_set (vault.*), the authorization triggers
 // (authorization_text.*, authorization.*), the tradeline removal trigger (tradeline.*, tradeline_report.*), the incident register's trigger
 // (security_incident.*, read by owners only), lender_set_status (lender.*) and the money audit trigger on fees, commissions, commission
-// events, commission rules and the default client fee (money.*), and the engine's workflow and run functions (workflow.*, runs.*). A code
-// without a label (a later feature's) shows as the code itself.
+// events, commission rules and the default client fee (money.*), the engine's workflow and run functions (workflow.*, runs.*), its webhook
+// endpoints (webhook.*) and its settings tables (closed days, sending rules). A code without a label (a later feature's) shows as the code
+// itself.
 const SETTINGS = {
   field_definitions: "a custom field",
   pipelines: "a pipeline",
   pipeline_stages: "a stage",
   locations: "a location",
   client_billing: "billing",
+  // the automation engine's settings tables (Tasks 3 and 5; edited on the Connections and Closed days pages, Task 15)
+  client_closed_days: "a closed day",
+  messaging_settings: "the sending rules",
 } as const;
 const VERBS = { insert: "Added", update: "Changed", delete: "Deleted" } as const;
 
@@ -56,6 +60,11 @@ export const AUDIT_LABELS: Record<string, string> = {
   "runs.skipped": "Skipped a step of workflow runs",
   "runs.removed": "Removed contacts from a workflow",
   "runs.started": "Started a workflow by hand",
+  // webhook endpoints (engine Tasks 11 and 15): ids and column names only, never an address or a secret
+  "webhook.created": "Added a webhook",
+  "webhook.updated": "Changed a webhook",
+  "webhook.rotated": "Made a new webhook secret",
+  "webhook.deleted": "Deleted a webhook",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(28);
+select plan(31);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -43,7 +43,7 @@ create function pg_temp.lead(p_first text, p_email text, p_phone text) returns j
                             'missing_required', '[]'::jsonb)
 $$;
 create function pg_temp.both_consents() returns jsonb language sql as $$
-  select '[{"channel": "sms", "purpose": "marketing", "evidence": "ticked"}, {"channel": "email", "purpose": "transactional", "evidence": ""}]'::jsonb
+  select '[{"channel": "sms", "purpose": "marketing", "evidence": "checked"}, {"channel": "email", "purpose": "transactional", "evidence": ""}]'::jsonb
 $$;
 grant execute on function pg_temp.lead(text, text, text), pg_temp.both_consents() to service_role;
 create function pg_temp.consents_of(p_contact bigint) returns text[] language sql as $$
@@ -61,7 +61,7 @@ select ok((select c1 is not null and ev1 is not null and not dup and w = '{}' fr
 select is((select first_name || ' ' || source || ' ' || (imported_at is null) from contacts where id = (select c1 from fx)), 'Ana Website form true',
   'the contact is saved and counts as a lead');
 select is(pg_temp.consents_of((select c1 from fx)),
-  array['sms:marketing:granted:webhook:Site form:ticked', 'email:transactional:granted:webhook:Site form:none'], 'both consents go to the addresses the lead gave');
+  array['sms:marketing:granted:webhook:Site form:checked', 'email:transactional:granted:webhook:Site form:none'], 'both consents go to the addresses the lead gave');
 select is((select array[kind, source, external_id, subject_type, subject_id::text, contact_id::text, payload::text] from private.automation_events where id = (select ev1 from fx)),
   array['lead.received', 'hook:' || (select ea from fx), 'msg_1', 'contact', (select c1 from fx)::text, (select c1 from fx)::text,
         jsonb_build_object('match', jsonb_build_object('source', 'webhook', 'endpoint_id', (select ea from fx), 'created', true))::text],
@@ -80,7 +80,7 @@ update fx set (c1, ev1, dup) = (select coalesce(d.contact_id, fx.c1), d.event_id
 reset role;
 select ok((select dup and ev1 is null from fx), 'a redelivery is a duplicate and adds no event');
 select is(pg_temp.consents_of((select c1 from fx)),
-  array['sms:marketing:granted:webhook:Site form:ticked', 'email:transactional:granted:webhook:Site form:none', 'sms:marketing:revoked:staff:none'],
+  array['sms:marketing:granted:webhook:Site form:checked', 'email:transactional:granted:webhook:Site form:none', 'sms:marketing:revoked:staff:none'],
   '... the opt-out stays in force: no consent is granted again');
 select is((select source from contacts where id = (select c1 from fx)), null, '... and a field the owner cleared is not filled again');
 select is((select count(*) from private.automation_events where source = 'hook:' || (select ea from fx) and external_id = 'msg_1'), 1::bigint, '... one event for the id');
@@ -119,14 +119,31 @@ update fx set w = (select d.warnings from webhook_delivery(fx.a, fx.ea, 'msg_4',
 reset role;
 select ok((select w = '{}' from fx), 'the email matches in any case');
 select is(pg_temp.consents_of((select h from fx)),
-  array['sms:marketing:granted:webhook:Site form:ticked', 'email:transactional:granted:webhook:Site form:none'], '... so both consents are recorded');
+  array['sms:marketing:granted:webhook:Site form:checked', 'email:transactional:granted:webhook:Site form:none'], '... so both consents are recorded');
 
 set local role service_role;
-update fx set w = (select d.warnings from webhook_delivery(fx.a, fx.ea, 'msg_5', pg_temp.lead(null, 'other@example.com', '+12125550124'), '[{"channel": "email", "purpose": "marketing", "evidence": "x"}]') d);
+update fx set w = (select d.warnings from webhook_delivery(fx.a, fx.ea, 'msg_5', pg_temp.lead(null, 'other@example.com', '+12125550124'), '[{"channel": "email", "purpose": "marketing", "evidence": "yes"}]') d);
 reset role;
 select ok((select w = array['Email consent not recorded: the contact''s email is not the one sent'] from fx),
   'a lead matched by phone with another email: the email consent is skipped');
 select is((select count(*) from consents where contact_id = (select h from fx) and purpose = 'marketing' and channel = 'email'), 0::bigint, '... and not recorded');
+
+-- ---------------------------------------------------------------- marketing consent needs proof (EN52, EN52b; Task 15)
+
+set local role service_role;
+select is((select d.warnings from webhook_delivery((select a from fx), (select ea from fx), 'msg_6', pg_temp.lead('Mo', 'mo@example.com', '+12125550161'),
+             '[{"channel": "sms", "purpose": "marketing", "evidence": ""}, {"channel": "email", "purpose": "marketing", "evidence": "unchecked"}]') d),
+  array['Marketing consent not recorded: the payload did not show it was given', 'Marketing consent not recorded: the payload did not show it was given'],
+  'marketing consent with no proof, or with an answer that is not a yes, is not recorded');
+select is((select d.warnings from webhook_delivery((select a from fx), (select ea from fx), 'msg_7', pg_temp.lead('Nia', 'nia@example.com', '+12125550162'),
+             '[{"channel": "sms", "purpose": "marketing", "evidence": "n"}, {"channel": "sms", "purpose": "marketing", "evidence": "declined"},
+               {"channel": "email", "purpose": "marketing", "evidence": " Agreed "}, {"channel": "email", "purpose": "transactional", "evidence": ""}]') d),
+  array['Marketing consent not recorded: the payload did not show it was given', 'Marketing consent not recorded: the payload did not show it was given'],
+  '"n" and "declined" are not a yes; " Agreed " is one');
+reset role;
+select is((select array_agg(k.email || ':' || c.channel || ':' || c.purpose order by c.id) from consents c join contacts k on k.id = c.contact_id
+           where k.email in ('mo@example.com', 'nia@example.com')),
+  array['nia@example.com:email:marketing', 'nia@example.com:email:transactional'], '... so only the yes and the transactional consent (no proof needed) are recorded');
 
 -- ---------------------------------------------------------------- not a lead source; refusals
 

@@ -2034,7 +2034,7 @@ isOneToOne: false
             }[]
                            },
 "webhook_endpoint_create":
-{ Args: { "p_client_id": number,"p_direction": string,"p_name": string,"p_preset"?: string,"p_url"?: string }; Returns: {
+{ Args: { "p_client_id": number,"p_direction": string,"p_field_list"?: (string)[],"p_lead_source"?: boolean,"p_name": string,"p_preset"?: string,"p_url"?: string }; Returns: {
               "id": number,"public_id": string,"secret": string
             }[]
                            },

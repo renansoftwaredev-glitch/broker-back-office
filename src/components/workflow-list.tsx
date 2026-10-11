@@ -1,6 +1,6 @@
 "use client";
 
-import { TriangleAlert, Workflow } from "lucide-react";
+import { CirclePause, TriangleAlert, Workflow } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, type RefObject, useId, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
@@ -52,10 +52,17 @@ export function ConfirmDialog({
 
 const runsHref = (clientId: number, id: number) => `/clients/${clientId}/workflows/${id}/runs?status=failed`;
 
-export function WorkflowList({ clientId, rows, canManage }: { clientId: number; rows: WorkflowRow[]; canManage: boolean }) {
+// `pausedReason`: the client's workflows are paused (Settings → Connections, Task 15; GHL row O16), and why.
+export function WorkflowList({ clientId, rows, canManage, pausedReason = null }: { clientId: number; rows: WorkflowRow[]; canManage: boolean; pausedReason?: string | null }) {
   const failing = rows.filter((row) => row.failed > 0);
   return (
     <div className="flex flex-col gap-6">
+      {pausedReason !== null && (
+        <section aria-label="Paused" className="card flex items-start gap-2 border-destructive p-4 text-sm">
+          <CirclePause aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" />
+          <p className="[overflow-wrap:anywhere]">Workflows are paused for this client: {pausedReason}. Nothing runs until they are resumed.</p>
+        </section>
+      )}
       {failing.length > 0 && (
         <section aria-label="Failed runs" className="card flex items-start gap-2 border-destructive p-4 text-sm">
           <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" />
@@ -235,7 +242,7 @@ function WorkflowTable({ clientId, rows, canManage }: { clientId: number; rows: 
 }
 
 // A 24 px switch: its name says the state in words ("Speed to lead is off"), and "On" or "Off" stands beside it.
-function Switch({ name, on, busy, onClick }: { name: string; on: boolean; busy: boolean; onClick: () => void }) {
+export function Switch({ name, on, busy, onClick }: { name: string; on: boolean; busy: boolean; onClick: () => void }) {
   return (
     <div className="flex items-center gap-2">
       <button

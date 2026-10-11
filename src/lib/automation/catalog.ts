@@ -302,3 +302,12 @@ export const listActions = (connected?: Set<ConnectorKey>): (ActionSpec & { conn
   ACTIONS.map((spec) => ({ ...spec, connected: !connected || spec.connector === "core" || connected.has(spec.connector) }));
 
 export const listTriggers = (): TriggerSpec[] => [...TRIGGERS];
+
+// The client's Connections page: one card per connection, in this order. `does` says in one sentence what it is for; `outsideWait` what
+// must happen outside this app first (a provider's approval, a code to enter), or null when nothing does. Each connector task adds its
+// card here, never in the page (Task 15).
+export type ConnectorCard = { key: ConnectorKey | "webhooks_in" | "webhooks_out"; label: string; does: string; outsideWait: string | null };
+export const CONNECTOR_CARDS: readonly ConnectorCard[] = [
+  { key: "webhooks_in", label: "Webhooks in", does: "Receive leads from forms and other tools.", outsideWait: null },
+  { key: "webhooks_out", label: "Webhooks out", does: "Send records to Zapier, Make, n8n or any tool.", outsideWait: null },
+];

@@ -92,17 +92,23 @@ export const mappingSchema = z.strictObject({
     tags: z.array(path).max(20).optional(),
     custom: z.record(z.string().min(1).max(60), path).optional(),
   }),
-  // With an evidence path, consent is recorded only for a payload whose value there is given (EN49). Deals come from a workflow's
-  // create_deal (Task 17), never from a mapping (EN50).
-  consent: z.strictObject({ sms: purpose.optional(), email: purpose.optional(), evidence_path: path.optional() }).optional(),
+  // With an evidence path, consent is recorded only for a payload that answers yes there (EN49, EN52b); marketing consent needs one
+  // (EN52). Deals come from a workflow's create_deal (Task 17), never from a mapping (EN50).
+  consent: z
+    .strictObject({ sms: purpose.optional(), email: purpose.optional(), evidence_path: path.optional() })
+    .refine((c) => c.evidence_path !== undefined || (c.sms !== "marketing" && c.email !== "marketing"), {
+      path: ["evidence_path"],
+      message: "Marketing consent needs the field that shows they agreed",
+    })
+    .optional(),
 });
 export type Mapping = z.infer<typeof mappingSchema>;
 
 export type MappedConsent = { channel: "sms" | "email"; purpose: string; evidence: string };
 
-const EVIDENCE_MAX = 500;
-// What a form sends for an unticked box: consent not given (EN49).
-const NOT_GIVEN = /^\s*(false|no|off|0)?\s*$/i;
+// What a form sends for a ticked box (EN52b). Anything else ("unchecked", "n", "declined", "false", a sentence) is no consent: an odd word
+// for yes reads as no, the safe side. webhook_delivery checks the same words again.
+const GIVEN = /^\s*(true|yes|on|1|checked|agreed?)\s*$/i;
 
 /**
  * The import row and consent rows a payload gives under a mapping. Nothing here is refused: an invalid phone is dropped ("Phone not
@@ -150,17 +156,18 @@ export function mapPayload(mapping: Mapping, body: unknown): { row: ImportRow; c
   }
   if (Object.keys(custom).length > 0) row.custom = custom;
 
-  // Consent is never granted by default: with an evidence path, a missing, empty or "no" value there means no consent row (EN49).
+  // Consent is never granted by default: with an evidence path, only a yes there counts (EN49, EN52b), and the evidence is that answer;
+  // marketing consent with no evidence path is not recorded at all (EN52; a mapping stored before the schema said so).
   const consent: MappedConsent[] = [];
   const at = mapping.consent?.evidence_path;
-  const given = at === undefined ? "" : readPath(body, at) === true ? "true" : text(at);
-  if (at !== undefined && (given === undefined || NOT_GIVEN.test(given))) {
-    if (mapping.consent?.sms || mapping.consent?.email) warnings.add("Consent not given");
-  } else {
-    for (const channel of ["sms", "email"] as const) {
-      const purposeOf = mapping.consent?.[channel];
-      if (purposeOf) consent.push({ channel, purpose: purposeOf, evidence: (given ?? "").slice(0, EVIDENCE_MAX) });
-    }
+  const answer = at === undefined ? undefined : readPath(body, at);
+  const given = scalar(answer === true ? "true" : answer)?.trim();
+  for (const channel of ["sms", "email"] as const) {
+    const purposeOf = mapping.consent?.[channel];
+    if (!purposeOf) continue;
+    if (at !== undefined && (given === undefined || !GIVEN.test(given))) warnings.add("Consent not given");
+    else if (at === undefined && purposeOf === "marketing") warnings.add("Marketing consent not recorded: no field shows it was given");
+    else consent.push({ channel, purpose: purposeOf, evidence: given ?? "" });
   }
   return { row, consent, warnings: [...warnings] };
 }

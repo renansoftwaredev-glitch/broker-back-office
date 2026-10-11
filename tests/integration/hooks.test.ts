@@ -51,7 +51,7 @@ async function deliver(publicId: string, body: string | ReadableStream, headers:
 }
 
 const lead = (extra: Record<string, unknown> = {}) =>
-  JSON.stringify({ first_name: "Ana", last_name: "Lima", email: "ana.lima@example.com", phone: "(212) 555-0123", source: "Website form", consent: "Ticked: texts about my quote", ...extra });
+  JSON.stringify({ first_name: "Ana", last_name: "Lima", email: "ana.lima@example.com", phone: "(212) 555-0123", source: "Website form", consent: "Yes", ...extra });
 
 const contactsOf = async (clientId: number) =>
   ok(await admin.from("contacts").select("id, first_name, email, phone, source, imported_at, custom, tags").eq("client_id", clientId).order("id"), "read contacts");
@@ -91,7 +91,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   // carry 3: logs carry codes and ids only, never a body, an email, a phone or a secret
-  expect(JSON.stringify(logged)).not.toMatch(/@example\.com|555-0123|5550123|whsec_|Ticked|123-45-6789|4111/);
+  expect(JSON.stringify(logged)).not.toMatch(/@example\.com|555-0123|5550123|whsec_|123-45-6789|4111/);
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   await fx.resetClients();
@@ -108,7 +108,7 @@ test("a signed lead creates a contact with source and consent evidence and start
   expect(others).toEqual([]);
   expect(contact).toMatchObject({ first_name: "Ana", email: "ana.lima@example.com", phone: "+12125550123", source: "Website form", imported_at: null });
   expect(await consentsOf(h.clientId)).toEqual([
-    { channel: "sms", purpose: "marketing", status: "granted", source: "webhook:Site form", evidence: "Ticked: texts about my quote" },
+    { channel: "sms", purpose: "marketing", status: "granted", source: "webhook:Site form", evidence: "Yes" },
   ]);
   expect(eventsOf(h.clientId)).toBe(1);
   const row = await endpointRow(h.id);
@@ -163,7 +163,7 @@ test("a redelivery after a member revoked consent leaves the revoke in force and
   vi.mocked(kickEngine).mockClear();
   expect(await deliver(h.publicId, body, signed(h.secret, "msg_revoke", body, now() + 10))).toEqual({ status: 200, json: { ok: true, duplicate: true } });
   expect(await consentsOf(h.clientId)).toEqual([
-    { channel: "sms", purpose: "marketing", status: "granted", source: "webhook:Site form", evidence: "Ticked: texts about my quote" },
+    { channel: "sms", purpose: "marketing", status: "granted", source: "webhook:Site form", evidence: "Yes" },
     { channel: "sms", purpose: "marketing", status: "revoked", source: "staff", evidence: null },
   ]);
   expect(await contactsOf(h.clientId)).toMatchObject([{ id: contact!.id, source: null }]);
@@ -200,6 +200,22 @@ test("a stored mapping of {} uses the preset; one that does not read uses the ge
   expect(await contactsOf(broken.clientId)).toMatchObject([{ first_name: "Ana", email: "ana.lima@example.com" }]);
   expect(await consentsOf(broken.clientId)).toEqual([]);
   expect(logged).toEqual([["webhook mapping invalid", { code: "MAPPING_INVALID", endpointId: broken.id }]]);
+});
+
+test("consent counts only on a yes at the evidence path, and transactional consent needs no proof (EN52, EN52b)", async () => {
+  const h = await hook("Consent words");
+  for (const [i, answer] of ["unchecked", "n", "declined", "I agree to texts"].entries()) {
+    const body = lead({ email: `no.${i}@example.com`, phone: `(212) 555-014${i}`, consent: answer });
+    expect((await deliver(h.publicId, body, signed(h.secret, `msg_no_${i}`, body))).status).toBe(200);
+  }
+  expect(await contactsOf(h.clientId)).toHaveLength(4);
+  expect(await consentsOf(h.clientId)).toEqual([]);
+
+  // marketing consent without an evidence path never saves through the editor (mappingSchema); transactional consent may go without one
+  const t = await hook("Transactional", { mapping: { fields: { email: "email" }, consent: { email: "transactional" } } });
+  const body = lead();
+  expect((await deliver(t.publicId, body, signed(t.secret, "msg_tx", body))).status).toBe(200);
+  expect(await consentsOf(t.clientId)).toEqual([{ channel: "email", purpose: "transactional", status: "granted", source: "webhook:Site form", evidence: null }]);
 });
 
 test("a delivery with nothing to save answers 200, adds no event and does not kick the engine (M6)", async () => {

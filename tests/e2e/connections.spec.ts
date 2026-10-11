@@ -1,0 +1,223 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page, test } from "@playwright/test";
+import { signStandardWebhook } from "../../src/lib/automation/webhooks";
+import { type Credentials, expand, hydrated, loginWithMfa } from "./helpers";
+import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
+
+// A client's Connections and Closed days settings (engine Task 15). This spec's own owner and assigned staff member (each with a TOTP factor
+// of their own) join the suite's single agency, with an HVAC client. The owner adds an inbound webhook and a form posts a signed lead to it;
+// the secret shows once; a yearly closed day takes three fields and Save; staff read every card and change nothing; pausing a client's
+// workflows shows on its Workflows list until they are resumed.
+const ownerEmail = "e2e-connections-owner@example.com";
+const staffEmail = "e2e-connections-staff@example.com";
+const CLIENT = "E2E Connections";
+const stamp = Date.now();
+let owner: Credentials;
+let staff: Credentials;
+let clientId = 0;
+
+async function axe(page: Page) {
+  const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  expect(violations.map((v) => v.id)).toEqual([]);
+}
+
+async function open(page: Page, path: string) {
+  await page.goto(path);
+  await hydrated(page);
+}
+
+const connections = () => `/clients/${clientId}/settings/connections`;
+const closedDays = () => `/clients/${clientId}/settings/closed-days`;
+
+test.describe.serial("connections", () => {
+  test.beforeAll(async () => {
+    await deleteClientsNamed(CLIENT); // left by an interrupted run
+    const made = await createMember(ownerEmail, { role: "owner" });
+    owner = { email: ownerEmail, password: made.password, totpSecret: await enrollTotp(ownerEmail, made.password) };
+    clientId = await createPackClient(owner, CLIENT, "hvac");
+    const assigned = await createMember(staffEmail, { role: "staff", clientIds: [clientId] });
+    staff = { email: staffEmail, password: assigned.password, totpSecret: await enrollTotp(staffEmail, assigned.password) };
+  });
+  test.afterAll(async () => {
+    await deleteClientsNamed(CLIENT);
+    await deleteUserByEmail(staffEmail);
+    await deleteUserByEmail(ownerEmail);
+  });
+
+  test("an owner creates an inbound endpoint and a signed POST to it creates a contact", async ({ page, request, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/settings/locations`);
+    await page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Connections", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/settings/connections$`));
+    await hydrated(page);
+    const cards = page.getByRole("list", { name: "Connections" });
+    await expect(cards.getByRole("listitem").filter({ hasText: "Webhooks in" })).toContainText("Not connected");
+    await expect(cards.getByRole("listitem").filter({ hasText: "Webhooks in" })).toContainText("Receive leads from forms and other tools.");
+    await expect(cards.getByRole("listitem").filter({ hasText: "Webhooks out" })).toContainText("Send records to Zapier, Make, n8n or any tool.");
+
+    // 2 clicks after typing a name: Add inbound webhook, Create
+    const add = await expand(page, "Add inbound webhook"); // click 1
+    await add.getByLabel("Name", { exact: true }).fill("Website form");
+    await expect(add.getByLabel(/^These are leads/)).toBeChecked();
+    await add.getByRole("button", { name: "Create", exact: true }).click(); // click 2
+    const shown = page.getByRole("region", { name: /^Added Website form\./ });
+    await expect(shown).toContainText("Copy it now: it will not be shown again.");
+    const address = await shown.getByLabel("Address", { exact: true }).inputValue();
+    const secret = await shown.getByLabel("Secret", { exact: true }).inputValue();
+    expect(address).toMatch(/^https?:\/\/[^/]+\/api\/hooks\/in\/[A-Za-z0-9_-]{24}$/);
+    expect(secret).toMatch(/^whsec_/);
+    await expect(shown.getByLabel("Secret", { exact: true })).toBeFocused();
+    await shown.getByRole("button", { name: "Copy the secret" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Copied the secret." })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(secret);
+    await shown.getByRole("button", { name: "Copy the address", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Copied the address." })).toBeVisible();
+    await expect(cards.getByRole("listitem").filter({ hasText: "Webhooks in" })).toContainText("Connected");
+
+    const now = Math.floor(Date.now() / 1000);
+    const body = JSON.stringify({ first_name: "Wendy", email: `wendy.${stamp}@example.com` });
+    const res = await request.post(address, {
+      data: body,
+      headers: { "content-type": "application/json", "webhook-id": "msg_e2e", "webhook-timestamp": `${now}`, "webhook-signature": signStandardWebhook(secret, "msg_e2e", now, body) },
+    });
+    expect(res.status()).toBe(200);
+    await open(page, `/clients/${clientId}/contacts`);
+    await expect(page.getByRole("link", { name: "Wendy", exact: true })).toBeVisible();
+  });
+
+  test("the secret is not shown again after a reload", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, connections());
+    const card = page.getByRole("region", { name: "Website form", exact: true });
+    await expect(card).toContainText("Receives leads");
+    await expect(card).toContainText(/Delivered \w{3} \d{1,2}, \d{1,2}:\d{2} [AP]M \(answer 200\)/);
+    await expect(card.getByLabel(/^Address/)).toHaveValue(/\/api\/hooks\/in\/[A-Za-z0-9_-]{24}$/); // the address stays, with its Copy button
+    await expect(page.getByText("Copy it now: it will not be shown again.")).toHaveCount(0);
+    await expect(page.getByLabel("Secret", { exact: true })).toHaveCount(0);
+    expect(await page.content()).not.toContain("whsec_");
+  });
+
+  test("an owner sets a contact's time zone, and the field says what Not set means", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/contacts`);
+    await page.getByRole("link", { name: "Wendy", exact: true }).click();
+    await hydrated(page);
+    const details = page.getByRole("region", { name: "Details" });
+    await expect(details).toContainText("Not set: texts go only 12:00–8:00 PM Eastern");
+    const form = await expand(page, "Change time zone");
+    await form.getByLabel("Time zone").selectOption("America/Chicago");
+    await form.getByRole("button", { name: "Save time zone" }).click();
+    await expect(form.getByRole("status")).toHaveText("Saved: America/Chicago.");
+    await expect(details).toContainText("America/Chicago");
+  });
+
+  test("an owner adds a yearly closed day", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, connections());
+    await page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Closed days", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/settings/closed-days$`));
+    await hydrated(page);
+    await expect(page.getByText("Workflows set to pause on closed days wait; messages wait unless a step says Send anyway.")).toBeVisible();
+    await expect(page.getByText("No closed days yet.")).toBeVisible();
+    // three fields and Save
+    await page.getByLabel("Label", { exact: true }).fill("Christmas");
+    await page.getByLabel("From", { exact: true }).fill("2026-12-25");
+    await page.getByLabel("Repeat every year").check();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByRole("status")).toHaveText("Added Christmas.");
+    const row = page.getByRole("row", { name: /Christmas/ });
+    await expect(row).toContainText("Dec 25");
+    await expect(row).toContainText("Every year");
+
+    // a range that ends before it starts is refused on its field
+    await page.getByLabel("Label", { exact: true }).fill("Inventory");
+    await page.getByLabel("From", { exact: true }).fill("2026-11-10");
+    await page.getByLabel("To", { exact: true }).fill("2026-11-09");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByLabel("To", { exact: true })).toBeFocused();
+    await expect(page.getByText("End on or after the first day")).toBeVisible();
+  });
+
+  test("staff see the cards and no buttons that change them", async ({ page }) => {
+    await loginWithMfa(page, staff);
+    await open(page, connections());
+    const tabs = page.getByRole("navigation", { name: "Settings pages" });
+    await expect(tabs.getByRole("link", { name: "Connections", exact: true })).toBeVisible();
+    await expect(tabs.getByRole("link", { name: "Closed days", exact: true })).toBeVisible();
+    await expect(page.getByRole("list", { name: "Connections" }).getByRole("listitem")).toHaveCount(2);
+    await expect(page.getByRole("region", { name: "Website form", exact: true })).toContainText("On");
+    await expect(page.getByRole("region", { name: "Sending rules" })).toContainText("9:00 AM to 8:00 PM, from 12:00 PM on Sundays, in the contact's time zone");
+    await expect(page.getByRole("region", { name: "Workflows for this client" })).toContainText("Workflows run as usual.");
+    await expect(page.getByRole("region", { name: "Links in messages" })).toContainText("Booking link");
+    // the only buttons in the settings are Copy buttons; nothing switches, saves, adds or deletes
+    const names = await page.locator("main section").getByRole("button").allInnerTexts();
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) expect(name).toMatch(/^Copy/);
+    await expect(page.getByRole("switch")).toHaveCount(0);
+    await expect(page.locator("main details")).toHaveCount(0);
+    await expect(page.locator("main input:not([readonly]), main select, main textarea")).toHaveCount(0);
+
+    await open(page, closedDays());
+    await expect(page.getByRole("row", { name: /Christmas/ })).toContainText("Every year");
+    await expect(page.locator("main section").getByRole("button")).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Add a closed day" })).toHaveCount(0);
+  });
+
+  test("an owner pauses a client's workflows with a reason and resumes them", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, connections());
+    const pause = page.getByRole("region", { name: "Workflows for this client" });
+    await expect(pause).toContainText("Workflows run as usual.");
+    await pause.getByRole("button", { name: "Pause all workflows" }).click();
+    await expect(pause.getByLabel("Reason")).toBeFocused();
+    await expect(pause).toContainText("Enter why the workflows are paused");
+    await pause.getByLabel("Reason").fill("Owner on holiday");
+    await pause.getByRole("button", { name: "Pause all workflows" }).click();
+    await expect(pause.getByRole("status")).toHaveText("Paused every workflow of this client.");
+    await expect(pause).toContainText("Workflows are paused for this client: Owner on holiday. Nothing runs until they are resumed.");
+
+    await open(page, `/clients/${clientId}/workflows`);
+    const banner = "Workflows are paused for this client: Owner on holiday. Nothing runs until they are resumed.";
+    await expect(page.getByRole("region", { name: "Paused" })).toHaveText(banner);
+
+    await open(page, connections());
+    await page.getByRole("region", { name: "Workflows for this client" }).getByRole("button", { name: "Resume" }).click(); // one click
+    await expect(page.getByRole("region", { name: "Workflows for this client" })).toContainText("Workflows run as usual.");
+    await open(page, `/clients/${clientId}/workflows`);
+    await expect(page.getByText(banner)).toHaveCount(0);
+
+    // the sending rules: stricter only
+    await open(page, connections());
+    const rules = page.getByRole("region", { name: "Sending rules" });
+    await rules.getByLabel("Texts stop at").fill("21:00");
+    await rules.getByRole("button", { name: "Save sending rules" }).click();
+    await expect(rules.getByLabel("Texts stop at")).toBeFocused();
+    await expect(rules).toContainText("You can make the window shorter, not longer.");
+    await rules.getByLabel("Texts stop at").fill("19:00");
+    await rules.getByLabel("Pause all messages for this client (counsel hold)").check();
+    await rules.getByRole("button", { name: "Save sending rules" }).click();
+    await expect(rules.getByRole("status")).toHaveText("Saved the sending rules.");
+    await page.reload();
+    await hydrated(page);
+    await expect(page.getByRole("region", { name: "Sending rules" }).getByLabel("Texts stop at")).toHaveValue("19:00");
+    await expect(page.getByRole("region", { name: "Sending rules" }).getByLabel("Pause all messages for this client (counsel hold)")).toBeChecked();
+  });
+
+  test("settings pages work at 375 px and pass axe", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await loginWithMfa(page, owner);
+    for (const path of [connections(), closedDays()]) {
+      await open(page, path);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${path} does not scroll sideways`).toBe(true);
+      await axe(page);
+    }
+    await open(page, connections());
+    await expand(page, "Add inbound webhook");
+    await expand(page, "Add outbound webhook");
+    await expand(page, "Edit Website form");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "the open forms do not scroll sideways").toBe(true);
+    await axe(page);
+  });
+});

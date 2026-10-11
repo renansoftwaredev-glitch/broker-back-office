@@ -73,6 +73,15 @@ export function localDate(now: Date, timeZone: string): string {
 // The city a time zone names, for display: "America/New_York" is "New York", "UTC" stays "UTC".
 export const cityOf = (timeZone: string): string => (timeZone.split("/").pop() ?? timeZone).replaceAll("_", " ");
 
+// The zones a contact may have: Intl's Area/Location names in the shape the database's private.is_zone_name takes (engine Task 5): no
+// UTC, no Etc/ offsets, no abbreviations, which keep no daylight saving and would open the quiet window at the wrong hour. A client's own
+// zone may still be UTC (timeZone in actions/common.ts).
+// What a contact with no zone means for its texts: the window open in both New York and Los Angeles (the gate's unknown-zone rule).
+export const NO_CONTACT_ZONE = "Not set: texts go only 12:00–8:00 PM Eastern";
+export const CONTACT_ZONES: readonly string[] = Intl.supportedValuesOf("timeZone").filter(
+  (zone) => /^[A-Z][A-Za-z_]+(\/[A-Z][A-Za-z_-]+)+$/.test(zone) && !zone.startsWith("Etc/"),
+);
+
 // The day, Monday-first week or month that holds `now` in `timeZone`, as ISO instants: `start` is the first instant, `end` the first
 // instant of the next one ([start, end)). The boundaries are local midnights, so a day on a daylight-saving change is 23 or 25 hours.
 export function localPeriod(unit: "day" | "week" | "month", now: Date, timeZone: string): { start: string; end: string } {

@@ -122,10 +122,10 @@ select lives_ok($$update webhook_endpoints set name = 'Site form (new)', enabled
 select throws_ok($$update webhook_endpoints set header_name = 'x key' where id = (select e from fx)$$, '23514', null, 'a header name with a space is refused');
 select throws_ok($$update webhook_endpoints set mapping = '[]' where id = (select e from fx)$$, '23514', null, 'a mapping is an object');
 reset role;
-select is((select array_agg(c order by c) from unnest(array['public_id', 'auth_mode', 'lead_source', 'vault_secret_name', 'last_status', 'last_delivery_at',
+select is((select array_agg(c order by c) from unnest(array['public_id', 'vault_secret_name', 'last_status', 'last_delivery_at',
                                                             'client_id', 'direction', 'preset']) c
            where has_column_privilege('authenticated', 'public.webhook_endpoints', c, 'UPDATE')), null,
-  'members never write the public id, auth mode, lead flag, secret name, delivery status, client, direction or preset');
+  'members never write the public id, secret name, delivery status, client, direction or preset (the auth mode and lead flag: Task 15)');
 set local role service_role;
 select throws_ok($$update webhook_endpoints set vault_secret_name = 'conn_google_1' where id = (select e from fx)$$, '23514', null,
   'an endpoint''s secret name is its own, even for the service role');

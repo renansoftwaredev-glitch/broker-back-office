@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, test } from "vitest";
-import { keyMatches, mappingSchema, mapPayload, PRESETS, readPath, signStandardWebhook, verifyStandardWebhook } from "@/lib/automation/webhooks";
+import { keyMatches, type Mapping, mappingSchema, mapPayload, PRESETS, readPath, signStandardWebhook, verifyStandardWebhook } from "@/lib/automation/webhooks";
 import { SENSITIVE_REMOVED } from "@/lib/funding/sensitive";
 
 // Webhooks in (Task 11): Standard Webhooks signatures, the key modes, paths into a payload, and the mapping to an import row.
@@ -116,12 +116,12 @@ describe("mapPayload", () => {
       contact: { email: "ana@example.com", phone: "(212) 555-0123" },
       interest: "roofing",
       budget: 5000,
-      consent_text: "I agree to receive texts. Checked at 10:02.",
+      consent_text: " Checked ",
     });
     expect(result.row).toEqual({ first_name: "Ana", last_name: "Lima", email: "ana@example.com", phone: "+12125550123", source: "Website form", tags: ["roofing"], custom: { budget: 5000 } });
     expect(result.consent).toEqual([
-      { channel: "sms", purpose: "marketing", evidence: "I agree to receive texts. Checked at 10:02." },
-      { channel: "email", purpose: "transactional", evidence: "I agree to receive texts. Checked at 10:02." },
+      { channel: "sms", purpose: "marketing", evidence: "Checked" },
+      { channel: "email", purpose: "transactional", evidence: "Checked" },
     ]);
     expect(result.warnings).toEqual([]);
   });
@@ -163,24 +163,33 @@ describe("mapPayload", () => {
     expect(JSON.stringify(result)).not.toContain("4111111111111111");
   });
 
-  test("with an evidence path, consent is recorded only when its value is there and not a no (EN49)", () => {
+  test("with an evidence path, consent counts only on a positive answer there (EN49, EN52b)", () => {
     const asked = mappingSchema.parse({ fields: { email: "email" }, consent: { sms: "marketing", email: "transactional", evidence_path: "agree" } });
-    for (const agree of [undefined, null, "", "  ", false, "false", "No", "off", "0", 0]) {
+    const notGiven = [undefined, null, "", "  ", false, "false", "No", "off", "0", 0, "unchecked", "n", "declined", "Yes, text me about my quote", "I agree", 2, {}];
+    for (const agree of notGiven) {
       const result = mapPayload(asked, { email: "a@b.co", agree });
       expect(result.consent, String(agree)).toEqual([]);
       expect(result.warnings, String(agree)).toEqual(["Consent not given"]);
     }
-    expect(mapPayload(asked, { agree: true }).consent).toEqual([
-      { channel: "sms", purpose: "marketing", evidence: "true" },
-      { channel: "email", purpose: "transactional", evidence: "true" },
-    ]);
-    expect(mapPayload(asked, { agree: "Yes, text me about my quote" }).consent[0]?.evidence).toBe("Yes, text me about my quote");
+    const given = [[true, "true"], ["true", "true"], ["YES", "YES"], [" on ", "on"], ["1", "1"], [1, "1"], ["Checked", "Checked"], ["agree", "agree"], ["Agreed", "Agreed"]] as const;
+    for (const [agree, evidence] of given) {
+      expect(mapPayload(asked, { agree }).consent, String(agree)).toEqual([
+        { channel: "sms", purpose: "marketing", evidence },
+        { channel: "email", purpose: "transactional", evidence },
+      ]);
+    }
   });
 
-  test("consent without an evidence path has empty evidence; long evidence is cut to 500 characters", () => {
-    const plain = mappingSchema.parse({ fields: { email: "email" }, consent: { email: "marketing" } });
-    expect(mapPayload(plain, { email: "a@b.co" }).consent).toEqual([{ channel: "email", purpose: "marketing", evidence: "" }]);
-    expect(mapPayload(mapping, { consent_text: "x".repeat(600) }).consent[0]?.evidence).toHaveLength(500);
+  test("marketing consent needs an evidence path; transactional consent may go without one, with empty evidence (EN52)", () => {
+    const issues = mappingSchema.safeParse({ fields: { email: "email" }, consent: { sms: "marketing" } }).error?.issues;
+    expect(issues?.map((issue) => [issue.path.join("."), issue.message])).toEqual([["consent.evidence_path", "Marketing consent needs the field that shows they agreed"]]);
+    expect(mappingSchema.safeParse({ fields: { email: "email" }, consent: { email: "transactional" } }).success).toBe(true);
+    // a mapping that skipped the schema (one stored before EN52) still records no marketing consent without proof
+    const stored: Mapping = { fields: { email: "email" }, consent: { sms: "marketing", email: "transactional" } };
+    expect(mapPayload(stored, { email: "a@b.co" })).toMatchObject({
+      consent: [{ channel: "email", purpose: "transactional", evidence: "" }],
+      warnings: ["Marketing consent not recorded: no field shows it was given"],
+    });
   });
 
   test("the schema refuses a mapping that is not one", () => {

@@ -24,7 +24,9 @@ export default defineConfig({
     // that was started earlier keeps its own environment (it could send a test token to the real GHL). With its port taken (APP_URL's,
     // default 3000), the run stops with an error that says so: stop that server first. PORT is APP_URL's port, so the two cannot differ.
     reuseExistingServer: false,
-    env: { PORT: String(APP_PORT), GHL_BASE_URL: GHL_MOCK_URL, WORKER_SECRET: process.env.WORKER_SECRET, VAULT_KEK_V1: process.env.VAULT_KEK_V1 },
+    // APP_URL too: the addresses the app shows (webhook addresses, EF14) are the ones the specs post to, also in a checkout whose .env.local
+    // leaves it out (the default above)
+    env: { PORT: String(APP_PORT), APP_URL, GHL_BASE_URL: GHL_MOCK_URL, WORKER_SECRET: process.env.WORKER_SECRET, VAULT_KEK_V1: process.env.VAULT_KEK_V1 },
     timeout: 120_000,
   },
 });

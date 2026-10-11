@@ -1,0 +1,220 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { type FormEvent, useState } from "react";
+import { FormError, TextField } from "@/components/text-field";
+import { Button } from "@/components/ui/button";
+import { useSubmit } from "@/components/use-submit";
+import { saveMessageLinks, saveSendingRules, setClientPause } from "@/lib/actions/connections";
+
+// The Connections page's own settings (engine Task 15): the client's sending rules, pausing all of its workflows, and the links its
+// messages carry. Owners and admins get forms; everyone else reads the same settings in words.
+
+export type SendingRules = {
+  quiet_start: string; // "09:00"
+  quiet_end: string;
+  sunday_start: string;
+  marketing_sms_per_day: number;
+  sms_per_day: number;
+  hold_all: boolean;
+  held_workflow_ids: number[];
+};
+
+const box = "size-4 shrink-0 accent-primary";
+
+// "13:00" as "1:00 PM".
+export const clock = (hhmm: string) => {
+  const [h = 0, m = 0] = hhmm.split(":").map(Number);
+  return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+};
+
+function Facts({ items }: { items: [string, string][] }) {
+  return (
+    <dl className="grid grid-cols-[minmax(0,1fr)] gap-x-4 gap-y-2 text-sm sm:grid-cols-[180px_minmax(0,1fr)]">
+      {items.map(([label, value]) => (
+        <div key={label} className="contents">
+          <dt className="text-muted-foreground">{label}</dt>
+          <dd className="min-w-0 [overflow-wrap:anywhere]">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export function SendingRulesForm({ clientId, rules, workflows, admin }: { clientId: number; rules: SendingRules; workflows: { id: number; name: string }[]; admin: boolean }) {
+  const router = useRouter();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const [status, setStatus] = useState("");
+  const names = new Map(workflows.map((w) => [w.id, w.name]));
+  const hours = `${clock(rules.quiet_start)} to ${clock(rules.quiet_end)}, from ${clock(rules.sunday_start)} on Sundays, in the contact's time zone`;
+
+  if (!admin) {
+    return (
+      <Facts
+        items={[
+          ["Texts go out", hours],
+          ["Daily limits per contact", `${rules.marketing_sms_per_day} marketing texts, ${rules.sms_per_day} texts in all`],
+          ["All messages", rules.hold_all ? "Paused (counsel hold)" : "Not paused"],
+          ["Held workflows", rules.held_workflow_ids.map((id) => names.get(id) ?? "A deleted workflow").join(", ") || "None"],
+        ]}
+      />
+    );
+  }
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const text = (name: string) => String(data.get(name) ?? "");
+    setStatus("");
+    const saved = await submit(() =>
+      saveSendingRules({
+        client_id: clientId,
+        quiet_start: text("quiet_start"),
+        quiet_end: text("quiet_end"),
+        sunday_start: text("sunday_start"),
+        marketing_sms_per_day: Number(text("marketing_sms_per_day")),
+        sms_per_day: Number(text("sms_per_day")),
+        hold_all: data.get("hold_all") === "on",
+        held_workflow_ids: data.getAll("held").map(Number),
+      }),
+    );
+    if (!saved) return;
+    setStatus("Saved the sending rules.");
+    router.refresh();
+  }
+
+  const field = (name: string) => ({ id: name, error: fieldErrors[name] ?? null });
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+      <p className="text-sm text-muted-foreground">
+        The widest this app allows: texts from 9:00 AM to 8:00 PM, from 12:00 PM on Sundays, in the contact&apos;s time zone, and per contact at most 3
+        marketing texts and 5 texts in all a day. You can make each one stricter, never wider.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <TextField label="Texts start at" type="time" {...field("quiet_start")} defaultValue={rules.quiet_start} />
+        <TextField label="Texts stop at" type="time" {...field("quiet_end")} defaultValue={rules.quiet_end} />
+        <TextField label="On Sundays, texts start at" type="time" {...field("sunday_start")} defaultValue={rules.sunday_start} />
+        <TextField label="Marketing texts per contact a day" type="number" min={0} max={3} {...field("marketing_sms_per_day")} defaultValue={rules.marketing_sms_per_day} />
+        <TextField label="Texts per contact a day, in all" type="number" min={0} max={5} {...field("sms_per_day")} defaultValue={rules.sms_per_day} />
+      </div>
+      <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" name="hold_all" defaultChecked={rules.hold_all} aria-describedby="hold_all-hint" className={`${box} mt-0.5`} />
+        <span>
+          Pause all messages for this client (counsel hold)
+          <span id="hold_all-hint" className="block text-muted-foreground">Every text and email waits until you clear this. Workflows keep running their other steps.</span>
+        </span>
+      </label>
+      {workflows.length > 0 && (
+        <fieldset aria-describedby={fieldErrors.held_workflow_ids ? "held-error" : undefined} className="flex min-w-0 flex-col gap-1.5">
+          <legend className="text-sm font-medium">Hold the messages of these workflows</legend>
+          {workflows.map((w) => (
+            <label key={w.id} className="flex min-h-6 items-center gap-2 text-sm">
+              <input type="checkbox" name="held" value={w.id} defaultChecked={rules.held_workflow_ids.includes(w.id)} className={box} />
+              <span className="[overflow-wrap:anywhere]">{w.name}</span>
+            </label>
+          ))}
+          <FormError id="held-error" message={fieldErrors.held_workflow_ids ?? null} />
+        </fieldset>
+      )}
+      <FormError id="rules-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
+      <p role="status" className="min-h-5 text-sm">{status}</p>
+      <div>
+        <Button type="submit" disabled={busy}>Save sending rules</Button>
+      </div>
+    </form>
+  );
+}
+
+// Pauses every workflow of the client with a reason, or resumes them with one click (GHL row O16).
+export function PauseWorkflowsForm({ clientId, reason, admin }: { clientId: number; reason: string | null; admin: boolean }) {
+  const router = useRouter();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const [status, setStatus] = useState("");
+  const state = reason === null ? "Workflows run as usual." : `Workflows are paused for this client: ${reason}. Nothing runs until they are resumed.`;
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const pausing = reason === null;
+    setStatus("");
+    const saved = await submit(() =>
+      setClientPause({ client_id: clientId, paused: pausing, ...(pausing ? { reason: String(new FormData(form).get("pause-reason") ?? "") } : {}) }),
+    );
+    if (!saved) return;
+    if (pausing) form.reset();
+    setStatus(pausing ? "Paused every workflow of this client." : "Resumed: runs go on from the step they reached.");
+    router.refresh();
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-sm">{state}</p>
+      {admin && (
+        <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+          {reason === null ? (
+            <>
+              <div className="max-w-md">
+                <TextField
+                  id="pause-reason"
+                  label="Reason"
+                  autoComplete="off"
+                  maxLength={200}
+                  error={fieldErrors.reason ?? null}
+                  hint="Everyone who works on this client sees it. New leads still start runs; they wait with the rest."
+                />
+              </div>
+              <div>
+                <Button type="submit" disabled={busy}>Pause all workflows</Button>
+              </div>
+            </>
+          ) : (
+            <div>
+              <Button type="submit" disabled={busy}>Resume</Button>
+            </div>
+          )}
+          <FormError id="pause-error" message={error && !fieldErrors.reason ? error : null} />
+        </form>
+      )}
+      <p role="status" className="min-h-5 text-sm">{status}</p>
+    </div>
+  );
+}
+
+// The booking and review links {{business.booking_link}} and {{business.review_link}} put into messages, exactly as saved.
+export function MessageLinksForm({ clientId, bookingUrl, reviewUrl, admin }: { clientId: number; bookingUrl: string | null; reviewUrl: string | null; admin: boolean }) {
+  const router = useRouter();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const [status, setStatus] = useState("");
+
+  if (!admin) {
+    return <Facts items={[["Booking link", bookingUrl ?? "Not set"], ["Review link", reviewUrl ?? "Not set"]]} />;
+  }
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    setStatus("");
+    const saved = await submit(() =>
+      saveMessageLinks({ client_id: clientId, booking_url: String(data.get("booking_url") ?? ""), review_url: String(data.get("review_url") ?? "") }),
+    );
+    if (!saved) return;
+    setStatus("Saved the links.");
+    router.refresh();
+  }
+
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <TextField id="booking_url" label="Booking link" type="url" autoComplete="off" error={fieldErrors.booking_url ?? null} defaultValue={bookingUrl ?? ""}
+          hint="Where customers book a visit. Leave empty if there is none." />
+        <TextField id="review_url" label="Review link" type="url" autoComplete="off" error={fieldErrors.review_url ?? null} defaultValue={reviewUrl ?? ""}
+          hint="Where customers leave a review." />
+      </div>
+      <FormError id="links-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
+      <p role="status" className="min-h-5 text-sm">{status}</p>
+      <div>
+        <Button type="submit" disabled={busy}>Save links</Button>
+      </div>
+    </form>
+  );
+}
