@@ -2,6 +2,7 @@
 // Records and stages are named by key, never by id, so a definition is portable across clients and packs.
 import { z } from "zod";
 import { type ActionSpec, type ConnectorKey, defineAction, defineTrigger, type TriggerSpec } from "./registry";
+import { webhookTriggers } from "@/lib/connectors/webhooks/spec";
 
 // A schema never changes a value (no trim). Free text is stored exactly as typed, so only a blank is refused; a body ending in a newline is normal (EN21).
 const filled = (what: string, verb: "Enter" | "Choose") => z.string(`${verb} ${what}`).refine((value) => value.trim() !== "", `${verb} ${what}`);
@@ -288,9 +289,9 @@ const coreTriggers: TriggerSpec[] = [
   }),
 ];
 
-// One spread line per connector: ...webhookActions (Task 11), and so on.
+// One spread line per connector: ...webhookTriggers (Task 11), ...webhookActions (Task 12), and so on.
 export const ACTIONS: ActionSpec[] = [...coreActions];
-export const TRIGGERS: TriggerSpec[] = [...coreTriggers];
+export const TRIGGERS: TriggerSpec[] = [...coreTriggers, ...webhookTriggers];
 
 export const actionSpec = (kind: string): ActionSpec | undefined => ACTIONS.find((spec) => spec.kind === kind);
 export const triggerSpec = (kind: string): TriggerSpec | undefined => TRIGGERS.find((spec) => spec.kind === kind);

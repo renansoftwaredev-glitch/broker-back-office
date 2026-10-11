@@ -128,6 +128,8 @@ insert into client_closed_days (client_id, label, starts_on, ends_on) select id,
 insert into messages (client_id, contact_id, channel, direction, purpose, status, body) select client_id, id, 'sms', 'out', 'transactional', 'sent', 'Hi' from contacts;
 insert into connections (client_id, provider) select id, 'google' from clients;
 insert into messaging_settings (client_id) select id from clients;
+-- webhooks in (Task 11): an inbound endpoint per client (made by webhook_endpoint_create; members edit, owners and admins delete)
+insert into webhook_endpoints (client_id, direction, name, public_id) select id, 'in', 'Hook', rpad(name, 24, 'x') from clients;
 -- the default client fee (Task 36, FR59; written by client_fee_default_set only, read under the money rule): one per client
 insert into client_fee_defaults (client_id, fee_bp) select id, 1200 from clients;
 
@@ -429,6 +431,7 @@ select is(
                                  'messaging_settings')
                 then 'INSERT,SELECT,UPDATE'
               when c.relname = 'tradeline_reports' then 'DELETE,INSERT,SELECT'
+              when c.relname = 'webhook_endpoints' then 'DELETE,SELECT,UPDATE'
               else 'DELETE,INSERT,SELECT,UPDATE'
             end),
   0::bigint, 'every table has exactly the policy verbs it is meant to allow');

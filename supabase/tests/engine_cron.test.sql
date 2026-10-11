@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(81);
+select plan(83);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -308,6 +308,9 @@ begin
   if current_setting('test.drop', true) = 'busy' then
     raise exception 'enrollment_events is busy' using errcode = '55P03';
   end if;
+  if current_setting('test.drop', true) = 'deadlock' then
+    raise exception 'deadlock while dropping' using errcode = '40P01';
+  end if;
   perform set_config('test.at_drop', (select count(*) from public.messages where body like 'hvac-14%') || ' '
                                      || (select count(*) from cron.job_run_details where end_time < now() - interval '7 days') || ' '
                                      || (select count(*) from private.automation_events where processed_at < now() - interval '7 days'), true);
@@ -334,6 +337,12 @@ select is((select count(*) from cron.job_run_details where end_time < now() - in
 select is((select count(*) from cron.job_run_details where end_time = now() - interval '1 day'), 1::bigint, '... to 7 days');
 select is((select count(*) from consents where captured_at = now() - interval '6 years') + (select count(*) from private.sms_suppressions where created_at = now() - interval '6 years'),
   2::bigint, 'consents and suppressions are never removed');
+
+-- a deadlock while dropping is a busy night too (Task 10 re-review nit, Task 11 carry 11)
+set local test.drop = deadlock;
+select lives_ok($$select private.engine_maintenance()$$, 'maintenance completes when dropping a partition meets a deadlock');
+select is((select count(*) from pg_class where relname = 'enrollment_events_' || to_char(now() - interval '14 months', 'YYYY_MM')), 1::bigint,
+  '... and the old partition waits for another night');
 
 -- a quiet night: the drop runs, and last
 set local test.drop = observe;

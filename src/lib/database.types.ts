@@ -1587,6 +1587,26 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"webhook_endpoints": {
+                  Row: {
+                    "auth_mode": string,"client_id": number,"created_at": string,"direction": string,"enabled": boolean,"field_list": (string)[],"header_name": string | null,"id": number,"id_path": string | null,"last_delivery_at": string | null,"last_status": number | null,"lead_source": boolean,"mapping": NonNullable<Json>,"name": string,"payload_key_path": string | null,"preset": string | null,"public_id": string | null,"updated_at": string,"url": string | null,"vault_secret_name": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "auth_mode"?: string,"client_id": number,"created_at"?: string,"direction": string,"enabled"?: boolean,"field_list"?: (string)[],"header_name"?: string | null,"id"?: never,"id_path"?: string | null,"last_delivery_at"?: string | null,"last_status"?: number | null,"lead_source"?: boolean,"mapping"?: NonNullable<Json>,"name": string,"payload_key_path"?: string | null,"preset"?: string | null,"public_id"?: string | null,"updated_at"?: string,"url"?: string | null,"vault_secret_name"?: string | null
+                  }
+                  Update: {
+                    "auth_mode"?: string,"client_id"?: number,"created_at"?: string,"direction"?: string,"enabled"?: boolean,"field_list"?: (string)[],"header_name"?: string | null,"id"?: never,"id_path"?: string | null,"last_delivery_at"?: string | null,"last_status"?: number | null,"lead_source"?: boolean,"mapping"?: NonNullable<Json>,"name"?: string,"payload_key_path"?: string | null,"preset"?: string | null,"public_id"?: string | null,"updated_at"?: string,"url"?: string | null,"vault_secret_name"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "webhook_endpoints_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"workflow_versions": {
                   Row: {
                     "client_id": number,"created_at": string,"definition": NonNullable<Json>,"id": number,"needs": (string)[],"published_at": string,"published_by": string | null,"updated_at": string,"version": number,"workflow_id": number
@@ -2004,6 +2024,19 @@ isOneToOne: false
                            },
 "vault_value_set":
 { Args: { "p_ciphertext": string,"p_client_id": number,"p_contact_id": number,"p_kek_version": string,"p_kind": string,"p_last4": string,"p_wrapped_key": string }; Returns: number
+                           },
+"webhook_endpoint_create":
+{ Args: { "p_client_id": number,"p_direction": string,"p_name": string,"p_preset"?: string,"p_url"?: string }; Returns: {
+              "id": number,"public_id": string,"secret": string
+            }[]
+                           },
+"webhook_endpoint_resolve":
+{ Args: { "p_public_id": string }; Returns: {
+              "auth_mode": string,"client_id": number,"enabled": boolean,"header_name": string,"id": number,"id_path": string,"lead_source": boolean,"mapping": Json,"name": string,"payload_key_path": string,"preset": string
+            }[]
+                           },
+"webhook_endpoint_rotate":
+{ Args: { "p_id": number }; Returns: string
                            },
 "workflow_move_runs":
 { Args: { "p_apply": boolean,"p_workflow_id": number }; Returns: number

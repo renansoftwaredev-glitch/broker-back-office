@@ -1,0 +1,170 @@
+// Webhooks in (Task 11): the Standard Webhooks signature, the key modes, paths into a payload, and an endpoint's mapping from a payload
+// to an import row and consent rows. No server imports beyond node:crypto, so the route and the Connections page (Task 15) share it.
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
+import { normalizePhone } from "@/lib/contacts/phone";
+import type { ImportRow } from "@/lib/contacts/prepare-import";
+import { SENSITIVE_REMOVED, stripSensitive } from "@/lib/funding/sensitive";
+
+export type AuthMode = "standard" | "header_key" | "payload_key";
+
+const sha256 = (value: string) => createHash("sha256").update(value).digest();
+
+// ---------------------------------------------------------------- Standard Webhooks (CN §1)
+
+// The key is the base64 after "whsec_".
+const keyOf = (secret: string) => Buffer.from(secret.startsWith("whsec_") ? secret.slice(6) : secret, "base64");
+
+/** `v1,<base64 HMAC-SHA256 of "<id>.<timestamp>.<body>">`, the Standard Webhooks signature. */
+export function signStandardWebhook(secret: string, id: string, timestampSec: number, body: string): string {
+  return `v1,${createHmac("sha256", keyOf(secret)).update(`${id}.${timestampSec}.${body}`).digest("base64")}`;
+}
+
+/**
+ * Checks webhook-id, webhook-timestamp and webhook-signature. The timestamp may be `toleranceSec` off either way (5 minutes [A], Stripe's
+ * library default); any of the space-separated v1 signatures may match. Signatures are compared in constant time, on SHA-256 digests of
+ * equal length.
+ */
+export function verifyStandardWebhook(
+  secret: string,
+  headers: Headers,
+  body: string,
+  nowSec: number,
+  toleranceSec = 300,
+): { ok: true; id: string } | { ok: false; code: "MISSING_HEADERS" | "STALE" | "BAD_SIGNATURE" } {
+  const id = headers.get("webhook-id");
+  const timestamp = headers.get("webhook-timestamp");
+  const signatures = headers.get("webhook-signature");
+  if (!id || !timestamp || !signatures || !/^\d{1,12}$/.test(timestamp)) return { ok: false, code: "MISSING_HEADERS" };
+  const ts = Number(timestamp);
+  if (Math.abs(nowSec - ts) > toleranceSec) return { ok: false, code: "STALE" };
+  const expected = sha256(signStandardWebhook(secret, id, ts, body));
+  const match = signatures.split(" ").some((signature) => signature.startsWith("v1,") && timingSafeEqual(sha256(signature), expected));
+  return match ? { ok: true, id } : { ok: false, code: "BAD_SIGNATURE" };
+}
+
+/** Whether a key sent in a header or the payload is the endpoint's secret: constant time, on SHA-256 digests (the bearerMatches hashing). */
+export function keyMatches(expected: string, actual: string | null): boolean {
+  if (!expected || !actual) return false;
+  return timingSafeEqual(sha256(expected), sha256(actual));
+}
+
+// ---------------------------------------------------------------- paths
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+// A text or number as text; anything else (an object, a list, true) is not a value a field takes.
+const scalar = (value: unknown): string | undefined => (typeof value === "string" ? value : typeof value === "number" && Number.isFinite(value) ? String(value) : undefined);
+const SEGMENT = /^([^[\]]+)(?:\[([^=[\]]+)=([^\]]*)\])?$/;
+
+/**
+ * The value at a dotted path, or undefined. `a.b.0` steps into objects and array positions; a segment `name[key=value]` takes the first
+ * element of the array `name` whose `key` equals `value` (Google Ads: `user_column_data[column_id=EMAIL].string_value`). Only the
+ * payload's own keys are read.
+ */
+export function readPath(body: unknown, path: string): unknown {
+  let value = body;
+  for (const segment of path.split(".")) {
+    const parts = SEGMENT.exec(segment);
+    if (!parts || !isRecord(value)) return undefined;
+    const [, name, key, wanted] = parts;
+    value = Object.hasOwn(value, name!) ? value[name!] : undefined;
+    if (key !== undefined) {
+      value = Array.isArray(value) ? value.find((item) => isRecord(item) && Object.hasOwn(item, key) && scalar(item[key]) === wanted) : undefined;
+    }
+  }
+  return value;
+}
+
+// ---------------------------------------------------------------- mapping
+
+const path = z.string("Enter a path").min(1, "Enter a path").max(200, "Use 200 characters or fewer");
+const purpose = z.enum(["marketing", "transactional"], "Choose marketing or transactional");
+
+// Every string in `fields` is a path into the payload; `source` may instead be a fixed text ({ const }). `tags` are paths too: each
+// value found (a text, or a list of texts) is a tag. `custom` maps a custom field's key to a path.
+export const mappingSchema = z.strictObject({
+  fields: z.strictObject({
+    first_name: path.optional(),
+    last_name: path.optional(),
+    email: path.optional(),
+    phone: path.optional(),
+    source: z.union([path, z.strictObject({ const: z.string().min(1).max(100) })]).optional(),
+    tags: z.array(path).max(20).optional(),
+    custom: z.record(z.string().min(1).max(60), path).optional(),
+  }),
+  consent: z.strictObject({ sms: purpose.optional(), email: purpose.optional(), evidence_path: path.optional() }).optional(),
+  // ponytail: accepted for Task 15's editor; the route creates no deal (a workflow's create_deal step does).
+  deal: z.strictObject({ name: z.string().min(1).max(200) }).optional(),
+});
+export type Mapping = z.infer<typeof mappingSchema>;
+
+export type MappedConsent = { channel: "sms" | "email"; purpose: string; evidence: string };
+
+const EVIDENCE_MAX = 500;
+
+/**
+ * The import row and consent rows a payload gives under a mapping. Nothing here is refused: an invalid phone is dropped ("Phone not
+ * valid"), and a Social Security or card number in any mapped text is taken out (SENSITIVE_REMOVED), so a lead is never lost to a 500
+ * that its sender retries forever (EF19). No warning holds a value. Email, limits and custom values are checked next by prepareImportRows.
+ */
+export function mapPayload(mapping: Mapping, body: unknown): { row: ImportRow; consent: MappedConsent[]; warnings: string[] } {
+  const warnings = new Set<string>();
+  const clean = (value: string) => {
+    const stripped = stripSensitive(value);
+    if (stripped.removed > 0) warnings.add(SENSITIVE_REMOVED);
+    return stripped.text;
+  };
+  const text = (at: string | undefined) => {
+    const value = at === undefined ? undefined : scalar(readPath(body, at));
+    return value === undefined ? undefined : clean(value);
+  };
+  const { fields } = mapping;
+  const row: ImportRow = {};
+
+  for (const key of ["first_name", "last_name", "email"] as const) {
+    const value = text(fields[key]);
+    if (value !== undefined) row[key] = value;
+  }
+  const phone = text(fields.phone);
+  if (phone !== undefined && phone.trim() !== "") {
+    const normalized = normalizePhone(phone);
+    if (normalized) row.phone = normalized;
+    else warnings.add("Phone not valid");
+  }
+  const source = typeof fields.source === "object" ? clean(fields.source.const) : text(fields.source);
+  if (source !== undefined) row.source = source;
+  const tags = (fields.tags ?? []).flatMap((at) => {
+    const value = readPath(body, at);
+    return (Array.isArray(value) ? value : [value]).map(scalar).filter((tag) => tag !== undefined).map(clean);
+  });
+  if (tags.length > 0) row.tags = tags;
+  const custom: Record<string, unknown> = {};
+  for (const [key, at] of Object.entries(fields.custom ?? {})) {
+    const value = readPath(body, at);
+    if (typeof value === "string") custom[key] = clean(value);
+    else if (typeof value === "number" || typeof value === "boolean") custom[key] = value;
+    else if (Array.isArray(value) && value.every((item) => typeof item === "string")) custom[key] = value.map(clean);
+  }
+  if (Object.keys(custom).length > 0) row.custom = custom;
+
+  const evidence = (text(mapping.consent?.evidence_path) ?? "").slice(0, EVIDENCE_MAX);
+  const consent: MappedConsent[] = [];
+  for (const channel of ["sms", "email"] as const) {
+    const purposeOf = mapping.consent?.[channel];
+    if (purposeOf) consent.push({ channel, purpose: purposeOf, evidence });
+  }
+  return { row, consent, warnings: [...warnings] };
+}
+
+// ---------------------------------------------------------------- presets
+
+export type Preset = { label: string; auth_mode: AuthMode; id_path?: string; payload_key_path?: string; mapping: Mapping };
+
+// One per tool; Tasks 45 (Zapier, Make, n8n) and 47 (Google Ads) add theirs. An endpoint with no mapping of its own uses its preset's.
+export const PRESETS: Record<string, Preset> = {
+  generic: {
+    label: "Any form or tool (signed)",
+    auth_mode: "standard",
+    mapping: { fields: { first_name: "first_name", last_name: "last_name", email: "email", phone: "phone", source: "source" } },
+  },
+};

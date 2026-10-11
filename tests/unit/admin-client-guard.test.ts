@@ -1,4 +1,4 @@
-import { globSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readFileSync } from "node:fs";
 import { matchesGlob } from "node:path";
 import { expect, test } from "vitest";
 
@@ -38,6 +38,13 @@ test("only the ruling 54 files reach the service-role client", () => {
 
 test("the engine's service-role files are on the allow-list", () =>
   expect(ALLOWED).toEqual(expect.arrayContaining(["src/app/api/engine/route.ts", "src/lib/automation/kick.ts"])));
+
+test("the webhooks-in route (Task 11, the first src/app/api/hooks/** file) is on the allow-list", () => {
+  const route = "src/app/api/hooks/in/[publicId]/route.ts";
+  expect(existsSync(route)).toBe(true);
+  expect(ALLOWED.some((g) => matchesGlob(route, g))).toBe(true);
+  expect(ALLOWED.some((g) => matchesGlob("src/app/api/hookshot/route.ts", g))).toBe(false);
+});
 
 test("the admin module stays server-only", () => {
   expect(readFileSync(ADMIN_MODULE, "utf8")).toMatch(/^import "server-only";$/m);

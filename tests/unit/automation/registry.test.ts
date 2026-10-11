@@ -26,11 +26,16 @@ const CORE_TRIGGERS = {
   schedule: "On a schedule",
   manual: "Started from a contact",
 };
+// Task 11: webhooks in
+const WEBHOOK_TRIGGERS = {
+  "lead.received": "New lead",
+  "webhook.received": "Webhook received",
+};
 const USER = "5f0b1c52-0000-4000-8000-000000000001";
 
 test("the registry holds the core actions and triggers, with the labels people read", () => {
   expect(Object.fromEntries(ACTIONS.map((spec) => [spec.kind, spec.label]))).toEqual(CORE_ACTIONS);
-  expect(Object.fromEntries(TRIGGERS.map((spec) => [spec.kind, spec.label]))).toEqual(CORE_TRIGGERS);
+  expect(Object.fromEntries(TRIGGERS.map((spec) => [spec.kind, spec.label]))).toEqual({ ...CORE_TRIGGERS, ...WEBHOOK_TRIGGERS });
   expect(CONNECTOR_KEYS).toEqual(["core", "webhooks"]);
 });
 
@@ -179,6 +184,24 @@ describe("core action params", () => {
   });
 });
 
+describe("webhook triggers (Task 11)", () => {
+  test("a new lead can be narrowed to a source and one endpoint; a webhook to one endpoint; both are about the contact", () => {
+    const lead = triggerSpec("lead.received");
+    const hook = triggerSpec("webhook.received");
+    expect([lead?.connector, hook?.connector]).toEqual(["webhooks", "webhooks"]);
+    expect([lead?.subjects, hook?.subjects]).toEqual([["contact"], ["contact"]]);
+    expect(lead?.params.safeParse({ source: "Webhook" }).success).toBe(false);
+    expect(lead?.params.safeParse({ endpoint_id: 0 }).success).toBe(false);
+    expect(lead?.params.safeParse({ endpoint_id: "12" }).success).toBe(false);
+    expect(hook?.params.safeParse({ source: "webhook" }).success).toBe(false);
+    expect(lead?.describe({})).toBe("A new lead arrives");
+    expect(lead?.describe({ source: "webhook" })).toBe("A new lead arrives by webhook");
+    expect(lead?.describe({ source: "webhook", endpoint_id: 12 })).toBe("A new lead arrives through one chosen webhook");
+    expect(hook?.describe({})).toBe("Any webhook receives a delivery");
+    expect(hook?.describe({ endpoint_id: 12 })).toBe("One chosen webhook receives a delivery");
+  });
+});
+
 describe("core trigger params", () => {
   test("tag triggers take an optional tag; created and manual take none", () => {
     for (const kind of ["contact.tag_added", "contact.tag_removed"]) {
@@ -224,6 +247,11 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
   ["schedule", { daily_at: "07:00" }],
   ["schedule", { monthly_day: 28, at: "23:59" }],
   ["manual", {}],
+  ["lead.received", {}],
+  ["lead.received", { source: "webhook" }],
+  ["lead.received", { source: "webhook", endpoint_id: 12 }],
+  ["webhook.received", {}],
+  ["webhook.received", { endpoint_id: 12 }],
 ];
 
 describe("params are never changed", () => {
