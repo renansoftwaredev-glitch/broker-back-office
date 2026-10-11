@@ -227,3 +227,208 @@ No server is left running (3100 and 4699 free).
    not fire again until it moves. This is per "once per stage visit".
 8. **Timing:** a deal crossing its threshold starts the workflow at the next :35 check, up to an hour late. The EN39 help text says so for
    already-stale deals.
+
+## Fix round 1
+
+Status: DONE_WITH_CONCERNS. A fresh implementer in the cloud session (`/home/user/trifecta-crm`, branch `feat/automation-engine`), FIX_BASE 356facb.
+Commit: `5145e04 fix(engine): stale deals reach workflows switched on later; drop the backfill helper` (9 files, staged by path; not pushed).
+Read first: cloud-context.md, dispatch-common.md, task-79-brief.md, task-79-carries.md, this report, task-79-review.md, and progress.md
+(the tail with EN83 and the fix-round scope, plus EN12, EN13, EN39, EN46, EN51, EN62).
+
+### Changed, file by file
+
+**`supabase/migrations/20261011201030_stale_deals_catch_up.sql`** (made with `npx supabase migration new stale_deals_catch_up`)
+- `drop function private.backfill_stage_entered_at()` (M5). It ran once, in 20261011191726. If run again, it would disable two triggers and
+  rewrite every deal's clock.
+- `private.stale_deal_sweep()` re-created from its newest body (20261011191726, the only one). It is still one statement, a definer with
+  `search_path=''`, and the revoke from public, anon, authenticated and service_role is restated.
+  - CTE `triggers`: the same filters as before (enabled, `deleted_at is null`, current version, `trigger_kinds @> {opportunity.stale}`, client
+    active and not paused, safe `days` cast). Rows are now kept per workflow, with `wf.id` and `wf.enabled_at`.
+  - CTE `stale`: each workflow's stale deals, using the same deal predicates as before. It also carries `shared_id`
+    (`stale:<deal>:<epoch of the clock>:<days>`, unchanged) and `catch_up_id`
+    (`stale:<deal>:<epoch of the clock>:<days>:w<workflow id>:<epoch of enabled_at>`, EN83).
+  - `shared`: the insert from the first round, with the same id and the same `payload.match`, one row per deal and number of days.
+  - `catch_up`: one row for each workflow and stale deal whose shared event exists with `created_at < enabled_at`.
+    - `payload.match` is the shared one plus `workflow_id` (a JSON number, as manual events have).
+    - `created_at = greatest(now(), enabled_at)` (deviation 1).
+    - Each catch-up is made once per switch-on.
+  - Both inserts skip an event that already exists before inserting (`not exists` on the unique key) and keep
+    `on conflict (client_id, source, external_id) do nothing` for a concurrent sweep (deviation 2).
+  - It returns shared plus catch-up rows added.
+  - The corrected comment sits by the function (M1). It says there is no index on `trigger_kinds` since EN62 (the enabled workflows are read
+    and filtered), and that the deals come through `opportunities_stage_idx`. It also says why `opportunities_stale_idx` is not chosen and when
+    the per-tuple form would use it, keeps the ponytail line, and states the probe cost.
+- `public.engine_match_events(int)` re-created from its newest body, 20261011133619_engine_waits.sql. I checked every migration that defines
+  it (10 files); none is later. The diff from that body is only the predicate, in the two places that pick the workflows (the `for key share`
+  lock and the `for w in` loop):
+  ```
+  - and (e.kind <> 'manual' or wf.id::text = e.payload #>> '{match,workflow_id}')
+  + and ((e.kind <> 'manual' and not (e.kind = 'opportunity.stale' and e.payload #> '{match,workflow_id}' is not null))
+  +      or wf.id::text = e.payload #>> '{match,workflow_id}')
+  ```
+  plus one comment line. For a manual event the predicate is still exactly `wf.id::text = match.workflow_id`, and every other event is
+  unchanged. `is not null` never yields NULL, so a stale event with no `match` still passes as before. The revoke from public, anon and
+  authenticated and the grant to service_role are restated. The resume part is unchanged, which is safe:
+  - `opportunity.stale` is not in `GOAL_EVENTS`, so no goal or event wait can name it.
+  - A catch-up event can only wake a condition wait, which re-checks, as any event for that deal already does.
+- `private.engine_maintenance()` is not changed. Its keep rule (`external_id like 'stale:<deal>:<epoch>:%'`) already covers the catch-up ids,
+  so a catch-up event is kept for the stage visit too (test 36).
+
+**`supabase/tests/stale_deals.test.sql`** (26 → 38)
+- Client C was added to the fixtures (pipeline sales, deals c15 at 15 days and c20 at 5 days, contact kc). Its workflows are made in the new
+  last section, so earlier sweeps never touch it.
+- M5:
+  - The two backfill tests (old 25–26) and their fixtures are gone with the function.
+  - The grants test now covers the two remaining functions.
+  - New test 16: `hasnt_function('private', 'backfill_stage_entered_at')`.
+- M2:
+  - Test 18's description no longer claims the order.
+  - New test 19 reads `pg_trigger` for `public.opportunities`: not internal, row, before, and insert or update
+    (`tgtype & 1`, `& 2`, `& (4|16)`). The test passes when the last of these by name in "C" order is `stage_entered_at`. A before-delete-only
+    trigger such as `guard_deal_delete` never meets the clock, so it is left out.
+- EN83 (tests 27–38). Workflow A (`{days:14}`) has been on for 3 hours. The sweep makes c15's shared event (backdated 2 hours), and A starts.
+  A's run ends. Workflow B (`{days:14, pipeline_key:sales}`) is switched on an hour ago, and c20 goes stale only now. Then:
+  - the next sweep adds 2: B's catch-up and c20's shared event;
+  - exactly one catch-up exists, for B and c15, with its exact external id (c20, whose shared event came after B's switch-on, gets none);
+  - its `payload.match` holds the deal's keys, the days and `workflow_id`;
+  - after the matcher, c15's runs are [A, B]. A does not start again from the targeted event, even though its first run ended, so re-entry
+    would not refuse it;
+  - B's c15 run is caused by the catch-up event (compared as a boolean, so NULLs cannot pass);
+  - c20 starts A and B from its shared event;
+  - a further sweep adds 0;
+  - after maintenance at 8 days, a sweep still adds 0;
+  - B switched off and on again (its enabled_at moved after the sweep's `now()`, as if switched on during a sweep) catches up once more for
+    both deals, and B starts from those events (EN83's accepted cost, and deviation 1).
+
+**`src/lib/automation/registry.ts`, `src/components/step-card.tsx`, `src/lib/automation/catalog.ts`** (M3)
+- I chose "Use a whole number of days from 1 to 365" (it names the unit).
+- `ParamField.unit?` was added. `NumberField` takes `unit` and says "Use a whole number of days from 1 to 365", and `ParamInput` passes
+  `field.unit`. The trigger's days field has `unit: "days"`. Every other number field keeps its words.
+- The help text is unchanged (carry 5 gives it verbatim). With EN83 it is true for a workflow switched on later (see concern 1 for the one
+  path where it is not). The code comment above the trigger now names the catch-up.
+
+**Tests outside SQL**
+- `tests/unit/automation/registry.test.ts`: the days field matches `{ min: 1, max: 365, unit: "days" }`.
+- `tests/e2e/workflows.spec.ts`: typing 400 now expects "Use a whole number of days from 1 to 365".
+- `tests/integration/db.ts`: `Fixture.automationEvents(client: Pick<TestClient, "id">, kind?)`. The kind is checked against an event-kind
+  pattern before it goes into the SQL text.
+- `tests/integration/engine.test.ts` (M6): the test runs the sweep, then asserts this client's `opportunity.stale` events. There is 1 after
+  the first sweep and still 1 after the second, whoever swept first.
+
+`src/lib/database.types.ts`: `gen:types` produced no change, so nothing was committed.
+
+### TDD evidence
+
+- **RED** (pgTAP written first; DB at 20261011191726):
+  `npx supabase test db supabase/tests/stale_deals.test.sql` → `Failed 6/37 subtests`, failed tests 16, 29–32, 37.
+  - 29: have 1, want 2.
+  - 30: have NULL, want `{stale:165:1790453419.331748:14:w20:1791745819.331748}`.
+  - 31: have NULL.
+  - 32: have `{19}`, want `{19,20}`.
+  - 37: have 0, want 1.
+  - 16: the backfill still existed.
+  - Test 33 passed on NULL = NULL, so I changed it to a boolean comparison.
+- **GREEN:** `migration up --local` → 37/37. I then added test 38 for the switch-on-during-a-sweep guard and changed test 37's switch-on to
+  match, giving 38/38. After the `not exists` change and a full `db reset`, it is 38/38 again.
+- **Mutants:** each body was applied with `create or replace` (one DO block per file), the pgTAP file run, then the migration's own text
+  restored. They were re-run on the final text after the reset, and all are caught:
+
+| Mutant | Failing tests |
+|---|---|
+| matcher's 20261011133619 body (no stale targeting) | 32 (A starts again from B's catch-up) |
+| catch-up `created_at = now()` (no `greatest`) | 38 |
+| catch-up without `created_at < enabled_at` | 4, then the file stops (5's subquery finds several events) |
+| 356facb sweep + 20261011133619 matcher (the pre-fix code) | 29–33, 37–38 |
+| catch-up without `workflow_id` in its match | 30–33 |
+| a no-op `before update` trigger `zz_probe` on opportunities | 19 |
+
+- **Unit:** with `unit: "days"` removed, `registry.test.ts` has 1 failed and 107 passed. With it restored, 108/108.
+- **Integration (M6):** this is a robustness change, so there is no deterministic red. The old global count fails only when the :35 cron or
+  another client's stale workflow sweeps between `ageDeal` and `staleSweep`.
+
+### EXPLAIN (final body)
+
+`docker exec … psql` ran in one transaction, then rolled back:
+- Data: the demo workspace plus 100,000 open probe deals over every open stage, with clocks spread over 60 days (triggers off for that bulk
+  insert only), so 76,490 are 14 days or more. Each of the 6 clients with deals got two `{days:14}` workflows: "a", on for a day, and "b".
+- First sweep: 76,490 shared events in 6.6 s.
+- Then the shared events were backdated 2 hours and "b" was switched on an hour ago.
+
+| Run | Inserted | Time |
+|---|---|---|
+| catch-up | 76,490 catch-up events | 9.0 s (`redact_payload` 3.9 s of it) |
+| steady state | 0 | 2.1 s (shared 1.1 s, catch-up 1.0 s; 153k + 76k probes on `automation_events_client_id_source_external_id_key`) |
+
+- Without the `not exists` pre-filter (my first draft), the steady-state run took 14.9 s. Every re-offered row fired `redact_payload`
+  (5.7 s + 4.2 s for 76,617 calls each) before the conflict was found.
+- The shared half alone took 8.5 s. That is what the 356facb body costs every hour at this size, so the pre-filter also speeds up the
+  existing sweep.
+- Deals are still found through `Index Scan using opportunities_stage_idx` (loops=458), as the corrected comment says.
+- There are no row locks on opportunities.
+
+### Counts (cloud checkout)
+
+Before the final gate: `npx supabase db reset` (142 migrations, through 20261011201030), `npm run seed:packs` (13 packs), `npm run demo:seed`.
+
+| Check | Result |
+|---|---|
+| `npm run test:db` | 57 files, 3392 tests, PASS (stale_deals 26 → 38), both before and after the reset |
+| `npx vitest run tests/unit/automation/registry.test.ts` | 108 passed (with publish-check.test.ts: 2 files, 334 passed) |
+| `npm run test:int -- tests/integration/engine.test.ts` | 1 file, 42 passed |
+| `npm run gen:types` | no change to `src/lib/database.types.ts` |
+| `npm run typecheck` | clean. The first run found 2 errors where my `automationEvents(c, …)` calls passed `{id, name}`; the parameter is now `Pick<TestClient, "id">` |
+| `npm run lint` | clean (exit 0) |
+| e2e `workflows.spec.ts` (Chromium 141 via the scratch `PLAYWRIGHT_BROWSERS_PATH`) | The first attempt failed in test 1 at `loginWithMfa`: still on /mfa with Verify pending after the 5 s expect, on a cold dev server; 30 did not run. The rerun had **31 passed (4.9 m)** |
+| `npm run demo:reset` | run last: 6 demo clients reseeded. Ports 3100 and 4699 are free |
+
+### M4: the `[WebServer] ⨯ Error: The destination stream errored while writing data` line
+
+It is pre-existing; this task does not cause it.
+- In the full HEAD run it printed once (digest `4029228173`), during test 5 "an owner adds a second trigger and the list shows both, joined
+  by or". That test comes from Task 13 (16a637f), not Task 79.
+- Task 79's e2e test run alone (`-g "Deal has not moved"`) passed (1/1) with no such line.
+- Tests 3–5 run alone (Task 13's three tests) passed (3/3) and printed the same line, with the same digest, during the second-trigger test.
+- The ledger already recorded it before Task 79:
+  - task-13-report.md item 9: "appears once per e2e run, at the end of test 3 (the page closes while the list's link prefetches stream)".
+  - It is also noted in task-14 (item 7), task-18, task-73, task-75, merge-main and merge-main-2.
+- I did not run the a26b905 code itself. Checking the base files out into the working tree was refused by the session's safety check, and a
+  second checkout is not used here. The ledger runs above were made on code from before Task 79 existed, which is the base code path.
+
+### Deviations
+
+1. **The catch-up's `created_at` is `greatest(now(), enabled_at)`, not the default `now()`.**
+   - A workflow switched on by a transaction that began after the sweep's transaction and committed before its snapshot has
+     `enabled_at > now()`.
+   - With the default, its catch-up would fail the matcher's EN39 check, and its external id would block every later catch-up for that
+     switch-on, so the deal would be lost for the whole stage visit.
+   - Test 38 and mutant 2 prove it.
+2. **`not exists` before both inserts.** This is the same result, at a fraction of the cost, because a conflicting row still runs the
+   before-insert trigger. EXPLAIN is above.
+3. **The catch-up insert reads the shared events through the statement's own snapshot.** A shared event made in the same sweep is not seen by
+   that sweep's catch-up insert; it only matters for a workflow switched on during the sweep. The next hour's sweep then adds that catch-up.
+4. **I did not change the help text.** Carry 5 gives it verbatim, and EN83 makes it true for a switch-on.
+
+### Concerns
+
+1. **A publish while on (needs a ruling if it matters).**
+   - `workflow_publish` keeps `enabled` and `enabled_at`.
+   - So take a workflow that is already on and publishes a version adding an `opportunity.stale` trigger, or changing its days or filter,
+     while another workflow with the same days has already swept a deal since this one's switch-on. That deal gets no catch-up and does not
+     start while it stays in that stage.
+   - For that path the help sentence is not true. EN83 keys the catch-up on the switch-on only.
+   - Keying it on the publish time too would re-fire for every stale deal on every republish.
+2. **Set-aside attribution.**
+   - `hq_engine_problems` and `workflow_set_aside_events` (newest 20261011091914) target only `manual` events by `match.workflow_id`.
+   - So a catch-up event that the matcher sets aside (an error) shows on every workflow of that client with a stale trigger.
+   - These functions already attribute set-aside events by kind only (not days or filter), so a set-aside shared stale event does the same.
+   - Set-asides are rare. I left this alone because it is outside EN83.
+3. **Cost of switching on.** A workflow switched on in a client with many deals already stale adds one catch-up event per such deal, once:
+   76,490 at once took 9.0 s in the probe. Switching off and on again re-fires for deals still in the same stage visit, which is EN83's
+   accepted cost (tests 37–38).
+4. **The pipelines carry wording.**
+   - `.superpowers/sdd/pipelines-carries.md` §1 (line 15) says the engine's `stale_deals.test.sql` "covers the backfill".
+   - Since M5 it proves that the backfill no longer exists. The rule itself was proved in 356facb's tests 25–26, and the migration's one run
+     is unchanged.
+   - The controller may want to reword that line.
+5. **e2e cold start.** The first e2e attempt timed out on MFA in test 1, on a cold dev server in this container. The rerun passed 31/31.
+   This is environmental, and I made no code change for it.
