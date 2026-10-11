@@ -9,12 +9,16 @@ const read = vi.hoisted(() => ({
   entitlements: new Map<number, unknown>(),
   entitlementsFail: false,
   asked: [] as number[][],
+  claims: { claims: { aal: "aal2", email: "me@example.com" } } as { claims: { aal: string; email: string } } | null,
+  claimsCalls: 0,
 }));
 
-vi.mock("@/lib/supabase/server", () => ({
-  createServerSupabase: async () => ({ auth: { getClaims: async () => ({ data: { claims: { aal: "aal2", email: "me@example.com" } } }) } }),
-}));
+vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => ({}) }));
 vi.mock("@/lib/data/load", () => ({
+  getClaims: async () => {
+    read.claimsCalls++;
+    return read.claims;
+  },
   getClients: async () => read.clients,
   getPackNames: async () => read.packs,
   getMemberRoles: async () => {
@@ -54,8 +58,21 @@ beforeEach(() => {
   read.entitlements = new Map();
   read.entitlementsFail = false;
   read.asked = [];
+  read.claims = { claims: { aal: "aal2", email: "me@example.com" } };
+  read.claimsCalls = 0;
 });
 afterEach(() => vi.restoreAllMocks());
+
+// Defense in depth behind the proxy: no session goes to /login, a password-only session to /mfa, and neither gets the shell. The claims
+// are checked once per layout render (getClaims, which getUserId shares).
+test("no session redirects to /login and a session without MFA to /mfa, before the shell renders", async () => {
+  read.claims = null;
+  await expect(AppLayout({ children: "page" })).rejects.toMatchObject({ digest: expect.stringContaining(";/login;") });
+  read.claims = { claims: { aal: "aal1", email: "me@example.com" } };
+  await expect(AppLayout({ children: "page" })).rejects.toMatchObject({ digest: expect.stringContaining(";/mfa;") });
+  expect(read.asked).toEqual([]); // stopped before the entitlements read
+  expect(read.claimsCalls).toBe(2);
+});
 
 // (app)/error.tsx sits below this layout and cannot catch what the layout throws, so a failed read must not throw from it.
 test("a failed clients read still renders the shell, with no clients, and logs only the error code", async () => {

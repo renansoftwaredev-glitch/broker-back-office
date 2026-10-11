@@ -1,6 +1,7 @@
 // A stand-in for the service-role Supabase client in the team tests (inviteToAgency here, Task 24's team actions later).
 // It keeps a small user list: createUser adds to it, deleteUser removes from it, listUsers returns it, so a second invite in the same
-// test sees the account the first one made. auth.admin.listUsers, createUser, deleteUser, inviteUserByEmail, rpc and from are vi.fns;
+// test sees the account the first one made; getUserById finds one of them (an unknown id is Auth's user_not_found).
+// auth.admin.listUsers, getUserById, createUser, deleteUser, inviteUserByEmail, rpc and from are vi.fns;
 // `calls` lists every call, oldest first, as { name, args }. A `from(table)` query is listed when it runs, with its chained parts:
 // { name: "from", args: [table, ["select", ...], ["eq", ...], ...] }. By default it finds the membership that the last
 // add_agency_member call was about (one row, { agency_id }), or none before any such call.
@@ -13,7 +14,7 @@ import type { Database } from "@/lib/database.types";
 export type FakeUser = { id: string; email: string; email_confirmed_at: string | null };
 type Failure = { code?: string; message?: string; status?: number };
 type Result = { data: unknown; error: Failure | null };
-type Name = "listUsers" | "createUser" | "deleteUser" | "inviteUserByEmail" | "rpc" | "from";
+type Name = "listUsers" | "getUserById" | "createUser" | "deleteUser" | "inviteUserByEmail" | "rpc" | "from";
 
 export function fakeAdmin(users: FakeUser[] = []) {
   const calls: { name: Name; args: unknown[] }[] = [];
@@ -27,6 +28,10 @@ export function fakeAdmin(users: FakeUser[] = []) {
     });
 
   const listUsers = fn("listUsers", () => ({ data: { users: users.map((u) => ({ ...u })) }, error: null }));
+  const getUserById = fn("getUserById", (id: string) => {
+    const user = users.find((u) => u.id === id);
+    return user ? { data: { user: { ...user } }, error: null } : { data: { user: null }, error: { code: "user_not_found", message: "User not found", status: 404 } };
+  });
   const createUser = fn("createUser", ({ email }: { email: string }) => {
     const user = { id: "new", email, email_confirmed_at: null };
     users.push(user);
@@ -54,12 +59,12 @@ export function fakeAdmin(users: FakeUser[] = []) {
     return query;
   });
 
-  const client = { auth: { admin: { listUsers, createUser, deleteUser, inviteUserByEmail } }, rpc, from } as unknown as SupabaseClient<Database>;
+  const client = { auth: { admin: { listUsers, getUserById, createUser, deleteUser, inviteUserByEmail } }, rpc, from } as unknown as SupabaseClient<Database>;
   return {
     client,
     calls,
     users,
-    fns: { listUsers, createUser, deleteUser, inviteUserByEmail, rpc, from },
+    fns: { listUsers, getUserById, createUser, deleteUser, inviteUserByEmail, rpc, from },
     /** The next call to `name` returns `result` (queued in order). */
     next(name: Name, result: Result) {
       (queued[name] ??= []).push(result);

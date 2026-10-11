@@ -50,10 +50,33 @@ test("getClientTeam lists owners, admins and assigned staff only", async () => {
   expect(fake.one("client_assignments.select").filters).toContainEqual(["eq", "client_id", 7]);
 });
 
-test("a client the caller cannot see has no team, and no email is read", async () => {
+// The client is getClient's (one read per render, shared with the page), so a client the caller cannot see is its 404, as on the page.
+test("a client the caller cannot see is a 404, and no email is read", async () => {
   fake.ok("clients.select", null);
-  expect(await getClientTeam(7)).toEqual([]);
+  await expect(getClientTeam(7)).rejects.toThrow();
   expect(admin.calls).toHaveLength(0);
+});
+
+// RO4: the emails come from one getUserById per member, in parallel; the admin API never lists every account of the project.
+test("the emails are read one member at a time, never by listing every account", async () => {
+  await getClientTeam(7);
+  expect(admin.fns.listUsers).not.toHaveBeenCalled();
+  expect(admin.calls.map((c) => [c.name, c.args[0]])).toEqual([
+    ["getUserById", OWNER],
+    ["getUserById", ADMIN],
+    ["getUserById", ASSIGNED],
+  ]);
+});
+
+test("a member with no account gets an empty email; any other Auth failure stops the page", async () => {
+  admin.users.splice(admin.users.findIndex((u) => u.id === ADMIN), 1); // the account is gone, the membership is still there
+  expect((await getClientTeam(7)).map((m) => [m.userId, m.email])).toEqual([
+    [OWNER, "person0@example.com"],
+    [ADMIN, ""],
+    [ASSIGNED, "person2@example.com"],
+  ]);
+  admin.next("getUserById", { data: { user: null }, error: { code: "unexpected_failure", message: "boom", status: 500 } });
+  await expect(getClientTeam(7)).rejects.toMatchObject({ code: "unexpected_failure" });
 });
 
 test("a failed read stops before the service role reads any email", async () => {
@@ -90,6 +113,9 @@ test("getAgencyTeam lists every member of the administered agency with email, ro
   // read through row-level security, scoped to the agency the caller administers (not the one where they are staff)
   expect(fake.all("agency_members.select")[1]!.filters).toContainEqual(["eq", "agency_id", 3]);
   expect(fake.one("client_assignments.select").filters).toContainEqual(["eq", "agency_id", 3]);
+  // RO4: one getUserById per member, never a listing of every account
+  expect(admin.fns.listUsers).not.toHaveBeenCalled();
+  expect(admin.fns.getUserById).toHaveBeenCalledTimes(4);
 });
 
 test("getAgencyTeam refuses a staff caller before the service role reads any email", async () => {

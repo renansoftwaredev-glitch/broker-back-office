@@ -20,17 +20,17 @@ export async function findUserByEmail(db: Admin, email: string): Promise<User | 
   }
 }
 
-// Each of the given users that exists, by id. Same page-by-page scan as findUserByEmail; it stops once every id is found.
+// Each of the given users that exists, by id: one getUserById per id, in parallel (a team is small), never a scan of every account in the
+// project. An id with no account is left out; any other failure throws.
 export async function usersById(db: Admin, ids: string[]): Promise<Map<string, User>> {
-  const wanted = new Set(ids);
   const found = new Map<string, User>();
-  if (wanted.size === 0) return found;
-  for (let page = 1; ; page++) {
-    const { data, error } = await db.auth.admin.listUsers({ page, perPage: 1000 });
+  const results = await Promise.all([...new Set(ids)].map((id) => db.auth.admin.getUserById(id)));
+  for (const { data, error } of results) {
+    if (error?.code === "user_not_found") continue;
     if (error) throw error;
-    for (const user of data.users) if (wanted.has(user.id)) found.set(user.id, user);
-    if (found.size === wanted.size || data.users.length < 1000) return found;
+    found.set(data.user.id, data.user);
   }
+  return found;
 }
 
 // The email of each of the given users that has one.

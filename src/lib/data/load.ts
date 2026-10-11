@@ -24,12 +24,11 @@ export const row = <R>(result: Result<R>, what: string): R => ok(result, what);
 // A to-one embed ("clients(name)") arrives as an object; the generated types also allow a list.
 export const one = <T>(value: T | T[] | null | undefined): T | null => (Array.isArray(value) ? (value[0] ?? null) : (value ?? null));
 
+// The session's verified claims (null without a valid session), checked once per render: the (app) layout and getUserId share it.
+export const getClaims = cache(async () => (await (await createServerSupabase()).auth.getClaims()).data);
+
 // The signed-in user's id, from the session's verified claims. The (app) layout has already required a full MFA session.
-export const getUserId = cache(async () => {
-  const supabase = await createServerSupabase();
-  const { data } = await supabase.auth.getClaims();
-  return data?.claims.sub ?? redirect("/login");
-});
+export const getUserId = cache(async () => (await getClaims())?.claims.sub ?? redirect("/login"));
 
 // Shared by the client layout and its pages: one query per request. A client the user cannot see is a 404.
 export const getClient = cache(async (clientId: number) => {
