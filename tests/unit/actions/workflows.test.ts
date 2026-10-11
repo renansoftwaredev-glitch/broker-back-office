@@ -344,6 +344,8 @@ test("createDraftWorkflow refuses a draft that fails the strict schema", async (
   // a kind that is not registered, and a draft that is not a workflow at all
   expect(await createDraftWorkflow({ client_id: 7, name: "x", draft: draftOf([{ id: "n_tele0001", type: "action", kind: "teleport", params: {} }]) })).toMatchObject({ ok: false, fieldErrors: { n_tele0001: expect.any(String) } });
   expect(await createDraftWorkflow({ client_id: 7, name: "x", draft: "not a workflow" })).toMatchObject({ ok: false });
+  // a generated draft can never skip the strict schema: an extra "mode" in the input (a call from the browser) changes nothing (EN66)
+  expect(await createDraftWorkflow({ client_id: 7, name: "x", draft: draftOf([task("")]), mode: "draft" } as never)).toMatchObject({ ok: false, fieldErrors: { n_task0001: "Enter a title" } });
   expect(fake.all("workflows.insert")).toEqual([]);
 });
 
@@ -398,16 +400,39 @@ test("Duplicate keeps a long name inside 120 characters, with the whole of '(cop
   }
 });
 
-test("Duplicate refuses staff, a missing workflow, and a draft that does not pass the strict schema", async () => {
+test("Duplicate refuses staff, a missing workflow, an id that is not one, and a draft that cannot be read at all", async () => {
   source(ready);
   member("staff");
   expect(await duplicateWorkflow({ id: 5 })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
   fake.reset();
   expect(await duplicateWorkflow({ id: 5 })).toEqual({ ok: false, error: "Workflow not found." });
   fake.reset();
-  source(draftOf([task("")]));
+  source("not a workflow");
   member();
-  expect(await duplicateWorkflow({ id: 5 })).toMatchObject({ ok: false, fieldErrors: { n_task0001: "Enter a title" } });
+  expect(await duplicateWorkflow({ id: 5 })).toMatchObject({ ok: false });
   expect(await duplicateWorkflow({ id: 0 })).toMatchObject({ ok: false, fieldErrors: { id: expect.any(String) } });
   expect(fake.all("workflows.insert")).toEqual([]);
+});
+
+// EN66: work in progress copies like any draft; the copy then meets the same publish checks as the original did.
+test("Duplicate copies a draft with an unfinished step, and the copy cannot be published until it is fixed", async () => {
+  const unfinished = draftOf([task(""), { id: "n_task0002", type: "action", kind: "create_task", params: {} }]);
+  source(unfinished);
+  member();
+  fake.ok("workflows.insert", [{ id: 23 }]);
+  expect(await duplicateWorkflow({ id: 5 })).toEqual({ ok: true, data: { id: 23 } });
+  const payload = fake.one("workflows.insert").payload as Inserted;
+  expect(payload.name).toBe("Lead follow-up (copy)");
+  expect(payload.draft).toMatchObject({ nodes: unfinished.nodes }); // both unfinished steps came across, as they were
+  expect(Object.keys(payload).sort()).toEqual(["client_id", "draft", "name"]);
+
+  // the copy, as the database now holds it, is refused by the publish checks: nothing is published
+  fake.reset();
+  workflow(payload.draft);
+  expect(await publishWorkflow({ id: 23, base_updated_at: BASE })).toEqual({
+    ok: false,
+    error: "Fix 2 steps before publishing.",
+    fieldErrors: { n_task0001: "Enter a title", n_task0002: "Enter a title" },
+  });
+  expect(fake.all("rpc.workflow_publish")).toEqual([]);
 });

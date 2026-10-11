@@ -88,14 +88,15 @@ export async function createWorkflow(input: { client_id: number; name: string })
   });
 }
 
-// Owners and admins (CR007 for staff): a workflow made from a finished draft, such as a copy or one the describe-it seam built. The draft is
-// checked strictly, as a version would be, and the workflow starts switched off and unpublished: the table's defaults (not enabled, no
-// version) say so, and the insert grant cannot change them. The person reads it and publishes it.
-export async function createDraftWorkflow(input: { client_id: number; name: string; draft: unknown }): Promise<ActionResult<{ id: number }>> {
+// Owners and admins (CR007 for staff): a new workflow from a draft, switched off and unpublished: the table's defaults (not enabled, no
+// version) say so, and the insert grant cannot change them. `mode` is how the draft is read: "strict" for a draft that comes from outside
+// (the describe-it seam), "draft" for a copy of work in progress that auto-save already stored (EN66). It is an argument of this private
+// function, never of an exported action, so no caller from the browser can choose it.
+async function insertDraft(mode: "draft" | "strict", input: { client_id: number; name: string; draft: unknown }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(z.object({ client_id: recordId("Choose a client"), name, draft: z.unknown() }), input);
     await requireClientAdmin(supabase, userId, data.client_id);
-    const parsed = parseDefinition(data.draft, "strict");
+    const parsed = parseDefinition(data.draft, mode);
     if (!parsed.ok) {
       const failed = refusal(parsed.errors);
       const count = Object.keys(failed.fieldErrors).length;
@@ -112,13 +113,20 @@ const COPY = " (copy)";
 // "<name> (copy)", with the name cut so all of it fits (never leaving half of an emoji).
 const copyName = (original: string) => `${original.trim().slice(0, NAME_MAX - COPY.length).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}${COPY}`;
 
-// Owners and admins. The draft of a workflow, as a new workflow named "<name> (copy)" (createDraftWorkflow: strict, off, unpublished).
+// Owners and admins. A workflow made from a finished draft the describe-it seam built: always read strictly, as a version would be, so
+// a generated draft never skips the strict schema. The person reads it, fixes what the publish check says, and publishes it.
+export async function createDraftWorkflow(input: { client_id: number; name: string; draft: unknown }): Promise<ActionResult<{ id: number }>> {
+  return insertDraft("strict", input);
+}
+
+// Owners and admins. The draft of a workflow, as a new workflow named "<name> (copy)", off and unpublished. Work in progress copies as it
+// is, an unfinished step included (the structure check auto-save uses, EN66); the copy cannot be published until the publish checks pass.
 // Versions, runs, the switch and the key stay with the original. The client is the source row's, read through row-level security.
 export async function duplicateWorkflow(input: { id: number }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(z.object({ id: workflowId }), input);
     const source = await readWorkflow(supabase, data.id);
-    return createDraftWorkflow({ client_id: source.client_id, name: copyName(source.name), draft: source.draft });
+    return insertDraft("draft", { client_id: source.client_id, name: copyName(source.name), draft: source.draft });
   });
 }
 
