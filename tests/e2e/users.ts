@@ -968,14 +968,19 @@ async function liveVersion(admin: ReturnType<typeof adminClient>, workflowId: nu
   return { workflow, version, nodes: (version.definition as Definition).nodes ?? [] };
 }
 
-// A workflow named `name` with version 1 published (a "Contact created" trigger, then one tag step), as workflow_publish leaves one, so
-// seedFailedRuns has a live version to put runs on. Off unless `enabled` (no event starts it during a run then: the local engine tick has
-// no address to call); `needs` is the version's connection providers. Removed with the client.
-export async function seedPublishedWorkflow(clientId: number, name: string, { enabled = false, needs = [] as string[] } = {}): Promise<number> {
+// A workflow named `name` with version 1 published (a "Contact created" trigger, or with `trigger: "manual"` a "Started from a contact" one,
+// then one tag step), as workflow_publish leaves one, so seedFailedRuns has a live version to put runs on. Off unless `enabled` (no event
+// starts it during a run then: the local engine tick has no address to call); `needs` is the version's connection providers. Removed with
+// the client.
+export async function seedPublishedWorkflow(
+  clientId: number,
+  name: string,
+  { enabled = false, needs = [] as string[], trigger = "contact.created" as "contact.created" | "manual" } = {},
+): Promise<number> {
   const admin = adminClient();
   const definition = {
     schema: 1,
-    triggers: [{ id: "t_created1", kind: "contact.created", params: {} }],
+    triggers: [trigger === "manual" ? { id: "t_manual01", kind: "manual", params: {} } : { id: "t_created1", kind: "contact.created", params: {} }],
     settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
     goals: [],
     nodes: [{ id: "n_tag00001", type: "action", kind: "add_tag", params: { tag: "lead" } }],
@@ -985,8 +990,42 @@ export async function seedPublishedWorkflow(clientId: number, name: string, { en
     await admin.from("workflow_versions").insert({ client_id: clientId, workflow_id: workflow.id, version: 1, definition, needs }).select("id").single(),
     "publish the workflow",
   );
-  must(await admin.from("workflows").update({ current_version_id: version.id, trigger_kinds: ["contact.created"] }).eq("id", workflow.id).select("id"), "make the version live");
+  must(await admin.from("workflows").update({ current_version_id: version.id, trigger_kinds: [trigger] }).eq("id", workflow.id).select("id"), "make the version live");
   return workflow.id;
+}
+
+// A saved list named `name` of `n` new contacts ("<name> 1" …) tagged for it, the first `agreed` of whom agreed to marketing texts (Task 77).
+// Returns their ids in order. Removed with the client.
+export async function seedBulkList(clientId: number, name: string, n: number, agreed = 0): Promise<number[]> {
+  const admin = adminClient();
+  const tag = `list-${randomBytes(4).toString("hex")}`;
+  const contacts = must(
+    await admin.from("contacts").insert(Array.from({ length: n }, (_, i) => ({ client_id: clientId, first_name: name, last_name: String(i + 1), tags: [tag] }))).select("id").order("id"),
+    "add the contacts",
+  );
+  must(await admin.from("segments").insert({ client_id: clientId, name, filter: { all: [{ field: "tags", op: "contains", value: tag }] } }).select("id"), "save the list");
+  if (agreed > 0) {
+    const consents = contacts.slice(0, agreed).map((c) => ({ client_id: clientId, contact_id: c.id, channel: "sms", purpose: "marketing", status: "granted", source: "test" }));
+    must(await admin.from("consents").insert(consents).select("id"), "record the consents");
+  }
+  return contacts.map((c) => c.id);
+}
+
+// A live run of a published workflow for a contact, waiting a day at its first step (never due during a run). Removed with the client.
+export async function seedLiveRun(workflowId: number, contactId: number): Promise<void> {
+  const admin = adminClient();
+  const { workflow, nodes } = await liveVersion(admin, workflowId);
+  const run = {
+    client_id: workflow.client_id,
+    workflow_id: workflowId,
+    version_id: workflow.current_version_id,
+    contact_id: contactId,
+    subject_type: "contact",
+    subject_id: contactId,
+    node_id: nodes[0]?.id ?? null,
+    next_run_at: new Date(Date.now() + 86_400_000).toISOString(),
+  };
+  must(await admin.from("enrollments").insert(run).select("id"), "add the run");
 }
 
 // The client's connection to `provider` in `status` ("invalid": the provider refused its credentials), as the engine leaves one. No secret.

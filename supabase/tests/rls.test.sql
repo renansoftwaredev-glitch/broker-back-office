@@ -124,6 +124,8 @@ insert into enrollments (client_id, workflow_id, version_id, contact_id, subject
 insert into step_runs (client_id, enrollment_id, node_id, visit_no, status) select client_id, id, 'n_abc123', 1, 'done' from enrollments;
 insert into enrollment_events (client_id, enrollment_id, workflow_id, version, kind) select client_id, id, workflow_id, 1, 'started' from enrollments;
 insert into client_closed_days (client_id, label, starts_on, ends_on) select id, 'Closed', '2026-12-25', '2026-12-25' from clients;
+-- a bulk add (Task 77; written by enrollment_job_create and enrollment_job_cancel only)
+insert into enrollment_jobs (client_id, workflow_id, selection_label, total, start_at) select client_id, id, 'List', 1, now() from workflows;
 -- messaging (Task 5): a message per contact and a connection (written by the engine only), and the sending rules per client
 insert into messages (client_id, contact_id, channel, direction, purpose, status, body) select client_id, id, 'sms', 'out', 'transactional', 'sent', 'Hi' from contacts;
 insert into connections (client_id, provider) select id, 'google' from clients;
@@ -430,7 +432,7 @@ select is(
               when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'audit_log', 'client_grants',
                                  'vault_documents', 'vault_values', 'vault_access_log', 'authorizations', 'submissions', 'deal_fees', 'commissions',
                                  'commission_events', 'client_fee_defaults', 'client_plans', 'usage_counters', 'workflow_versions', 'enrollments', 'step_runs',
-                                 'enrollment_events', 'messages', 'connections') then 'SELECT'
+                                 'enrollment_events', 'messages', 'connections', 'enrollment_jobs') then 'SELECT'
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows',
                                  'messaging_settings')

@@ -1,5 +1,5 @@
 import { AppLink } from "@/components/app-link";
-import { FindRuns, RunTable } from "@/components/run-log";
+import { BulkAdds, FindRuns, RunTable } from "@/components/run-log";
 import { StatusBadge } from "@/components/status-badge";
 import { SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
@@ -199,6 +199,8 @@ export default async function RunLogPage({ params, searchParams }: PageProps<"/c
           )}
         </section>
       )}
+
+      <BulkAdds rows={data.bulk} canManage={data.canManage} />
 
       {data.setAside.length > 0 && (
         <section id="set-aside" aria-labelledby="set-aside-title" className="card flex min-w-0 scroll-mt-12 flex-col gap-2 p-5">

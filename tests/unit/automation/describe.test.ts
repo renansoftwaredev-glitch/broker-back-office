@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import {
-  atTime, deliveryWords, describeEvent, duration, failureTitle, type LogContext, type LogEvent, REASON_TEXT, reasonText, runStatus, startReason, stepLabel, stepName, triggerSummary,
+  atTime, bulkState, deliveryWords, describeEvent, duration, failureTitle, type LogContext, type LogEvent, REASON_TEXT, reasonText, runStatus, startReason, stepLabel, stepName, triggerSummary,
 } from "@/lib/automation/describe";
 
 const ctx: LogContext = { stepLabel: (id) => (id === "n_mail01" ? "Thanks for your request" : "Call them"), zone: "America/Chicago" };
@@ -98,6 +98,26 @@ describe("startReason", () => {
     expect(startReason({ trigger_id: "t_manual01", started_by: "u1", test: false }, def, names)).toBe("Started by hand by owner@example.com");
     expect(startReason({ trigger_id: null, started_by: "u1", test: true }, def, names)).toBe("Test run");
     expect(startReason({ trigger_id: "t_gone0001", started_by: null, test: false }, null, names)).toBe("Started by a trigger");
+  });
+  test("a bulk add names the person and the list (Task 77)", () => {
+    const lists = (id: number) => (id === 7 ? "Last year" : undefined);
+    expect(startReason({ trigger_id: "t_manual01", started_by: "u1", test: false, job_id: 7 }, def, names, lists)).toBe("Added in bulk by owner@example.com (Last year)");
+    // the person's account was removed since (started_by is set null with it), or they left the team
+    expect(startReason({ trigger_id: "t_manual01", started_by: null, test: false, job_id: 7 }, def, names, lists)).toBe("Added in bulk by a former team member (Last year)");
+    expect(startReason({ trigger_id: "t_manual01", started_by: "u9", test: false, job_id: 7 }, def, names, lists)).toBe("Added in bulk by a former team member (Last year)");
+    // a list the page did not read
+    expect(startReason({ trigger_id: "t_manual01", started_by: "u1", test: false, job_id: 8 }, def, names, lists)).toBe("Added in bulk by owner@example.com");
+    expect(startReason({ trigger_id: "t_manual01", started_by: "u1", test: false, job_id: null }, def, names, lists)).toBe("Started by hand by owner@example.com");
+  });
+  test("a bulk add's state: adding, done, cancelled, or stopped once the workflow is off or was turned on again after it (EN75)", () => {
+    const job = { created_at: "2026-10-11T10:00:00Z", cancelled_at: null, cancelled_contacts: 0 };
+    const on = { enabled: true, enabled_at: "2026-10-01T00:00:00Z" };
+    expect(bulkState(job, 3, on)).toEqual({ state: "Adding", stopped: false });
+    expect(bulkState(job, 0, on)).toEqual({ state: "Done", stopped: false });
+    expect(bulkState({ ...job, cancelled_at: "2026-10-11T11:00:00Z", cancelled_contacts: 3 }, 0, on)).toEqual({ state: "Cancelled: 3 not added", stopped: false });
+    expect(bulkState(job, 3, { enabled: false, enabled_at: on.enabled_at })).toEqual({ state: "Stopped: the workflow was turned off", stopped: true });
+    expect(bulkState(job, 3, { enabled: true, enabled_at: "2026-10-11T10:30:00Z" })).toEqual({ state: "Stopped: the workflow was turned off", stopped: true });
+    expect(bulkState(job, 0, { enabled: false, enabled_at: null })).toEqual({ state: "Done", stopped: false }); // nothing left to stop
   });
   test("a trigger's summary names its values in words", () => {
     expect(triggerSummary({ id: "t_stage001", kind: "opportunity.stage_entered", params: { stage_kind: "won" } })).toBe("Deal entered a stage: Won");

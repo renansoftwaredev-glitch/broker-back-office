@@ -157,6 +157,14 @@ export class Fixture {
     return row!.n;
   }
 
+  /** Brings a bulk add's waiting events `minutes` nearer (engine Task 77), as if that much time had passed: the matcher starts an event
+   *  only once its not_before is past. */
+  advanceBulkAdd(jobId: number, minutes: number): void {
+    superuserQuery(`with moved as (update private.automation_events set not_before = not_before - interval '${Number(minutes)} minutes'
+                                   where source = 'job:${Number(jobId)}' and processed_at is null returning 1)
+                    select count(*)::int as n from moved`);
+  }
+
   async jobRow(id: number): Promise<Tables<"sync_jobs">> {
     return ok(await this.admin.from("sync_jobs").select("*").eq("id", id).single(), "read a job");
   }

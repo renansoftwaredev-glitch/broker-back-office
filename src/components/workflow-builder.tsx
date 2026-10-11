@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
+import { BulkAdd } from "@/components/bulk-add";
 import {
   addButtonId, type Builder, BuilderContext, CardError, cardId, editList, editNode, FilterRows, type ListRef, moveId, NumberField, ParamFields, paramsOf, readList, StepList,
 } from "@/components/step-card";
@@ -302,6 +303,8 @@ function Editor({ clientId, data, initial }: { clientId: number; data: Data; ini
           </div>
           <p aria-live="polite" className="min-h-5 text-sm font-medium">{published}</p>
         </section>
+
+        <BulkAdd workflowId={workflow.id} lists={data.bulk.lists} startable={data.bulk.startable} canManage={canManage} zone={client.timezone} />
 
         <TestRunPanel clientId={clientId} workflowId={workflow.id} enqueue={enqueue} />
 

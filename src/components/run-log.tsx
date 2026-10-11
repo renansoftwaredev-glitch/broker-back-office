@@ -1,15 +1,15 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
 import { AppLink } from "@/components/app-link";
 import { StatusBadge } from "@/components/status-badge";
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/workflow-list";
-import { findContactRuns, removeRuns, retryRuns, skipRuns } from "@/lib/actions/workflows";
-import type { RunRow } from "@/lib/automation/load";
-import { formatDateTime } from "@/lib/format";
+import { cancelBulkAdd, findContactRuns, removeRuns, retryRuns, skipRuns } from "@/lib/actions/workflows";
+import type { BulkRow, RunRow } from "@/lib/automation/load";
+import { formatCount, formatDateTime } from "@/lib/format";
 
 // The run log's table (engine Task 14). Owners and admins select runs (or every run on the page) and Retry, Skip this step or Remove
 // them, each after one question that states the count; the result is announced and takes focus. Everyone opens a run's timeline from
@@ -243,6 +243,113 @@ export function FindRuns({ workflowId, labels, zone, link }: { workflowId: numbe
             </ul>
           ))}
       </div>
+    </section>
+  );
+}
+
+// "Bulk adds" (Task 77): each bulk add of this workflow, newest first, with its list, how many it started, skipped and still holds, when
+// the next batch starts and where it stands. Owners and admins cancel the batches still waiting with one click and one confirmation; the
+// result is announced and takes focus.
+export function BulkAdds({ rows, canManage }: { rows: BulkRow[]; canManage: boolean }) {
+  const router = useRouter();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const noticeRef = useRef<HTMLParagraphElement>(null);
+  const [chosen, setChosen] = useState<BulkRow | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
+  const [pending, startTransition] = useTransition();
+  useEffect(() => {
+    if (notice) noticeRef.current?.focus();
+  }, [notice]);
+  const contacts = (n: number) => `${formatCount(n)} ${n === 1 ? "contact" : "contacts"}`;
+
+  function confirm() {
+    if (!chosen || pending) return;
+    setError(null);
+    setNotice(""); // so the same sentence a second time is announced again and takes focus
+    startTransition(async () => {
+      const result = await cancelBulkAdd({ id: chosen.id }).catch(() => ({ ok: false as const, error: OFFLINE }));
+      if (!result.ok) return setError(result.error);
+      dialog.current?.close();
+      setNotice(`${contacts(result.data.count)} will not be added.`);
+      router.refresh();
+    });
+  }
+
+  if (rows.length === 0) return null;
+  return (
+    <section aria-labelledby="bulk-adds-title" className="flex min-w-0 flex-col gap-3">
+      <h2 id="bulk-adds-title" className="section-title">
+        Bulk adds
+      </h2>
+      <p className="meta">
+        Skipped: already in this workflow, or could not start (the workflow was turned off, or the contact was deleted). Turning the workflow
+        off stops the batches still waiting.
+      </p>
+      <p ref={noticeRef} tabIndex={-1} aria-live="polite" className="min-h-5 text-sm font-medium outline-offset-2">
+        {notice}
+      </p>
+      {/* focusable: once nothing is left to cancel, the table has no control a keyboard could scroll it with */}
+      <div tabIndex={0} className="card relative overflow-x-auto">
+        <table className="data-table">
+          <caption className="sr-only">Bulk adds</caption>
+          <thead>
+            <tr>
+              <th scope="col">List</th>
+              <th scope="col">Contacts</th>
+              <th scope="col">Started</th>
+              <th scope="col">Skipped</th>
+              <th scope="col">Waiting</th>
+              <th scope="col">Next batch</th>
+              <th scope="col">Status</th>
+              {canManage && (
+                <th scope="col">
+                  <span className="sr-only">Actions</span>
+                </th>
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.id}>
+                <th scope="row" className="min-w-48 font-normal [overflow-wrap:anywhere]">
+                  {row.label}
+                </th>
+                <td className="tabular-nums">{formatCount(row.total)}</td>
+                <td className="tabular-nums">{formatCount(row.started)}</td>
+                <td className="tabular-nums">{formatCount(row.skipped)}</td>
+                <td className="tabular-nums">{formatCount(row.waiting)}</td>
+                <td className="whitespace-nowrap">{row.next}</td>
+                <td className="min-w-48">{row.state}</td>
+                {canManage && (
+                  <td>
+                    {row.canCancel && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={pending}
+                        onClick={() => {
+                          setChosen(row);
+                          setError(null);
+                          dialog.current?.showModal();
+                        }}
+                      >
+                        Cancel the rest<span className="sr-only"> of {row.label}</span>
+                      </Button>
+                    )}
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {canManage && (
+        <ConfirmDialog dialogRef={dialog} title={chosen ? `Cancel the rest of ${chosen.label}?` : ""} confirmLabel="Yes, cancel the rest" busy={pending} error={error} onConfirm={confirm}>
+          <p>{chosen ? `${contacts(chosen.waiting)} waiting for their batch will not be added. Runs already started go on.` : ""}</p>
+        </ConfirmDialog>
+      )}
     </section>
   );
 }

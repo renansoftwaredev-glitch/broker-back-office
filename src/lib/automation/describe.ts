@@ -227,16 +227,40 @@ export function recurringWords(w: { weekdays?: number[]; month_days?: number[]; 
   return `the next ${days} at ${time} (${zone === "business" ? "business's" : "contact's"} time zone)`;
 }
 
-/** Why a run started. Task 77 adds "Added in bulk by <name> (<list>)". */
+/** A person who started something and is no longer on the team, or whose account is gone. */
+export const FORMER_MEMBER = "a former team member";
+
+/** Why a run started: a test, a bulk add ("Added in bulk by <name> (<list>)", Task 77; `jobLabel` gives a job's list by its id), a person
+ *  by hand, or a trigger. A bulk add whose person's account is gone (started_by set null with it) still says it was a person. */
 export function startReason(
-  run: { trigger_id: string | null; started_by: string | null; test: boolean },
+  run: { trigger_id: string | null; started_by: string | null; test: boolean; job_id?: number | null },
   def: Pick<WorkflowDefinition, "triggers"> | null,
   memberName: (userId: string) => string,
+  jobLabel: (jobId: number) => string | undefined = () => undefined,
 ): string {
   if (run.test) return "Test run";
+  if (run.job_id != null) {
+    const label = jobLabel(run.job_id);
+    return `Added in bulk by ${run.started_by ? memberName(run.started_by) : FORMER_MEMBER}${label ? ` (${label})` : ""}`;
+  }
   if (run.started_by) return `Started by hand by ${memberName(run.started_by)}`;
   const trigger = run.trigger_id ? def?.triggers.find((t) => t.id === run.trigger_id) : undefined;
   return trigger ? `Started when: ${triggerSummary(trigger)}` : "Started by a trigger";
+}
+
+/** Where a bulk add stands (Task 77), in words. EN75: once the workflow is off, or was turned on again after the add was made, none of the
+ *  batches still waiting will start (each is skipped as it comes due), so the list says so instead of showing them as waiting forever. */
+export function bulkState(
+  job: { created_at: string; cancelled_at: string | null; cancelled_contacts: number },
+  pending: number,
+  workflow: { enabled: boolean; enabled_at: string | null },
+): { state: string; stopped: boolean } {
+  if (job.cancelled_at !== null) return { state: `Cancelled: ${job.cancelled_contacts} not added`, stopped: false };
+  if (pending === 0) return { state: "Done", stopped: false };
+  if (!workflow.enabled || (workflow.enabled_at !== null && Date.parse(workflow.enabled_at) > Date.parse(job.created_at))) {
+    return { state: "Stopped: the workflow was turned off", stopped: true };
+  }
+  return { state: "Adding", stopped: false };
 }
 
 /** A run's status in words. */

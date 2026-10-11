@@ -14,7 +14,10 @@ import { describeNames } from "@/lib/automation/registry";
 import { type GateDecision, simulateRun, type TestStep } from "@/lib/automation/test-run";
 import { STATUS_ONLY_REFUSED } from "@/lib/connectors/webhooks/spec";
 import { contactName } from "@/lib/format";
-import { attempt, begin, CODE_MESSAGES, dbFailure, fail, recordId, requireClientAdmin, requiredText, type Supabase, writtenId } from "./common";
+import { describeFilter } from "@/lib/packs/describe";
+import { segmentFilterSchema } from "@/lib/segments/schema";
+import { wallClockToIso } from "@/lib/time";
+import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId, requireClientAdmin, requiredText, type Supabase, writtenId } from "./common";
 import type { ActionResult } from "./result";
 
 // The Workflows list and builder (engine Task 13). Any member who reaches the client creates workflows and saves drafts (row-level
@@ -373,6 +376,128 @@ export async function startManualRun(input: { workflow_id: number; contact_id: n
     const { data: id, error } = await supabase.rpc("enrollment_start_manual", { p_workflow_id: data.workflow_id, p_contact_id: data.contact_id });
     if (error) throw dbFailure(error, "start the workflow");
     return { ok: true, data: { id } };
+  });
+}
+
+// ---------------------------------------------------------------- adding contacts in bulk (Task 77)
+
+const BULK_LIMIT = 10_000; // [A] enrollment_jobs.total
+const LABEL_MAX = 100; // enrollment_jobs.selection_label
+const YEAR_MS = 365 * 86_400_000;
+const UNIT_MINUTES = { minutes: 1, hours: 60, days: 1_440 } as const;
+
+// A saved list of the client, everyone who matches contact conditions (the contact list's own rules), or chosen contacts. It travels in the
+// request body only, never in an address.
+const bulkSelection = z.union([
+  z.strictObject({ segment_id: recordId("Choose a saved list") }),
+  z.strictObject({ filter: segmentFilterSchema }),
+  z.strictObject({ ids: z.array(recordId("Choose a contact")).min(1, "Choose at least one contact").max(BULK_LIMIT, CODE_MESSAGES.WF005!) }),
+]);
+export type BulkSelection = z.input<typeof bulkSelection>;
+export type BulkPreview = { total: number; already_in: number; no_marketing_sms: number; no_marketing_email: number };
+
+const BATCH_SIZE = "Use 1 to 1,000 contacts per batch.";
+const TOO_CLOSE = "Leave at least 5 minutes between batches.";
+// "Spread out": `size` contacts every `every` minutes, hours or days, from 5 minutes to 7 days apart (enrollment_jobs' checks)
+const bulkBatch = z
+  .object({
+    size: z.int(BATCH_SIZE).min(1, BATCH_SIZE).max(1_000, BATCH_SIZE),
+    every: z.int("Enter a whole number.").positive(TOO_CLOSE),
+    unit: z.enum(["minutes", "hours", "days"]),
+  })
+  .check((ctx) => {
+    const minutes = ctx.value.every * UNIT_MINUTES[ctx.value.unit];
+    if (minutes < 5) ctx.issues.push({ code: "custom", message: TOO_CLOSE, input: ctx.value, path: ["every"] });
+    if (minutes > 10_080) ctx.issues.push({ code: "custom", message: "Leave 7 days or less between batches.", input: ctx.value, path: ["every"] });
+  });
+export type BulkBatch = z.input<typeof bulkBatch>;
+// what <input type="datetime-local"> holds: a wall-clock time, read in the client's zone on the server
+const wallClock = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "Enter a date and time.");
+
+const clipLabel = (text: string) => {
+  const chars = Array.from(text.trim()); // the database counts characters, not UTF-16 units
+  return chars.length > LABEL_MAX ? `${chars.slice(0, LABEL_MAX - 1).join("")}…` : chars.join("");
+};
+
+// The words the run log shows for a selection: the saved list's name, the conditions, or how many contacts were chosen. Never contact data.
+async function selectionLabel(supabase: Supabase, clientId: number, selection: z.output<typeof bulkSelection>): Promise<string> {
+  if ("segment_id" in selection) {
+    const { data, error } = await supabase.from("segments").select("name").eq("client_id", clientId).eq("id", selection.segment_id).maybeSingle();
+    if (error) throw dbFailure(error, "load the saved list");
+    if (!data) throw fail("That saved list no longer exists.");
+    return clipLabel(data.name) || "A saved list";
+  }
+  if ("filter" in selection) {
+    const { data, error } = await supabase.from("field_definitions").select("key, label").eq("client_id", clientId).eq("object", "contact");
+    if (error) throw dbFailure(error, "load the custom fields");
+    return clipLabel(`Everyone who matches: ${describeFilter(selection.filter, new Map((data ?? []).map((f) => [f.key, f.label])))}`);
+  }
+  return `${selection.ids.length} chosen ${selection.ids.length === 1 ? "contact" : "contacts"}`;
+}
+
+// Any member who reaches the client: who the selection holds, who is already in this workflow (re-entry skips them), and who has not
+// agreed to marketing texts or emails (the send gate holds those messages; the preview only says so).
+export async function previewBulkAdd(input: { workflow_id: number; selection: BulkSelection }): Promise<ActionResult<BulkPreview>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(z.object({ workflow_id: workflowId, selection: bulkSelection }), input);
+    const { data: rows, error } = await supabase.rpc("enrollment_job_preview", { p_workflow_id: data.workflow_id, p_selection: data.selection as Json });
+    if (error) throw dbFailure(error, "count the contacts");
+    const row = rows?.[0];
+    if (!row) throw fail("Could not count the contacts. Please try again.");
+    return { ok: true, data: row };
+  });
+}
+
+// Owners and admins (requireClientAdmin, then the definer again: CR007). Now (at null) or at a wall-clock time in the CLIENT's zone, never
+// the browser's (a time in a spring-forward gap moves on by the gap, as Task 74's waits do); all at once, or `batch.size` contacts every
+// `batch.every` minutes, hours or days. The database takes a snapshot of the selection and queues one start per contact (WF004, WF005,
+// WF006, WF008 refuse with nothing written).
+export async function startBulkAdd(input: {
+  workflow_id: number;
+  selection: BulkSelection;
+  at: string | null;
+  batch: BulkBatch | null;
+}): Promise<ActionResult<{ id: number; total: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(z.object({ workflow_id: workflowId, selection: bulkSelection, at: wallClock.nullable(), batch: bulkBatch.nullable() }), input);
+    const { data: workflow, error } = await supabase.from("workflows").select("client_id, clients(timezone)").eq("id", data.workflow_id).is("deleted_at", null).maybeSingle();
+    if (error) throw dbFailure(error, "load the workflow");
+    if (!workflow) throw fail(NOT_FOUND);
+    await requireClientAdmin(supabase, userId, workflow.client_id);
+    let startAt: string | null = null;
+    if (data.at !== null) {
+      startAt = wallClockToIso(data.at, workflow.clients?.timezone ?? "UTC");
+      if (!startAt) throw invalid({ at: "Enter a date and time." });
+      if (Date.parse(startAt) < Date.now() - 60_000) throw invalid({ at: "Pick a time that has not passed yet." });
+      if (Date.parse(startAt) > Date.now() + YEAR_MS) throw invalid({ at: "Pick a time within the next year." });
+    }
+    const selection = "ids" in data.selection ? { ids: [...new Set(data.selection.ids)] } : data.selection;
+    const { data: id, error: createError } = await supabase.rpc("enrollment_job_create", {
+      p_workflow_id: data.workflow_id,
+      p_selection: selection as Json,
+      p_selection_label: await selectionLabel(supabase, workflow.client_id, selection),
+      p_start_at: startAt as string,
+      p_batch_size: (data.batch?.size ?? null) as number,
+      p_every_minutes: (data.batch ? data.batch.every * UNIT_MINUTES[data.batch.unit] : null) as number,
+    });
+    if (createError) throw dbFailure(createError, "start the bulk add");
+    const { data: job, error: jobError } = await supabase.from("enrollment_jobs").select("total").eq("id", id).maybeSingle();
+    if (jobError) throw dbFailure(jobError, "load the bulk add");
+    return { ok: true, data: { id, total: job?.total ?? 0 } };
+  });
+}
+
+// Owners and admins: the contacts still waiting for their batch are not added; runs already started go on.
+export async function cancelBulkAdd(input: { id: number }): Promise<ActionResult<{ count: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(z.object({ id: recordId("Choose a bulk add") }), input);
+    const { data: job, error } = await supabase.from("enrollment_jobs").select("client_id").eq("id", data.id).maybeSingle();
+    if (error) throw dbFailure(error, "load the bulk add");
+    if (!job) throw fail("That bulk add was not found.");
+    await requireClientAdmin(supabase, userId, job.client_id);
+    const { data: count, error: cancelError } = await supabase.rpc("enrollment_job_cancel", { p_job_id: data.id });
+    if (cancelError) throw dbFailure(cancelError, "cancel the rest");
+    return { ok: true, data: { count } };
   });
 }
 

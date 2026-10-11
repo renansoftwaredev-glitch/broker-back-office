@@ -11,8 +11,8 @@ import { CODE_MESSAGES, dbFailure } from "@/lib/actions/common";
 import { parseDefinition } from "@/lib/automation/definition";
 import { splitPath, splitSeed } from "@/lib/automation/split";
 import {
-  createDraftWorkflow, createWorkflow, duplicateWorkflow, findContactRuns, moveRunsToCurrent, publishWorkflow, removeRuns, restoreWorkflowVersion, retryRuns, runWorkflowTest, saveWorkflowDraft, setWorkflowEnabled, skipRuns,
-  startManualRun,
+  cancelBulkAdd, createDraftWorkflow, createWorkflow, duplicateWorkflow, findContactRuns, moveRunsToCurrent, previewBulkAdd, publishWorkflow, removeRuns, restoreWorkflowVersion, retryRuns, runWorkflowTest,
+  saveWorkflowDraft, setWorkflowEnabled, skipRuns, startBulkAdd, startManualRun,
 } from "@/lib/actions/workflows";
 import { fake } from "./fake-supabase";
 
@@ -553,4 +553,121 @@ test("Duplicate copies a draft with an unfinished step, and the copy cannot be p
     fieldErrors: { n_task0001: "Enter a title", n_task0002: "Enter a title" },
   });
   expect(fake.all("rpc.workflow_publish")).toEqual([]);
+});
+
+// ---- Task 77: adding contacts in bulk
+
+// What startBulkAdd reads first: the workflow's client and its zone, then the caller's role (requireClientAdmin).
+function bulkReads(role = "owner") {
+  fake.ok("workflows.select", { client_id: 7, clients: { timezone: "America/Chicago" } });
+  fake.ok("clients.select", { agency_id: 1 });
+  fake.ok("agency_members.select", { role });
+  fake.ok("segments.select", { name: "Last year" });
+  fake.ok("rpc.enrollment_job_create", 42);
+  fake.ok("enrollment_jobs.select", { total: 312 });
+}
+const NOW_77 = new Date("2026-10-11T12:00:00Z");
+async function at(now: Date, run: () => Promise<void>) {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(now);
+  try {
+    await run();
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+test("a bulk add at a set time reads it in the client's zone, a time in the spring-forward gap moving on, and spreads 50 a day", async () => {
+  await at(NOW_77, async () => {
+    bulkReads();
+    // 2:30 AM on 2027-03-14 never happens in Chicago (clocks go from 2:00 to 3:00): it moves on by the gap, to 3:30 CDT (Task 74's rule)
+    expect(await startBulkAdd({ workflow_id: 5, selection: { segment_id: 3 }, at: "2027-03-14T02:30", batch: { size: 50, every: 1, unit: "days" } })).toEqual({
+      ok: true,
+      data: { id: 42, total: 312 },
+    });
+    expect(fake.one("rpc.enrollment_job_create").payload).toEqual({
+      p_workflow_id: 5,
+      p_selection: { segment_id: 3 },
+      p_selection_label: "Last year",
+      p_start_at: "2027-03-14T08:30:00.000Z",
+      p_batch_size: 50,
+      p_every_minutes: 1440,
+    });
+    // now, all at once: no time and no batches go to the database
+    fake.reset();
+    bulkReads();
+    expect(await startBulkAdd({ workflow_id: 5, selection: { segment_id: 3 }, at: null, batch: null })).toMatchObject({ ok: true });
+    expect(fake.one("rpc.enrollment_job_create").payload).toMatchObject({ p_start_at: null, p_batch_size: null, p_every_minutes: null });
+  });
+});
+
+test("a filter is named by its conditions, and chosen contacts by their count", async () => {
+  bulkReads();
+  fake.ok("field_definitions.select", [{ key: "plan", label: "Service plan" }]);
+  const filter = { all: [{ field: "tags", op: "contains" as const, value: "vip" }, { field: "custom.plan", op: "eq" as const, value: "Gold" }] };
+  expect(await startBulkAdd({ workflow_id: 5, selection: { filter }, at: null, batch: null })).toMatchObject({ ok: true });
+  expect(fake.one("rpc.enrollment_job_create").payload).toMatchObject({ p_selection: { filter }, p_selection_label: "Everyone who matches: Tags include vip and Service plan is Gold" });
+  fake.reset();
+  bulkReads();
+  expect(await startBulkAdd({ workflow_id: 5, selection: { ids: [3, 4, 3] }, at: null, batch: null })).toMatchObject({ ok: true });
+  expect(fake.one("rpc.enrollment_job_create").payload).toMatchObject({ p_selection: { ids: [3, 4] }, p_selection_label: "2 chosen contacts" });
+});
+
+test("a bulk add refuses a past or far time and a gap outside 5 minutes to 7 days at the field, and staff, before the database", async () => {
+  await at(NOW_77, async () => {
+    const refusals: [Parameters<typeof startBulkAdd>[0], Record<string, string>][] = [
+      [{ workflow_id: 5, selection: { segment_id: 3 }, at: "2026-10-11T06:58", batch: null }, { at: "Pick a time that has not passed yet." }], // 11:58 UTC
+      [{ workflow_id: 5, selection: { segment_id: 3 }, at: "2027-10-12T09:00", batch: null }, { at: "Pick a time within the next year." }],
+      [{ workflow_id: 5, selection: { segment_id: 3 }, at: "2026-02-30T09:00", batch: null }, { at: "Enter a date and time." }],
+      [{ workflow_id: 5, selection: { segment_id: 3 }, at: null, batch: { size: 50, every: 4, unit: "minutes" } }, { "batch.every": "Leave at least 5 minutes between batches." }],
+      [{ workflow_id: 5, selection: { segment_id: 3 }, at: null, batch: { size: 50, every: 8, unit: "days" } }, { "batch.every": "Leave 7 days or less between batches." }],
+      [{ workflow_id: 5, selection: { segment_id: 3 }, at: null, batch: { size: 1001, every: 1, unit: "days" } }, { "batch.size": "Use 1 to 1,000 contacts per batch." }],
+    ];
+    for (const [input, fieldErrors] of refusals) {
+      fake.reset();
+      bulkReads();
+      expect(await startBulkAdd(input)).toMatchObject({ ok: false, fieldErrors });
+      expect(fake.all("rpc.enrollment_job_create")).toEqual([]);
+    }
+    fake.reset();
+    bulkReads("staff");
+    expect(await startBulkAdd({ workflow_id: 5, selection: { segment_id: 3 }, at: null, batch: null })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+    expect(fake.all("rpc.enrollment_job_create")).toEqual([]);
+  });
+});
+
+test("the database's refusals of a bulk add read in plain words", async () => {
+  for (const [code, words] of [
+    ["WF004", "This workflow cannot be started by hand."],
+    ["WF005", "Pick 10,000 contacts or fewer."],
+    ["WF006", "The last batch would start more than a year from now. Use bigger batches or a shorter gap."],
+    ["WF008", "No contacts match, so nothing was started."],
+    ["CR007", "Only owners and admins can do this."],
+  ]) {
+    fake.reset();
+    bulkReads();
+    fake.fail("rpc.enrollment_job_create", failure(code!));
+    expect(await startBulkAdd({ workflow_id: 5, selection: { segment_id: 3 }, at: null, batch: null })).toEqual({ ok: false, error: words });
+  }
+});
+
+test("the preview sends the selection in the request body, and Cancel the rest is for owners and admins", async () => {
+  fake.ok("rpc.enrollment_job_preview", [{ total: 312, already_in: 40, no_marketing_sms: 25, no_marketing_email: 30 }]);
+  expect(await previewBulkAdd({ workflow_id: 5, selection: { segment_id: 3 } })).toEqual({ ok: true, data: { total: 312, already_in: 40, no_marketing_sms: 25, no_marketing_email: 30 } });
+  expect(fake.one("rpc.enrollment_job_preview").payload).toEqual({ p_workflow_id: 5, p_selection: { segment_id: 3 } });
+  expect(await previewBulkAdd({ workflow_id: 5, selection: { segment_id: 3, ids: [1] } as never })).toMatchObject({ ok: false });
+
+  fake.reset();
+  fake.ok("enrollment_jobs.select", { client_id: 7 });
+  fake.ok("clients.select", { agency_id: 1 });
+  fake.ok("agency_members.select", { role: "admin" });
+  fake.ok("rpc.enrollment_job_cancel", 3);
+  expect(await cancelBulkAdd({ id: 42 })).toEqual({ ok: true, data: { count: 3 } });
+  expect(fake.one("rpc.enrollment_job_cancel").payload).toEqual({ p_job_id: 42 });
+  fake.reset();
+  fake.ok("enrollment_jobs.select", { client_id: 7 });
+  fake.ok("clients.select", { agency_id: 1 });
+  fake.ok("agency_members.select", { role: "staff" });
+  expect(await cancelBulkAdd({ id: 42 })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+  expect(fake.all("rpc.enrollment_job_cancel")).toEqual([]);
 });

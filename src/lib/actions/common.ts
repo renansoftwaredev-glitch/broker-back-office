@@ -64,6 +64,10 @@ export const CODE_MESSAGES: Record<string, string> = {
   WF002: "This workflow cannot be published as it is. Check its triggers and its settings.",
   WF003: "Publish the workflow before turning it on.",
   WF004: "This workflow cannot be started by hand.",
+  // adding contacts in bulk (engine Task 77; WF006 is ruling EN76)
+  WF005: "Pick 10,000 contacts or fewer.",
+  WF006: "The last batch would start more than a year from now. Use bigger batches or a shorter gap.",
+  WF008: "No contacts match, so nothing was started.",
   WF007: "Restore this workflow before turning it on.",
   // the send gate's block for a text to a contact with no phone number (engine Task 5)
   NO_PHONE: "This contact has no phone number, so no text can go to them.",

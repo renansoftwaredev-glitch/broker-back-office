@@ -3,7 +3,8 @@ import { expect, type Page, test } from "@playwright/test";
 import { splitPath, splitSeed } from "../../src/lib/automation/split";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
 import {
-  addContact, createClientAsAdmin, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, matchEvents, seedFailedRuns, seedSplitLines, seedStepResults, seedWorkflowRuns, tagContact,
+  addContact, createClientAsAdmin, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, matchEvents, seedBulkList, seedFailedRuns, seedLiveRun, seedPublishedWorkflow,
+  seedSplitLines, seedStepResults, seedWorkflowRuns, tagContact,
 } from "./users";
 
 // The Workflows list and builder (engine Task 13). This spec's own owner and staff member (each with a TOTP factor of their own) join the
@@ -911,6 +912,85 @@ test.describe.serial("workflows", () => {
     await expect(card.getByText("Add 6 months to Last service", { exact: true })).toBeVisible();
     await page.setViewportSize({ width: 375, height: 812 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await axe(page);
+  });
+
+  // Task 77: "send last year's customers the review request, 2 a day": an owner picks the saved list, reads who will be skipped and who
+  // has not agreed to marketing texts before anything starts, spreads them out in one form, and later cancels the batches still waiting
+  // with one click and one confirmation. The list never goes in an address.
+  let reviewId = 0;
+  test("an owner adds a saved list in batches, sees the preview, and cancels the rest", async ({ page }) => {
+    reviewId = await seedPublishedWorkflow(clientId, "Review request", { enabled: true, trigger: "manual" });
+    const offId = await seedPublishedWorkflow(clientId, "Not by hand");
+    const list = await seedBulkList(clientId, "Last year's customers", 5, 2);
+    await seedLiveRun(reviewId, list[0]!);
+    await loginWithMfa(page, owner);
+
+    // a workflow nobody can be added to by hand says what to do first
+    await open(page, `/clients/${clientId}/workflows/${offId}`);
+    await expect(page.getByRole("region", { name: "Add contacts" }).getByText("Add the 'Started from a contact' trigger and turn the workflow on first.", { exact: true })).toBeVisible();
+
+    await open(page, `/clients/${clientId}/workflows/${reviewId}`);
+    const add = page.getByRole("region", { name: "Add contacts" });
+    // everyone who matches a condition nobody meets: Start says why in words, and focus stays on Start
+    await add.getByLabel("Who").selectOption({ label: "Everyone who matches" });
+    const conditions = add.getByRole("group", { name: "Contacts who…" });
+    await conditions.getByRole("button", { name: "Add a condition" }).click();
+    await conditions.getByLabel("Value", { exact: true }).fill("nobody-has-this-tag");
+    await expect(add.getByText("No contacts match.", { exact: true })).toBeVisible();
+    await add.getByRole("button", { name: "Start", exact: true }).click();
+    await expect(add.getByRole("alert")).toHaveText("No contacts match, so nothing was started.");
+    await expect(add.getByRole("button", { name: "Start", exact: true })).toBeFocused();
+
+    await add.getByLabel("Who").selectOption({ label: "Last year's customers" });
+    await expect(add.getByText(
+      "5 contacts. 1 is already in this workflow and will be skipped. 3 have not agreed to marketing texts: their texts will not be sent. 5 have not agreed to marketing emails: their marketing emails will not be sent.",
+      { exact: true },
+    )).toBeVisible();
+    await expect(add.getByLabel("Now")).toBeChecked();
+    await add.getByLabel("Add them in batches").check();
+    await add.getByLabel("Contacts per batch").fill("2");
+    await add.getByLabel("Every", { exact: true }).fill("1");
+    await add.getByLabel("Minutes, hours or days").selectOption({ label: "days" });
+    await add.getByRole("button", { name: "Start", exact: true }).click();
+    await expect(add.getByText("Adding 5 contacts: 2 now, then 2 every 1 day. The run log shows how far it has got.", { exact: true })).toBeVisible();
+    expect(page.url()).not.toMatch(/segment|filter|ids/);
+
+    // the engine's next tick starts the first batch; the one already in is skipped
+    await matchEvents();
+    await page.getByRole("link", { name: "Run log" }).click();
+    await hydrated(page);
+    const bulk = page.getByRole("region", { name: "Bulk adds" });
+    const row = bulk.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Last year's customers" }) });
+    await expect(row.getByRole("cell")).toHaveText(["5", "1", "1", "3", /^[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2} [AP]M/, "Adding", "Cancel the rest of Last year's customers"]);
+    await expect(page.getByRole("row").filter({ hasText: "Last year's customers 2" }).getByRole("cell").nth(2)).toHaveText(
+      "Added in bulk by e2e-workflows-owner@example.com (Last year's customers)",
+    );
+
+    await row.getByRole("button", { name: "Cancel the rest of Last year's customers" }).click();
+    const dialog = page.getByRole("dialog", { name: "Cancel the rest of Last year's customers?" });
+    await expect(dialog.getByText("3 contacts waiting for their batch will not be added. Runs already started go on.", { exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "Yes, cancel the rest" }).click();
+    await expect(bulk.getByText("3 contacts will not be added.", { exact: true })).toBeFocused();
+    await expect(row.getByRole("cell")).toHaveText(["5", "1", "1", "0", "—", "Cancelled: 3 not added", ""]);
+    const text = await bulk.innerText();
+    expect(text).not.toMatch(/[a-z]+_[a-z_]+|[A-Z]{2,}_[A-Z_]+|WF00/);
+    await page.setViewportSize({ width: 375, height: 812 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await axe(page);
+  });
+
+  test("staff preview a bulk add and see the list, with no Start or Cancel", async ({ page }) => {
+    await loginWithMfa(page, staff);
+    await open(page, `/clients/${clientId}/workflows/${reviewId}`);
+    const add = page.getByRole("region", { name: "Add contacts" });
+    await add.getByLabel("Who").selectOption({ label: "Last year's customers" });
+    await expect(add.getByText(/^5 contacts\. 2 are already in this workflow/)).toBeVisible(); // the owner's first batch started one more
+    await expect(add.getByRole("button", { name: "Start" })).toHaveCount(0);
+    await expect(add.getByText("Only owners and admins start a bulk add.", { exact: true })).toBeVisible();
+    await open(page, `/clients/${clientId}/workflows/${reviewId}/runs`);
+    await expect(page.getByRole("region", { name: "Bulk adds" }).getByRole("rowheader", { name: "Last year's customers" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Cancel the rest/ })).toHaveCount(0);
     await axe(page);
   });
 });

@@ -8,7 +8,7 @@ import { addDays, wallClockToIso } from "@/lib/time";
 import { triggerSpec } from "./catalog";
 import { isStatusOnly } from "./content";
 import { parseDefinition, type WorkflowDefinition, walkNodes } from "./definition";
-import { describeEvent, reasonText, runStatus, startReason, stepLabel, stepName, triggerSummary } from "./describe";
+import { bulkState, describeEvent, FORMER_MEMBER, reasonText, runStatus, startReason, stepLabel, stepName, triggerSummary } from "./describe";
 import { connectionProviders, type NeedsStatus, placeholderGaps, type Sending, workflowNeeds } from "./needs";
 import type { PlaceholderContext } from "./placeholders";
 
@@ -153,10 +153,16 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
   const supabase = await createServerSupabase();
   const workflow =
     row(
-      await supabase.from("workflows").select("id, name, draft, updated_at, enabled, current_version_id").eq("client_id", clientId).eq("id", workflowId).is("deleted_at", null).maybeSingle(),
+      await supabase
+        .from("workflows")
+        .select("id, name, draft, updated_at, enabled, current_version_id, trigger_kinds")
+        .eq("client_id", clientId)
+        .eq("id", workflowId)
+        .is("deleted_at", null)
+        .maybeSingle(),
       "load the workflow",
     ) ?? notFound();
-  const [client, powers, versionRows, countRows, facts, pipelineRows, stageRows, fieldRows, team, workflowRows] = await Promise.all([
+  const [client, powers, versionRows, countRows, facts, pipelineRows, stageRows, fieldRows, team, workflowRows, listRows] = await Promise.all([
     getClient(clientId),
     getClientPowers(clientId),
     supabase.from("workflow_versions").select("id, version, published_at").eq("client_id", clientId).eq("workflow_id", workflowId).order("version", { ascending: false }),
@@ -167,6 +173,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
     supabase.from("field_definitions").select("object, key, label, type, options").eq("client_id", clientId).in("object", ["contact", "opportunity"]).order("position").order("id"),
     getClientTeam(clientId),
     supabase.from("workflows").select("id, key, name, enabled, trigger_kinds").eq("client_id", clientId).is("deleted_at", null).neq("id", workflowId).order("name").order("id"),
+    supabase.from("segments").select("id, name").eq("client_id", clientId).order("name").order("id"),
   ]);
   const versions = rows(versionRows, "load the versions");
   const stages = rows(stageRows, "load the stages");
@@ -199,6 +206,9 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
     olderRuns,
     client: { timezone: client.timezone, statusOnly: isStatusOnly(client.pack_key) },
     options,
+    // "Add contacts" (Task 77): the client's saved lists, and whether the live workflow takes contacts by hand (on, with a "Started from
+    // a contact" trigger, which only a contact workflow can publish); the database checks both again
+    bulk: { lists: rows(listRows, "load the saved lists"), startable: workflow.enabled && workflow.trigger_kinds.includes("manual") },
   };
 }
 
@@ -272,7 +282,7 @@ function stepNames(def: WorkflowDefinition | null) {
 }
 
 const TIMELINE_LINES = 300;
-const RUN_COLUMNS = "id, contact_id, status, node_id, version_id, trigger_id, started_by, test, next_run_at, error_code, started_at, updated_at";
+const RUN_COLUMNS = "id, contact_id, status, node_id, version_id, trigger_id, started_by, job_id, test, next_run_at, error_code, started_at, updated_at";
 type RunRecord = {
   id: number;
   contact_id: number | null;
@@ -281,6 +291,7 @@ type RunRecord = {
   version_id: number | null;
   trigger_id: string | null;
   started_by: string | null;
+  job_id: number | null;
   test: boolean;
   next_run_at: string | null;
   error_code: string | null;
@@ -291,6 +302,10 @@ type EventRecord = { id: number; kind: string; reason_code: string | null; detai
 
 export type RunRow = { id: number; contact: string; status: string; reason: string; step: string; nextAt: string; updated: string; started: string; test: boolean };
 export type LogLine = { id: number; when: string; text: string; by: string | null };
+// A bulk add in the run log (Task 77): its list, its counts (started + skipped + waiting + cancelled = contacts), the next batch's time
+// and where it stands, in words.
+export type BulkRow = { id: number; label: string; total: number; started: number; skipped: number; waiting: number; next: string; state: string; canCancel: boolean };
+const BULK_ROWS = 10;
 
 // One workflow's run log: its runs (newest first) or its step results, a run's timeline, the step choices and the events set aside.
 // Everything is read through row-level security as the member, and every name is joined in here, at render time.
@@ -298,21 +313,35 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
   const supabase = await createServerSupabase();
   const workflow =
     row(
-      await supabase.from("workflows").select("id, name, draft, enabled, current_version_id").eq("client_id", clientId).eq("id", workflowId).is("deleted_at", null).maybeSingle(),
+      await supabase
+        .from("workflows")
+        .select("id, name, draft, enabled, enabled_at, current_version_id")
+        .eq("client_id", clientId)
+        .eq("id", workflowId)
+        .is("deleted_at", null)
+        .maybeSingle(),
       "load the workflow",
     ) ?? notFound();
-  const [client, powers, team, versionRows, setAsideRows] = await Promise.all([
+  const [client, powers, team, versionRows, setAsideRows, jobRows] = await Promise.all([
     getClient(clientId),
     getClientPowers(clientId),
     getClientTeam(clientId),
     supabase.from("workflow_versions").select("id, version").eq("client_id", clientId).eq("workflow_id", workflowId).order("version", { ascending: false }),
     supabase.rpc("workflow_set_aside_events", { p_workflow_id: workflowId }),
+    supabase
+      .from("enrollment_jobs")
+      .select("id, selection_label, total, created_at, cancelled_at, cancelled_contacts")
+      .eq("client_id", clientId)
+      .eq("workflow_id", workflowId)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(BULK_ROWS),
   ]);
   const zone = client.timezone;
   const when = (iso: string) => formatDateTime(iso, zone);
   const versions = rows(versionRows, "load the versions");
   const emails = new Map(team.map((m) => [m.userId, m.email]));
-  const memberName = (id: string) => emails.get(id) || "a former team member";
+  const memberName = (id: string) => emails.get(id) || FORMER_MEMBER;
   const draft = draftOf(workflow.draft);
 
   // definitions, read once, of the versions the page names; a test run ran the draft (no version)
@@ -384,6 +413,19 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
 
   await readDefs([...runs.map((r) => r.version_id), open?.version_id, workflow.current_version_id, ...results.map((e) => versionIdOf(e.version))]);
 
+  // the bulk adds (Task 77): the newest ones with their progress, and the list of every bulk add a shown run came from
+  const jobs = rows(jobRows, "load the bulk adds");
+  const statuses = await Promise.all(
+    jobs.map(async (job) => rows(await supabase.rpc("enrollment_job_status", { p_job_id: job.id }), "load a bulk add's progress")[0] ?? { pending: 0, started: 0, skipped: 0, next_at: null }),
+  );
+  const labels = new Map(jobs.map((job) => [job.id, job.selection_label]));
+  const otherJobs = [...new Set([...runs, open].flatMap((r) => (r?.job_id != null && !labels.has(r.job_id) ? [r.job_id] : [])))];
+  if (otherJobs.length) {
+    for (const job of rows(await supabase.from("enrollment_jobs").select("id, selection_label").eq("client_id", clientId).in("id", otherJobs), "load the bulk adds")) {
+      labels.set(job.id, job.selection_label);
+    }
+  }
+
   // names and zones of the contacts, and the channel of the messages, the page shows
   const contactIds = [...new Set([...runs.map((r) => r.contact_id), open?.contact_id, ...resultRuns.values()].filter((id): id is number => typeof id === "number"))];
   const contactRows = contactIds.length
@@ -428,7 +470,7 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
       contact: nameOf(r.contact_id),
       // a test run is stored completed whatever it found; it never sent or changed anything
       status: r.test ? "Test finished: nothing was sent" : runStatus(r, now),
-      reason: startReason(r, def, memberName),
+      reason: startReason(r, def, memberName, (id) => labels.get(id)),
       step: ["active", "paused", "failed"].includes(r.status) ? stepNames(def).title(r.node_id) : "—",
       nextAt: r.status === "active" && r.next_run_at ? when(r.next_run_at) : "—",
       updated: when(r.updated_at),
@@ -443,6 +485,22 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
   return {
     workflow: { id: workflow.id, name: workflow.name, enabled: workflow.enabled },
     canManage: powers.admin,
+    // EN75: a workflow turned off, or off and on, since a bulk add was made starts none of its remaining batches; the list says so
+    bulk: jobs.map((job, i): BulkRow => {
+      const status = statuses[i]!;
+      const { state, stopped } = bulkState(job, status.pending, workflow);
+      return {
+        id: job.id,
+        label: job.selection_label,
+        total: job.total,
+        started: status.started,
+        skipped: status.skipped,
+        waiting: status.pending,
+        next: status.pending > 0 && !stopped && status.next_at ? when(status.next_at) : "—",
+        state,
+        canCancel: powers.admin && job.cancelled_at === null && status.pending > 0,
+      };
+    }),
     versions: versions.map((v) => v.version),
     total,
     runs: runs.map(runRow),

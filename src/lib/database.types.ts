@@ -679,6 +679,32 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"enrollment_jobs": {
+                  Row: {
+                    "batch_size": number | null,"cancelled_at": string | null,"cancelled_contacts": number,"client_id": number,"created_at": string,"created_by": string | null,"every_minutes": number | null,"id": number,"selection_label": string,"start_at": string,"total": number,"updated_at": string,"workflow_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "batch_size"?: number | null,"cancelled_at"?: string | null,"cancelled_contacts"?: number,"client_id": number,"created_at"?: string,"created_by"?: string | null,"every_minutes"?: number | null,"id"?: never,"selection_label": string,"start_at": string,"total": number,"updated_at"?: string,"workflow_id": number
+                  }
+                  Update: {
+                    "batch_size"?: number | null,"cancelled_at"?: string | null,"cancelled_contacts"?: number,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"every_minutes"?: number | null,"id"?: never,"selection_label"?: string,"start_at"?: string,"total"?: number,"updated_at"?: string,"workflow_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "enrollment_jobs_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "enrollment_jobs_client_id_workflow_id_fkey"
+      columns: ["client_id","workflow_id"]
+isOneToOne: false
+      referencedRelation: "workflows"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"enrollments": {
                   Row: {
                     "attempt": number,"caused_by_event_id": number | null,"client_id": number,"contact_id": number | null,"created_at": string,"ended_at": string | null,"error_code": string | null,"expired_leases": number,"first_failed_at": string | null,"goto_counts": NonNullable<Json>,"id": number,"job_id": number | null,"locked_until": string | null,"next_run_at": string | null,"node_id": string | null,"pause_pending": string | null,"reentry_pending": boolean,"reentry_trigger_id": string | null,"reentry_vars": Json | null,"started_at": string,"started_by": string | null,"status": string,"subject_id": number,"subject_type": string,"test": boolean,"trigger_id": string | null,"updated_at": string,"vars": NonNullable<Json>,"version_id": number | null,"visit_no": number,"wait": NonNullable<Json>,"workflow_id": number
@@ -1903,6 +1929,22 @@ isOneToOne: false
                            },
 "engine_stop":
 { Args: { "p_client_id": number,"p_detail": Json,"p_enrollment_id": number,"p_lock": string,"p_reason": string,"p_status": string }; Returns: boolean
+                           },
+"enrollment_job_cancel":
+{ Args: { "p_job_id": number }; Returns: number
+                           },
+"enrollment_job_create":
+{ Args: { "p_batch_size": number,"p_every_minutes": number,"p_selection": Json,"p_selection_label": string,"p_start_at": string,"p_workflow_id": number }; Returns: number
+                           },
+"enrollment_job_preview":
+{ Args: { "p_selection": Json,"p_workflow_id": number }; Returns: {
+              "already_in": number,"no_marketing_email": number,"no_marketing_sms": number,"total": number
+            }[]
+                           },
+"enrollment_job_status":
+{ Args: { "p_job_id": number }; Returns: {
+              "next_at": string,"pending": number,"skipped": number,"started": number
+            }[]
                            },
 "enrollment_remove":
 { Args: { "p_ids": (number)[] }; Returns: number
