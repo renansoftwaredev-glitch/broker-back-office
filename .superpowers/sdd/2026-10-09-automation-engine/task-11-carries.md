@@ -1,0 +1,15 @@
+# Task 11 carries (binding, on top of task-11-brief.md)
+
+Read `task-5-report.md`, `task-6-report.md`, `task-9-report.md` and `task-10-report.md` (with fix rounds) for exact names (`connection_secret_read`, `engine_event_add`, the matcher, `kickEngine`, `runEngine`). Re-create any SQL function you change from its NEWEST body.
+
+1. **One lead, one start (EN35 and EN39):** say in the report exactly which engine events one webhook delivery produces. `import_contacts` may also emit `contact.created` (unless it runs with `engine.bulk`); a speed-to-lead workflow must start ONCE per lead. If both `contact.created` and `lead.received` would fire for the same new contact, make sure a workflow triggered on either cannot double-start for the same delivery (the brief's `lead.received` is the intended trigger); test it.
+2. **kickEngine (Task 10 left it untested and uncalled):** this route is its first caller. Unit-test `kickEngine` (fires and forgets, never throws into the route, never delays the 200, no secret in logs).
+3. **Public endpoint hygiene:** every answer `Cache-Control: no-store`; 404 for unknown/disabled AND for a bad `publicId` shape (no difference in timing or body that reveals which); 401 writes nothing; logs carry codes only — never the body, a header value, a phone, an email or the secret. Keep the body cap BEFORE any parse.
+4. **Sensitive data (EF19, Task 5):** an SSN or card number anywhere in a mapped value is removed (`SENSITIVE_REMOVED`, no value); the raw body is never stored; event payload holds only `{ "match": { "source": "webhook", "endpoint_id": id } }`.
+5. **Staff refusals are CR007** (`require_client_admin`); aal2 after the admin check, as the brief says. The secret leaves the database only once, at create/rotate; audit rows hold ids only.
+6. **Ruling 53:** add the route file to the admin-client guard allow-list (`tests/unit/admin-client-guard.test.ts`) — it is the first `src/app/api/hooks/**` file.
+7. **Speed to lead (CW-2.2, Task 10 fix):** the route kicks the engine after the event is added; with the Task 10 drain loop a lead's first step runs in the same tick. An integration test: a delivery to a lead-source endpoint with an enabled speed-to-lead-style workflow (enabled before the delivery, EN39) starts exactly one run.
+8. **Demo events:** after any test that runs the matcher, run `npm run demo:reset` so the 289 demo events stay queued.
+9. Rules: dispatch-common.md. New migration only via `npx supabase migration new webhook_endpoints`; definers `search_path=''`; explicit grants; rls/schema/access fixtures; back-dated fixture clients; EN13.
+10. **Next.js 16:** read the route-handler guide under `node_modules/next/dist/docs/` (typed `RouteContext`, raw body) before writing the route (AGENTS.md).
+11. **Task 10 re-review nits (put in this task's migration):** re-create `private.engine_maintenance` from its newest body (`20261011002348_engine_cron_fixes.sql`) so the partition-drop block catches `deadlock_detected` as well as `lock_not_available`; restate the revokes for `enrollments_act` and `engine_maintenance` (dispatch rule: revokes restated on re-create). pgTAP permission checks still pass.
