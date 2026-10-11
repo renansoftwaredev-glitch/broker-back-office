@@ -165,7 +165,8 @@ describe("mapPayload", () => {
 
   test("with an evidence path, consent counts only on a positive answer there, and the evidence is the value sent (EN49, EN52b, EN58)", () => {
     const asked = mappingSchema.parse({ fields: { email: "email" }, consent: { sms: "marketing", email: "transactional", evidence_path: "agree" } });
-    const notGiven = [undefined, null, "", "  ", false, "false", "No", "off", "0", 0, "unchecked", "n", "declined", "Yes, text me about my quote", "I agree", 2, {}];
+    // a no-break space (or any space the database's btrim does not take) around a yes makes it not a yes, in both places
+    const notGiven = [undefined, null, "", "  ", false, "false", "No", "off", "0", 0, "unchecked", "n", "declined", "Yes, text me about my quote", "I agree", 2, {}, "\u00a0yes", "yes\u2003"];
     for (const agree of notGiven) {
       const result = mapPayload(asked, { email: "a@b.co", agree });
       expect(result.consent, String(agree)).toEqual([]);

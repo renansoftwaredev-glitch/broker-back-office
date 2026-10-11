@@ -111,8 +111,9 @@ export type Mapping = z.infer<typeof mappingSchema>;
 export type MappedConsent = { channel: "sms" | "email"; purpose: string; evidence: string };
 
 // What a form sends for a ticked box (EN52b). Anything else ("unchecked", "n", "declined", "false", a sentence) is no consent: an odd word
-// for yes reads as no, the safe side. webhook_delivery checks the same words again.
-const GIVEN = /^\s*(true|yes|on|1|checked|agreed?)\s*$/i;
+// for yes reads as no, the safe side. webhook_delivery checks the same words again, trimming the same whitespace (space, tab, CR, LF, FF,
+// VT): a no-break space or any other Unicode space is not trimmed by either, so it reads as no.
+const GIVEN = /^[ \t\r\n\f\v]*(true|yes|on|1|checked|agreed?)[ \t\r\n\f\v]*$/i;
 // The evidence kept is the value the form sent (EN58), redacted as message bodies are and cut to this length.
 const EVIDENCE_MAX = 500;
 

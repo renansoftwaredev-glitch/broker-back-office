@@ -1589,14 +1589,14 @@ isOneToOne: false
                   ]
                 },"webhook_endpoints": {
                   Row: {
-                    "auth_mode": string,"client_id": number,"created_at": string,"direction": string,"enabled": boolean,"field_list": (string)[],"header_name": string | null,"id": number,"id_path": string | null,"last_delivery_at": string | null,"last_status": number | null,"lead_source": boolean,"mapping": NonNullable<Json>,"name": string,"payload_key_path": string | null,"preset": string | null,"public_id": string | null,"updated_at": string,"url": string | null,"url_host": string | null,"vault_secret_name": string | null
+                    "auth_mode": string,"client_id": number,"created_at": string,"direction": string,"enabled": boolean,"field_list": (string)[],"header_name": string | null,"id": number,"id_path": string | null,"last_delivery_at": string | null,"last_status": number | null,"lead_source": boolean,"mapping": NonNullable<Json>,"name": string,"payload_key_path": string | null,"preset": string | null,"public_id": string | null,"updated_at": string,"url": string | null,"url_domain": string | null,"vault_secret_name": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "auth_mode"?: string,"client_id": number,"created_at"?: string,"direction": string,"enabled"?: boolean,"field_list"?: (string)[],"header_name"?: string | null,"id"?: never,"id_path"?: string | null,"last_delivery_at"?: string | null,"last_status"?: number | null,"lead_source"?: boolean,"mapping"?: NonNullable<Json>,"name": string,"payload_key_path"?: string | null,"preset"?: string | null,"public_id"?: string | null,"updated_at"?: string,"url"?: string | null,"url_host"?: never,"vault_secret_name"?: string | null
+                    "auth_mode"?: string,"client_id": number,"created_at"?: string,"direction": string,"enabled"?: boolean,"field_list"?: (string)[],"header_name"?: string | null,"id"?: never,"id_path"?: string | null,"last_delivery_at"?: string | null,"last_status"?: number | null,"lead_source"?: boolean,"mapping"?: NonNullable<Json>,"name": string,"payload_key_path"?: string | null,"preset"?: string | null,"public_id"?: string | null,"updated_at"?: string,"url"?: string | null,"url_domain"?: never,"vault_secret_name"?: string | null
                   }
                   Update: {
-                    "auth_mode"?: string,"client_id"?: number,"created_at"?: string,"direction"?: string,"enabled"?: boolean,"field_list"?: (string)[],"header_name"?: string | null,"id"?: never,"id_path"?: string | null,"last_delivery_at"?: string | null,"last_status"?: number | null,"lead_source"?: boolean,"mapping"?: NonNullable<Json>,"name"?: string,"payload_key_path"?: string | null,"preset"?: string | null,"public_id"?: string | null,"updated_at"?: string,"url"?: string | null,"url_host"?: never,"vault_secret_name"?: string | null
+                    "auth_mode"?: string,"client_id"?: number,"created_at"?: string,"direction"?: string,"enabled"?: boolean,"field_list"?: (string)[],"header_name"?: string | null,"id"?: never,"id_path"?: string | null,"last_delivery_at"?: string | null,"last_status"?: number | null,"lead_source"?: boolean,"mapping"?: NonNullable<Json>,"name"?: string,"payload_key_path"?: string | null,"preset"?: string | null,"public_id"?: string | null,"updated_at"?: string,"url"?: string | null,"url_domain"?: never,"vault_secret_name"?: string | null
                   }
                   Relationships: [
                     {

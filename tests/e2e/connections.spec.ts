@@ -96,6 +96,16 @@ test.describe.serial("connections", () => {
     await expect(page.getByText("Copy it now: it will not be shown again.")).toHaveCount(0);
     await expect(page.getByLabel("Secret", { exact: true })).toHaveCount(0);
     expect(await page.content()).not.toContain("whsec_");
+
+    // a mapping with no name, email or phone is refused, and says so beside the paths, which take focus
+    const edit = await expand(page, "Edit Website form");
+    for (const label of ["First name", "Last name", "Email", "Phone", "Source"]) await edit.getByLabel(label, { exact: true }).fill("");
+    await edit.getByRole("button", { name: "Save changes" }).click();
+    await expect(edit.getByRole("group", { name: "Where each value is" })).toContainText("Map at least a first name, last name, email or phone");
+    await expect(edit.getByLabel("First name", { exact: true })).toBeFocused();
+    await page.reload();
+    await hydrated(page);
+    await expect((await expand(page, "Edit Website form")).getByLabel("Email", { exact: true })).toHaveValue("email"); // nothing was saved
   });
 
   test("an owner adds an outbound webhook and makes a new secret for it", async ({ page }) => {
@@ -115,7 +125,7 @@ test.describe.serial("connections", () => {
 
     const card = page.getByRole("region", { name: "Zapier", exact: true });
     await expect(card).toContainText("Sends data");
-    await expect(card).toContainText("Sends tohooks.example.com");
+    await expect(card).toContainText("Sends toexample.com"); // the domain only (EN60)
     const edit = await expand(page, "Edit Zapier");
     await expect(edit.getByLabel("Address", { exact: true })).toHaveValue("https://hooks.example.com/catch/123/abc?team=x"); // the owner's to change
     await expect(edit.getByLabel("Contact email")).toBeChecked();
@@ -186,8 +196,8 @@ test.describe.serial("connections", () => {
     await expect(page.getByRole("list", { name: "Connections" }).getByRole("listitem")).toHaveCount(2);
     await expect(page.getByRole("region", { name: "Website form", exact: true })).toContainText("On");
     // an outbound address is a credential (EN59): staff see its host, never the address
-    await expect(page.getByRole("region", { name: "Zapier", exact: true })).toContainText("Sends tohooks.example.com");
-    expect(await page.content()).not.toMatch(/catch\/123|team=x/);
+    await expect(page.getByRole("region", { name: "Zapier", exact: true })).toContainText("Sends toexample.com");
+    expect(await page.content()).not.toMatch(/hooks\.example\.com|catch\/123|team=x/); // not the host (EN60), the path or the query
     await expect(page.getByRole("region", { name: "Sending rules" })).toContainText("9:00 AM to 8:00 PM, from 12:00 PM on Sundays, in the contact's time zone");
     await expect(page.getByRole("region", { name: "Workflows for this client" })).toContainText("Workflows run as usual.");
     await expect(page.getByRole("region", { name: "Links in messages" })).toContainText("Booking link");

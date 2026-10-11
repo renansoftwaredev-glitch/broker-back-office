@@ -21,7 +21,7 @@ export type EndpointRow = {
   name: string;
   direction: "in" | "out";
   address: string | null; // inbound: the address senders post to (null while APP_URL is not set)
-  host: string | null; // outbound: where it sends, by host only
+  host: string | null; // outbound: where it sends, by its domain only (EN60: a host name can hold a token)
   url: string | null; // outbound, owners and admins only: the full address, to edit
   enabled: boolean;
   lastDelivery: string;
@@ -376,8 +376,11 @@ function MappingForm({ endpoint: e, say }: { endpoint: EndpointRow; say: Say }) 
     router.refresh();
   }
 
+  // "Map at least a first name, last name, email or phone" belongs to the paths as a group: said in their fieldset, each path marked with it
+  const groupError = fieldErrors["mapping.fields"] ?? null;
+  const pathField = (key: string) => ({ ...field(key, `mapping.fields.${key}`), errorId: groupError ? `${p}paths-error` : undefined });
   const path = (key: "first_name" | "last_name" | "email" | "phone", label: string) => (
-    <TextField label={label} autoComplete="off" {...field(key, `mapping.fields.${key}`)} defaultValue={fields[key] ?? ""} />
+    <TextField label={label} autoComplete="off" {...pathField(key)} defaultValue={fields[key] ?? ""} />
   );
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
@@ -386,15 +389,16 @@ function MappingForm({ endpoint: e, say }: { endpoint: EndpointRow; say: Say }) 
         <input type="checkbox" name={`${p}leads`} defaultChecked={e.leadSource} className={box} />
         These are leads (they start “New lead” workflows)
       </label>
-      <fieldset className="flex min-w-0 flex-col gap-3">
+      <fieldset aria-describedby={groupError ? `${p}paths-error` : undefined} className="flex min-w-0 flex-col gap-3">
         <legend className="text-sm font-medium">Where each value is</legend>
+        <FormError id={`${p}paths-error`} message={groupError} />
         <p className="text-sm text-muted-foreground">The name of the value in what the sender posts, like email or contact.email. Leave one empty to skip it.</p>
         <div className="grid gap-3 sm:grid-cols-2">
           {path("first_name", "First name")}
           {path("last_name", "Last name")}
           {path("email", "Email")}
           {path("phone", "Phone")}
-          <TextField label="Source" autoComplete="off" {...field("source", "mapping.fields.source")} defaultValue={typeof fields.source === "string" ? fields.source : ""} />
+          <TextField label="Source" autoComplete="off" {...pathField("source")} defaultValue={typeof fields.source === "string" ? fields.source : ""} />
         </div>
       </fieldset>
       <fieldset className="flex min-w-0 flex-col gap-3">

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(25);
+select plan(26);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -67,7 +67,7 @@ select ok(not exists (select 1 from audit_log where coalesce(before::text, '') |
 set local role authenticated;
 set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select throws_ok($$select url from webhook_endpoints$$, '42501', null, 'staff cannot read an outbound URL');
-select is((select url_host from webhook_endpoints where id = (select e_out from fx)), 'evil.example.net', '... they read its host');
+select is((select url_domain from webhook_endpoints where id = (select e_out from fx)), 'example.net', '... they read its domain only (EN60)');
 select throws_ok($$select * from webhook_endpoint_urls((select a from fx))$$, 'CR007', null, '... and cannot read the URLs through the owners'' function');
 set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal1"}';
 select throws_ok($$select * from webhook_endpoint_urls((select a from fx))$$, '42501', null, 'an admin without MFA cannot either');
@@ -80,6 +80,9 @@ select lives_ok($$select webhook_endpoint_rotate((select e_out from fx))$$, 'an 
 reset role;
 select is((select string_agg(action, ' ' order by id) from audit_log where action in ('webhook.updated', 'webhook.rotated')),
   'webhook.updated webhook.updated webhook.rotated', '... which writes webhook.rotated and no webhook.updated row');
+-- EN60: a tool that puts its token in the host name (xxxx.m.pipedream.net) shows members the last two labels only
+update webhook_endpoints set url = 'https://abc123.m.pipedream.net/hook' where id = (select e_out from fx);
+select is((select url_domain from webhook_endpoints where id = (select e_out from fx)), 'pipedream.net', 'a host name that holds a token is cut to its domain');
 
 -- ---------------------------------------------------------------- a delivery's status line is not an edit (carry 6)
 

@@ -35,7 +35,7 @@ export default async function ConnectionsPage({ params }: PageProps<"/clients/[c
     supabase.from("connections").select("provider, status").eq("client_id", clientId),
     supabase
       .from("webhook_endpoints")
-      .select("id, name, direction, public_id, url_host, enabled, last_delivery_at, last_status, lead_source, mapping, preset, auth_mode, header_name, payload_key_path, id_path, field_list")
+      .select("id, name, direction, public_id, url_domain, enabled, last_delivery_at, last_status, lead_source, mapping, preset, auth_mode, header_name, payload_key_path, id_path, field_list")
       .eq("client_id", clientId)
       .order("name")
       .order("id"),
@@ -76,7 +76,7 @@ export default async function ConnectionsPage({ params }: PageProps<"/clients/[c
       name: e.name,
       direction: e.direction === "out" ? "out" : "in",
       address: e.public_id ? addressOf(e.public_id) : null,
-      host: e.url_host,
+      host: e.url_domain, // EN60: the domain only (a host name can hold a token)
       url: urls.get(e.id) ?? null, // the full outbound address only to those who may change it
       enabled: e.enabled,
       lastDelivery: deliveryWords(e.last_delivery_at, e.last_status, client.timezone),
