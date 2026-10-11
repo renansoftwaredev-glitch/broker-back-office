@@ -114,11 +114,15 @@ function WorkflowTable({ clientId, rows, canManage }: { clientId: number; rows: 
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const [asking, setAsking] = useState<WorkflowRow | null>(null);
-  const [switched, setSwitched] = useState<Record<number, boolean>>({});
+  // a switch the server has not confirmed yet: kept only while the row still shows what it was switched from, so fresh server data wins
+  const [switched, setSwitched] = useState<Record<number, { from: boolean; to: boolean }>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState("");
-  const isOn = (row: WorkflowRow) => switched[row.id] ?? row.enabled;
+  const isOn = (row: WorkflowRow) => {
+    const pending = switched[row.id];
+    return pending && pending.from === row.enabled ? pending.to : row.enabled;
+  };
 
   async function turn(row: WorkflowRow, enabled: boolean) {
     setBusy(true);
@@ -131,7 +135,7 @@ function WorkflowTable({ clientId, rows, canManage }: { clientId: number; rows: 
       else setMessage(`${row.name} is still on: ${result.error}`);
       return false;
     }
-    setSwitched((current) => ({ ...current, [row.id]: enabled }));
+    setSwitched((current) => ({ ...current, [row.id]: { from: row.enabled, to: enabled } }));
     router.refresh();
     return true;
   }
@@ -161,6 +165,7 @@ function WorkflowTable({ clientId, rows, canManage }: { clientId: number; rows: 
                 <th scope="row" className="min-w-48">
                   <AppLink href={`/clients/${clientId}/workflows/${row.id}`} className="font-medium [overflow-wrap:anywhere]">{row.name}</AppLink>
                   {row.triggers.length > 0 && <p className="meta [overflow-wrap:anywhere]">{row.triggers.join(" or ")}</p>}
+                  {row.unpublished && <p className="meta font-medium">Has unpublished changes</p>}
                 </th>
                 <td>
                   {canManage ? (

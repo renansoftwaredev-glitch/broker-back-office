@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(11);
+select plan(16);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -128,6 +128,31 @@ select ok(not has_function_privilege('anon', 'public.workflow_run_counts(bigint)
           and not has_function_privilege('anon', 'public.workflow_step_counts(bigint)', 'execute'), 'anon cannot call them');
 select ok(has_function_privilege('authenticated', 'public.workflow_run_counts(bigint)', 'execute')
           and has_function_privilege('authenticated', 'public.workflow_step_counts(bigint)', 'execute'), 'members can');
+
+-- ---------------------------------------------------------------- updated_at is the draft's and the name's only (fix round 1)
+-- (the transaction's now() is the fixtures' own, so each check first moves updated_at back to a known value)
+update workflows set updated_at = '2000-01-01' where id = (select w1 from fx);
+update workflows set enabled = true, trigger_kinds = '{manual,schedule}', next_fire_at = now(), alerted_on = current_date, folder = 'Leads'
+  where id = (select w1 from fx);
+select is((select updated_at from workflows where id = (select w1 from fx)), '2000-01-01'::timestamptz,
+  'switching on, the trigger kinds, the next fire, the alert day and the folder leave updated_at alone');
+update workflows set name = 'w1 renamed' where id = (select w1 from fx);
+select ok((select updated_at > '2000-01-01' from workflows where id = (select w1 from fx)), 'a new name moves it');
+update workflows set updated_at = '2000-01-01' where id = (select w1 from fx);
+update workflows set draft = draft || '{"goals": []}' where id = (select w1 from fx);
+select ok((select updated_at > '2000-01-01' from workflows where id = (select w1 from fx)), 'a new draft moves it');
+
+update workflows set updated_at = '2000-01-01', draft = draft || '{"goals": []}' where id = (select id from workflows where name = 'w2');
+update workflows set updated_at = '2000-01-01' where name = 'w2';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local role authenticated;
+select workflow_publish((select id from workflows where name = 'w2'), '2000-01-01', '{}');
+reset role;
+select is((select updated_at from workflows where name = 'w2'), '2000-01-01'::timestamptz, 'publishing leaves it alone (the draft is unchanged)');
+set local role authenticated;
+select workflow_restore_version((select id from workflows where name = 'w2'), 1);
+reset role;
+select ok((select updated_at > '2000-01-01' from workflows where name = 'w2'), 'restoring an older version into the draft moves it');
 
 select * from finish();
 rollback;

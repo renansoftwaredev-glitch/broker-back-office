@@ -864,11 +864,13 @@ export async function waitForTokenLink(email: string): Promise<string> {
 // ---- workflows (engine Task 13)
 
 // Two runs of a client's published workflow, as the engine leaves them: one failed, one waiting a day (never due during a run), each for a
-// contact of its own. Removed with the client.
+// contact of its own, both at the version's first step (so a newer version that keeps that step can take them). Removed with the client.
 export async function seedWorkflowRuns(clientId: number, workflowName: string): Promise<void> {
   const admin = adminClient();
   const workflow = must(await admin.from("workflows").select("id, current_version_id").eq("client_id", clientId).eq("name", workflowName).single(), "find the workflow");
   if (workflow.current_version_id === null) throw new Error(`${workflowName} is not published`);
+  const version = must(await admin.from("workflow_versions").select("definition").eq("id", workflow.current_version_id).single(), "read the version");
+  const first = (version.definition as { nodes?: { id: string }[] }).nodes?.[0]?.id ?? null;
   const contacts = must(await admin.from("contacts").insert([{ client_id: clientId, first_name: "Failed" }, { client_id: clientId, first_name: "Waiting" }]).select("id, first_name"), "add the contacts");
   const runs = contacts.map((contact) => ({
     client_id: clientId,
@@ -877,6 +879,7 @@ export async function seedWorkflowRuns(clientId: number, workflowName: string): 
     contact_id: contact.id,
     subject_type: "contact",
     subject_id: contact.id,
+    node_id: first,
     status: contact.first_name === "Failed" ? "failed" : "active",
     error_code: contact.first_name === "Failed" ? "TRANSIENT" : null,
     next_run_at: contact.first_name === "Failed" ? null : new Date(Date.now() + 86_400_000).toISOString(),

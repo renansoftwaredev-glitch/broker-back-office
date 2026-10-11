@@ -7,9 +7,22 @@ import { CONNECTOR_KEYS, type ConnectorKey, type Needs } from "./registry";
 
 type Def = Pick<WorkflowDefinition, "triggers" | "nodes">;
 
-// What the client has, read by the list: a sender for email and texts, the A2P status, the other providers, the connectors it set up
-// (a webhook of its own counts for "webhooks") and the placeholderGaps of the workflow.
-export type NeedsStatus = { email: boolean; sms: boolean; a2p: string; payments: boolean; calendar: boolean; esign: boolean; connected: Set<string>; gaps: string[] };
+// The client's sending settings (messaging_settings), or null when it has none yet.
+export type Sending = { email_provider: string | null; sms_provider: string | null } | null;
+
+// What the client has, read by the list: whether email and texts can go (and through which provider its settings name), the A2P status,
+// the other providers, the connectors it set up (a webhook of its own counts for "webhooks") and the placeholderGaps of the workflow.
+export type NeedsStatus = {
+  email: boolean;
+  sms: boolean;
+  sending: Sending;
+  a2p: string;
+  payments: boolean;
+  calendar: boolean;
+  esign: boolean;
+  connected: Set<string>;
+  gaps: string[];
+};
 
 const actions = (def: Def) => walkNodes(def).flatMap(({ node }) => (node.type === "action" ? [node] : []));
 
@@ -52,13 +65,16 @@ const GAP_WORDS: Record<string, string> = {
 // A connector's own setup, by key; each connector task adds its line.
 const CONNECTOR_WORDS: Record<Exclude<ConnectorKey, "core">, string> = { webhooks: "Add a webhook for this client first" };
 
-// The sentences the list shows under Needs; none means Ready.
+// The sentences the list shows under Needs; none means Ready. Email and texts name the provider the sending settings point at (EN55).
 export function workflowNeeds(def: Def, status: NeedsStatus): string[] {
   const needs = new Set(neededConnectors(def));
   const out: string[] = [];
-  if (needs.has("email_provider") && !status.email) out.push("Connect Google to send email");
+  if (needs.has("email_provider") && !status.email) {
+    const sender = senderName("email_provider", status.sending);
+    out.push(sender ? `Connect ${sender} to send email` : "Choose an email sender in the sending settings");
+  }
   if (needs.has("sms_provider")) {
-    if (!status.sms) out.push("Connect Twilio to send texts");
+    if (!status.sms) out.push(`Connect ${senderName("sms_provider", status.sending)} to send texts`);
     if (status.a2p !== "approved") out.push("Texts wait for A2P approval");
   }
   if (needs.has("payment_provider") && !status.payments) out.push("Connect a payment provider");
@@ -69,6 +85,16 @@ export function workflowNeeds(def: Def, status: NeedsStatus): string[] {
   return out;
 }
 
+const PROVIDER_WORDS: Record<string, string> = { google: "Google", microsoft: "Microsoft", resend: "Resend", twilio: "Twilio", telnyx: "Telnyx", ghl: "GoHighLevel" };
+
+// The provider the sending settings point at for email or texts, in words ("Microsoft"); null for email when no sender is chosen yet.
+// ponytail: GoHighLevel texting reads "Connect GoHighLevel"; Task 70 gives it its own step ("Turn on GoHighLevel texting").
+export function senderName(need: "email_provider" | "sms_provider", sending: Sending): string | null {
+  if (need === "email_provider" && !sending?.email_provider) return null;
+  const provider = connectionProviders([need], sending)[0]!;
+  return PROVIDER_WORDS[provider] ?? provider;
+}
+
 // The connection (connections.provider) behind each email sender messaging_settings.email_provider names; Google when none is set yet.
 const EMAIL_CONNECTIONS: Record<string, string> = { gmail: "google", microsoft: "microsoft", resend: "resend" };
 // Not connections: core needs nothing, and a webhook is an endpoint of its own (Task 11).
@@ -76,7 +102,7 @@ const NOT_CONNECTIONS = new Set<string>(["core", "webhooks"]);
 
 // The connection providers a version needs (workflow_publish's p_needs; Task 16 flags an invalid one), from the workflow's needs and
 // the client's sending settings. Payments, calendars and e-signatures are added by the tasks that build them.
-export function connectionProviders(needs: Needs[], settings: { email_provider: string | null; sms_provider: string | null } | null): string[] {
+export function connectionProviders(needs: Needs[], settings: Sending): string[] {
   const providers = new Set<string>();
   for (const need of needs) {
     if (need === "email_provider") providers.add(EMAIL_CONNECTIONS[settings?.email_provider ?? "gmail"] ?? "google");

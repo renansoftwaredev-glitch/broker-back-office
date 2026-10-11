@@ -7,7 +7,7 @@ import { createServerSupabase } from "@/lib/supabase/server";
 import { triggerSpec } from "./catalog";
 import { isStatusOnly } from "./content";
 import { parseDefinition, type WorkflowDefinition, type WorkflowTrigger } from "./definition";
-import { connectionProviders, type NeedsStatus, placeholderGaps, workflowNeeds } from "./needs";
+import { connectionProviders, type NeedsStatus, placeholderGaps, type Sending, workflowNeeds } from "./needs";
 import { OPTION_WORDS } from "./registry";
 
 // What the Workflows list and the builder read, through row-level security: a member sees the workflows of the clients they reach.
@@ -27,6 +27,8 @@ export type WorkflowRow = {
   failed: number;
   lastRun: string | null;
   needs: string[];
+  // the draft differs from the live version (EN54)
+  unpublished: boolean;
 };
 
 // What the client has for its workflows: the status the needs read, the business values for placeholders, its webhooks.
@@ -39,14 +41,16 @@ async function clientFacts(supabase: Supabase, clientId: number) {
     supabase.from("webhook_endpoints").select("id, name, direction").eq("client_id", clientId).order("name"),
   ]);
   const business = row(client, "load the client") ?? notFound();
-  const sending = row(settings, "load the sending settings");
+  const settingsRow = row(settings, "load the sending settings");
+  const sending: Sending = settingsRow ? { email_provider: settingsRow.email_provider, sms_provider: settingsRow.sms_provider } : null;
   const live = new Set(rows(connections, "load the connections").filter((c) => c.status === "connected").map((c) => c.provider));
   const hooks: Endpoint[] = rows(endpoints, "load the webhooks");
   const status: Omit<NeedsStatus, "gaps"> = {
     // a sender is chosen and its connection works (what a send step checks, Task 9)
     email: !!sending?.email_provider && live.has(connectionProviders(["email_provider"], sending)[0]!),
     sms: live.has(connectionProviders(["sms_provider"], sending)[0]!),
-    a2p: sending?.a2p_status ?? "not_started",
+    sending,
+    a2p: settingsRow?.a2p_status ?? "not_started",
     payments: false,
     calendar: false,
     esign: false,
@@ -81,14 +85,15 @@ function triggerSummary(trigger: WorkflowTrigger, endpoints: Endpoint[]): string
   return values.length ? `${spec.label}: ${values.join(", ")}` : spec.label;
 }
 
-// The draft as the builder and the list read it; a draft that does not read (written outside the app) is an empty one.
+// A draft or a version as the list reads it; one that does not read (written outside the app) describes nothing.
 const draftOf = (raw: unknown): WorkflowDefinition | null => {
   const parsed = parseDefinition(raw, "draft");
   return parsed.ok ? parsed.def : null;
 };
 
-// The list: every workflow of the client not in the trash, by name, with its run counts and what it still needs (read from the draft,
-// which is what the builder shows and what a publish makes live).
+// The list: every workflow of the client not in the trash, by name, with its run counts and what it needs. A published workflow is
+// described by its live version, the one runs start on; a workflow never published by its draft; a draft that differs from the live
+// version is marked (EN54). Both are jsonb, which the database writes in one canonical key order, so their texts compare.
 export async function loadWorkflows(clientId: number): Promise<WorkflowRow[]> {
   const supabase = await createServerSupabase();
   const [client, workflowRows, countRows, facts] = await Promise.all([
@@ -100,24 +105,26 @@ export async function loadWorkflows(clientId: number): Promise<WorkflowRow[]> {
   const workflows = rows(workflowRows, "load the workflows");
   const currentIds = workflows.flatMap((w) => (w.current_version_id === null ? [] : [w.current_version_id]));
   const versions = currentIds.length
-    ? rows(await supabase.from("workflow_versions").select("id, version").eq("client_id", clientId).in("id", currentIds), "load the versions")
+    ? rows(await supabase.from("workflow_versions").select("id, version, definition").eq("client_id", clientId).in("id", currentIds), "load the versions")
     : [];
-  const versionOf = new Map(versions.map((v) => [v.id, v.version]));
+  const versionOf = new Map(versions.map((v) => [v.id, v]));
   const counts = new Map(rows(countRows, "load the run counts").map((c) => [c.workflow_id, c]));
   return workflows.map((w) => {
-    const def = draftOf(w.draft);
+    const live = w.current_version_id === null ? undefined : versionOf.get(w.current_version_id);
+    const def = draftOf(live ? live.definition : w.draft);
     const count = counts.get(w.id);
     return {
       id: w.id,
       name: w.name,
       enabled: w.enabled,
-      version: w.current_version_id === null ? null : (versionOf.get(w.current_version_id) ?? null),
+      version: live?.version ?? null,
       triggers: def ? def.triggers.map((t) => triggerSummary(t, facts.endpoints)) : [],
       active: count?.active ?? 0,
       waiting: count?.waiting ?? 0,
       failed: count?.failed ?? 0,
       lastRun: count?.last_run_at ? formatDateTime(count.last_run_at, client.timezone) : null,
       needs: def ? workflowNeeds(def, { ...facts.status, gaps: placeholderGaps(def, facts.context) }) : [],
+      unpublished: !!live && JSON.stringify(live.definition) !== JSON.stringify(w.draft),
     };
   });
 }
@@ -133,6 +140,7 @@ export type BuilderOptions = {
   connected: string[];
   email: boolean;
   sms: boolean;
+  sending: Sending;
 };
 
 // The builder: the draft as stored with the updated_at the next save must name, the versions, the step counts of the last 30 days, the
@@ -171,6 +179,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
     connected: [...facts.status.connected],
     email: facts.status.email,
     sms: facts.status.sms,
+    sending: facts.status.sending,
   };
   return {
     workflow: { id: workflow.id, name: workflow.name, draft: workflow.draft as unknown, updatedAt: workflow.updated_at, enabled: workflow.enabled, currentVersion: current?.version ?? null },

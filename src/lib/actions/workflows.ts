@@ -12,8 +12,9 @@ import type { ActionResult } from "./result";
 
 // The Workflows list and builder (engine Task 13). Any member who reaches the client creates workflows and saves drafts (row-level
 // security and the column grants allow it); publishing, switching on or off and moving runs are for owners and admins
-// (requireClientAdmin first, then the definers check again: CR007). Every write that changes workflows.updated_at hands the new value
-// back, because the builder sends it with its next save or publish and a stale one reads as someone else's change (WF001).
+// (requireClientAdmin first, then the definers check again: CR007). updated_at moves only with the draft or the name (fix round 1); each
+// action still hands back the value it finds, because the builder sends it with its next save or publish and a stale one reads as
+// someone else's change (WF001).
 
 const TOO_LARGE = "This workflow is too large to save. Remove some steps or shorten long messages.";
 const NOT_FOUND = "Workflow not found.";
@@ -52,11 +53,12 @@ async function readWorkflow(supabase: Supabase, id: number) {
   return data;
 }
 
+// The updated_at the builder sends with its next save or publish.
 async function readStamp(supabase: Supabase, id: number) {
-  const { data, error } = await supabase.from("workflows").select("updated_at, draft").eq("id", id).maybeSingle();
+  const { data, error } = await supabase.from("workflows").select("updated_at").eq("id", id).maybeSingle();
   if (error) throw dbFailure(error, "load the workflow");
   if (!data) throw fail(NOT_FOUND);
-  return data;
+  return data.updated_at;
 }
 
 // The owner-only actions read the workflow first, then check the caller owns or administers its client.
@@ -134,7 +136,7 @@ export async function publishWorkflow(input: { id: number; base_updated_at: stri
       p_needs: connectionProviders(neededConnectors(strict.def), settings),
     });
     if (error) throw dbFailure(error, "publish the workflow");
-    return { ok: true, data: { version, updated_at: (await readStamp(supabase, data.id)).updated_at } };
+    return { ok: true, data: { version, updated_at: await readStamp(supabase, data.id) } };
   });
 }
 
@@ -145,7 +147,7 @@ export async function setWorkflowEnabled(input: { id: number; enabled: boolean }
     await adminOf(supabase, userId, data.id);
     const { error } = await supabase.rpc("workflow_set_enabled", { p_workflow_id: data.id, p_enabled: data.enabled });
     if (error) throw dbFailure(error, data.enabled ? "turn the workflow on" : "turn the workflow off");
-    return { ok: true, data: { updated_at: (await readStamp(supabase, data.id)).updated_at } };
+    return { ok: true, data: { updated_at: await readStamp(supabase, data.id) } };
   });
 }
 
@@ -155,7 +157,9 @@ export async function restoreWorkflowVersion(input: { id: number; version: numbe
     const { data, supabase } = await begin(z.object({ id: workflowId, version: recordId("Choose a version") }), input);
     const { error } = await supabase.rpc("workflow_restore_version", { p_workflow_id: data.id, p_version: data.version });
     if (error) throw writeFailure(error, "restore the version");
-    const row = await readStamp(supabase, data.id);
+    const { data: row, error: readError } = await supabase.from("workflows").select("updated_at, draft").eq("id", data.id).maybeSingle();
+    if (readError) throw dbFailure(readError, "load the workflow");
+    if (!row) throw fail(NOT_FOUND);
     return { ok: true, data: { updated_at: row.updated_at, draft: row.draft } };
   });
 }

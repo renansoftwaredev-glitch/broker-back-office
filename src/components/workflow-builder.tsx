@@ -66,7 +66,7 @@ function Editor({ clientId, data, initial }: { clientId: number; data: Data; ini
   const summaryRef = useRef<HTMLDivElement>(null);
 
   const value = useMemo(() => ({ name, def }), [name, def]);
-  const { status, message } = useAutoSave(value, async (next) => {
+  const { status, message, canRetry, retry, enqueue } = useAutoSave(value, async (next) => {
     const result = await saveWorkflowDraft({ id: workflow.id, name: next.name, draft: next.def, base_updated_at: base.current });
     if (result.ok) base.current = result.data.updated_at;
     return result;
@@ -134,7 +134,8 @@ function Editor({ clientId, data, initial }: { clientId: number; data: Data; ini
     setPublishing(true);
     setSummary(null);
     setPublished("");
-    const result = await publishWorkflow({ id: workflow.id, base_updated_at: base.current }).catch(() => ({ ok: false as const, error: OFFLINE, fieldErrors: undefined }));
+    // in line with the saves: an edit made while publishing is saved after it, so it never meets a draft the publish is reading
+    const result = await enqueue(() => publishWorkflow({ id: workflow.id, base_updated_at: base.current })).catch(() => ({ ok: false as const, error: OFFLINE, fieldErrors: undefined }));
     setPublishing(false);
     if (result.ok) {
       base.current = result.data.updated_at;
@@ -164,9 +165,16 @@ function Editor({ clientId, data, initial }: { clientId: number; data: Data; ini
             <AppLink href={`/clients/${clientId}/workflows`} className="text-sm">All workflows</AppLink>
             <h1 className="page-title [overflow-wrap:anywhere]">{name.trim() || "Untitled workflow"}</h1>
           </div>
-          <p role="status" aria-live="polite" className={`min-h-5 text-sm ${status === "error" ? "text-destructive" : "text-muted-foreground"}`}>
-            {message}
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p role="status" aria-live="polite" className={`min-h-5 text-sm ${status === "error" ? "text-destructive" : "text-muted-foreground"}`}>
+              {message}
+            </p>
+            {canRetry && (
+              <Button type="button" variant="outline" size="sm" onClick={retry}>
+                Try again
+              </Button>
+            )}
+          </div>
         </div>
 
         <div className="max-w-xl">
@@ -280,6 +288,7 @@ function Editor({ clientId, data, initial }: { clientId: number; data: Data; ini
         <Versions
           data={data}
           saved={saved}
+          enqueue={enqueue}
           onRestored={(draft) => {
             const restored = parseDefinition(draft, "draft");
             if (!restored.ok) return window.location.reload();
@@ -317,8 +326,8 @@ function TriggerCard({
           Trigger {index + 1}: {spec?.label ?? "Not available"}
         </h3>
         {count > 1 && (
-          <Button type="button" variant="outline" size="sm" aria-label={`Remove trigger ${index + 1}`} onClick={onRemove}>
-            Remove this trigger
+          <Button type="button" variant="outline" size="sm" onClick={onRemove}>
+            Remove this trigger<span className="sr-only"> (trigger {index + 1})</span>
           </Button>
         )}
       </div>
@@ -401,8 +410,14 @@ function ScheduleFields({ id, params, onChange }: { id: string; params: Record<s
 // The published versions, newest first: any one can be restored into the draft. Owners and admins move the live runs still on an older
 // version to the current one (a count first, then one confirmation).
 function Versions({
-  data, saved, onRestored, onStamp,
-}: { data: Data; saved: boolean; onRestored: (draft: unknown, version: number) => void; onStamp?: (stamp: string) => void }) {
+  data, saved, enqueue = (task) => task(), onRestored, onStamp,
+}: {
+  data: Data;
+  saved: boolean;
+  enqueue?: <R>(task: () => Promise<R>) => Promise<R>;
+  onRestored: (draft: unknown, version: number) => void;
+  onStamp?: (stamp: string) => void;
+}) {
   const router = useRouter();
   const { workflow, versions, canManage, olderRuns } = data;
   const restoreDialog = useRef<HTMLDialogElement>(null);
@@ -415,7 +430,7 @@ function Versions({
   async function run<T>(call: () => Promise<{ ok: true; data: T } | { ok: false; error: string }>): Promise<T | null> {
     setBusy(true);
     setError(null);
-    const result = await call().catch(() => ({ ok: false as const, error: OFFLINE }));
+    const result = await enqueue(call).catch(() => ({ ok: false as const, error: OFFLINE }));
     setBusy(false);
     if (result.ok) return result.data;
     setError(result.error);
@@ -440,14 +455,13 @@ function Versions({
                 variant="outline"
                 size="sm"
                 disabled={!saved}
-                aria-label={`Restore version ${v.version} into the draft`}
                 onClick={() => {
                   setChosen(v.version);
                   setError(null);
                   restoreDialog.current?.showModal();
                 }}
               >
-                Restore into the draft
+                Restore into the draft<span className="sr-only"> (version {v.version})</span>
               </Button>
             </li>
           ))}

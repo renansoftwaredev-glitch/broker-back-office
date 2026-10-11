@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "@/lib/automation/definition";
-import { connectionProviders, neededConnectors, type NeedsStatus, placeholderGaps, workflowNeeds } from "@/lib/automation/needs";
+import { connectionProviders, neededConnectors, type NeedsStatus, placeholderGaps, senderName, workflowNeeds } from "@/lib/automation/needs";
 import type { PlaceholderContext } from "@/lib/automation/placeholders";
 
 const manual: WorkflowTrigger = { id: "t_manual01", kind: "manual", params: {} };
@@ -16,7 +16,8 @@ const sms: WorkflowNode = { id: "n_text0001", type: "action", kind: "send_sms", 
 const task: WorkflowNode = { id: "n_task0001", type: "action", kind: "create_task", params: { title: "Call {{contact.first_name}}" } };
 const hook: WorkflowNode = { id: "n_hook0001", type: "action", kind: "webhook.send", params: { endpoint_id: 4, fields: [] } };
 
-const ready: NeedsStatus = { email: true, sms: true, a2p: "approved", payments: true, calendar: true, esign: true, connected: new Set(["webhooks"]), gaps: [] };
+const gmail = { email_provider: "gmail", sms_provider: "twilio" };
+const ready: NeedsStatus = { email: true, sms: true, sending: gmail, a2p: "approved", payments: true, calendar: true, esign: true, connected: new Set(["webhooks"]), gaps: [] };
 const ctx: PlaceholderContext = {
   client: { name: "Acme Heating", timezone: "America/Chicago", booking_url: null, review_url: "https://g.page/acme" },
   location: { phone: null, address: "1 Main St" },
@@ -31,6 +32,19 @@ const ctx: PlaceholderContext = {
 
 test("a workflow with an email step and no email provider needs Google", () => {
   expect(workflowNeeds(def([email("Thanks for asking")]), { ...ready, email: false })).toEqual(["Connect Google to send email"]);
+});
+
+test("needs name the provider the sending settings point at (EN55)", () => {
+  const both = def([email("Hi"), sms]);
+  const down = { ...ready, email: false, sms: false };
+  expect(workflowNeeds(both, { ...down, sending: { email_provider: "microsoft", sms_provider: "telnyx" } })).toEqual(["Connect Microsoft to send email", "Connect Telnyx to send texts"]);
+  expect(workflowNeeds(both, { ...down, sending: { email_provider: "resend", sms_provider: "twilio" } })).toEqual(["Connect Resend to send email", "Connect Twilio to send texts"]);
+  // no sender chosen yet (no settings at all, or no email sender): there is nothing to connect until one is chosen; texts default to Twilio
+  expect(workflowNeeds(both, { ...down, sending: null })).toEqual(["Choose an email sender in the sending settings", "Connect Twilio to send texts"]);
+  expect(workflowNeeds(both, { ...down, sending: { email_provider: null, sms_provider: "twilio" } })[0]).toBe("Choose an email sender in the sending settings");
+  expect(senderName("sms_provider", { email_provider: null, sms_provider: "ghl" })).toBe("GoHighLevel");
+  expect(senderName("email_provider", { email_provider: "gmail", sms_provider: null })).toBe("Google");
+  expect(senderName("email_provider", null)).toBeNull();
 });
 
 test("an SMS step before A2P approval says texts wait", () => {

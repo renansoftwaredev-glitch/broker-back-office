@@ -334,7 +334,8 @@ select is((select count(*) from engine_fire_schedules(10)), 0::bigint, 'a schedu
 update workflows set next_fire_at = now() - interval '1 minute' where id = (select wd from fx);
 select is((select count(*) from engine_fire_schedules(10)), 0::bigint, 'a schedule due while its run is live starts no second run');
 select is((select next_fire_at > now() from workflows where id = (select wd from fx)), true, 'and moves on to its next time');
--- a fire keeps updated_at (Task 13's builder compares it); a person's switch or publish still moves it (EN36)
+-- a fire keeps updated_at (Task 13's builder compares it); so do a person's switch and publish, which leave the draft as it is (EN36,
+-- narrowed by Task 13's fix round to the draft and the name)
 update workflows set updated_at = '2000-01-01', next_fire_at = now() - interval '1 minute' where id = (select wd from fx);
 select engine_fire_schedules(10);
 select is((select updated_at from workflows where id = (select wd from fx)), '2000-01-01'::timestamptz, 'a schedule fire keeps the workflow''s updated_at');
@@ -342,7 +343,7 @@ set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","a
 set local role authenticated;
 select workflow_set_enabled((select wd from fx), false);
 reset role;
-select is((select updated_at > '2000-01-01' from workflows where id = (select wd from fx)), true, 'switching it off still moves it');
+select is((select updated_at from workflows where id = (select wd from fx)), '2000-01-01'::timestamptz, 'switching it off keeps it');
 set local role authenticated;
 select workflow_set_enabled((select wd from fx), true);
 reset role;
@@ -350,7 +351,7 @@ update workflows set updated_at = '2000-01-01' where id = (select wd from fx);
 set local role authenticated;
 select workflow_publish((select wd from fx), '2000-01-01', '{}');
 reset role;
-select is((select updated_at > '2000-01-01' from workflows where id = (select wd from fx)), true, 'and so does publishing');
+select is((select updated_at from workflows where id = (select wd from fx)), '2000-01-01'::timestamptz, 'and so does publishing');
 -- one schedule whose client zone cannot be read (a row from before the zone check) does not stop the others (m4)
 alter table clients disable trigger clients_timezone_check;
 update clients set timezone = 'Mars/Base' where id = (select z from fx);

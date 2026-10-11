@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { type AutoSaveState, autoSaveReducer, CONFLICT_MESSAGE, createAutoSaver, initialAutoSave } from "@/components/use-auto-save";
+import { type AutoSaveState, autoSaveReducer, CONFLICT_MESSAGE, connectAutoSaver, createAutoSaver, guardLinks, initialAutoSave } from "@/components/use-auto-save";
 import type { ActionResult } from "@/lib/actions/result";
 
 type Save = (value: string) => Promise<ActionResult<{ updated_at: string }>>;
@@ -114,4 +114,110 @@ test("the reducer only moves forward from a conflict by a reload", () => {
   const stopped = autoSaveReducer(initialAutoSave, { type: "conflict" });
   expect(autoSaveReducer(stopped, { type: "edit" })).toBe(stopped);
   expect(autoSaveReducer(stopped, { type: "saved" })).toBe(stopped);
+});
+
+// ---- fix round 1: nothing is dropped when the page is left, and a publish never runs beside a save
+
+test("flush after a failed save sends the edit again, and nothing more once it is saved", async () => {
+  const save = vi.fn<Save>().mockResolvedValueOnce({ ok: false, error: "Could not save the workflow. Please try again." }).mockResolvedValue(saved);
+  const { saver, state } = harness(save);
+  saver.edit("kept");
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(state().status).toBe("error");
+  expect(saver.dirty()).toBe(true);
+  saver.flush(); // "Try again", or leaving the page
+  await vi.advanceTimersByTimeAsync(0);
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(save).toHaveBeenLastCalledWith("kept");
+  expect(state()).toEqual({ status: "saved", message: "Saved" });
+  expect(saver.dirty()).toBe(false);
+  saver.flush();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(save).toHaveBeenCalledTimes(2);
+});
+
+test("flush does not send an edit a second time while its save is on its way", async () => {
+  let finish: (value: ActionResult<{ updated_at: string }>) => void = () => {};
+  const save = vi.fn<Save>().mockImplementationOnce(() => new Promise((resolve) => (finish = resolve))).mockResolvedValue(saved);
+  const { saver } = harness(save);
+  saver.edit("once");
+  await vi.advanceTimersByTimeAsync(1500);
+  saver.flush();
+  finish(saved);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+test("unmounting the builder saves an edit still waiting (the hook's cleanup is the connection's disconnect)", async () => {
+  const save = vi.fn<Save>().mockResolvedValue(saved);
+  let state: AutoSaveState = initialAutoSave;
+  const { saver, disconnect } = connectAutoSaver(save, (event) => (state = autoSaveReducer(state, event)), 1500);
+  saver.edit("typed just now");
+  disconnect();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(save).toHaveBeenCalledWith("typed just now");
+  expect(state.status).toBe("saved");
+});
+
+test("a publish waits for the save before it, and a save made meanwhile waits for the publish", async () => {
+  const order: string[] = [];
+  let finishSave: (value: ActionResult<{ updated_at: string }>) => void = () => {};
+  const save = vi
+    .fn<Save>()
+    .mockImplementationOnce((value) => (order.push(`save ${value}`), new Promise((resolve) => (finishSave = resolve))))
+    .mockImplementation(async (value) => (order.push(`save ${value}`), saved));
+  const { saver } = harness(save);
+  saver.edit("a");
+  await vi.advanceTimersByTimeAsync(1500); // "a" on its way
+  let finishPublish: () => void = () => {};
+  const published = saver.enqueue(() => (order.push("publish"), new Promise<void>((resolve) => (finishPublish = resolve))));
+  saver.edit("ab");
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(order).toEqual(["save a"]);
+  finishSave(saved);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(order).toEqual(["save a", "publish"]);
+  finishPublish();
+  await published;
+  await vi.advanceTimersByTimeAsync(0);
+  expect(order).toEqual(["save a", "publish", "save ab"]);
+});
+
+// A document with one capture listener, and a click on a link.
+function page(href = "http://localhost:3100/clients/7/workflows/5") {
+  let listener: ((event: MouseEvent) => void) | null = null;
+  const doc = {
+    addEventListener: (_type: string, fn: (event: MouseEvent) => void, capture: boolean) => capture && (listener = fn),
+    removeEventListener: () => (listener = null),
+  } as unknown as Document;
+  const click = (to: string, extra: Partial<MouseEvent> = {}, attrs: { target?: string; download?: boolean } = {}) => {
+    const link = { href: new URL(to, href).href, target: attrs.target ?? "", hasAttribute: (name: string) => name === "download" && !!attrs.download };
+    const event = { defaultPrevented: false, button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, target: { closest: () => link }, preventDefault: vi.fn(), stopPropagation: vi.fn(), ...extra };
+    listener?.(event as unknown as MouseEvent);
+    return event;
+  };
+  return { doc, here: { href }, click, listening: () => listener !== null };
+}
+
+test("leaving while an edit is not saved asks first; refusing stays on the page", () => {
+  const { doc, here, click, listening } = page();
+  const ask = vi.fn(() => false);
+  const unguard = guardLinks(doc, here, ask);
+  const refused = click("/clients/7/workflows");
+  expect(ask).toHaveBeenCalledTimes(1);
+  expect(refused.preventDefault).toHaveBeenCalled();
+  expect(refused.stopPropagation).toHaveBeenCalled();
+  ask.mockReturnValue(true);
+  const left = click("/clients/7/workflows");
+  expect(left.preventDefault).not.toHaveBeenCalled();
+  // a place on this page, a new tab, a download, another site or a modifier key is not leaving the builder
+  ask.mockClear();
+  click("#step-n_task0001");
+  click("/clients/7", {}, { target: "_blank" });
+  click("/clients/7", {}, { download: true });
+  click("https://example.com/");
+  click("/clients/7", { ctrlKey: true });
+  expect(ask).not.toHaveBeenCalled();
+  unguard();
+  expect(listening()).toBe(false);
 });

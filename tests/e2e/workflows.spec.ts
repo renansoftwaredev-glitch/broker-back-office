@@ -88,9 +88,9 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("heading", { level: 3 })).toHaveText(["Trigger 1: Started from a contact", "Step 1: Wait", "Step 2: Create a task"]);
 
     // keyboard moves: the task goes up, and focus stays on its Move button
-    await page.getByRole("button", { name: "Move step 2 up" }).click();
+    await page.getByRole("button", { name: "Move up step 2" }).click();
     await expect(page.getByRole("heading", { level: 3 })).toHaveText(["Trigger 1: Started from a contact", "Step 1: Create a task", "Step 2: Wait"]);
-    await expect(page.getByRole("button", { name: "Move step 1 down" })).toBeFocused();
+    await expect(page.getByRole("button", { name: "Move down step 1" })).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("heading", { level: 3 })).toHaveText(["Trigger 1: Started from a contact", "Step 1: Wait", "Step 2: Create a task"]);
     await saved(page);
@@ -131,11 +131,18 @@ test.describe.serial("workflows", () => {
     await second.getByLabel("Starts when").selectOption({ label: "Tag added" });
     await second.getByLabel("Only this tag (optional)").fill("vip");
     await saved(page);
+    // the list describes the live version until the draft is published (EN54)
     await page.getByRole("link", { name: "All workflows" }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Lead follow-up/ }) });
-    await expect(row.getByRole("rowheader")).toContainText("Started from a contact or Tag added: vip");
-    await expect(row.getByRole("cell")).toHaveText(["Off", "v2", "0", "0", "0", "Never", "Ready"]);
+    await expect(row.getByRole("rowheader")).toHaveText("Lead follow-upStarted from a contactHas unpublished changes");
+    await row.getByRole("link", { name: "Lead follow-up" }).click();
+    await hydrated(page);
+    await page.getByRole("button", { name: "Publish" }).click();
+    await expect(page.getByText("Published version 3")).toBeVisible();
+    await page.getByRole("link", { name: "All workflows" }).click();
+    await expect(row.getByRole("rowheader")).toHaveText("Lead follow-upStarted from a contact or Tag added: vip");
+    await expect(row.getByRole("cell")).toHaveText(["Off", "v3", "0", "0", "0", "Never", "Ready"]);
   });
 
   test("staff cannot see the switch or publish", async ({ page }) => {
@@ -156,6 +163,21 @@ test.describe.serial("workflows", () => {
     await page.getByRole("group", { name: /Create a task/ }).getByLabel("Task", { exact: true }).fill("Call back");
     await saved(page);
     await expect(page.getByText("Only owners and admins publish.")).toBeVisible();
+
+    // deleting a step that holds steps asks first
+    await addStep(page, "last", "If/else");
+    await page.getByRole("list", { name: "Steps of Branch 1" }).getByRole("button", { name: /^Add a step here/ }).click();
+    await page.getByLabel(/^Step to add/).selectOption({ label: "Add a note" });
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    const questions: string[] = [];
+    page.once("dialog", (dialog) => (questions.push(dialog.message()), dialog.dismiss()));
+    await page.getByRole("button", { name: "Delete step 3" }).click();
+    await expect(page.getByRole("group", { name: "Step 3: If/else" })).toBeVisible();
+    page.once("dialog", (dialog) => (questions.push(dialog.message()), dialog.accept()));
+    await page.getByRole("button", { name: "Delete step 3" }).click();
+    await expect(page.getByRole("group", { name: "Step 3: If/else" })).toHaveCount(0);
+    expect(questions).toEqual(["Delete this step and the 1 step inside it?", "Delete this step and the 1 step inside it?"]);
+    await saved(page);
     await expect(page.getByRole("button", { name: "Publish" })).toHaveCount(0);
   });
 
@@ -184,6 +206,49 @@ test.describe.serial("workflows", () => {
     await expect(row.getByRole("cell").nth(3)).toHaveText("1"); // waiting
     await expect(row.getByRole("link", { name: "1 failed runs of Lead follow-up" })).toHaveAttribute("href", `/clients/${clientId}/workflows/${workflowId}/runs?status=failed`);
     await expect(row.getByRole("cell").nth(5)).not.toHaveText("Never");
+  });
+
+  test("an owner restores an older version, edits it, publishes, and moves the running contacts to it", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows/${workflowId}`);
+    await page.getByRole("button", { name: "Restore into the draft (version 1)" }).click();
+    await page.getByRole("dialog", { name: "Restore version 1 into the draft?" }).getByRole("button", { name: "Restore", exact: true }).click();
+    await expect(page.getByText("Version 1 is in the draft now.")).toBeVisible();
+    await expect(page.getByRole("group", { name: /^Trigger 2/ })).toHaveCount(0); // version 1 had one trigger
+    await saved(page);
+    // the restore handed back the draft's new stamp: the next edit saves, the next publish is not refused
+    await page.getByLabel("Pause on closed days").check();
+    await saved(page);
+    await page.getByRole("button", { name: "Publish" }).click();
+    await expect(page.getByText("Published version 4")).toBeVisible();
+    // the two runs seeded on version 3 sit at a step version 4 still has
+    await page.getByRole("button", { name: "Move 2 running contacts to this version" }).click();
+    await page.getByRole("dialog", { name: "Move 2 running contacts to version 4?" }).getByRole("button", { name: "Move them" }).click();
+    await expect(page.getByText("Moved 2 running contacts to version 4.")).toBeVisible();
+    await expect(page.getByRole("button", { name: /running contacts? to this version/ })).toHaveCount(0);
+  });
+
+  test("leaving with an edit not saved yet asks first, and an edit made just before leaving is saved", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    const builder = `/clients/${clientId}/workflows/${workflowId}`;
+    await open(page, builder);
+    const title = page.getByRole("group", { name: /Create a task/ }).getByLabel("Task", { exact: true });
+    const questions: string[] = [];
+    page.once("dialog", (dialog) => (questions.push(dialog.message()), dialog.dismiss()));
+    await title.fill("Call them today");
+    await page.getByRole("link", { name: "All workflows" }).click();
+    await expect(page).toHaveURL(new RegExp(`${builder}$`)); // stayed
+    await saved(page);
+    page.once("dialog", (dialog) => (questions.push(dialog.message()), dialog.accept()));
+    await title.fill("Call them back");
+    await page.getByRole("link", { name: "All workflows" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
+    expect(questions).toEqual(["Leave this page? Your last change is not saved yet.", "Leave this page? Your last change is not saved yet."]);
+    // the edit left with the page and was saved on the way out
+    await expect(async () => {
+      await open(page, builder);
+      await expect(page.getByRole("group", { name: /Create a task/ }).getByLabel("Task", { exact: true })).toHaveValue("Call them back", { timeout: 1000 });
+    }).toPass({ timeout: 15_000 });
   });
 
   test("the list and builder work at 375 px without sideways scroll, and pass axe", async ({ page }) => {

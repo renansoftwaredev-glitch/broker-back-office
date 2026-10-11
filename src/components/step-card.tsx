@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { actionSpec, listActions } from "@/lib/automation/catalog";
 import { GOAL_EVENTS, newNodeId, type OnFail, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
 import type { BuilderOptions, StepCounts } from "@/lib/automation/load";
+import { senderName } from "@/lib/automation/needs";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
 import { type ActionSpec, type ConnectorKey, OPTION_WORDS, type ParamField } from "@/lib/automation/registry";
 import { STATUS_ONLY_REFUSED } from "@/lib/connectors/webhooks/spec";
@@ -154,12 +155,22 @@ const useBuilder = () => useContext(BuilderContext)!;
 
 // ---------------------------------------------------------------- small fields
 
+// What a number field shows once its value has changed: the text typed when it still means that value, else the value itself (the step
+// changed from elsewhere, such as a row above it removed).
+export const numberText = (text: string, value: number | undefined): string =>
+  (text.trim() === "" ? undefined : Number(text)) === value ? text : value === undefined ? "" : String(value);
+
 // A whole number typed freely: what is typed stays on screen, and only a number from min to max reaches the step (empty: `onChange(undefined)`
 // when `optional`).
 export function NumberField({
   id, label, value, min, max, optional = false, hint, onChange,
 }: { id: string; label: string; value: number | undefined; min: number; max: number; optional?: boolean; hint?: string; onChange: (value: number | undefined) => void }) {
   const [text, setText] = useState(value === undefined ? "" : String(value));
+  const [shown, setShown] = useState(value);
+  if (value !== shown) {
+    setShown(value);
+    setText(numberText(text, value));
+  }
   const number = Number(text);
   const valid = text.trim() === "" ? optional : Number.isInteger(number) && number >= min && number <= max;
   return (
@@ -391,8 +402,8 @@ export function FilterRows({ id, legend, filter, onChange }: { id: string; legen
             ) : !NO_VALUE.includes(condition.op) ? (
               <TextField id={`${at}-value`} label="Value" autoComplete="off" value={typeof condition.value === "string" ? condition.value : String(condition.value ?? "")} onChange={(event) => change(i, { ...condition, value: event.target.value })} />
             ) : null}
-            <Button type="button" variant="outline" size="sm" aria-label={`Remove condition ${i + 1}`} onClick={() => save(conditions.filter((_, j) => j !== i))}>
-              Remove
+            <Button type="button" variant="outline" size="sm" onClick={() => save(conditions.filter((_, j) => j !== i))}>
+              Remove<span className="sr-only"> condition {i + 1}</span>
             </Button>
           </div>
         );
@@ -442,9 +453,11 @@ function AddStep({ list, index, where }: { list: ListRef; index: number; where: 
     document.getElementById(id)?.focus();
   }, [open, id]);
   const connected = new Set(options.connected) as Set<ConnectorKey>;
+  // the provider the client's sending settings point at (EN55)
+  const sender = (need: "email_provider" | "sms_provider") => senderName(need, options.sending);
   const missing = (spec: ActionSpec & { connected: boolean }) =>
-    spec.needs === "email_provider" && !options.email ? " (connect Google first)"
-    : spec.needs === "sms_provider" && !options.sms ? " (connect Twilio first)"
+    spec.needs === "email_provider" && !options.email ? (sender("email_provider") ? ` (connect ${sender("email_provider")} first)` : " (choose an email sender first)")
+    : spec.needs === "sms_provider" && !options.sms ? ` (connect ${sender("sms_provider")} first)`
     : !spec.connected && spec.connector !== "core" ? ` ${CONNECTOR_SUFFIX[spec.connector]}`
     : "";
   const groups = new Map<string, [string, string][]>();
@@ -497,6 +510,10 @@ function AddStep({ list, index, where }: { list: ListRef; index: number; where: 
 // ---------------------------------------------------------------- one card
 
 export const cardId = (nodeId: string) => `step-${nodeId}`;
+
+// Removing steps that hold steps of their own asks first (the draft has no undo).
+const steps = (count: number) => (count === 1 ? "1 step" : `${count} steps`);
+const agreed = (question: string) => window.confirm(question);
 export const moveId = (nodeId: string, by: -1 | 1) => `${nodeId}-${by < 0 ? "up" : "down"}`;
 
 export function CardError({ id, message }: { id: string; message: string | undefined }) {
@@ -546,14 +563,22 @@ export function StepCard({ node, list, index, count }: { node: Node; list: ListR
           </p>
         </div>
         <div className="flex flex-wrap gap-1">
-          <Button id={moveId(node.id, -1)} type="button" variant="outline" size="sm" disabled={index === 0} aria-label={`Move step ${position} up`} onClick={() => builder.move(list, index, -1)}>
-            Move up
+          <Button id={moveId(node.id, -1)} type="button" variant="outline" size="sm" disabled={index === 0} onClick={() => builder.move(list, index, -1)}>
+            Move up<span className="sr-only"> step {position}</span>
           </Button>
-          <Button id={moveId(node.id, 1)} type="button" variant="outline" size="sm" disabled={index === count - 1} aria-label={`Move step ${position} down`} onClick={() => builder.move(list, index, 1)}>
-            Move down
+          <Button id={moveId(node.id, 1)} type="button" variant="outline" size="sm" disabled={index === count - 1} onClick={() => builder.move(list, index, 1)}>
+            Move down<span className="sr-only"> step {position}</span>
           </Button>
-          <Button type="button" variant="outline" size="sm" aria-label={`Delete step ${position}`} onClick={() => builder.remove(list, index)}>
-            Delete
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              const inside = walkNodes({ nodes: [node] }).length - 1;
+              if (inside === 0 || agreed(`Delete this step and the ${steps(inside)} inside it?`)) builder.remove(list, index);
+            }}
+          >
+            Delete<span className="sr-only"> step {position}</span>
           </Button>
         </div>
       </div>
@@ -609,6 +634,8 @@ function StepBody({ node, update }: { node: Node; update: (change: (node: Node) 
             value={failMode}
             onChange={(event) => {
               const mode = event.target.value as OnFail["mode"];
+              const lost = node.on_fail?.mode === "path" ? walkNodes({ nodes: node.on_fail.nodes }).length : 0;
+              if (lost && !agreed(`Delete the ${steps(lost)} that run if it fails?`)) return;
               set({ on_fail: mode === "path" ? { mode, nodes: [] } : { mode } });
             }}
           >
@@ -654,8 +681,17 @@ function StepBody({ node, update }: { node: Node; update: (change: (node: Node) 
               <StepList list={{ parent: node.id, slot: `branch:${i}` }} nodes={branch.nodes} label={`Steps of ${branch.label || `branch ${i + 1}`}`} />
               {node.branches.length > 1 && (
                 <div>
-                  <Button type="button" variant="outline" size="sm" onClick={() => update((n) => (n.type === "if_else" ? { ...n, branches: n.branches.filter((_, j) => j !== i) } : n))}>
-                    Remove this branch
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      const lost = walkNodes({ nodes: branch.nodes }).length;
+                      if (lost && !agreed(`Remove this branch and its ${steps(lost)}?`)) return;
+                      update((n) => (n.type === "if_else" ? { ...n, branches: n.branches.filter((_, j) => j !== i) } : n));
+                    }}
+                  >
+                    Remove this branch<span className="sr-only"> ({branch.label || `branch ${i + 1}`})</span>
                   </Button>
                 </div>
               )}
@@ -725,6 +761,8 @@ function WaitBody({ node, update, zone }: { node: Extract<Node, { type: "wait" }
         value={wait.kind}
         onChange={(event) => {
           const kind = event.target.value;
+          const lost = wait.kind === "event" ? walkNodes({ nodes: wait.on_timeout }).length : 0;
+          if (lost && !agreed(`Delete the ${steps(lost)} that run when the wait runs out?`)) return;
           if (kind === "duration") setWait({ kind, minutes: 60 });
           if (kind === "until") setWait({ kind, at: tomorrowNine(zone) });
           if (kind === "event") setWait({ kind, event: "message.replied", on_timeout: [] });
