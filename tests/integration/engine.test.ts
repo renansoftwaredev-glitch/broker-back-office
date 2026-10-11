@@ -140,6 +140,18 @@ test("a contact-created workflow tags the contact and completes", async () => {
   expect((await runOf(workflowId)).status).toBe("completed");
 });
 
+test("a lead behind 60 events that start nothing is answered in the same tick (speed to lead)", async () => {
+  const c = await client("Backlog lead");
+  // 60 contact.created events queued before the workflow is switched on: they start nothing (EN39), and fill more than one batch
+  const backlog = Array.from({ length: 60 }, (_, i) => ({ client_id: c.id, first_name: `Old${i + 1}` }));
+  ok(await admin.from("contacts").insert(backlog).select("id"), "make the backlog");
+  const { workflowId } = await publishWorkflow(fx, c, flow([created], [tag("n_tag0001", "new_lead")]));
+  const lead = await contact(c.id);
+  expect(await tick()).toMatchObject({ events: 1, started: 1 });
+  expect((await contactRow(lead)).tags).toEqual(["new_lead"]);
+  expect((await runOf(workflowId, lead)).status).toBe("completed");
+});
+
 test("two ticks at once run each step once", async () => {
   const c = await client("Twice");
   await publishWorkflow(fx, c, flow([created], [tag("n_tag0001", "lead"), { id: "n_task0001", type: "action", kind: "create_task", params: { title: "Call them" } }]));

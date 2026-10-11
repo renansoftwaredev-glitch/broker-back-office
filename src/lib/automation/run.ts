@@ -13,12 +13,12 @@ import { DbError, ProviderError } from "./errors";
 import { publishErrors } from "./publish-check";
 import { type ClientFacts, failRun, failureCode, runStep } from "./step";
 
-// R46 budget, spec 4.2: the cron tick's budget, the kick's, runs claimed per round, events matched per round (the matcher takes at most
-// 50 a call, Task 7).
+// R46 budget, spec 4.2: the cron tick's budget, the kick's, runs claimed per round, events matched per round (the matcher's own cap,
+// Task 7: a round that reads this many may have left more behind).
 export const ENGINE_BUDGET_MS = 35_000;
 export const KICK_BUDGET_MS = 8_000;
 export const CLAIM_BATCH = 25;
-export const EVENT_BATCH = 100;
+export const EVENT_BATCH = 50;
 
 // The senders. Each connector task defines the interface it first needs; Task 21 moves EmailSender to src/lib/connectors/email.ts and
 // Task 27 SmsSender to its connector, unchanged. A sender that is absent fails the step with CONNECTION_MISSING.
@@ -125,7 +125,9 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
   }
 
   while (Date.now() < deadline) {
-    const matched = await rows(admin.rpc("engine_match_events", { p_limit: EVENT_BATCH }), "match events");
+    const { data: round, error: matchError } = await admin.rpc("engine_match_round", { p_limit: EVENT_BATCH });
+    if (matchError) throw dbError("match events", matchError);
+    const { started: matched, read } = round as { started: number[]; read: number };
     const fired = await rows(admin.rpc("engine_fire_schedules", { p_limit: 10 }), "fire schedules");
     // (due polls: engine_claim_polls, Task 20)
     const claimed = await rows(admin.rpc("engine_claim", { p_limit: CLAIM_BATCH }), "claim runs");
@@ -134,8 +136,9 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
     totals.steps += claimed.length;
     await Promise.all(claimed.map(step));
     // Runs just started may have been claimed by another tick, or be waiting on its claim lock: one more round, rather than leave them
-    // to the next tick.
-    if (claimed.length === 0 && matched.length === 0 && fired.length === 0) break;
+    // to the next tick. A full batch of events that started nothing (common: EN39) may hide a lead behind it, so a round that read one
+    // goes on too (speed to lead, CW-2.2).
+    if (claimed.length === 0 && matched.length === 0 && fired.length === 0 && read < EVENT_BATCH) break;
   }
   return totals;
 }

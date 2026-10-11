@@ -1814,6 +1814,9 @@ isOneToOne: false
 "engine_match_events":
 { Args: { "p_limit": number }; Returns: number[]
                            },
+"engine_match_round":
+{ Args: { "p_limit": number }; Returns: Json
+                           },
 "engine_next_fire":
 { Args: { "p_after": string,"p_params": Json,"p_tz": string }; Returns: string
                            },

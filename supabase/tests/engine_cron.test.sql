@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(62);
+select plan(81);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -27,7 +27,7 @@ insert into clients (agency_id, name, timezone, pack_key, created_at)
 set local engine.bulk = on;
 insert into contacts (client_id, first_name, email)
   select c.id, v.n, v.n || '@example.test' from clients c
-  cross join unnest(array['k', 'e1', 'e2', 'e3', 'e4', 'x0', 'x1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7']) v (n)
+  cross join unnest(array['k', 'e1', 'e2', 'e3', 'e4', 'x0', 'x1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7', 'd8', 'd9', 'd10']) v (n)
   where c.name = 'A';
 set local engine.bulk = off;
 
@@ -103,7 +103,7 @@ create temp table fx as
 select (select id from clients where name = 'A') as a, (select id from clients where name = 'F') as f,
        pg_temp.wf('wl', 'late') as wl, pg_temp.wf('wo', 'onoff') as wo, pg_temp.wf('ws', 'self') as ws,
        null::bigint as r, null::bigint as r_step, null::bigint as r0, null::bigint as r2, null::bigint as r3, null::bigint as r4,
-       null::bigint as r5, null::bigint as r6, null::bigint as r7, null::bigint as old_msg_hvac, null::bigint as old_msg_funding;
+       null::bigint as r5, null::bigint as r6, null::bigint as r7, null::bigint as r8, null::bigint as r9, null::bigint as r10, null::bigint as old_msg_hvac, null::bigint as old_msg_funding;
 grant select on fx to authenticated;
 
 -- ---------------------------------------------------------------- the cron jobs
@@ -164,6 +164,19 @@ select throws_ok($$update workflows set enabled_at = null where id = (select ws 
 insert into workflows (client_id, name, draft, enabled) select a, 'direct', '{}', true from fx;
 select is((select enabled_at from workflows where name = 'direct'), now(), 'a workflow inserted on gets it too');
 
+-- ---------------------------------------------------------------- speed to lead: the tick keeps matching while a call reads a full batch
+insert into private.automation_events (client_id, kind, source, external_id, subject_type, subject_id, contact_id, payload)
+  select a, 'probe.none', 'db', 'none-' || i, 'contact', pg_temp.c('k'), pg_temp.c('k'), '{"match": {}}' from fx, generate_series(1, 60) i;
+select is(engine_match_round(50) ->> 'read', '50', 'a round reports a full batch read');
+select is(engine_match_round(50), '{"read": 10, "started": []}'::jsonb, '... then the rest, which start nothing');
+select is(engine_match_round(50), '{"read": 0, "started": []}'::jsonb, 'an empty queue reads none');
+select pg_temp.tag_event('e1', 'late');
+create temp table round as select engine_match_round(50) as r;  -- the next statement sees the run it started
+select is((select r -> 'started' from round), jsonb_build_array((select id from enrollments where contact_id = pg_temp.c('e1'))),
+  'a round returns the runs it started');
+select is((select array_agg(has_function_privilege(r, 'public.engine_match_round(integer)', 'execute') order by r) from unnest(array['anon', 'authenticated', 'service_role']) r),
+  array[false, false, true], 'only the service role matches');
+
 -- ---------------------------------------------------------------- EN46 (a): a self-trigger never pauses a run mid-send
 update fx set r = pg_temp.run('k', 'active', null, now() + interval '2 minutes');
 update fx set r_step = pg_temp.send(r, 'started');
@@ -187,11 +200,27 @@ update fx set r0 = pg_temp.run('x0', 'active', null, now() - interval '1 second'
 select pg_temp.tag_event('x0', 'self', now(), (select r0 from fx));
 select pg_temp.match();
 select is(pg_temp.state((select r0 from fx)), 'paused:SELF_TRIGGER:n_mail01:1', 'a run whose lease ran out is paused by its own event at once');
+-- a marked run whose lease ran out (its executor died mid-step) is paused by the next claim, never handed out
+update fx set r8 = pg_temp.run('d8', 'active', null, now() - interval '1 second');
+update enrollments set pause_pending = 'SELF_TRIGGER' where id = (select r8 from fx);
+select is((select count(*) from engine_claim(50) c where c.id = (select r8 from fx)), 0::bigint, 'a marked run whose lease ran out is not handed out');
+select is(pg_temp.state((select r8 from fx)) || ':' || coalesce((select pause_pending from enrollments where id = (select r8 from fx)), '-'),
+  'paused:SELF_TRIGGER:n_mail01:1:-', '... the claim pauses it');
+-- a marked run that ends in its own step keeps no mark
+update fx set r9 = pg_temp.run('d9', 'active', null, now() + interval '2 minutes'), r10 = pg_temp.run('d10', 'active', null, now() + interval '2 minutes');
+update enrollments set pause_pending = 'SELF_TRIGGER' where id in ((select r9 from fx), (select r10 from fx));
+select ok(engine_stop((select a from fx), (select r9 from fx), now() + interval '2 minutes', 'exited', 'GOAL', '{}'), 'a marked run exits in its own step');
+select ok((engine_apply((select a from fx), (select r10 from fx), now() + interval '2 minutes', 'n_mail01', 1, '{"kind": "none"}', '{"node_id": null}') ->> 'applied')::boolean,
+  'another completes in its own step');
+select is((select array_agg(e.status || ':' || coalesce(e.pause_pending, '-') order by e.id) from enrollments e where e.id in ((select r9 from fx), (select r10 from fx))),
+  array['exited:-', 'completed:-'], 'a run that ends keeps no pause mark');
 
 -- ---------------------------------------------------------------- EN46 (b): Retry and Skip never run a step again that may have happened
 update fx set r2 = pg_temp.run('d2', 'paused', 'SELF_TRIGGER'), r3 = pg_temp.run('d3', 'paused', 'SELF_TRIGGER'),
               r4 = pg_temp.run('d4', 'failed', 'GMAIL_REFUSED'), r5 = pg_temp.run('d5', 'failed', 'DB_XX000');
 select pg_temp.send(r2, 'done'), pg_temp.send(r3, 'started'), pg_temp.send(r4, 'failed'), pg_temp.send(r5, 'started') from fx;
+-- leases their executors left behind
+update enrollments set locked_until = now() + interval '1 minute' where id in ((select r2 from fx), (select r3 from fx), (select r4 from fx));
 set local role authenticated;
 select is(enrollment_retry(array[(select r from fx), (select r2 from fx), (select r4 from fx), (select r5 from fx)]), 4, 'the owner retries four runs');
 select is(enrollment_skip(array[(select r3 from fx)]), 1, 'and skips one');
@@ -211,6 +240,18 @@ select is(pg_temp.msgs((select r3 from fx)), array['unknown:INTERRUPTED'], '... 
 select is((select array_agg(kind || ':' || coalesce(reason_code, '-') || ':' || actor_user_id order by id) from enrollment_events where enrollment_id = (select r3 from fx)),
   array['step_unknown:INTERRUPTED:11111111-1111-1111-1111-111111111111', 'skipped:-:11111111-1111-1111-1111-111111111111'],
   '... and its history says so, with the person');
+select is((select count(*) from enrollments where id in ((select r from fx), (select r2 from fx), (select r3 from fx), (select r4 from fx), (select r5 from fx))
+             and locked_until is not null), 0::bigint, 'Retry and Skip clear an old lease');
+select is(engine_apply((select a from fx), (select r4 from fx), now() + interval '1 minute', 'n_mail01', 2, '{"kind": "none"}', '{"node_id": "n_next01"}') ->> 'reason',
+  'STALE', '... so an executor that outlived it cannot hold the run a person moved on');
+select is(array[engine_finish((select a from fx), (select r3 from fx), now(), (select id from step_runs where enrollment_id = (select r3 from fx)), 'done', 'gm-late', null,
+                              '{"node_id": "n_next01"}'),
+                engine_finish((select a from fx), (select r5 from fx), now(), (select id from step_runs where enrollment_id = (select r5 from fx)), 'done', 'gm-late', null,
+                              '{"node_id": "n_next01"}')],
+  array[false, false], 'a send that Retry or Skip recorded as unknown cannot be finished later');
+select is((select array_agg(s.status || ':' || s.error_code || ':' || m.status || ':' || m.error_code || ':' || coalesce(m.provider_id, '-') order by s.id)
+           from step_runs s join messages m on m.id = s.message_id where s.enrollment_id in ((select r3 from fx), (select r5 from fx))),
+  array['unknown:INTERRUPTED:unknown:INTERRUPTED:-', 'unknown:INTERRUPTED:unknown:INTERRUPTED:-'], '... its step run and message stay unknown');
 
 -- ---------------------------------------------------------------- EN43: runs that keep stalling are listed
 update fx set r6 = pg_temp.run('d6', 'active', null, now() - interval '1 second'), r7 = pg_temp.run('d7', 'active');
@@ -259,13 +300,26 @@ insert into consents (client_id, contact_id, channel, purpose, status, captured_
 insert into private.sms_suppressions (client_id, phone_sha256, source, created_at)
   select a, sha256('+12125550123'), 'stop', now() - interval '6 years' from fx;
 
-select lives_ok($$select private.engine_maintenance()$$, 'maintenance runs');
-select is((select count(*) from pg_class where relname = 'enrollment_events_' || to_char(now() - interval '14 months', 'YYYY_MM')), 0::bigint,
-  'a partition older than 13 months is dropped');
-select is((select count(*) from pg_class where relname = 'enrollment_events_' || to_char(now() - interval '12 months', 'YYYY_MM')), 1::bigint,
-  'a 12-month-old partition is kept');
+-- A test event trigger stands in for a busy night: with test.drop = busy, the partition drop fails as lock_timeout makes it fail
+-- (lock_not_available); with test.drop = observe, it records what the rest of maintenance had done when the drop began.
+create function private.t10_drop_probe() returns event_trigger
+language plpgsql as $$
+begin
+  if current_setting('test.drop', true) = 'busy' then
+    raise exception 'enrollment_events is busy' using errcode = '55P03';
+  end if;
+  perform set_config('test.at_drop', (select count(*) from public.messages where body like 'hvac-14%') || ' '
+                                     || (select count(*) from cron.job_run_details where end_time < now() - interval '7 days') || ' '
+                                     || (select count(*) from private.automation_events where processed_at < now() - interval '7 days'), true);
+end $$;
+create event trigger t10_drop_probe on ddl_command_start when tag in ('DROP TABLE') execute function private.t10_drop_probe();
+
+set local test.drop = busy;
+select lives_ok($$select private.engine_maintenance()$$, 'maintenance completes when run history is too busy to drop a partition');
+select is((select count(*) from pg_class where relname = 'enrollment_events_' || to_char(now() - interval '14 months', 'YYYY_MM')), 1::bigint,
+  '... the old partition waits for another night');
 select is((select array_agg(reason_code order by reason_code) from enrollment_events where reason_code in ('OLD14', 'OLD12', 'DEF15', 'DEF11')),
-  array['DEF11', 'OLD12'], 'history older than 13 months is gone, from the default partition too; newer history stays');
+  array['DEF11', 'OLD12', 'OLD14'], '... old history in the default partition goes anyway');
 select is((select count(*) from pg_class where relname in (select 'enrollment_events_' || to_char(now() + make_interval(months => i), 'YYYY_MM') from generate_series(0, 2) i)),
   3::bigint, 'this month and the next two have partitions');
 select is((select count(*) from private.automation_events where processed_at < now() - interval '7 days'), 0::bigint, 'processed events leave after 7 days');
@@ -280,6 +334,25 @@ select is((select count(*) from cron.job_run_details where end_time < now() - in
 select is((select count(*) from cron.job_run_details where end_time = now() - interval '1 day'), 1::bigint, '... to 7 days');
 select is((select count(*) from consents where captured_at = now() - interval '6 years') + (select count(*) from private.sms_suppressions where created_at = now() - interval '6 years'),
   2::bigint, 'consents and suppressions are never removed');
+
+-- a quiet night: the drop runs, and last
+set local test.drop = observe;
+insert into messages (client_id, channel, direction, purpose, status, body, created_at)
+  select a, 'sms', 'out', 'transactional', 'sent', 'hvac-14b', now() - interval '14 months' from fx;
+insert into cron.job_run_details (runid, jobid, username, command, status, start_time, end_time)
+values (-3, 1, 'postgres', 'select 1', 'succeeded', now() - interval '8 days', now() - interval '8 days');
+insert into private.automation_events (client_id, kind, source, external_id, payload, created_at, processed_at)
+  select a, 'probe', 'db', 'done-8b', '{}', now() - interval '8 days', now() - interval '8 days' from fx;
+select lives_ok($$select private.engine_maintenance()$$, 'maintenance runs');
+select is(current_setting('test.at_drop', true), '0 0 0', 'the partition drop runs last: old messages, cron history and events were already gone');
+select is((select count(*) from pg_class where relname = 'enrollment_events_' || to_char(now() - interval '14 months', 'YYYY_MM')), 0::bigint,
+  'a partition older than 13 months is dropped');
+select is((select count(*) from pg_class where relname = 'enrollment_events_' || to_char(now() - interval '12 months', 'YYYY_MM')), 1::bigint,
+  'a 12-month-old partition is kept');
+select is((select array_agg(reason_code order by reason_code) from enrollment_events where reason_code in ('OLD14', 'OLD12', 'DEF15', 'DEF11')),
+  array['DEF11', 'OLD12'], 'history older than 13 months is gone, from the default partition too; newer history stays');
+select is(current_setting('lock_timeout'), '0', 'maintenance puts the lock timeout back');
+drop event trigger t10_drop_probe;
 
 select * from finish();
 rollback;
