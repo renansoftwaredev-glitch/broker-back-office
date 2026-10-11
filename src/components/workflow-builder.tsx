@@ -342,7 +342,6 @@ function TriggerCard({
       <SelectField
         id={`${id}-kind`}
         label="Starts when"
-        hint={trigger.kind === "contact.created" ? "Leads from webhooks and connected tools start “New lead” instead." : undefined}
         value={trigger.kind}
         onChange={(event) => {
           const kind = event.target.value;

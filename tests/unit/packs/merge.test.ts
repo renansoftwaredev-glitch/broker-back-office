@@ -34,6 +34,17 @@ const base: PackDefinition = {
   extensions: { a: 1, nested: { x: 1 } },
 };
 const ov = (over: Partial<PackOverlay> = {}): PackOverlay => ({ key: "hvac", version: 1, name: "HVAC", base: "job-estimate", ...over });
+// A workflow template that publishes clean (engine Task 17).
+const template = (name: string) => ({
+  name,
+  definition: {
+    schema: 1,
+    triggers: [{ id: "t_tag0001", kind: "contact.tag_added", params: {} }],
+    settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
+    goals: [],
+    nodes: [{ id: "n_tag0001", type: "action", kind: "add_tag", params: { tag: "seen" } }],
+  },
+});
 
 describe("mergePack", () => {
   test("overlay adds fields and tags to base", () => {
@@ -134,6 +145,14 @@ describe("mergePack", () => {
     expect(mergePack({ ...base, roi: block("base") }, ov({ roi: block("overlay") })).roi).toEqual(block("overlay"));
   });
 
+  test("workflows: absent in both stays absent; an overlay replaces by key", () => {
+    expect("workflows" in mergePack(base, ov())).toBe(false);
+    const withBase = mergePack({ ...base, workflows: { a: template("A"), b: template("B") } }, ov({ workflows: { b: template("B2"), c: template("C") } }));
+    expect(Object.fromEntries(Object.entries(withBase.workflows!).map(([k, t]) => [k, t.name]))).toEqual({ a: "A", b: "B2", c: "C" });
+    expect(mergePack({ ...base, workflows: { a: template("A") } }, ov()).workflows).toEqual({ a: template("A") });
+    expect(mergePack(base, ov({ workflows: { c: template("C") } })).workflows).toEqual({ c: template("C") });
+  });
+
   test("rejects an overlay that targets a different base", () => {
     expect(() => mergePack(base, ov({ base: "visit" }))).toThrow(/targets base "visit"/);
   });
@@ -173,6 +192,26 @@ describe("loadAllPacks", () => {
     expect(packs.map((p) => p.key)).toEqual(["job-estimate", "visit", "dental", "hvac"]);
     expect(packs.find((p) => p.key === "hvac")?.archetype).toBe("job-estimate");
     expect(packs.find((p) => p.key === "dental")?.archetype).toBe("visit");
+    expect(packs.some((p) => "workflows" in p)).toBe(false); // no shared file, no templates anywhere
+  });
+
+  test("every base starts with the shared templates; its own and its overlays' replace them by key", () => {
+    const root = makeRoot({
+      "shared/workflows.json": { greet: template("Greet"), follow: template("Follow up") },
+      "base/job-estimate.json": { ...base, workflows: { follow: template("Job follow up") } },
+      "base/visit.json": visit,
+      "overlays/hvac.json": ov({ workflows: { greet: template("HVAC greet"), extra: template("Extra") } }),
+    });
+    const names = (key: string) =>
+      Object.fromEntries(Object.entries(loadAllPacks(root).find((p) => p.key === key)!.workflows!).map(([k, t]) => [k, t.name]));
+    expect(names("job-estimate")).toEqual({ greet: "Greet", follow: "Job follow up" });
+    expect(names("visit")).toEqual({ greet: "Greet", follow: "Follow up" });
+    expect(names("hvac")).toEqual({ greet: "HVAC greet", follow: "Job follow up", extra: "Extra" });
+  });
+
+  test("an invalid shared template file is reported by name", () => {
+    const root = makeRoot({ "shared/workflows.json": { Greet: template("Greet") }, "base/job-estimate.json": base });
+    expect(() => loadAllPacks(root)).toThrow(/shared[\\/]workflows\.json/);
   });
 
   test("returns [] when the packs directories do not exist", () => {

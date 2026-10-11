@@ -1,0 +1,62 @@
+{
+  "speed_to_lead": {
+    "name": "Speed to lead",
+    "definition": {
+      "schema": 1,
+      "triggers": [{ "id": "t_lead01", "kind": "lead.received", "params": {} }],
+      "settings": { "subject": "contact", "reentry": "after_end", "stop_on_reply": true, "pause_on_closed_days": false },
+      "goals": [],
+      "nodes": [
+        {
+          "id": "n_deal01",
+          "type": "action",
+          "kind": "create_deal",
+          "params": { "name": "{{contact.first_name}} web lead" },
+          "on_fail": { "mode": "task" }
+        },
+        { "id": "n_tag001", "type": "action", "kind": "add_tag", "params": { "tag": "web_lead" } },
+        {
+          "id": "n_reply01",
+          "type": "action",
+          "kind": "send_email",
+          "purpose": "transactional",
+          "params": {
+            "subject": "We got your request",
+            "body": "Hi {{contact.first_name}}, thanks for contacting {{business.name}}. We will get back to you shortly. If it is urgent, call us at {{business.phone}}."
+          },
+          "on_fail": { "mode": "task" }
+        },
+        {
+          "id": "n_wait01",
+          "type": "wait",
+          "wait": {
+            "kind": "event",
+            "event": "message.replied",
+            "timeout_minutes": 15,
+            "on_timeout": [
+              {
+                "id": "n_nudge01",
+                "type": "action",
+                "kind": "send_email",
+                "purpose": "transactional",
+                "params": {
+                  "subject": "Following up on your request",
+                  "body": "Hi {{contact.first_name}}, we have not heard back from you yet. Reply to this email with a good time to talk, or call us at {{business.phone}}."
+                },
+                "on_fail": { "mode": "task" }
+              }
+            ]
+          },
+          "max_days": 1
+        },
+        {
+          "id": "n_call01",
+          "type": "action",
+          "kind": "create_task",
+          "params": { "title": "Call {{contact.first_name}} about their request", "due_in_hours": 1 },
+          "on_fail": { "mode": "task" }
+        }
+      ]
+    }
+  }
+}

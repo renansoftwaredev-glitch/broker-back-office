@@ -123,7 +123,7 @@ test("a signed lead creates a contact with source and consent evidence and start
   expect(ok(await admin.from("tasks").select("title").eq("client_id", h.clientId), "read tasks")).toEqual([{ title: "Call the new lead now" }]);
 });
 
-test("one delivery is one event: a workflow on contact.created and New lead starts once, and a contact.created workflow does not start (EN35)", async () => {
+test("one delivery is one event: a workflow on contact.created and New lead starts once, and a contact.created workflow starts too (EN35, EN51)", async () => {
   const h = await hook("One start");
   const both = await publishWorkflow(fx, { id: h.clientId }, speedToLead(["contact.created", "lead.received"]));
   const createdOnly = await publishWorkflow(fx, { id: h.clientId }, speedToLead(["contact.created"]));
@@ -132,7 +132,8 @@ test("one delivery is one event: a workflow on contact.created and New lead star
   expect(eventsOf(h.clientId)).toBe(1); // lead.received only: import_contacts is a bulk write (EN35), and resetting imported_at is not an insert
   await tick();
   expect(await runsOf(both.workflowId)).toHaveLength(1);
-  expect(await runsOf(createdOnly.workflowId)).toEqual([]);
+  // the delivery made the contact, so its one event also starts "Contact created" (EN51, Task 17), as GoHighLevel does
+  expect(await runsOf(createdOnly.workflowId)).toHaveLength(1);
 });
 
 test("a duplicate delivery makes one run", async () => {

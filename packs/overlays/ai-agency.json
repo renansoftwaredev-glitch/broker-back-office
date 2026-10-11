@@ -152,5 +152,27 @@
         { "title": "Day 30 report", "due_in_days": 30 }
       ]
     }
+  },
+  "workflows": {
+    "agency_sales_checklists": {
+      "name": "Sales stage checklists",
+      "definition": {
+        "schema": 1,
+        "triggers": [{ "id": "t_sales01", "kind": "opportunity.stage_entered", "params": { "pipeline_key": "sales" } }],
+        "settings": { "subject": "opportunity", "reentry": "queue", "stop_on_reply": false, "pause_on_closed_days": false },
+        "goals": [],
+        "nodes": [{ "id": "n_list01", "type": "action", "kind": "add_stage_checklist", "params": {} }]
+      }
+    },
+    "agency_onboarding_checklists": {
+      "name": "Onboarding stage checklists",
+      "definition": {
+        "schema": 1,
+        "triggers": [{ "id": "t_onboard01", "kind": "opportunity.stage_entered", "params": { "pipeline_key": "delivery" } }],
+        "settings": { "subject": "opportunity", "reentry": "queue", "stop_on_reply": false, "pause_on_closed_days": false },
+        "goals": [],
+        "nodes": [{ "id": "n_list01", "type": "action", "kind": "add_stage_checklist", "params": {} }]
+      }
+    }
   }
 }

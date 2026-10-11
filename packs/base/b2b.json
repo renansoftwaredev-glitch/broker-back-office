@@ -94,7 +94,7 @@
         "Make income or earnings promises",
         "Automate LinkedIn actions; the AI drafts and a human sends",
         "Send cold email without CAN-SPAM elements or from the primary domain",
-        "Take card numbers; send a Stripe Checkout link"
+        "Never take card numbers; send a payment link instead"
       ]
     },
     "kpis": ["leads_by_source", "speed_to_lead", "calls_booked", "show_rate", "recovered_no_shows", "close_rate", "proposal_win_rate", "renewal_rate"]

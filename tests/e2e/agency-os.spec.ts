@@ -62,6 +62,18 @@ test.describe.serial("agency os", () => {
     for (const stage of ["Paid", "Compliance submitted (A2P / consent)", "Live", "Stalled"]) await expect(page.getByRole("region", { name: stage, exact: true })).toBeVisible();
   });
 
+  // Engine Task 17: the checklist button's logic, run automatically once switched on; installed Off like every template.
+  test("the pack installs its stage-checklist workflows and speed to lead, all Off", async ({ page }) => {
+    await page.goto(`/clients/${clientId}/workflows`);
+    await hydrated(page);
+    const rowOf = (name: string) => page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: new RegExp(`^${name}`) }) });
+    for (const name of ["Sales stage checklists", "Onboarding stage checklists", "Speed to lead"]) {
+      await expect(rowOf(name).getByRole("switch", { name: `${name} is off` })).not.toBeChecked();
+      await expect(rowOf(name).getByRole("cell").nth(1)).toHaveText("v1");
+    }
+    for (const name of ["Sales stage checklists", "Onboarding stage checklists"]) await expect(rowOf(name).getByRole("cell").last()).toHaveText("Ready");
+  });
+
   test("the checklist button adds the stage's tasks once", async ({ page }) => {
     deals = await seedChecklistDeals(clientId);
     await page.goto(`/clients/${clientId}/opportunities/${deals.live}`);

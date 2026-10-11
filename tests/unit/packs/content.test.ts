@@ -1,6 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { actionSpec } from "@/lib/automation/catalog";
+import { clientCopyProblem, isStatusOnly } from "@/lib/automation/content";
+import { parseDefinition, walkNodes } from "@/lib/automation/definition";
+import { publishErrors } from "@/lib/automation/publish-check";
 import { claimProblems } from "@/lib/funding/claims";
 import { loadAllPacks } from "@/lib/packs/load";
 import { estimateRestsOnAssumption, roiSchema } from "@/lib/packs/schema";
@@ -739,4 +743,99 @@ describe("funding and credit-repair packs", () => {
   });
 
   test("business credit copy calls D-U-N-S free", () => expect(pack("funding").checklists!.business_credit!.duns_requested![0]!.title).toMatch(/free/));
+});
+
+// ---- Workflow templates (engine Task 17): installed as published version 1, switched off, so each must publish clean.
+
+const templates = (p: ReturnType<typeof pack>) => Object.entries(p.workflows ?? {});
+const sendSteps = (definition: unknown) => {
+  const parsed = parseDefinition(definition, "strict");
+  if (!parsed.ok) throw new Error("template does not parse");
+  return walkNodes(parsed.def).flatMap(({ node }) => (node.type === "action" && actionSpec(node.kind)?.sends ? [node] : []));
+};
+const neverLines = (p: ReturnType<typeof pack>) => (p.extensions.ai_scripts as { never?: string[] } | undefined)?.never ?? [];
+
+test("every pack's templates pass the strict schema and publish checks", () => {
+  for (const p of packs) {
+    for (const [key, t] of templates(p)) {
+      const parsed = parseDefinition(t.definition, "strict");
+      expect(parsed.ok, `${p.key}/${key}`).toBe(true);
+      if (parsed.ok) expect(publishErrors(parsed.def), `${p.key}/${key}`).toEqual([]);
+    }
+  }
+});
+
+test("every base pack inherits the shared templates; ai-agency adds its two checklist workflows", () => {
+  const shared = JSON.parse(readFileSync(join("packs", "shared", "workflows.json"), "utf8")) as Record<string, unknown>;
+  expect(Object.keys(shared)).toEqual(["speed_to_lead"]);
+  for (const p of packs) expect(Object.keys(p.workflows ?? {}), p.key).toEqual(expect.arrayContaining(Object.keys(shared)));
+  expect(Object.keys(pack("ai-agency").workflows!).sort()).toEqual(["agency_onboarding_checklists", "agency_sales_checklists", "speed_to_lead"]);
+  for (const p of packs.filter((x) => x.key !== "ai-agency")) expect(Object.keys(p.workflows!), p.key).toEqual(["speed_to_lead"]);
+});
+
+test("speed to lead: a new lead gets a deal, a tag, a reply, a nudge after 15 minutes without a reply, then a task", () => {
+  const t = pack("hvac").workflows!.speed_to_lead!;
+  expect(t.name).toBe("Speed to lead");
+  const parsed = parseDefinition(t.definition, "strict");
+  if (!parsed.ok) throw new Error("does not parse");
+  const def = parsed.def;
+  expect(def.triggers).toEqual([{ id: "t_lead01", kind: "lead.received", params: {} }]);
+  expect(def.settings).toEqual({ subject: "contact", reentry: "after_end", stop_on_reply: true, pause_on_closed_days: false });
+  expect(walkNodes(def).map(({ node, depth }) => `${depth}:${node.type === "action" ? node.kind : node.type}`)).toEqual([
+    "0:create_deal", "0:add_tag", "0:send_email", "0:wait", "1:send_email", "0:create_task",
+  ]);
+  const [deal, tag, reply, wait, task] = def.nodes;
+  expect(deal).toMatchObject({ params: { name: "{{contact.first_name}} web lead" } });
+  expect(deal).not.toHaveProperty("params.pipeline_key"); // the client's first pipeline and its first stage
+  expect(tag).toMatchObject({ params: { tag: "web_lead" } });
+  expect(reply).toMatchObject({
+    purpose: "transactional",
+    on_fail: { mode: "task" },
+    params: {
+      subject: "We got your request",
+      body: "Hi {{contact.first_name}}, thanks for contacting {{business.name}}. We will get back to you shortly. If it is urgent, call us at {{business.phone}}.",
+    },
+  });
+  expect(wait).toMatchObject({ type: "wait", wait: { kind: "event", event: "message.replied", timeout_minutes: 15, on_timeout: [{ kind: "send_email", purpose: "transactional" }] } });
+  expect(task).toMatchObject({ params: { title: "Call {{contact.first_name}} about their request", due_in_hours: 1 } });
+});
+
+test("the agency's checklist workflows add a stage's checklist when a deal enters a Sales or Onboarding stage", () => {
+  const w = pack("ai-agency").workflows!;
+  for (const [key, pipeline] of [["agency_sales_checklists", "sales"], ["agency_onboarding_checklists", "delivery"]] as const) {
+    const parsed = parseDefinition(w[key]!.definition, "strict");
+    if (!parsed.ok) throw new Error(`${key} does not parse`);
+    expect(parsed.def.triggers.map((t) => [t.kind, t.params]), key).toEqual([["opportunity.stage_entered", { pipeline_key: pipeline }]]);
+    expect(parsed.def.settings.subject, key).toBe("opportunity");
+    expect(parsed.def.nodes.map((n) => n.type === "action" && n.kind), key).toEqual(["add_stage_checklist"]);
+    expect(pack("ai-agency").pipelines.map((p) => p.key), key).toContain(pipeline);
+  }
+});
+
+// Carry 3 (FR80, F rules 11–12, EN42): a template's customer copy names no AI or tool and promises nothing, a status-only client gets no
+// marketing text from one, and every value comes from the offered list (publishErrors above refuses {{owner.name}}).
+test("template copy passes the status-only copy check, and no template sends a status-only client a marketing text", () => {
+  let checked = 0;
+  for (const p of packs) {
+    for (const [key, t] of templates(p)) {
+      for (const node of sendSteps(t.definition)) {
+        const params = node.params as Record<string, string>;
+        for (const field of actionSpec(node.kind)!.textFields ?? []) {
+          expect(clientCopyProblem(params[field] ?? ""), `${p.key}/${key}/${node.id}.${field}`).toBeNull();
+          checked++;
+        }
+        if (isStatusOnly(p.key)) expect(node.kind === "send_sms" && node.purpose === "marketing", `${p.key}/${key}/${node.id}`).toBe(false);
+      }
+    }
+  }
+  expect(checked).toBeGreaterThan(0);
+});
+
+test("no pack's never list asks the AI to take card numbers", () => {
+  for (const p of packs) for (const line of neverLines(p)) expect(line, p.key).not.toMatch(/^Take card numbers/i);
+  // spec decision 10: the four base packs that had the line say it one way; visit has none (EF32)
+  for (const key of ["appointment", "b2b", "job-estimate", "membership"])
+    expect(neverLines(pack(key)).filter((line) => /card number/i.test(line)), key).toEqual(["Never take card numbers; send a payment link instead"]);
+  expect(neverLines(pack("visit")).filter((line) => /^Never take card numbers/.test(line))).toEqual([]);
+  for (const p of packs) expect(p.version, p.key).toBe(1); // ruling 17
 });

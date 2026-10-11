@@ -127,7 +127,7 @@
       "never": [
         "Refuse, stall or bury a cancellation; always offer a direct cancel path and log a timestamped request",
         "Require a phone call, visit or letter to cancel",
-        "Take card numbers by voice or chat; send an update link",
+        "Never take card numbers; send a payment link instead",
         "Give medical or injury advice",
         "Call with an AI voice without consent"
       ]

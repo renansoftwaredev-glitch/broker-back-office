@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { mergePack } from "./merge";
-import { overlaySchema, packSchema, type PackDefinition } from "./schema";
+import { overlaySchema, packSchema, type PackDefinition, type WorkflowTemplate, workflowTemplatesSchema } from "./schema";
 
 const jsonFiles = (dir: string): string[] => {
   try {
@@ -12,6 +12,15 @@ const jsonFiles = (dir: string): string[] => {
     throw e;
   }
 };
+
+// A base starts with the shared templates; its own replace them by key. A file or a workflows value that is not an object is left as it
+// is, for packSchema to refuse.
+function withShared(raw: unknown, shared: Record<string, WorkflowTemplate>): unknown {
+  if (!Object.keys(shared).length || typeof raw !== "object" || raw === null || Array.isArray(raw)) return raw;
+  const own = (raw as { workflows?: unknown }).workflows;
+  if (own !== undefined && (typeof own !== "object" || own === null || Array.isArray(own))) return raw;
+  return { ...raw, workflows: { ...shared, ...own } };
+}
 
 // Reads packs/base/*.json and packs/overlays/*.json; returns the bases followed by each overlay merged onto its base.
 export function loadAllPacks(rootDir: string = join(process.cwd(), "packs")): PackDefinition[] {
@@ -30,10 +39,19 @@ export function loadAllPacks(rootDir: string = join(process.cwd(), "packs")): Pa
     packs.push(pack);
   };
 
+  // The universal workflow templates live in one file instead of a copy in every base (engine Task 17). No file: none.
+  let shared: Record<string, WorkflowTemplate> = {};
+  const sharedFile = join("shared", "workflows.json");
+  try {
+    shared = workflowTemplatesSchema.parse(read(join(rootDir, sharedFile)));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") fail(sharedFile, e);
+  }
+
   for (const name of jsonFiles(join(rootDir, "base"))) {
     const file = join("base", name);
     try {
-      const pack = packSchema.parse(read(join(rootDir, file)));
+      const pack = packSchema.parse(withShared(read(join(rootDir, file)), shared));
       if (pack.key !== pack.archetype) throw new Error(`base pack key "${pack.key}" must equal its archetype "${pack.archetype}"`);
       bases.set(pack.key, pack);
       add(pack);

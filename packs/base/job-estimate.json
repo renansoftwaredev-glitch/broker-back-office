@@ -74,7 +74,7 @@
       "never": [
         "Quote a monthly payment or finance charge without Reg Z disclosures",
         "Call leads with an AI voice without prior express written consent",
-        "Take card numbers; send a payment link",
+        "Never take card numbers; send a payment link instead",
         "Write or gate reviews"
       ]
     },

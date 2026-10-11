@@ -22,6 +22,8 @@ export function mergePack(base: PackDefinition, overlay: PackOverlay): PackDefin
   // An overlay's ROI block replaces the base's whole, like a pipeline with the same key. Absent in both stays absent.
   const roi = overlay.roi ?? base.roi;
   const internal = overlay.internal ?? base.internal;
+  // Workflow templates: an overlay's template replaces the base's with the same key (R13). Absent in both stays absent.
+  const workflows = base.workflows || overlay.workflows ? { ...base.workflows, ...overlay.workflows } : undefined;
   const merged = {
     key: overlay.key,
     version: overlay.version,
@@ -37,6 +39,7 @@ export function mergePack(base: PackDefinition, overlay: PackOverlay): PackDefin
     ...(checklists && { checklists }),
     ...(roi && { roi }),
     ...(internal !== undefined && { internal }),
+    ...(workflows && { workflows }),
   };
   const result = packSchema.safeParse(merged);
   if (!result.success) throw new Error(`Invalid merged pack ${overlay.key}:\n${z.prettifyError(result.error)}`);

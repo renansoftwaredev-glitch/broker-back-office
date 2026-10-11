@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(44);
+select plan(54);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -16,7 +16,7 @@ end $$;
 -- Fixtures (superuser; rolled back at the end).
 -- M  = owner of agency 1 (an owner applies packs: a pack writes settings, which are owner/admin-only)   M2 = owner of agency 2
 -- S  = staff of agency 1, assigned to B (staff cannot apply a pack)
--- Clients: A (agency 1, no tags), T (agency 1, tags vip + hot), B (agency 1, no pack), C (agency 2)
+-- Clients: A (agency 1, no tags), T (agency 1, tags vip + hot), B (agency 1, no pack), C (agency 2), W (agency 1: workflow templates)
 insert into auth.users (id) values
   ('11111111-1111-1111-1111-111111111111'),
   ('22222222-2222-2222-2222-222222222222'),
@@ -32,7 +32,7 @@ insert into agency_members (agency_id, user_id, role)
 insert into clients (agency_id, name, tag_options)
   select a.id, v.n, v.t::text[]
   from agencies a
-  join (values ('agency-1', 'A', '{}'), ('agency-1', 'T', '{vip,hot}'), ('agency-1', 'B', '{}'), ('agency-2', 'C', '{}')) v (an, n, t)
+  join (values ('agency-1', 'A', '{}'), ('agency-1', 'T', '{vip,hot}'), ('agency-1', 'B', '{}'), ('agency-2', 'C', '{}'), ('agency-1', 'W', '{}')) v (an, n, t)
     on v.an = a.name;
 insert into client_assignments (agency_id, client_id, user_id)
   select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'B';
@@ -86,6 +86,28 @@ insert into packs (key, version, archetype, name, definition) values
   $json$::jsonb),
   ('otherpack', 1, 'job-estimate', 'Other pack', '{}');
 
+-- Workflow templates (engine Task 17). checkpack v1: speed_to_lead (a new lead) and daily_check (every day at 07:00, a schedule). v2 adds
+-- tag_check and renames speed_to_lead, which a client that has it keeps as it is (ruling 19).
+create function pg_temp.template(p_name text, p_trigger jsonb, p_subject text) returns jsonb language sql as $$
+  select jsonb_build_object('name', p_name, 'definition', jsonb_build_object(
+    'schema', 1, 'triggers', jsonb_build_array(p_trigger),
+    'settings', jsonb_build_object('subject', p_subject, 'reentry', 'after_end', 'stop_on_reply', false, 'pause_on_closed_days', false),
+    'goals', '[]'::jsonb, 'nodes', '[{"id": "n_task0001", "type": "action", "kind": "create_task", "params": {"title": "Look"}}]'::jsonb))
+$$;
+insert into packs (key, version, archetype, name, definition)
+  select 'checkpack', v.version, 'job-estimate', 'Check pack', jsonb_build_object(
+    'pipelines', '[{"key": "sales", "name": "Sales", "stages": [{"key": "new", "name": "New", "kind": "open"},
+                   {"key": "won", "name": "Won", "kind": "won"}, {"key": "lost", "name": "Lost", "kind": "lost"}]}]'::jsonb,
+    'workflows', v.workflows)
+  from (values
+    (1, jsonb_build_object(
+          'speed_to_lead', pg_temp.template('Speed to lead', '{"id": "t_lead01", "kind": "lead.received", "params": {}}', 'contact'),
+          'daily_check', pg_temp.template('Daily check', '{"id": "t_daily01", "kind": "schedule", "params": {"daily_at": "07:00"}}', 'client'))),
+    (2, jsonb_build_object(
+          'speed_to_lead', pg_temp.template('Speed to lead, renamed', '{"id": "t_lead01", "kind": "lead.received", "params": {}}', 'contact'),
+          'daily_check', pg_temp.template('Daily check', '{"id": "t_daily01", "kind": "schedule", "params": {"daily_at": "07:00"}}', 'client'),
+          'tag_check', pg_temp.template('Tag check', '{"id": "t_tag0001", "kind": "contact.tag_added", "params": {}}', 'contact')))) v (version, workflows);
+
 create temp table fx as
 select
   (select id from agencies where name = 'agency-1') as agency1,
@@ -93,7 +115,8 @@ select
   (select id from clients where name = 'A') as a,
   (select id from clients where name = 'T') as t,
   (select id from clients where name = 'B') as b,
-  (select id from clients where name = 'C') as c;
+  (select id from clients where name = 'C') as c,
+  (select id from clients where name = 'W') as tw;
 grant select on fx to authenticated;
 create temp table created (id bigint);
 grant select, insert on created to authenticated;
@@ -204,6 +227,48 @@ select throws_ok(
 select is(
   (select count(*) from pipelines where client_id = (select c from fx)), 0::bigint,
   'nothing was written for the other agency''s client');
+
+-- ---------------------------------------------------------------- workflow templates (engine Task 17)
+
+select is(
+  (select apply_pack(tw, 'checkpack', 1) from fx),
+  '{"pipelines": 1, "stages": 3, "fields": 0, "segments": 0, "tags": 0}'::jsonb, 'a pack with templates still counts only the settings rows it adds');
+select is(
+  (select array_agg(row(w.key, w.enabled, v.version)::text order by w.key)
+   from workflows w join workflow_versions v on v.id = w.current_version_id where w.client_id = (select tw from fx)),
+  array['(daily_check,f,1)', '(speed_to_lead,f,1)'], 'apply_pack installs each template as published version 1, switched off');
+select is(
+  (select v.definition from workflows w join workflow_versions v on v.id = w.current_version_id where w.client_id = (select tw from fx) and w.key = 'speed_to_lead'),
+  (select definition #> '{workflows,speed_to_lead,definition}' from packs where key = 'checkpack' and version = 1), 'the version is the pack''s definition');
+select is(
+  (select array_agg(row(w.name, w.draft = v.definition, v.needs, v.published_by, w.trigger_kinds, w.next_fire_at is null)::text order by w.key)
+   from workflows w join workflow_versions v on v.id = w.current_version_id where w.client_id = (select tw from fx)),
+  array['("Daily check",t,{},11111111-1111-1111-1111-111111111111,{schedule},f)',
+        '("Speed to lead",t,{},11111111-1111-1111-1111-111111111111,{lead.received},t)'],
+  'each has the pack''s name, a draft equal to its version, no needs yet, its trigger kinds, and a next fire only for the schedule');
+
+-- a re-apply never adds a second copy and never renames; a newer version adds only the template the client lacks
+update workflows set name = 'Mine now' where client_id = (select tw from fx) and key = 'speed_to_lead';
+select lives_ok($$select apply_pack((select tw from fx), 'checkpack', 1)$$, 're-applying a pack with templates works');
+select is((select count(*) from workflows where client_id = (select tw from fx)), 2::bigint, 'a re-apply adds no second copy');
+select lives_ok($$select apply_pack((select tw from fx), 'checkpack', 2)$$, 'the newer version applies');
+select is(
+  (select array_agg(row(w.key, w.name, v.version)::text order by w.key)
+   from workflows w join workflow_versions v on v.id = w.current_version_id where w.client_id = (select tw from fx)),
+  array['(daily_check,"Daily check",1)', '(speed_to_lead,"Mine now",1)', '(tag_check,"Tag check",1)'],
+  'the newer version adds only the template the client lacks; the client''s own copy keeps its name and version');
+select is(
+  (select count(*) from audit_log where client_id = (select tw from fx) and action = 'workflow.published' and actor_user_id = '11111111-1111-1111-1111-111111111111'),
+  3::bigint, 'each installed template is audited as published, by the member who applied the pack');
+
+-- read as the superuser: members cannot call private.next_fire
+reset role;
+select is(
+  (select next_fire_at from workflows where client_id = (select tw from fx) and key = 'daily_check'),
+  (select private.next_fire('{"daily_at": "07:00"}', c.timezone, now()) from clients c where c.id = (select tw from fx)),
+  'the schedule''s next fire is its next 07:00 in the client''s zone');
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local role authenticated;
 
 -- ---------------------------------------------------------------- create_client_with_pack
 select lives_ok(

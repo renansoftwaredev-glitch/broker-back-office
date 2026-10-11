@@ -88,7 +88,7 @@
       "never": [
         "Give medical, dental or veterinary advice, diagnose or triage",
         "Put PHI in SMS or email bodies",
-        "Take card numbers by voice or chat; send a payment link",
+        "Never take card numbers; send a payment link instead",
         "Place outbound AI calls without a consent record",
         "Write, filter or incentivize reviews"
       ]

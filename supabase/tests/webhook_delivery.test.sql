@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(33);
+select plan(36);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -153,6 +153,53 @@ select is((select d.warnings from webhook_delivery((select a from fx), (select e
 reset role;
 select is(pg_temp.consents_of((select id from contacts where email = 'oli@example.com')), array[E'sms:marketing:granted:webhook:Site form:yes\t'],
   '... and the evidence kept is the value the form sent');
+
+-- ---------------------------------------------------------------- EN51: "Contact created" also starts for a delivery that made the contact
+
+-- Engine Task 17. The events so far are set aside as matched. Two workflows of A that are on: wcc starts on a new contact only; wboth on a
+-- new contact or a new lead. Then three deliveries: a new lead (Ann), a lead matched to h by email, and a new contact through the endpoint
+-- that is not a lead source (Ord). One event each, matched once.
+update private.automation_events set processed_at = now() where processed_at is null;
+create function pg_temp.wf(p_name text, p_triggers jsonb) returns bigint language plpgsql as $$
+declare
+  v_def jsonb := jsonb_build_object('schema', 1, 'triggers', p_triggers, 'settings', '{}'::jsonb, 'goals', '[]'::jsonb,
+                                    'nodes', '[{"id": "n_tag0001", "type": "action", "kind": "add_tag", "params": {"tag": "seen"}}]'::jsonb);
+  v_w bigint;
+begin
+  insert into workflows (client_id, name, draft) values ((select a from fx), p_name, v_def) returning id into v_w;
+  insert into workflow_versions (client_id, workflow_id, version, definition) values ((select a from fx), v_w, 1, v_def);
+  update workflows w set enabled = true, trigger_kinds = array(select t ->> 'kind' from jsonb_array_elements(p_triggers) t),
+                         current_version_id = (select v.id from workflow_versions v where v.workflow_id = v_w)
+  where w.id = v_w;
+  return v_w;
+end $$;
+do $$ begin
+  perform pg_temp.wf('wcc', '[{"id": "t_created1", "kind": "contact.created", "params": {}}]');
+  perform pg_temp.wf('wboth', '[{"id": "t_created1", "kind": "contact.created", "params": {}}, {"id": "t_lead0001", "kind": "lead.received", "params": {}}]');
+end $$;
+set local role service_role;
+do $$ begin
+  perform webhook_delivery((select a from fx), (select ea from fx), 'en51_new', pg_temp.lead('Ann', 'ann@example.com', null), '[]');
+  perform webhook_delivery((select a from fx), (select ea from fx), 'en51_old', pg_temp.lead(null, 'h@example.com', null), '[]');
+  perform webhook_delivery((select a from fx), (select en from fx), 'en51_order', pg_temp.lead('Ord', 'ord@example.com', null), '[]');
+end $$;
+reset role;
+do $$ begin perform public.engine_match_events(50); end $$;
+-- each run of a workflow as contact:the trigger that started it
+create function pg_temp.runs(p_name text) returns text[] language sql as $$
+  select coalesce(array_agg(k.first_name || ':' || r.trigger_id order by k.first_name), '{}')
+  from enrollments r join workflows w on w.id = r.workflow_id join contacts k on k.id = r.contact_id where w.name = p_name
+$$;
+
+select is((select array_agg(payload #>> '{match,created}' order by external_id) from private.automation_events
+           where external_id like 'en51_%' and processed_at is not null and error_code is null),
+  array['true', null, 'true'], 'the three deliveries are matched; the two that made a contact say so');
+select is(pg_temp.runs('wcc'), array['Ann:t_created1', 'Ord:t_created1'],
+  'a "Contact created" workflow starts for a webhook delivery that made the contact, a lead or not, and not for a lead matched to h');
+select is((select pg_temp.runs('wboth') || array[count(*)::text] from enrollment_events h join workflows w on w.id = h.workflow_id
+           where w.name = 'wboth' and h.kind = 'blocked'),
+  array['Ann:t_created1', 'h:t_lead0001', 'Ord:t_created1', '0'],
+  'a workflow that starts on a new contact or a new lead starts once for the one event, by its first trigger that matches; nothing is refused');
 
 -- ---------------------------------------------------------------- not a lead source; refusals
 

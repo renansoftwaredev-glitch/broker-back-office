@@ -55,13 +55,31 @@ test.describe.serial("workflows", () => {
     await deleteUserByEmail(ownerEmail);
   });
 
+  // Task 17: a new client's pack installs its templates as version 1, switched off, each saying what to set up first.
+  test("installing a pack lists its workflows as Off", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows`);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
+    const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Speed to lead/ }) });
+    await expect(row.getByRole("rowheader")).toHaveText("Speed to leadNew lead");
+    await expect(row.getByRole("switch", { name: "Speed to lead is off" })).not.toBeChecked();
+    await expect(row.getByRole("cell").first()).toHaveText("Off");
+    await expect(row.getByRole("cell").nth(1)).toHaveText("v1");
+    // a new client has no email sender chosen yet (EN55), no webhook and no business phone
+    await expect(row.getByRole("cell").last().getByRole("listitem")).toHaveText([
+      "Choose an email sender in the sending settings",
+      "Add a webhook for this client first",
+      "Add the business phone in Settings → Locations",
+    ]);
+    await expect(page.getByRole("region", { name: "Workflow problems" })).toHaveCount(0);
+  });
+
   test("an owner creates a workflow, adds two steps, and the draft saves itself", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}`);
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Workflows", exact: true }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
     await hydrated(page);
-    await expect(page.getByText("No workflows yet")).toBeVisible();
 
     const form = page.getByRole("form", { name: "New workflow" });
     await form.getByLabel("Name").fill("Lead follow-up");
@@ -131,7 +149,7 @@ test.describe.serial("workflows", () => {
     await page.getByRole("button", { name: "Add another trigger" }).click();
     const second = page.getByRole("group", { name: /^Trigger 2/ });
     await expect(second).toBeFocused();
-    await expect(second).toContainText("Leads from webhooks and connected tools start “New lead” instead."); // EN51
+    await expect(second).not.toContainText("“New lead” instead"); // Task 17: "Contact created" starts for webhook leads too (EN51)
     await second.getByLabel("Starts when").selectOption({ label: "Tag added" });
     await second.getByLabel("Only this tag (optional)").fill("vip");
     await saved(page);

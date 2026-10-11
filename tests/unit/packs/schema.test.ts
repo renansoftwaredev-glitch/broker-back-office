@@ -182,6 +182,51 @@ describe("overlaySchema", () => {
   });
 });
 
+// Engine Task 17: a template is installed as a published version, so it must pass what a publish checks.
+describe("workflow templates", () => {
+  const definition = (over: Record<string, unknown> = {}) => ({
+    schema: 1,
+    triggers: [{ id: "t_lead01", kind: "lead.received", params: {} }],
+    settings: { subject: "contact", reentry: "after_end", stop_on_reply: true, pause_on_closed_days: false },
+    goals: [],
+    nodes: [{ id: "n_tag001", type: "action", kind: "add_tag", params: { tag: "web_lead" } }],
+    ...over,
+  });
+  const template = (over: Record<string, unknown> = {}) => ({ name: "Speed to lead", definition: definition(over) });
+  const issues = (workflows: unknown) => {
+    const result = packSchema.safeParse(pack({ workflows }));
+    return result.success ? [] : result.error.issues.map((i) => ({ path: i.path, message: i.message }));
+  };
+
+  test("a pack and an overlay may carry templates by key", () => {
+    expect(packSchema.parse(pack({ workflows: { speed_to_lead: template() } })).workflows?.speed_to_lead?.name).toBe("Speed to lead");
+    expect(overlaySchema.safeParse({ key: "hvac", version: 1, name: "HVAC", base: "job-estimate", workflows: { speed_to_lead: template() } }).success).toBe(true);
+    expect("workflows" in packSchema.parse(pack())).toBe(false);
+  });
+
+  test("a template whose definition fails the strict schema is refused with its path", () => {
+    expect(issues({ speed_to_lead: template({ triggers: [{ id: "t_lead01", kind: "lead.nope", params: {} }] }) })).toEqual([
+      { path: ["workflows", "speed_to_lead", "definition"], message: 'UNKNOWN_KIND at t_lead01: The trigger "lead.nope" is not available.' },
+    ]);
+    expect(issues({ speed_to_lead: template({ nodes: [{ id: "bad", type: "exit" }] }) })[0]?.path).toEqual(["workflows", "speed_to_lead", "definition"]);
+  });
+
+  test("a template that fails a publish check is refused with its path", () => {
+    const send = { id: "n_mail01", type: "action", kind: "send_email", params: { subject: "Hi", body: "Hi {{owner.name}}" } };
+    expect(issues({ speed_to_lead: template({ nodes: [send] }) })).toEqual([
+      { path: ["workflows", "speed_to_lead", "definition"], message: "UNKNOWN_PLACEHOLDER at n_mail01: This step uses {{owner.name}}, which is not a known value." },
+      { path: ["workflows", "speed_to_lead", "definition"], message: "PURPOSE_MISSING at n_mail01: Choose whether this message is marketing or transactional." },
+    ]);
+  });
+
+  test("a template key is one the workflows table accepts, and a name fits it", () => {
+    for (const key of ["Speed", "1st", "speed-to-lead", "a".repeat(41)]) expect(issues({ [key]: template() }).length, key).toBeGreaterThan(0);
+    expect(issues({ ["a".repeat(40)]: template() })).toEqual([]);
+    expect(issues({ speed_to_lead: { name: "x".repeat(121), definition: definition() } }).length).toBeGreaterThan(0);
+    expect(issues({ speed_to_lead: { ...template(), extra: 1 } }).length).toBeGreaterThan(0);
+  });
+});
+
 describe("segmentFilterSchema", () => {
   test("segment filter rejects unknown field", () => {
     expect(segmentFilterSchema.safeParse({ all: [{ field: "password", op: "eq", value: "x" }] }).success).toBe(false);
