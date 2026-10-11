@@ -541,8 +541,8 @@ describe("branches on the run's records", () => {
     expect(await take({ trigger_id: "t_created1" }, 500000)).toMatchObject({ next: "n_big00001", line: { detail: { branch: 1 } } });
     expect(await take({ trigger_id: "t_created1" }, 1, ["vip"])).toMatchObject({ next: "n_big00001" });
     expect(await take({ trigger_id: "t_created1" }, 1)).toMatchObject({ next: "n_else0001", line: { detail: { branch: "else" } } });
-    // a contact's run reads its most recently updated open deal; a deal's run reads its own deal
-    expect(reads[0]).toEqual({ contact_id: 21, status: "open" });
+    // a contact's run reads its most recently updated deal of any status (EN71); a deal's run reads its own deal
+    expect(reads[0]).toEqual({ contact_id: 21 });
     await take({ subject_type: "opportunity", subject_id: 64 }, 1);
     expect(reads.at(-1)).toEqual({ id: 64 });
   });
@@ -672,5 +672,58 @@ describe("recurring and condition waits", () => {
     const db = stub({}, null, null, dealOf("open"));
     await runStep(context(db.db, [{ ...won, wait: { ...won.wait, timeout_minutes: 30 } as typeof won.wait }, after]));
     expect(db.call("engine_apply")?.p_next).toEqual({ node_id: "n_wait0001", next_run_at: iso(NOW + 1_800_000), wait: { node: "n_wait0001", conditions: true, timeout_at: iso(NOW + 1_800_000) } });
+  });
+});
+
+// Task 74 fix round 1: a run moved onto a node whose wait changed kind (a new version, or Move runs) keeps the old wait's shape; it arrives
+// afresh instead of giving up or skipping. A run waiting at its condition wait on a closed day is held quietly.
+describe("a wait that changed kind under a run, and closed days at a condition wait", () => {
+  const won: Extract<WorkflowNode, { type: "wait" }> = {
+    id: "n_wait0001",
+    type: "wait",
+    wait: { kind: "conditions", when: { any: [{ all: [{ field: "deal.status", op: "eq", value: "won" }] }] }, recheck_minutes: 60, on_timeout: [tag("n_gave0001")] },
+    max_days: 30,
+  };
+  const open = { opportunities: () => ({ data: { status: "open", value_cents: 1, created_at: iso(NOW), custom: {}, pipelines: { key: "sales" }, pipeline_stages: { key: "new", kind: "open" } } }) };
+
+  test("a 3-day wait's {node, until} at what is now a condition wait, not met, arrives: a waiting line and a new give-up time", async () => {
+    const db = stub({}, null, null, open);
+    await runStep(context(db.db, [won, after], { wait: { node: "n_wait0001", until: iso(NOW) }, next_run_at: iso(NOW) }));
+    expect(db.call("engine_apply")?.p_next).toEqual({
+      node_id: "n_wait0001",
+      next_run_at: iso(NOW + 3_600_000),
+      wait: { node: "n_wait0001", conditions: true, timeout_at: iso(NOW + 30 * 86_400_000) },
+    });
+    expect(db.lines).toEqual([expect.objectContaining({ kind: "waiting", reason_code: "CONDITION_WAIT" })]);
+    // an event wait's {node, event, timeout_at} too
+    const fromEvent = stub({}, null, null, open);
+    await runStep(context(fromEvent.db, [won, after], { wait: { node: "n_wait0001", event: "message.replied", timeout_at: iso(NOW) }, next_run_at: iso(NOW) }));
+    expect((fromEvent.call("engine_apply")?.p_next as { wait: unknown }).wait).toEqual({ node: "n_wait0001", conditions: true, timeout_at: iso(NOW + 30 * 86_400_000) });
+  });
+
+  test("a condition wait's {node, conditions, timeout_at} at what is now a recurring, duration or event wait arrives too", async () => {
+    const recurring = stub({ engine_next_fire: () => ({ data: "2026-10-13T16:00:00+00:00" }) });
+    const conditionsWait = { wait: { node: "n_wait0001", conditions: true, timeout_at: iso(NOW) }, next_run_at: iso(NOW) };
+    await runStep(context(recurring.db, [{ id: "n_wait0001", type: "wait", wait: { kind: "recurring", weekdays: [2], at: "09:00" }, max_days: 90 }, after], conditionsWait));
+    expect(recurring.call("engine_apply")?.p_next).toEqual({ node_id: "n_wait0001", next_run_at: "2026-10-13T16:00:00.000Z", wait: { node: "n_wait0001", until: "2026-10-13T16:00:00.000Z" } });
+    const duration = stub();
+    await runStep(context(duration.db, [{ id: "n_wait0001", type: "wait", wait: { kind: "duration", minutes: 60 }, max_days: 90 }, after], conditionsWait));
+    expect(duration.call("engine_apply")?.p_next).toEqual({ node_id: "n_wait0001", next_run_at: iso(NOW + 3_600_000), wait: { node: "n_wait0001", until: iso(NOW + 3_600_000) } });
+    // an event wait now waiting for another event arrives for the new one
+    const event = stub();
+    const reply: WorkflowNode = { id: "n_wait0001", type: "wait", wait: { kind: "event", event: "payment.received", on_timeout: [] }, max_days: 1 };
+    await runStep(context(event.db, [reply, after], { wait: { node: "n_wait0001", event: "message.replied", timeout_at: iso(NOW) }, next_run_at: iso(NOW) }));
+    expect((event.call("engine_apply")?.p_next as { wait: unknown }).wait).toEqual({ node: "n_wait0001", event: "payment.received", timeout_at: iso(NOW + 86_400_000) });
+  });
+
+  test("on a closed day a run waiting at its condition wait is held quietly; one arriving there is held with a line", async () => {
+    const closed = "2026-10-13T05:00:00.000Z";
+    const extra = { settings: { subject: "contact" as const, reentry: "after_end" as const, stop_on_reply: false, pause_on_closed_days: true } };
+    const waiting = stub({ engine_closed_until: () => ({ data: closed }) }, null, null, open);
+    await runStep(context(waiting.db, [won, after], { wait: { node: "n_wait0001", conditions: true, timeout_at: iso(NOW + 86_400_000) } }, extra));
+    expect(waiting.call("engine_hold")).toMatchObject({ p_until: closed, p_reason: "CLOSED_DAY", p_quiet: true });
+    const arriving = stub({ engine_closed_until: () => ({ data: closed }) }, null, null, open);
+    await runStep(context(arriving.db, [won, after], {}, extra));
+    expect(arriving.call("engine_hold")).toMatchObject({ p_until: closed, p_reason: "CLOSED_DAY", p_quiet: false });
   });
 });

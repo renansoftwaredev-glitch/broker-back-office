@@ -79,6 +79,8 @@ const onFailSchema: z.ZodType<OnFail> = z.discriminatedUnion("mode", [
 ]);
 
 const maxMinutes = LIMITS.waitMaxDays * 24 * 60;
+/** A time of day, "HH:MM" (a recurring wait's `at`; the builder's time field). */
+export const TIME_OF_DAY = /^([01]\d|2[0-3]):[0-5]\d$/;
 // A list of days, each once. An empty list saves as a draft (the card's days are not ticked yet); strict mode refuses it.
 const days = (min: number, max: number, words: string) =>
   z
@@ -107,7 +109,7 @@ const waitSchema: z.ZodType<Wait> = z.discriminatedUnion("kind", [
       kind: z.literal("recurring"),
       weekdays: days(0, 6, "A day of the week is 0 (Sunday) to 6 (Saturday)").optional(),
       month_days: days(1, 28, "A day of the month is 1 to 28").optional(),
-      at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Choose a time"),
+      at: z.string().regex(TIME_OF_DAY, "Choose a time"),
     })
     .refine((w) => (w.weekdays === undefined) !== (w.month_days === undefined), "Choose days of the week or days of the month, not both"),
   z.strictObject({

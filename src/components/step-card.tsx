@@ -8,12 +8,13 @@ import { actionSpec, listActions } from "@/lib/automation/catalog";
 import {
   BRANCH_LIMITS, type BranchWhen, CHOICE_WORDS, type Condition, CONDITION_FIELDS, type ConditionField, type ConditionOp, conditionLabel, describeWhen, dollars, opWords,
 } from "@/lib/automation/conditions";
-import { GOAL_EVENTS, newNodeId, type OnFail, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
-import { recurringWords, stepLabel, triggerSummary } from "@/lib/automation/describe";
+import { GOAL_EVENTS, newNodeId, type OnFail, TIME_OF_DAY, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
+import { recurringWords, stepLabel, triggerSummary, WEEKDAYS } from "@/lib/automation/describe";
 import type { BuilderOptions, StepCounts } from "@/lib/automation/load";
 import { senderName } from "@/lib/automation/needs";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
 import { type ActionSpec, type ConnectorKey, OPTION_WORDS, type ParamField } from "@/lib/automation/registry";
+import { duration } from "@/lib/automation/test-run";
 import { STATUS_ONLY_REFUSED } from "@/lib/connectors/webhooks/spec";
 import { toCents } from "@/lib/money";
 import type { SegmentFilter } from "@/lib/segments/schema";
@@ -729,6 +730,10 @@ function ConditionSets({ id, legend, lead, when, onChange }: { id: string; legen
       <p className="text-sm break-words">
         {lead}: {describeWhen(when, (key) => conditionLabel(key, options.fields), words)}
       </p>
+      {/* EN71: which deal a contact workflow's deal conditions read (a deal workflow reads its own deal) */}
+      {def.settings.subject !== "opportunity" && sets.some((set) => set.all.some((c) => c.field.startsWith("deal."))) && (
+        <p className="meta">Deal conditions read the contact&apos;s most recently updated deal, open, won or lost.</p>
+      )}
     </fieldset>
   );
 }
@@ -1067,9 +1072,6 @@ const UNITS = [
 ] as const;
 
 type WaitNode = Extract<Node, { type: "wait" }>;
-const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
-const dayWords = (n: number) => (n === 1 ? "1 day" : `${n} days`);
 
 // A time of day typed freely: what is typed stays on screen, and only a whole "HH:MM" reaches the step.
 function TimeField({ id, label, hint, value, onChange }: { id: string; label: string; hint: string; value: string; onChange: (value: string) => void }) {
@@ -1086,10 +1088,10 @@ function TimeField({ id, label, hint, value, onChange }: { id: string; label: st
       type="time"
       hint={hint}
       value={text}
-      error={TIME.test(text) ? null : "Choose a time"}
+      error={TIME_OF_DAY.test(text) ? null : "Choose a time"}
       onChange={(event) => {
         setText(event.target.value);
-        if (TIME.test(event.target.value)) onChange(event.target.value);
+        if (TIME_OF_DAY.test(event.target.value)) onChange(event.target.value);
       }}
     />
   );
@@ -1218,7 +1220,7 @@ function WaitBody({ node, update, zone }: { node: WaitNode; update: (change: (no
           />
           <NumberField id={`${node.id}-days`} label="Give up after (days)" value={node.max_days} min={1} max={365} onChange={(max_days) => max_days !== undefined && update((n) => (n.type === "wait" ? { ...n, max_days } : n))} />
           <p className="text-sm">
-            Checks again every {wait.recheck_minutes} minutes and gives up after {wait.timeout_minutes === undefined ? dayWords(node.max_days) : `${wait.timeout_minutes} minutes`}.
+            Checks again every {wait.recheck_minutes} minutes and gives up after {duration(wait.timeout_minutes ?? node.max_days * 1_440)}.
           </p>
           <Nested title="If it gives up waiting">
             <StepList list={{ parent: node.id, slot: "on_timeout" }} nodes={wait.on_timeout} label="Steps if it gives up waiting" />

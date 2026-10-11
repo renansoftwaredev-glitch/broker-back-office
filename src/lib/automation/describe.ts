@@ -188,7 +188,8 @@ export function triggerSummary(trigger: WorkflowTrigger, endpoints: { id: number
   return values.length ? `${spec.label}: ${values.join(", ")}` : spec.label;
 }
 
-const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+/** The days of the week by their number in a recurring wait (0 = Sunday). */
+export const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const ordinal = (n: number) => `${n}${n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th"}`;
 // "Tuesday", "Tuesday or Thursday", "Monday, Wednesday or Friday"
 const either = (items: string[]) => (items.length > 1 ? `${items.slice(0, -1).join(", ")} or ${items.at(-1)}` : (items[0] ?? ""));

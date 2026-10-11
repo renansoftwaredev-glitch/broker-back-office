@@ -296,10 +296,12 @@ async function step(ctx: StepContext): Promise<void> {
     return void (await apply(ctx, NONE, { node_id: goal.then.go_to }));
   }
 
-  // 3. closed days pause every step of this workflow, not only its messages (the gate holds messages anyway)
+  // 3. closed days pause every step of this workflow, not only its messages (the gate holds messages anyway). A run already waiting at
+  // its condition wait is held quietly: every event for its contact wakes it, and each would add a line.
   if (def.settings.pause_on_closed_days) {
     const until = await call<string | null>(ctx, "engine_closed_until", { p_at: iso(ctx.now) });
-    if (until) return void (await hold(ctx, until, "CLOSED_DAY"));
+    const waiting = node.type === "wait" && node.wait.kind === "conditions" && wait.conditions === true && wait.node === node.id;
+    if (until) return void (await hold(ctx, until, "CLOSED_DAY", { quiet: waiting }));
   }
 
   // 4. the node
@@ -328,7 +330,8 @@ type WaitNode = Extract<WorkflowNode, { type: "wait" }>;
 
 // A wait sets itself on arrival (the run stays at the node with wait = {node, until} or {node, event, timeout_at}, due at that time) and
 // moves on when it wakes there: when its event fired, or when it was claimed at its time (the database's clock, M7). Woken early (a
-// retry), it waits on. A recurring wait is a wait until its next day and time; a condition wait has its own rules (runConditions).
+// retry), it waits on. A recurring wait is a wait until its next day and time; a condition wait has its own rules (runConditions). A run
+// whose stored wait does not fit the node (moved to a version where this step waits another way) arrives afresh.
 async function runWait(ctx: StepContext, node: WaitNode, wait: RunWait) {
   const { def } = ctx;
   const w = node.wait;
@@ -336,7 +339,8 @@ async function runWait(ctx: StepContext, node: WaitNode, wait: RunWait) {
   if (w.kind === "record") return void (await stop(ctx, "failed", "NOT_BUILT")); // Tasks 22 and 24 add the readers (EF18)
   if (w.kind === "conditions") return runConditions(ctx, node, w, wait);
 
-  if (wait.node !== node.id) {
+  const armed = wait.node === node.id && (w.kind === "event" ? wait.event === w.event && typeof wait.timeout_at === "string" : typeof wait.until === "string");
+  if (!armed) {
     let until: number;
     if (w.kind === "duration") until = ctx.now + w.minutes * MINUTE;
     else if (w.kind === "until") until = Date.parse(w.at);
@@ -394,7 +398,7 @@ async function nextFire(ctx: StepContext, w: Extract<WaitNode["wait"], { kind: "
 async function runConditions(ctx: StepContext, node: WaitNode, w: Extract<WaitNode["wait"], { kind: "conditions" }>, wait: RunWait) {
   const next = nextNodeId(ctx.def, node.id);
   const facts = await loadFacts(ctx.db, { ...ctx.run, subject_type: ctx.run.subject_type as SubjectType }, ctx.now, ctx.client.timezone);
-  const arriving = wait.node !== node.id;
+  const arriving = wait.node !== node.id || wait.conditions !== true; // a wait of another kind stored here (a moved run): arrive afresh
   if (matchesWhen(w.when, facts)) {
     if (!arriving) line(ctx, "resumed", "CONDITION_WAIT");
     return void (await apply(ctx, NONE, { node_id: next }));

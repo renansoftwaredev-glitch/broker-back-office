@@ -215,8 +215,9 @@ const first = (value: unknown): Row | null => {
   return typeof one === "object" && one !== null ? (one as Row) : null;
 };
 
-/** The run's records, read once per visit: the contact; the deal = the run's own deal, else the contact's most recently updated open deal
- *  [A], with its pipeline's and stage's keys and the stage's kind; the trigger that started the run. A member's client (the test run)
+/** The run's records, read once per visit: the contact; the deal = the run's own deal, else the contact's most recently updated deal of
+ *  any status (EN71: so a contact workflow can wait until "the deal is won"), with its pipeline's and stage's keys and the stage's kind;
+ *  the trigger that started the run. A member's client (the test run)
  *  reads only what row-level security lets that member read. Tasks 22, 24 and 71 add the appointment, the invoice and the score. */
 export async function loadFacts(
   db: ScopedDb | SupabaseClient<Database>,
@@ -240,7 +241,7 @@ export async function loadFacts(
       : run.contact_id === null
         ? null
         : await got(
-            from("opportunities", columns).eq("contact_id", run.contact_id).eq("status", "open").order("updated_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle(),
+            from("opportunities", columns).eq("contact_id", run.contact_id).order("updated_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle(),
             "read the deal",
           );
   const deal = row && {

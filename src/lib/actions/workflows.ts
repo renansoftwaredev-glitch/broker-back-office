@@ -251,7 +251,7 @@ export async function runWorkflowTest(input: { id: number; contact_id: number })
     const clientId = row.client_id;
     const now = new Date();
     // A deal workflow's run reads its own deal, whatever its status: the test takes the contact's most recently updated deal and says which.
-    // Any other run reads the contact's most recently updated open deal (loadFacts).
+    // Any other run reads the contact's most recently updated deal of any status too (loadFacts, EN71).
     let subject: { subject_type: "contact" | "opportunity"; subject_id: number } = { subject_type: "contact", subject_id: contact.id };
     let deal: string | null | undefined;
     if (strict.def.settings.subject === "opportunity") {

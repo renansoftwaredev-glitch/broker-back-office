@@ -186,6 +186,31 @@ test("a condition wait re-checks without writing history and takes its timeout p
   ]);
 });
 
+// EN71: a contact workflow's deal facts read the contact's most recently updated deal, open or closed, so it can wait for the deal to be won.
+test("a contact workflow waiting for the deal to be won finishes when the contact's deal is won", async () => {
+  const c = await client("Contact waits for a win");
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: c.id, key: "sales", name: "Sales" }).select("id").single(), "make a pipeline");
+  const stages = ok(
+    await admin.from("pipeline_stages").insert([
+      { client_id: c.id, pipeline_id: pipeline.id, key: "new", name: "New", kind: "open", position: 0 },
+      { client_id: c.id, pipeline_id: pipeline.id, key: "won", name: "Won", kind: "won", position: 1 },
+    ]).select("id, key"),
+    "make the stages",
+  );
+  const { workflowId } = await publishWorkflow(fx, c, flow([created], [conditions(dealWon), tag("n_tag00001", "won")]));
+  const contactId = await contact(c.id);
+  const deal = ok(
+    await admin.from("opportunities").insert({ client_id: c.id, pipeline_id: pipeline.id, stage_id: stages.find((s) => s.key === "new")!.id, contact_id: contactId, name: "Kitchen" }).select("id").single(),
+    "make a deal",
+  );
+  await tick();
+  expect([(await runOf(workflowId)).status, (await runOf(workflowId)).node_id]).toEqual(["active", "n_wait0001"]);
+  ok(await admin.from("opportunities").update({ stage_id: stages.find((s) => s.key === "won")!.id, status: "won", closed_at: new Date().toISOString() }).eq("id", deal.id).select("id"), "win the deal");
+  await tick();
+  expect((await runOf(workflowId)).status).toBe("completed");
+  expect(await tagsOf(contactId)).toEqual(["won"]);
+});
+
 // Carry 1: an event that arrives while the executor holds the run is not lost to the step's own write. The worst case is one tick after
 // the step that held the run ends: the matcher marks the leased run late, so its quiet hold (or its arrival) makes it due at once.
 test("a deal won while its re-check is running is seen within the same tick", async () => {

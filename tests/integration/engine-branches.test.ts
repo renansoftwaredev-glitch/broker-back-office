@@ -74,7 +74,8 @@ test("a branch on deal value sends big deals one way and small deals the other",
   expect([lineOf(bigBuyer), lineOf(smallBuyer)]).toEqual([{ branch: 0 }, { branch: "else" }]);
 });
 
-test("a contact's run reads its most recently updated open deal", async () => {
+// EN71: a contact's run reads the contact's most recently updated deal of any status (so "the deal is won" can hold); a deal's run its own.
+test("a contact's run reads its most recently updated deal, open or closed", async () => {
   const c = await client("Open deals");
   const pipeline = ok(await admin.from("pipelines").insert({ client_id: c.id, key: "sales", name: "Sales" }).select("id").single(), "make a pipeline");
   const stage = ok(await admin.from("pipeline_stages").insert({ client_id: c.id, pipeline_id: pipeline.id, key: "new", name: "New" }).select("id").single(), "make a stage");
@@ -89,12 +90,12 @@ test("a contact's run reads its most recently updated open deal", async () => {
     "make the deals",
   );
   const facts = (subject_type: "contact" | "opportunity", subject_id: number) => loadFacts(admin, { client_id: c.id, contact_id: ana, subject_type, subject_id, trigger_id: null }, Date.now(), "America/Chicago");
-  // the lost deal was updated last, the March one is the newest open one
-  expect((await facts("contact", ana)).deal).toEqual({ pipeline_key: "sales", stage_key: "new", stage_kind: "open", status: "open", value_cents: 2500, created_at: expect.any(String), custom: {} });
+  // the lost deal was updated last
+  expect((await facts("contact", ana)).deal).toEqual({ pipeline_key: "sales", stage_key: "new", stage_kind: "open", status: "lost", value_cents: 1000, created_at: expect.any(String), custom: {} });
   // a deal's own run reads that deal, whatever else its contact has
   expect((await facts("opportunity", older!.id)).deal).toMatchObject({ value_cents: 900000 });
-  // a contact with no open deal has none
-  ok(await admin.from("opportunities").update({ status: "won", closed_at: new Date().toISOString() }).eq("contact_id", ana).eq("status", "open").select("id"), "close the deals");
+  // a contact with no deal has none
+  ok(await admin.from("opportunities").delete().eq("contact_id", ana).select("id"), "delete the deals");
   expect((await facts("contact", ana)).deal).toBeNull();
 });
 

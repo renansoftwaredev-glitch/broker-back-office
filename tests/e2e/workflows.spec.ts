@@ -656,6 +656,8 @@ test.describe.serial("workflows", () => {
     await when.getByLabel("Value of condition 1").selectOption({ label: "Won" });
     await won.getByLabel("Give up after (days)").fill("30");
     await expect(won.getByText("Waits until: Deal status is Won", { exact: true })).toBeVisible();
+    // EN71: a contact workflow says which deal its deal conditions read
+    await expect(won.getByText("Deal conditions read the contact's most recently updated deal, open, won or lost.", { exact: true })).toBeVisible();
     await expect(won.getByText("Checks again every 60 minutes and gives up after 30 days.", { exact: true })).toBeVisible();
     await expect(won.getByRole("list", { name: "Steps if it gives up waiting" })).toBeVisible();
     await saved(page);
