@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(55);
+select plan(61);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -42,7 +42,7 @@ set local engine.bulk = on;
 insert into contacts (client_id, first_name, tags)
   select c.id, v.n, v.t::text[]
   from clients c
-  join (values ('A', 'k1', '{last-year}'), ('A', 'k2', '{last-year}'), ('A', 'k3', '{last-year}'), ('A', 'k4', '{last-year}'), ('A', 'k5', '{last-year}'),
+  join (values ('A', 'k1', '{last-year}'), ('A', 'k2', '{last-year,vip}'), ('A', 'k3', '{last-year,vip}'), ('A', 'k4', '{last-year}'), ('A', 'k5', '{last-year}'),
                ('A', 'k6', '{}'), ('A', 'k7', '{}'), ('A', 'k8', '{}'), ('A', 'k9', '{}'), ('A', 'k10', '{}'), ('A', 'k11', '{}'), ('C', 'kc', '{last-year}')) v (c, n, t)
     on v.c = c.name
   order by v.n;
@@ -80,6 +80,9 @@ select
   pg_temp.wf('wd', '{manual}', 'opportunity') as wd,
   pg_temp.wf('wn', '{manual}', 'contact', 'never') as wn,
   pg_temp.wf('wq', '{manual}', 'contact', 'queue') as wq,
+  pg_temp.wf('wfv', '{manual}') as wfv,
+  pg_temp.wf('wfq', '{manual}', 'contact', 'queue') as wfq,
+  pg_temp.wf('wf2', '{manual,manual}') as wf2,
   jsonb_build_object('segment_id', (select id from segments)) as sel,
   '{"filter": {"all": [{"field": "tags", "op": "contains", "value": "big"}]}}'::jsonb as big,
   pg_temp.k('kc') as kc, -- C's contact: no member of agency 1 can read it
@@ -92,6 +95,17 @@ insert into enrollments (client_id, workflow_id, version_id, contact_id, subject
          case when v.s = 'completed' then now() end
   from (values ('wm', 'k1', 'active'), ('wm', 'k5', 'completed'), ('wn', 'k3', 'completed'), ('wn', 'k4', 'active'), ('wq', 'k1', 'active')) v (w, k, s)
   join workflows w on w.name = v.w;
+-- the start filter (fix round 2): wfv and wfq start only contacts tagged vip (k2, k3); wf2 has two manual triggers, one whose filter names a
+-- field that no longer exists (it passes nobody, as in the matcher) and one for vip. k1 is in a live run of wfv and of wfq, k2 of wfq.
+update workflow_versions v
+set definition = jsonb_set(v.definition, '{triggers}', case w.name
+  when 'wf2' then '[{"id": "t_trig0001", "kind": "manual", "params": {}, "filter": {"all": [{"field": "custom.gone", "op": "eq", "value": "x"}]}},
+                   {"id": "t_trig0002", "kind": "manual", "params": {}, "filter": {"all": [{"field": "tags", "op": "contains", "value": "vip"}]}}]'::jsonb
+  else '[{"id": "t_trig0001", "kind": "manual", "params": {}, "filter": {"all": [{"field": "tags", "op": "contains", "value": "vip"}]}}]'::jsonb end)
+from workflows w where w.id = v.workflow_id and w.name in ('wfv', 'wfq', 'wf2');
+insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, node_id, next_run_at)
+  select w.client_id, w.id, w.current_version_id, pg_temp.k(v.k), 'contact', pg_temp.k(v.k), 'n_exit0001', now() + interval '1 day'
+  from (values ('wfv', 'k1'), ('wfq', 'k1'), ('wfq', 'k2')) v (w, k) join workflows w on w.name = v.w;
 -- consents: k2 agreed to marketing texts. For the id selection: k6 agreed, then took it back (the newest row wins); k7 has two rows at
 -- the same time, the higher id agreeing (the tie goes to the highest id); k8 has none (not agreed); k6 also agreed to marketing email.
 insert into consents (client_id, contact_id, channel, purpose, status, captured_at)
@@ -111,6 +125,14 @@ select is((select row(already_in, reentry)::text from enrollment_job_preview((se
   'never: every earlier run holds a contact back, ended ones too (k3 and k4)');
 select is((select row(already_in, reentry)::text from enrollment_job_preview((select wq from fx), (select sel from fx))), '(1,queue)',
   'queue: a live run (k1), which the preview reports as queued, not skipped');
+-- fix round 2: the "Started from a contact" trigger's own filter, read with the matcher's check (engine_contact_matches)
+select is((select filtered_out from enrollment_job_preview((select wm from fx), (select sel from fx))), 0, 'a trigger with no filter takes everyone');
+select is((select row(already_in, filtered_out)::text from enrollment_job_preview((select wfv from fx), (select sel from fx))), '(1,2)',
+  'k4 and k5 fail the start filter; k1 fails it too but is counted once, as already in');
+select is((select row(already_in, filtered_out)::text from enrollment_job_preview((select wfq from fx), (select sel from fx))), '(1,3)',
+  'queue: a contact in a live run who fails the filter is not queued (the matcher checks the filter first), so k1 is filtered out; k2 is queued');
+select is((select row(already_in, filtered_out)::text from enrollment_job_preview((select wf2 from fx), (select sel from fx))), '(0,3)',
+  'with two triggers a contact passing either starts; a filter on a field that no longer exists passes nobody');
 select is((select row(total, no_marketing_sms, no_marketing_email)::text
            from enrollment_job_preview((select wm from fx), jsonb_build_object('ids', jsonb_build_array(pg_temp.k('k6'), pg_temp.k('k7'), pg_temp.k('k8'))))),
   '(3,2,2)', 'consent is the latest row: newest time, then highest id; a contact with no row has not agreed');
@@ -218,6 +240,12 @@ set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","a
 set local role authenticated;
 select is((select row(pending, started, skipped, next_at)::text from enrollment_job_status((select j2 from fx))), '(0,2,2,)',
   'and the status adds up: 2 started + 2 skipped + 0 waiting = 4');
+
+-- ---------------------------------------------------------------- the preview and the matcher agree on the start filter (fix round 2)
+select lives_ok($$select enrollment_job_create((select wfv from fx), (select sel from fx), 'VIP check', null, null, null)$$, 'an add to the filtered workflow');
+reset role;
+select is(pg_temp.match(), 2, 'it starts exactly the preview''s 5 - 1 already in - 2 filtered out: k2 and k3');
+set local role authenticated;
 
 -- ---------------------------------------------------------------- an owner without MFA (aal1) is refused by all four (M7)
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';

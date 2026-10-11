@@ -395,8 +395,9 @@ const bulkSelection = z.union([
   z.strictObject({ ids: z.array(recordId("Choose a contact")).min(1, "Choose at least one contact").max(BULK_LIMIT, CODE_MESSAGES.WF005!) }),
 ]);
 export type BulkSelection = z.input<typeof bulkSelection>;
-// `reentry`: the live version's re-entry rule, which decides how `already_in` was counted and how it is worded (I1)
-export type BulkPreview = { total: number; already_in: number; no_marketing_sms: number; no_marketing_email: number; reentry: string };
+// `reentry`: the live version's re-entry rule, which decides how `already_in` was counted and how it is worded (I1); `filtered_out`: those the
+// "Started from a contact" trigger's own filter will skip (fix round 2), each contact counted once
+export type BulkPreview = { total: number; already_in: number; filtered_out: number; no_marketing_sms: number; no_marketing_email: number; reentry: string };
 
 const BATCH_SIZE = "Use 1 to 1,000 contacts per batch.";
 const TOO_CLOSE = "Leave at least 5 minutes between batches.";
@@ -451,7 +452,8 @@ async function selectionLabel(supabase: Supabase, clientId: number, workflow: nu
 }
 
 // Any member who reaches the client: who the selection holds, who is already in this workflow (counted and worded by its re-entry rule),
-// and who has not agreed to marketing texts or emails (the send gate holds those messages; the preview only says so).
+// who its start filter will skip, and who has not agreed to marketing texts or emails (the send gate holds those messages; the preview only
+// says so).
 export async function previewBulkAdd(input: { workflow_id: number; selection: BulkSelection }): Promise<ActionResult<BulkPreview>> {
   return attempt(async () => {
     const { data, supabase } = await begin(z.object({ workflow_id: workflowId, selection: bulkSelection }), input);

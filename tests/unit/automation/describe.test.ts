@@ -124,7 +124,7 @@ describe("startReason", () => {
     expect(bulkState({ ...job, cancelled_at: "2026-10-11T11:00:00Z", cancelled_contacts: 1000 }, 0, on).state).toBe("Cancelled: 1,000 not added");
   });
   test("the preview sentence follows the workflow's re-entry rule (I1)", () => {
-    const p = { total: 312, already_in: 40, no_marketing_sms: 25, no_marketing_email: 0 };
+    const p = { total: 312, already_in: 40, filtered_out: 0, no_marketing_sms: 25, no_marketing_email: 0 };
     expect(bulkPreviewSentence({ ...p, reentry: "after_end" })).toBe(
       "312 contacts. 40 are already in this workflow and will be skipped. 25 have not agreed to marketing texts: their texts will not be sent.",
     );
@@ -135,14 +135,23 @@ describe("startReason", () => {
       "312 contacts. 40 are already in this workflow; they will start again when their current run ends. 25 have not agreed to marketing texts: their texts will not be sent.",
     );
     // one of each, the email count, and a list over the limit
-    const one = { total: 1, already_in: 1, no_marketing_sms: 1, no_marketing_email: 1 };
+    const one = { total: 1, already_in: 1, filtered_out: 0, no_marketing_sms: 1, no_marketing_email: 1 };
     expect(bulkPreviewSentence({ ...one, reentry: "after_end" })).toBe(
       "1 contact. 1 is already in this workflow and will be skipped. 1 has not agreed to marketing texts: their texts will not be sent. 1 has not agreed to marketing emails: their marketing emails will not be sent.",
     );
     expect(bulkPreviewSentence({ ...one, reentry: "never" })).toMatch(/^1 contact\. 1 has been in this workflow before and will be skipped\./);
     expect(bulkPreviewSentence({ ...one, reentry: "queue" })).toMatch(/^1 contact\. 1 is already in this workflow; it will start again when its current run ends\./);
-    expect(bulkPreviewSentence({ total: 10_001, already_in: 0, no_marketing_sms: 0, no_marketing_email: 0, reentry: "after_end" })).toBe("10,001 contacts. Pick 10,000 contacts or fewer.");
-    expect(bulkPreviewSentence({ total: 0, already_in: 0, no_marketing_sms: 0, no_marketing_email: 0, reentry: "after_end" })).toBe("No contacts match.");
+    const none = { already_in: 0, filtered_out: 0, no_marketing_sms: 0, no_marketing_email: 0, reentry: "after_end" };
+    expect(bulkPreviewSentence({ ...none, total: 10_001 })).toBe("10,001 contacts. Pick 10,000 contacts or fewer.");
+    expect(bulkPreviewSentence({ ...none, total: 0 })).toBe("No contacts match.");
+  });
+  test("the preview says how many the start filter will skip (fix round 2)", () => {
+    expect(bulkPreviewSentence({ total: 312, already_in: 40, filtered_out: 12, no_marketing_sms: 0, no_marketing_email: 0, reentry: "after_end" })).toBe(
+      "312 contacts. 40 are already in this workflow and will be skipped. 12 do not match this workflow's start filter and will be skipped.",
+    );
+    expect(bulkPreviewSentence({ total: 3, already_in: 0, filtered_out: 1, no_marketing_sms: 0, no_marketing_email: 0, reentry: "queue" })).toBe(
+      "3 contacts. 1 does not match this workflow's start filter and will be skipped.",
+    );
   });
   test("a trigger's summary names its values in words", () => {
     expect(triggerSummary({ id: "t_stage001", kind: "opportunity.stage_entered", params: { stage_kind: "won" } })).toBe("Deal entered a stage: Won");

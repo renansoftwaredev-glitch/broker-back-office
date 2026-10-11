@@ -269,8 +269,9 @@ export function bulkState(
 
 /** A bulk add's preview in one paragraph (Task 77): "312 contacts. 40 are already in this workflow and will be skipped. 25 have not agreed
  *  to marketing texts: their texts will not be sent." The contacts already in are worded by the workflow's re-entry rule, as the preview
- *  counted them: skipped (after the last run ends: a live run; never: any earlier run) or, for "queue", started again later. */
-export function bulkPreviewSentence(p: { total: number; already_in: number; no_marketing_sms: number; no_marketing_email: number; reentry: string }): string {
+ *  counted them: skipped (after the last run ends: a live run; never: any earlier run) or, for "queue", started again later. Then those the
+ *  workflow's start filter will skip. */
+export function bulkPreviewSentence(p: { total: number; already_in: number; filtered_out: number; no_marketing_sms: number; no_marketing_email: number; reentry: string }): string {
   if (p.total === 0) return "No contacts match.";
   const n = (count: number, one: string, many: string) => `${formatCount(count)} ${count === 1 ? one : many}`;
   const parts = [`${n(p.total, "contact", "contacts")}.`];
@@ -285,6 +286,8 @@ export function bulkPreviewSentence(p: { total: number; already_in: number; no_m
           : `${formatCount(p.already_in)} ${one ? "is" : "are"} already in this workflow and will be skipped.`,
     );
   }
+  // the "Started from a contact" trigger's own filter, read as the matcher reads it (each contact counted once)
+  if (p.filtered_out) parts.push(`${n(p.filtered_out, "does", "do")} not match this workflow's start filter and will be skipped.`);
   if (p.no_marketing_sms) parts.push(`${n(p.no_marketing_sms, "has", "have")} not agreed to marketing texts: their texts will not be sent.`);
   if (p.no_marketing_email) parts.push(`${n(p.no_marketing_email, "has", "have")} not agreed to marketing emails: their marketing emails will not be sent.`);
   return parts.join(" ");
