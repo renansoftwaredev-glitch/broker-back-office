@@ -17,7 +17,7 @@ import { listTriggers, triggerSpec } from "@/lib/automation/catalog";
 import { newTriggerId, parseDefinition, type WorkflowDefinition, type WorkflowNode, type WorkflowTrigger, walkNodes } from "@/lib/automation/definition";
 import { stepLabel } from "@/lib/automation/describe";
 import type { loadWorkflow } from "@/lib/automation/load";
-import { SUBJECT_TYPES } from "@/lib/automation/registry";
+import { type DescribeNames, describeNames, SUBJECT_TYPES } from "@/lib/automation/registry";
 
 // The workflow builder (engine Task 13): the name, the triggers ("Starts when any of these happens"), the steps as a list of cards, the
 // settings, publishing and the versions. Every change saves itself (useAutoSave); the status sits at the top right. Publishing is for
@@ -56,6 +56,7 @@ export function WorkflowBuilder({ clientId, data }: { clientId: number; data: Da
 function Editor({ clientId, data, initial }: { clientId: number; data: Data; initial: WorkflowDefinition }) {
   const router = useRouter();
   const { workflow, canManage, options, counts, splits, client } = data;
+  const names = useMemo(() => describeNames(options.fields, options.workflows, options.pipelines), [options]);
   const [name, setName] = useState(workflow.name);
   const [def, setDef] = useState(initial);
   const [revision, setRevision] = useState(0); // a restored draft redraws every card (fields keep what is typed)
@@ -200,6 +201,7 @@ function Editor({ clientId, data, initial }: { clientId: number; data: Data; ini
               count={def.triggers.length}
               error={errors[trigger.id]}
               connected={options.connected}
+              names={names}
               onChange={(next) => {
                 setTriggers((triggers) => triggers.map((t, i) => (i === index ? next : t)));
                 clearError(trigger.id);
@@ -330,10 +332,12 @@ function Editor({ clientId, data, initial }: { clientId: number; data: Data; ini
 }
 
 function TriggerCard({
-  trigger, index, count, error, connected, onChange, onRemove,
-}: { trigger: WorkflowTrigger; index: number; count: number; error: string | undefined; connected: string[]; onChange: (trigger: WorkflowTrigger) => void; onRemove: () => void }) {
+  trigger, index, count, error, connected, names, onChange, onRemove,
+}: { trigger: WorkflowTrigger; index: number; count: number; error: string | undefined; connected: string[]; names: DescribeNames; onChange: (trigger: WorkflowTrigger) => void; onRemove: () => void }) {
   const spec = triggerSpec(trigger.kind);
   const params = paramsOf(trigger.params);
+  // the trigger read back as one sentence, in the client's own names (as a step card reads back its step)
+  const sentence = spec?.describe(trigger.params, names);
   const id = trigger.id;
   return (
     <div
@@ -373,6 +377,7 @@ function TriggerCard({
           </option>
         ))}
       </SelectField>
+      {spec && sentence !== spec.label && <p className="text-sm break-words">{sentence}</p>}
       {trigger.kind === "schedule" ? (
         <ScheduleFields id={id} params={params} onChange={(next) => onChange({ ...trigger, params: next })} />
       ) : (

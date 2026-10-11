@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { ACTIONS, actionSpec, listActions, listTriggers, TRIGGERS, triggerSpec } from "@/lib/automation/catalog";
-import { type ActionSpec, CONNECTOR_KEYS, defineAction, OPTION_WORDS } from "@/lib/automation/registry";
+import { type ActionSpec, CONNECTOR_KEYS, defineAction, describeNames, OPTION_WORDS } from "@/lib/automation/registry";
 import { WEBHOOK_FIELDS } from "@/lib/connectors/webhooks/spec";
 import { z } from "zod";
 
@@ -27,6 +27,8 @@ const CORE_TRIGGERS = {
   "contact.tag_added": "Tag added",
   "contact.tag_removed": "Tag removed",
   "opportunity.stage_entered": "Deal entered a stage",
+  // Task 79
+  "opportunity.stale": "Deal has not moved",
   "task.completed": "Task completed",
   schedule: "On a schedule",
   manual: "Started from a contact",
@@ -304,6 +306,54 @@ describe("core trigger params", () => {
   });
 });
 
+describe("Deal has not moved (Task 79)", () => {
+  const stale = triggerSpec("opportunity.stale");
+  const PIPELINES = [{ key: "sales", name: "Sales", stages: [{ key: "quote_sent", name: "Quote sent" }] }];
+  const names = describeNames([], [], PIPELINES);
+
+  test("it runs for deals only: a number of days, then an optional pipeline and stage", () => {
+    expect(stale?.subjects).toEqual(["opportunity"]);
+    expect(stale?.fields.map((field) => [field.key, field.input])).toEqual([["days", "number"], ["pipeline_key", "stage"], ["stage_key", "stage"]]);
+    expect(stale?.fields[0]).toMatchObject({ min: 1, max: 365 });
+    // EN39: a workflow switched on today starts for deals that are already stale, at the next hourly check
+    expect(stale?.fields[0]?.help).toContain("Deals that are already past the days count start at the next hourly check.");
+  });
+
+  test("days is a whole number from 1 to 365, and a stage needs its pipeline (EN17)", () => {
+    const refused = (value: unknown) => {
+      const result = stale?.params.safeParse(value);
+      return result?.success === false ? result.error.issues.map((issue) => issue.message) : [];
+    };
+    for (const days of [1, 14, 365]) expect(refused({ days })).toEqual([]);
+    for (const days of [0, 366, 1.5, -3, "14"]) expect(refused({ days }), String(days)).toEqual(["Use a whole number of days from 1 to 365"]);
+    expect(refused({})).toEqual(["Use a whole number of days from 1 to 365"]);
+    expect(refused({ days: 14, stage_key: "quote_sent" })).toEqual(["A stage needs its pipeline"]);
+    expect(refused({ days: 14, pipeline_key: " sales" })).toEqual(["Remove the spaces around the pipeline"]);
+    expect(refused({ days: 14, stage_kind: "open" })).toHaveLength(1); // no kind of stage: the stale trigger is about a pipeline and a stage
+  });
+
+  test("opportunity.stale describes its days, pipeline and stage in words", () => {
+    expect(stale?.describe({ days: 14, pipeline_key: "sales", stage_key: "quote_sent" }, names)).toBe("No stage change for 14 days in Sales · Quote sent");
+    expect(stale?.describe({ days: 14, pipeline_key: "sales" }, names)).toBe("No stage change for 14 days in Sales");
+    expect(stale?.describe({ days: 1 }, names)).toBe("No stage change for 1 day in any pipeline");
+    // a pipeline or stage deleted since reads as one that no longer exists, never as its key
+    expect(stale?.describe({ days: 7, pipeline_key: "sales", stage_key: "gone" }, names)).toBe("No stage change for 7 days in Sales · a stage that no longer exists");
+    expect(stale?.describe({ days: 7, pipeline_key: "old_sales", stage_key: "quote_sent" }, names)).toBe("No stage change for 7 days in a pipeline that no longer exists");
+    // without the client's pipelines (no builder), still no keys
+    expect(stale?.describe({ days: 14, pipeline_key: "sales" })).toBe("No stage change for 14 days in one chosen pipeline");
+    expect(stale?.describe({ days: 14, pipeline_key: "sales", stage_key: "quote_sent" })).toBe("No stage change for 14 days in one chosen stage");
+    expect(stale?.describe({ days: 14, pipeline_key: "sales", stage_key: "quote_sent" }, describeNames([], []))).toBe("No stage change for 14 days in one chosen stage");
+  });
+
+  test("a deal entering a stage names the pipeline and stage too when the builder knows them", () => {
+    const stage = triggerSpec("opportunity.stage_entered");
+    expect(stage?.describe({ pipeline_key: "sales", stage_key: "quote_sent" }, names)).toBe("A deal enters the stage Quote sent in the Sales pipeline");
+    expect(stage?.describe({ pipeline_key: "sales" }, names)).toBe("A deal enters any stage of the Sales pipeline");
+    expect(stage?.describe({ pipeline_key: "sales", stage_kind: "won" }, names)).toBe("A deal is won in the Sales pipeline");
+    expect(stage?.describe({ pipeline_key: "old", stage_key: "x" }, names)).toBe("A deal enters a stage that no longer exists in a pipeline that no longer exists");
+  });
+});
+
 // What a trigger's params hold is matched exactly in SQL (params <@ match), so a schema may refuse a value but never change it (EN20).
 const TRIGGER_SAMPLES: [string, unknown][] = [
   ["contact.created", {}],
@@ -313,6 +363,9 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
   ["opportunity.stage_entered", { pipeline_key: "sales", stage_key: "won" }],
   ["opportunity.stage_entered", { stage_kind: "won" }],
   ["opportunity.stage_entered", { pipeline_key: "sales", stage_kind: "open" }],
+  ["opportunity.stale", { days: 14 }],
+  ["opportunity.stale", { days: 1, pipeline_key: "sales" }],
+  ["opportunity.stale", { days: 365, pipeline_key: "sales", stage_key: "quote_sent" }],
   ["task.completed", {}],
   ["schedule", { daily_at: "07:00" }],
   ["schedule", { monthly_day: 28, at: "23:59" }],

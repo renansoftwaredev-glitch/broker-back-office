@@ -24,12 +24,14 @@ export function localAdmin(): SupabaseClient<Database> {
 }
 
 // SQL run on the LOCAL database as the superuser, through the Supabase CLI (never a linked one), for what no API role may do.
-function superuserQuery(sql: string): unknown[] {
-  const out = execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json", sql], {
+// One statement per call; an SQL error makes the CLI exit non-zero, which throws here.
+const runLocal = (sql: string) =>
+  execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json", sql], {
     encoding: "utf8",
     stdio: "pipe",
   });
-  return JSON.parse(out) as unknown[];
+function superuserQuery(sql: string): unknown[] {
+  return JSON.parse(runLocal(sql)) as unknown[];
 }
 
 // Deletes the authorizations of the clients `c` that `where` picks, with the link requests that point at them (in the same statement,
@@ -154,6 +156,22 @@ export class Fixture {
   /** How many automation events of any client wait to be matched now (the engine's matcher takes them in id order, 50 at a time). */
   pendingEvents(): number {
     const [row] = superuserQuery("select count(*)::int as n from private.automation_events where processed_at is null and (not_before is null or not_before <= now())") as { n: number }[];
+    return row!.n;
+  }
+
+  /** Moves a deal's stage clock `days` back, as if it had sat in its stage that long (engine Task 79). No API role can: the keep-trigger
+   *  holds the clock, so it is off for this one statement (a DO block is one transaction, so no other session sees it off). */
+  ageDeal(dealId: number, days: number): void {
+    runLocal(`do $$ begin
+      alter table public.opportunities disable trigger stage_entered_at;
+      update public.opportunities set stage_entered_at = stage_entered_at - interval '${Number(days)} days' where id = ${Number(dealId)};
+      alter table public.opportunities enable trigger stage_entered_at;
+    end $$`);
+  }
+
+  /** Runs the hourly "Deal has not moved" sweep now and returns how many events it added (engine Task 79; no API role runs it). */
+  staleSweep(): number {
+    const [row] = superuserQuery("select private.stale_deal_sweep() as n") as { n: number }[];
     return row!.n;
   }
 

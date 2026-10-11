@@ -688,6 +688,38 @@ test.describe.serial("workflows", () => {
     await axe(page);
   });
 
+  // Task 79: "Deal has not moved" is a number of days and an optional pipeline and stage, read back as one sentence in the client's own
+  // names. The workflow then runs for deals.
+  test("an owner picks Deal has not moved for 14 days in a stage and the card reads it back", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows`);
+    const form = page.getByRole("form", { name: "New workflow" });
+    await form.getByLabel("Name").fill("Estimate nudge");
+    await form.getByRole("button", { name: "Create workflow" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Estimate nudge");
+    await hydrated(page);
+
+    await page.getByRole("group", { name: "Trigger 1: Started from a contact" }).getByLabel("Starts when").selectOption({ label: "Deal has not moved" });
+    const stale = page.getByRole("group", { name: "Trigger 1: Deal has not moved" });
+    await expect(stale.getByText("Only open deals count. Deals that are already past the days count start at the next hourly check.", { exact: true })).toBeVisible();
+    const days = stale.getByLabel("Days without a stage change");
+    await days.fill("400");
+    await expect(stale.getByText("Use a whole number from 1 to 365", { exact: true })).toBeVisible();
+    await days.fill("14");
+    await expect(stale.getByText("No stage change for 14 days in any pipeline", { exact: true })).toBeVisible();
+    // the stage list is the chosen pipeline's
+    await stale.getByLabel("Pipeline (optional)").selectOption({ label: "Unsold estimates" });
+    await stale.getByLabel("Stage (optional)").selectOption({ label: "Estimate Open" });
+    await expect(stale.getByText("No stage change for 14 days in Unsold estimates · Estimate Open", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("Who it runs for")).toHaveValue("opportunity");
+    await saved(page);
+
+    await page.reload();
+    await hydrated(page);
+    await expect(page.getByRole("group", { name: "Trigger 1: Deal has not moved" }).getByText("No stage change for 14 days in Unsold estimates · Estimate Open", { exact: true })).toBeVisible();
+    await axe(page);
+  });
+
   // Task 75: "send some leads the short email and the rest the long one, and see which gets more": a Split step. Two paths start at 50 and 50;
   // the card says so when they stop adding up to 100, and shows each path's runs of the last 30 days. A test run shows the path the contact
   // would really take.

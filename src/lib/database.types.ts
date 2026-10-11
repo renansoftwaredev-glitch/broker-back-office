@@ -1037,14 +1037,14 @@ isOneToOne: false
                   ]
                 },"opportunities": {
                   Row: {
-                    "client_id": number,"closed_at": string | null,"company_id": number | null,"contact_id": number | null,"created_at": string,"custom": NonNullable<Json>,"id": number,"location_id": number | null,"name": string,"owner_user_id": string | null,"pipeline_id": number,"stage_id": number,"status": string,"updated_at": string,"value_cents": number
+                    "client_id": number,"closed_at": string | null,"company_id": number | null,"contact_id": number | null,"created_at": string,"custom": NonNullable<Json>,"id": number,"location_id": number | null,"name": string,"owner_user_id": string | null,"pipeline_id": number,"stage_entered_at": string,"stage_id": number,"status": string,"updated_at": string,"value_cents": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"closed_at"?: string | null,"company_id"?: number | null,"contact_id"?: number | null,"created_at"?: string,"custom"?: NonNullable<Json>,"id"?: never,"location_id"?: number | null,"name": string,"owner_user_id"?: string | null,"pipeline_id": number,"stage_id": number,"status"?: string,"updated_at"?: string,"value_cents"?: number
+                    "client_id": number,"closed_at"?: string | null,"company_id"?: number | null,"contact_id"?: number | null,"created_at"?: string,"custom"?: NonNullable<Json>,"id"?: never,"location_id"?: number | null,"name": string,"owner_user_id"?: string | null,"pipeline_id": number,"stage_entered_at"?: string,"stage_id": number,"status"?: string,"updated_at"?: string,"value_cents"?: number
                   }
                   Update: {
-                    "client_id"?: number,"closed_at"?: string | null,"company_id"?: number | null,"contact_id"?: number | null,"created_at"?: string,"custom"?: NonNullable<Json>,"id"?: never,"location_id"?: number | null,"name"?: string,"owner_user_id"?: string | null,"pipeline_id"?: number,"stage_id"?: number,"status"?: string,"updated_at"?: string,"value_cents"?: number
+                    "client_id"?: number,"closed_at"?: string | null,"company_id"?: number | null,"contact_id"?: number | null,"created_at"?: string,"custom"?: NonNullable<Json>,"id"?: never,"location_id"?: number | null,"name"?: string,"owner_user_id"?: string | null,"pipeline_id"?: number,"stage_entered_at"?: string,"stage_id"?: number,"status"?: string,"updated_at"?: string,"value_cents"?: number
                   }
                   Relationships: [
                     {

@@ -27,6 +27,9 @@ export type ParamField = {
   input: "text" | "textarea" | "number" | "select" | "checkbox" | "stage" | "tag" | "field" | "endpoint" | "user" | "users_weighted" | "workflow";
   // a "field" input's options are the field types it offers
   options?: string[];
+  // a "number" input's range (default 0 to 100,000,000,000)
+  min?: number;
+  max?: number;
   help?: string;
 };
 
@@ -72,18 +75,24 @@ export const OPTION_WORDS: Readonly<Record<string, string>> = {
 /** A workflow as a step names it: a pack template by its key, a workflow built in the client by its id (Task 76). */
 export type WorkflowRef = { key: string } | { id: number };
 
-// What a step's sentence may name: a custom field's label and type, a workflow's name. The builder and the test run know them; without
-// them a sentence reads a field's key as words and says "another workflow".
+// What a step's or a trigger's sentence may name: a custom field's label and type, a workflow's name, a pipeline's and its stages' names.
+// The builder and the test run know them; without them a sentence reads a field's key as words and says "another workflow".
 export type DescribeNames = {
   field?(object: string, key: string): { label: string; type: string } | undefined;
   workflow?(ref: WorkflowRef): string | undefined;
+  pipeline?(key: string): { name: string; stages: { key: string; name: string }[] } | undefined;
 };
 
-/** The names a sentence uses, from the client's custom fields and workflows. */
-export function describeNames(fields: { object: string; key: string; label: string; type: string }[], workflows: { id: number; key: string | null; name: string }[]): DescribeNames {
+/** The names a sentence uses, from the client's custom fields, workflows and, when given, pipelines. */
+export function describeNames(
+  fields: { object: string; key: string; label: string; type: string }[],
+  workflows: { id: number; key: string | null; name: string }[],
+  pipelines?: { key: string; name: string; stages: { key: string; name: string }[] }[],
+): DescribeNames {
   return {
     field: (object, key) => fields.find((f) => f.object === object && f.key === key),
     workflow: (ref) => workflows.find((w) => ("id" in ref ? w.id === ref.id : w.key === ref.key))?.name,
+    ...(pipelines && { pipeline: (key: string) => pipelines.find((p) => p.key === key) }),
   };
 }
 
@@ -115,7 +124,8 @@ export type TriggerSpec = {
   // The values its events carry for {{event.<name>}}.
   vars?: string[];
   fields: ParamField[];
-  describe(params: unknown): string;
+  // A sentence in plain words for the trigger card. Safe on any params, including a half-filled draft.
+  describe(params: unknown, names?: DescribeNames): string;
 };
 
 type Typed<S extends { params: z.ZodType; describe(params: unknown): string }, P> = Omit<S, "params" | "describe"> & {

@@ -542,6 +542,45 @@ test("record steps: a field in its stored form, the stage's checklist and a note
   expect((await history(run.id)).find((e) => e.kind === "step_failed")).toMatchObject({ reason_code: "FIELD_UNKNOWN", node_id: "n_field002" });
 });
 
+// Task 79: the hourly sweep finds a deal that has sat in its stage past the days, and the matcher starts the workflow for that deal.
+test("a stale deal starts the follow-up workflow with the deal as its subject", async () => {
+  const c = await client("Stale deals");
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: c.id, key: "sales", name: "Sales", position: 0 }).select("id").single(), "make a pipeline");
+  const quote = ok(
+    await admin.from("pipeline_stages").insert({ client_id: c.id, pipeline_id: pipeline.id, key: "quote_sent", name: "Quote sent", kind: "open", position: 0 }).select("id").single(),
+    "make a stage",
+  );
+  const stale: WorkflowTrigger = { id: "t_stale001", kind: "opportunity.stale", params: { days: 14, pipeline_key: "sales", stage_key: "quote_sent" } };
+  const nodes: WorkflowNode[] = [{ id: "n_task0001", type: "action", kind: "create_task", params: { title: "Follow up on the quote" } }, tag("n_tag00001", "quote_nudged")];
+  const { workflowId } = await publishWorkflow(fx, c, flow([stale], nodes, { settings: { subject: "opportunity" } }));
+  const contactId = await contact(c.id);
+  const [old, fresh] = ok(
+    await admin
+      .from("opportunities")
+      .insert([
+        { client_id: c.id, pipeline_id: pipeline.id, stage_id: quote.id, contact_id: contactId, name: "Kitchen" },
+        { client_id: c.id, pipeline_id: pipeline.id, stage_id: quote.id, contact_id: contactId, name: "Bathroom" },
+      ])
+      .select("id")
+      .order("id"),
+    "make the deals",
+  );
+  fx.ageDeal(old!.id, 15);
+  fx.ageDeal(fresh!.id, 13);
+
+  expect(fx.staleSweep()).toBe(1);
+  await tick();
+  const run = await runOf(workflowId);
+  expect(run).toMatchObject({ subject_type: "opportunity", subject_id: old!.id, contact_id: contactId, trigger_id: "t_stale001", status: "completed" });
+  expect(ok(await admin.from("tasks").select("title, opportunity_id").eq("client_id", c.id), "read the tasks")).toEqual([{ title: "Follow up on the quote", opportunity_id: old!.id }]);
+  expect((await contactRow(contactId)).tags).toContain("quote_nudged");
+
+  // once per stage visit: the next hourly check adds nothing, so the deal is not nudged again
+  expect(fx.staleSweep()).toBe(0);
+  await tick();
+  expect(await count("enrollments", { workflow_id: workflowId })).toBe(1);
+});
+
 test("a funding deal's Tier 2 checklist waits for verified tradelines", async () => {
   const c = await client("Tier 2", { pack_key: "funding" });
   await dealFlow(c.id, "business_credit", "tier_2", [{ title: "Apply for a Tier 2 card", due_in_days: 2 }], [

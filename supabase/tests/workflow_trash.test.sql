@@ -240,7 +240,9 @@ select is((select count(*) from pg_proc p where p.proname = 'purge_deleted_workf
              and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')
              and not has_function_privilege('service_role', p.oid, 'execute')),
   1::bigint, 'the purge is a definer with an empty search_path that no API role runs');
--- fix round 1 (M4): a workflow that is gone (the purge took it) is never reported deleted or restored
+-- fix round 1 (M4): a workflow that is gone (the purge took it) is never reported deleted or restored. These two tests check the refusal
+-- for a workflow already purged. The other branch, "the purge took the row while we waited for its lock", needs a second session holding
+-- the lock, which one pgTAP session cannot reach: only the two-session probe in task-78-report.md proves it.
 set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select throws_ok($$select workflow_restore((select wold from fx))$$, '42501', null, 'a purged workflow cannot be restored');

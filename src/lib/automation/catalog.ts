@@ -2,7 +2,7 @@
 // Records and stages are named by key, never by id, so a definition is portable across clients and packs.
 import { z } from "zod";
 import { CALC_OPS, CALC_TYPES, calcSentence } from "./calc";
-import { type ActionSpec, type ConnectorKey, defineAction, defineTrigger, type TriggerSpec } from "./registry";
+import { type ActionSpec, type ConnectorKey, defineAction, defineTrigger, type DescribeNames, type TriggerSpec } from "./registry";
 import { webhookActions, webhookTriggers } from "@/lib/connectors/webhooks/spec";
 
 // A schema never changes a value (no trim). Free text is stored exactly as typed, so only a blank is refused; a body ending in a newline is normal (EN21).
@@ -18,6 +18,17 @@ const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 07:0
 
 const STAGE_KINDS = ["open", "won", "lost"] as const;
 const STAGE_KIND_SENTENCE = { open: "A deal enters an open stage", won: "A deal is won", lost: "A deal is lost" } as const;
+
+// A trigger's pipeline and stage, named by key, in the client's own names when the builder passes its pipelines (undefined without them);
+// one deleted since is null and reads as one that no longer exists, never as its key.
+const GONE = { pipeline: "a pipeline that no longer exists", stage: "a stage that no longer exists" } as const;
+function pipelineNamed(names: DescribeNames | undefined, pipelineKey: string, stageKey?: string): { pipeline: string | null; stage: string | null } | undefined {
+  if (!names?.pipeline) return undefined;
+  const pipeline = names.pipeline(pipelineKey);
+  return { pipeline: pipeline?.name ?? null, stage: (stageKey && pipeline?.stages.find((s) => s.key === stageKey)?.name) || null };
+}
+// Task 79: a whole number of days; the sweep and the matcher compare it exactly (params <@ match)
+const DAYS = "Use a whole number of days from 1 to 365";
 
 const clip = (value: string, max = 40) => (value.length > max ? `${value.slice(0, max)}…` : value);
 const clock = (hhmm: string) => {
@@ -356,11 +367,47 @@ const coreTriggers: TriggerSpec[] = [
       { key: "stage_key", label: "Stage (optional)", input: "stage", help: "Empty starts it for any stage of the pipeline." },
       { key: "stage_kind", label: "Kind of stage (optional)", input: "select", options: [...STAGE_KINDS], help: "Won, for example, starts it when a deal is won in any pipeline." },
     ],
-    describe: ({ pipeline_key, stage_key, stage_kind }) => {
-      if (stage_key) return `A deal enters the stage ${stage_key} in the ${pipeline_key} pipeline`;
-      const where = pipeline_key ? `in the ${pipeline_key} pipeline` : "in any pipeline";
-      if (stage_kind) return `${STAGE_KIND_SENTENCE[stage_kind]} ${where}`;
-      return `A deal enters any stage of the ${pipeline_key} pipeline`;
+    describe: ({ pipeline_key, stage_key, stage_kind }, names) => {
+      const known = pipeline_key ? pipelineNamed(names, pipeline_key, stage_key) : undefined;
+      const pipeline = !pipeline_key ? "any pipeline" : !known ? `the ${pipeline_key} pipeline` : known.pipeline ? `the ${known.pipeline} pipeline` : GONE.pipeline;
+      if (stage_key) return `A deal enters ${!known ? `the stage ${stage_key}` : known.stage ? `the stage ${known.stage}` : GONE.stage} in ${pipeline}`;
+      if (stage_kind) return `${STAGE_KIND_SENTENCE[stage_kind]} in ${pipeline}`;
+      return `A deal enters any stage of ${pipeline}`;
+    },
+  }),
+  // Task 79: no stage change for a number of days. The hourly sweep (private.stale_deal_sweep) adds one event per deal, stage visit and
+  // number of days, so a deal that stays put starts it once, and again only after it moves and sits again.
+  defineTrigger({
+    kind: "opportunity.stale",
+    connector: "core",
+    label: "Deal has not moved",
+    subjects: ["opportunity"],
+    params: z
+      .strictObject({
+        days: z.number(DAYS).int(DAYS).min(1, DAYS).max(365, DAYS),
+        pipeline_key: key("a pipeline").optional(),
+        stage_key: key("a stage").optional(),
+      })
+      .refine((p) => !p.stage_key || p.pipeline_key, { error: "A stage needs its pipeline", path: ["stage_key"] }),
+    fields: [
+      {
+        key: "days",
+        label: "Days without a stage change",
+        input: "number",
+        min: 1,
+        max: 365,
+        help: "Only open deals count. Deals that are already past the days count start at the next hourly check.",
+      },
+      { key: "pipeline_key", label: "Pipeline (optional)", input: "stage", help: "Empty watches deals in every pipeline." },
+      { key: "stage_key", label: "Stage (optional)", input: "stage", help: "Empty watches every stage of the pipeline." },
+    ],
+    describe: ({ days, pipeline_key, stage_key }, names) => {
+      const span = `No stage change for ${days} ${days === 1 ? "day" : "days"}`;
+      if (!pipeline_key) return `${span} in any pipeline`;
+      const known = pipelineNamed(names, pipeline_key, stage_key);
+      if (!known) return `${span} in one chosen ${stage_key ? "stage" : "pipeline"}`;
+      if (!known.pipeline) return `${span} in ${GONE.pipeline}`;
+      return `${span} in ${known.pipeline}${stage_key ? ` · ${known.stage ?? GONE.stage}` : ""}`;
     },
   }),
   defineTrigger({

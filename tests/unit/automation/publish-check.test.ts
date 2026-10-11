@@ -270,6 +270,9 @@ const PUBLISH_CASES: [string, WorkflowDefinition, Expected][] = [
     one(null, "SUBJECT_MISMATCH"),
   ],
   ["SUBJECT_MISMATCH: a deal trigger in a workflow for contacts", def([task("n_task001")], { triggers: [trigger("t_stage001", "opportunity.stage_entered", { stage_kind: "won" })] }), one("t_stage001", "SUBJECT_MISMATCH")],
+  // Task 79: "Deal has not moved" runs for deals only, so a whole-business workflow cannot publish it
+  ["SUBJECT_MISMATCH: Deal has not moved in a workflow for the business", def([task("n_task001")], { triggers: [trigger("t_stale001", "opportunity.stale", { days: 14 })], settings: settings("client") }), one("t_stale001", "SUBJECT_MISMATCH")],
+  ["control: Deal has not moved in a workflow for deals", def([task("n_task001")], { triggers: [trigger("t_stale001", "opportunity.stale", { days: 14 })], settings: settings("opportunity") }), []],
   ["SUBJECT_MISMATCH: a contact trigger in a workflow for the business", def([task("n_task001")], { settings: settings("client") }), one("t_new0001", "SUBJECT_MISMATCH")],
   [
     "SUBJECT_MISMATCH: only the trigger that does not fit is named",

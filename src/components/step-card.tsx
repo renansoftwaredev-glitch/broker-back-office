@@ -280,7 +280,7 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
     case "textarea":
       return <TextAreaField id={id} label={field.label} hint={field.help} value={text} onChange={(event) => set(event.target.value)} />;
     case "number":
-      return <NumberField id={id} label={field.label} hint={field.help} optional value={typeof value === "number" ? value : undefined} min={0} max={100_000_000_000} onChange={set} />;
+      return <NumberField id={id} label={field.label} hint={field.help} optional value={typeof value === "number" ? value : undefined} min={field.min ?? 0} max={field.max ?? 100_000_000_000} onChange={set} />;
     case "select":
       return choose((field.options ?? []).map((o) => [o, OPTION_WORDS[o] ?? o]));
     case "stage":
