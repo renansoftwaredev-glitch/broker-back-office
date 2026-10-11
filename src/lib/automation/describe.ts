@@ -74,6 +74,7 @@ export const REASON_TEXT: Record<string, string> = {
   REMOVED: "a person removed it",
   REMOVED_BY_WORKFLOW: "another workflow removed it",
   REMOVED_BY_STEP: "a step removed it from this workflow",
+  WORKFLOW_DELETED: "the workflow was deleted", // Task 78 (EN78)
   WAIT_PASSED: "the date had already passed",
   WAIT_MAX: "the wait would be longer than its limit",
   WAIT_TIMEOUT: "the time to wait ran out",

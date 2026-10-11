@@ -2159,6 +2159,9 @@ isOneToOne: false
               "id": number,"url": string
             }[]
                            },
+"workflow_delete":
+{ Args: { "p_workflow_id": number }; Returns: undefined
+                           },
 "workflow_move_runs":
 { Args: { "p_apply": boolean,"p_workflow_id": number }; Returns: number
                            },
@@ -2169,6 +2172,9 @@ isOneToOne: false
                            },
 "workflow_publish":
 { Args: { "p_expected_updated_at": string,"p_needs": (string)[],"p_workflow_id": number }; Returns: number
+                           },
+"workflow_restore":
+{ Args: { "p_workflow_id": number }; Returns: undefined
                            },
 "workflow_restore_version":
 { Args: { "p_version": number,"p_workflow_id": number }; Returns: undefined

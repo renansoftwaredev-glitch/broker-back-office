@@ -1,23 +1,31 @@
 "use client";
 
-import { CirclePause, Copy, TriangleAlert, Workflow } from "lucide-react";
+import { CirclePause, Copy, EllipsisVertical, TriangleAlert, Workflow } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, type RefObject, useId, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
 import { FormError, TextField } from "@/components/text-field";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useSubmit } from "@/components/use-submit";
-import { createWorkflow, duplicateWorkflow, setWorkflowEnabled } from "@/lib/actions/workflows";
+import { createWorkflow, deleteWorkflow, duplicateWorkflow, moveToFolder, restoreWorkflow, setWorkflowEnabled } from "@/lib/actions/workflows";
 import type { WorkflowRow } from "@/lib/automation/load";
 import type { ProblemLine } from "@/lib/automation/problems";
+import { formatCount } from "@/lib/format";
 
 // The Workflows list (engine Task 13): a new workflow by name, then every workflow with its switch (owners and admins; staff see On or
 // Off in words), version, run counts and what it still needs. Switching on asks once, because a live workflow sends real messages.
+// Task 78: the rows sit under their folder's heading ("No folder" first); each row's menu moves it to a folder (whoever may edit it) and,
+// for owners and admins on a workflow that is off, deletes it after one question. The Deleted view lists the trash with Restore.
 
-// A modal <dialog> that asks before something that matters: it traps focus, closes on Escape and hands focus back to what opened it.
+const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
+const unreachable = () => ({ ok: false as const, error: UNREACHABLE });
+
+// A modal <dialog> that asks before something that matters: it traps focus, closes on Escape and hands focus back to what opened it
+// (or, with `onClose`, to where the caller says).
 export function ConfirmDialog({
-  dialogRef, title, children, confirmLabel, busy, error, onConfirm,
+  dialogRef, title, children, confirmLabel, busy, error, onConfirm, onClose,
 }: {
   dialogRef: RefObject<HTMLDialogElement | null>;
   title: string;
@@ -26,12 +34,14 @@ export function ConfirmDialog({
   busy: boolean;
   error: string | null;
   onConfirm: () => void;
+  onClose?: () => void;
 }) {
   const titleId = useId();
   return (
     <dialog
       ref={dialogRef}
       aria-labelledby={titleId}
+      onClose={onClose}
       className="m-auto w-full max-w-md rounded-lg border bg-popover p-6 text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]"
     >
       <h2 id={titleId} className="section-title">{title}</h2>
@@ -53,11 +63,28 @@ export function ConfirmDialog({
 
 const runsHref = (clientId: number, id: number) => `/clients/${clientId}/workflows/${id}/runs?status=failed`;
 
+type Say = (text: string, error?: boolean) => void;
+
 // `pausedReason`: the client's workflows are paused (Settings → Connections, Task 15; GHL row O16), and why.
 // `problems`: every reason Agency HQ's "Workflow failing" counts for this client, each with where to act (EN61; problemLines).
+// Task 78: `rows` are the ones the filters keep, `total` how many workflows the client has outside the trash, `deleted` the Deleted view,
+// `folders` the client's folder names (the menu's choices) and `filters` the search, selects and views the page renders above the list.
 export function WorkflowList({
-  clientId, rows, canManage, pausedReason = null, problems = [],
-}: { clientId: number; rows: WorkflowRow[]; canManage: boolean; pausedReason?: string | null; problems?: ProblemLine[] }) {
+  clientId, rows, canManage, pausedReason = null, problems = [], total = rows.length, deleted = false, folders = [], filters = null,
+}: {
+  clientId: number;
+  rows: WorkflowRow[];
+  canManage: boolean;
+  pausedReason?: string | null;
+  problems?: ProblemLine[];
+  total?: number;
+  deleted?: boolean;
+  folders?: string[];
+  filters?: ReactNode;
+}) {
+  // one place where what happened is said (a refusal in red), kept while the rows below change
+  const [notice, setNotice] = useState({ text: "", error: true });
+  const say: Say = (text, error = true) => setNotice({ text, error });
   return (
     <div className="flex flex-col gap-6">
       {pausedReason !== null && (
@@ -86,13 +113,21 @@ export function WorkflowList({
         </section>
       )}
       <NewWorkflowForm clientId={clientId} />
-      {rows.length === 0 ? (
-        <EmptyState icon={Workflow} title="No workflows yet">
-          Name one above and press Create workflow.
-        </EmptyState>
-      ) : (
-        <WorkflowTable clientId={clientId} rows={rows} canManage={canManage} />
-      )}
+      {filters}
+      <div className="flex flex-col gap-2">
+        <p aria-live="polite" className={`min-h-5 text-sm [overflow-wrap:anywhere] ${notice.error ? "text-destructive" : ""}`}>{notice.text}</p>
+        {deleted ? (
+          <DeletedTable rows={rows} canManage={canManage} say={say} />
+        ) : total === 0 ? (
+          <EmptyState icon={Workflow} title="No workflows yet">
+            Name one above and press Create workflow.
+          </EmptyState>
+        ) : rows.length === 0 ? (
+          <p className="meta">No workflows match. Change the search or the filters above.</p>
+        ) : (
+          <WorkflowTable clientId={clientId} rows={rows} canManage={canManage} folders={folders} say={say} />
+        )}
+      </div>
     </div>
   );
 }
@@ -123,12 +158,26 @@ function NewWorkflowForm({ clientId }: { clientId: number }) {
   );
 }
 
+// The rows by folder: "No folder" first, then the folders by name.
+function byFolder(rows: WorkflowRow[]) {
+  const groups = new Map<string | null, WorkflowRow[]>([[null, []]]);
+  for (const name of [...new Set(rows.flatMap((row) => (row.folder === null ? [] : [row.folder])))].sort((a, b) => a.localeCompare(b, "en"))) groups.set(name, []);
+  for (const row of rows) groups.get(row.folder)!.push(row);
+  return [...groups].filter(([, list]) => list.length > 0);
+}
+
 // Owners and admins switch a workflow off at once and on after one question. A refusal (WF003: never published) says why, in the
-// question for on and above the table for off. They also copy one ("Duplicate", Task 18): the copy is off and unpublished, and opens.
-function WorkflowTable({ clientId, rows, canManage }: { clientId: number; rows: WorkflowRow[]; canManage: boolean }) {
+// question for on and above the table for off. They also copy one ("Duplicate", Task 18): the copy is off and unpublished, in the same
+// folder, and opens. Every member files a workflow in a folder from its menu; owners and admins delete one that is off from there too. After
+// a refusal, focus is back on that row's menu button.
+function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: number; rows: WorkflowRow[]; canManage: boolean; folders: string[]; say: Say }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
+  const deleteDialog = useRef<HTMLDialogElement>(null);
+  const folderDialog = useRef<HTMLDialogElement>(null);
+  const menus = useRef(new Map<number, HTMLElement>());
   const [asking, setAsking] = useState<WorkflowRow | null>(null);
+  const [target, setTarget] = useState<WorkflowRow | null>(null); // the row a Delete or New folder question is about
   // a switch the server has not confirmed yet, shown until fresh rows arrive: new rows always win (Task 13 carry)
   const [switched, setSwitched] = useState<Record<number, boolean>>({});
   const [shownRows, setShownRows] = useState(rows);
@@ -138,18 +187,21 @@ function WorkflowTable({ clientId, rows, canManage }: { clientId: number; rows: 
   }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState("");
+  const [folderError, setFolderError] = useState<string | null>(null);
   const isOn = (row: WorkflowRow) => switched[row.id] ?? row.enabled;
+  const focusMenu = (row: WorkflowRow | null) => row && menus.current.get(row.id)?.focus();
+  const grouped = rows.some((row) => row.folder !== null);
+  const inUse = (row: WorkflowRow) => row.active + row.failed; // what Delete ends (EN78): live runs that are not paused
 
   async function turn(row: WorkflowRow, enabled: boolean) {
     setBusy(true);
     setError(null);
-    setMessage("");
-    const result = await setWorkflowEnabled({ id: row.id, enabled }).catch(() => ({ ok: false as const, error: "Could not reach the server. Check your connection and try again." }));
+    say("");
+    const result = await setWorkflowEnabled({ id: row.id, enabled }).catch(unreachable);
     setBusy(false);
     if (!result.ok) {
       if (enabled) setError(result.error);
-      else setMessage(`${row.name} is still on: ${result.error}`);
+      else say(`${row.name} is still on: ${result.error}`);
       return false;
     }
     setSwitched((current) => ({ ...current, [row.id]: enabled }));
@@ -159,16 +211,146 @@ function WorkflowTable({ clientId, rows, canManage }: { clientId: number; rows: 
 
   async function copy(row: WorkflowRow) {
     setBusy(true);
-    setMessage("");
-    const result = await duplicateWorkflow({ id: row.id }).catch(() => ({ ok: false as const, error: "Could not reach the server. Check your connection and try again." }));
+    say("");
+    const result = await duplicateWorkflow({ id: row.id }).catch(unreachable);
     if (result.ok) return router.push(`/clients/${clientId}/workflows/${result.data.id}`); // leaving: the table stays busy
     setBusy(false);
-    setMessage(`${row.name} was not copied: ${result.error}`);
+    say(`${row.name} was not copied: ${result.error}`);
   }
 
+  async function move(row: WorkflowRow, folder: string | null) {
+    setBusy(true);
+    setFolderError(null);
+    say("");
+    const result = await moveToFolder({ id: row.id, folder }).catch(unreachable);
+    setBusy(false);
+    if (!result.ok && "fieldErrors" in result && result.fieldErrors?.folder) return setFolderError(result.fieldErrors.folder); // a name to fix
+    folderDialog.current?.close();
+    if (!result.ok) {
+      say(`${row.name} was not moved: ${result.error}`);
+      return focusMenu(row);
+    }
+    say(folder === null ? `Took ${row.name} out of its folder.` : `Moved ${row.name} to ${folder}.`, false);
+    router.refresh();
+  }
+
+  async function remove(row: WorkflowRow) {
+    setBusy(true);
+    say("");
+    const result = await deleteWorkflow({ id: row.id }).catch(unreachable);
+    setBusy(false);
+    deleteDialog.current?.close(); // focus goes back to the row's menu button (onClose)
+    if (!result.ok) return say(`${row.name} was not deleted: ${result.error}`);
+    say(`Deleted ${row.name}. You can restore it from Deleted for 90 days.`, false);
+    router.refresh();
+  }
+
+  function ask(ref: RefObject<HTMLDialogElement | null>, row: WorkflowRow) {
+    setTarget(row);
+    setFolderError(null);
+    ref.current?.showModal();
+  }
+
+  const rowOf = (row: WorkflowRow) => (
+    <tr key={row.id}>
+      <th scope="row" className="min-w-48">
+        <AppLink href={`/clients/${clientId}/workflows/${row.id}`} className="font-medium [overflow-wrap:anywhere]">{row.name}</AppLink>
+        {row.triggers.length > 0 && <p className="meta [overflow-wrap:anywhere]">{row.triggers.join(" or ")}</p>}
+        {row.unpublished && <p className="meta font-medium">Has unpublished changes</p>}
+      </th>
+      <td>
+        <div className="flex items-center gap-2">
+          {canManage ? (
+            <>
+              <Switch
+                name={row.name}
+                on={isOn(row)}
+                busy={busy}
+                onClick={() => {
+                  if (isOn(row)) return void turn(row, false);
+                  setAsking(row);
+                  setError(null);
+                  dialog.current?.showModal();
+                }}
+              />
+              <Button type="button" variant="ghost" size="icon-sm" disabled={busy} aria-label={`Duplicate ${row.name}`} title={`Duplicate ${row.name}`} onClick={() => void copy(row)}>
+                <Copy aria-hidden="true" />
+              </Button>
+            </>
+          ) : isOn(row) ? (
+            "On"
+          ) : (
+            "Off"
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              ref={(el: HTMLElement | null) => {
+                if (el) menus.current.set(row.id, el);
+                else menus.current.delete(row.id);
+              }}
+              aria-label={`Actions for ${row.name}`}
+              title={`Actions for ${row.name}`}
+              className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
+            >
+              <EllipsisVertical aria-hidden="true" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-60 max-w-(--available-width)">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Move to folder</DropdownMenuLabel>
+                {folders.filter((folder) => folder !== row.folder).map((folder) => (
+                  <DropdownMenuItem key={folder} disabled={busy} className="[overflow-wrap:anywhere]" onClick={() => void move(row, folder)}>
+                    {folder}
+                  </DropdownMenuItem>
+                ))}
+                {row.folder !== null && (
+                  <DropdownMenuItem disabled={busy} onClick={() => void move(row, null)}>
+                    No folder
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem disabled={busy} onClick={() => ask(folderDialog, row)}>
+                  New folder…
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+              {canManage && !isOn(row) && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem variant="destructive" disabled={busy} onClick={() => ask(deleteDialog, row)}>
+                    Delete
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </td>
+      <td className="whitespace-nowrap">{row.version === null ? "Draft only" : `v${row.version}`}</td>
+      <td className="num">{row.active}</td>
+      <td className="num">{row.waiting}</td>
+      <td className="num">
+        {row.failed > 0 ? (
+          <AppLink href={runsHref(clientId, row.id)}>
+            {row.failed}
+            <span className="sr-only"> failed runs of {row.name}</span>
+          </AppLink>
+        ) : (
+          0
+        )}
+      </td>
+      <td className="whitespace-nowrap">{row.lastRun ?? "Never"}</td>
+      <td className="min-w-56">
+        {row.needs.length === 0 ? (
+          "Ready"
+        ) : (
+          <ul className="flex list-disc flex-col gap-1 pl-4">
+            {row.needs.map((need) => <li key={need}>{need}</li>)}
+          </ul>
+        )}
+      </td>
+    </tr>
+  );
+
   return (
-    <div className="flex flex-col gap-2">
-      <p aria-live="polite" className="min-h-5 text-sm text-destructive">{message}</p>
+    <>
       {/* relative: the screen-reader text in a cell stays inside the scrolling card instead of widening the page */}
       <div className="card relative overflow-x-auto">
         <table className="data-table">
@@ -185,64 +367,18 @@ function WorkflowTable({ clientId, rows, canManage }: { clientId: number; rows: 
               <th scope="col">Needs</th>
             </tr>
           </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.id}>
-                <th scope="row" className="min-w-48">
-                  <AppLink href={`/clients/${clientId}/workflows/${row.id}`} className="font-medium [overflow-wrap:anywhere]">{row.name}</AppLink>
-                  {row.triggers.length > 0 && <p className="meta [overflow-wrap:anywhere]">{row.triggers.join(" or ")}</p>}
-                  {row.unpublished && <p className="meta font-medium">Has unpublished changes</p>}
-                </th>
-                <td>
-                  {canManage ? (
-                    <div className="flex items-center gap-2">
-                      <Switch
-                        name={row.name}
-                        on={isOn(row)}
-                        busy={busy}
-                        onClick={() => {
-                          if (isOn(row)) return void turn(row, false);
-                          setAsking(row);
-                          setError(null);
-                          dialog.current?.showModal();
-                        }}
-                      />
-                      <Button type="button" variant="ghost" size="icon-sm" disabled={busy} aria-label={`Duplicate ${row.name}`} title={`Duplicate ${row.name}`} onClick={() => void copy(row)}>
-                        <Copy aria-hidden="true" />
-                      </Button>
-                    </div>
-                  ) : isOn(row) ? (
-                    "On"
-                  ) : (
-                    "Off"
-                  )}
-                </td>
-                <td className="whitespace-nowrap">{row.version === null ? "Draft only" : `v${row.version}`}</td>
-                <td className="num">{row.active}</td>
-                <td className="num">{row.waiting}</td>
-                <td className="num">
-                  {row.failed > 0 ? (
-                    <AppLink href={runsHref(clientId, row.id)}>
-                      {row.failed}
-                      <span className="sr-only"> failed runs of {row.name}</span>
-                    </AppLink>
-                  ) : (
-                    0
-                  )}
-                </td>
-                <td className="whitespace-nowrap">{row.lastRun ?? "Never"}</td>
-                <td className="min-w-56">
-                  {row.needs.length === 0 ? (
-                    "Ready"
-                  ) : (
-                    <ul className="flex list-disc flex-col gap-1 pl-4">
-                      {row.needs.map((need) => <li key={need}>{need}</li>)}
-                    </ul>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
+          {byFolder(rows).map(([folder, list]) => (
+            <tbody key={folder ?? ""}>
+              {grouped && (
+                <tr>
+                  <th scope="rowgroup" colSpan={8} className="bg-muted/50 text-left font-semibold [overflow-wrap:anywhere]">
+                    {folder ?? "No folder"}
+                  </th>
+                </tr>
+              )}
+              {list.map(rowOf)}
+            </tbody>
+          ))}
         </table>
       </div>
       {canManage && (
@@ -259,6 +395,118 @@ function WorkflowTable({ clientId, rows, canManage }: { clientId: number; rows: 
           <p>It will send real messages to customers who match.</p>
         </ConfirmDialog>
       )}
+      {canManage && (
+        <ConfirmDialog
+          dialogRef={deleteDialog}
+          title={`Delete ${target?.name ?? ""}?`}
+          confirmLabel="Delete"
+          busy={busy}
+          error={null}
+          onClose={() => focusMenu(target)}
+          onConfirm={() => target && void remove(target)}
+        >
+          <p>
+            You can restore it for 90 days.
+            {target && inUse(target) > 0 && ` ${formatCount(inUse(target))} ${inUse(target) === 1 ? "contact" : "contacts"} still in it will be removed.`}
+          </p>
+        </ConfirmDialog>
+      )}
+      <NewFolderDialog dialogRef={folderDialog} row={target} busy={busy} error={folderError} onClose={() => focusMenu(target)} onMove={(row, name) => void move(row, name)} />
+    </>
+  );
+}
+
+// "New folder" from a row's menu: its name, then Move. One level of folders, 1 to 60 characters.
+function NewFolderDialog({
+  dialogRef, row, busy, error, onClose, onMove,
+}: {
+  dialogRef: RefObject<HTMLDialogElement | null>;
+  row: WorkflowRow | null;
+  busy: boolean;
+  error: string | null;
+  onClose: () => void;
+  onMove: (row: WorkflowRow, name: string) => void;
+}) {
+  const titleId = useId();
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onClose={onClose}
+      className="m-auto w-full max-w-md rounded-lg border bg-popover p-6 text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]"
+    >
+      <form
+        key={row?.id ?? 0}
+        method="post"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (row) onMove(row, String(new FormData(event.currentTarget).get("folder-name") ?? ""));
+        }}
+      >
+        <h2 id={titleId} className="section-title [overflow-wrap:anywhere]">Move {row?.name ?? ""} to a new folder</h2>
+        <div className="mt-3">
+          <TextField id="folder-name" label="Folder name" autoComplete="off" error={error} />
+        </div>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button type="button" variant="outline" disabled={busy} onClick={() => dialogRef.current?.close()}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={busy}>Move</Button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+// The trash: each workflow with when it was deleted and when it goes for good; owners and admins bring one back, off, with one click.
+// Restore keeps focus while it works (focusableWhenDisabled), so after a refusal focus is still on it.
+function DeletedTable({ rows, canManage, say }: { rows: WorkflowRow[]; canManage: boolean; say: Say }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  if (rows.length === 0) return <p className="meta">Nothing is in Deleted. A deleted workflow waits here for 90 days, then goes for good.</p>;
+
+  async function restore(row: WorkflowRow) {
+    setBusy(true);
+    say("");
+    const result = await restoreWorkflow({ id: row.id }).catch(unreachable);
+    setBusy(false);
+    if (!result.ok) return say(`${row.name} was not restored: ${result.error}`);
+    say(`Restored ${row.name}. It is off.`, false);
+    router.refresh();
+  }
+
+  return (
+    <div className="card relative overflow-x-auto">
+      <table className="data-table">
+        <caption className="sr-only">Deleted workflows</caption>
+        <thead>
+          <tr>
+            <th scope="col">Name</th>
+            <th scope="col">In the trash</th>
+            {canManage && (
+              <th scope="col">
+                <span className="sr-only">Restore</span>
+              </th>
+            )}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.id}>
+              <th scope="row" className="min-w-48 font-medium [overflow-wrap:anywhere]">{row.name}</th>
+              <td className="min-w-56">{row.deleted}</td>
+              {canManage && (
+                <td>
+                  <Button type="button" variant="outline" size="sm" focusableWhenDisabled disabled={busy} onClick={() => void restore(row)}>
+                    Restore<span className="sr-only"> {row.name}</span>
+                  </Button>
+                </td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

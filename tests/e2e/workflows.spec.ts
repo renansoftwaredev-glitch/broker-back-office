@@ -1005,4 +1005,117 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("button", { name: /^Cancel the rest/ })).toHaveCount(0);
     await axe(page);
   });
+
+  // Task 78: an owner finds a workflow by typing part of its name, files it in a folder (a new one from the row's menu, then an existing one
+  // in two clicks) and filters by it. The filters live in the address, which a bookmark keeps: names, statuses, folders and trigger kinds
+  // only, and anything else is dropped. "Needs attention" says its rule in words, and its count is the list it opens.
+  const workflowsTable = (page: Page) => page.getByRole("table", { name: "Workflows" });
+  const workflowNames = (page: Page) => workflowsTable(page).locator("tbody th[scope=row] a");
+  test("an owner moves a workflow into a folder and filters by it; the URL holds filters only", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows`);
+    const find = page.getByRole("search", { name: "Find workflows" });
+    await find.getByLabel("Search by name").fill("review req");
+    await find.getByRole("button", { name: "Show" }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/workflows\\?q=review\\+req&`));
+    await expect(workflowNames(page)).toHaveText(["Review request"]);
+
+    // a new folder from the row's menu
+    await page.getByRole("button", { name: "Actions for Review request" }).click();
+    await page.getByRole("menuitem", { name: "New folder…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Move Review request to a new folder" });
+    await dialog.getByLabel("Folder name").fill("Sales");
+    await dialog.getByRole("button", { name: "Move", exact: true }).click();
+    await expect(page.getByText("Moved Review request to Sales.", { exact: true })).toBeVisible();
+
+    // another workflow joins it in two clicks, by keyboard too
+    await open(page, `/clients/${clientId}/workflows`);
+    await page.getByRole("button", { name: "Actions for Not by hand" }).focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("menuitem", { name: "Sales" }).click();
+    await expect(page.getByText("Moved Not by hand to Sales.", { exact: true })).toBeVisible();
+    await expect(workflowsTable(page).locator("th[scope=rowgroup]")).toHaveText(["No folder", "Sales"]);
+
+    // filtered by folder and status: the address holds the filters and nothing else
+    await find.getByLabel("Folder").selectOption("Sales");
+    await find.getByLabel("Status").selectOption({ label: "Off" });
+    await find.getByRole("button", { name: "Show" }).click();
+    await expect(workflowNames(page)).toHaveText(["Not by hand"]);
+    // the form sends its four fields, empty or not, and nothing else
+    const url = new URL(page.url());
+    expect([...url.searchParams.keys()]).toEqual(["q", "status", "folder", "trigger"]);
+    expect([...url.searchParams.entries()].filter(([, value]) => value)).toEqual([["status", "off"], ["folder", "Sales"]]);
+    // a bookmark of it is a saved view
+    await open(page, url.pathname + url.search);
+    await expect(workflowNames(page)).toHaveText(["Not by hand"]);
+
+    // keys and values that are not the list's own are dropped, never echoed
+    await open(page, `/clients/${clientId}/workflows?status=wendy&folder=Nowhere&contact=31`);
+    await expect(find.getByLabel("Status")).toHaveValue("");
+    await expect(find.getByLabel("Folder")).toHaveValue("");
+    await expect(workflowNames(page)).not.toHaveCount(0);
+    expect(await page.locator("main").innerText()).not.toMatch(/wendy|Nowhere/);
+
+    // Needs attention: the rule in words, and its count is the list it opens
+    const views = page.getByRole("navigation", { name: "Workflow views" });
+    const attention = views.getByRole("link", { name: /^Needs attention \(\d+\)$/ });
+    const count = Number(/\((\d+)\)/.exec(await attention.innerText())![1]);
+    expect(count).toBeGreaterThan(0); // Lead follow-up has failed runs
+    await attention.click();
+    await expect(page).toHaveURL(/\?status=attention$/);
+    await expect(page.getByText("Needs attention: failed runs, or something it needs while on.", { exact: true })).toBeVisible();
+    await expect(workflowNames(page)).toHaveCount(count);
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    const text = await page.locator("main").innerText();
+    expect(text).not.toMatch(/\b[a-z]+_[a-z_]+\b|\b[a-z]+\.[a-z_]+\b|\b[A-Z]{2,}_[A-Z_]+\b/);
+    // an open menu passes too, once it has faded in (axe measures colours as they are on screen)
+    await page.getByRole("button", { name: /^Actions for / }).first().click();
+    await page.getByRole("menu").evaluate((menu) => Promise.all(menu.getAnimations({ subtree: true }).map((animation) => animation.finished)));
+    await axe(page);
+  });
+
+  // Task 78 (EN78): only an Off workflow can be deleted, with one confirmation that says who is still in it; it waits under Deleted for 90 days
+  // and comes back with one click, Off, with its version and its history (the runs the delete ended say why).
+  test("an owner deletes an off workflow and restores it from Deleted", async ({ page }) => {
+    const promoId = await seedPublishedWorkflow(clientId, "Old promo");
+    await seedFailedRuns(clientId, promoId, 1);
+    await seedLiveRun(promoId, await addContact(clientId, "Promo", "Waiting"));
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows`);
+
+    // a workflow that is on cannot be deleted from its menu
+    await page.getByRole("button", { name: "Actions for Review request" }).click();
+    const menu = page.getByRole("menu");
+    await expect(menu.getByRole("menuitem")).toHaveText(["No folder", "New folder…"]); // it is in Sales already, and on: no Delete
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Actions for Review request" })).toBeFocused();
+
+    await page.getByRole("button", { name: "Actions for Old promo" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    const dialog = page.getByRole("dialog", { name: "Delete Old promo?" });
+    await expect(dialog).toContainText("You can restore it for 90 days. 2 contacts still in it will be removed.");
+    await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(page.getByText("Deleted Old promo. You can restore it from Deleted for 90 days.", { exact: true })).toBeVisible();
+    await expect(workflowNames(page).filter({ hasText: "Old promo" })).toHaveCount(0);
+
+    await page.getByRole("navigation", { name: "Workflow views" }).getByRole("link", { name: "Deleted", exact: true }).click();
+    await expect(page).toHaveURL(/\?status=deleted$/);
+    const row = page.getByRole("table", { name: "Deleted workflows" }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Old promo" }) });
+    await expect(row.getByRole("cell").first()).toHaveText(/^Deleted [A-Z][a-z]{2} \d{1,2} · removed for good [A-Z][a-z]{2} \d{1,2}$/);
+    await axe(page);
+    await row.getByRole("button", { name: "Restore Old promo" }).click(); // one click
+    await expect(page.getByText("Restored Old promo. It is off.", { exact: true })).toBeVisible();
+    await expect(row).toHaveCount(0);
+
+    await page.getByRole("navigation", { name: "Workflow views" }).getByRole("link", { name: "All", exact: true }).click();
+    const back = workflowsTable(page).getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Old promo/ }) });
+    await expect(back.getByRole("switch", { name: "Old promo is off" })).not.toBeChecked();
+    await expect(back.getByRole("cell").nth(1)).toHaveText("v1");
+    // its history: the two runs the delete ended say why
+    await open(page, `/clients/${clientId}/workflows/${promoId}/runs`);
+    await expect(page.getByRole("cell", { name: "Ended: the workflow was deleted" })).toHaveCount(2);
+  });
 });

@@ -56,6 +56,9 @@ export const AUDIT_LABELS: Record<string, string> = {
   "workflow.enabled": "Turned a workflow on",
   "workflow.disabled": "Turned a workflow off",
   "workflow.runs_moved": "Moved running contacts to the newest version",
+  // delete and restore (engine Task 78)
+  "workflow.deleted": "Deleted a workflow",
+  "workflow.restored": "Restored a workflow",
   "runs.retried": "Retried workflow runs",
   "runs.skipped": "Skipped a step of workflow runs",
   "runs.removed": "Removed contacts from a workflow",

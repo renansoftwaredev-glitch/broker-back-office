@@ -9,9 +9,10 @@ vi.mock("@/lib/data/team", () => ({ getClientTeam: async () => [] }));
 vi.mock("@/lib/data/load", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/data/load")>()),
   getClient: async () => ({ id: 7, agency_id: 1, name: "Acme Heating", timezone: "America/Chicago", pack_key: "hvac", pack_version: 1, tag_options: [] }),
+  getClientPowers: async () => ({ admin: true, money: false, vault: false }),
 }));
 
-import { loadWorkflows, parseRunFilters, splitCounts } from "@/lib/automation/load";
+import { loadContactRuns, loadRunLog, loadWorkflows, parseRunFilters, splitCounts } from "@/lib/automation/load";
 import { fake } from "../actions/fake-supabase";
 
 const manual = { id: "t_manual01", kind: "manual", params: {} };
@@ -91,4 +92,50 @@ test("splitCounts gives the runs per path id of one split (EN72): a renamed or m
 test("splitCounts does not hide a database error as zeros", async () => {
   fake.fail("rpc.workflow_split_counts", { code: "42501", message: "raw database text" });
   await expect(splitCounts(9, "n_split001")).rejects.toThrow();
+});
+
+// Task 78: the list leaves the trash out, except in its Deleted view, where each workflow says when it was deleted and when it goes for good
+// (90 days later, in the client's zone); every row carries its folder and its trigger kinds for the filters.
+test("loadWorkflows reads the trash only for the Deleted view, with the folder, the trigger kinds and the dates in words", async () => {
+  await loadWorkflows(7);
+  expect(fake.one("workflows.select").filters).toContainEqual(["is", "deleted_at", null]);
+
+  fake.ok("workflows.select", [
+    { id: 4, name: "Old promo", enabled: false, draft: edited, current_version_id: null, folder: "Sales", deleted_at: "2026-10-09T15:00:00Z" },
+    { id: 5, name: "Kept", enabled: false, draft: live, current_version_id: null, folder: null, deleted_at: null },
+  ]);
+  const [gone, kept] = await loadWorkflows(7, { deleted: true });
+  expect(fake.all("workflows.select")[1]!.filters).not.toContainEqual(["is", "deleted_at", null]);
+  expect(gone).toMatchObject({ folder: "Sales", kinds: ["manual", "contact.tag_added"], deleted: "Deleted Oct 9 · removed for good Jan 7" });
+  expect(kept).toMatchObject({ folder: null, kinds: ["manual"], deleted: null });
+});
+
+// Task 77 M4 (ride-along): a cancelled bulk add with contacts still waiting (an event the matcher held during the cancel and gave back) can be
+// cancelled again.
+test("a cancelled bulk add that still has contacts waiting can be cancelled again", async () => {
+  fake.ok("workflows.select", { id: 5, name: "Review request", draft: live, enabled: true, enabled_at: null, current_version_id: 11, trigger_kinds: ["manual"] });
+  fake.ok("rpc.workflow_set_aside_events", []);
+  fake.ok("enrollments.select", []);
+  fake.ok("enrollment_jobs.select", [{ id: 3, selection_label: "Last year", total: 5, created_at: "2026-10-10T10:00:00Z", cancelled_at: "2026-10-10T11:00:00Z", cancelled_contacts: 2 }]);
+  fake.ok("rpc.enrollment_job_status", [{ pending: 1, started: 2, skipped: 0, next_at: null }]);
+  const { bulk } = await loadRunLog(7, 5, parseRunFilters({}));
+  expect(bulk).toEqual([expect.objectContaining({ id: 3, waiting: 1, state: "Cancelled: 2 not added", canCancel: true })]);
+});
+
+// Task 78: a contact's run of a workflow in the trash says so and points to the Deleted list (its run log opens once it is restored).
+test("a contact's run of a deleted workflow is named as deleted and links to the Deleted list", async () => {
+  fake.ok("enrollments.select", [
+    { id: 30, workflow_id: 4, version_id: null, status: "exited", error_code: "WORKFLOW_DELETED", node_id: null, next_run_at: null },
+    { id: 31, workflow_id: 5, version_id: null, status: "completed", error_code: null, node_id: null, next_run_at: null },
+  ]);
+  fake.ok("workflows.select", [
+    { id: 4, name: "Old promo", enabled: false, trigger_kinds: ["manual"], deleted_at: "2026-10-09T15:00:00Z" },
+    { id: 5, name: "Kept", enabled: true, trigger_kinds: ["manual"], deleted_at: null },
+  ]);
+  const { runs, startable } = await loadContactRuns(7, 12);
+  expect(runs).toEqual([
+    expect.objectContaining({ workflow: "Old promo (deleted)", status: "Ended: the workflow was deleted", href: "/clients/7/workflows?status=deleted" }),
+    expect.objectContaining({ workflow: "Kept", href: "/clients/7/workflows/5/runs?run=31" }),
+  ]);
+  expect(startable).toEqual([{ id: 5, name: "Kept" }]);
 });

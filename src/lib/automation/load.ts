@@ -25,6 +25,7 @@ export type WorkflowRow = {
   enabled: boolean;
   version: number | null;
   triggers: string[];
+  kinds: string[]; // the trigger kinds, for the list's Trigger filter (Task 78)
   active: number;
   waiting: number;
   failed: number;
@@ -32,7 +33,15 @@ export type WorkflowRow = {
   needs: string[];
   // the draft differs from the live version (EN54)
   unpublished: boolean;
+  folder: string | null;
+  // in the trash: "Deleted Oct 9 · removed for good Jan 7" (Task 78)
+  deleted: string | null;
 };
+
+const PURGE_DAYS = 90; // private.purge_deleted_workflows
+const dayIn = (ms: number, timeZone: string) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone }).format(new Date(ms));
+const deletedWords = (iso: string, timeZone: string) =>
+  `Deleted ${dayIn(Date.parse(iso), timeZone)} · removed for good ${dayIn(Date.parse(iso) + PURGE_DAYS * 86_400_000, timeZone)}`;
 
 // What the client has for its workflows: the status the needs read, the business values for placeholders, its webhooks, and whether
 // its agency is a demo (sends are recorded, never made).
@@ -81,14 +90,15 @@ const draftOf = (raw: unknown): WorkflowDefinition | null => {
   return parsed.ok ? parsed.def : null;
 };
 
-// The list: every workflow of the client not in the trash, by name, with its run counts and what it needs. A published workflow is
-// described by its live version, the one runs start on; a workflow never published by its draft; a draft that differs from the live
-// version is marked (EN54); both are read as drafts first, so they compare in one shape.
-export async function loadWorkflows(clientId: number): Promise<WorkflowRow[]> {
+// The list: every workflow of the client not in the trash (with `deleted`, the trash too, for the list's Deleted view), by name, with its
+// run counts and what it needs. A published workflow is described by its live version, the one runs start on; a workflow never published by
+// its draft; a draft that differs from the live version is marked (EN54); both are read as drafts first, so they compare in one shape.
+export async function loadWorkflows(clientId: number, { deleted = false }: { deleted?: boolean } = {}): Promise<WorkflowRow[]> {
   const supabase = await createServerSupabase();
+  const query = supabase.from("workflows").select("id, name, enabled, draft, current_version_id, folder, deleted_at").eq("client_id", clientId);
   const [client, workflowRows, countRows, facts] = await Promise.all([
     getClient(clientId),
-    supabase.from("workflows").select("id, name, enabled, draft, current_version_id").eq("client_id", clientId).is("deleted_at", null).order("name").order("id"),
+    (deleted ? query : query.is("deleted_at", null)).order("name").order("id"),
     supabase.rpc("workflow_run_counts", { p_client_id: clientId }),
     clientFacts(supabase, clientId),
   ]);
@@ -109,6 +119,7 @@ export async function loadWorkflows(clientId: number): Promise<WorkflowRow[]> {
       enabled: w.enabled,
       version: live?.version ?? null,
       triggers: def ? def.triggers.map((t) => triggerSummary(t, facts.endpoints)) : [],
+      kinds: def ? [...new Set(def.triggers.map((t) => t.kind))] : [],
       active: count?.active ?? 0,
       waiting: count?.waiting ?? 0,
       failed: count?.failed ?? 0,
@@ -116,6 +127,8 @@ export async function loadWorkflows(clientId: number): Promise<WorkflowRow[]> {
       needs: def ? workflowNeeds(def, { ...facts.status, gaps: placeholderGaps(def, facts.context) }) : [],
       // both read the same way first, so only a real change counts (defaults filled in, keys in one order)
       unpublished: !!live && JSON.stringify(draftOf(live.definition)) !== JSON.stringify(draftOf(w.draft)),
+      folder: w.folder ?? null,
+      deleted: w.deleted_at ? deletedWords(w.deleted_at, client.timezone) : null,
     };
   });
 }
@@ -555,14 +568,16 @@ export async function loadContactRuns(clientId: number, contactId: number) {
   const versionRows = versionIds.length ? rows(await supabase.from("workflow_versions").select("id, definition").eq("client_id", clientId).in("id", versionIds), "load the versions") : [];
   const defs = new Map(versionRows.map((v) => [v.id, draftOf(v.definition)]));
   const names = new Map(workflows.map((w) => [w.id, w.name]));
+  // a workflow in the trash (Task 78) has no run log until it is restored: its run points to the Deleted list
+  const trashed = new Set(workflows.filter((w) => w.deleted_at !== null).map((w) => w.id));
   const now = Date.now();
   return {
     runs: runs.map((r) => ({
       id: r.id,
-      workflow: names.get(r.workflow_id) ?? "A deleted workflow",
+      workflow: names.has(r.workflow_id) ? `${names.get(r.workflow_id)}${trashed.has(r.workflow_id) ? " (deleted)" : ""}` : "A deleted workflow",
       status: runStatus(r, now),
       step: ["active", "paused", "failed"].includes(r.status) ? stepNames(r.version_id === null ? null : (defs.get(r.version_id) ?? null)).title(r.node_id) : "—",
-      href: `/clients/${clientId}/workflows/${r.workflow_id}/runs?run=${r.id}`,
+      href: trashed.has(r.workflow_id) ? `/clients/${clientId}/workflows?status=deleted` : `/clients/${clientId}/workflows/${r.workflow_id}/runs?run=${r.id}`,
     })),
     startable: workflows.filter((w) => w.enabled && w.deleted_at === null && w.trigger_kinds.includes("manual")).map((w) => ({ id: w.id, name: w.name })),
   };

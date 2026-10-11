@@ -69,6 +69,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   WF006: "The last batch would start more than a year from now. Use bigger batches or a shorter gap.",
   WF008: "No contacts match, so nothing was started.",
   WF007: "Restore this workflow before turning it on.",
+  // deleting a workflow (engine Task 78; WF009 by ruling EN77)
+  WF009: "Turn the workflow off before deleting it.",
   // the send gate's block for a text to a contact with no phone number (engine Task 5)
   NO_PHONE: "This contact has no phone number, so no text can go to them.",
   // Plans and entitlements codes (its plan's Error codes table, spec §9.3)

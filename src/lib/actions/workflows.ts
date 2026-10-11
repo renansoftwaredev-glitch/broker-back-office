@@ -59,7 +59,7 @@ function refusal(errors: PublishError[]) {
 const paramsOf = (params: unknown): Record<string, unknown> => (typeof params === "object" && params !== null ? (params as Record<string, unknown>) : {});
 
 async function readWorkflow(supabase: Supabase, id: number) {
-  const { data, error } = await supabase.from("workflows").select("id, client_id, name, draft, updated_at, clients(pack_key)").eq("id", id).is("deleted_at", null).maybeSingle();
+  const { data, error } = await supabase.from("workflows").select("id, client_id, name, draft, folder, updated_at, clients(pack_key)").eq("id", id).is("deleted_at", null).maybeSingle();
   if (error) throw dbFailure(error, "load the workflow");
   if (!data) throw fail(NOT_FOUND);
   return data;
@@ -102,7 +102,12 @@ const draftInput = z.object({ client_id: recordId("Choose a client"), name, draf
 // the checked input. `mode` is how the draft is read: "strict" for a draft that comes from outside (the describe-it seam), "draft" for a
 // copy of work in progress that auto-save already stored (EN66). It is an argument of this private function, never of an exported action,
 // so no caller from the browser can choose it.
-async function insertDraft(mode: "draft" | "strict", supabase: Supabase, userId: string, data: z.output<typeof draftInput>): Promise<ActionResult<{ id: number }>> {
+async function insertDraft(
+  mode: "draft" | "strict",
+  supabase: Supabase,
+  userId: string,
+  data: z.output<typeof draftInput> & { folder?: string | null },
+): Promise<ActionResult<{ id: number }>> {
   await requireClientAdmin(supabase, userId, data.client_id);
   const parsed = parseDefinition(data.draft, mode);
   if (!parsed.ok) {
@@ -111,7 +116,10 @@ async function insertDraft(mode: "draft" | "strict", supabase: Supabase, userId:
     return { ...failed, error: `Fix ${count} ${count === 1 ? "step" : "steps"} before creating this workflow.` };
   }
   if (tooLarge(parsed.def)) throw fail(TOO_LARGE);
-  const { data: rows, error } = await supabase.from("workflows").insert({ client_id: data.client_id, name: data.name, draft: parsed.def as unknown as NonNullable<Json> }).select("id");
+  const { data: rows, error } = await supabase
+    .from("workflows")
+    .insert({ client_id: data.client_id, name: data.name, draft: parsed.def as unknown as NonNullable<Json>, ...(data.folder === undefined ? {} : { folder: data.folder }) })
+    .select("id");
   if (error) throw writeFailure(error, "create the workflow");
   return writtenId(rows, null, "create the workflow", "Client not found.");
 }
@@ -129,18 +137,20 @@ export async function createDraftWorkflow(input: { client_id: number; name: stri
   });
 }
 
-// Owners and admins. The draft of a workflow, as a new workflow named "<name> (copy)", off and unpublished. Work in progress copies as it
-// is, an unfinished step included (the structure check auto-save uses, EN66); the copy cannot be published until the publish checks pass.
-// Versions, runs, the switch and the key stay with the original. The client is the source row's, read through row-level security.
+// Owners and admins. The draft of a workflow, as a new workflow named "<name> (copy)", off and unpublished, in the original's folder (EN79,
+// as GoHighLevel's copy). Work in progress copies as it is, an unfinished step included (the structure check auto-save uses, EN66); the
+// copy cannot be published until the publish checks pass. Versions, runs, the switch and the key stay with the original. The client is the
+// source row's, read through row-level security.
 export async function duplicateWorkflow(input: { id: number }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(z.object({ id: workflowId }), input);
     const source = await readWorkflow(supabase, data.id);
-    return insertDraft("draft", supabase, userId, { client_id: source.client_id, name: copyName(source.name), draft: source.draft });
+    return insertDraft("draft", supabase, userId, { client_id: source.client_id, name: copyName(source.name), draft: source.draft, folder: source.folder });
   });
 }
 
-// Structure only (a half-filled step saves); the write lands only on the version the builder last saw.
+// Structure only (a half-filled step saves); the write lands only on the version the builder last saw, and never on a workflow in the trash
+// (a stale tab gets WF001 there; Task 78).
 export async function saveWorkflowDraft(input: { id: number; draft: unknown; base_updated_at: string; name?: string }): Promise<ActionResult<{ updated_at: string }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(z.object({ id: workflowId, draft: z.unknown(), base_updated_at: stamp, name: name.optional() }), input);
@@ -152,6 +162,7 @@ export async function saveWorkflowDraft(input: { id: number; draft: unknown; bas
       .update({ draft: parsed.def as unknown as NonNullable<Json>, ...(data.name === undefined ? {} : { name: data.name }) })
       .eq("id", data.id)
       .eq("updated_at", data.base_updated_at)
+      .is("deleted_at", null)
       .select("updated_at");
     if (error) throw writeFailure(error, "save the workflow");
     const row = rows?.[0];
@@ -237,6 +248,50 @@ export async function moveRunsToCurrent(input: { id: number; apply: boolean }): 
     const { data: runs, error } = await supabase.rpc("workflow_move_runs", { p_workflow_id: data.id, p_apply: data.apply });
     if (error) throw dbFailure(error, "move the running contacts");
     return { ok: true, data: { runs } };
+  });
+}
+
+// ---------------------------------------------------------------- delete, restore and folders (Task 78)
+
+// Owners and admins, a workflow that is off (WF009). It waits in the trash for 90 days; its live runs that are not paused end (EN78).
+export async function deleteWorkflow(input: { id: number }): Promise<ActionResult<null>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(z.object({ id: workflowId }), input);
+    await adminOf(supabase, userId, data.id);
+    const { error } = await supabase.rpc("workflow_delete", { p_workflow_id: data.id });
+    if (error) throw dbFailure(error, "delete the workflow");
+    return { ok: true, data: null };
+  });
+}
+
+// Owners and admins: a workflow in the trash comes back off, with its versions, folder and history.
+export async function restoreWorkflow(input: { id: number }): Promise<ActionResult<null>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(z.object({ id: workflowId }), input);
+    const { data: row, error: readError } = await supabase.from("workflows").select("client_id").eq("id", data.id).maybeSingle();
+    if (readError) throw dbFailure(readError, "load the workflow");
+    if (!row) throw fail(NOT_FOUND);
+    await requireClientAdmin(supabase, userId, row.client_id);
+    const { error } = await supabase.rpc("workflow_restore", { p_workflow_id: data.id });
+    if (error) throw dbFailure(error, "restore the workflow");
+    return { ok: true, data: null };
+  });
+}
+
+const FOLDER_MAX = 60; // workflows.folder's check, in characters (an emoji is one)
+const folderName = z
+  .string()
+  .trim()
+  .min(1, "Enter a folder name")
+  .refine((folder) => Array.from(folder).length <= FOLDER_MAX, `Use ${FOLDER_MAX} characters or fewer`);
+
+// Whoever may edit the workflow (row-level security decides): the folder and nothing else, so no version is made, the draft and its
+// stamp stay, and the builder's next save is not refused. null takes it out of its folder. One level of folders.
+export async function moveToFolder(input: { id: number; folder: string | null }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(z.object({ id: workflowId, folder: folderName.nullable() }), input);
+    const { data: rows, error } = await supabase.from("workflows").update({ folder: data.folder }).eq("id", data.id).is("deleted_at", null).select("id");
+    return writtenId(rows, error, "move the workflow", NOT_FOUND);
   });
 }
 
@@ -344,10 +399,17 @@ const runIds = z.object({ ids: z.array(recordId("Choose a run")).min(1, "Choose 
 async function actOnRuns(input: { ids: number[] }, act: "enrollment_retry" | "enrollment_skip" | "enrollment_remove", what: string): Promise<ActionResult<{ count: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(runIds, input);
-    const { data: runs, error } = await supabase.from("enrollments").select("id, client_id, status, error_code").in("id", data.ids);
+    const { data: runs, error } = await supabase.from("enrollments").select("id, client_id, workflow_id, status, error_code").in("id", data.ids);
     if (error) throw dbFailure(error, "load the runs");
     if (!runs?.length) throw fail("Those runs were not found.");
     for (const clientId of new Set(runs.map((run) => run.client_id))) await requireClientAdmin(supabase, userId, clientId);
+    // EN78: a run of a workflow in the trash waits for its restore (the database leaves it alone too); Remove still ends it
+    if (act !== "enrollment_remove") {
+      const workflowIds = [...new Set(runs.map((run) => run.workflow_id))];
+      const { data: trashed, error: trashError } = await supabase.from("workflows").select("id").in("id", workflowIds).not("deleted_at", "is", null);
+      if (trashError) throw dbFailure(trashError, "load the workflows");
+      if (trashed?.length) throw fail("This workflow was deleted. Restore it before you retry or skip its runs.");
+    }
     // a run paused at its 500th step pauses again at once on Retry or Skip (carry 2): those are left to Remove
     const ids = runs.filter((run) => act === "enrollment_remove" || !(run.status === "paused" && run.error_code === "LOOP_NODE_VISITS")).map((run) => run.id);
     if (!ids.length) return { ok: true, data: { count: 0 } };
@@ -462,7 +524,8 @@ export async function previewBulkAdd(input: { workflow_id: number; selection: Bu
 }
 
 // Owners and admins (requireClientAdmin, then the definer again: CR007). Now (at null) or at a wall-clock time in the CLIENT's zone, never
-// the browser's (a time in a spring-forward gap moves on by the gap, as Task 74's waits do); all at once, or `batch.size` contacts every
+// the browser's (a time in a spring-forward gap is the moment the clocks change, as the engine's private.local_instant reads it: EN80); all
+// at once, or `batch.size` contacts every
 // `batch.every` minutes, hours or days. The database takes a snapshot of the selection and queues one start per contact (WF004, WF005,
 // WF006, WF008 refuse with nothing written).
 export async function startBulkAdd(input: {

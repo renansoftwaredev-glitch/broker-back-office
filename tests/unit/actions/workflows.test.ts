@@ -11,8 +11,8 @@ import { CODE_MESSAGES, dbFailure } from "@/lib/actions/common";
 import { parseDefinition } from "@/lib/automation/definition";
 import { splitPath, splitSeed } from "@/lib/automation/split";
 import {
-  cancelBulkAdd, createDraftWorkflow, createWorkflow, duplicateWorkflow, findContactRuns, moveRunsToCurrent, previewBulkAdd, publishWorkflow, removeRuns, restoreWorkflowVersion, retryRuns, runWorkflowTest,
-  saveWorkflowDraft, setWorkflowEnabled, skipRuns, startBulkAdd, startManualRun,
+  cancelBulkAdd, createDraftWorkflow, createWorkflow, deleteWorkflow, duplicateWorkflow, findContactRuns, moveRunsToCurrent, moveToFolder, previewBulkAdd, publishWorkflow, removeRuns, restoreWorkflow,
+  restoreWorkflowVersion, retryRuns, runWorkflowTest, saveWorkflowDraft, setWorkflowEnabled, skipRuns, startBulkAdd, startManualRun,
 } from "@/lib/actions/workflows";
 import { fake } from "./fake-supabase";
 
@@ -61,7 +61,8 @@ test("saving a draft checks structure only and guards on updated_at", async () =
   expect(await saveWorkflowDraft({ id: 5, name: "Lead follow-up", draft: draftOf([task()]), base_updated_at: BASE })).toEqual({ ok: true, data: { updated_at: NEXT } });
   const call = fake.one("workflows.update");
   expect(call.payload).toMatchObject({ name: "Lead follow-up", draft: { nodes: [{ id: "n_task0001", params: {} }] } });
-  expect(call.filters).toEqual(expect.arrayContaining([["eq", "id", 5], ["eq", "updated_at", BASE]]));
+  // a workflow in the trash takes no save: a stale tab cannot write into it, and trashing it never moved its stamp (Task 78)
+  expect(call.filters).toEqual(expect.arrayContaining([["eq", "id", 5], ["eq", "updated_at", BASE], ["is", "deleted_at", null]]));
 
   // a structure the database must not keep is refused before any write, with its own words
   fake.reset();
@@ -430,7 +431,7 @@ function member(role = "owner") {
   fake.ok("agency_members.select", { role });
 }
 const ready = draftOf([task("Call them")]);
-type Inserted = { client_id: number; name: string; draft: unknown };
+type Inserted = { client_id: number; name: string; draft: unknown; folder?: string | null };
 
 test("createDraftWorkflow creates the workflow switched off and unpublished", async () => {
   member();
@@ -477,8 +478,8 @@ test("createDraftWorkflow refuses staff, a bad name or client, and a draft too l
   expect(await createDraftWorkflow({ client_id: 7, name: "x", draft: ready })).toMatchObject({ ok: false });
 });
 
-function source(draft: unknown, name = "Lead follow-up") {
-  fake.ok("workflows.select", { id: 5, client_id: 7, name, draft, updated_at: BASE, clients: { pack_key: "hvac" } });
+function source(draft: unknown, name = "Lead follow-up", folder: string | null = "Sales") {
+  fake.ok("workflows.select", { id: 5, client_id: 7, name, draft, folder, updated_at: BASE, clients: { pack_key: "hvac" } });
 }
 
 test("Duplicate makes a copy named as one, off and unpublished, for the source's client", async () => {
@@ -492,10 +493,12 @@ test("Duplicate makes a copy named as one, off and unpublished, for the source's
   // the admin check read the source row's client (7), not a client the browser named
   expect(fake.one("clients.select").filters).toEqual(expect.arrayContaining([["eq", "id", 7]]));
   const payload = fake.one("workflows.insert").payload as Inserted;
-  // the client is the source row's; only the name, the client and the draft are written: no key, no enabled_at, no versions, no runs
-  expect(Object.keys(payload).sort()).toEqual(["client_id", "draft", "name"]);
+  // the client is the source row's; only the name, the client, the draft and the folder are written: no key, no enabled_at, no versions, no
+  // runs. The copy lands in the original's folder, as GoHighLevel's does (EN79).
+  expect(Object.keys(payload).sort()).toEqual(["client_id", "draft", "folder", "name"]);
   expect(payload.client_id).toBe(7);
   expect(payload.name).toBe("Lead follow-up (copy)");
+  expect(payload.folder).toBe("Sales");
   // the stored draft is exactly the schema's reading of the original: nothing added, nothing dropped, defaults filled in
   const parsed = parseDefinition(original, "draft");
   expect(parsed.ok).toBe(true);
@@ -542,7 +545,7 @@ test("Duplicate copies a draft with an unfinished step, and the copy cannot be p
   const payload = fake.one("workflows.insert").payload as Inserted;
   expect(payload.name).toBe("Lead follow-up (copy)");
   expect(payload.draft).toMatchObject({ nodes: unfinished.nodes }); // both unfinished steps came across, as they were
-  expect(Object.keys(payload).sort()).toEqual(["client_id", "draft", "name"]);
+  expect(Object.keys(payload).sort()).toEqual(["client_id", "draft", "folder", "name"]);
 
   // the copy, as the database now holds it, is refused by the publish checks: nothing is published
   fake.reset();
@@ -686,4 +689,71 @@ test("the preview sends the selection in the request body, and Cancel the rest i
   fake.ok("agency_members.select", { role: "staff" });
   expect(await cancelBulkAdd({ id: 42 })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
   expect(fake.all("rpc.enrollment_job_cancel")).toEqual([]);
+});
+
+// ---- Task 78: delete with a 90-day restore, folders
+
+test("delete is for owners and admins, of a workflow that is off (WF009); restore brings one back from the trash", async () => {
+  workflow(draftOf([]));
+  fake.ok("rpc.workflow_delete", null);
+  expect(await deleteWorkflow({ id: 5 })).toEqual({ ok: true, data: null });
+  expect(fake.one("rpc.workflow_delete").payload).toEqual({ p_workflow_id: 5 });
+  expect(fake.all("workflows.select")[0]!.filters).toContainEqual(["is", "deleted_at", null]); // a workflow already in the trash is not found
+  fake.fail("rpc.workflow_delete", failure("WF009"));
+  expect(await deleteWorkflow({ id: 5 })).toEqual({ ok: false, error: "Turn the workflow off before deleting it." });
+  expect(CODE_MESSAGES.WF006).toMatch(/^The last batch/); // EN77: WF006 stays the bulk add's
+
+  // restore reads the workflow in the trash (the list's Deleted view), then asks the database
+  fake.reset();
+  fake.ok("workflows.select", { client_id: 7 });
+  member();
+  fake.ok("rpc.workflow_restore", null);
+  expect(await restoreWorkflow({ id: 5 })).toEqual({ ok: true, data: null });
+  expect(fake.one("rpc.workflow_restore").payload).toEqual({ p_workflow_id: 5 });
+  expect(fake.one("workflows.select").filters).toEqual([["eq", "id", 5], ["maybeSingle"]]);
+  fake.ok("workflows.select", null);
+  expect(await restoreWorkflow({ id: 5 })).toEqual({ ok: false, error: "Workflow not found." });
+
+  // staff are refused before the database is asked
+  fake.reset();
+  workflow(draftOf([]), "hvac", "staff");
+  expect(await deleteWorkflow({ id: 5 })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+  fake.ok("workflows.select", { client_id: 7 });
+  expect(await restoreWorkflow({ id: 5 })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+  expect(fake.calls.filter((c) => c.key.startsWith("rpc."))).toEqual([]);
+});
+
+test("moving a workflow to a folder writes the folder and nothing else; row-level security decides who may", async () => {
+  fake.ok("workflows.update", [{ id: 5 }]);
+  expect(await moveToFolder({ id: 5, folder: "  Sales " })).toEqual({ ok: true, data: { id: 5 } });
+  const call = fake.one("workflows.update");
+  expect(call.payload).toEqual({ folder: "Sales" });
+  expect(call.filters).toEqual(expect.arrayContaining([["eq", "id", 5], ["is", "deleted_at", null]]));
+  expect(fake.calls.map((c) => c.key)).toEqual(["workflows.update"]); // no admin check: whoever may edit the workflow may move it
+  // out of its folder
+  fake.reset();
+  fake.ok("workflows.update", [{ id: 5 }]);
+  expect(await moveToFolder({ id: 5, folder: null })).toEqual({ ok: true, data: { id: 5 } });
+  expect(fake.one("workflows.update").payload).toEqual({ folder: null });
+  // a name of 1 to 60 characters (an emoji is one)
+  expect(await moveToFolder({ id: 5, folder: "  " })).toMatchObject({ ok: false, fieldErrors: { folder: "Enter a folder name" } });
+  expect(await moveToFolder({ id: 5, folder: "x".repeat(61) })).toMatchObject({ ok: false, fieldErrors: { folder: "Use 60 characters or fewer" } });
+  expect(await moveToFolder({ id: 5, folder: "😀".repeat(60) })).toMatchObject({ ok: true });
+  // a workflow in the trash, or one the member cannot edit, is not found
+  fake.reset();
+  fake.ok("workflows.update", []);
+  expect(await moveToFolder({ id: 5, folder: "Sales" })).toEqual({ ok: false, error: "Workflow not found." });
+});
+
+test("Retry and Skip refuse the runs of a deleted workflow in words; Remove still ends them (EN78)", async () => {
+  fake.ok("enrollments.select", [{ id: 1, client_id: 7, workflow_id: 5, status: "paused", error_code: "SELF_TRIGGER" }]);
+  member("admin");
+  fake.ok("workflows.select", [{ id: 5 }]); // the one in the trash
+  const refused = { ok: false, error: "This workflow was deleted. Restore it before you retry or skip its runs." };
+  expect(await retryRuns({ ids: [1] })).toEqual(refused);
+  expect(await skipRuns({ ids: [1] })).toEqual(refused);
+  expect(fake.all("workflows.select")[0]!.filters).toEqual(expect.arrayContaining([["in", "id", [5]], ["not", "deleted_at", "is", null]]));
+  expect(fake.calls.filter((c) => c.key.startsWith("rpc."))).toEqual([]);
+  fake.ok("rpc.enrollment_remove", 1);
+  expect(await removeRuns({ ids: [1] })).toEqual({ ok: true, data: { count: 1 } });
 });
