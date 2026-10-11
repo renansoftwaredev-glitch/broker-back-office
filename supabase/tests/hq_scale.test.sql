@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(9);
+select plan(10);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -99,6 +99,8 @@ select doesnt_match(pg_temp.hq_plan(), 'Seq Scan on enrollments', 'the problem c
 select matches(pg_temp.hq_plan(), 'enrollments_problem_idx', 'the failed and paused runs are read through enrollments_problem_idx');
 select doesnt_match(pg_temp.hq_plan(), 'Seq Scan on enrollment_events_' || to_char(now(), 'YYYY_MM'),
   'the refusals are read through the run history index, not a scan of this month''s history');
+select matches(pg_temp.hq_plan(), 'Index Cond: [^\n]*enrollment_id IS NULL',
+  'the RUNS_PER_DAY refusals keep enrollment_id IS NULL in the index condition (Task 17 carry 8)');
 select is((select sum(workflow_problems) from agency_hq_summary()), 800::bigint, 'each client counts its 5 failed runs, the refusal, the set-aside event and the stalled run');
 
 -- The helper's own plan (a definer: the caller's EXPLAIN shows it as one function scan). Explained as the superuser, with owner M's claims.

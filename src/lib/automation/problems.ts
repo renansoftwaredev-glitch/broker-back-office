@@ -27,7 +27,7 @@ const REASONS: Record<string, { text: (count: number) => string; path: string; t
     path: "",
     then: ". Check what starts the workflow.",
   },
-  schedule: { text: () => "A schedule stopped: ", path: "", then: ". Switch the workflow off and on to start it again." },
+  schedule: { text: () => "A schedule stopped: ", path: "", then: ". An owner or admin can switch the workflow off and on to start it again." },
   stalled: {
     text: () => "Runs stuck on a step that keeps failing: ",
     path: "/runs?status=active",

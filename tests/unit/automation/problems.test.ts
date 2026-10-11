@@ -36,7 +36,7 @@ describe("problemLines", () => {
       "Runs a loop guard paused because the workflow kept starting itself or looping: [Missed call text](/clients/3/workflows/8/runs?status=paused). Remove them in the run log, then change the step that loops.",
       "New runs refused in the last 24 hours because one contact already started 10 that day: [Lead follow-up](/clients/3/workflows/7). Check what starts the workflow.",
       "Twilio stopped working, and a workflow that is on needs it: reconnect it in [Connections](/clients/3/settings/connections).",
-      "A schedule stopped: [Monday report](/clients/3/workflows/9). Switch the workflow off and on to start it again.",
+      "A schedule stopped: [Monday report](/clients/3/workflows/9). An owner or admin can switch the workflow off and on to start it again.",
       "Runs stuck on a step that keeps failing: [Missed call text](/clients/3/workflows/8/runs?status=active). Remove them in the run log and contact support.",
       "Events in the last 24 hours that could not start a workflow: [Lead follow-up](/clients/3/workflows/7/runs#set-aside). The run log lists them; contact support if it keeps happening.",
     ]);

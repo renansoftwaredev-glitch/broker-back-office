@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(48);
+select plan(49);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -175,7 +175,8 @@ insert into connections (client_id, provider, status)
                ('B', 'twilio', 'invalid'), ('T', 'twilio', 'connected'), ('C', 'twilio', 'invalid')) v (cn, p, st) on v.cn = c.name;
 
 -- Runs (each its own subject). A: one failed and one a guard paused (count); one running, one completed, one removed. B: one paused
--- because its workflow is off, a test run that failed and one a guard paused (none count). C: one the visit guard paused (counts), one
+-- because its workflow is off, a test run that failed and one a guard paused (none count). T: one stalled (counts; staff S reads it too,
+-- so a source limited to owners and admins fails). C: one the visit guard paused (counts), one
 -- whose last 6 leases ran out and is leased again (stalled, EN43: counts), and two that are not stalled (no lease; only 5 ran out); a
 -- stalled test run, and a failed and a stalled run of the trashed c-trash (none count).
 insert into enrollments (client_id, workflow_id, version_id, subject_type, subject_id, status, error_code, test, expired_leases, locked_until)
@@ -190,6 +191,7 @@ insert into enrollments (client_id, workflow_id, version_id, subject_type, subje
     ('b-off', 1, 'paused', 'WORKFLOW_OFF', false, 0, null),
     ('b-off', 2, 'failed', 'TRANSIENT', true, 0, null),
     ('b-off', 3, 'paused', 'SELF_TRIGGER', true, 0, null),
+    ('t-on', 1, 'active', null, false, 6, now() + interval '1 minute'),
     ('c-sched', 1, 'paused', 'LOOP_NODE_VISITS', false, 0, null),
     ('c-sched', 2, 'active', null, false, 6, now() + interval '1 minute'),
     ('c-sched', 3, 'active', null, false, 6, null),
@@ -260,12 +262,12 @@ select is((select row(billing_status, monthly_fee_cents, term_ends_on, started_o
 select is((select coalesce(sum(monthly_fee_cents), 0) from agency_hq_summary() where billing_status in ('active', 'past_due')), 49700::numeric, 'PL15: the recurring revenue the page sums keeps a client on a plan and leaves the own account out');
 select is((select workflow_problems from agency_hq_summary() where name = 'A'), 3, 'failed runs, guard pauses and invalid needed connections count');
 select is((select workflow_problems from agency_hq_summary() where name = 'B'), 0, 'runs paused because the workflow is off and test runs do not count');
-select is((select workflow_problems from agency_hq_summary() where name = 'T'), 1, 'a RUNS_PER_DAY refusal in the last 24 hours counts');
+select is((select workflow_problems from agency_hq_summary() where name = 'T'), 2, 'a RUNS_PER_DAY refusal in the last 24 hours and a stalled run count');
 select is((select count(*) from agency_hq_summary() where workflow_problems is null), 0::bigint, 'a client with no runs has 0, not null');
-select results_eq($$select client_id from hq_engine_problems()$$, $$select id from clients where name = 'X'$$,
-  'owner M''s engine problems are the archived client X''s set-aside event only, none of agency 2''s');
+select results_eq($$select client_id from hq_engine_problems() order by 1$$, $$select id from clients where name in ('T', 'X') order by 1$$,
+  'owner M''s engine problems are T''s stalled run and the archived client X''s set-aside event, none of agency 2''s');
 select is(pg_temp.reasons('A'), array['connection:twilio:1', 'failed:a-on:1', 'paused:a-on:1'], 'the workflow list names A''s reasons: a failed run, a guard pause, a broken connection');
-select is(pg_temp.reasons('T'), array['refused:t-on:1'], 'the workflow list names T''s refusal');
+select is(pg_temp.reasons('T'), array['refused:t-on:1', 'stalled:t-on:1'], 'the workflow list names T''s refusal and stalled run');
 select is(pg_temp.reasons('B'), '{}'::text[], 'the workflow list names nothing for B');
 select is(pg_temp.reasons('C'), '{}'::text[], 'workflow_problems gives nothing of another agency''s client');
 select is(pg_temp.disagree(), 0::bigint, 'every HQ count is the sum of the reasons the workflow list names (owner M)');
@@ -277,9 +279,11 @@ set local role authenticated;
 
 select results_eq($$select name from agency_hq_summary()$$, array['A', 'B', 'T'], 'staff gets the clients RLS shows them');
 select is((select count(*) from agency_hq_summary() where num_nonnulls(billing_status, monthly_fee_cents, term_ends_on, started_on, went_live_on) > 0), 0::bigint, 'staff receives no billing column from agency_hq_summary');
-select is((select array_agg(workflow_problems order by name) from agency_hq_summary()), array[3, 0, 1], 'staff gets the same workflow problem counts for the clients assigned to them');
-select is_empty($$select 1 from hq_engine_problems()$$, 'staff S, not assigned to X, gets no engine problems');
+select is((select array_agg(workflow_problems order by name) from agency_hq_summary()), array[3, 0, 2], 'staff gets the same workflow problem counts for the clients assigned to them');
+select results_eq($$select client_id from hq_engine_problems()$$, $$select id from clients where name = 'T'$$,
+  'staff S gets the engine problem of T, assigned to them, and none of X, not assigned');
 select is(pg_temp.reasons('A'), array['connection:twilio:1', 'failed:a-on:1', 'paused:a-on:1'], 'staff reads the same reasons for a client assigned to them');
+select is(pg_temp.reasons('T'), array['refused:t-on:1', 'stalled:t-on:1'], 'staff reads a stalled run of a client assigned to them (Task 17 carry 7)');
 
 -- ---------------------------------------------------------------- owner M2 of the other agency
 reset role;
