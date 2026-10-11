@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { ACTIONS, actionSpec, listActions, listTriggers, TRIGGERS, triggerSpec } from "@/lib/automation/catalog";
 import { type ActionSpec, CONNECTOR_KEYS, defineAction } from "@/lib/automation/registry";
+import { WEBHOOK_FIELDS } from "@/lib/connectors/webhooks/spec";
 import { z } from "zod";
 
 const CORE_ACTIONS = {
@@ -31,10 +32,12 @@ const WEBHOOK_TRIGGERS = {
   "lead.received": "New lead",
   "webhook.received": "Webhook received",
 };
+// Task 12: webhooks out (GHL row Q5: a connector brings its own steps)
+const WEBHOOK_ACTIONS = { "webhook.send": "Send a webhook" };
 const USER = "5f0b1c52-0000-4000-8000-000000000001";
 
 test("the registry holds the core actions and triggers, with the labels people read", () => {
-  expect(Object.fromEntries(ACTIONS.map((spec) => [spec.kind, spec.label]))).toEqual(CORE_ACTIONS);
+  expect(Object.fromEntries(ACTIONS.map((spec) => [spec.kind, spec.label]))).toEqual({ ...CORE_ACTIONS, ...WEBHOOK_ACTIONS });
   expect(Object.fromEntries(TRIGGERS.map((spec) => [spec.kind, spec.label]))).toEqual({ ...CORE_TRIGGERS, ...WEBHOOK_TRIGGERS });
   expect(CONNECTOR_KEYS).toEqual(["core", "webhooks"]);
 });
@@ -72,8 +75,11 @@ test("records change only our own data (internal delivery) and every spec names 
     expect(CONNECTOR_KEYS).toContain(spec.connector);
     expect(["Messages", "Records", "Payments", "Calendar", "AI", "Hand-off"]).toContain(spec.group);
     // the staff email of "Notify the team" is never sent twice either
-    if (!spec.sends) expect(spec.delivery).toBe(spec.kind === "internal_notice" ? "at_most_once" : "internal");
+    if (!spec.sends && spec.connector === "core") expect(spec.delivery).toBe(spec.kind === "internal_notice" ? "at_most_once" : "internal");
   }
+  // an outbound webhook goes again with its same webhook-id, so the receiver can drop a repeat
+  expect(actionSpec("webhook.send")).toMatchObject({ connector: "webhooks", group: "Hand-off", delivery: "same_id_resend", defaultOnFail: "stop" });
+  expect(actionSpec("webhook.send")?.sends).toBeUndefined();
   for (const spec of TRIGGERS) {
     expect(CONNECTOR_KEYS).toContain(spec.connector);
     expect(spec.subjects.length).toBeGreaterThan(0);
@@ -124,7 +130,7 @@ describe("listActions", () => {
   test("listTriggers lists every trigger", () => expect(listTriggers().map((spec) => spec.kind)).toEqual(TRIGGERS.map((spec) => spec.kind)));
 });
 
-const CORE_ACTION_SAMPLES: [string, unknown][] = [
+const ACTION_SAMPLES: [string, unknown][] = [
   ["send_email", { subject: "Hi", body: "Hello there" }],
   ["send_sms", { body: "Hello there" }],
   ["internal_notice", { to: "owners_and_admins" }],
@@ -140,6 +146,8 @@ const CORE_ACTION_SAMPLES: [string, unknown][] = [
   ["create_deal", { name: "Web lead" }],
   ["create_deal", { name: "Web lead", pipeline_key: "sales", stage_key: "new", value_cents: 5000 }],
   ["assign_owner", { user_id: USER }],
+  ["webhook.send", { endpoint_id: 12, fields: ["contact.first_name", "contact.email", "opportunity.value_cents"] }],
+  ["webhook.send", { endpoint_id: 12, fields: [] }],
 ];
 
 describe("core action params", () => {
@@ -202,6 +210,47 @@ describe("webhook triggers (Task 11)", () => {
   });
 });
 
+describe("webhooks out (Task 12)", () => {
+  test("webhook.send appears in the step list with the fields from its spec", () => expect(listActions().find((a) => a.kind === "webhook.send")?.fields.map((f) => f.key)).toEqual(["endpoint_id", "fields"]));
+
+  test("its data comes only from the fixed list, which holds no SSN, card, vault field or link", () => {
+    expect(WEBHOOK_FIELDS).toEqual([
+      "contact.first_name",
+      "contact.last_name",
+      "contact.email",
+      "contact.phone",
+      "contact.tags",
+      "contact.source",
+      "opportunity.name",
+      "opportunity.value_cents",
+      "opportunity.stage_key",
+      "invoice.number",
+      "invoice.total_cents",
+      "invoice.status",
+    ]);
+    const params = actionSpec("webhook.send")?.params;
+    const ok = (value: unknown) => params?.safeParse(value).success;
+    expect(ok({ endpoint_id: 3, fields: [...WEBHOOK_FIELDS] })).toBe(true);
+    for (const field of ["contact.custom", "contact.ssn", "contact.card_number", "vault.ssn", "document.link", "contact", "contact.first_name ", "invoice.pay_link"]) {
+      expect(ok({ endpoint_id: 3, fields: [field] }), field).toBe(false);
+    }
+    expect(ok({ endpoint_id: 0, fields: [] })).toBe(false);
+    expect(ok({ endpoint_id: "3", fields: [] })).toBe(false);
+    expect(ok({ endpoint_id: 3 })).toBe(false);
+    expect(ok({ endpoint_id: 3, fields: [], url: "https://x.test" })).toBe(false); // the address is the endpoint's, set by an owner or admin
+    expect(actionSpec("webhook.send")?.fields.find((f) => f.key === "fields")).toMatchObject({ input: "checkbox", options: [...WEBHOOK_FIELDS] });
+    expect(actionSpec("webhook.send")?.fields.find((f) => f.key === "endpoint_id")).toMatchObject({ input: "endpoint" });
+  });
+
+  test("the step card says how much it sends, in plain words", () => {
+    const spec = actionSpec("webhook.send");
+    expect(spec?.describe({ endpoint_id: 3, fields: ["contact.email"] })).toBe("Send 1 value to a webhook");
+    expect(spec?.describe({ endpoint_id: 3, fields: ["contact.email", "contact.phone"] })).toBe("Send 2 values to a webhook");
+    expect(spec?.describe({ endpoint_id: 3, fields: [] })).toBe("Send a webhook with no values");
+    expect(spec?.describe({ endpoint_id: 3 })).toBe("Send a webhook");
+  });
+});
+
 describe("core trigger params", () => {
   test("tag triggers take an optional tag; created and manual take none", () => {
     for (const kind of ["contact.tag_added", "contact.tag_removed"]) {
@@ -261,11 +310,11 @@ describe("params are never changed", () => {
 
   test("every trigger has a sample", () => expect([...new Set(TRIGGER_SAMPLES.map(([kind]) => kind))].sort()).toEqual(TRIGGERS.map((spec) => spec.kind).sort()));
 
-  test.each(CORE_ACTION_SAMPLES)("%s: parse(sample) equals the sample", (kind, sample) => {
+  test.each(ACTION_SAMPLES)("%s: parse(sample) equals the sample", (kind, sample) => {
     expect(actionSpec(kind)?.params.parse(sample)).toEqual(sample);
   });
 
-  test("every core action has a sample", () => expect([...new Set(CORE_ACTION_SAMPLES.map(([kind]) => kind))].sort()).toEqual(ACTIONS.map((spec) => spec.kind).sort()));
+  test("every action has a sample", () => expect([...new Set(ACTION_SAMPLES.map(([kind]) => kind))].sort()).toEqual(ACTIONS.map((spec) => spec.kind).sort()));
 
   test("a key or tag with spaces around it is refused with a plain message, never trimmed", () => {
     const refused = (kind: string, value: unknown, trigger = false) => {

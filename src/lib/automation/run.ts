@@ -9,7 +9,8 @@ import type { Database, Tables } from "@/lib/database.types";
 import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
 import { isStatusOnly } from "./content";
 import { parseDefinition, type WorkflowDefinition } from "./definition";
-import { DbError, ProviderError } from "./errors";
+import { DbError } from "./errors";
+import { type SafePost, safePost } from "./net";
 import { publishErrors } from "./publish-check";
 import { type ClientFacts, failRun, failureCode, runStep } from "./step";
 
@@ -27,22 +28,14 @@ export type SmsSender = { send(input: { clientId: number; to: string; body: stri
 // payments, calendar and esign join with Tasks 24, 22 and 52
 export type Providers = { email?: EmailSender; sms?: SmsSender };
 
-// An outbound POST that returns only the status. Task 12 moves it to net.ts with safePost (the SSRF guard) as the default.
-export type SafePost = (url: string, body: string, headers: Record<string, string>) => Promise<{ status: number }>;
-
 export type EngineDeps = {
   admin: SupabaseClient<Database>;
   now?: () => number; // the steps' clock (waits, retries); the claim uses the database's
   random?: () => number;
   budgetMs?: number;
   providers?: Providers;
-  post?: SafePost;
+  post?: SafePost; // outbound webhooks: safePost (the SSRF guard, net.ts) unless a test passes its own
   log?: Pick<Console, "error">;
-};
-
-// No webhook step exists before Task 12, so nothing may post.
-const noPost: SafePost = async () => {
-  throw new ProviderError("WEBHOOK_NOT_BUILT", 400, false, null);
 };
 
 // What publishing checks and running relies on, checked again on every step (an owner can publish through the RPC directly, which checks
@@ -101,7 +94,7 @@ const once = <K, V>(cache: Map<K, Promise<V>>, key: K, load: () => Promise<V>): 
 // `stalled`: steps that went up, so their run waits for its lease to run out (EN43: a database error that stalls on purpose, or a send
 // whose outcome is not recorded yet, EN45b). Each is logged with its code; the route logs the count.
 export async function runEngine(deps: EngineDeps): Promise<{ events: number; started: number; steps: number; stalled: number }> {
-  const { admin, now = Date.now, random = Math.random, budgetMs = ENGINE_BUDGET_MS, providers = {}, post = noPost, log = console } = deps;
+  const { admin, now = Date.now, random = Math.random, budgetMs = ENGINE_BUDGET_MS, providers = {}, post = safePost, log = console } = deps;
   const deadline = Date.now() + budgetMs; // wall time, whatever `now` says
   const clients = new Map<number, Promise<ClientFacts & { demo: boolean }>>(); // read once per client per tick
   const versions = new Map<number, Promise<Version | null>>(); // parsed once per version per tick

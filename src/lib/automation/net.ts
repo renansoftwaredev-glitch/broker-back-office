@@ -1,0 +1,144 @@
+// Outbound webhooks' door to the network (Task 12, spec §11): an owner or admin types the address, so the engine must never be steered
+// at itself, the cloud's metadata service or anything else inside. The rules: https on port 443 only; every address the host resolves to
+// is checked against the private and reserved ranges (IPv4-mapped forms read as IPv4); the socket connects to exactly the address that
+// was checked, so a second DNS answer (rebinding) can never swap it; no redirect is followed; the answer is read up to 64 KB and only its
+// status (and a Retry-After) comes back. Every failure leaves as a ProviderError holding a code, never the URL, a header or the body.
+// Not "server-only": run.ts uses it as the engine's default post, and the route and the tests import run.ts. Node built-ins only.
+import dns from "node:dns";
+import type { ClientRequest } from "node:http";
+import https from "node:https";
+import { BlockList, isIP, type LookupFunction } from "node:net";
+import { notSent, retryAfterMs } from "@/lib/connectors/http";
+import { ProviderError } from "./errors";
+
+// An outbound POST that answers with the status only (and the Retry-After, through Task 8's clamp; carry 6).
+export type SafePost = (url: string, body: string, headers: Record<string, string>) => Promise<{ status: number; retryAfterMs?: number | null }>;
+
+// IANA special-purpose ranges a webhook may never reach: "this network", private, CGNAT, loopback, link-local (cloud metadata), IETF
+// protocol assignments, documentation, benchmarking, multicast, reserved and broadcast; IPv6 unspecified, loopback and IPv4-compatible
+// (::/96), discard, documentation, NAT64, unique local, link-local and multicast.
+const BLOCKED = new BlockList();
+const V4: [string, number][] = [
+  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24],
+  ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24], ["203.0.113.0", 24], ["224.0.0.0", 4], ["240.0.0.0", 4],
+];
+const V6: [string, number][] = [["::", 96], ["100::", 64], ["2001:db8::", 32], ["64:ff9b::", 96], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8]];
+for (const [network, prefix] of V4) BLOCKED.addSubnet(network, prefix, "ipv4");
+for (const [network, prefix] of V6) BLOCKED.addSubnet(network, prefix, "ipv6");
+
+/** Whether a webhook may never connect to `ip`. Anything that is not an IP address, or does not read, is refused. */
+export function isBlockedAddress(ip: string): boolean {
+  try {
+    if (ip.includes("%")) return true; // a scoped address (fe80::1%eth0) is local by definition
+    const family = isIP(ip);
+    if (family === 4) return BLOCKED.check(ip, "ipv4");
+    if (family !== 6) return true;
+    // The URL parser writes every IPv6 form one way, and an IPv4-mapped address always as ::ffff:hhhh:hhhh: that one is checked as IPv4.
+    const canonical = new URL(`http://[${ip}]`).hostname.slice(1, -1);
+    const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(canonical);
+    if (mapped) {
+      const [high, low] = [parseInt(mapped[1]!, 16), parseInt(mapped[2]!, 16)];
+      return BLOCKED.check(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`, "ipv4");
+    }
+    return BLOCKED.check(canonical, "ipv6");
+  } catch {
+    return true;
+  }
+}
+
+const refused = (code: "WEBHOOK_URL_REFUSED" | "WEBHOOK_ADDRESS_REFUSED") => new ProviderError(code, 400, false, null);
+
+export type SafePostOptions = {
+  lookup?: typeof dns.lookup;
+  request?: typeof https.request;
+  timeoutMs?: number; // the whole call, lookup to last byte read; default 10 s
+  maxBytes?: number; // of the answer's body; default 64 KB
+};
+
+export function createSafePost(opts: SafePostOptions = {}): SafePost {
+  const { timeoutMs = 10_000, maxBytes = 65_536 } = opts;
+  return (url, body, headers) => {
+    // read when called, not when made: the defaults are Node's own
+    const lookup = opts.lookup ?? dns.lookup;
+    const request = opts.request ?? https.request;
+    const target = URL.canParse(url) ? new URL(url) : null;
+    if (!target || target.protocol !== "https:" || target.port !== "") return Promise.reject(refused("WEBHOOK_URL_REFUSED")); // "" is 443
+    const host = target.hostname.replace(/^\[(.*)\]$/, "$1");
+    // Node looks nothing up for an IP literal, so a literal is checked here and connected to as it is.
+    const literal = isIP(host) !== 0;
+    if (literal && isBlockedAddress(host)) return Promise.reject(refused("WEBHOOK_ADDRESS_REFUSED"));
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let addressRefused = false;
+      let answer: { status: number; retryAfterMs: number | null } | null = null;
+      let req: ClientRequest | undefined;
+      const settle = (outcome: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        req?.destroy();
+        outcome();
+      };
+      const timer = setTimeout(() => settle(() => reject(new ProviderError("WEBHOOK_TIMEOUT", null, true, null))), timeoutMs);
+
+      // Node asks this for the host's addresses (all of them: happy eyeballs) and connects only to what it hands back: the addresses it
+      // checked, from one DNS answer.
+      const guard: LookupFunction = (hostname, options, callback) => {
+        lookup(hostname, { all: true }, (error, addresses) => {
+          if (error) return callback(error, "");
+          if (addresses.length === 0 || addresses.some((a) => isBlockedAddress(a.address))) {
+            addressRefused = true;
+            return callback(refused("WEBHOOK_ADDRESS_REFUSED"), "");
+          }
+          if (options.all) callback(null, addresses);
+          else callback(null, addresses[0]!.address, addresses[0]!.family);
+        });
+      };
+
+      try {
+        req = request(
+          {
+            hostname: host,
+            port: 443,
+            path: target.pathname + target.search,
+            method: "POST",
+            headers: { ...headers, "content-length": String(Buffer.byteLength(body)) },
+            agent: false, // a socket of its own, connected to an address checked for this call
+            ...(literal ? {} : { lookup: guard, servername: host }),
+          },
+          (res) => {
+            // a 3xx is a status like any other: https.request follows nothing
+            answer = { status: res.statusCode ?? 0, retryAfterMs: retryAfterMs(res.headers["retry-after"] ?? null) };
+            const done = () => settle(() => {
+              res.pause(); // stops the flow at once: destroy alone lets one more chunk through
+              res.destroy();
+              resolve(answer!);
+            });
+            let read = 0;
+            res.on("data", (chunk: Buffer) => {
+              read += chunk.length;
+              if (read >= maxBytes) done(); // the rest is never read
+            });
+            res.on("end", done);
+            res.on("error", done); // the answer came; a body that breaks off does not change it
+          },
+        );
+      } catch {
+        return settle(() => reject(new ProviderError("WEBHOOK_NETWORK", null, false, null))); // refused before anything was sent
+      }
+      req.on("error", (error) =>
+        settle(() => {
+          if (answer) resolve(answer);
+          else if (addressRefused) reject(refused("WEBHOOK_ADDRESS_REFUSED"));
+          else if (notSent(error)) reject(new ProviderError("WEBHOOK_UNREACHABLE", null, false, null)); // no DNS answer, no connection
+          else reject(new ProviderError("WEBHOOK_NETWORK", null, true, null)); // it may have got through
+        }),
+      );
+      req.end(body);
+    });
+  };
+}
+
+/** The engine's default post (run.ts). */
+export const safePost = createSafePost();

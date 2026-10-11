@@ -9,7 +9,7 @@ import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "@/lib/au
 import { ProviderError } from "@/lib/automation/errors";
 import { EXECUTORS } from "@/lib/automation/executors";
 import { defineAction } from "@/lib/automation/registry";
-import type { SafePost } from "@/lib/automation/run";
+import type { SafePost } from "@/lib/automation/net";
 import type { Json, TablesInsert } from "@/lib/database.types";
 import { Fixture, localAdmin, type Member, ok } from "./db";
 import { fakeEmail, fakeSms, publishVersion, publishWorkflow, tick } from "./engine-fixture";

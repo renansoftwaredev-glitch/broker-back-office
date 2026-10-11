@@ -1,0 +1,258 @@
+// The SSRF guard for outbound webhooks (Task 12, spec §11) against a fake https.request and a fake dns.lookup: nothing here opens a socket.
+// The fake request does what Node does for a hostname: it asks options.lookup for the addresses (all of them, as happy eyeballs does)
+// and "connects" to what that returns; for an IP literal Node asks nothing.
+import { EventEmitter } from "node:events";
+import type https from "node:https";
+import { Readable } from "node:stream";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { ProviderError } from "@/lib/automation/errors";
+import { createSafePost, isBlockedAddress } from "@/lib/automation/net";
+
+type Address = { address: string; family: number };
+type FakeReq = EventEmitter & { end(body?: string): void; destroy(): void; destroyed: boolean };
+type Answer = (ctx: { req: FakeReq; options: https.RequestOptions; respond: (res: Readable) => void; connect: (then: () => void) => void }) => void;
+
+// A dns.lookup that answers `addresses` (or `error`) and records the hosts it was asked for.
+function fakeDns(addresses: Address[], error?: NodeJS.ErrnoException) {
+  return vi.fn((host: string, _options: unknown, callback: (error: NodeJS.ErrnoException | null, addresses: Address[]) => void) => {
+    void host;
+    process.nextTick(() => (error ? callback(error, []) : callback(null, addresses)));
+  });
+}
+
+// An https.request that records each call and then does `answer`. `connect` asks options.lookup as Node does for a hostname (all: true)
+// and keeps the addresses the socket would connect to; a lookup error becomes the request's error.
+function fakeRequest(answer: Answer) {
+  const calls: { options: https.RequestOptions; body: string; connectedTo: Address[] }[] = [];
+  const request = vi.fn((options: https.RequestOptions, onResponse: (res: Readable) => void) => {
+    const req = new EventEmitter() as FakeReq;
+    req.destroyed = false;
+    req.destroy = () => void (req.destroyed = true);
+    const call = { options, body: "", connectedTo: [] as Address[] };
+    calls.push(call);
+    req.end = (body = "") => {
+      call.body += body;
+      const connect = (then: () => void) => {
+        if (!options.lookup) return then(); // an IP literal: Node calls no lookup
+        options.lookup(String(options.hostname), { all: true }, (error, addresses) => {
+          if (error) return void req.emit("error", error);
+          call.connectedTo = addresses as Address[];
+          then();
+        });
+      };
+      process.nextTick(() => answer({ req, options, respond: onResponse, connect }));
+    };
+    return req;
+  });
+  return { request: request as unknown as typeof https.request, calls, spy: request };
+}
+
+// A response of `bytes` zero bytes in 4 KB chunks, with a counter of the bytes handed to readers.
+function response(statusCode: number, opts: { bytes?: number; headers?: Record<string, string> } = {}) {
+  let left = opts.bytes ?? 0;
+  const res = new Readable({
+    read() {
+      if (left <= 0) return void this.push(null);
+      const size = Math.min(4_096, left);
+      left -= size;
+      this.push(Buffer.alloc(size));
+    },
+  });
+  const seen = { bytes: 0 };
+  res.on("data", (chunk: Buffer) => void (seen.bytes += chunk.length));
+  Object.assign(res, { statusCode, headers: opts.headers ?? {} });
+  return { res, seen };
+}
+
+const PUBLIC: Address[] = [{ address: "93.184.216.34", family: 4 }];
+const HEADERS = { "content-type": "application/json", "webhook-id": "11:n_hook0001:1" };
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("isBlockedAddress", () => {
+  test.each([
+    "127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "240.0.0.1",
+    "255.255.255.255", "::1", "::", "fc00::1", "fd12:3456::1", "fe80::1", "ff02::1", "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:10.0.0.1", "64:ff9b::a00:1", "2001:db8::1", "not-an-ip",
+  ])("isBlockedAddress refuses %s", (ip) => expect(isBlockedAddress(ip)).toBe(true));
+
+  test.each(["8.8.8.8", "1.1.1.1", "172.32.0.1", "100.128.0.1", "2606:4700:4700::1111"])("isBlockedAddress allows %s", (ip) => expect(isBlockedAddress(ip)).toBe(false));
+
+  test.each([
+    "192.0.0.8", "192.0.2.1", "198.18.0.1", "198.19.255.255", "198.51.100.7", "203.0.113.9", "100::1", "::7f00:1", "0:0:0:0:0:ffff:7f00:1", "::FFFF:A9FE:A9FE", "fe80::1%eth0", "", "1.2.3",
+  ])("the other reserved ranges and forms are refused too: %s", (ip) => expect(isBlockedAddress(ip)).toBe(true));
+
+  test("a mapped public address is the public address", () => {
+    expect(isBlockedAddress("::ffff:8.8.8.8")).toBe(false);
+    expect(isBlockedAddress("::ffff:808:808")).toBe(false);
+  });
+});
+
+describe("createSafePost", () => {
+  test("a literal private address is refused without a lookup", async () => {
+    const lookup = vi.fn();
+    const { request, spy } = fakeRequest(() => {});
+    await expect(createSafePost({ lookup: lookup as never, request })("https://[::ffff:10.0.0.1]/hook", "{}", {})).rejects.toMatchObject({ code: "WEBHOOK_ADDRESS_REFUSED", status: 400, reached: false });
+    expect(lookup).not.toHaveBeenCalled();
+    expect(spy).not.toHaveBeenCalled();
+    await expect(createSafePost({ lookup: lookup as never, request })("https://127.0.0.1/hook", "{}", {})).rejects.toMatchObject({ code: "WEBHOOK_ADDRESS_REFUSED" });
+    await expect(createSafePost({ lookup: lookup as never, request })("https://0x7f.1/hook", "{}", {})).rejects.toMatchObject({ code: "WEBHOOK_ADDRESS_REFUSED" });
+    expect(lookup).not.toHaveBeenCalled();
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  test.each(["http://hooks.example.com/x", "https://hooks.example.com:8443/x", "ftp://hooks.example.com/x", "not a url", "https://hooks.example.com:80/x"])("%s is refused", async (url) => {
+    const lookup = fakeDns(PUBLIC);
+    const { request, spy } = fakeRequest(() => {});
+    const error = await createSafePost({ lookup: lookup as never, request })(url, "{}", {}).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ProviderError);
+    expect(error).toMatchObject({ code: "WEBHOOK_URL_REFUSED", status: 400, reached: false });
+    expect(lookup).not.toHaveBeenCalled();
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  test("a host that resolves to 169.254.169.254 is refused", async () => {
+    const lookup = fakeDns([{ address: "169.254.169.254", family: 4 }]);
+    const { request, calls } = fakeRequest(({ connect, respond }) => connect(() => respond(response(200).res)));
+    await expect(createSafePost({ lookup: lookup as never, request })("https://metadata.example.com/latest", "{}", HEADERS)).rejects.toMatchObject({
+      code: "WEBHOOK_ADDRESS_REFUSED",
+      status: 400,
+      reached: false,
+    });
+    expect(calls[0]?.connectedTo).toEqual([]); // never handed to the socket
+  });
+
+  test("a host with one private address among public ones is refused", async () => {
+    const lookup = fakeDns([...PUBLIC, { address: "10.0.0.5", family: 4 }, { address: "2606:4700:4700::1111", family: 6 }]);
+    const { request, calls } = fakeRequest(({ connect, respond }) => connect(() => respond(response(200).res)));
+    await expect(createSafePost({ lookup: lookup as never, request })("https://hooks.example.com/x", "{}", HEADERS)).rejects.toMatchObject({ code: "WEBHOOK_ADDRESS_REFUSED" });
+    expect(calls[0]?.connectedTo).toEqual([]);
+    // an IPv4-mapped loopback in the answer counts too
+    const mapped = fakeDns([{ address: "::ffff:127.0.0.1", family: 6 }]);
+    await expect(createSafePost({ lookup: mapped as never, request })("https://hooks.example.com/x", "{}", HEADERS)).rejects.toMatchObject({ code: "WEBHOOK_ADDRESS_REFUSED" });
+  });
+
+  test("the socket connects to the address that was checked", async () => {
+    const lookup = fakeDns(PUBLIC);
+    const { request, calls, spy } = fakeRequest(({ connect, respond }) => connect(() => respond(response(204).res)));
+    const body = JSON.stringify({ type: "trifecta.workflow.step" });
+    await expect(createSafePost({ lookup: lookup as never, request })("https://hooks.example.com/catch/1?team=a", body, HEADERS)).resolves.toEqual({ status: 204, retryAfterMs: null });
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(lookup.mock.calls[0]?.[0]).toBe("hooks.example.com");
+    expect(lookup.mock.calls[0]?.[1]).toEqual({ all: true });
+    expect(spy).toHaveBeenCalledTimes(1);
+    const call = calls[0]!;
+    expect(call.connectedTo).toEqual(PUBLIC);
+    expect(call.options).toMatchObject({ hostname: "hooks.example.com", port: 443, method: "POST", path: "/catch/1?team=a", servername: "hooks.example.com", agent: false });
+    expect(call.options.headers).toEqual({ ...HEADERS, "content-length": String(Buffer.byteLength(body)) });
+    expect(call.body).toBe(body);
+
+    // a lookup asked for one address gets the checked one, in Node's (error, address, family) form
+    const single = await new Promise<unknown[]>((resolve) => call.options.lookup!("hooks.example.com", {}, (...args: unknown[]) => resolve(args)));
+    expect(single).toEqual([null, "93.184.216.34", 4]);
+    expect(lookup).toHaveBeenCalledTimes(2);
+  });
+
+  test("a literal public address connects directly, with no lookup and no SNI name", async () => {
+    const lookup = vi.fn();
+    const { request, calls } = fakeRequest(({ connect, respond }) => connect(() => respond(response(200).res)));
+    await expect(createSafePost({ lookup: lookup as never, request })("https://93.184.216.34/x", "{}", {})).resolves.toMatchObject({ status: 200 });
+    expect(lookup).not.toHaveBeenCalled();
+    expect(calls[0]?.options).toMatchObject({ hostname: "93.184.216.34", port: 443 });
+    expect(calls[0]?.options.lookup).toBeUndefined();
+    expect(calls[0]?.options.servername).toBeUndefined();
+  });
+
+  test("a redirect is not followed", async () => {
+    const lookup = fakeDns(PUBLIC);
+    const { request, spy } = fakeRequest(({ connect, respond }) => connect(() => respond(response(302, { headers: { location: "https://169.254.169.254/latest/meta-data" } }).res)));
+    await expect(createSafePost({ lookup: lookup as never, request })("https://hooks.example.com/x", "{}", HEADERS)).resolves.toEqual({ status: 302, retryAfterMs: null });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
+  test("the response is read up to 64 KB", async () => {
+    const lookup = fakeDns(PUBLIC);
+    let big: ReturnType<typeof response> | undefined; // made as the answer comes, so nothing reads it before the post does
+    const { request } = fakeRequest(({ connect, respond }) => connect(() => respond((big = response(200, { bytes: 10 * 1024 * 1024 })).res)));
+    await expect(createSafePost({ lookup: lookup as never, request })("https://hooks.example.com/x", "{}", HEADERS)).resolves.toEqual({ status: 200, retryAfterMs: null });
+    expect(big!.seen.bytes).toBeGreaterThan(0);
+    expect(big!.seen.bytes).toBeLessThanOrEqual(65_536);
+    expect(big!.res.destroyed).toBe(true);
+  });
+
+  test("a short body is read to its end", async () => {
+    const lookup = fakeDns(PUBLIC);
+    let small: ReturnType<typeof response> | undefined;
+    const { request } = fakeRequest(({ connect, respond }) => connect(() => respond((small = response(200, { bytes: 10 })).res)));
+    await expect(createSafePost({ lookup: lookup as never, request })("https://hooks.example.com/x", "{}", HEADERS)).resolves.toMatchObject({ status: 200 });
+    expect(small!.seen.bytes).toBe(10);
+  });
+
+  test("a request that hangs times out after 10 s", async () => {
+    vi.useFakeTimers();
+    const lookup = fakeDns(PUBLIC);
+    let hung: FakeReq | undefined;
+    const { request } = fakeRequest(({ req, connect }) => connect(() => void (hung = req))); // connected, never answers
+    const outcome = createSafePost({ lookup: lookup as never, request })("https://hooks.example.com/x", "{}", HEADERS).then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error }),
+    );
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(hung).toBeDefined();
+    expect(hung?.destroyed).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const settled = await outcome;
+    expect(settled).toEqual({ error: expect.objectContaining({ code: "WEBHOOK_TIMEOUT", status: null, reached: true }) });
+    expect(hung?.destroyed).toBe(true);
+  });
+
+  test("a lookup that hangs times out too", async () => {
+    vi.useFakeTimers();
+    const lookup = vi.fn(); // never calls back
+    const { request } = fakeRequest(({ connect }) => connect(() => {}));
+    const outcome = createSafePost({ lookup: lookup as never, request, timeoutMs: 500 })("https://hooks.example.com/x", "{}", HEADERS).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await outcome).toMatchObject({ code: "WEBHOOK_TIMEOUT" });
+  });
+
+  test("a host that does not resolve was never reached; a reset after connecting was", async () => {
+    const missing = Object.assign(new Error("getaddrinfo ENOTFOUND hooks.example.com"), { code: "ENOTFOUND" });
+    const { request } = fakeRequest(({ connect, respond }) => connect(() => respond(response(200).res)));
+    await expect(createSafePost({ lookup: fakeDns([], missing) as never, request })("https://hooks.example.com/x", "{}", HEADERS)).rejects.toMatchObject({
+      code: "WEBHOOK_UNREACHABLE",
+      status: null,
+      reached: false,
+    });
+    const refused = fakeRequest(({ req, connect }) => connect(() => void req.emit("error", Object.assign(new Error("connect ECONNREFUSED 93.184.216.34:443"), { code: "ECONNREFUSED" }))));
+    await expect(createSafePost({ lookup: fakeDns(PUBLIC) as never, request: refused.request })("https://hooks.example.com/x", "{}", HEADERS)).rejects.toMatchObject({
+      code: "WEBHOOK_UNREACHABLE",
+      reached: false,
+    });
+    const reset = fakeRequest(({ req, connect }) =>
+      connect(() => void req.emit("error", Object.assign(new Error("read ECONNRESET https://hooks.example.com/x?token=s3cret"), { code: "ECONNRESET" }))),
+    );
+    const error = await createSafePost({ lookup: fakeDns(PUBLIC) as never, request: reset.request })("https://hooks.example.com/x?token=s3cret", "{}", HEADERS).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ProviderError);
+    expect(error).toMatchObject({ code: "WEBHOOK_NETWORK", status: null, reached: true, message: "WEBHOOK_NETWORK" });
+    expect(Object.keys(error as object).sort()).toEqual(["code", "name", "reached", "retryAfterMs", "status"]); // no cause, URL or header
+  });
+
+  test("an error never carries the URL's query, a header or the body", async () => {
+    const { request } = fakeRequest(() => {});
+    const error = await createSafePost({ lookup: fakeDns(PUBLIC) as never, request })("http://hooks.example.com/x?token=s3cret", "{\"email\":\"ana@example.com\"}", {
+      "webhook-signature": "v1,abc",
+    }).catch((e: unknown) => e);
+    expect(JSON.stringify(error)).not.toMatch(/s3cret|ana@example|v1,abc/);
+    expect(String(error)).toBe("ProviderError: WEBHOOK_URL_REFUSED");
+  });
+
+  test("Retry-After comes back through Task 8's clamp", async () => {
+    const answer = (headers: Record<string, string>) => fakeRequest(({ connect, respond }) => connect(() => respond(response(429, { headers }).res))).request;
+    const post = (headers: Record<string, string>) => createSafePost({ lookup: fakeDns(PUBLIC) as never, request: answer(headers) })("https://hooks.example.com/x", "{}", HEADERS);
+    await expect(post({ "retry-after": "120" })).resolves.toEqual({ status: 429, retryAfterMs: 120_000 });
+    await expect(post({ "retry-after": "999999999999" })).resolves.toEqual({ status: 429, retryAfterMs: 72 * 3_600_000 });
+    await expect(post({ "retry-after": "soon" })).resolves.toEqual({ status: 429, retryAfterMs: null });
+  });
+});

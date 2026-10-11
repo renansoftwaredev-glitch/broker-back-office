@@ -1,8 +1,9 @@
-// The webhook connector's triggers (Task 11). An endpoint that is a lead source emits lead.received with match { source: "webhook",
+// The webhook connector's triggers (Task 11) and its "Send a webhook" step (Task 12, below the triggers).
+// An endpoint that is a lead source emits lead.received with match { source: "webhook",
 // endpoint_id }; any other endpoint emits webhook.received. Every later lead connector (Google Ads, Meta, CallRail forms, Zapier) emits
 // lead.received with its own source, so one speed-to-lead workflow serves them all. Params are matched exactly in SQL (params <@ match).
 import { z } from "zod";
-import { defineTrigger, type TriggerSpec } from "@/lib/automation/registry";
+import { type ActionSpec, defineAction, defineTrigger, type TriggerSpec } from "@/lib/automation/registry";
 
 // Lead sources in words; each lead connector adds its own.
 const SOURCE_WORDS: Record<string, string> = { webhook: "by webhook" };
@@ -38,5 +39,44 @@ export const webhookTriggers: TriggerSpec[] = [
     params: z.strictObject({ endpoint_id: endpointId.optional() }),
     fields: [endpointField],
     describe: ({ endpoint_id }) => (endpoint_id !== undefined ? "One chosen webhook receives a delivery" : "Any webhook receives a delivery"),
+  }),
+];
+
+// What an outbound webhook may carry: contact data leaves only by an owner's explicit choice, one ticked value at a time. The list is closed,
+// so no SSN, card, vault field, custom field or document or proposal link can ever be one. Sent as data.<object>.<key>.
+export const WEBHOOK_FIELDS = [
+  "contact.first_name",
+  "contact.last_name",
+  "contact.email",
+  "contact.phone",
+  "contact.tags",
+  "contact.source",
+  "opportunity.name",
+  "opportunity.value_cents",
+  "opportunity.stage_key",
+  "invoice.number",
+  "invoice.total_cents",
+  "invoice.status",
+] as const;
+export type WebhookField = (typeof WEBHOOK_FIELDS)[number];
+
+// A funding or credit-repair client's money is not for an outside tool (EN10): its step fails with WEBHOOK_FIELD_NOT_ALLOWED when one is ticked.
+export const STATUS_ONLY_REFUSED: readonly WebhookField[] = ["invoice.total_cents"];
+
+export const webhookActions: ActionSpec[] = [
+  defineAction({
+    kind: "webhook.send",
+    connector: "webhooks",
+    group: "Hand-off",
+    label: "Send a webhook",
+    // the address and its secret are the endpoint's, which only owners and admins set (spec §11)
+    params: z.strictObject({ endpoint_id: endpointId, fields: z.array(z.enum(WEBHOOK_FIELDS, "Choose values from the list"), "Choose the values to send") }),
+    delivery: "same_id_resend", // a resend carries the same webhook-id, so the receiver can drop a repeat
+    defaultOnFail: "stop",
+    fields: [
+      { key: "endpoint_id", label: "Webhook", input: "endpoint", help: "Add one under Connections. Zapier, Make and n8n give you the address." },
+      { key: "fields", label: "Values to send", input: "checkbox", options: [...WEBHOOK_FIELDS], help: "Only the values you tick leave this workspace." },
+    ],
+    describe: ({ fields }) => (fields.length === 0 ? "Send a webhook with no values" : `Send ${fields.length} ${fields.length === 1 ? "value" : "values"} to a webhook`),
   }),
 ];

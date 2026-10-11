@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(41);
+select plan(43);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -129,6 +129,10 @@ select is((select array_agg(c order by c) from unnest(array['public_id', 'auth_m
 set local role service_role;
 select throws_ok($$update webhook_endpoints set vault_secret_name = 'conn_google_1' where id = (select e from fx)$$, '23514', null,
   'an endpoint''s secret name is its own, even for the service role');
+select lives_ok($$update webhook_endpoints set last_status = 0, last_delivery_at = now() where id = (select e from fx)$$,
+  'an outbound delivery that got no answer records status 0 (Task 12)');
+select throws_ok($$update webhook_endpoints set last_status = 42 where id = (select e from fx)$$, '23514', null,
+  'a delivery status is 0 or a three-digit HTTP status');
 
 -- ---------------------------------------------------------------- resolve and read (service role)
 

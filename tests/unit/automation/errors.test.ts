@@ -38,6 +38,18 @@ describe("classify (spec 4.5)", () => {
     [new Error("boom"), "idempotent_key", "transient"],
     ["a thrown string", "at_most_once", "unknown"],
     [undefined, "same_id_resend", "transient"],
+    // Task 12: a webhook (same_id_resend) is re-sent with its same id when the receiver said it failed (5xx, 408, 425) or never got it
+    [new ProviderError("WEBHOOK_HTTP_302", 302, true, null), "same_id_resend", "permanent"], // a redirect is never followed, so it repeats
+    [new ProviderError("X_HTTP_304", 304, true, null), "idempotent_key", "permanent"],
+    [new ProviderError("WEBHOOK_HTTP_401", 401, true, null), "same_id_resend", "permanent"], // a webhook has no connection to renew
+    [new ProviderError("WEBHOOK_HTTP_403", 403, true, null), "same_id_resend", "permanent"],
+    [new ProviderError("WEBHOOK_HTTP_429", 429, true, 5_000), "same_id_resend", "rate_limit"],
+    [new ProviderError("WEBHOOK_HTTP_408", 408, true, null), "same_id_resend", "transient"],
+    [new ProviderError("WEBHOOK_HTTP_503", 503, true, null), "same_id_resend", "transient"],
+    [new ProviderError("WEBHOOK_TIMEOUT", null, true, null), "same_id_resend", "unknown"], // carry 1: no answer after it left: recorded unknown
+    [new ProviderError("WEBHOOK_NETWORK", null, true, null), "same_id_resend", "unknown"],
+    [new ProviderError("WEBHOOK_UNREACHABLE", null, false, null), "same_id_resend", "transient"], // nothing left: safe to try again
+    [new ProviderError("WEBHOOK_ADDRESS_REFUSED", 400, false, null), "same_id_resend", "permanent"],
   ])("classify %o on %s is %s", (error, delivery, expected) => expect(classify(error, delivery as Delivery)).toBe(expected));
 });
 
@@ -52,7 +64,7 @@ describe("ProviderError", () => {
 
 describe("constants", () => {
   test("values of the spec", () => {
-    expect(PERMANENT_CODES).toEqual(new Set(["TWILIO_21610"]));
+    expect(PERMANENT_CODES).toEqual(new Set(["TWILIO_21610", "WEBHOOK_HTTP_401", "WEBHOOK_HTTP_403"]));
     expect(RETRY_LADDER_MS).toEqual([60_000, 300_000, 1_800_000, 7_200_000, 28_800_000, 86_400_000]);
     expect(RETRY_TOTAL_MS).toBe(72 * HOUR);
     expect(AUTH_WAIT_MS).toBe(72 * HOUR);

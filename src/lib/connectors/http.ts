@@ -46,7 +46,7 @@ export async function providerFetch(provider: string, url: string, init: Request
 }
 
 // The error or something under its cause (an AggregateError holds one per address tried) carries a "never sent" code.
-function notSent(error: unknown, depth = 0): boolean {
+export function notSent(error: unknown, depth = 0): boolean {
   if (typeof error !== "object" || error === null || depth > 3) return false;
   const { code, cause, errors } = error as { code?: unknown; cause?: unknown; errors?: unknown };
   if (typeof code === "string" && NOT_SENT.has(code)) return true;
@@ -83,7 +83,7 @@ async function readBody(response: Response): Promise<unknown> {
 
 // Seconds ("7") or an HTTP date, as a finite number of ms of at most 72 h (RETRY_TOTAL_MS); null for anything else, a date that does not
 // exist ("31 Zzz") and a number too long to be finite.
-function retryAfterMs(header: string | null): number | null {
+export function retryAfterMs(header: string | null): number | null {
   const value = header?.trim() ?? "";
   const ms = /^\d+$/.test(value) ? Number(value) * 1_000 : HTTP_DATE.test(value) ? Date.parse(value) - Date.now() : Number.NaN;
   return Number.isFinite(ms) ? Math.min(Math.max(0, ms), RETRY_TOTAL_MS) : null;

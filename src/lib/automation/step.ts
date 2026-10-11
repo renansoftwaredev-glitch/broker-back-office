@@ -20,7 +20,8 @@ import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, ProviderError, ret
 import { type ActionNode, type Executor, executorFor } from "./executors";
 import { type PlaceholderContext, renderText } from "./placeholders";
 import type { ActionSpec } from "./registry";
-import type { Providers, SafePost } from "./run";
+import type { SafePost } from "./net";
+import type { Providers } from "./run";
 
 // The client facts a step reads, loaded once per client per tick (run.ts).
 export type ClientFacts = {
