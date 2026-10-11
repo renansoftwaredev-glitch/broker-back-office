@@ -277,6 +277,7 @@ export async function runWorkflowTest(input: { id: number; contact_id: number })
 
     const steps = await simulateRun(strict.def, {
       facts: conditionFacts,
+      subject: { workflowId: data.id, type: subject.subject_type, id: subject.subject_id }, // the record a live run is for: a split draws on it
       async gate(channel, purpose, sendAnyway, contentClass, at) {
         const { data: decision, error: gateError } = await supabase.rpc("send_gate_preview", {
           p_client_id: clientId,

@@ -48,6 +48,11 @@ export type BranchWhen = { any: { all: Condition[] }[] };
 // [A] the values parity filter v2 will use (parity plan Task 25); filters v2 is not built, so they are defined here (EF39).
 export const BRANCH_LIMITS = { sets: 10, conditions: 20 } as const;
 
+/** Whether the card explains which deal its conditions read (EN71): a deal condition in a workflow that reads the contact's most recently
+ *  updated deal. A deal workflow reads its own deal, and a run for the whole business has no contact and so no deal to explain. */
+export const readsLatestDeal = (subject: SubjectType, when: BranchWhen): boolean =>
+  subject !== "opportunity" && subject !== "client" && when.any.some((set) => set.all.some((c) => c.field.startsWith("deal.")));
+
 const CUSTOM = /^(contact|deal)\.custom\.[a-z0-9_]+$/;
 /** A field a condition may name: one of CONDITION_FIELDS, or a contact's or a deal's custom field. */
 export const knownField = (field: string): boolean => CUSTOM.test(field) || CONDITION_FIELDS.some((f) => f.key === field);

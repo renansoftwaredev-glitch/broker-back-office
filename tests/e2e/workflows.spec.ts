@@ -1,8 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { splitPath, splitSeed } from "../../src/lib/automation/split";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
 import {
-  addContact, createClientAsAdmin, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, matchEvents, seedFailedRuns, seedStepResults, seedWorkflowRuns, tagContact,
+  addContact, createClientAsAdmin, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, matchEvents, seedFailedRuns, seedSplitLines, seedStepResults, seedWorkflowRuns, tagContact,
 } from "./users";
 
 // The Workflows list and builder (engine Task 13). This spec's own owner and staff member (each with a TOTP factor of their own) join the
@@ -681,6 +682,97 @@ test.describe.serial("workflows", () => {
     await saved(page);
     await page.getByRole("button", { name: "Publish" }).click();
     await expect(page.getByText("Published version 1")).toBeVisible();
+    await page.setViewportSize({ width: 375, height: 812 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await axe(page);
+  });
+
+  // Task 75: "send some leads the short email and the rest the long one, and see which gets more": a Split step. Two paths start at 50 and 50;
+  // the card says so when they stop adding up to 100, and shows each path's runs of the last 30 days. A test run shows the path the contact
+  // would really take.
+  test("an owner splits 50/50 and sees the count per path", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows`);
+    const form = page.getByRole("form", { name: "New workflow" });
+    await form.getByLabel("Name").fill("Review wording");
+    await form.getByRole("button", { name: "Create workflow" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review wording");
+    await hydrated(page);
+    const splitWorkflowId = Number(new URL(page.url()).pathname.split("/").pop());
+
+    // "Split" is in the step list: two paths, 50 and 50, and nothing to say about the total
+    await addStep(page, "first", "Split");
+    const card = page.getByRole("group", { name: "Step 1: Split" });
+    await expect(card.getByLabel("Path name").nth(0)).toHaveValue("Path A");
+    await expect(card.getByLabel("Path name").nth(1)).toHaveValue("Path B");
+    await expect(card.getByLabel("Percent for Path A")).toHaveValue("50");
+    await expect(card.getByLabel("Percent for Path B")).toHaveValue("50");
+    await expect(card.getByText("Total: 100%", { exact: true })).toBeVisible();
+    await expect(card.getByText("The paths must add up to 100%.")).toHaveCount(0);
+    await expect(card.getByRole("button", { name: /^Remove this path/ })).toHaveCount(0); // two paths is the least
+    await card.getByLabel("Path name").nth(0).fill("Short email");
+    await card.getByLabel("Path name").nth(1).fill("Long email");
+
+    // a third path shares the percents out again (34, 33, 33); taking it away goes back to 50 and 50
+    await card.getByRole("button", { name: "Add a path" }).click();
+    await expect(card.getByLabel("Percent for Path C")).toHaveValue("33");
+    await expect(card.getByLabel("Percent for Short email")).toHaveValue("34");
+    await expect(card.getByText("Total: 100%", { exact: true })).toBeVisible();
+    await card.getByRole("button", { name: "Remove this path (Path C)" }).click();
+    await expect(card.getByLabel("Percent for Short email")).toHaveValue("50");
+    await expect(card.getByLabel("Path name")).toHaveCount(2);
+
+    // percents that do not add up: the card says so beside the paths, the fields are marked, and publishing says it on the card too
+    await card.getByLabel("Percent for Short email").fill("60");
+    await expect(card.getByText("Total: 110%", { exact: true })).toBeVisible();
+    await expect(card.getByRole("alert").filter({ hasText: "The paths must add up to 100%." })).toBeVisible();
+    await expect(card.getByLabel("Percent for Long email")).toHaveAttribute("aria-invalid", "true");
+    await saved(page);
+    await page.getByRole("button", { name: "Publish" }).click();
+    await expect(page.getByText("Fix 1 step before publishing.")).toBeVisible();
+    await expect(card.getByText("The paths must add up to 100%.", { exact: true })).toHaveCount(1); // said once, not twice
+    await expect(card.getByLabel("Percent for Long email")).toHaveAttribute("aria-invalid", "true");
+    await card.getByLabel("Percent for Long email").fill("40");
+    await expect(card.getByText("The paths must add up to 100%.")).toHaveCount(0);
+    await expect(card.getByLabel("Percent for Long email")).not.toHaveAttribute("aria-invalid", "true");
+    // a percent typed that cannot be one is said at the field and never reaches the draft
+    await card.getByLabel("Percent for Long email").fill("100");
+    await expect(card.getByText("Use a whole number from 1 to 99")).toBeVisible();
+    await card.getByLabel("Percent for Long email").fill("40");
+
+    // the short email's path has a step of its own
+    const shortSteps = card.getByRole("list", { name: "Steps of Short email" });
+    await shortSteps.getByRole("button", { name: /^Add a step here/ }).last().click();
+    await page.getByLabel(/^Step to add/).selectOption({ label: "Create a task" });
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByRole("group", { name: /Create a task/ }).getByLabel("Task", { exact: true }).fill("Follow up on the short email");
+    await saved(page);
+    await page.getByRole("button", { name: "Publish" }).click();
+    await expect(page.getByText("Published version 1")).toBeVisible();
+    const splitStep = ((await card.getAttribute("id")) ?? "").replace(/^step-/, ""); // the step's id
+
+    // the runs of the last 30 days that took each path (a test run is not one of them)
+    await seedSplitLines(splitWorkflowId, [3, 2]);
+    await page.reload();
+    await hydrated(page);
+    const again = page.getByRole("group", { name: "Step 1: Split" });
+    await expect(again.getByText("Short email (60%): 3 · Long email (40%): 2 in the last 30 days", { exact: true })).toBeVisible();
+    await expect(again.getByText(/^Reached 5 · Held 0 · Failed 0/)).toBeVisible();
+
+    // a test run takes the path the contact would really take: the same draw as a live run's
+    const panel = page.getByRole("region", { name: "Test run" });
+    await panel.getByLabel("Contact", { exact: true }).fill("Wen");
+    await panel.getByRole("button", { name: "Find" }).click();
+    await expect(panel.getByRole("radio", { name: /Wendy Tester/ })).toBeChecked();
+    await panel.getByRole("button", { name: "Run test" }).click();
+    const path = splitPath([60, 40], splitSeed(splitWorkflowId, splitStep, "contact", wendyId));
+    await expect(panel.getByRole("listitem").first()).toHaveText(`Would take ${path === 0 ? "Short email (60%)" : "Long email (40%)"}: this contact always takes this path`);
+    await expect(panel.getByRole("listitem")).toHaveCount(path === 0 ? 3 : 2); // the short email's task, then the end
+    await expect(panel.getByText("Nothing was sent or changed.")).toBeVisible();
+
+    // words, never codes; a phone fits it; axe is clean
+    const text = (await again.innerText()).replace(/\{\{[^}]*\}\}/g, "");
+    expect(text).not.toMatch(/[a-z]+_[a-z_]+|[a-z]+\.[a-z_]+|[A-Z]{2,}_[A-Z_]+/);
     await page.setViewportSize({ width: 375, height: 812 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await axe(page);

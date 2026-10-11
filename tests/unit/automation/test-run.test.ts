@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import type { PlaceholderContext } from "@/lib/automation/placeholders";
 import type { BranchWhen, ConditionFacts } from "@/lib/automation/conditions";
+import { splitPath, splitSeed } from "@/lib/automation/split";
 import { type GateDecision, simulateRun, type TestLookups } from "@/lib/automation/test-run";
 
 // Sunday 2026-10-11 15:00 UTC, 10:00 AM in Chicago
@@ -45,6 +46,7 @@ function lookups(over: Partial<TestLookups> = {}): TestLookups {
     facts: facts(),
     gate: vi.fn(async () => send),
     closedUntil: vi.fn(async () => null),
+    subject: { workflowId: 7, type: "contact", id: 42 }, // in slot 42 of the split n_split1 below
     context,
     zone: "America/Chicago",
     now: NOW,
@@ -84,6 +86,52 @@ test("a branch is chosen from the contact's data and the other is skipped", asyn
   const no = await simulateRun(flow, lookups());
   expect(no.map((s) => s.nodeId)).toEqual(["n_branch01", "n_other001", "n_after001", ""]);
   expect(no[0]).toMatchObject({ text: "No path matches: goes to Otherwise", detail: { branch: "else" } });
+});
+
+// Task 75: the test shows the path the executor would really take for this contact (split.ts: a hash of the workflow, step and record)
+const splitFlow = (percents: number[]) =>
+  def([
+    { id: "n_split1", type: "split", paths: percents.map((percent, i) => ({ label: `Path ${"ABC"[i]}`, percent, nodes: i < 2 ? [task(`n_path${i}000`, `Task ${"ABC"[i]}`)] : [] })) },
+    task("n_after001", "After"),
+  ]);
+
+test("a split shows the path this contact always takes", async () => {
+  const flow = splitFlow([50, 50]);
+  const steps = await simulateRun(flow, lookups()); // contact 42 is in slot 42: the first path at 50/50
+  expect(steps.map((s) => [s.nodeId, s.kind, s.text])).toEqual([
+    ["n_split1", "branch", "Would take Path A (50%): this contact always takes this path"],
+    ["n_path0000", "step_done", 'Would create the task "Task A"'],
+    ["n_after001", "step_done", 'Would create the task "After"'],
+    ["", "completed", "The run would end here."],
+  ]);
+  expect(steps[0]!.detail).toEqual({ branch: 0 });
+  // another contact, in slot 61, takes the other path; the same contact takes the same one every time
+  const other = await simulateRun(flow, lookups({ subject: { workflowId: 7, type: "contact", id: 43 } }));
+  expect(other.map((s) => s.nodeId)).toEqual(["n_split1", "n_path1000", "n_after001", ""]);
+  expect(other[0]).toMatchObject({ text: "Would take Path B (50%): this contact always takes this path", detail: { branch: 1 } });
+  expect(await simulateRun(flow, lookups())).toEqual(steps);
+});
+
+test("the test takes the path the executor takes, whatever the shares are", async () => {
+  for (const percents of [[50, 50], [70, 30], [1, 99], [34, 33, 33]]) {
+    for (let id = 1; id <= 40; id++) {
+      const steps = await simulateRun(splitFlow(percents), lookups({ subject: { workflowId: 7, type: "contact", id } }));
+      expect(steps[0]!.detail, `${percents} contact ${id}`).toEqual({ branch: splitPath(percents, splitSeed(7, "n_split1", "contact", id)) });
+    }
+  }
+});
+
+test("a split path with no steps goes straight on, and a deal draws on its own", async () => {
+  const flow = splitFlow([34, 33, 33]);
+  // contact 45 is in slot 99: the third path, which has no steps
+  const steps = await simulateRun(flow, lookups({ subject: { workflowId: 7, type: "contact", id: 45 } }));
+  expect(steps.map((s) => [s.nodeId, s.text])).toEqual([
+    ["n_split1", "Would take Path C (33%): this contact always takes this path"],
+    ["n_after001", 'Would create the task "After"'],
+    ["", "The run would end here."],
+  ]);
+  const deal = await simulateRun(flow, lookups({ subject: { workflowId: 7, type: "opportunity", id: 45 } }));
+  expect(deal[0]!.detail).toEqual({ branch: splitPath([34, 33, 33], splitSeed(7, "n_split1", "opportunity", 45)) });
 });
 
 test("messages render with real data; a missing value is shown as the step's failure", async () => {

@@ -6,6 +6,7 @@ import { type SegmentFilter, segmentFilterSchema } from "@/lib/segments/schema";
 import { actionSpec, triggerSpec } from "./catalog";
 import { type BranchWhen, branchWhenSchema } from "./conditions";
 import { SUBJECT_TYPES, type SubjectType } from "./registry";
+import { SPLIT_PATHS } from "./split";
 
 // Spec section 3 and the amendments [A].
 export const LIMITS = { steps: 100, branches: 10, depth: 5, goals: 5, triggers: 10, waitDefaultDays: 90, waitMaxDays: 365, gotoDefault: 3, gotoMax: 20 } as const;
@@ -35,6 +36,9 @@ export type WorkflowNode =
   | { id: string; type: "action"; kind: string; params: unknown; on_fail?: OnFail; purpose?: "marketing" | "transactional"; content_class?: ContentClass; send_anyway?: boolean }
   | { id: string; type: "wait"; wait: Wait; max_days: number; if_passed?: "continue" | "skip" | "exit" }
   | { id: string; type: "if_else"; branches: { label: string; when: BranchWhen; nodes: WorkflowNode[] }[]; else: WorkflowNode[] } // when: Task 73's sets
+  // Task 75: the A/B split. A contact takes one path, by a hash of the workflow, step and contact (split.ts); the percents add up to 100
+  // (a publish check, SPLIT_TOTAL, so a draft that is part way there still saves). At most SPLIT_PATHS.max paths, below LIMITS.branches.
+  | { id: string; type: "split"; paths: { label: string; percent: number; nodes: WorkflowNode[] }[] }
   | { id: string; type: "go_to"; target: string; max: number }
   | { id: string; type: "exit" }
   | { id: string; type: "approval"; approver: { role: "owner_or_admin" } | { user_id: string }; reviews: string[]; timeout_hours: number; on_timeout: WorkflowNode[] };
@@ -79,6 +83,8 @@ const onFailSchema: z.ZodType<OnFail> = z.discriminatedUnion("mode", [
 ]);
 
 const maxMinutes = LIMITS.waitMaxDays * 24 * 60;
+const PATH_NAME_MAX = 40;
+const PERCENT_WORDS = "Use a whole percent from 1 to 99";
 /** A time of day, "HH:MM" (a recurring wait's `at`; the builder's time field). */
 export const TIME_OF_DAY = /^([01]\d|2[0-3]):[0-5]\d$/;
 // A list of days, each once. An empty list saves as a draft (the card's days are not ticked yet); strict mode refuses it.
@@ -168,6 +174,22 @@ const nodeSchema: z.ZodType<WorkflowNode> = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     id: nodeId,
+    type: z.literal("split"),
+    paths: z
+      .array(
+        z.strictObject({
+          label: z.string().max(PATH_NAME_MAX, `A path name can have at most ${PATH_NAME_MAX} characters`).refine((label) => label.trim() !== "", "Name each path"),
+          percent: z.number(PERCENT_WORDS).int(PERCENT_WORDS).min(1, PERCENT_WORDS).max(99, PERCENT_WORDS),
+          get nodes(): z.ZodType<WorkflowNode[]> {
+            return nodeList();
+          },
+        }),
+      )
+      .min(SPLIT_PATHS.min, `A split needs at least ${SPLIT_PATHS.min} paths`)
+      .max(SPLIT_PATHS.max, `A split can have at most ${SPLIT_PATHS.max} paths`),
+  }),
+  z.strictObject({
+    id: nodeId,
     type: z.literal("go_to"),
     target: z.string(),
     max: z.number().int().min(1, "Go back at least once").max(LIMITS.gotoMax, `Go back at most ${LIMITS.gotoMax} times`).default(LIMITS.gotoDefault),
@@ -217,6 +239,8 @@ export const childLists = (node: WorkflowNode): [string, WorkflowNode[]][] => {
       return node.wait.kind === "event" || node.wait.kind === "conditions" ? [[".wait.on_timeout", node.wait.on_timeout]] : [];
     case "if_else":
       return [...node.branches.map((branch, i): [string, WorkflowNode[]] => [`.branches[${i}].nodes`, branch.nodes]), [".else", node.else]];
+    case "split":
+      return node.paths.map((path, i): [string, WorkflowNode[]] => [`.paths[${i}].nodes`, path.nodes]);
     case "approval":
       return [[".on_timeout", node.on_timeout]];
     default:

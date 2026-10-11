@@ -2144,6 +2144,11 @@ isOneToOne: false
 "workflow_set_enabled":
 { Args: { "p_enabled": boolean,"p_workflow_id": number }; Returns: undefined
                            },
+"workflow_split_counts":
+{ Args: { "p_node_id": string,"p_workflow_id": number }; Returns: {
+              "path": number,"runs": number
+            }[]
+                           },
 "workflow_step_counts":
 { Args: { "p_workflow_id": number }; Returns: {
               "failed": number,"held": number,"node_id": string,"reached": number

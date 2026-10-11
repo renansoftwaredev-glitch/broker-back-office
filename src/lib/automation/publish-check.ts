@@ -8,6 +8,7 @@ import { type Condition, type ConditionOp, knownField } from "./conditions";
 import { childLists, GOAL_EVENTS, type PublishError, type WorkflowDefinition, type WorkflowNode, walkNodes } from "./definition";
 import { PLACEHOLDERS, placeholderFamily, placeholderKeys, strayBraces } from "./placeholders";
 import { SUBJECT_TYPES, type SubjectType } from "./registry";
+import { SPLIT_TOTAL_WORDS } from "./split";
 
 const VALUE_OPS: ConditionOp[] = ["eq", "neq", "contains", "gte", "lte"];
 
@@ -103,6 +104,8 @@ export function publishErrors(def: WorkflowDefinition): PublishError[] {
       if (target === undefined || target >= (order.get(node.id) ?? 0)) add(node.id, "GOTO_TARGET", "Go back to an earlier step.");
     } else if (node.type === "if_else") {
       checkConditions(node, node.branches.flatMap((branch) => branch.when.any.flatMap((set) => set.all)));
+    } else if (node.type === "split") {
+      if (node.paths.reduce((sum, path) => sum + path.percent, 0) !== 100) add(node.id, "SPLIT_TOTAL", SPLIT_TOTAL_WORDS);
     } else if (node.type === "approval") {
       if (walkNodes({ nodes: node.on_timeout }).some((inner) => inner.node.type === "action" && actionSpec(inner.node.kind)?.sends)) add(node.id, "APPROVAL_TIMEOUT_SENDS", "A timed-out approval never sends.");
     } else if (node.type === "action") {

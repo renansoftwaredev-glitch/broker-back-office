@@ -9,6 +9,7 @@ import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "@/lib/au
 import { ProviderError } from "@/lib/automation/errors";
 import { EXECUTORS } from "@/lib/automation/executors";
 import { defineAction } from "@/lib/automation/registry";
+import { splitPath, splitSeed } from "@/lib/automation/split";
 import type { SafePost } from "@/lib/automation/net";
 import type { Json, TablesInsert } from "@/lib/database.types";
 import { Fixture, localAdmin, type Member, ok } from "./db";
@@ -863,4 +864,153 @@ test("no log line carries the token, the phone or a body", async () => {
   // a thrown error from a send is an outcome nobody knows: never sent again, and the run goes on
   expect(ok(await admin.from("messages").select("status").eq("client_id", c.id).single(), "read the message").status).toBe("unknown");
   expect((await runOf(workflowId)).status).toBe("completed");
+});
+
+// ---- Task 75: the A/B split. The path is a hash of the workflow, the step and the contact (split.ts), decided once through engine_apply.
+
+const SPLIT_ID = "n_split001";
+const splitOf = (paths: [string, number, WorkflowNode[]][]): WorkflowNode => ({ id: SPLIT_ID, type: "split", paths: paths.map(([label, percent, nodes]) => ({ label, percent, nodes })) });
+const goTag: WorkflowTrigger = { id: "t_gotag001", kind: "contact.tag_added", params: { tag: "go" } };
+// the path number the executor must take for a contact of this workflow
+const pathOf = (percents: number[], workflowId: number, contactId: number, nodeId = SPLIT_ID) => splitPath(percents, splitSeed(workflowId, nodeId, "contact", contactId));
+async function contacts(clientId: number, count: number, extra: Partial<TablesInsert<"contacts">> = {}): Promise<number[]> {
+  return ok(await admin.from("contacts").insert(Array.from({ length: count }, (_, i) => ({ client_id: clientId, first_name: `C${i}`, ...extra }))).select("id").order("id"), "make contacts").map((row) => row.id);
+}
+async function branchLines(workflowId: number) {
+  const lines = ok(await admin.from("enrollment_events").select("enrollment_id, node_id, version, detail, test").eq("workflow_id", workflowId).eq("kind", "branch").order("id"), "read the branch lines");
+  const runs = ok(await admin.from("enrollments").select("id, contact_id").eq("workflow_id", workflowId), "read the runs");
+  return lines.map((line) => ({ ...line, contactId: runs.find((run) => run.id === line.enrollment_id)!.contact_id! }));
+}
+
+test("a split sends each contact down one path, records it, and a returning contact keeps its path", async () => {
+  const c = await client("Split");
+  const { workflowId } = await publishWorkflow(
+    fx,
+    c,
+    flow([goTag], [splitOf([["Path A", 50, [tag("n_patha001", "path_a")]], ["Path B", 50, [tag("n_pathb001", "path_b")]]]), tag("n_after001", "done")]),
+  );
+  const ids = await contacts(c.id, 20, { tags: ["go"] });
+  await tick();
+
+  // every contact took the path its hash gives, ran that path's step and the step after the split, and no other path's
+  const expected = new Map(ids.map((id) => [id, pathOf([50, 50], workflowId, id)]));
+  expect(new Set(expected.values())).toEqual(new Set([0, 1])); // 20 contacts use both paths
+  for (const id of ids) {
+    const tags = (await contactRow(id)).tags;
+    expect(tags, `contact ${id}`).toEqual(["go", expected.get(id) === 0 ? "path_a" : "path_b", "done"]);
+  }
+  const runs = ok(await admin.from("enrollments").select("status").eq("workflow_id", workflowId), "read the runs");
+  expect(runs.map((run) => run.status)).toEqual(Array(20).fill("completed"));
+
+  // one branch line per run, at the split, saying it was a split and which path
+  const first = await branchLines(workflowId);
+  expect(first).toHaveLength(20);
+  for (const line of first) expect([line.node_id, line.version, line.test, line.detail], `contact ${line.contactId}`).toEqual([SPLIT_ID, 1, false, { branch: expected.get(line.contactId), split: true }]);
+
+  // a second tick adds nothing: each split was decided once
+  await tick();
+  expect(await branchLines(workflowId)).toHaveLength(20);
+
+  // the counts per path (the card's numbers) are the runs that took each, read as a member through row-level security
+  const counts = ok(await owner.client.rpc("workflow_split_counts", { p_workflow_id: workflowId, p_node_id: SPLIT_ID }), "read the split counts");
+  const tally = (path: number) => ids.filter((id) => expected.get(id) === path).length;
+  expect(counts.sort((a, b) => a.path - b.path)).toEqual([{ path: 0, runs: tally(0) }, { path: 1, runs: tally(1) }]);
+  // a member who reaches no client sees none
+  const stranger = await fx.member("staff");
+  expect(ok(await stranger.client.rpc("workflow_split_counts", { p_workflow_id: workflowId, p_node_id: SPLIT_ID }), "read as a stranger")).toEqual([]);
+
+  // six of them come back (the tag goes and is added again): a new run each, the same path as before
+  const back = ids.slice(0, 6);
+  for (const id of back) {
+    const tags = (await contactRow(id)).tags.filter((t) => t !== "go");
+    ok(await admin.from("contacts").update({ tags }).eq("id", id).select("id"), "remove the tag");
+    ok(await admin.from("contacts").update({ tags: [...tags, "go"] }).eq("id", id).select("id"), "add the tag again");
+  }
+  await tick();
+  const all = await branchLines(workflowId);
+  expect(all).toHaveLength(26);
+  for (const id of back) {
+    const mine = all.filter((line) => line.contactId === id);
+    expect(mine.map((line) => line.enrollment_id).length, `contact ${id}`).toBe(2);
+    expect(new Set(mine.map((line) => line.enrollment_id)).size).toBe(2); // two runs
+    expect(mine.map((line) => (line.detail as { branch: number }).branch)).toEqual([expected.get(id), expected.get(id)]);
+    expect((await contactRow(id)).tags.filter((t) => t.startsWith("path_"))).toEqual([expected.get(id) === 0 ? "path_a" : "path_b"]); // never the other side
+  }
+});
+
+test("a run moved onto a split whose paths changed takes the path the new shape gives, and its history says which", async () => {
+  const c = await client("Split moved");
+  const v1 = flow([goTag], [pause("n_wait01", 60), splitOf([["Path A", 50, [tag("n_patha001", "path_a")]], ["Path B", 50, [tag("n_pathb001", "path_b")]]])]);
+  const { workflowId } = await publishWorkflow(fx, c, v1);
+  const ids = await contacts(c.id, 20, { tags: ["go"] });
+  await tick(); // every run waits at n_wait01, before the split
+  // version 2: three paths with other shares, the same step id
+  const shares = [10, 10, 80];
+  const v2 = await publishVersion(
+    fx,
+    c,
+    workflowId,
+    flow([goTag], [pause("n_wait01", 60), splitOf([["Small A", 10, [tag("n_patha001", "path_a")]], ["Small B", 10, [tag("n_pathb001", "path_b")]], ["Everyone else", 80, [tag("n_pathc001", "path_c")]]])]),
+    2,
+  );
+  expect(ok(await owner.client.rpc("workflow_move_runs", { p_workflow_id: workflowId, p_apply: true }), "move the runs")).toBe(20);
+  for (const run of ok(await admin.from("enrollments").select("id").eq("workflow_id", workflowId), "read the runs")) await makeDue(run.id);
+  await tick({ now: later(61) });
+
+  const lines = await branchLines(workflowId);
+  expect(lines).toHaveLength(20);
+  for (const id of ids) {
+    const index = pathOf(shares, workflowId, id);
+    const line = lines.find((l) => l.contactId === id)!;
+    // the new shape's path, in range, written under version 2
+    expect([line.version, line.detail], `contact ${id}`).toEqual([2, { branch: index, split: true }]);
+    expect((await contactRow(id)).tags, `contact ${id}`).toEqual(["go", ["path_a", "path_b", "path_c"][index]]);
+  }
+  // all three paths are in use by these contacts, and all runs ended on the new version
+  expect(new Set(ids.map((id) => pathOf(shares, workflowId, id))).size).toBeGreaterThan(1);
+  const runs = ok(await admin.from("enrollments").select("status, version_id").eq("workflow_id", workflowId), "read the runs");
+  expect(runs.every((run) => run.status === "completed" && run.version_id === v2)).toBe(true);
+});
+
+test("a split decides for a deal on the deal, and an empty path goes straight on", async () => {
+  const c = await client("Split deals");
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: c.id, key: "sales", name: "Sales" }).select("id").single(), "make a pipeline");
+  const stage = ok(await admin.from("pipeline_stages").insert({ client_id: c.id, pipeline_id: pipeline.id, key: "new", name: "New" }).select("id").single(), "make a stage");
+  const stageEntered: WorkflowTrigger = { id: "t_stage001", kind: "opportunity.stage_entered", params: { pipeline_key: "sales" } };
+  // path B is empty: the run goes straight to the step after the split
+  const { workflowId } = await publishWorkflow(fx, c, flow([stageEntered], [splitOf([["Path A", 50, [tag("n_patha001", "path_a")]], ["Path B", 50, []]]), tag("n_after001", "done")], { settings: { subject: "opportunity" } }));
+  const buyers = await contacts(c.id, 12);
+  const deals = ok(
+    await admin
+      .from("opportunities")
+      .insert(buyers.map((buyer, i) => ({ client_id: c.id, pipeline_id: pipeline.id, stage_id: stage.id, contact_id: buyer, name: `Deal ${i}` })))
+      .select("id")
+      .order("id"),
+    "make the deals",
+  );
+  await tick();
+  const runs = ok(await admin.from("enrollments").select("id, subject_type, subject_id, status").eq("workflow_id", workflowId), "read the runs");
+  expect(runs).toHaveLength(12);
+  expect(runs.every((run) => run.subject_type === "opportunity" && run.status === "completed")).toBe(true);
+  const lines = ok(await admin.from("enrollment_events").select("enrollment_id, detail").eq("workflow_id", workflowId).eq("kind", "branch"), "read the lines");
+  for (const deal of deals) {
+    const run = runs.find((r) => r.subject_id === deal.id)!;
+    expect(lines.find((l) => l.enrollment_id === run.id)?.detail, `deal ${deal.id}`).toEqual({ branch: splitPath([50, 50], splitSeed(workflowId, SPLIT_ID, "opportunity", deal.id)), split: true });
+  }
+  // each buyer carries path A's tag only if their deal took it, and "done" from the step after the split whichever path (the empty one too)
+  expect(new Set(deals.map((deal) => splitPath([50, 50], splitSeed(workflowId, SPLIT_ID, "opportunity", deal.id)))).size).toBe(2);
+  for (const [i, deal] of deals.entries()) {
+    const toA = splitPath([50, 50], splitSeed(workflowId, SPLIT_ID, "opportunity", deal.id)) === 0;
+    expect((await contactRow(buyers[i]!)).tags, `deal ${deal.id}`).toEqual(toA ? ["path_a", "done"] : ["done"]);
+  }
+});
+
+test("a version whose split does not add up to 100 is not run", async () => {
+  const c = await client("Split short");
+  const { workflowId } = await publishWorkflow(fx, c, flow([created], [splitOf([["Path A", 60, [tag("n_patha001", "path_a")]], ["Path B", 30, [tag("n_pathb001", "path_b")]]])]));
+  const contactId = await contact(c.id);
+  await tick();
+  expect([(await runOf(workflowId)).status, (await runOf(workflowId)).error_code]).toEqual(["failed", "INVALID_DEFINITION"]);
+  expect((await contactRow(contactId)).tags).toEqual([]);
+  expect(await branchLines(workflowId)).toEqual([]);
 });

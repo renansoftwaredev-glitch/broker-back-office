@@ -54,7 +54,7 @@ export function WorkflowBuilder({ clientId, data }: { clientId: number; data: Da
 
 function Editor({ clientId, data, initial }: { clientId: number; data: Data; initial: WorkflowDefinition }) {
   const router = useRouter();
-  const { workflow, canManage, options, counts, client } = data;
+  const { workflow, canManage, options, counts, splits, client } = data;
   const [name, setName] = useState(workflow.name);
   const [def, setDef] = useState(initial);
   const [revision, setRevision] = useState(0); // a restored draft redraws every card (fields keep what is typed)
@@ -93,6 +93,7 @@ function Editor({ clientId, data, initial }: { clientId: number; data: Data; ini
     statusOnly: client.statusOnly,
     timezone: client.timezone,
     counts,
+    splits,
     errors,
     insert(list, index, node) {
       setNodes((nodes) => editList(nodes, list, (items) => [...items.slice(0, index), node, ...items.slice(index)]));

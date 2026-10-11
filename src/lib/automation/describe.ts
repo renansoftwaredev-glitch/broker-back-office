@@ -115,6 +115,7 @@ export const REASON_TEXT: Record<string, string> = {
   UNKNOWN_FIELD: "a condition uses a field that does not exist",
   UNKNOWN_TRIGGER: "a condition names a trigger the workflow no longer has",
   CONDITION_EMPTY: "a condition has no value",
+  SPLIT_TOTAL: "a split's paths do not add up to 100%",
 };
 
 // A reason in words, codes the engine builds from parts included: DB_<state> or a bare SQLSTATE (EN43), <PROVIDER>_TIMEOUT,
@@ -141,6 +142,13 @@ export function failureTitle(spec: Pick<ActionSpec, "label">, code: string, deta
 
 // ---------------------------------------------------------------- names
 
+/** A length of time in the largest whole unit: "1 day", "2 hours", "90 minutes". (Here, not in the test run, so the builder's bundle does
+ *  not carry the test run and the code it reads.) */
+export const duration = (minutes: number): string => {
+  const [n, unit] = minutes % 1_440 === 0 ? [minutes / 1_440, "day"] : minutes % 60 === 0 ? [minutes / 60, "hour"] : [minutes, "minute"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+};
+
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
 const paramsOf = (params: unknown): Record<string, unknown> => (typeof params === "object" && params !== null ? (params as Record<string, unknown>) : {});
 
@@ -153,6 +161,8 @@ export function stepLabel(node: WorkflowNode): string {
       return "Wait";
     case "if_else":
       return "If/else";
+    case "split":
+      return "Split";
     case "go_to":
       return "Go back to an earlier step";
     case "exit":
@@ -335,7 +345,8 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
     case "branch": {
       if (detail.branch === "else") return "No path matched: took Otherwise";
       const index = typeof detail.branch === "number" ? detail.branch : 0;
-      return `Took ${e.node_id && ctx.branchLabel ? `«${ctx.branchLabel(e.node_id, index)}»` : `path ${index + 1}`}`;
+      const path = e.node_id && ctx.branchLabel ? `«${ctx.branchLabel(e.node_id, index)}»` : `path ${index + 1}`;
+      return detail.split === true ? `Split: took ${path}` : `Took ${path}`; // an A/B split's line says so (Task 75)
     }
     case "waiting": {
       const when = atTime(detail.until, ctx.zone, e.created_at, ctx.zoneOf);

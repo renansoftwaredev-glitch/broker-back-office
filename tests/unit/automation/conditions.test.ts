@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { type BranchWhen, branchWhenSchema, type Condition, type ConditionFacts, conditionLabel, describeWhen, matchesWhen, opWords } from "@/lib/automation/conditions";
+import { type BranchWhen, branchWhenSchema, type Condition, type ConditionFacts, conditionLabel, describeWhen, matchesWhen, opWords, readsLatestDeal } from "@/lib/automation/conditions";
 
 // Sunday 2026-10-11 15:00 UTC (10:00 AM in Chicago)
 const NOW = Date.parse("2026-10-11T15:00:00Z");
@@ -214,4 +214,17 @@ test("describeWhen words every operator, and names choices the way the owner see
   expect(describeWhen(when([{ field: "deal.custom.size", op: "gte", value: 3 }, { field: "contact.custom.gone", op: "eq", value: "x" }]), custom)).toBe(
     "Deal size is at least 3 and a field that no longer exists is x",
   );
+});
+
+// EN71 explains which deal a contact workflow's deal conditions read. A deal workflow reads its own deal, and a whole-business run has no
+// contact, so there is no latest deal to explain (Task 74 re-review).
+test("the line about the contact's latest deal shows only for a workflow that reads one", () => {
+  const onDeal: BranchWhen = { any: [{ all: [{ field: "contact.tags", op: "contains", value: "vip" }] }, { all: [{ field: "deal.status", op: "eq", value: "won" }] }] };
+  const onContact: BranchWhen = { any: [{ all: [{ field: "contact.tags", op: "contains", value: "vip" }] }] };
+  expect(readsLatestDeal("contact", onDeal)).toBe(true);
+  for (const subject of ["invoice", "appointment"] as const) expect(readsLatestDeal(subject, onDeal), subject).toBe(true);
+  expect(readsLatestDeal("opportunity", onDeal)).toBe(false);
+  expect(readsLatestDeal("client", onDeal)).toBe(false);
+  expect(readsLatestDeal("contact", onContact)).toBe(false);
+  expect(readsLatestDeal("contact", { any: [] })).toBe(false);
 });

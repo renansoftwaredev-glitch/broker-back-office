@@ -10,9 +10,10 @@ import { actionSpec } from "./catalog";
 import { type ConditionFacts, matchesWhen } from "./conditions";
 import { clientCopyProblem, contentCheck } from "./content";
 import { findNode, firstNodeId, nextNodeId, type WorkflowDefinition, type WorkflowNode } from "./definition";
-import { failureTitle, reasonText, recurringWords } from "./describe";
+import { duration, failureTitle, reasonText, recurringWords } from "./describe";
 import { type PlaceholderContext, renderText } from "./placeholders";
 import type { ActionSpec } from "./registry";
+import { splitPath, splitSeed } from "./split";
 
 /** What private.send_gate answers (send_gate_preview). */
 export type GateDecision = { decision: "send" | "hold" | "block"; reason?: string; until?: string; fallback?: "email" | "task" | "none"; first_sms?: boolean };
@@ -32,6 +33,7 @@ export type TestStep = {
 
 export type TestLookups = {
   facts: ConditionFacts; // what the branches read (Task 73), as loadFacts reads it for the executor; a test run has no trigger
+  subject: { workflowId: number; type: string; id: number }; // the record a live run would be for (its subject_type and subject_id): a split draws on it
   gate(channel: "sms" | "email", purpose: string, sendAnyway: boolean, contentClass: ContentClass | null, at: Date): Promise<GateDecision>;
   closedUntil(at: Date): Promise<Date | null>;
   context: PlaceholderContext;
@@ -71,11 +73,6 @@ const EVENT_WORDS: Record<string, string> = {
 
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 const iso = (ms: number) => new Date(ms).toISOString();
-
-export const duration = (minutes: number): string => {
-  const [n, unit] = minutes % 1_440 === 0 ? [minutes / 1_440, "day"] : minutes % 60 === 0 ? [minutes / 60, "hour"] : [minutes, "minute"];
-  return `${n} ${unit}${n === 1 ? "" : "s"}`;
-};
 
 // "Tue 9:00 AM America/Chicago", with the date when it is more than 6 days after `from`.
 function when(ms: number, zone: string, from: number): string {
@@ -349,6 +346,16 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
         const said = branch ? `Path «${branch.label.trim() || `Path ${index + 1}`}» matches` : "No path matches: goes to Otherwise";
         steps.push({ nodeId: node.id, kind: "branch", detail: { branch: index >= 0 ? index : "else" }, text: byTrigger ? `${said}. No trigger in a test run.` : said });
         next = (branch ? branch.nodes : node.else)[0]?.id ?? nextNodeId(def, node.id);
+        break;
+      }
+      case "split": {
+        // the executor's own draw (step.ts): a hash of the workflow, the step and the record, so this contact takes the path a live run would
+        const { workflowId, type, id } = lookups.subject;
+        const index = splitPath(node.paths.map((p) => p.percent), splitSeed(workflowId, node.id, type, id));
+        const path = node.paths[index];
+        const said = `${path?.label.trim() || `Path ${index + 1}`} (${path?.percent ?? 0}%)`;
+        steps.push({ nodeId: node.id, kind: "branch", detail: { branch: index }, text: `Would take ${said}: this contact always takes this path` });
+        next = path?.nodes[0]?.id ?? nextNodeId(def, node.id);
         break;
       }
       case "go_to": {

@@ -122,6 +122,16 @@ export async function loadWorkflows(clientId: number): Promise<WorkflowRow[]> {
 
 export type StepCounts = Record<string, { reached: number; held: number; failed: number }>;
 
+/** The runs that took each path of an A/B split (Task 75) over the last 30 days, by the path's number: [52, 48] for two paths; 0 for a
+ *  path no run took. One grouped query (workflow_split_counts), through the member's row-level security, test runs left out. */
+export async function splitCounts(workflowId: number, nodeId: string): Promise<number[]> {
+  const supabase = await createServerSupabase();
+  const found = rows(await supabase.rpc("workflow_split_counts", { p_workflow_id: workflowId, p_node_id: nodeId }), "load the split counts");
+  const counts: number[] = [];
+  for (const { path, runs } of found) counts[path] = runs;
+  return Array.from(counts, (runs) => runs ?? 0); // a path no run took is a gap until here
+}
+
 export type BuilderOptions = {
   pipelines: { key: string; name: string; stages: { key: string; name: string }[] }[];
   fields: { object: string; key: string; label: string; type: string; options: unknown }[]; // type and options: Task 73's conditions
@@ -157,6 +167,10 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
   ]);
   const versions = rows(versionRows, "load the versions");
   const stages = rows(stageRows, "load the stages");
+  // each split of the draft: the runs per path (the card shows them beside the shares)
+  const draft = draftOf(workflow.draft);
+  const splitIds = draft ? walkNodes(draft).flatMap(({ node }) => (node.type === "split" ? [node.id] : [])) : [];
+  const splits = Object.fromEntries(await Promise.all(splitIds.map(async (id) => [id, await splitCounts(workflowId, id)] as const)));
   const current = versions.find((v) => v.id === workflow.current_version_id) ?? null;
   // a preview count only (nothing moves); staff may not move runs, so they are not asked
   const olderRuns =
@@ -175,6 +189,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
   return {
     workflow: { id: workflow.id, name: workflow.name, draft: workflow.draft as unknown, updatedAt: workflow.updated_at, enabled: workflow.enabled, currentVersion: current?.version ?? null },
     versions: versions.map((v) => ({ version: v.version, publishedAt: formatDateTime(v.published_at, client.timezone) })),
+    splits,
     counts: Object.fromEntries(rows(countRows, "load the step counts").map((c) => [c.node_id, { reached: c.reached, held: c.held, failed: c.failed }])) as StepCounts,
     canManage: powers.admin,
     olderRuns,
@@ -242,7 +257,7 @@ function stepNames(def: WorkflowDefinition | null) {
     },
     branch(id: string, index: number): string {
       const node = list[find(id)];
-      return (node?.type === "if_else" ? node.branches[index]?.label.trim() : "") || `Path ${index + 1}`;
+      return (node?.type === "if_else" ? node.branches[index]?.label.trim() : node?.type === "split" ? node.paths[index]?.label.trim() : "") || `Path ${index + 1}`;
     },
   };
 }

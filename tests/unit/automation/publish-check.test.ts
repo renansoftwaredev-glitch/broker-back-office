@@ -48,6 +48,12 @@ const ifElse = (id: string, branches: WorkflowNode[][], elseNodes: WorkflowNode[
   branches: branches.map((nodes, i) => ({ label: `Branch ${i + 1}`, when, nodes })),
   else: elseNodes,
 });
+// An A/B split: one path per share, each with the steps given for it (none by default)
+const split = (id: string, percents: number[], steps: WorkflowNode[][] = []): WorkflowNode => ({
+  id,
+  type: "split",
+  paths: percents.map((percent, i) => ({ label: `Path ${String.fromCharCode(65 + i)}`, percent, nodes: steps[i] ?? [] })),
+});
 const condition = (field: string, op: Condition["op"], value?: string | number): BranchWhen => ({ any: [{ all: [{ field, op, ...(value === undefined ? {} : { value }) }] }] });
 const conditionWait = (id: string, when: BranchWhen): WorkflowNode => ({ id, type: "wait", wait: { kind: "conditions", when, recheck_minutes: 60, on_timeout: [] }, max_days: 30 });
 const trigger = (id: string, kind: string, params: unknown = {}) => ({ id, kind, params });
@@ -270,6 +276,13 @@ const PUBLISH_CASES: [string, WorkflowDefinition, Expected][] = [
     def([task("n_task001")], { triggers: [trigger("t_new0001", "contact.created"), trigger("t_done0001", "task.completed")], settings: settings("opportunity") }),
     one("t_new0001", "SUBJECT_MISMATCH"),
   ],
+  // SPLIT_TOTAL (Task 75): a split's paths add up to exactly 100
+  ["SPLIT_TOTAL: 60 and 30", def([split("n_split01", [60, 30])]), one("n_split01", "SPLIT_TOTAL")],
+  ["SPLIT_TOTAL: 60 and 60", def([split("n_split01", [60, 60])]), one("n_split01", "SPLIT_TOTAL")],
+  ["SPLIT_TOTAL: three paths of 30", def([split("n_split01", [30, 30, 30])]), one("n_split01", "SPLIT_TOTAL")],
+  ["SPLIT_TOTAL: 99 and 2", def([split("n_split01", [99, 2])]), one("n_split01", "SPLIT_TOTAL")],
+  ["SPLIT_TOTAL: each split on its own, one inside a path of another", def([split("n_outer01", [50, 50], [[split("n_inner01", [70, 20])]])]), one("n_inner01", "SPLIT_TOTAL")],
+  ["SPLIT_TOTAL: a split inside an if/else path", def([ifElse("n_if00001", [[split("n_split01", [10, 10, 10, 10, 10])]])]), one("n_split01", "SPLIT_TOTAL")],
 ];
 
 // A local copy of the Task 17 speed-to-lead template. publishErrors does not check trigger kinds, and lead.received is registered in Task 11.
@@ -301,6 +314,12 @@ describe("publishErrors", () => {
     expect(parseDefinition(definition, "strict").ok).toBe(true),
   );
 
+  test("a split that adds up to 100 passes, in any number of paths", () => {
+    for (const percents of [[50, 50], [1, 99], [99, 1], [34, 33, 33], [25, 25, 25, 25], [20, 20, 20, 20, 20], [10, 20, 70]]) expect(publishErrors(def([split("n_split01", percents)])), `${percents}`).toEqual([]);
+    // two splits are each checked: only the one that is wrong is named
+    expect(codes(def([split("n_split01", [50, 50]), split("n_split02", [50, 40])]))).toEqual(one("n_split02", "SPLIT_TOTAL"));
+  });
+
   test("a clean template has no publish errors", () => expect(publishErrors(speedToLead)).toEqual([]));
 
   test("an empty workflow has none", () => expect(publishErrors(def([]))).toEqual([]));
@@ -318,6 +337,7 @@ describe("publishErrors", () => {
     expect(messageOf(def([ifElse("n_if00001", [[]], [], condition("deal.colour", "eq", "red"))]), "UNKNOWN_FIELD")).toBe("This condition uses a field that does not exist.");
     expect(messageOf(def([ifElse("n_if00001", [[]], [], condition("run.trigger", "eq", "t_gone01"))]), "UNKNOWN_TRIGGER")).toBe("This condition names a trigger this workflow no longer has.");
     expect(messageOf(def([ifElse("n_if00001", [[]], [], condition("contact.tags", "contains", ""))]), "CONDITION_EMPTY")).toBe("Enter a value in every condition of this step.");
+    expect(messageOf(def([split("n_split01", [60, 30])]), "SPLIT_TOTAL")).toBe("The paths must add up to 100%.");
   });
 
   test("UNKNOWN_EVENT names the event, for a wait and for a goal", () => {

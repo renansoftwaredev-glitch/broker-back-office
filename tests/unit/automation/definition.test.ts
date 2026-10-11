@@ -557,6 +557,97 @@ describe("tree helpers", () => {
   });
 });
 
+// Task 75: the A/B split. Its percentages adding up to 100 is a publish check (SPLIT_TOTAL), so a draft with 60 and 30 still saves.
+describe("split", () => {
+  const path = (percent: unknown, nodes: unknown[] = [], label: unknown = "Path") => ({ label, percent, nodes });
+  const split = (id: string, paths: unknown[]) => ({ id, type: "split", paths });
+  const messageOf = (r: ReturnType<typeof parseDefinition>) => errorsOf(r)[0]?.message;
+  const both = (nodes: unknown[]) => (["draft", "strict"] as const).map((mode) => parseDefinition(wf(nodes), mode));
+
+  test("a split needs 2 to 5 paths with whole percents from 1 to 99", () => {
+    for (const count of [2, 3, 4, 5]) for (const r of both([split("n_split01", Array.from({ length: count }, () => path(20)))])) expect(r.ok, `${count} paths`).toBe(true);
+    for (const r of both([split("n_split01", [path(99)])])) expect(messageOf(r)).toBe("A split needs at least 2 paths");
+    for (const r of both([split("n_split01", [])])) expect(messageOf(r)).toBe("A split needs at least 2 paths");
+    for (const r of both([split("n_split01", Array.from({ length: 6 }, () => path(10)))])) expect(messageOf(r)).toBe("A split can have at most 5 paths");
+    for (const percent of [1, 99, 50]) expect(both([split("n_split01", [path(percent), path(5)])]).every((r) => r.ok), `${percent}`).toBe(true);
+    for (const percent of [0, 100, -5, 50.5, "50", null, undefined, Number.NaN]) {
+      for (const r of both([split("n_split01", [path(percent), path(50)])])) {
+        expect(r.ok, `${String(percent)}`).toBe(false);
+        expect(messageOf(r), `${String(percent)}`).toBe("Use a whole percent from 1 to 99");
+      }
+    }
+  });
+
+  test("a path has a name of 1 to 40 characters", () => {
+    for (const r of both([split("n_split01", [path(50, [], "A".repeat(40)), path(50)])])) expect(r.ok).toBe(true);
+    for (const r of both([split("n_split01", [path(50, [], "A".repeat(41)), path(50)])])) expect(messageOf(r)).toBe("A path name can have at most 40 characters");
+    for (const label of ["", "   ", null, 7]) for (const r of both([split("n_split01", [path(50, [], label), path(50)])])) expect(r.ok, `${String(label)}`).toBe(false);
+    expect(messageOf(parseDefinition(wf([split("n_split01", [path(50, [], ""), path(50)])]), "draft"))).toBe("Name each path");
+  });
+
+  test("a split that does not add up to 100 still saves and parses; only publishing refuses it", () => {
+    for (const r of both([split("n_split01", [path(60), path(30)])])) expect(r.ok).toBe(true);
+  });
+
+  test("a split takes its paths and nothing else", () => {
+    expect(parseDefinition(wf([{ ...split("n_split01", [path(50), path(50)]), else: [] }]), "draft").ok).toBe(false);
+    expect(parseDefinition(wf([{ id: "n_split01", type: "split" }]), "draft").ok).toBe(false);
+    expect(parseDefinition(wf([split("n_split01", [{ ...path(50), when: { any: [] } }, path(50)])]), "draft").ok).toBe(false);
+  });
+
+  test("nextNodeId rejoins after a split", () => {
+    const r = parseDefinition(
+      wf([
+        { id: "n_first01", type: "exit" },
+        split("n_split01", [
+          path(40, [{ id: "n_aone001", type: "exit" }, { id: "n_atwo001", type: "exit" }], "A"),
+          path(30, [], "B"),
+          path(30, [{ id: "n_cone001", type: "exit" }], "C"),
+        ]),
+        { id: "n_last001", type: "exit" },
+      ]),
+      "draft",
+    );
+    if (!r.ok) throw new Error(JSON.stringify(r.errors));
+    const next = (id: string) => nextNodeId(r.def, id);
+    // a path's steps run in order, then the line goes on after the split; an empty path goes straight past it
+    expect([next("n_first01"), next("n_split01"), next("n_aone001"), next("n_atwo001"), next("n_cone001"), next("n_last001")]).toEqual(["n_split01", "n_last001", "n_atwo001", "n_last001", "n_last001", null]);
+  });
+
+  test("a path inside the last list of a split climbs out to the next step that exists", () => {
+    const r = parseDefinition(wf([split("n_outer01", [path(50, [split("n_inner01", [path(50, [{ id: "n_leaf001", type: "exit" }]), path(50)])]), path(50)]), { id: "n_after01", type: "exit" }]), "draft");
+    if (!r.ok) throw new Error(JSON.stringify(r.errors));
+    expect(nextNodeId(r.def, "n_leaf001")).toBe("n_after01");
+    expect(nextNodeId(r.def, "n_inner01")).toBe("n_after01");
+  });
+
+  test("walkNodes lists a split's steps by path, one level deeper, and findNode finds them", () => {
+    const r = parseDefinition(wf([split("n_split01", [path(50, [{ id: "n_aone001", type: "exit" }]), path(50, [{ id: "n_bone001", type: "exit" }])]), { id: "n_last001", type: "exit" }]), "draft");
+    if (!r.ok) throw new Error(JSON.stringify(r.errors));
+    expect(walkNodes(r.def).map(({ node, depth, listPath }) => [node.id, depth, listPath])).toEqual([
+      ["n_split01", 0, "nodes"],
+      ["n_aone001", 1, "nodes[0].paths[0].nodes"],
+      ["n_bone001", 1, "nodes[0].paths[1].nodes"],
+      ["n_last001", 0, "nodes"],
+    ]);
+    expect(findNode(r.def, "n_bone001")).toMatchObject({ type: "exit" });
+  });
+
+  test("a split's steps count toward the step limit and the depth limit", () => {
+    const sixty = () => Array.from({ length: 60 }, () => tag());
+    expect(parseDefinition(wf([...sixty(), split("n_split01", [path(50, sixty()), path(50)])]), "strict").ok).toBe(false);
+    let inner: unknown[] = [tag()];
+    for (let i = 0; i < LIMITS.depth; i++) inner = [split(nid(), [path(50, inner), path(50)])];
+    expect(parseDefinition(wf(inner), "strict").ok).toBe(true);
+    expect(errorsOf(parseDefinition(wf([split(nid(), [path(50, inner), path(50)])]), "strict")).map((e) => e.code)).toEqual(["TOO_DEEP"]);
+  });
+
+  test("a split's step ids must differ from every other id", () => {
+    const r = parseDefinition(wf([split("n_split01", [path(50, [{ id: "n_split01", type: "exit" }]), path(50)])]), "draft");
+    expect(errorsOf(r).map((e) => e.code)).toEqual(["DUPLICATE_ID"]);
+  });
+});
+
 describe("ids", () => {
   test("newNodeId makes ids the schema accepts", () => {
     expect(newNodeId(() => 0.5)).toMatch(/^n_[a-z0-9]{6,16}$/);

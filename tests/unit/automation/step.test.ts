@@ -10,6 +10,7 @@ import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definiti
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import { EXECUTORS } from "@/lib/automation/executors";
 import { defineAction } from "@/lib/automation/registry";
+import { splitPath, splitSeed } from "@/lib/automation/split";
 import { failRun, runStep, type StepContext } from "@/lib/automation/step";
 import type { Tables } from "@/lib/database.types";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
@@ -725,5 +726,119 @@ describe("a wait that changed kind under a run, and closed days at a condition w
     const arriving = stub({ engine_closed_until: () => ({ data: closed }) }, null, null, open);
     await runStep(context(arriving.db, [won, after], {}, extra));
     expect(arriving.call("engine_hold")).toMatchObject({ p_until: closed, p_reason: "CLOSED_DAY", p_quiet: false });
+  });
+});
+
+// Task 75: the A/B split is one internal step. The path is a pure function of the workflow, the step and the run's record (split.ts), so a
+// retry, a re-entry, a new version and a test run all take the same one; it is decided and applied once, through engine_apply, with one
+// history line that is written only if the step was applied.
+describe("the A/B split", () => {
+  const taggedPath = (label: string, percent: number, id: string): { label: string; percent: number; nodes: WorkflowNode[] } => ({ label, percent, nodes: [{ id, type: "action", kind: "add_tag", params: { tag: label } }] });
+  const split = (paths: { label: string; percent: number; nodes: WorkflowNode[] }[]): WorkflowNode => ({ id: "n_split001", type: "split", paths });
+  const fiftyFifty = split([taggedPath("a", 50, "n_patha001"), taggedPath("b", 50, "n_pathb001")]);
+  const expectedPath = (percents: number[], subjectType: string, subjectId: number) => splitPath(percents, splitSeed(5, "n_split001", subjectType, subjectId));
+  const asContact = (id: number) => ({ contact_id: id, subject_type: "contact" as const, subject_id: id });
+
+  test("it sends a contact down the path its hash gives, in one engine_apply with no outside call", async () => {
+    for (const id of [42, 43, 44, 45, 46]) {
+      const db = stub();
+      await runStep(context(db.db, [fiftyFifty, after], asContact(id)));
+      const index = expectedPath([50, 50], "contact", id);
+      expect(db.names(), `contact ${id}`).toEqual(["engine_apply"]); // no record read: the draw needs none
+      expect(db.call("engine_apply")).toMatchObject({ p_effect: { kind: "none" }, p_next: { node_id: index === 0 ? "n_patha001" : "n_pathb001" }, p_node_id: "n_split001", p_visit_no: 4 });
+    }
+    // both paths are used by these contacts
+    expect(new Set([42, 43, 44, 45, 46].map((id) => expectedPath([50, 50], "contact", id)))).toEqual(new Set([0, 1]));
+  });
+
+  test("the history line is a branch line that says it was a split, and which path", async () => {
+    const db = stub();
+    await runStep(context(db.db, [fiftyFifty, after], asContact(43)));
+    const index = expectedPath([50, 50], "contact", 43);
+    expect(db.lines).toEqual([{ enrollment_id: 11, workflow_id: 5, version: 1, node_id: "n_split001", kind: "branch", reason_code: null, detail: { branch: index, split: true }, test: false }]);
+  });
+
+  test("an empty path goes straight past the split", async () => {
+    const empty = split([{ label: "a", percent: 50, nodes: [] }, { label: "b", percent: 50, nodes: [] }]);
+    const db = stub();
+    await runStep(context(db.db, [empty, after], asContact(42)));
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
+    expect(db.lines).toHaveLength(1);
+  });
+
+  test("a split at the end of the workflow with an empty path ends the run", async () => {
+    const empty = split([{ label: "a", percent: 50, nodes: [] }, { label: "b", percent: 50, nodes: [] }]);
+    const db = stub();
+    await runStep(context(db.db, [empty], asContact(42)));
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: null } });
+  });
+
+  test("a path's last step goes on after the split, not back into it", async () => {
+    const db = stub();
+    await runStep(context(db.db, [fiftyFifty, after], { ...asContact(42), node_id: "n_patha001" }));
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
+  });
+
+  test("a retried step takes the same path and writes one line: a lost lease writes none", async () => {
+    const lost = stub({ engine_apply: () => ({ data: { applied: false } }) });
+    await runStep(context(lost.db, [fiftyFifty, after], asContact(43)));
+    expect(lost.lines).toEqual([]); // another executor holds the run: this one's line is dropped
+    const retry = stub();
+    await runStep(context(retry.db, [fiftyFifty, after], asContact(43)));
+    const again = stub();
+    await runStep(context(again.db, [fiftyFifty, after], asContact(43)));
+    expect(retry.lines).toHaveLength(1);
+    expect(again.lines).toEqual(retry.lines);
+    expect(lost.call("engine_apply")?.p_next).toEqual(retry.call("engine_apply")?.p_next);
+    expect(again.call("engine_apply")?.p_next).toEqual(retry.call("engine_apply")?.p_next);
+  });
+
+  test("a database error before the apply leaves no line", async () => {
+    const db = stub({ engine_apply: () => ({ error: { code: "23514" } }) });
+    await runStep(context(db.db, [fiftyFifty, after], asContact(43)));
+    expect(db.lines).toEqual([]);
+  });
+
+  test("a deal draws on the deal, a contact on the contact: the kind of record is in the seed", async () => {
+    // in this workflow number 46 is in slot 32 as a contact (the first path) and in slot 55 as a deal (the second)
+    expect([expectedPath([50, 50], "contact", 46), expectedPath([50, 50], "opportunity", 46)]).toEqual([0, 1]);
+    const deal = stub();
+    await runStep(context(deal.db, [fiftyFifty, after], { contact_id: 21, subject_type: "opportunity", subject_id: 46 }));
+    expect(deal.lines[0]!.detail).toEqual({ branch: 1, split: true });
+    expect(deal.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_pathb001" } });
+  });
+
+  test("a run moved onto a split whose paths changed takes the path the new shape gives, in range", async () => {
+    // the same step, in a version with three paths and other shares
+    const three = split([taggedPath("a", 10, "n_patha001"), taggedPath("b", 10, "n_pathb001"), taggedPath("c", 80, "n_pathc001")]);
+    for (const id of [42, 43, 44, 45, 46, 47]) {
+      const before = stub();
+      await runStep(context(before.db, [fiftyFifty, after], asContact(id)));
+      const moved = stub();
+      await runStep(context(moved.db, [three, after], asContact(id)));
+      const index = expectedPath([10, 10, 80], "contact", id);
+      expect(moved.call("engine_apply")?.p_next, `contact ${id}`).toEqual({ node_id: ["n_patha001", "n_pathb001", "n_pathc001"][index] });
+      expect(moved.lines[0]!.detail).toEqual({ branch: index, split: true });
+      expect(before.lines[0]!.detail).toEqual({ branch: expectedPath([50, 50], "contact", id), split: true });
+    }
+  });
+
+  test("a split that does not add up to 100 still answers a step that exists (no undefined, no NaN)", async () => {
+    const short = split([taggedPath("a", 60, "n_patha001"), taggedPath("b", 30, "n_pathb001")]);
+    const nodeIds = new Set<unknown>();
+    for (let id = 1; id <= 100; id++) {
+      const db = stub();
+      await runStep(context(db.db, [short, after], asContact(id)));
+      const next = db.call("engine_apply")?.p_next as { node_id: unknown };
+      nodeIds.add(next.node_id);
+      expect((db.lines[0]!.detail as { branch: number }).branch).toBeGreaterThanOrEqual(0);
+    }
+    expect([...nodeIds].sort()).toEqual(["n_patha001", "n_pathb001"]);
+  });
+
+  test("a run for the whole business (no contact) draws on the business", async () => {
+    const db = stub();
+    await runStep(context(db.db, [fiftyFifty, after], { contact_id: null, subject_type: "client", subject_id: 3 }));
+    expect(db.lines[0]!.detail).toEqual({ branch: expectedPath([50, 50], "client", 3), split: true });
   });
 });

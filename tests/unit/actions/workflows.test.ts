@@ -9,6 +9,7 @@ vi.mock("@/lib/supabase/server", async () => {
 import { CONFLICT_MESSAGE } from "@/components/use-auto-save";
 import { CODE_MESSAGES, dbFailure } from "@/lib/actions/common";
 import { parseDefinition } from "@/lib/automation/definition";
+import { splitPath, splitSeed } from "@/lib/automation/split";
 import {
   createDraftWorkflow, createWorkflow, duplicateWorkflow, findContactRuns, moveRunsToCurrent, publishWorkflow, removeRuns, restoreWorkflowVersion, retryRuns, runWorkflowTest, saveWorkflowDraft, setWorkflowEnabled, skipRuns,
   startManualRun,
@@ -293,6 +294,27 @@ test("a deal workflow's test reads the contact's most recently updated deal of a
   testRunReads(draftOf([task("Call")]));
   const contactRun = await runWorkflowTest({ id: 5, contact_id: 31 });
   expect(contactRun.ok && "deal" in contactRun.data).toBe(false);
+});
+
+// Task 75: the test shows the path a live run for this contact would take: the draw is on the workflow, the step and the run's record.
+test("a test run of a split takes the path this contact would really take, and logs only its number", async () => {
+  const note = (id: string) => ({ id, type: "action", kind: "add_note", params: { text: "Hello" } });
+  const split = { id: "n_split001", type: "split", paths: [{ label: "Short", percent: 50, nodes: [note("n_short001")] }, { label: "Long", percent: 50, nodes: [note("n_long0001")] }] };
+  testRunReads(draftOf([split]));
+  const result = await runWorkflowTest({ id: 5, contact_id: 31 });
+  const index = splitPath([50, 50], splitSeed(5, "n_split001", "contact", 31));
+  const steps = result.ok ? result.data.steps : [];
+  expect(steps.map((s) => s.nodeId)).toEqual(["n_split001", index === 0 ? "n_short001" : "n_long0001", ""]);
+  expect(steps[0]).toMatchObject({ kind: "branch", detail: { branch: index }, text: `Would take ${["Short", "Long"][index]} (50%): this contact always takes this path` });
+  expect((fake.one("rpc.workflow_test_log").payload as { p_steps: unknown[] }).p_steps[0]).toEqual({ node_id: "n_split001", kind: "branch", reason_code: null, detail: { branch: index } });
+
+  // a deal workflow draws on the deal it reads, as its live run does
+  fake.reset();
+  testRunReads(draftOf([split], { settings: { subject: "opportunity" } }));
+  fake.okOnce("opportunities.select", { id: 64, name: "Roof job" });
+  fake.ok("opportunities.select", { status: "open", value_cents: 1, created_at: BASE, custom: {}, pipelines: { key: "sales" }, pipeline_stages: { key: "new", kind: "open" } });
+  const deal = await runWorkflowTest({ id: 5, contact_id: 31 });
+  expect(deal.ok && deal.data.steps[0]).toMatchObject({ detail: { branch: splitPath([50, 50], splitSeed(5, "n_split001", "opportunity", 64)) } });
 });
 
 test("bulk retry, skip and remove are for owners and admins, and leave runs at their step limit to Remove (carry 2)", async () => {

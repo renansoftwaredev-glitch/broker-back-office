@@ -39,8 +39,9 @@ export type EngineDeps = {
 };
 
 // What publishing checks and running relies on, checked again on every step (an owner can publish through the RPC directly, which checks
-// less; carry 8): goal and event-wait events that exist, go_to and goal targets that exist, triggers that fit the workflow's subject.
-const RUN_CHECKS = new Set(["UNKNOWN_EVENT", "GOTO_TARGET", "SUBJECT_MISMATCH"]);
+// less; carry 8): goal and event-wait events that exist, go_to and goal targets that exist, triggers that fit the workflow's subject, and
+// a split's paths that add up to 100 (a version that does not would send its last path the rest, with no one the wiser; Task 75).
+const RUN_CHECKS = new Set(["UNKNOWN_EVENT", "GOTO_TARGET", "SUBJECT_MISMATCH", "SPLIT_TOTAL"]);
 
 type Version = { def: WorkflowDefinition; number: number };
 

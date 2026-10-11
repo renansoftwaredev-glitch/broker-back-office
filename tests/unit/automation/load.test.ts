@@ -11,7 +11,7 @@ vi.mock("@/lib/data/load", async (importOriginal) => ({
   getClient: async () => ({ id: 7, agency_id: 1, name: "Acme Heating", timezone: "America/Chicago", pack_key: "hvac", pack_version: 1, tag_options: [] }),
 }));
 
-import { loadWorkflows, parseRunFilters } from "@/lib/automation/load";
+import { loadWorkflows, parseRunFilters, splitCounts } from "@/lib/automation/load";
 import { fake } from "../actions/fake-supabase";
 
 const manual = { id: "t_manual01", kind: "manual", params: {} };
@@ -76,4 +76,19 @@ test("the run log reads only known filters from its address: codes, numbers and 
   expect(parseRunFilters({ status: "Wendy", version: "-1", from: "2026-02-30", to: "tomorrow", size: "1000", run: "x", step: "Wendy", result: ["held", "done"], q: "Wendy" })).toEqual({
     view: "runs", status: null, version: null, from: null, to: null, size: 25, run: null, step: null, result: "held",
   });
+});
+
+// Task 75: the card's counts per path come from one grouped query (workflow_split_counts), not a read of every run.
+test("splitCounts gives the runs per path of one split, and zero for a path no run took", async () => {
+  fake.ok("rpc.workflow_split_counts", [{ path: 0, runs: 52 }, { path: 2, runs: 3 }]);
+  expect(await splitCounts(9, "n_split001")).toEqual([52, 0, 3]);
+  expect(fake.all("rpc.workflow_split_counts")).toHaveLength(1);
+  expect(fake.one("rpc.workflow_split_counts").payload).toEqual({ p_workflow_id: 9, p_node_id: "n_split001" });
+  fake.ok("rpc.workflow_split_counts", []);
+  expect(await splitCounts(9, "n_split001")).toEqual([]);
+});
+
+test("splitCounts does not hide a database error as zeros", async () => {
+  fake.fail("rpc.workflow_split_counts", { code: "42501", message: "raw database text" });
+  await expect(splitCounts(9, "n_split001")).rejects.toThrow();
 });

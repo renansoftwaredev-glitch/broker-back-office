@@ -39,3 +39,26 @@ test("steps are found and changed in any list of the tree", () => {
   expect(readList(renamed, { parent: "n_wait0001", slot: "on_timeout" })[0]).toMatchObject({ params: { title: "Call" } });
   expect(nodes[1]).toMatchObject({ wait: { on_timeout: [{ params: { title: "n_late0001" } }] } }); // never changed in place
 });
+
+// Task 75: a split's paths are lists of their own ("path:<i>"), found and changed like a branch's, in the tree and inside each other
+test("a split's paths are lists the builder reads and changes, one path at a time, wherever the split sits", () => {
+  const task = (id: string): WorkflowNode => ({ id, type: "action", kind: "create_task", params: { title: id } });
+  const inner: WorkflowNode = { id: "n_inner001", type: "split", paths: [{ label: "X", percent: 50, nodes: [task("n_xone0001")] }, { label: "Y", percent: 50, nodes: [] }] };
+  const nodes: WorkflowNode[] = [
+    { id: "n_split001", type: "split", paths: [{ label: "A", percent: 40, nodes: [task("n_aone0001")] }, { label: "B", percent: 60, nodes: [inner] }] },
+  ];
+  expect(readList(nodes, { parent: "n_split001", slot: "path:0" }).map((n) => n.id)).toEqual(["n_aone0001"]);
+  expect(readList(nodes, { parent: "n_split001", slot: "path:1" }).map((n) => n.id)).toEqual(["n_inner001"]);
+  expect(readList(nodes, { parent: "n_inner001", slot: "path:0" }).map((n) => n.id)).toEqual(["n_xone0001"]);
+  expect(readList(nodes, { parent: "n_split001", slot: "path:5" })).toEqual([]);
+  // adding a step to the inner split's second path touches nothing else
+  const added = editList(nodes, { parent: "n_inner001", slot: "path:1" }, (list) => [...list, task("n_yone0001")]);
+  expect(readList(added, { parent: "n_inner001", slot: "path:1" }).map((n) => n.id)).toEqual(["n_yone0001"]);
+  expect(readList(added, { parent: "n_inner001", slot: "path:0" }).map((n) => n.id)).toEqual(["n_xone0001"]);
+  expect(readList(added, { parent: "n_split001", slot: "path:0" }).map((n) => n.id)).toEqual(["n_aone0001"]);
+  // a step deep in a path is found and renamed; the percents of the split are kept
+  const renamed = editNode(nodes, "n_xone0001", (n) => (n.type === "action" ? { ...n, params: { title: "Call" } } : n));
+  expect(readList(renamed, { parent: "n_inner001", slot: "path:0" })[0]).toMatchObject({ params: { title: "Call" } });
+  expect(renamed[0]).toMatchObject({ paths: [{ percent: 40 }, { percent: 60 }] });
+  expect(nodes[0]).toMatchObject({ paths: [{ nodes: [{ id: "n_aone0001" }] }, { nodes: [{ id: "n_inner001" }] }] }); // never changed in place
+});

@@ -2,19 +2,19 @@
 
 import { CircleAlert } from "lucide-react";
 import { createContext, Fragment, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
-import { SelectField, TextAreaField, TextField } from "@/components/text-field";
+import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { actionSpec, listActions } from "@/lib/automation/catalog";
 import {
-  BRANCH_LIMITS, type BranchWhen, CHOICE_WORDS, type Condition, CONDITION_FIELDS, type ConditionField, type ConditionOp, conditionLabel, describeWhen, dollars, opWords,
+  BRANCH_LIMITS, type BranchWhen, CHOICE_WORDS, type Condition, CONDITION_FIELDS, type ConditionField, type ConditionOp, conditionLabel, describeWhen, dollars, opWords, readsLatestDeal,
 } from "@/lib/automation/conditions";
 import { GOAL_EVENTS, newNodeId, type OnFail, TIME_OF_DAY, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
-import { recurringWords, stepLabel, triggerSummary, WEEKDAYS } from "@/lib/automation/describe";
+import { duration, recurringWords, stepLabel, triggerSummary, WEEKDAYS } from "@/lib/automation/describe";
 import type { BuilderOptions, StepCounts } from "@/lib/automation/load";
 import { senderName } from "@/lib/automation/needs";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
 import { type ActionSpec, type ConnectorKey, OPTION_WORDS, type ParamField } from "@/lib/automation/registry";
-import { duration } from "@/lib/automation/test-run";
+import { equalShares, SPLIT_PATHS, SPLIT_TOTAL_WORDS } from "@/lib/automation/split";
 import { STATUS_ONLY_REFUSED } from "@/lib/connectors/webhooks/spec";
 import { toCents } from "@/lib/money";
 import type { SegmentFilter } from "@/lib/segments/schema";
@@ -29,7 +29,7 @@ type Params = Record<string, unknown>;
 
 // ---------------------------------------------------------------- the tree
 
-// A list of steps: the workflow's own (parent null), or one held by a step: "on_fail", "on_timeout", "else" or "branch:<i>".
+// A list of steps: the workflow's own (parent null), or one held by a step: "on_fail", "on_timeout", "else", "branch:<i>" or "path:<i>" (a split's).
 export type ListRef = { parent: string | null; slot: string };
 const listKey = (list: ListRef) => `${list.parent ?? "root"}-${list.slot.replace(":", "")}`;
 
@@ -39,6 +39,7 @@ function childList(node: Node, slot: string): Node[] {
   if (slot === "on_timeout" && node.type === "approval") return node.on_timeout;
   if (slot === "else" && node.type === "if_else") return node.else;
   if (slot.startsWith("branch:") && node.type === "if_else") return node.branches[Number(slot.slice(7))]?.nodes ?? [];
+  if (slot.startsWith("path:") && node.type === "split") return node.paths[Number(slot.slice(5))]?.nodes ?? [];
   return [];
 }
 
@@ -51,6 +52,10 @@ function setChildList(node: Node, slot: string, nodes: Node[]): Node {
     const at = Number(slot.slice(7));
     return { ...node, branches: node.branches.map((branch, i) => (i === at ? { ...branch, nodes } : branch)) };
   }
+  if (slot.startsWith("path:") && node.type === "split") {
+    const at = Number(slot.slice(5));
+    return { ...node, paths: node.paths.map((path, i) => (i === at ? { ...path, nodes } : path)) };
+  }
   return node;
 }
 
@@ -58,6 +63,7 @@ const slotsOf = (node: Node): string[] => {
   if (node.type === "action") return node.on_fail?.mode === "path" ? ["on_fail"] : [];
   if (node.type === "wait") return "on_timeout" in node.wait ? ["on_timeout"] : [];
   if (node.type === "if_else") return [...node.branches.map((_, i) => `branch:${i}`), "else"];
+  if (node.type === "split") return node.paths.map((_, i) => `path:${i}`);
   return node.type === "approval" ? ["on_timeout"] : [];
 };
 
@@ -98,6 +104,7 @@ const CONNECTOR_SUFFIX: Record<Exclude<ConnectorKey, "core">, string> = { webhoo
 const FLOW = [
   ["wait", "Wait"],
   ["if_else", "If/else"],
+  ["split", "Split"],
   ["go_to", "Go back to an earlier step"],
   ["exit", "End the workflow"],
 ] as const;
@@ -106,12 +113,17 @@ function newStep(choice: string, first: string | null): Node {
   const id = newNodeId();
   if (choice === "wait") return { id, type: "wait", wait: { kind: "duration", minutes: 60 }, max_days: 90 };
   if (choice === "if_else") return { id, type: "if_else", branches: [newPath(1)], else: [] };
+  if (choice === "split") return { id, type: "split", paths: equalShares(2).map((percent, i) => ({ label: `Path ${PATH_LETTERS[i]}`, percent, nodes: [] })) }; // two paths, 50 and 50
   if (choice === "go_to") return { id, type: "go_to", target: first ?? "", max: 3 };
   if (choice === "exit") return { id, type: "exit" };
   return { id, type: "action", kind: choice.slice("action:".length), params: {} }; // params present: a step without the key is not a draft
 }
 
 type Branches = Extract<Node, { type: "if_else" }>["branches"];
+type SplitPaths = Extract<Node, { type: "split" }>["paths"];
+
+// A split's paths are named Path A, Path B, ... until the owner names them (at most SPLIT_PATHS.max of them).
+const PATH_LETTERS = "ABCDE";
 
 // A path with one empty set: it takes every run until a condition is added (GoHighLevel's new branch does the same).
 const newPath = (n: number) => ({ label: `Path ${n}`, when: { any: [{ all: [] }] }, nodes: [] });
@@ -138,6 +150,7 @@ export type Builder = {
   statusOnly: boolean;
   timezone: string;
   counts: StepCounts;
+  splits: Record<string, number[]>; // each split step's runs per path over the last 30 days (Task 75)
   errors: Record<string, string>;
   insert(list: ListRef, index: number, node: Node): void;
   move(list: ListRef, index: number, by: -1 | 1): void;
@@ -157,7 +170,7 @@ export const numberText = (text: string, value: number | undefined): string =>
 // A whole number typed freely: what is typed stays on screen, and only a number from min to max reaches the step (empty: `onChange(undefined)`
 // when `optional`).
 export function NumberField({
-  id, label, name, value, min, max, optional = false, hint, onChange,
+  id, label, name, value, min, max, optional = false, hint, errorId, onChange,
 }: {
   id: string;
   label: string;
@@ -167,6 +180,7 @@ export function NumberField({
   max: number;
   optional?: boolean;
   hint?: string;
+  errorId?: string; // the id of a message about this field shown elsewhere (the field points to it and is marked invalid)
   onChange: (value: number | undefined) => void;
 }) {
   const [text, setText] = useState(value === undefined ? "" : String(value));
@@ -185,6 +199,7 @@ export function NumberField({
       inputMode="numeric"
       value={text}
       hint={hint}
+      errorId={errorId}
       error={valid ? null : `Use a whole number from ${min} to ${max.toLocaleString("en-US")}`}
       onChange={(event) => {
         const next = event.target.value;
@@ -730,8 +745,8 @@ function ConditionSets({ id, legend, lead, when, onChange }: { id: string; legen
       <p className="text-sm break-words">
         {lead}: {describeWhen(when, (key) => conditionLabel(key, options.fields), words)}
       </p>
-      {/* EN71: which deal a contact workflow's deal conditions read (a deal workflow reads its own deal) */}
-      {def.settings.subject !== "opportunity" && sets.some((set) => set.all.some((c) => c.field.startsWith("deal."))) && (
+      {/* EN71: which deal a contact workflow's deal conditions read (a deal workflow reads its own deal; a whole-business run has no contact) */}
+      {readsLatestDeal(def.settings.subject, when) && (
         <p className="meta">Deal conditions read the contact&apos;s most recently updated deal, open, won or lost.</p>
       )}
     </fieldset>
@@ -1038,6 +1053,8 @@ function StepBody({ node, update }: { node: Node; update: (change: (node: Node) 
         </>
       );
     }
+    case "split":
+      return <SplitBody node={node} update={update} />;
     case "go_to": {
       const set = (patch: Partial<typeof node>) => update((n) => (n.type === "go_to" ? { ...n, ...patch } : n));
       const steps = walkNodes(def).map(({ node: step }, i) => [step.id, `Step ${i + 1}: ${stepLabel(step)}`] as const).filter(([id]) => id !== node.id);
@@ -1063,6 +1080,113 @@ function StepBody({ node, update }: { node: Node; update: (change: (node: Node) 
         </>
       );
   }
+}
+
+// ---------------------------------------------------------------- the A/B split (Task 75)
+
+// A path's name typed freely: what is typed stays on screen, and only a name of 1 to 40 characters reaches the step (a draft that holds
+// an empty name does not save).
+function PathName({ id, value, onChange }: { id: string; value: string; onChange: (value: string) => void }) {
+  const [text, setText] = useState(value);
+  const [shown, setShown] = useState(value);
+  if (value !== shown) {
+    setShown(value);
+    setText(value);
+  }
+  return (
+    <TextField
+      id={id}
+      label="Path name"
+      autoComplete="off"
+      maxLength={40}
+      value={text}
+      error={text.trim() === "" ? "Name each path" : null}
+      onChange={(event) => {
+        setText(event.target.value);
+        if (event.target.value.trim() !== "") onChange(event.target.value);
+      }}
+    />
+  );
+}
+
+// "Split": 2 to 5 paths, each with a share in percent and steps of its own. A contact takes one path by a hash of the workflow, the step and
+// the contact (split.ts), so it always takes the same one again. The shares start equal and are shared out equally again whenever a path is
+// added or removed; they must add up to 100 before publishing, and the card says so as it stands. The runs per path of the last 30 days sit
+// under the paths.
+function SplitBody({ node, update }: { node: Extract<Node, { type: "split" }>; update: (change: (node: Node) => Node) => void }) {
+  const builder = useBuilder();
+  const setPaths = (change: (paths: SplitPaths) => SplitPaths) => update((n) => (n.type === "split" ? { ...n, paths: change(n.paths) } : n));
+  const total = node.paths.reduce((sum, path) => sum + path.percent, 0);
+  const nameOf = (i: number) => node.paths[i]?.label.trim() || `Path ${i + 1}`;
+  const counts = builder.splits[node.id] ?? [];
+  // said once: at the top of the card when a publish check already said it (CardError), else below the paths
+  const published = builder.errors[node.id] === SPLIT_TOTAL_WORDS;
+  const totalId = `${node.id}-total`;
+  const errorId = total === 100 ? undefined : published ? `${node.id}-error` : totalId;
+  const equal = (paths: SplitPaths) => paths.map((path, i) => ({ ...path, percent: equalShares(paths.length)[i]! }));
+  return (
+    <>
+      <p className="meta">Each contact takes one of these paths, and always the same one again. The percents must add up to 100.</p>
+      {node.paths.map((path, i) => (
+        <Nested key={i} title={`${nameOf(i)} (${path.percent}%)`}>
+          <div className="flex flex-wrap items-end gap-2">
+            <PathName id={`${node.id}-p${i}-label`} value={path.label} onChange={(label) => setPaths((paths) => paths.map((p, j) => (j === i ? { ...p, label } : p)))} />
+            <NumberField
+              id={`${node.id}-p${i}-percent`}
+              label="Percent"
+              name={`Percent for ${nameOf(i)}`}
+              value={path.percent}
+              min={1}
+              max={99}
+              errorId={errorId}
+              onChange={(percent) => percent !== undefined && setPaths((paths) => paths.map((p, j) => (j === i ? { ...p, percent } : p)))}
+            />
+          </div>
+          <StepList list={{ parent: node.id, slot: `path:${i}` }} nodes={path.nodes} label={`Steps of ${nameOf(i)}`} />
+          {node.paths.length > SPLIT_PATHS.min && (
+            <div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const lost = walkNodes({ nodes: path.nodes }).length;
+                  if (lost && !agreed(`Remove this path and its ${steps(lost)}?`)) return;
+                  setPaths((paths) => equal(paths.filter((_, j) => j !== i)));
+                }}
+              >
+                Remove this path<span className="sr-only"> ({nameOf(i)})</span>
+              </Button>
+            </div>
+          )}
+        </Nested>
+      ))}
+      {node.paths.length < SPLIT_PATHS.max && (
+        <div className="flex flex-col gap-1">
+          <div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                // the next letter after the ones in use by position, skipping a name already taken
+                const letter = [...PATH_LETTERS.slice(node.paths.length), ...PATH_LETTERS].find((l) => !node.paths.some((p) => p.label === `Path ${l}`)) ?? String(node.paths.length + 1);
+                setPaths((paths) => equal([...paths, { label: `Path ${letter}`, percent: 1, nodes: [] }]));
+              }}
+            >
+              Add a path
+            </Button>
+          </div>
+          <p className="meta">Adding or removing a path shares the percents out equally again.</p>
+        </div>
+      )}
+      <p className="text-sm">Total: {total}%</p>
+      {total !== 100 && !published && <FormError id={totalId} message={SPLIT_TOTAL_WORDS} />}
+      <p className="text-sm break-words">
+        {node.paths.map((path, i) => `${nameOf(i)} (${path.percent}%): ${counts[i] ?? 0}`).join(" · ")} in the last 30 days
+      </p>
+    </>
+  );
 }
 
 const UNITS = [

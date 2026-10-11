@@ -1031,6 +1031,46 @@ export async function tagContact(contactId: number, tag: string): Promise<void> 
   must(await admin.from("contacts").update({ tags: [...contact.tags, tag] }).eq("id", contactId).select("id"), "tag the contact");
 }
 
+// The A/B split of a published workflow, as the engine leaves its history (Task 75): `perPath[i]` runs that took path i, each for a contact of
+// its own ("Split run 1" …) with one branch line at the split step, and one test run whose line must never count. Removed with the client.
+export async function seedSplitLines(workflowId: number, perPath: number[]): Promise<void> {
+  const admin = adminClient();
+  const { workflow, version, nodes } = await liveVersion(admin, workflowId);
+  const split = nodes.find((node) => node.type === "split");
+  if (!split) throw new Error("the live version has no split");
+  const took = [...perPath.flatMap((n, path) => Array.from({ length: n }, () => path)), 0]; // the last is the test run, on path 0
+  const contacts = must(
+    await admin.from("contacts").insert(took.map((_, i) => ({ client_id: workflow.client_id, first_name: "Split run", last_name: String(i + 1) }))).select("id").order("id"),
+    "add the contacts",
+  );
+  const runs = must(
+    await admin
+      .from("enrollments")
+      .insert(
+        contacts.map((contact, i) => ({
+          client_id: workflow.client_id,
+          workflow_id: workflowId,
+          version_id: i === took.length - 1 ? null : version.id,
+          contact_id: contact.id,
+          subject_type: "contact",
+          subject_id: contact.id,
+          status: "completed",
+          test: i === took.length - 1,
+        })),
+      )
+      .select("id, test")
+      .order("id"),
+    "add the runs",
+  );
+  must(
+    await admin
+      .from("enrollment_events")
+      .insert(runs.map((run, i) => ({ client_id: workflow.client_id, enrollment_id: run.id, workflow_id: workflowId, version: version.version, node_id: split.id, kind: "branch", detail: { branch: took[i]!, split: true }, test: run.test })))
+      .select("id"),
+    "add the split lines",
+  );
+}
+
 // What the engine tick does first (Task 10): match the queued events to workflows, so runs start. No step runs.
 export async function matchEvents(): Promise<void> {
   const admin = adminClient();

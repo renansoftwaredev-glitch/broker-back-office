@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import {
-  atTime, deliveryWords, describeEvent, failureTitle, type LogContext, type LogEvent, REASON_TEXT, reasonText, runStatus, startReason, stepName, triggerSummary,
+  atTime, deliveryWords, describeEvent, duration, failureTitle, type LogContext, type LogEvent, REASON_TEXT, reasonText, runStatus, startReason, stepLabel, stepName, triggerSummary,
 } from "@/lib/automation/describe";
 
 const ctx: LogContext = { stepLabel: (id) => (id === "n_mail01" ? "Thanks for your request" : "Call them"), zone: "America/Chicago" };
@@ -169,6 +169,9 @@ describe("describeEvent", () => {
     );
     expect(describeEvent(event({ kind: "branch", detail: { branch: "else" } }), ctx)).toBe("No path matched: took Otherwise");
     expect(describeEvent(event({ kind: "branch", detail: { branch: 1 } }), { ...ctx, branchLabel: (_id, i) => ["VIP", "Others"][i]! })).toBe("Took «Others»");
+    // an A/B split (Task 75): the line says it was a split and which path
+    expect(describeEvent(event({ kind: "branch", detail: { branch: 1, split: true } }), { ...ctx, branchLabel: (_id, i) => ["Short email", "Long email"][i]! })).toBe("Split: took «Long email»");
+    expect(describeEvent(event({ kind: "branch", detail: { branch: 0, split: true } }), ctx)).toBe("Split: took path 1");
     expect(describeEvent(event({ kind: "waiting", detail: { until: "2026-10-12T14:00:00Z" } }), ctx)).toBe("Waiting until 9:00 AM Mon (contact's zone America/Chicago)");
     expect(describeEvent(event({ kind: "paused", reason_code: "SELF_TRIGGER" }), ctx)).toBe("Paused: the workflow started itself again");
     expect(describeEvent(event({ kind: "exited", reason_code: "REPLIED" }), ctx)).toBe("Ended: they replied");
@@ -199,6 +202,15 @@ test("run statuses in words, with what Retry would do to a run at its step limit
   expect(runStatus({ status: "failed", error_code: "WEBHOOK_HTTP_503", next_run_at: null }, now)).toBe("Failed: the other side answered with error 503");
   expect(runStatus({ status: "paused", error_code: "LOOP_NODE_VISITS", next_run_at: null }, now)).toBe("Paused: the run reached 500 steps. Remove it; Retry and Skip would pause it again.");
   expect(runStatus({ status: "exited", error_code: "REMOVED", next_run_at: null }, now)).toBe("Removed");
+});
+
+test("a length of time in the largest whole unit (moved here from the test run, so the builder does not carry the test run)", () => {
+  expect([1, 90, 120, 1440, 2880, 1500].map(duration)).toEqual(["1 minute", "90 minutes", "2 hours", "1 day", "2 days", "25 hours"]);
+});
+
+test("a split is called Split", () => {
+  expect(stepLabel({ id: "n_split001", type: "split", paths: [] })).toBe("Split");
+  expect(stepName({ id: "n_split001", type: "split", paths: [] })).toBe("Split");
 });
 
 test("a step's name is its author's words: an email's subject, a text's first words, or the label", () => {

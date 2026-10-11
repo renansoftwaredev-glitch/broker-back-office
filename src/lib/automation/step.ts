@@ -3,7 +3,7 @@
 //   1. (run.ts) the version is parsed strictly and checked; one that does not read fails closed.
 //   2. The run's own marks: a reply that stops it, a person's Skip, a goal that fired.
 //   3. The workflow's closed-day pause.
-//   4. The node: waits, branches, go_to, exit, approval (not built yet), actions. An internal action is one engine_apply. An outside one
+//   4. The node: waits, branches, splits, go_to, exit, approval (not built yet), actions. An internal action is one engine_apply. An outside one
 //      is engine_begin, the provider call outside any transaction, then engine_finish; a lost outcome follows the step's delivery class
 //      (a message is never sent twice). A message also passes the copy rules, its placeholders, the send gate and the content gate.
 //   5. A failure follows the step's on_fail.
@@ -24,6 +24,7 @@ import { type PlaceholderContext, renderText } from "./placeholders";
 import type { ActionSpec, SubjectType } from "./registry";
 import type { SafePost } from "./net";
 import type { Providers } from "./run";
+import { splitPath, splitSeed } from "./split";
 
 // The client facts a step reads, loaded once per client per tick (run.ts).
 export type ClientFacts = {
@@ -61,7 +62,7 @@ const NONE: Effect = { kind: "none" };
 type RunContext = Pick<StepContext, "db" | "run" | "now" | "random"> & { version?: number };
 
 type Next = { node_id: string | null; next_run_at?: string; wait?: Json; goto?: { node: string; count: number }; vars?: Record<string, string> };
-type Detail = Record<string, string | number | null>;
+type Detail = Record<string, string | number | boolean | null>;
 type Texts = { subject?: string; body: string };
 type StepRow = { id: number; status: string; error_code: string | null };
 type GateDecision = { go: false; decision: "hold" | "block"; reason?: string; until?: string; fallback?: "email" | "task" | "none" };
@@ -310,6 +311,8 @@ async function step(ctx: StepContext): Promise<void> {
       return runWait(ctx, node, wait);
     case "if_else":
       return runBranch(ctx, node);
+    case "split":
+      return runSplit(ctx, node);
     case "go_to": {
       const count = num(objectOf(run.goto_counts)[node.id]) ?? 0;
       if (count < node.max) return void (await apply(ctx, NONE, { node_id: node.target, goto: { node: node.id, count: count + 1 } }));
@@ -439,6 +442,17 @@ async function runBranch(ctx: StepContext, node: Extract<WorkflowNode, { type: "
   const list = index >= 0 ? node.branches[index]!.nodes : node.else;
   line(ctx, "branch", null, { branch: index >= 0 ? index : "else" });
   await apply(ctx, NONE, { node_id: list[0]?.id ?? nextNodeId(ctx.def, node.id) });
+}
+
+// An A/B split (Task 75): one internal step that reads nothing. The path is a hash of the workflow, the step and the run's record
+// (split.ts), so a retry, a re-entry, a new version and a test run all take the same one, and a run moved onto a split whose paths changed
+// takes the path the new shape gives. It is applied once through engine_apply, with one branch line (held until the apply succeeds, so a
+// lost lease writes none). The line keeps the path's number only, like a branch's.
+async function runSplit(ctx: StepContext, node: Extract<WorkflowNode, { type: "split" }>) {
+  const { run } = ctx;
+  const index = splitPath(node.paths.map((path) => path.percent), splitSeed(run.workflow_id, node.id, run.subject_type, run.subject_id));
+  line(ctx, "branch", null, { branch: index, split: true });
+  await apply(ctx, NONE, { node_id: node.paths[index]?.nodes[0]?.id ?? nextNodeId(ctx.def, node.id) });
 }
 
 // ---------------------------------------------------------------- actions
