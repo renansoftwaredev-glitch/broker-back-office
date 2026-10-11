@@ -202,14 +202,12 @@ export async function runWorkflowTest(input: { id: number; contact_id: number })
     const clientId = row.client_id;
 
     const steps = await simulateRun(strict.def, {
-      // the contact list's own filter (contacts_in_segment), as the executor's branch check (engine_contact_matches) reads it
-      // ponytail: the database works out the whole segment to answer for one contact; a one-contact member check if clients grow large
+      // the contact list's own filter (contacts_in_segment) for this one contact (refactor audit E1), as the executor's branch check
+      // (engine_contact_matches) reads it
       async matches(filter) {
         const { data: found, error: matchError } = await supabase
-          .rpc("contacts_in_segment", { p_client_id: clientId, p_filter: filter as unknown as Json })
-          .select("id")
-          .eq("id", contact.id)
-          .limit(1);
+          .rpc("contacts_in_segment", { p_client_id: clientId, p_filter: filter as unknown as Json, p_contact_id: contact.id })
+          .select("id");
         if (matchError?.code === "22023") return false; // a filter that no longer reads passes nobody, as in the executor
         if (matchError) throw dbFailure(matchError, "check a branch");
         return (found ?? []).length > 0;

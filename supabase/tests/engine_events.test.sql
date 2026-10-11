@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(91);
+select plan(95);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -439,6 +439,22 @@ select is(array[engine_contact_matches((select a from fx), (select g from fx), '
   array[true, false], 'engine_contact_matches tells whether one contact is in a filter');
 select throws_ok($$select engine_claim(0)$$, '22023', null, 'a claim of nothing is refused');
 reset role;
+-- refactor audit E1: the one-contact check answers exactly what the client's whole list does, for every contact and filter kind
+select is((select count(*) from contacts k
+           cross join (values ('{"all": [{"field": "source", "op": "eq", "value": "Google"}]}'::jsonb), ('{"all": [{"field": "source", "op": "neq", "value": "Google"}]}'),
+                              ('{"all": [{"field": "source", "op": "is_empty"}]}'), ('{"all": []}'),
+                              ('{"all": [{"field": "tags", "op": "contains", "value": "vip"}]}'), ('{"all": [{"field": "created_at", "op": "newer_than_days", "value": 1}]}')) f (filter)
+           where k.client_id = (select a from fx)
+             and engine_contact_matches(k.client_id, k.id, f.filter) is distinct from (k.id in (select s.id from contacts_in_segment(k.client_id, f.filter) s))),
+  0::bigint, 'the one-contact check agrees with the whole list for every contact of the client');
+select throws_ok($$select engine_contact_matches((select a from fx), (select referral from fx), '{"all": [{"field": "custom.gone", "op": "eq", "value": "x"}]}')$$,
+  '22023', null, 'a filter that does not read is refused even for a contact it would not match');
+select is(engine_contact_matches((select a from fx), (select p2 from fx), '{"all": []}'), false, 'another client''s contact is never in this client''s filter');
+-- refactor audit E2, E3: only a person's action sets these, so their indexes keep only the rows that have one (the FK lookup still uses them)
+select is((select array_agg(i.indexrelid::regclass::text || ' ' || pg_get_expr(i.indpred, i.indrelid) order by i.indexrelid::regclass::text) from pg_index i
+           where i.indexrelid in ('public.enrollment_events_actor_user_id_idx'::regclass, 'public.enrollments_started_by_idx'::regclass)),
+  array['enrollment_events_actor_user_id_idx (actor_user_id IS NOT NULL)', 'enrollments_started_by_idx (started_by IS NOT NULL)'],
+  'the history actor and run starter indexes are partial');
 select is((select array_agg(p.proname::text || ':' || (p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig = array['search_path=""']
                             and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')
                             and not has_function_privilege('service_role', p.oid, 'execute')) order by p.proname)

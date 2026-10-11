@@ -320,16 +320,16 @@ select throws_ok($$select * from contacts_in_segment(1, '{"all":[]}')$$, '42501'
 reset role;
 
 select is(
-  (select array_agg(has_function_privilege(r.role, 'public.contacts_in_segment(bigint, jsonb)', 'execute') order by r.role)
+  (select array_agg(has_function_privilege(r.role, 'public.contacts_in_segment(bigint, jsonb, bigint)', 'execute') order by r.role)
    from (values ('anon'), ('authenticated')) r (role)),
   array[false, true], 'contacts_in_segment is executable by authenticated only');
 select is(
   (select count(*) from pg_proc
-   where oid = 'public.contacts_in_segment(bigint, jsonb)'::regprocedure
+   where oid = 'public.contacts_in_segment(bigint, jsonb, bigint)'::regprocedure
      and (prosecdef or proconfig is null or not proconfig @> array['search_path=""'])),
   0::bigint, 'contacts_in_segment is security invoker with an empty search_path');
 select is(
-  (select pg_get_function_result('public.contacts_in_segment(bigint, jsonb)'::regprocedure)),
+  (select pg_get_function_result('public.contacts_in_segment(bigint, jsonb, bigint)'::regprocedure)),
   'SETOF contacts', 'contacts_in_segment returns contacts');
 
 select * from finish();

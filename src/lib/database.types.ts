@@ -1731,7 +1731,7 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_name": string,"p_secret": string }; Returns: string
                            },
 "contacts_in_segment":
-{ Args: { "p_client_id": number,"p_filter": Json }; Returns: {
+{ Args: { "p_client_id": number,"p_contact_id"?: number,"p_filter": Json }; Returns: {
               "client_id": number,
 "company_id": number | null,
 "created_at": string,
