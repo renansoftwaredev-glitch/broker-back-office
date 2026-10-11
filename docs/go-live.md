@@ -176,7 +176,7 @@ The host's request log records `/d/` and `/p/` paths, and with them each link's 
 
 ## 8. Plans and entitlements
 
-The plans build (`docs/superpowers/specs/2026-10-10-plans-entitlements-design.md`) adds the Plan tab, plan prices, AI tiers with monthly caps, own accounts and the lender hub as a module. Both parts use pages of the app, so do them once the app is deployed (section 6) and an owner is signed in (section 5): the first part before launch, the second after the migrations are applied (section 1). On an empty database the migration marks nothing, because there is no client to mark; a client on the `funding` pack that an owner creates is marked as an own account when it is created (PL12). The second part matters for a database that already holds clients.
+The plans build (`docs/superpowers/specs/2026-10-10-plans-entitlements-design.md`) adds the Plan tab, plan prices, AI tiers with monthly caps, own accounts and the lender hub as a module. Both parts use pages of the app, so do them once the app is deployed (section 6) and an owner is signed in (section 5): the first part before launch, the second after the migrations are applied (section 1). On an empty database the migration marks nothing, because there is no client to mark; a client on the `funding` pack that an owner creates is marked as an own account when it is created (PL12). The second part matters for a database that already holds clients; its step 2 (Trifecta AI Agency) applies whenever that client exists, including on a new database once an owner creates it, because the `ai-agency` pack is not internal and the New client form gives it a plan and a fee.
 
 ### Before launch
 
@@ -186,7 +186,7 @@ The plans build (`docs/superpowers/specs/2026-10-10-plans-entitlements-design.md
 
 On a database that already holds clients, the migration marks the own accounts and puts every other client on Complete, with its fee kept, before anyone opens the app. Then, as an owner:
 
-1. **Check the own accounts.** They are exactly the clients on the `funding` and `credit-repair` packs, which must be Trifecta Funding and, once it exists, Trifecta Credit Solutions (FR70; credit repair is on hold, FR56). Unmark any other on its Plan tab. Check its Billing tab: an own account has no monthly fee. If it has one, remove it (clear the Monthly fee box and save: a blank is $0). Agency HQ leaves own accounts out of recurring revenue, but the fee should still be cleared. Check (SQL editor):
+1. **Check the own accounts.** They are exactly the clients on the `funding` and `credit-repair` packs, which must be Trifecta Funding and, once it exists, Trifecta Credit Solutions (FR70; credit repair is on hold, FR56). Unmark any other on its Plan tab. Check each own account's Billing tab: an own account has no monthly fee. If it has one, remove it (clear the Monthly fee box and save: a blank is $0). Agency HQ leaves own accounts out of recurring revenue, but the fee should still be cleared. Check (SQL editor):
 
    ```sql
    select c.id, c.name, c.pack_key
