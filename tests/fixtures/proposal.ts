@@ -20,24 +20,38 @@ export const live = (...keys: ModuleKey[]): ModuleRegistry =>
   ) as ModuleRegistry;
 export const own = (typed: Record<string, string>): Record<string, OwnFigure> => Object.fromEntries(Object.entries(typed).map(([k, value]) => [k, { value, basis: "business" }]));
 
-type FormPlan = OfferFormValues["plans"]["starter"];
-const line = (title: string, monthly: string, module = "crm") => ({ module, title, what: `${title}: what`, why: `${title}: why`, monthly });
+export type FormPlan = OfferFormValues["plans"]["starter"];
+export const line = (title: string, monthly: string, module = "crm") => ({ module, title, what: `${title}: what`, why: `${title}: why`, monthly });
 // Each plan carries the default includes and AI tier, so entitlements built from it are a real plan's, not an empty one.
 const defaults = toOfferForm(DEFAULT_OFFER);
-const plan = (key: PlanKey, name: string, monthly = "", setup = "", groups: FormPlan["groups"] = []): FormPlan =>
+const keyedPlan = (key: PlanKey, name: string, monthly = "", setup = "", groups: FormPlan["groups"] = []): FormPlan =>
   ({ name, monthly, setup, usage: "", term: "", groups, includes: defaults.plans[key].includes, ai_tier: defaults.plans[key].ai_tier });
 const { addon_prices, service_prices, ai } = defaults;
-const form: OfferFormValues = {
+const hartleyForm: OfferFormValues = {
   addon_prices, service_prices, ai,
   plans: {
-    starter: plan("starter", "Starter", "497", "497", [{ title: "Your new platform", lines: [line("Every lead in one place", "497")] }]),
-    growth: plan("growth", "Growth", "1497", "2500", [{ title: "Your new platform", lines: [line("Every lead in one place", "1497")] }, { title: "Follow-up", lines: [line("Estimate follow-up", "0", "campaigns")] }]),
-    complete: plan("complete", "Complete"),
+    starter: keyedPlan("starter", "Starter", "497", "497", [{ title: "Your new platform", lines: [line("Every lead in one place", "497")] }]),
+    growth: keyedPlan("growth", "Growth", "1497", "2500", [{ title: "Your new platform", lines: [line("Every lead in one place", "1497")] }, { title: "Follow-up", lines: [line("Estimate follow-up", "0", "campaigns")] }]),
+    complete: keyedPlan("complete", "Complete"),
   },
   annual_discount: "16.67", answer_rate: "98", text_share: "95", text_seconds: "60", pilot_days: "14", onboarding_days: "7", validity_days: "30",
   booking_url: "https://cal.example.com/renan", reply_email: "renan@example.com", demo_url: "", faq: [],
 };
-export const offer = offerFormSchema.parse(form);
+export const offer = offerFormSchema.parse(hartleyForm);
+
+// The offer tests' own form (tests/unit/proposals/offer.test.ts, tests/unit/actions/offer.test.ts): no plan carries includes or an AI tier,
+// and Growth's platform group holds two lines, 997 and 500.
+export const plan = (name: string, monthly = "", setup = "", groups: FormPlan["groups"] = []): FormPlan => ({ name, monthly, setup, usage: "", term: "", groups, includes: [], ai_tier: "" });
+export const form: OfferFormValues = {
+  addon_prices, service_prices, ai,
+  plans: {
+    starter: plan("Starter", "497", "497", [{ title: "Your new platform", lines: [line("Every lead in one place", "497")] }]),
+    growth: plan("Growth", "1497", "2500", [{ title: "Your new platform", lines: [line("Every lead in one place", "997"), line("Moving your data over", "500")] }]),
+    complete: plan("Complete"),
+  },
+  annual_discount: "16.67", answer_rate: "98", text_share: "95", text_seconds: "60", pilot_days: "14", onboarding_days: "7", validity_days: "30",
+  booking_url: "https://cal.example.com/renan", reply_email: "renan@example.com", demo_url: "", faq: [],
+};
 
 export const draft: ProposalDraft = {
   prepared_for: { person: "Pat Hartley", business: "Hartley HVAC" },

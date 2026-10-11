@@ -3,7 +3,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-vi.mock("server-only", () => ({})); // the lender actions read the plan (src/lib/plans/entitlements.ts)
 vi.mock("@/lib/supabase/server", async () => {
   const { fake } = await import("./fake-supabase");
   return { createServerSupabase: async () => fake.client() };
@@ -20,18 +19,16 @@ import { claimProblems } from "@/lib/funding/claims";
 import { FUNDED_30D_LABEL, figureWords, followUpWords, NOT_ON_FILE, PACK_FROM, packAnswers, PROGRAM_WORDS, PRODUCTS_HEADING, replyWords } from "@/lib/funding/lenders";
 import { NO_REPLY_BUSINESS_DAYS } from "@/lib/funding/thresholds";
 import { type BrokerFigures, DIRECTORY } from "@/lib/funding/programs";
-import { fake } from "./fake-supabase";
+import { fake, failure } from "./fake-supabase";
 
 // The broker profile and the program hub (Funding Task 22, spec §5.2). "Adding the directory twice adds nothing the second time" is not
 // repeated here: the hub's load button is Task 21's loadLenderDirectory, whose unit test ("an owner loads what is missing ..."), integration
 // test (a second load keeps every edit) and e2e step ("0 added; 19 already loaded") cover it (carry 1).
 
-const failure = (code: string, message = `raw database text for ${code}`) => ({ code, message });
-
 beforeEach(() => {
   fake.reset();
   // made after the plans migration, so not an own account by the launch backfill: answer as one (plans Task 8, PE1)
-  fake.ok("rpc.client_entitlements", [{ client_id: 7, all_modules: true, modules: [], usage: {} }]);
+  fake.allModulesOn(7);
   openVaultItem.mockReset();
   fake.ok("clients.select", { pack_key: "funding" });
 });

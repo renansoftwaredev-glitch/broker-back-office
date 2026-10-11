@@ -2,7 +2,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
-vi.mock("server-only", () => ({})); // the lender actions read the plan (src/lib/plans/entitlements.ts)
 vi.mock("@/lib/supabase/server", async () => {
   const { fake } = await import("./fake-supabase");
   return { createServerSupabase: async () => fake.client() };
@@ -18,18 +17,17 @@ import { markFunded, recordClawback, recordCommission, recordReturned, setClient
 import { claimProblems } from "@/lib/funding/claims";
 import { FEE_STATUS_WORDS, feePercent, markFundedState, markFundedWords, MONEY_WORDS, NO_FEE_TEXT, type NoFeeReason, payoutWords, varianceWords } from "@/lib/funding/money";
 import { addDays, localDate } from "@/lib/time";
-import { fake } from "./fake-supabase";
+import { fake, textOf } from "./fake-supabase";
 
 // Money on the deal and Mark funded (Funding Task 27, spec §9.1, §9.2; carries 1-9).
 const TZ = "America/Chicago";
 const today = localDate(new Date(), TZ);
 const mark = { opportunity_id: 21, lender_id: 5, funded_on: today, funded: "50,000.00", net_disbursed: "48500" };
-const textOf = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/\s+/g, " ");
 
 beforeEach(() => {
   fake.reset();
   // made after the plans migration, so not an own account by the launch backfill: answer as one (plans Task 8, PE1)
-  fake.ok("rpc.client_entitlements", [{ client_id: 4, all_modules: true, modules: [], usage: {} }]);
+  fake.allModulesOn(4);
   fake.ok("opportunities.select", { client_id: 4, clients: { timezone: TZ } });
 });
 
@@ -404,13 +402,13 @@ describe("the client fee percent (FR59)", () => {
     await markFunded({ ...mark, fee: "12.5" });
     expect(fake.one("rpc.deal_mark_funded").payload).toMatchObject({ p_fee_bp: 1250 });
     fake.reset();
-    fake.ok("rpc.client_entitlements", [{ client_id: 4, all_modules: true, modules: [], usage: {} }]);
+    fake.allModulesOn(4);
     fake.ok("opportunities.select", { client_id: 4, clients: { timezone: TZ } });
     fake.ok("rpc.deal_mark_funded", { fee: "created", commission: "created" });
     await markFunded({ ...mark, fee: "0" });
     expect(fake.one("rpc.deal_mark_funded").payload).toMatchObject({ p_fee_bp: 0 });
     fake.reset();
-    fake.ok("rpc.client_entitlements", [{ client_id: 4, all_modules: true, modules: [], usage: {} }]);
+    fake.allModulesOn(4);
     fake.ok("opportunities.select", { client_id: 4, clients: { timezone: TZ } });
     fake.ok("rpc.deal_mark_funded", { fee: "created", commission: "created" });
     await markFunded(mark); // staff without the money power: no field, no rate

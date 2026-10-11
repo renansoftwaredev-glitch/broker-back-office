@@ -33,6 +33,11 @@ export class FakeSupabase {
     this.queued.set(key, [...(this.queued.get(key) ?? []), { data, error: null }]);
   }
 
+  /** The client's plan answers as an own account with every module on (made after the plans migration, so the launch backfill did not do it). */
+  allModulesOn(clientId: number) {
+    this.ok("rpc.client_entitlements", [{ client_id: clientId, all_modules: true, modules: [], usage: {} }]);
+  }
+
   /** The query for `key` is a count query ({ count: "exact", head: true }) that finds `count` rows. */
   count(key: string, count: number) {
     this.results.set(key, { data: null, error: null, count });
@@ -105,3 +110,9 @@ export class FakeSupabase {
 }
 
 export const fake = new FakeSupabase();
+
+/** A database error as the actions see it: the raw text must never reach the user. */
+export const failure = (code: string, message = `raw database text for ${code}`) => ({ code, message });
+
+/** The text of some markup: tags dropped, entities read, white space collapsed. */
+export const textOf = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/\s+/g, " ");

@@ -1,19 +1,8 @@
 import { expect, test } from "vitest";
 import { MODULE_KEYS, MODULES, TEXT_BACK_MESSAGE } from "@/lib/proposals/modules";
 import { centsToText, DEFAULT_OFFER, MAX_PRICE_CENTS, offerFormSchema, offerReady, offerSaveProblems, offerSchema, PLAN_KEYS, tierNameProblems, toOfferForm, usdExact, type AgencyOffer, type OfferFormValues } from "@/lib/proposals/offer";
-import { live, offer as storedFixture } from "../../fixtures/proposal";
+import { type FormPlan, form, line, live, offer as storedFixture, plan } from "../../fixtures/proposal";
 
-type FormPlan = OfferFormValues["plans"]["starter"];
-const line = (title: string, monthly: string, module = "crm") => ({ module, title, what: `${title}: what`, why: `${title}: why`, monthly });
-const plan = (name: string, monthly = "", setup = "", groups: FormPlan["groups"] = []): FormPlan => ({ name, monthly, setup, usage: "", term: "", groups, includes: [], ai_tier: "" });
-// The add-on, service and AI add-on fields as the page first shows them.
-const { addon_prices, service_prices, ai } = toOfferForm(DEFAULT_OFFER);
-const form: OfferFormValues = { addon_prices, service_prices, ai, plans: {
-    starter: plan("Starter", "497", "497", [{ title: "Your new platform", lines: [line("Every lead in one place", "497")] }]),
-    growth: plan("Growth", "1497", "2500", [{ title: "Your new platform", lines: [line("Every lead in one place", "997"), line("Moving your data over", "500")] }]),
-    complete: plan("Complete") },
-  annual_discount: "16.67", answer_rate: "98", text_share: "95", text_seconds: "60", pilot_days: "14", onboarding_days: "7", validity_days: "30",
-  booking_url: "https://cal.example.com/renan", reply_email: "renan@example.com", demo_url: "", faq: [] };
 const withGrowth = (groups: FormPlan["groups"], monthly = "1497") => ({ ...form, plans: { ...form.plans, growth: plan("Growth", monthly, "2500", groups) } });
 const issues = (values: OfferFormValues) => { const r = offerFormSchema.safeParse(values); return r.success ? [] : r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`); };
 const planned = MODULE_KEYS.find((k) => MODULES[k].status === "planned")!; // stays valid when more modules go live

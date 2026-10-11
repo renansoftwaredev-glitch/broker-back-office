@@ -4,7 +4,6 @@ import { documentContext, valueContext } from "@/lib/vault/files";
 
 // The vault's server actions (Funding Task 8) against the fake database, with a fake Storage behind the service-role client and a KEK made
 // here (never .env.local). The crypto is real: what the fake database receives is checked by opening it again.
-vi.mock("server-only", () => ({}));
 vi.mock("@/lib/supabase/server", async () => {
   const { fake } = await import("./fake-supabase");
   return { createServerSupabase: async () => fake.client() };
@@ -33,11 +32,10 @@ vi.mock("@/lib/supabase/admin", () => ({
 
 import { beginVaultUpload, finishVaultUpload, openVaultItem, saveVaultValue } from "@/lib/actions/vault";
 import { kek } from "@/lib/vault/server";
-import { fake } from "./fake-supabase";
+import { fake, failure } from "./fake-supabase";
 
 const KEK = generateDataKey();
 const PATH = "7/0b6f7c1e-3a52-4d6e-9c1a-2f4b5d6e7f80";
-const failure = (code: string) => ({ code, message: `raw database text for ${code}` });
 // bytea arrives at PostgREST as "\x" and hex
 const bytes = (hex: unknown) => Uint8Array.from(Buffer.from(String(hex).replace(/^\\x/, ""), "hex"));
 const payload = (key: string) => fake.one(key).payload as Record<string, unknown>;

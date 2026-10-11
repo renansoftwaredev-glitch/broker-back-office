@@ -3,7 +3,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-vi.mock("server-only", () => ({})); // the lender actions read the plan (src/lib/plans/entitlements.ts)
 vi.mock("@/lib/supabase/server", async () => {
   const { fake } = await import("./fake-supabase");
   return { createServerSupabase: async () => fake.client() };
@@ -24,14 +23,12 @@ import {
   LENDER_CLASSES, LENDER_STATUSES, MONEY_ONLY, NOT_STATED, percentFormValue, SOURCE_MISSING, type TermKey, termFormValue,
 } from "@/lib/funding/lenders";
 import { DIRECTORY } from "@/lib/funding/programs";
-import { fake } from "./fake-supabase";
-
-const failure = (code: string, message = `raw database text for ${code}`) => ({ code, message });
+import { fake, failure } from "./fake-supabase";
 
 beforeEach(() => {
   fake.reset();
   // made after the plans migration, so not an own account by the launch backfill: answer as one (plans Task 8, PE1)
-  fake.ok("rpc.client_entitlements", [{ client_id: 7, all_modules: true, modules: [], usage: {} }]);
+  fake.allModulesOn(7);
   fake.ok("lenders.insert", [{ id: 5 }]);
   fake.ok("lenders.update", [{ id: 5 }]);
   fake.ok("lender_agreements.insert", [{ id: 8 }]);

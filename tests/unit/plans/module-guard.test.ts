@@ -2,8 +2,6 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { beforeEach, expect, test, vi } from "vitest";
 
-// server-only throws outside a Next.js server build (PF29).
-vi.mock("server-only", () => ({}));
 vi.mock("@/lib/supabase/server", async () => {
   const { fake } = await import("../actions/fake-supabase");
   return { createServerSupabase: async () => fake.client() };

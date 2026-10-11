@@ -8,9 +8,8 @@ vi.mock("@/lib/supabase/server", async () => {
 import { recordTradelineReport, removeTradeline, removeTradelineReport, saveTradeline, type TradelineInput } from "@/lib/actions/tradelines";
 import { claimProblems } from "@/lib/funding/claims";
 import { BUREAU_LABELS, checkTaskTitle, EXPECTED_NOTE, expectedBy, TIER2_STAGE, tier2Lock, TRADELINE_TYPE_LABELS, TRADELINE_WORDS } from "@/lib/funding/tradelines";
-import { fake } from "./fake-supabase";
+import { fake, failure } from "./fake-supabase";
 
-const failure = (code: string) => ({ code, message: `raw database text for ${code}` });
 const input: TradelineInput = {
   client_id: 7,
   opportunity_id: 21,
