@@ -9,6 +9,8 @@ import { CARD_PRODUCTS } from "@/lib/funding/submissions";
 import { DEFAULT_FEE_BP } from "@/lib/funding/thresholds";
 import { clientFlags, type FlagInput } from "@/lib/hq/flags";
 import { loadAllPacks } from "@/lib/packs/load";
+import { clientCap, offerSetup, usageNotice, usageState } from "@/lib/plans/setup";
+import { DEFAULT_OFFER } from "@/lib/proposals/offer";
 import { addDays, daysBetween, localDate, localPeriod } from "@/lib/time";
 import { generateDataKey, unseal } from "@/lib/vault/crypto";
 import { documentContext, sniffType } from "@/lib/vault/files";
@@ -225,6 +227,48 @@ describe("the plan", () => {
     expect(funding.billing).toBeNull();
   });
 
+  test("the demo has a client near its AI cap and an own account", () => {
+    const setup = offerSetup(DEFAULT_OFFER); // the demo agency saves DEFAULT_OFFER, the FR72 launch prices
+
+    // Own accounts are exactly the clients on the funding and credit-repair packs (FR70); an ai-agency client has a plan (PL6). An own
+    // account is billed nothing (PL10) and has no AI use counted: it has no cap.
+    expect(clients.filter((c) => c.plan === "own").map((c) => c.key)).toEqual(["funding"]);
+    for (const c of clients) expect(c.plan === "own", c.key).toBe(c.packKey === "funding" || c.packKey === "credit-repair");
+    expect(client(clients, "trifecta").plan).toBe("complete");
+    for (const c of clients.filter((x) => x.plan === "own")) expect([c.billing, c.aiUse], c.key).toEqual([null, {}]);
+
+    // One live client is on Starter, whose AI tier is AI Plus, with 85% of its message cap used this month; the demo staff member sees it.
+    const near = clients.filter((c) => Object.keys(c.aiUse).length > 0);
+    expect(near.map((c) => c.key)).toEqual(["northside"]);
+    const northside = near[0]!;
+    expect(northside.plan).toBe("starter");
+    const tier = setup.ai[setup.plans.starter.ai_tier!];
+    expect(tier.name).toBe("AI Plus");
+    const cap = clientCap(tier.caps.ai_messages, 1); // every demo client has one location
+    expect(cap).toBe(1500);
+    expect(northside.aiUse).toEqual({ ai_messages: 1275 });
+    expect(usageState(1275, cap)).toBe("near");
+    expect(usageNotice("ai_messages", { used: 1275, included: cap })).toBe("Written replies and drafts: 1,275 of 1,500 used this month.");
+    expect(DEMO_STAFF.clientKeys).toContain("northside");
+  });
+
+  test("every other demo client is on a plan, and its billed fees are that plan's launch prices", () => {
+    expect(clients.map((c) => [c.key, c.plan])).toEqual([
+      ["northside", "starter"],
+      ["clearflow", "starter"],
+      ["summit", "growth"], // the custom roofing build; no add-on, which a roofer would not buy
+      ["hartley", "growth"],
+      ["trifecta", "complete"],
+      ["funding", "own"],
+    ]);
+    expect(client(clients, "summit").customBuild).not.toBeNull();
+    for (const c of clients) {
+      if (c.plan === "own" || !c.billing) continue;
+      const offered = DEFAULT_OFFER.plans[c.plan];
+      expect([c.billing.monthlyFeeCents, c.billing.setupFeeCents], c.key).toEqual([offered.monthly_cents, offered.setup_cents]);
+    }
+  });
+
   test("no demo text names a tool or makes a claim the check refuses", () => {
     const funding = client(clients, "funding");
     const texts: string[] = [];
@@ -438,10 +482,10 @@ describe.each(NOWS.map((now) => [now.toISOString(), now] as const))("dates, rela
     for (const c of clients) {
       const b = c.billing;
       if (!b) continue;
-      expect(b.monthlyFeeCents).toBeGreaterThanOrEqual(49_700);
-      expect(b.monthlyFeeCents).toBeLessThanOrEqual(299_700);
-      expect(b.setupFeeCents).toBeGreaterThanOrEqual(150_000);
-      expect(b.setupFeeCents).toBeLessThanOrEqual(500_000);
+      expect(b.monthlyFeeCents).toBeGreaterThanOrEqual(49_700); // Starter's price
+      expect(b.monthlyFeeCents).toBeLessThanOrEqual(229_700); // Complete's price
+      expect(b.setupFeeCents).toBeGreaterThanOrEqual(49_700);
+      expect(b.setupFeeCents).toBeLessThanOrEqual(299_700);
       expect(b.termEndsOn >= b.startedOn).toBe(true);
       if (b.wentLiveOn) expect(b.wentLiveOn >= b.startedOn).toBe(true);
     }

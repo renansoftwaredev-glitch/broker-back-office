@@ -11,6 +11,8 @@ import { checklistTasks } from "@/lib/checklists";
 import type { TablesInsert } from "@/lib/database.types";
 import type { ReadinessInputs } from "@/lib/funding/readiness";
 import type { PackDefinition } from "@/lib/packs/schema";
+import { clientCap, offerSetup, type UsageMetric } from "@/lib/plans/setup";
+import { DEFAULT_OFFER, type PlanKey } from "@/lib/proposals/offer";
 import { addDays, localDate, localPeriod, wallClockToIso } from "@/lib/time";
 import { fromBase64, seal } from "@/lib/vault/crypto";
 import { documentContext, type VaultClass } from "@/lib/vault/files";
@@ -149,6 +151,10 @@ export type DemoClient = {
   notes: DemoNote[];
   consents: DemoConsent[];
   billing: DemoBilling | null;
+  // The plan the client is on (plans Task 9), or "own": Trifecta's own account, every module and no fee. Only the funding and credit-repair
+  // packs are own accounts (FR70); an ai-agency client has a plan (PL6). No client has an add-on or an AI tier of its own.
+  plan: PlanKey | "own";
+  aiUse: Partial<Record<UsageMetric, number>>; // what this month's meter already holds, as a share of the plan's cap (none for an own account)
   funding?: DemoFunding;
 };
 
@@ -616,18 +622,19 @@ type Spec = {
   maxOverdue: number; // the oldest overdue task is this many days overdue (HQ flags "Overdue work" above 3)
   deals: Row[];
   customBuild?: CustomBuild;
+  plan: PlanKey | "own";
+  aiShare?: number; // this month's AI messages already counted, as a share of the plan's AI tier cap
   billing: (today: string) => DemoBilling | null;
   mainPipeline?: string; // whose first two open stages take this week's new leads; the pack's first pipeline when not set
   openWithinDays?: number; // open deals were made at most this many days ago (default 30), stuck ones aside
   funding?: (clock: Clock, deals: DemoDeal[]) => DemoFunding;
 };
 
-// SAMPLE fees: the sales kit's own tiers (docs/offers/starter), not real contracts. Starter $497 + $1,500, Growth $1,497 + $2,500,
-// Complete $2,997 + $5,000.
-const TIERS = { starter: [49_700, 150_000], growth: [149_700, 250_000], complete: [299_700, 500_000] } as const;
-const billing = (tier: keyof typeof TIERS, status: DemoBilling["status"], startedOn: string, wentLiveOn: string | null, termEndsOn: string, notes: string | null = null): DemoBilling => ({
-  monthlyFeeCents: TIERS[tier][0],
-  setupFeeCents: TIERS[tier][1],
+// SAMPLE fees, not real contracts: what the plan costs in the offer the demo agency saves (DEFAULT_OFFER, the FR72 launch prices: Starter
+// $497 + $497, Growth $997 + $1,497, Complete $2,297 + $2,997), as the fee that follows a plan is.
+const billing = (tier: PlanKey, status: DemoBilling["status"], startedOn: string, wentLiveOn: string | null, termEndsOn: string, notes: string | null = null): DemoBilling => ({
+  monthlyFeeCents: DEFAULT_OFFER.plans[tier].monthly_cents ?? fail(`No monthly price for ${tier}`),
+  setupFeeCents: DEFAULT_OFFER.plans[tier].setup_cents ?? fail(`No setup fee for ${tier}`),
   termMonths: 12,
   startedOn,
   wentLiveOn,
@@ -821,8 +828,11 @@ const SPECS: Spec[] = [
     areas: ["312", "773", "708"],
     counts: { fresh: 7, recent: 9, old: 12, imported: 6 },
     maxOverdue: 3,
-    // Healthy and live: active, live for 188 days, term ends in 165 days.
-    billing: (today) => billing("growth", "active", addDays(today, -200), addDays(today, -188), addDays(today, 165)),
+    // Healthy and live: active, live for 188 days, term ends in 165 days. On Starter, whose AI Plus has 85% of its message cap used this
+    // month, so the notice shows (staff see it: DEMO_STAFF).
+    plan: "starter",
+    aiShare: 0.85,
+    billing: (today) => billing("starter", "active", addDays(today, -200), addDays(today, -188), addDays(today, 165)),
     deals: [
       ["sales", "new_lead", 350, "AC not cooling"], ["sales", "new_lead", 350, "No heat call"],
       ["sales", "diagnostic_booked", 425, "Furnace diagnostic"], ["sales", "diagnostic_booked", 380, "Heat pump diagnostic"],
@@ -850,6 +860,7 @@ const SPECS: Spec[] = [
     counts: { fresh: 5, recent: 8, old: 11, imported: 5 },
     maxOverdue: 6,
     // Past due: live for 125 days, card declined, a task 6 days overdue as well.
+    plan: "starter",
     billing: (today) => billing("starter", "past_due", addDays(today, -140), addDays(today, -125), addDays(today, 225), "Card declined twice; retry scheduled. (Sample note.)"),
     deals: [
       ["sales", "new_call", 280, "Leak under the sink"], ["sales", "new_call", 390, "No hot water"],
@@ -874,8 +885,10 @@ const SPECS: Spec[] = [
     areas: ["303", "720", "970"],
     counts: { fresh: 8, recent: 10, old: 12, imported: 6 },
     maxOverdue: 3,
-    // Renewal due: the 12-month term ends in 20 days.
-    billing: (today) => billing("complete", "active", addDays(today, -345), addDays(today, -335), addDays(today, 20)),
+    // Renewal due: the 12-month term ends in 20 days. The custom build is on Growth with no add-on (the only live add-on is the lender
+    // hub, which a roofer would not buy).
+    plan: "growth",
+    billing: (today) => billing("growth", "active", addDays(today, -345), addDays(today, -335), addDays(today, 20)),
     customBuild: SUPPLEMENTS,
     deals: [
       ["sales", "new_lead", 9605, "Roof replacement"], ["sales", "new_lead", 7200, "Garage re-roof"],
@@ -905,6 +918,7 @@ const SPECS: Spec[] = [
     counts: { fresh: 5, recent: 9, old: 10, imported: 4 },
     maxOverdue: 2,
     // Onboarding slow: started 15 business days ago and not live yet.
+    plan: "growth",
     billing: (today) => {
       const started = businessDaysBefore(today, 15);
       return billing("growth", "active", started, null, addDays(started, 365), "Onboarding: intake forms in, compliance step pending. (Sample note.)");
@@ -932,6 +946,7 @@ const SPECS: Spec[] = [
     areas: ["312", "214", "720", "646"],
     counts: { fresh: 6, recent: 8, old: 12, imported: 8 },
     maxOverdue: 3,
+    plan: "complete", // a client on the ai-agency pack gets a plan; an owner marks it as an own account by hand at go-live (PL6)
     billing: () => null, // the agency's own CRM is not a billed client
     // Deal values are first-year contract value: setup fee plus 12 months of the retainer (SAMPLE tiers from docs/offers/starter:
     // Starter 1,500 + 12 x 497 = 7,464; Growth 2,500 + 12 x 1,497 = 20,464; Complete 5,000 + 12 x 2,997 = 40,964); a renewal is 12 months
@@ -964,6 +979,7 @@ const SPECS: Spec[] = [
     areas: ["212", "646", "917", "718"],
     counts: { fresh: 6, recent: 9, old: 11, imported: 5 },
     maxOverdue: 3,
+    plan: "own", // the funding pack is Trifecta's own account (FR70): every module, no fee (PL10)
     billing: () => null, // Trifecta's own funding business is not a billed client
     mainPipeline: "business_funding",
     openWithinDays: 6, // so only the stuck deal shows on Funding HQ as stuck (more than 7 days in a stage)
@@ -991,6 +1007,13 @@ const SPECS: Spec[] = [
 ];
 
 // ---------------------------------------------------------------- building one client
+
+// The monthly AI message cap of a spec's plan, in the offer the demo agency saves (one location: every demo client has one).
+function messageCap(spec: Spec): number {
+  const setup = offerSetup(DEFAULT_OFFER);
+  const tier = spec.plan === "own" ? null : setup.plans[spec.plan].ai_tier;
+  return (tier === null ? null : clientCap(setup.ai[tier].caps.ai_messages, 1)) ?? fail(`${spec.key}: its plan has no AI message cap to use a share of`);
+}
 
 type Stage = { key: string; kind: "open" | "won" | "lost" };
 
@@ -1188,6 +1211,8 @@ function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, pac
     notes,
     consents,
     billing: spec.billing(clock.today),
+    plan: spec.plan,
+    aiUse: spec.aiShare === undefined ? {} : { ai_messages: Math.round(messageCap(spec) * spec.aiShare) },
     ...(spec.funding && { funding: spec.funding(clock, deals) }),
   };
 }

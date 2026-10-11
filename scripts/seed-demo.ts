@@ -9,6 +9,8 @@
 // owner, so row-level security applies); the sample records are then written with the service role, dated from now in the client's time zone.
 // The funding client's records go through the app's own functions (seedFunding): as the demo owner where a member would act, and with the
 // service role where the document link's routes act for the client.
+// The agency saves the launch offer (DEFAULT_OFFER, the FR72 prices), and each client is put on its plan, or marked as an own account, through the
+// Plan tab's functions (putOnPlan); the client near its AI cap has its use counted through the meter (docs/demo.md "Plans").
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -21,6 +23,7 @@ import { type FieldDefinition, validateCustom } from "@/lib/fields/validate";
 import { STATE_RULES } from "@/lib/funding/rules";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
 import { loadAllPacks } from "@/lib/packs/load";
+import { DEFAULT_OFFER } from "@/lib/proposals/offer";
 import { newLinkToken } from "@/lib/proposals/token";
 import { localDate } from "@/lib/time";
 import { generateDataKey, wrapKey } from "@/lib/vault/crypto";
@@ -123,6 +126,25 @@ function writeLogin(owner: DemoUser, staff: DemoUser): string {
 
 // ---------------------------------------------------------------- one client
 
+// The client's plan, through the functions the Plan tab calls, as the demo owner: an own account (FR70: only the funding and credit-repair
+// packs, PL6) is marked by an owner; any other client goes on its plan with no add-on and no AI tier of its own. The fee is not set here:
+// the billing record below holds the plan's own price. Then the plan's AI use this month is counted through the meter with the service role,
+// as the AI features will; it is a share of the cap, so the meter must allow it.
+async function putOnPlan(db: Db, owner: DemoUser, clientId: number, plan: DemoClient): Promise<void> {
+  if (plan.plan === "own") {
+    done(await owner.session.rpc("client_internal_set", { p_client_id: clientId, p_internal: true }), `mark ${plan.name} as an own account`);
+  } else {
+    must(
+      await owner.session.rpc("client_plan_set", { p_client_id: clientId, p_plan_key: plan.plan, p_addons: [], p_ai_tier: null as unknown as string, p_use_plan_fee: false }),
+      `put ${plan.name} on the ${plan.plan} plan`,
+    );
+  }
+  for (const [metric, quantity] of Object.entries(plan.aiUse)) {
+    const answer = must(await db.rpc("usage_take", { p_client_id: clientId, p_metric: metric, p_qty: quantity }), `count the AI use of ${plan.name}`);
+    if (answer !== "ok") throw new Error(`The demo's AI use of ${plan.name} (${quantity} ${metric}) is over its cap: ${answer}`);
+  }
+}
+
 type Counts = Record<"contacts" | "deals" | "tasks" | "notes" | "stageChanges" | "consents", number>;
 
 async function seedClient(db: Db, owner: DemoUser, agencyId: number, plan: DemoClient, kek: Uint8Array): Promise<Counts & { clientId: number }> {
@@ -138,11 +160,9 @@ async function seedClient(db: Db, owner: DemoUser, agencyId: number, plan: DemoC
     }),
     `create ${plan.name}`,
   );
-  // The launch rule (FR70, PL6): a client on the internal funding or credit-repair pack is Trifecta's own account, with every module (the
-  // lender hub included). The launch backfill ran before the demo existed, so mark it here (plans Task 8). Task 9 puts the others on plans.
-  if (plan.packKey === "funding" || plan.packKey === "credit-repair") {
-    must(await db.from("client_plans").upsert({ client_id: clientId, internal: true }, { onConflict: "client_id" }).select("client_id"), `mark ${plan.name} as an own account`);
-  }
+  // The launch backfill ran before the demo existed, so the plan is set here (plans Tasks 8 and 9). It comes before the funding records:
+  // the lender hub is a module, and an own account has every module.
+  await putOnPlan(db, owner, clientId, plan);
 
   // The custom build, on top of the pack: what the settings screens would add by hand.
   if (plan.customBuild) {
@@ -623,6 +643,19 @@ async function main() {
   const agency = must(await db.from("agencies").insert({ name: AGENCY_NAME, is_demo: true }).select("id").single(), "create the demo agency");
   must(await db.from("agency_members").insert({ agency_id: agency.id, user_id: owner.userId, role: "owner" }).select("id").single(), "add the demo owner");
 
+  // Plans and prices: the launch offer (the FR72 prices), saved as the Plans and prices page saves it, so the clients below are put on its plans.
+  const { plans: offerPlans, guarantee, terms, annual_discount_bp, faq, addons } = DEFAULT_OFFER;
+  must(
+    await owner.session
+      .from("agency_offer")
+      .upsert(
+        { agency_id: agency.id, plans: offerPlans as unknown as NonNullable<Json>, guarantee, terms, annual_discount_bp, faq, addons: addons as unknown as NonNullable<Json>, updated_by: owner.userId },
+        { onConflict: "agency_id" },
+      )
+      .select("agency_id"),
+    "save the demo agency's plans and prices",
+  );
+
   const plans = generateDemo({ seed: 2026, now: new Date(), packs: loadAllPacks() });
   const total: Counts = { contacts: 0, deals: 0, tasks: 0, notes: 0, stageChanges: 0, consents: 0 };
   const clientIds = new Map<string, number>();
@@ -630,7 +663,7 @@ async function main() {
     const counts = await seedClient(db, owner, agency.id, plan, kek);
     clientIds.set(plan.key, counts.clientId);
     for (const key of Object.keys(total) as (keyof Counts)[]) total[key] += counts[key];
-    console.log(`${plan.name}: ${counts.contacts} contacts, ${counts.deals} deals, ${counts.tasks} tasks, ${counts.notes} notes, ${counts.stageChanges} stage changes, ${counts.consents} consents`);
+    console.log(`${plan.name}: ${counts.contacts} contacts, ${counts.deals} deals, ${counts.tasks} tasks, ${counts.notes} notes, ${counts.stageChanges} stage changes, ${counts.consents} consents, ${plan.plan === "own" ? "own account" : `${plan.plan} plan`}`);
   }
   console.log(`Demo workspace "${AGENCY_NAME}": ${plans.length} clients, ${total.contacts} contacts, ${total.deals} deals, ${total.tasks} tasks, ${total.notes} notes, ${total.stageChanges} stage changes, ${total.consents} consents`);
 

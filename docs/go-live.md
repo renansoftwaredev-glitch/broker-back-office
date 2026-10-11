@@ -37,6 +37,8 @@ Work through the sections in order. Each step says how to check it.
    **The funding branch's migrations reach staging only with Renan's go-ahead.** The staging project's `db push` of those migrations runs only after Renan says so, in a terminal linked to the staging project; no one runs it as a side step of other work.
 
    **After `db push` on a database that already has staff members**, open **Team** (`/agency/team`) as an owner. The same migration gave each existing staff member every client of their agency except the agency's own client (pack `ai-agency`, which holds your fees), so staff no longer reach that client. Check which clients each staff member now has, and change them with **Assign clients** where needed; give a staff member the agency's own client only if they should see it.
+
+   **After `db push`**, also do the plan steps in section 8, "After the migration": the own accounts and each client's plan.
 3. **pg_cron and pg_net.** The `worker_cron` migration creates both extensions and schedules the job. Check: `select jobname, schedule from cron.job;` returns `sync-worker` with `* * * * *`. If `db push` stopped at that migration, enable both under Database, Extensions, then push again.
 
 ## 2. Auth settings (Authentication in the dashboard)
@@ -133,7 +135,7 @@ Check: sign in on the deployed app with the password and an authenticator code, 
 
 After section 6, once the app is deployed:
 
-1. **Enter your prices.** On **Plans and prices** (`/agency/offer`, owners only), give Starter and the Option A plan (Growth by default) a monthly fee and a setup fee per location, with lines that add up to the monthly fee, and set the booking link and the reply email. Until then a send with options stays off ("Set your plan prices first"); a breakdown needs only the booking link.
+1. **Check your prices and save them.** On **Plans and prices** (`/agency/offer`, owners only; section 8 lists the launch prices it shows), check that Starter and the Option A plan (Growth by default) have a monthly fee and a setup fee per location, with lines that add up to the monthly fee, set the booking link and the reply email, and save. Until a saved offer holds them a send with options stays off ("Set your plan prices first"); a breakdown needs only the booking link.
 2. **Counsel reviews the guarantee wording** (`docs/offers/starter/FACT-CHECK.md`, "Needs a lawyer", item 7): the guarantee metrics, the refund sentence and the fixed "What we do not promise" text, exactly as a proposal prints them (`src/lib/proposals/build.ts`). The app does not block a send for this review; it is your step, and any change counsel asks for is a code change.
 3. **Manual print checks.** Send a proposal on a test deal (opening a link counts as a visit, so not a real prospect's), then open its link and print it on **iOS Safari** and on **Android Chrome**: every section prints, source links print as addresses, the buttons and the what-if panel do not print. Chrome's print preview on a computer shows no address line.
 
@@ -171,3 +173,29 @@ The host's request log records `/d/` and `/p/` paths, and with them each link's 
 1. **Before the first export of a real client, run `docs/ghl-manual-check.md`** against a GHL test sub-account. It settles what the GHL documentation did not (headers, request shapes, scopes). Renan creates the test token and pastes it into the app himself.
 2. A GHL location belongs to one client. If the manual check was run on a real client's record with the test sub-account, saving the client's real location afterwards starts its sync from scratch (the screen warns first); nothing in either sub-account is deleted.
 3. **Healthcare clients** (dental, chiropractic and PT, med spa): before syncing any patient data, the agency needs GHL's HIPAA add-on (an agency-wide BAA, about $297 a month at the time of the research), and written confirmation from GHL that the features in use, including Voice AI and Conversation AI, are covered. Until then, do not export healthcare clients' contacts.
+
+## 8. Plans and entitlements
+
+The plans build (`docs/superpowers/specs/2026-10-10-plans-entitlements-design.md`) adds the Plan tab, plan prices, AI tiers with monthly caps, own accounts and the lender hub as a module. Do the first part before launch and the second part after the migrations are applied (section 1) and the app is deployed (section 6).
+
+### Before launch
+
+1. **Open Plans and prices** (`/agency/offer`, owners only): it shows the approved launch prices (docs/offers/pricing.md, FR72): Starter $497, Growth $997, Complete $2,297, AI Plus $50 and AI Pro $97 with their caps, the add-on and service prices. Where Plans and prices was saved before this shipped, a saved blank price stays blank: enter the approved price there. Any later change applies to clients put on a plan from then on; existing clients' fees stay as they are.
+
+### After the migration
+
+The migration marks the own accounts and puts every other client on Complete, with its fee kept, before anyone opens the app. Then, as an owner:
+
+1. **Check the own accounts.** They are exactly the clients on the `funding` and `credit-repair` packs, which must be Trifecta Funding and, once it exists, Trifecta Credit Solutions (FR70; credit repair is on hold, FR56). Unmark any other on its Plan tab. Check (SQL editor):
+
+   ```sql
+   select c.id, c.name, c.pack_key
+   from public.client_plans cp join public.clients c on c.id = cp.client_id
+   where cp.internal
+   order by c.id;
+   ```
+
+   Expected: Trifecta Funding, and Trifecta Credit Solutions once it exists. Nothing else yet.
+2. **Mark Trifecta AI Agency as Trifecta's own account (PL6).** Open Trifecta AI Agency's Plan tab and mark it as Trifecta's own account. Check: the query above now also lists Trifecta AI Agency, so the own accounts are exactly the `funding` and `credit-repair` clients plus Trifecta AI Agency.
+3. **Move each client to its real plan.** Every other client is on Complete with its fee kept. Move each client to its real plan on its Plan tab; for a client with more than one location, keep its fee and record the added-location price by hand (FR81 decision 20).
+4. **Later clients.** A client an owner creates later on one of these packs becomes an own account at once; one an admin creates stays unmarked until an owner marks it on its Plan tab.
