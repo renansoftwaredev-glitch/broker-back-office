@@ -205,7 +205,7 @@ test.describe.serial("workflows", () => {
 
     // deleting a step that holds steps asks first
     await addStep(page, "last", "If/else");
-    await page.getByRole("list", { name: "Steps of Branch 1" }).getByRole("button", { name: /^Add a step here/ }).click();
+    await page.getByRole("list", { name: "Steps of Path 1" }).getByRole("button", { name: /^Add a step here/ }).click();
     await page.getByLabel(/^Step to add/).selectOption({ label: "Add a note" });
     await page.getByRole("button", { name: "Add", exact: true }).click();
     const questions: string[] = [];
@@ -558,6 +558,58 @@ test.describe.serial("workflows", () => {
     // the step is complete as it is: the workflow publishes
     await page.getByRole("button", { name: "Publish" }).click();
     await expect(page.getByText("Published version 1")).toBeVisible();
+    await axe(page);
+  });
+
+  // Task 73: "deal value is at least $5,000, or tags include vip", built with selects and one number; the card reads it back as that
+  // sentence, and nothing on it shows a field key or an operator code.
+  test("an owner builds a two-set condition and the card reads it back as a sentence", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows`);
+    const form = page.getByRole("form", { name: "New workflow" });
+    await form.getByLabel("Name").fill("Big deals");
+    await form.getByRole("button", { name: "Create workflow" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Big deals");
+    await hydrated(page);
+    await addStep(page, "first", "If/else");
+    const card = page.getByRole("group", { name: "Step 1: If/else" });
+    const path = card.getByRole("group", { name: "Takes Path 1 when" });
+
+    // the first set: deal value is at least 5,000 (dollars)
+    const first = path.getByRole("group", { name: "All of these are true" });
+    await first.getByRole("button", { name: "Add a condition" }).click();
+    await first.getByLabel("Field of condition 1").selectOption({ label: "Deal value" });
+    await expect(first.getByLabel("Compare condition 1")).toHaveValue("gte");
+    await expect(first.getByLabel("Compare condition 1").locator("option:checked")).toHaveText("is at least");
+    await first.getByLabel("Amount in dollars for condition 1").fill("5000");
+    // or a second set: tags include vip
+    await path.getByRole("button", { name: "Or match this set instead" }).click();
+    // a new set starts with one condition (an empty set would take every run): tags includes …
+    const second = path.getByRole("group", { name: "Or all of these are true (set 2)" });
+    await expect(second.getByLabel("Field of condition 1").locator("option:checked")).toHaveText("Tags");
+    await expect(second.getByLabel("Compare condition 1").locator("option:checked")).toHaveText("includes");
+    await second.getByLabel("Value of condition 1").fill("vip");
+    await expect(card.getByText("Takes this path when: Deal value is at least $5,000.00, or tags include vip", { exact: true })).toBeVisible();
+    await expect(card.getByRole("list", { name: "Steps for everyone else" })).toBeVisible(); // the fixed path for every other run
+    await saved(page);
+
+    // it comes back the same after a reload, and the card shows no codes
+    await page.reload();
+    await hydrated(page);
+    await expect(page.getByText("Takes this path when: Deal value is at least $5,000.00, or tags include vip", { exact: true })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Or all of these are true (set 2)" }).getByLabel("Value of condition 1")).toHaveValue("vip");
+    const text = (await page.getByRole("group", { name: "Step 1: If/else" }).innerText()).replace(/\{\{[^}]*\}\}/g, "");
+    expect(text).not.toMatch(/[a-z]+_[a-z_]+|[a-z]+\.[a-z_]+|[A-Z]{2,}_[A-Z_]+/);
+    // removing the second set leaves one sentence
+    await page.getByRole("button", { name: "Remove set 2" }).click();
+    await expect(page.getByText("Takes this path when: Deal value is at least $5,000.00", { exact: true })).toBeVisible();
+    await saved(page);
+    // the conditions pass the publish checks
+    await page.getByRole("button", { name: "Publish" }).click();
+    await expect(page.getByText("Published version 1")).toBeVisible();
+    // the editor fits a phone without sideways scroll, and passes axe
+    await page.setViewportSize({ width: 375, height: 812 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await axe(page);
   });
 });

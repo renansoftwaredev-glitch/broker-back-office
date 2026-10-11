@@ -58,7 +58,7 @@ test("a placeholder that resolves empty for this client becomes a plain step to 
   const branch: WorkflowNode = {
     id: "n_branch01",
     type: "if_else",
-    branches: [{ label: "Has a phone", when: { all: [] }, nodes: [email("Call {{business.phone}} or review us at {{business.review_link}}, {{contact.first_name}}")] }],
+    branches: [{ label: "Has a phone", when: { any: [{ all: [] }] }, nodes: [email("Call {{business.phone}} or review us at {{business.review_link}}, {{contact.first_name}}")] }],
     else: [{ id: "n_note0001", type: "action", kind: "add_note", params: { text: "Book at {{ business.booking_link }}" } }],
   };
   const gaps = placeholderGaps(def([branch]), ctx);

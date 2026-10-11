@@ -1,0 +1,331 @@
+// If/else conditions (Task 73): rows of field, operator and value on the run's records, joined by AND inside a set, sets joined by OR
+// (GoHighLevel's If/Else). The operators and their value rules are the contact list's (segmentFilterSchema, contacts_in_segment), so a
+// branch on contact fields agrees with the list's filter (engine-branches.test.ts). Ruling 26: a missing, empty or blank value matches
+// only "is empty". No server imports (the builder reads this file); loadFacts reads through the client it is given.
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { z } from "zod";
+import type { Database } from "@/lib/database.types";
+import type { ScopedDb } from "@/lib/sync/scoped-db";
+import { addDays, localDate, wallClockToIso } from "@/lib/time";
+import { DbError } from "./errors";
+import type { SubjectType } from "./registry";
+
+export type ConditionOp = "eq" | "neq" | "contains" | "gte" | "lte" | "older_than_days" | "newer_than_days" | "is_empty" | "not_empty";
+const OPS = ["eq", "neq", "contains", "gte", "lte", "older_than_days", "newer_than_days", "is_empty", "not_empty"] as const satisfies readonly ConditionOp[];
+
+export type ConditionField = {
+  key: string;
+  label: string;
+  record: "contact" | "deal" | "appointment" | "invoice" | "run";
+  type: "text" | "number" | "money" | "date" | "tags" | "choice";
+  options?: string[];
+};
+
+// The fields a condition may read. Pipelines, stages and the run's triggers are the client's and the workflow's own, so the builder fills
+// their choices. Custom fields are contact.custom.<key> and deal.custom.<key>. Tasks 22, 24 and 71 append the appointment's, the
+// invoice's and the score.
+export const CONDITION_FIELDS: ConditionField[] = [
+  { key: "contact.email", label: "Email", record: "contact", type: "text" },
+  { key: "contact.phone", label: "Phone", record: "contact", type: "text" },
+  { key: "contact.source", label: "Source", record: "contact", type: "text" },
+  { key: "contact.tags", label: "Tags", record: "contact", type: "tags" },
+  { key: "contact.created_at", label: "Contact created", record: "contact", type: "date" },
+  { key: "deal.pipeline_key", label: "Deal pipeline", record: "deal", type: "choice" },
+  { key: "deal.stage_key", label: "Deal stage", record: "deal", type: "choice" },
+  { key: "deal.stage_kind", label: "Deal stage type", record: "deal", type: "choice", options: ["open", "won", "lost"] },
+  { key: "deal.status", label: "Deal status", record: "deal", type: "choice", options: ["open", "won", "lost"] },
+  { key: "deal.value_cents", label: "Deal value", record: "deal", type: "money" },
+  { key: "deal.created_at", label: "Deal created", record: "deal", type: "date" },
+  { key: "run.trigger", label: "Workflow trigger", record: "run", type: "choice" },
+];
+
+// The words a choice is shown by (a pipeline, a stage or a trigger by the words the builder gives it).
+export const CHOICE_WORDS: Record<string, string> = { open: "Open", won: "Won", lost: "Lost", true: "Yes", false: "No" };
+
+export type Condition = { field: string; op: ConditionOp; value?: string | number | boolean };
+export type BranchWhen = { any: { all: Condition[] }[] };
+
+// [A] the values parity filter v2 will use (parity plan Task 25); filters v2 is not built, so they are defined here (EF39).
+export const BRANCH_LIMITS = { sets: 10, conditions: 20 } as const;
+
+const CUSTOM = /^(contact|deal)\.custom\.[a-z0-9_]+$/;
+/** A field a condition may name: one of CONDITION_FIELDS, or a contact's or a deal's custom field. */
+export const knownField = (field: string): boolean => CUSTOM.test(field) || CONDITION_FIELDS.some((f) => f.key === field);
+
+// segmentFilterSchema's rules on the prefixed fields: a value for every operator but the two empty ones, "includes" on tags only, a day
+// count a whole number above 0. Which fields exist is a publish check (UNKNOWN_FIELD), so a draft naming a field deleted since still saves.
+const conditionSchema = z
+  .strictObject({
+    field: z.string().regex(/^[a-z]+(\.[a-z0-9_]+){1,2}$/, "Choose a field"),
+    op: z.enum(OPS, "Choose how to compare"),
+    value: z.union([z.string(), z.number(), z.boolean()]).optional(),
+  })
+  .check((ctx) => {
+    const { field, op, value } = ctx.value;
+    const reject = (message: string, path: string[]) => void ctx.issues.push({ code: "custom", message, input: ctx.value, path });
+    if (op === "is_empty" || op === "not_empty") return;
+    if (value === undefined) return reject("Enter a value", ["value"]);
+    if ((op === "older_than_days" || op === "newer_than_days") && !(typeof value === "number" && Number.isInteger(value) && value > 0)) reject("Enter a whole number of days above 0", ["value"]);
+    if (op === "contains" && field !== "contact.tags") reject("Includes works only with tags", ["op"]);
+  });
+
+// A branch saved before Task 73 holds one contact filter ({ all: [...] }): it is read as one set, each field prefixed "contact.".
+const fromContactFilter = (raw: unknown): unknown => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw) || "any" in raw || !Array.isArray((raw as { all?: unknown }).all)) return raw;
+  const rows = (raw as { all: unknown[] }).all.map((row) =>
+    typeof row === "object" && row !== null && typeof (row as { field?: unknown }).field === "string" ? { ...row, field: `contact.${(row as { field: string }).field}` } : row,
+  );
+  return { any: [{ all: rows }] };
+};
+
+export const branchWhenSchema: z.ZodType<BranchWhen> = z.preprocess(
+  fromContactFilter,
+  z.strictObject({
+    any: z
+      .array(z.strictObject({ all: z.array(conditionSchema).max(BRANCH_LIMITS.conditions, `A set can hold at most ${BRANCH_LIMITS.conditions} conditions`) }))
+      .min(1, "A path needs a set of conditions")
+      .max(BRANCH_LIMITS.sets, `A path can match at most ${BRANCH_LIMITS.sets} sets of conditions`),
+  }),
+);
+
+// ---------------------------------------------------------------- matching
+
+/** What a run's conditions read: its records (null when the run has none), the trigger it was started by, and the clock and the client's
+ *  zone that day counts use. Money is cents; dates are "YYYY-MM-DD", times ISO instants. */
+export type ConditionFacts = {
+  now: number;
+  zone: string;
+  contact: Record<string, unknown> | null;
+  deal: Record<string, unknown> | null;
+  appointment: Record<string, unknown> | null;
+  invoice: Record<string, unknown> | null;
+  run: { trigger: string | null };
+};
+
+const DAY = 86_400_000;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const NUMBER = /^-?\d+(\.\d+)?$/;
+const NO_RECORD = Symbol("no record");
+
+const own = (row: unknown, key: string | undefined): unknown =>
+  key !== undefined && typeof row === "object" && row !== null && Object.hasOwn(row, key) ? (row as Record<string, unknown>)[key] : undefined;
+
+// The value a field names, or NO_RECORD when the run has no such record.
+function read(field: string, facts: ConditionFacts): unknown {
+  const [record, name, key] = field.split(".");
+  const row = record === "run" ? facts.run : record === "contact" || record === "deal" || record === "appointment" || record === "invoice" ? facts[record] : null;
+  if (row === null) return NO_RECORD;
+  return name === "custom" ? own(own(row, "custom"), key) : own(row, name);
+}
+
+const numberOf = (value: unknown): number => (typeof value === "number" ? value : typeof value === "string" && NUMBER.test(value.trim()) ? Number(value) : Number.NaN);
+const compare = (op: ConditionOp, a: number | string, b: number | string): boolean =>
+  op === "eq" ? a === b : op === "neq" ? a !== b : op === "gte" ? a >= b : op === "lte" ? a <= b : false;
+
+// "YYYY-MM-DD" today in the client's zone (a zone the runtime does not know counts in UTC).
+function today(facts: ConditionFacts): string {
+  try {
+    return localDate(new Date(facts.now), facts.zone);
+  } catch {
+    return new Date(facts.now).toISOString().slice(0, 10);
+  }
+}
+
+// An instant a condition names: a date is its midnight in the client's zone (EN19 rule for wall-clock values).
+function instantOf(value: unknown, zone: string): number {
+  if (typeof value !== "string") return Number.NaN;
+  if (DATE.test(value)) {
+    try {
+      const at = wallClockToIso(`${value}T00:00`, zone);
+      return at ? Date.parse(at) : Number.NaN;
+    } catch {
+      return Number.NaN;
+    }
+  }
+  return Date.parse(value);
+}
+
+function holds(c: Condition, facts: ConditionFacts): boolean {
+  const value = read(c.field, facts);
+  if (value === NO_RECORD) return c.op === "is_empty";
+  // a list (tags, a multi-select field) as the contact list reads it: "is"/"includes" holds the option, "is not" lacks it
+  if (Array.isArray(value)) {
+    if (c.op === "is_empty" || c.op === "not_empty") return (value.length === 0) === (c.op === "is_empty");
+    const has = value.includes(String(c.value));
+    return c.op === "eq" || c.op === "contains" ? has : c.op === "neq" ? !has : false;
+  }
+  // ruling 26
+  if (value === null || value === undefined || (typeof value === "string" && value.trim() === "")) return c.op === "is_empty";
+  if (c.op === "is_empty") return false;
+  if (c.op === "not_empty") return true;
+
+  const days = c.op === "older_than_days" || c.op === "newer_than_days" ? c.value : undefined;
+  if (typeof value === "boolean") {
+    const want = c.value === true || c.value === "true" ? true : c.value === false || c.value === "false" ? false : null;
+    return want !== null && (c.op === "eq" || c.op === "neq") && compare(c.op, value ? 1 : 0, want ? 1 : 0);
+  }
+  // a custom value is read by its stored shape: validateCustom stores numbers, money (cents), yes/no and lists in their own types, and dates
+  // as YYYY-MM-DD (ponytail: a number stored as text by hand compares as text, where the contact list would read it as a number)
+  if (typeof value === "number") {
+    const n = numberOf(c.value);
+    return !Number.isNaN(n) && compare(c.op, value, n);
+  }
+  if (typeof value !== "string") return false;
+  if (DATE.test(value)) {
+    // a calendar date (a date field): whole days in the client's zone
+    if (days !== undefined) {
+      if (typeof days !== "number" || !Number.isInteger(days) || days < 1) return false;
+      const cutoff = addDays(today(facts), -days);
+      return c.op === "older_than_days" ? value < cutoff : value >= cutoff;
+    }
+    return typeof c.value === "string" && DATE.test(c.value) && compare(c.op, value, c.value);
+  }
+  const at = CONDITION_FIELDS.find((f) => f.key === c.field)?.type === "date" ? Date.parse(value) : Number.NaN;
+  if (!Number.isNaN(at)) {
+    // an instant (created_at): days back from now, or compared with an instant (a date is its midnight in the client's zone)
+    if (days !== undefined) {
+      if (typeof days !== "number" || !Number.isInteger(days) || days < 1) return false;
+      return c.op === "older_than_days" ? at < facts.now - days * DAY : at >= facts.now - days * DAY;
+    }
+    const other = instantOf(c.value, facts.zone);
+    return !Number.isNaN(other) && compare(c.op, at, other);
+  }
+  // text, compared as the owner typed it (gte/lte by character code; ponytail: the database orders by its collation, so a text range
+  // can disagree with the contact list on mixed case or accents. The builder offers ranges only on numbers, money and dates.)
+  return days === undefined && c.value !== undefined && compare(c.op, value, String(c.value));
+}
+
+/** True when any set has every condition true (a set with no conditions always does). */
+export const matchesWhen = (when: BranchWhen, facts: ConditionFacts): boolean => when.any.some((set) => set.all.every((condition) => holds(condition, facts)));
+
+// ---------------------------------------------------------------- the records a run's conditions read
+
+type Row = Record<string, unknown>;
+type Query = PromiseLike<{ data: unknown; error: { code?: string } | null }> & {
+  eq(column: string, value: unknown): Query;
+  order(column: string, options: { ascending: boolean }): Query;
+  limit(count: number): Query;
+  maybeSingle(): PromiseLike<{ data: unknown; error: { code?: string } | null }>;
+};
+
+const first = (value: unknown): Row | null => {
+  const one = Array.isArray(value) ? value[0] : value;
+  return typeof one === "object" && one !== null ? (one as Row) : null;
+};
+
+/** The run's records, read once per visit: the contact; the deal = the run's own deal, else the contact's most recently updated open deal
+ *  [A], with its pipeline's and stage's keys and the stage's kind; the trigger that started the run. A member's client (the test run)
+ *  reads only what row-level security lets that member read. Tasks 22, 24 and 71 add the appointment, the invoice and the score. */
+export async function loadFacts(
+  db: ScopedDb | SupabaseClient<Database>,
+  run: { client_id: number; contact_id: number | null; subject_type: SubjectType; subject_id: number; trigger_id: string | null },
+  now: number,
+  zone: string,
+): Promise<ConditionFacts> {
+  const from = (table: "contacts" | "opportunities", columns: string): Query =>
+    ("from" in db ? db.from(table).select(columns).eq("client_id", run.client_id) : db.select(table, columns)) as unknown as Query;
+  const got = async (query: PromiseLike<{ data: unknown; error: { code?: string } | null }>, what: string): Promise<Row | null> => {
+    const { data, error } = await query;
+    if (error) throw new DbError(what, error.code);
+    return first(data);
+  };
+
+  const contact = run.contact_id === null ? null : await got(from("contacts", "email, phone, source, tags, created_at, custom").eq("id", run.contact_id).maybeSingle(), "read the contact");
+  const columns = "status, value_cents, created_at, custom, pipelines(key), pipeline_stages(key, kind)";
+  const row =
+    run.subject_type === "opportunity"
+      ? await got(from("opportunities", columns).eq("id", run.subject_id).maybeSingle(), "read the deal")
+      : run.contact_id === null
+        ? null
+        : await got(
+            from("opportunities", columns).eq("contact_id", run.contact_id).eq("status", "open").order("updated_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle(),
+            "read the deal",
+          );
+  const deal = row && {
+    pipeline_key: first(row.pipelines)?.key ?? null,
+    stage_key: first(row.pipeline_stages)?.key ?? null,
+    stage_kind: first(row.pipeline_stages)?.kind ?? null,
+    status: row.status,
+    value_cents: row.value_cents,
+    created_at: row.created_at,
+    custom: row.custom,
+  };
+  return { now, zone, contact, deal, appointment: null, invoice: null, run: { trigger: run.trigger_id } };
+}
+
+// ---------------------------------------------------------------- in words
+
+const lowerFirst = (text: string) => (/^[A-Z](?![A-Z])/.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text); // a word in capitals stays
+const upperFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+// formatMoney's words (@/lib/format), without that module's phone library in the builder's bundle
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+/** Cents in dollars: "$5,000.00". */
+export const dollars = (cents: number): string => usd.format(cents / 100);
+const day = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
+
+/** A field in words: CONDITION_FIELDS' label, or a custom field's own (a deal's reads "Deal <label>"). */
+export function conditionLabel(field: string, custom: { object: string; key: string; label: string }[]): string {
+  const known = CONDITION_FIELDS.find((f) => f.key === field);
+  if (known) return known.label;
+  const match = /^(contact|deal)\.custom\.([a-z0-9_]+)$/.exec(field);
+  const def = match && custom.find((f) => f.object === (match[1] === "deal" ? "opportunity" : "contact") && f.key === match[2]);
+  if (!def) return "A field that no longer exists";
+  return match[1] === "deal" ? `Deal ${lowerFirst(def.label)}` : def.label;
+}
+
+// The operator in words (the builder's select says the same). A date compares by its day.
+export function opWords(op: ConditionOp, type: ConditionField["type"] | undefined): string {
+  if (type === "date" && op === "gte") return "is on or after";
+  if (type === "date" && op === "lte") return "is on or before";
+  return {
+    eq: "is",
+    neq: "is not",
+    contains: "includes",
+    gte: "is at least",
+    lte: "is at most",
+    older_than_days: "more than N days ago",
+    newer_than_days: "within the last N days",
+    is_empty: "is empty",
+    not_empty: "is not empty",
+  }[op];
+}
+
+function valueWords(c: Condition, type: ConditionField["type"] | undefined, words?: (field: string, value: string) => string | undefined): string {
+  const value = c.value;
+  if (value === undefined || value === "") return "(blank)";
+  const given = words?.(c.field, String(value));
+  if (given !== undefined) return given;
+  if (type === "money" && !Number.isNaN(numberOf(value))) return dollars(numberOf(value));
+  if (typeof value === "number") return value.toLocaleString("en-US");
+  if (typeof value === "string" && DATE.test(value) && !Number.isNaN(Date.parse(value))) return day.format(new Date(`${value}T00:00:00Z`));
+  return CHOICE_WORDS[String(value)] ?? String(value);
+}
+
+function sentence(c: Condition, label: (field: string) => string, words?: (field: string, value: string) => string | undefined): string {
+  const field = CONDITION_FIELDS.find((f) => f.key === c.field);
+  const name = lowerFirst(label(c.field));
+  const many = field?.type === "tags"; // "tags include", "tags are empty"
+  const count = typeof c.value === "number" ? c.value : Number(c.value);
+  const days = `${count} day${count === 1 ? "" : "s"}`;
+  switch (c.op) {
+    case "is_empty":
+      return `${name} ${many ? "are" : "is"} empty`;
+    case "not_empty":
+      return `${name} ${many ? "are" : "is"} not empty`;
+    case "older_than_days":
+      return `${name} more than ${days} ago`;
+    case "newer_than_days":
+      return `${name} within the last ${days}`;
+    default: {
+      const verb = many ? { eq: "include", contains: "include", neq: "do not include", gte: "include", lte: "include" }[c.op] : opWords(c.op, field?.type);
+      return `${name} ${verb} ${valueWords(c, field?.type, words)}`;
+    }
+  }
+}
+
+/** The conditions as one sentence: sets joined by ", or ", conditions by " and " ("Deal value is at least $5,000.00, or tags include vip").
+ *  `label` names a field; `words`, when it knows one, names a value (a stage, a trigger, a custom field's money or yes/no). */
+export function describeWhen(when: BranchWhen, label: (field: string) => string, words?: (field: string, value: string) => string | undefined): string {
+  const sets = when.any.map((set) => (set.all.length ? set.all.map((c) => sentence(c, label, words)).join(" and ") : "always"));
+  return upperFirst(sets.join(", or "));
+}

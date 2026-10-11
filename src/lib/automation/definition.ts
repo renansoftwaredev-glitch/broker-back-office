@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { ContentClass } from "@/lib/funding/templates";
 import { type SegmentFilter, segmentFilterSchema } from "@/lib/segments/schema";
 import { actionSpec, triggerSpec } from "./catalog";
+import { type BranchWhen, branchWhenSchema } from "./conditions";
 import { SUBJECT_TYPES, type SubjectType } from "./registry";
 
 // Spec section 3 and the amendments [A].
@@ -28,7 +29,7 @@ type Wait =
 export type WorkflowNode =
   | { id: string; type: "action"; kind: string; params: unknown; on_fail?: OnFail; purpose?: "marketing" | "transactional"; content_class?: ContentClass; send_anyway?: boolean }
   | { id: string; type: "wait"; wait: Wait; max_days: number; if_passed?: "continue" | "skip" | "exit" }
-  | { id: string; type: "if_else"; branches: { label: string; when: SegmentFilter; nodes: WorkflowNode[] }[]; else: WorkflowNode[] }
+  | { id: string; type: "if_else"; branches: { label: string; when: BranchWhen; nodes: WorkflowNode[] }[]; else: WorkflowNode[] } // when: Task 73's sets
   | { id: string; type: "go_to"; target: string; max: number }
   | { id: string; type: "exit" }
   | { id: string; type: "approval"; approver: { role: "owner_or_admin" } | { user_id: string }; reviews: string[]; timeout_hours: number; on_timeout: WorkflowNode[] };
@@ -120,7 +121,7 @@ const nodeSchema: z.ZodType<WorkflowNode> = z.discriminatedUnion("type", [
       .array(
         z.strictObject({
           label: z.string(),
-          when: segmentFilterSchema,
+          when: branchWhenSchema, // an older branch's contact filter reads as one set (conditions.ts)
           get nodes(): z.ZodType<WorkflowNode[]> {
             return nodeList();
           },

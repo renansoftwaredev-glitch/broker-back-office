@@ -1,17 +1,21 @@
 "use client";
 
 import { CircleAlert } from "lucide-react";
-import { createContext, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
+import { createContext, Fragment, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
 import { SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { actionSpec, listActions } from "@/lib/automation/catalog";
+import {
+  BRANCH_LIMITS, type BranchWhen, CHOICE_WORDS, type Condition, CONDITION_FIELDS, type ConditionField, type ConditionOp, conditionLabel, describeWhen, dollars, opWords,
+} from "@/lib/automation/conditions";
 import { GOAL_EVENTS, newNodeId, type OnFail, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
-import { stepLabel } from "@/lib/automation/describe";
+import { stepLabel, triggerSummary } from "@/lib/automation/describe";
 import type { BuilderOptions, StepCounts } from "@/lib/automation/load";
 import { senderName } from "@/lib/automation/needs";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
 import { type ActionSpec, type ConnectorKey, OPTION_WORDS, type ParamField } from "@/lib/automation/registry";
 import { STATUS_ONLY_REFUSED } from "@/lib/connectors/webhooks/spec";
+import { toCents } from "@/lib/money";
 import type { SegmentFilter } from "@/lib/segments/schema";
 import { addDays, localDate, wallClockToIso } from "@/lib/time";
 
@@ -100,11 +104,16 @@ const FLOW = [
 function newStep(choice: string, first: string | null): Node {
   const id = newNodeId();
   if (choice === "wait") return { id, type: "wait", wait: { kind: "duration", minutes: 60 }, max_days: 90 };
-  if (choice === "if_else") return { id, type: "if_else", branches: [{ label: "Branch 1", when: { all: [] }, nodes: [] }], else: [] };
+  if (choice === "if_else") return { id, type: "if_else", branches: [newPath(1)], else: [] };
   if (choice === "go_to") return { id, type: "go_to", target: first ?? "", max: 3 };
   if (choice === "exit") return { id, type: "exit" };
   return { id, type: "action", kind: choice.slice("action:".length), params: {} }; // params present: a step without the key is not a draft
 }
+
+type Branches = Extract<Node, { type: "if_else" }>["branches"];
+
+// A path with one empty set: it takes every run until a condition is added (GoHighLevel's new branch does the same).
+const newPath = (n: number) => ({ label: `Path ${n}`, when: { any: [{ all: [] }] }, nodes: [] });
 
 const tomorrowNine = (zone: string) => wallClockToIso(`${addDays(localDate(new Date(), zone), 1)}T09:00`, zone) ?? new Date(Date.now() + 86_400_000).toISOString();
 
@@ -395,8 +404,8 @@ export const paramsOf = (params: unknown): Params => (typeof params === "object"
 
 // ---------------------------------------------------------------- "Only for contacts who…"
 
-type Condition = SegmentFilter["all"][number];
-const OP_WORDS: Record<Condition["op"], string> = {
+type FilterCondition = SegmentFilter["all"][number];
+const OP_WORDS: Record<FilterCondition["op"], string> = {
   eq: "is",
   neq: "is not",
   contains: "includes",
@@ -407,16 +416,16 @@ const OP_WORDS: Record<Condition["op"], string> = {
   is_empty: "is empty",
   not_empty: "is not empty",
 };
-const opsFor = (field: string): Condition["op"][] =>
+const filterOps = (field: string): FilterCondition["op"][] =>
   field === "tags" ? ["contains", "is_empty", "not_empty"]
   : field === "created_at" ? ["older_than_days", "newer_than_days"]
   : field.startsWith("custom.") ? ["eq", "neq", "gte", "lte", "is_empty", "not_empty"]
   : ["eq", "neq", "is_empty", "not_empty"];
-const DAYS: Condition["op"][] = ["older_than_days", "newer_than_days"];
-const NO_VALUE: Condition["op"][] = ["is_empty", "not_empty"];
+const DAYS: FilterCondition["op"][] = ["older_than_days", "newer_than_days"];
+const NO_VALUE: FilterCondition["op"][] = ["is_empty", "not_empty"];
 
 // A condition stays one the filter schema accepts at every step, so the draft always saves: its value follows its operator.
-function withOp(condition: Condition, op: Condition["op"]): Condition {
+function withOp(condition: FilterCondition, op: FilterCondition["op"]): FilterCondition {
   if (NO_VALUE.includes(op)) return { field: condition.field, op };
   if (DAYS.includes(op)) return { field: condition.field, op, value: typeof condition.value === "number" ? condition.value : 30 };
   return { field: condition.field, op, value: typeof condition.value === "string" ? condition.value : "" };
@@ -433,8 +442,8 @@ export function FilterRows({ id, legend, filter, onChange }: { id: string; legen
     ["created_at", "Created"],
     ...options.fields.filter((f) => f.object === "contact" && /^[a-z0-9_]+$/.test(f.key)).map((f): [string, string] => [`custom.${f.key}`, f.label]),
   ];
-  const save = (next: Condition[]) => onChange(next.length ? { all: next } : undefined);
-  const change = (index: number, condition: Condition) => save(conditions.map((c, i) => (i === index ? condition : c)));
+  const save = (next: FilterCondition[]) => onChange(next.length ? { all: next } : undefined);
+  const change = (index: number, condition: FilterCondition) => save(conditions.map((c, i) => (i === index ? condition : c)));
   return (
     <fieldset className="flex min-w-0 flex-col gap-2">
       <legend className="text-sm font-medium">{legend}</legend>
@@ -443,11 +452,11 @@ export function FilterRows({ id, legend, filter, onChange }: { id: string; legen
         const at = `${id}-c${i}`;
         return (
           <div key={i} className="flex flex-wrap items-end gap-2 rounded-md border p-2">
-            <SelectField id={`${at}-field`} label={`Condition ${i + 1}: field`} value={condition.field} onChange={(event) => change(i, withOp({ ...condition, field: event.target.value }, opsFor(event.target.value)[0]!))}>
+            <SelectField id={`${at}-field`} label={`Condition ${i + 1}: field`} value={condition.field} onChange={(event) => change(i, withOp({ ...condition, field: event.target.value }, filterOps(event.target.value)[0]!))}>
               {fields.map(([value, words]) => <option key={value} value={value}>{words}</option>)}
             </SelectField>
-            <SelectField id={`${at}-op`} label="Condition" value={condition.op} onChange={(event) => change(i, withOp(condition, event.target.value as Condition["op"]))}>
-              {opsFor(condition.field).map((op) => <option key={op} value={op}>{OP_WORDS[op]}</option>)}
+            <SelectField id={`${at}-op`} label="Condition" value={condition.op} onChange={(event) => change(i, withOp(condition, event.target.value as FilterCondition["op"]))}>
+              {filterOps(condition.field).map((op) => <option key={op} value={op}>{OP_WORDS[op]}</option>)}
             </SelectField>
             {DAYS.includes(condition.op) ? (
               <NumberField id={`${at}-value`} label="Days" value={typeof condition.value === "number" ? condition.value : undefined} min={1} max={36_500} onChange={(n) => n !== undefined && change(i, { ...condition, value: n })} />
@@ -465,6 +474,259 @@ export function FilterRows({ id, legend, filter, onChange }: { id: string; legen
           Add a condition
         </Button>
       </div>
+    </fieldset>
+  );
+}
+
+// ---------------------------------------------------------------- a path's conditions (Task 73)
+
+// The fields a condition offers: CONDITION_FIELDS, then the client's custom fields of contacts and deals, typed by their definitions.
+const CUSTOM_TYPES: Record<string, ConditionField["type"]> = { number: "number", money: "money", date: "date", boolean: "choice", dropdown: "choice", "multi-select": "choice" };
+const RECORDS = [
+  ["contact", "Contact"],
+  ["deal", "Deal"],
+  ["appointment", "Appointment"],
+  ["invoice", "Invoice"],
+  ["run", "This run"],
+] as const;
+const NEW_CONDITION: Condition = { field: "contact.tags", op: "contains", value: "" };
+const DAY_OPS: ConditionOp[] = ["older_than_days", "newer_than_days"];
+const NO_VALUE_OPS: ConditionOp[] = ["is_empty", "not_empty"];
+
+function conditionFields(options: Pick<BuilderOptions, "fields">): ConditionField[] {
+  const custom = options.fields
+    .filter((f) => (f.object === "contact" || f.object === "opportunity") && /^[a-z0-9_]+$/.test(f.key))
+    .map((f): ConditionField => {
+      const record = f.object === "contact" ? "contact" : "deal";
+      const key = `${record}.custom.${f.key}`;
+      const type = CUSTOM_TYPES[f.type] ?? "text";
+      const choices = f.type === "boolean" ? ["true", "false"] : Array.isArray(f.options) ? f.options.filter((o): o is string => typeof o === "string") : [];
+      return { key, label: conditionLabel(key, options.fields), record, type, ...(type === "choice" ? { options: choices } : {}) };
+    });
+  return [...CONDITION_FIELDS, ...custom];
+}
+
+// A choice field's values with the words the owner sees: the client's pipelines and stages, the workflow's own triggers, the options.
+function choicesOf(field: ConditionField | undefined, options: Pick<BuilderOptions, "pipelines" | "endpoints">, def: Pick<WorkflowDefinition, "triggers">): [string, string][] {
+  if (field?.key === "deal.pipeline_key") return options.pipelines.map((p) => [p.key, p.name]);
+  if (field?.key === "deal.stage_key") {
+    // a stage key can be in more than one pipeline: one choice, naming them all
+    const stages = new Map<string, { name: string; pipelines: string[] }>();
+    for (const p of options.pipelines) for (const s of p.stages) stages.set(s.key, { name: stages.get(s.key)?.name ?? s.name, pipelines: [...(stages.get(s.key)?.pipelines ?? []), p.name] });
+    return [...stages].map(([key, s]) => [key, `${s.name} (${s.pipelines.join(", ")})`]);
+  }
+  if (field?.key === "run.trigger") return def.triggers.map((t) => [t.id, triggerSummary(t, options.endpoints)]);
+  return (field?.options ?? []).map((o) => [o, CHOICE_WORDS[o] ?? o]);
+}
+
+function opsFor(field: ConditionField | undefined): ConditionOp[] {
+  switch (field?.type) {
+    case "tags":
+      return ["contains", "is_empty", "not_empty"];
+    case "number":
+    case "money":
+      return ["gte", "lte", "eq", "neq", "is_empty", "not_empty"];
+    case "date":
+      // when a record was made counts in days; a date field also compares with a date
+      return field.key.endsWith(".created_at") ? DAY_OPS : [...DAY_OPS, "gte", "lte", "eq", "is_empty", "not_empty"];
+    case "choice":
+      return field.key === "run.trigger" ? ["eq", "neq"] : ["eq", "neq", "is_empty", "not_empty"];
+    default:
+      return ["eq", "neq", "is_empty", "not_empty"];
+  }
+}
+
+// A condition whose value fits its field and operator, so the draft always saves: the value is kept when it still fits, else a default.
+function fitted(field: ConditionField | undefined, op: ConditionOp, previous: Condition, choices: [string, string][], zone: string): Condition {
+  const base = { field: field?.key ?? previous.field, op };
+  if (NO_VALUE_OPS.includes(op)) return base;
+  const value = previous.field === base.field ? previous.value : undefined;
+  if (DAY_OPS.includes(op)) return { ...base, value: typeof value === "number" && Number.isInteger(value) && value > 0 ? value : 30 };
+  switch (field?.type) {
+    case "number":
+    case "money":
+      return { ...base, value: typeof value === "number" ? value : 0 };
+    case "date":
+      return { ...base, value: typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : localDate(new Date(), zone) };
+    case "choice":
+      return { ...base, value: value !== undefined && choices.some(([v]) => v === String(value)) ? String(value) : (choices[0]?.[0] ?? "") };
+    default:
+      return { ...base, value: typeof value === "string" ? value : "" };
+  }
+}
+
+// An amount typed freely: what is typed stays on screen, and only a number reaches the condition (money in dollars, kept in cents).
+function AmountField({ id, label, name, value, money, onChange }: { id: string; label: string; name: string; value: number | undefined; money: boolean; onChange: (value: number) => void }) {
+  const parse = (text: string): number | null => {
+    const plain = text.replace(/[$,\s]/g, "");
+    if (money) return toCents(plain);
+    return /^-?\d+(\.\d+)?$/.test(plain) ? Number(plain) : null;
+  };
+  const shown = value === undefined ? "" : String(value / (money ? 100 : 1));
+  const [text, setText] = useState(shown);
+  const [seen, setSeen] = useState(value);
+  if (value !== seen) {
+    setSeen(value);
+    setText(parse(text) === value ? text : shown);
+  }
+  return (
+    <TextField
+      id={id}
+      label={label}
+      aria-label={name}
+      inputMode="decimal"
+      autoComplete="off"
+      value={text}
+      error={parse(text) === null ? (money ? "Enter an amount like 5000 or 49.99" : "Enter a number") : null}
+      onChange={(event) => {
+        setText(event.target.value);
+        const next = parse(event.target.value);
+        if (next !== null) onChange(next);
+      }}
+    />
+  );
+}
+
+function ConditionRow({ id, n, condition, fields, onChange, onRemove }: { id: string; n: number; condition: Condition; fields: ConditionField[]; onChange: (c: Condition) => void; onRemove: () => void }) {
+  const { options, def, timezone } = useBuilder();
+  const field = fields.find((f) => f.key === condition.field);
+  const ops = opsFor(field);
+  const choices = choicesOf(field, options, def);
+  const value = condition.value;
+  const set = (next: Condition["value"]) => onChange({ ...condition, value: next });
+  let input: ReactNode = null;
+  if (DAY_OPS.includes(condition.op)) {
+    input = <NumberField id={`${id}-days`} label="Days" name={`Days for condition ${n}`} value={typeof value === "number" ? value : undefined} min={1} max={36_500} onChange={(days) => days !== undefined && set(days)} />;
+  } else if (!NO_VALUE_OPS.includes(condition.op)) {
+    if (field?.type === "money" || field?.type === "number") {
+      const money = field.type === "money";
+      const label = money ? "Amount in dollars" : "Number";
+      input = <AmountField id={`${id}-value`} label={label} name={`${label} for condition ${n}`} money={money} value={typeof value === "number" ? value : undefined} onChange={set} />;
+    } else if (field?.type === "date") {
+      input = <TextField id={`${id}-value`} label="Date" aria-label={`Date for condition ${n}`} type="date" value={typeof value === "string" ? value : ""} onChange={(event) => set(event.target.value)} />;
+    } else if (field?.type === "choice") {
+      const known = choices.some(([v]) => v === String(value));
+      input = (
+        <SelectField id={`${id}-value`} label="Value" aria-label={`Value of condition ${n}`} value={String(value ?? "")} onChange={(event) => set(event.target.value)}>
+          {!known && <option value={String(value ?? "")}>{value === "" || value === undefined ? "Choose one" : "A choice that no longer exists"}</option>}
+          {choices.map(([v, words]) => <option key={v} value={v}>{words}</option>)}
+        </SelectField>
+      );
+    } else {
+      input = (
+        <>
+          <TextField
+            id={`${id}-value`}
+            label="Value"
+            aria-label={`Value of condition ${n}`}
+            autoComplete="off"
+            list={field?.type === "tags" ? `${id}-tags` : undefined}
+            value={typeof value === "string" ? value : String(value ?? "")}
+            onChange={(event) => set(event.target.value)}
+          />
+          {field?.type === "tags" && (
+            <datalist id={`${id}-tags`}>
+              {options.tags.map((tag) => <option key={tag} value={tag} />)}
+            </datalist>
+          )}
+        </>
+      );
+    }
+  }
+  return (
+    <div className="flex min-w-0 flex-wrap items-end gap-2">
+      <SelectField
+        id={`${id}-field`}
+        label="Field"
+        aria-label={`Field of condition ${n}`}
+        value={condition.field}
+        onChange={(event) => {
+          const next = fields.find((f) => f.key === event.target.value);
+          onChange(fitted(next, opsFor(next)[0]!, condition, choicesOf(next, options, def), timezone));
+        }}
+      >
+        {!field && <option value={condition.field}>A field that no longer exists</option>}
+        {RECORDS.map(([record, words]) => {
+          const group = fields.filter((f) => f.record === record);
+          return group.length ? (
+            <optgroup key={record} label={words}>
+              {group.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+            </optgroup>
+          ) : null;
+        })}
+      </SelectField>
+      <SelectField id={`${id}-op`} label="Compare" aria-label={`Compare condition ${n}`} value={condition.op} onChange={(event) => onChange(fitted(field, event.target.value as ConditionOp, condition, choices, timezone))}>
+        {!ops.includes(condition.op) && <option value={condition.op}>{opWords(condition.op, field?.type)}</option>}
+        {ops.map((op) => <option key={op} value={op}>{opWords(op, field?.type)}</option>)}
+      </SelectField>
+      {input}
+      <Button type="button" variant="outline" size="sm" onClick={onRemove}>
+        Remove<span className="sr-only"> condition {n}</span>
+      </Button>
+    </div>
+  );
+}
+
+// A path's conditions: sets joined by OR, each a list of conditions joined by AND (GoHighLevel's If/Else groups), and the sentence they
+// make. Every control is a native field with its own name, so the whole editor works from the keyboard.
+function ConditionSets({ id, path, when, onChange }: { id: string; path: string; when: BranchWhen; onChange: (when: BranchWhen) => void }) {
+  const { options, def } = useBuilder();
+  const fields = conditionFields(options);
+  const sets = when.any;
+  const setSets = (next: BranchWhen["any"]) => onChange({ any: next });
+  const setSet = (at: number, all: Condition[]) => setSets(sets.map((set, i) => (i === at ? { all } : set)));
+  // a value in the owner's words: a stage, a trigger or an option by its name, a custom money field in dollars
+  const words = (key: string, value: string) => {
+    const field = fields.find((f) => f.key === key);
+    if (field?.type === "choice") return choicesOf(field, options, def).find(([v]) => v === value)?.[1] ?? "a choice that no longer exists";
+    return field?.type === "money" && key !== "deal.value_cents" && !Number.isNaN(Number(value)) ? dollars(Number(value)) : undefined;
+  };
+  return (
+    <fieldset className="flex min-w-0 flex-col gap-2">
+      <legend className="text-sm font-medium">Takes {path} when</legend>
+      {sets.map((set, s) => (
+        <Fragment key={s}>
+          {s > 0 && <p className="text-sm font-medium">Or</p>}
+          <fieldset className="flex min-w-0 flex-col gap-2 rounded-md border p-2">
+            <legend className="px-1 text-sm">{s === 0 ? "All of these are true" : `Or all of these are true (set ${s + 1})`}</legend>
+            {set.all.length === 0 && <p className="meta">No conditions yet: every run matches this set.</p>}
+            {set.all.map((condition, k) => (
+              <Fragment key={k}>
+                {k > 0 && <p className="text-sm font-medium">And</p>}
+                <ConditionRow
+                  id={`${id}-s${s}-c${k}`}
+                  n={k + 1}
+                  condition={condition}
+                  fields={fields}
+                  onChange={(next) => setSet(s, set.all.map((c, j) => (j === k ? next : c)))}
+                  onRemove={() => setSet(s, set.all.filter((_, j) => j !== k))}
+                />
+              </Fragment>
+            ))}
+            <div className="flex flex-wrap gap-2">
+              {set.all.length < BRANCH_LIMITS.conditions && (
+                <Button type="button" variant="outline" size="sm" onClick={() => setSet(s, [...set.all, NEW_CONDITION])}>
+                  Add a condition
+                </Button>
+              )}
+              {sets.length > 1 && (
+                <Button type="button" variant="outline" size="sm" onClick={() => setSets(sets.filter((_, j) => j !== s))}>
+                  Remove set {s + 1}
+                </Button>
+              )}
+            </div>
+          </fieldset>
+        </Fragment>
+      ))}
+      {sets.length < BRANCH_LIMITS.sets && (
+        <div>
+          {/* a new set starts with a condition: an empty one would take every run */}
+          <Button type="button" variant="outline" size="sm" onClick={() => setSets([...sets, { all: [NEW_CONDITION] }])}>
+            Or match this set instead
+          </Button>
+        </div>
+      )}
+      <p className="text-sm break-words">Takes this path when: {describeWhen(when, (key) => conditionLabel(key, options.fields), words)}</p>
     </fieldset>
   );
 }
@@ -712,60 +974,57 @@ function StepBody({ node, update }: { node: Node; update: (change: (node: Node) 
     }
     case "wait":
       return <WaitBody node={node} update={update} zone={timezone} />;
-    case "if_else":
+    case "if_else": {
+      const setBranches = (change: (branches: Branches) => Branches) => update((n) => (n.type === "if_else" ? { ...n, branches: change(n.branches) } : n));
       return (
         <>
-          {node.branches.map((branch, i) => (
-            <Nested key={i} title={branch.label || `Branch ${i + 1}`}>
-              <TextField
-                id={`${node.id}-b${i}-label`}
-                label="Branch name"
-                autoComplete="off"
-                value={branch.label}
-                onChange={(event) => update((n) => (n.type === "if_else" ? { ...n, branches: n.branches.map((b, j) => (j === i ? { ...b, label: event.target.value } : b)) } : n))}
-              />
-              <FilterRows
-                id={`${node.id}-b${i}`}
-                legend="Takes this branch for contacts who…"
-                filter={branch.when}
-                onChange={(when) => update((n) => (n.type === "if_else" ? { ...n, branches: n.branches.map((b, j) => (j === i ? { ...b, when: when ?? { all: [] } } : b)) } : n))}
-              />
-              <StepList list={{ parent: node.id, slot: `branch:${i}` }} nodes={branch.nodes} label={`Steps of ${branch.label || `branch ${i + 1}`}`} />
-              {node.branches.length > 1 && (
-                <div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      const lost = walkNodes({ nodes: branch.nodes }).length;
-                      if (lost && !agreed(`Remove this branch and its ${steps(lost)}?`)) return;
-                      update((n) => (n.type === "if_else" ? { ...n, branches: n.branches.filter((_, j) => j !== i) } : n));
-                    }}
-                  >
-                    Remove this branch<span className="sr-only"> ({branch.label || `branch ${i + 1}`})</span>
-                  </Button>
-                </div>
-              )}
-            </Nested>
-          ))}
+          {node.branches.map((branch, i) => {
+            const name = branch.label.trim() || `Path ${i + 1}`;
+            return (
+              <Nested key={i} title={name}>
+                <TextField
+                  id={`${node.id}-b${i}-label`}
+                  label="Path name"
+                  autoComplete="off"
+                  value={branch.label}
+                  onChange={(event) => setBranches((branches) => branches.map((b, j) => (j === i ? { ...b, label: event.target.value } : b)))}
+                />
+                <ConditionSets id={`${node.id}-b${i}`} path={name} when={branch.when} onChange={(when) => setBranches((branches) => branches.map((b, j) => (j === i ? { ...b, when } : b)))} />
+                <StepList list={{ parent: node.id, slot: `branch:${i}` }} nodes={branch.nodes} label={`Steps of ${name}`} />
+                {node.branches.length > 1 && (
+                  <div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        const lost = walkNodes({ nodes: branch.nodes }).length;
+                        if (lost && !agreed(`Remove this path and its ${steps(lost)}?`)) return;
+                        setBranches((branches) => branches.filter((_, j) => j !== i));
+                      }}
+                    >
+                      Remove this path<span className="sr-only"> ({name})</span>
+                    </Button>
+                  </div>
+                )}
+              </Nested>
+            );
+          })}
           {node.branches.length < 10 && (
             <div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => update((n) => (n.type === "if_else" ? { ...n, branches: [...n.branches, { label: `Branch ${n.branches.length + 1}`, when: { all: [] }, nodes: [] }] } : n))}
-              >
-                Add a branch
+              <Button type="button" variant="outline" size="sm" onClick={() => setBranches((branches) => [...branches, newPath(branches.length + 1)])}>
+                Add a path
               </Button>
             </div>
           )}
+          {/* the fixed path for every run no other path takes (GoHighLevel's "None" branch) */}
           <Nested title="Otherwise">
+            <p className="meta">Runs that match no path take these steps.</p>
             <StepList list={{ parent: node.id, slot: "else" }} nodes={node.else} label="Steps for everyone else" />
           </Nested>
         </>
       );
+    }
     case "go_to": {
       const set = (patch: Partial<typeof node>) => update((n) => (n.type === "go_to" ? { ...n, ...patch } : n));
       const steps = walkNodes(def).map(({ node: step }, i) => [step.id, `Step ${i + 1}: ${stepLabel(step)}`] as const).filter(([id]) => id !== node.id);

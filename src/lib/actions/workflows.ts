@@ -2,9 +2,11 @@
 
 import { z } from "zod";
 import type { Json } from "@/lib/database.types";
+import { loadFacts } from "@/lib/automation/conditions";
 import { isStatusOnly } from "@/lib/automation/content";
 import { DEFINITION_MAX_BYTES, newTriggerId, parseDefinition, type PublishError, type WorkflowDefinition, walkNodes } from "@/lib/automation/definition";
 import { runStatus } from "@/lib/automation/describe";
+import { DbError } from "@/lib/automation/errors";
 import { clientFacts } from "@/lib/automation/load";
 import { connectionProviders, neededConnectors } from "@/lib/automation/needs";
 import { publishErrors } from "@/lib/automation/publish-check";
@@ -246,18 +248,17 @@ export async function runWorkflowTest(input: { id: number; contact_id: number })
     if (!contact) throw fail("Contact not found.");
     const facts = await clientFacts(supabase, row.client_id);
     const clientId = row.client_id;
+    const now = new Date();
+    // what the branches read, as the executor reads it (Task 73), through this member's row-level security; a test has no trigger, and
+    // its run is the contact's, so the deal is the contact's most recently updated open deal
+    const conditionFacts = await loadFacts(supabase, { client_id: clientId, contact_id: contact.id, subject_type: "contact", subject_id: contact.id, trigger_id: null }, now.getTime(), facts.context.client.timezone).catch(
+      (error: unknown) => {
+        throw error instanceof DbError ? dbFailure({ code: error.code, message: "" }, "read the contact's records") : error;
+      },
+    );
 
     const steps = await simulateRun(strict.def, {
-      // the contact list's own filter (contacts_in_segment) for this one contact (refactor audit E1), as the executor's branch check
-      // (engine_contact_matches) reads it
-      async matches(filter) {
-        const { data: found, error: matchError } = await supabase
-          .rpc("contacts_in_segment", { p_client_id: clientId, p_filter: filter as unknown as Json, p_contact_id: contact.id })
-          .select("id");
-        if (matchError?.code === "22023") return false; // a filter that no longer reads passes nobody, as in the executor
-        if (matchError) throw dbFailure(matchError, "check a branch");
-        return (found ?? []).length > 0;
-      },
+      facts: conditionFacts,
       async gate(channel, purpose, sendAnyway, contentClass, at) {
         const { data: decision, error: gateError } = await supabase.rpc("send_gate_preview", {
           p_client_id: clientId,
@@ -281,7 +282,7 @@ export async function runWorkflowTest(input: { id: number; contact_id: number })
       },
       context: { ...facts.context, contact: { first_name: contact.first_name?.trim() || null } },
       zone: contact.timezone ?? facts.context.client.timezone,
-      now: new Date(),
+      now,
       canSend: facts.demo ? { email: true, sms: true } : { email: facts.status.email, sms: facts.status.sms },
       statusOnly: isStatusOnly(row.clients?.pack_key ?? null),
     });

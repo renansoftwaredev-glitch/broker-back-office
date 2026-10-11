@@ -4,9 +4,9 @@
 // lookups are its only calls. No server imports; the action (runWorkflowTest) passes lookups that only read.
 // ponytail: a record step's own checks (a field that exists, a deal to move) are not simulated; the run would find those when it runs.
 import type { ContentClass } from "@/lib/funding/templates";
-import type { SegmentFilter } from "@/lib/segments/schema";
 import { localDate } from "@/lib/time";
 import { actionSpec } from "./catalog";
+import { type ConditionFacts, matchesWhen } from "./conditions";
 import { clientCopyProblem, contentCheck } from "./content";
 import { findNode, firstNodeId, nextNodeId, type WorkflowDefinition, type WorkflowNode } from "./definition";
 import { failureTitle, reasonText } from "./describe";
@@ -29,9 +29,8 @@ export type TestStep = {
   rendered?: { subject?: string; body: string };
 };
 
-// Task 73 replaces `matches` with `facts: ConditionFacts`.
 export type TestLookups = {
-  matches(filter: SegmentFilter): Promise<boolean>;
+  facts: ConditionFacts; // what the branches read (Task 73), as loadFacts reads it for the executor; a test run has no trigger
   gate(channel: "sms" | "email", purpose: string, sendAnyway: boolean, contentClass: ContentClass | null, at: Date): Promise<GateDecision>;
   closedUntil(at: Date): Promise<Date | null>;
   context: PlaceholderContext;
@@ -299,20 +298,12 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
         next = await wait(node);
         break;
       case "if_else": {
-        let index = -1;
-        for (const [i, branch] of node.branches.entries()) {
-          if (await lookups.matches(branch.when)) {
-            index = i;
-            break;
-          }
-        }
+        // the executor's own matcher on the same records (step.ts), so a test and a live run take the same path
+        const index = node.branches.findIndex((b) => matchesWhen(b.when, lookups.facts));
         const branch = node.branches[index];
-        steps.push({
-          nodeId: node.id,
-          kind: "branch",
-          detail: { branch: index >= 0 ? index : "else" },
-          text: branch ? `Branch «${branch.label.trim() || `Branch ${index + 1}`}» matches` : "No branch matches: goes to Otherwise",
-        });
+        const byTrigger = lookups.facts.run.trigger === null && node.branches.some((b) => b.when.any.some((set) => set.all.some((c) => c.field === "run.trigger")));
+        const said = branch ? `Branch «${branch.label.trim() || `Branch ${index + 1}`}» matches` : "No branch matches: goes to Otherwise";
+        steps.push({ nodeId: node.id, kind: "branch", detail: { branch: index >= 0 ? index : "else" }, text: byTrigger ? `${said}. No trigger in a test run.` : said });
         next = (branch ? branch.nodes : node.else)[0]?.id ?? nextNodeId(def, node.id);
         break;
       }

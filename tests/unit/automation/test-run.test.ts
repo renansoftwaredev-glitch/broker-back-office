@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import type { PlaceholderContext } from "@/lib/automation/placeholders";
+import type { BranchWhen, ConditionFacts } from "@/lib/automation/conditions";
 import { type GateDecision, simulateRun, type TestLookups } from "@/lib/automation/test-run";
-import type { SegmentFilter } from "@/lib/segments/schema";
 
 // Sunday 2026-10-11 15:00 UTC, 10:00 AM in Chicago
 const NOW = new Date("2026-10-11T15:00:00Z");
@@ -27,10 +27,22 @@ const context: PlaceholderContext = {
   vars: {},
 };
 
+// Wendy, with no tags and no deal; a test run has no trigger
+const facts = (over: Partial<ConditionFacts> = {}): ConditionFacts => ({
+  now: NOW.getTime(),
+  zone: "America/Chicago",
+  contact: { email: "wendy@example.test", phone: null, source: "web", tags: [], created_at: "2026-10-01T15:00:00Z", custom: {} },
+  deal: null,
+  appointment: null,
+  invoice: null,
+  run: { trigger: null },
+  ...over,
+});
+
 const send: GateDecision = { decision: "send", first_sms: false };
 function lookups(over: Partial<TestLookups> = {}): TestLookups {
   return {
-    matches: vi.fn(async () => false),
+    facts: facts(),
     gate: vi.fn(async () => send),
     closedUntil: vi.fn(async () => null),
     context,
@@ -47,7 +59,7 @@ const text = (id: string, body: string, extra: Partial<Extract<WorkflowNode, { t
   id, type: "action", kind: "send_sms", params: { body }, purpose: "transactional", ...extra,
 });
 const task = (id: string, title: string): WorkflowNode => ({ id, type: "action", kind: "create_task", params: { title } });
-const vip: SegmentFilter = { all: [{ field: "tags", op: "contains", value: "vip" }] } as unknown as SegmentFilter;
+const vip: BranchWhen = { any: [{ all: [{ field: "contact.tags", op: "contains", value: "vip" }] }] };
 
 let fetchSpy: ReturnType<typeof vi.fn>;
 beforeEach(() => {
@@ -61,7 +73,7 @@ test("a branch is chosen from the contact's data and the other is skipped", asyn
     { id: "n_branch01", type: "if_else", branches: [{ label: "VIP", when: vip, nodes: [task("n_vip00001", "Call the VIP")] }], else: [task("n_other001", "Send the brochure")] },
     task("n_after001", "Follow up with {{contact.first_name}}"),
   ]);
-  const yes = await simulateRun(flow, lookups({ matches: vi.fn(async () => true) }));
+  const yes = await simulateRun(flow, lookups({ facts: facts({ contact: { tags: ["vip"] } }) }));
   expect(yes.map((s) => [s.nodeId, s.kind, s.text])).toEqual([
     ["n_branch01", "branch", "Branch «VIP» matches"],
     ["n_vip00001", "step_done", 'Would create the task "Call the VIP"'],
@@ -208,7 +220,6 @@ test("nothing is applied: lookups are the only calls", async () => {
   const l = lookups();
   const steps = await simulateRun(flow, l);
   expect(fetchSpy).not.toHaveBeenCalled();
-  expect(l.matches).toHaveBeenCalledTimes(1);
   expect(l.gate).toHaveBeenCalledTimes(1);
   expect(l.closedUntil).toHaveBeenCalledTimes(1); // before each step like the executor, asked once for the day
   expect(steps.find((s) => s.nodeId === "n_hook0001")?.text).toBe("Would send 1 value to a webhook. Nothing leaves in a test.");
@@ -220,4 +231,27 @@ test("a send with nothing connected, or a status-only client's copy that names a
   expect(unconnected[0]).toMatchObject({ kind: "step_failed", reason: "CONNECTION_MISSING", rendered: { subject: "Hi", body: "Hi Wendy" } });
   const claims = await simulateRun(def([email("n_mail0001", "Our AI reviewed your file", "Hi")]), lookups({ statusOnly: true }));
   expect(claims[0]).toMatchObject({ kind: "step_failed", reason: "CLIENT_COPY_CLAIM", detail: { then: "task" } });
+});
+
+test("the test run takes the branch the contact's deal matches", async () => {
+  const bigDeal: BranchWhen = { any: [{ all: [{ field: "deal.value_cents", op: "gte", value: 500000 }] }] };
+  const flow = def([{ id: "n_branch01", type: "if_else", branches: [{ label: "Big deal", when: bigDeal, nodes: [task("n_big00001", "Call the owner")] }], else: [task("n_small001", "Send the price list")] }]);
+  const deal = (value_cents: number) => facts({ deal: { pipeline_key: "sales", stage_key: "new", stage_kind: "open", status: "open", value_cents, created_at: "2026-10-10T15:00:00Z", custom: {} } });
+  const big = await simulateRun(flow, lookups({ facts: deal(600000) }));
+  expect(big.map((s) => [s.nodeId, s.text])).toEqual([
+    ["n_branch01", "Branch «Big deal» matches"],
+    ["n_big00001", 'Would create the task "Call the owner"'],
+    ["", "The run would end here."],
+  ]);
+  const small = await simulateRun(flow, lookups({ facts: deal(100) }));
+  expect(small.map((s) => s.nodeId)).toEqual(["n_branch01", "n_small001", ""]);
+  // no deal at all: the condition is not met
+  expect((await simulateRun(flow, lookups())).map((s) => s.nodeId)).toEqual(["n_branch01", "n_small001", ""]);
+});
+
+test("a test run has no trigger: a condition on it is not met, and the step says so", async () => {
+  const byForm: BranchWhen = { any: [{ all: [{ field: "run.trigger", op: "eq", value: "t_manual01" }] }] };
+  const flow = def([{ id: "n_branch01", type: "if_else", branches: [{ label: "From the form", when: byForm, nodes: [] }], else: [] }]);
+  const steps = await simulateRun(flow, lookups());
+  expect(steps[0]).toMatchObject({ kind: "branch", detail: { branch: "else" }, text: "No branch matches: goes to Otherwise. No trigger in a test run." });
 });

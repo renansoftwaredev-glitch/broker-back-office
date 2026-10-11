@@ -111,6 +111,8 @@ export const REASON_TEXT: Record<string, string> = {
   CALL_TRIGGER_SMS: "texts cannot follow a call yet",
   AI_NEEDS_APPROVAL: "a draft must be approved before it is sent",
   APPROVAL_TIMEOUT_SENDS: "a timed-out approval never sends",
+  UNKNOWN_FIELD: "a condition uses a field that does not exist",
+  UNKNOWN_TRIGGER: "a condition names a trigger the workflow no longer has",
 };
 
 // A reason in words, codes the engine builds from parts included: DB_<state> or a bare SQLSTATE (EN43), <PROVIDER>_TIMEOUT,

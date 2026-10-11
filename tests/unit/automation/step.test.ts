@@ -22,8 +22,14 @@ type Answer = { data?: unknown; error?: { code: string } };
 type StepRow = { id: number; status: string; error_code: string | null; visit_no?: number };
 
 // A ScopedDb that answers each step function from `answers` (else a success; `n` counts that function's calls from 1), and records the
-// calls and the history lines written. `stepRow` is the step run at its visit (else at any visit); `historyError` fails history writes.
-function stub(answers: Record<string, (args: Record<string, unknown>, n: number) => Answer> = {}, stepRow: StepRow | null = null, historyError: { code: string } | null = null) {
+// calls and the history lines written. `stepRow` is the step run at its visit (else at any visit); `historyError` fails history writes;
+// `records` answers a read of that table (Task 73: the contact and the deal a branch reads), with the filters it was read by.
+function stub(
+  answers: Record<string, (args: Record<string, unknown>, n: number) => Answer> = {},
+  stepRow: StepRow | null = null,
+  historyError: { code: string } | null = null,
+  records: Record<string, (filters: Record<string, unknown>) => Answer> = {},
+) {
   const rpcs: { name: string; args: Record<string, unknown> }[] = [];
   const lines: { kind: string; reason_code: string | null; detail: unknown }[] = [];
   const success: Record<string, unknown> = {
@@ -38,6 +44,7 @@ function stub(answers: Record<string, (args: Record<string, unknown>, n: number)
     const filters: Record<string, unknown> = {};
     const data = () => {
       if (table === "contacts") return { first_name: "Ana" };
+      if (table === "opportunities") return null;
       if (table === "webhook_endpoints") return { id: 5, direction: "out", url: "https://hooks.example.test/in", enabled: true, field_list: ["contact.first_name"] };
       if (table !== "step_runs" || !stepRow) return null;
       return stepRow.visit_no === undefined || filters.visit_no === stepRow.visit_no ? stepRow : null;
@@ -49,7 +56,10 @@ function stub(answers: Record<string, (args: Record<string, unknown>, n: number)
       },
       order: () => chain,
       limit: () => chain,
-      maybeSingle: async () => ({ data: data(), error: null }),
+      maybeSingle: async () => {
+        const answer = records[table]?.(filters);
+        return answer ? { data: answer.data ?? null, error: answer.error ?? null } : { data: data(), error: null };
+      },
       single: async () => ({ data: data(), error: null }),
     };
     return chain;
@@ -122,6 +132,7 @@ function context(db: ScopedDb, nodes: WorkflowNode[], run: Partial<Tables<"enrol
       test: false,
       reentry_pending: false,
       reentry_vars: null,
+      reentry_trigger_id: null,
       pause_pending: null,
       expired_leases: 0,
       caused_by_event_id: null,
@@ -345,8 +356,8 @@ describe("history lines and waits", () => {
   });
 
   test("a branch line is dropped when the lease is gone", async () => {
-    const db = stub({ engine_apply: () => ({ data: { applied: false, reason: "STALE" } }), engine_contact_matches: () => ({ data: true }) });
-    const branch: WorkflowNode = { id: "n_if000001", type: "if_else", branches: [{ label: "VIP", when: { all: [] }, nodes: [tag("n_tag00001")] }], else: [] };
+    const db = stub({ engine_apply: () => ({ data: { applied: false, reason: "STALE" } }) });
+    const branch: WorkflowNode = { id: "n_if000001", type: "if_else", branches: [{ label: "VIP", when: { any: [{ all: [] }] }, nodes: [tag("n_tag00001")] }], else: [] };
     await runStep(context(db.db, [branch]));
     expect(db.lines).toEqual([]);
   });
@@ -500,4 +511,49 @@ test("a person's Skip settles a send interrupted at the visit before it as unkno
   expect(db.names()).toEqual(["engine_finish", "engine_apply"]);
   expect(db.call("engine_finish")).toMatchObject({ p_step_run_id: 77, p_status: "unknown", p_error_code: "INTERRUPTED", p_next: null });
   expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
+});
+
+// Task 73: an if/else reads the run's records once, then takes the first path whose conditions hold, else the else list.
+describe("branches on the run's records", () => {
+  const deal = (value_cents: number) => ({ status: "open", value_cents, created_at: iso(NOW), custom: {}, pipelines: { key: "sales" }, pipeline_stages: { key: "new", kind: "open" } });
+  const ifElse: WorkflowNode = {
+    id: "n_if000001",
+    type: "if_else",
+    branches: [
+      { label: "From the form", when: { any: [{ all: [{ field: "run.trigger", op: "eq", value: "t_form0001" }] }] }, nodes: [tag("n_form0001")] },
+      { label: "Big", when: { any: [{ all: [{ field: "deal.value_cents", op: "gte", value: 500000 }] }, { all: [{ field: "contact.tags", op: "contains", value: "vip" }] }] }, nodes: [tag("n_big00001")] },
+    ],
+    else: [tag("n_else0001")],
+  };
+
+  test("the first path whose conditions hold, by the trigger, the deal and the contact", async () => {
+    const reads: Record<string, unknown>[] = [];
+    const records = (value: number, tags: string[]) => ({
+      contacts: () => ({ data: { email: null, phone: null, source: null, tags, created_at: iso(NOW), custom: {} } }),
+      opportunities: (filters: Record<string, unknown>) => (reads.push({ ...filters }), { data: deal(value) }),
+    });
+    const take = async (run: Partial<Tables<"enrollments">>, value: number, tags: string[] = []) => {
+      const db = stub({}, null, null, records(value, tags));
+      await runStep(context(db.db, [ifElse], run));
+      return { next: (db.call("engine_apply")?.p_next as { node_id: string }).node_id, line: db.lines[0] };
+    };
+    expect(await take({ trigger_id: "t_form0001" }, 0)).toEqual({ next: "n_form0001", line: expect.objectContaining({ kind: "branch", detail: { branch: 0 } }) });
+    expect(await take({ trigger_id: "t_created1" }, 500000)).toMatchObject({ next: "n_big00001", line: { detail: { branch: 1 } } });
+    expect(await take({ trigger_id: "t_created1" }, 1, ["vip"])).toMatchObject({ next: "n_big00001" });
+    expect(await take({ trigger_id: "t_created1" }, 1)).toMatchObject({ next: "n_else0001", line: { detail: { branch: "else" } } });
+    // a contact's run reads its most recently updated open deal; a deal's run reads its own deal
+    expect(reads[0]).toEqual({ contact_id: 21, status: "open" });
+    await take({ subject_type: "opportunity", subject_id: 64 }, 1);
+    expect(reads.at(-1)).toEqual({ id: 64 });
+  });
+
+  test("a deal it cannot read follows EN43: a busy database holds the run, a refusal fails it", async () => {
+    const busy = stub({}, null, null, { opportunities: () => ({ error: { code: "40001" } }) });
+    await runStep(context(busy.db, [ifElse]));
+    expect(busy.names()).toEqual(["engine_hold"]);
+    expect(busy.call("engine_hold")).toMatchObject({ p_reason: "TRANSIENT", p_detail: { code: "40001" } });
+    const refused = stub({}, null, null, { opportunities: () => ({ error: { code: "22023" } }) });
+    await runStep(context(refused.db, [ifElse]));
+    expect(refused.call("engine_stop")).toMatchObject({ p_status: "failed", p_reason: "22023" });
+  });
 });

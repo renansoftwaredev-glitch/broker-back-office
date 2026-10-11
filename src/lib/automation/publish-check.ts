@@ -1,8 +1,9 @@
 // The publish checks (spec section 3): rules that look across the whole workflow, so they run when a version is made, on a definition
 // parseDefinition(raw, "strict") has already accepted. They are never part of strict parsing: Task 9 parses every live step strictly,
 // and a cross-reference rule there would fail running workflows when a name changes. Messages are plain words, shown inline in the builder.
-// Tasks 73 and 75 add UNKNOWN_FIELD, UNKNOWN_TRIGGER and SPLIT_TOTAL; Task 13 added SEND_NEEDS_CONTACT.
+// Task 75 adds SPLIT_TOTAL; Task 13 added SEND_NEEDS_CONTACT, Task 73 UNKNOWN_FIELD and UNKNOWN_TRIGGER.
 import { actionSpec, triggerSpec } from "./catalog";
+import { knownField } from "./conditions";
 import { childLists, GOAL_EVENTS, type PublishError, type WorkflowDefinition, type WorkflowNode, walkNodes } from "./definition";
 import { PLACEHOLDERS, placeholderFamily, placeholderKeys, strayBraces } from "./placeholders";
 import { SUBJECT_TYPES, type SubjectType } from "./registry";
@@ -60,6 +61,7 @@ export function publishErrors(def: WorkflowDefinition): PublishError[] {
   const add = (nodeId: string | null, code: string, message: string) => errors.push({ nodeId, code, message });
 
   const order = new Map(walkNodes(def).map(({ node }, index) => [node.id, index]));
+  const triggerIds = new Set(def.triggers.map((trigger) => trigger.id));
   const callTrigger = def.triggers.some((trigger) => triggerSpec(trigger.kind)?.call);
   // {{event.<name>}} is known only when every trigger carries it, because any one of them may start the run. A kind that is not registered carries nothing.
   const carried = def.triggers.map((trigger) => triggerSpec(trigger.kind)?.vars ?? []);
@@ -85,6 +87,12 @@ export function publishErrors(def: WorkflowDefinition): PublishError[] {
     } else if (node.type === "go_to") {
       const target = order.get(node.target);
       if (target === undefined || target >= (order.get(node.id) ?? 0)) add(node.id, "GOTO_TARGET", "Go back to an earlier step.");
+    } else if (node.type === "if_else") {
+      // each code once per if/else: its card shows one message
+      const conditions = node.branches.flatMap((branch) => branch.when.any.flatMap((set) => set.all));
+      if (conditions.some((c) => !knownField(c.field))) add(node.id, "UNKNOWN_FIELD", "This condition uses a field that does not exist.");
+      if (conditions.some((c) => c.field === "run.trigger" && c.value !== undefined && !triggerIds.has(String(c.value))))
+        add(node.id, "UNKNOWN_TRIGGER", "This condition names a trigger this workflow no longer has.");
     } else if (node.type === "approval") {
       if (walkNodes({ nodes: node.on_timeout }).some((inner) => inner.node.type === "action" && actionSpec(inner.node.kind)?.sends)) add(node.id, "APPROVAL_TIMEOUT_SENDS", "A timed-out approval never sends.");
     } else if (node.type === "action") {

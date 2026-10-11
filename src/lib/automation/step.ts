@@ -13,6 +13,7 @@ import type { Json, Tables } from "@/lib/database.types";
 import { stripSensitive } from "@/lib/funding/sensitive";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { actionSpec } from "./catalog";
+import { loadFacts, matchesWhen } from "./conditions";
 import { clientCopyProblem, contentCheck } from "./content";
 import { findNode, nextNodeId, type WorkflowDefinition, type WorkflowNode } from "./definition";
 import { failureTitle } from "./describe";
@@ -20,7 +21,7 @@ import { buildEffect, type Effect, loadRecord } from "./effects";
 import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, ProviderError, retryDelayMs } from "./errors";
 import { type ActionNode, type Executor, executorFor } from "./executors";
 import { type PlaceholderContext, renderText } from "./placeholders";
-import type { ActionSpec } from "./registry";
+import type { ActionSpec, SubjectType } from "./registry";
 import type { SafePost } from "./net";
 import type { Providers } from "./run";
 
@@ -372,20 +373,11 @@ async function passed(ctx: StepContext, node: WaitNode) {
 
 // ---------------------------------------------------------------- branches
 
-// The first branch whose filter the run's contact passes, else the else list. Task 73 replaces this with conditions on the run's records.
+// The first branch whose conditions the run's records meet, else the else list (Task 73). The records are read once per visit; a read the
+// database refuses follows EN43 like any step-function call. The line keeps the branch's index only, never a value it read (EN10).
 async function runBranch(ctx: StepContext, node: Extract<WorkflowNode, { type: "if_else" }>) {
-  let index = -1;
-  if (ctx.run.contact_id !== null) {
-    for (const [i, branch] of node.branches.entries()) {
-      const { data, error } = await ctx.db.rpc("engine_contact_matches", { p_contact_id: ctx.run.contact_id, p_filter: branch.when });
-      if (error?.code === "22023") continue; // a filter that no longer reads (a field deleted since) passes nobody, as in matching
-      if (error) throw new DbError("check a branch", error.code);
-      if (data) {
-        index = i;
-        break;
-      }
-    }
-  }
+  const facts = await loadFacts(ctx.db, { ...ctx.run, subject_type: ctx.run.subject_type as SubjectType }, ctx.now, ctx.client.timezone);
+  const index = node.branches.findIndex((branch) => matchesWhen(branch.when, facts));
   const list = index >= 0 ? node.branches[index]!.nodes : node.else;
   line(ctx, "branch", null, { branch: index >= 0 ? index : "else" });
   await apply(ctx, NONE, { node_id: list[0]?.id ?? nextNodeId(ctx.def, node.id) });

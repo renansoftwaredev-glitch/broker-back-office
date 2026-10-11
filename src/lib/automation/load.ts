@@ -124,7 +124,7 @@ export type StepCounts = Record<string, { reached: number; held: number; failed:
 
 export type BuilderOptions = {
   pipelines: { key: string; name: string; stages: { key: string; name: string }[] }[];
-  fields: { object: string; key: string; label: string }[];
+  fields: { object: string; key: string; label: string; type: string; options: unknown }[]; // type and options: Task 73's conditions
   tags: string[];
   team: { id: string; email: string }[];
   endpoints: Endpoint[];
@@ -152,7 +152,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
     clientFacts(supabase, clientId),
     supabase.from("pipelines").select("id, key, name").eq("client_id", clientId).order("position").order("id"),
     supabase.from("pipeline_stages").select("pipeline_id, key, name").eq("client_id", clientId).order("position").order("id"),
-    supabase.from("field_definitions").select("object, key, label").eq("client_id", clientId).in("object", ["contact", "opportunity"]).order("position").order("id"),
+    supabase.from("field_definitions").select("object, key, label, type, options").eq("client_id", clientId).in("object", ["contact", "opportunity"]).order("position").order("id"),
     getClientTeam(clientId),
   ]);
   const versions = rows(versionRows, "load the versions");

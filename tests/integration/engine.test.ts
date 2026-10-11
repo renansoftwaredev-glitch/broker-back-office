@@ -654,7 +654,7 @@ test("branches follow the contact's fields", async () => {
     flow(
       [created],
       [
-        { id: "n_if000001", type: "if_else", branches: [{ label: "VIP", when: { all: [{ field: "tags", op: "contains", value: "vip" }] }, nodes: [tag("n_vip00001", "got_vip")] }], else: [tag("n_else0001", "got_else")] },
+        { id: "n_if000001", type: "if_else", branches: [{ label: "VIP", when: { any: [{ all: [{ field: "contact.tags", op: "contains", value: "vip" }] }] }, nodes: [tag("n_vip00001", "got_vip")] }], else: [tag("n_else0001", "got_else")] },
         tag("n_after001", "after"),
       ],
     ),

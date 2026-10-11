@@ -28,7 +28,7 @@ test("a number field keeps what was typed while it means the value, and shows a 
 test("steps are found and changed in any list of the tree", () => {
   const task = (id: string): WorkflowNode => ({ id, type: "action", kind: "create_task", params: { title: id } });
   const nodes: WorkflowNode[] = [
-    { id: "n_branch01", type: "if_else", branches: [{ label: "A", when: { all: [] }, nodes: [task("n_inner001")] }], else: [task("n_else0001")] },
+    { id: "n_branch01", type: "if_else", branches: [{ label: "A", when: { any: [{ all: [] }] }, nodes: [task("n_inner001")] }], else: [task("n_else0001")] },
     { id: "n_wait0001", type: "wait", wait: { kind: "event", event: "message.replied", on_timeout: [task("n_late0001")] }, max_days: 3 },
   ];
   expect(readList(nodes, { parent: "n_branch01", slot: "branch:0" }).map((n) => n.id)).toEqual(["n_inner001"]);

@@ -1,0 +1,199 @@
+import { expect, test } from "vitest";
+import { type BranchWhen, branchWhenSchema, type Condition, type ConditionFacts, conditionLabel, describeWhen, matchesWhen } from "@/lib/automation/conditions";
+
+// Sunday 2026-10-11 15:00 UTC (10:00 AM in Chicago)
+const NOW = Date.parse("2026-10-11T15:00:00Z");
+const DAY = 86_400_000;
+
+type Over = { [K in "contact" | "deal" | "appointment" | "invoice"]?: Record<string, unknown> | null } & { run?: ConditionFacts["run"]; now?: number; zone?: string };
+
+// A contact tagged vip, a deal at sales/won worth $5,000.00, a run started by the trigger t_form01.
+function facts(over: Over = {}): ConditionFacts {
+  const merge = (base: Record<string, unknown>, extra: Record<string, unknown> | null | undefined) => (extra === null ? null : { ...base, ...extra });
+  return {
+    now: over.now ?? NOW,
+    zone: over.zone ?? "America/Chicago",
+    contact: merge(
+      { email: "ana@example.com", phone: "+13125550100", source: "web", tags: ["vip"], created_at: new Date(NOW - 40 * DAY).toISOString(), custom: {} },
+      over.contact,
+    ),
+    deal: merge({ pipeline_key: "sales", stage_key: "won", stage_kind: "won", status: "won", value_cents: 500000, created_at: new Date(NOW - 2 * DAY).toISOString(), custom: {} }, over.deal),
+    appointment: over.appointment ?? null,
+    invoice: over.invoice ?? null,
+    run: over.run ?? { trigger: "t_form01" },
+  };
+}
+
+const when = (...sets: Condition[][]): BranchWhen => ({ any: sets.map((all) => ({ all })) });
+const one = (condition: Condition) => when([condition]);
+const bigDeal: Condition = { field: "deal.value_cents", op: "gte", value: 500000 };
+const vip: Condition = { field: "contact.tags", op: "contains", value: "vip" };
+const bigDealOrVip = when([bigDeal], [vip]);
+const label = (field: string) => conditionLabel(field, []);
+
+test("sets are OR and conditions inside a set are AND", () => {
+  const small = { deal: { value_cents: 100 } };
+  const plain = { contact: { tags: [] } };
+  // either set is enough
+  expect(matchesWhen(bigDealOrVip, facts())).toBe(true);
+  expect(matchesWhen(bigDealOrVip, facts(small))).toBe(true);
+  expect(matchesWhen(bigDealOrVip, facts(plain))).toBe(true);
+  expect(matchesWhen(bigDealOrVip, facts({ ...small, ...plain }))).toBe(false);
+  // inside a set, every condition must hold
+  const both = when([bigDeal, vip]);
+  expect(matchesWhen(both, facts())).toBe(true);
+  expect(matchesWhen(both, facts(small))).toBe(false);
+  expect(matchesWhen(both, facts(plain))).toBe(false);
+  // a set with no conditions always matches
+  expect(matchesWhen(when([]), facts({ deal: null, contact: null }))).toBe(true);
+});
+
+test("a v1 contact filter parses as one set of contact fields", () =>
+  expect(branchWhenSchema.parse({ all: [{ field: "tags", op: "contains", value: "vip" }] })).toEqual({ any: [{ all: [{ field: "contact.tags", op: "contains", value: "vip" }] }] }));
+
+test("a v1 filter's custom field and an empty v1 filter keep their meaning", () => {
+  expect(branchWhenSchema.parse({ all: [{ field: "custom.budget", op: "gte", value: 10 }] })).toEqual({ any: [{ all: [{ field: "contact.custom.budget", op: "gte", value: 10 }] }] });
+  expect(branchWhenSchema.parse({ all: [] })).toEqual({ any: [{ all: [] }] });
+});
+
+test("deal value at least $5,000 matches 500000 cents and not 499999", () => {
+  const when = { any: [{ all: [{ field: "deal.value_cents", op: "gte" as const, value: 500000 }] }] };
+  expect(matchesWhen(when, facts())).toBe(true);
+  expect(matchesWhen(when, facts({ deal: { value_cents: 499999 } }))).toBe(false);
+});
+
+test("an empty or blank string is missing: only is_empty matches it (ruling 26)", () => {
+  for (const email of ["", "   ", null, undefined]) {
+    const f = facts({ contact: { email } });
+    expect(matchesWhen(one({ field: "contact.email", op: "is_empty" }), f)).toBe(true);
+    expect(matchesWhen(one({ field: "contact.email", op: "not_empty" }), f)).toBe(false);
+    expect(matchesWhen(one({ field: "contact.email", op: "eq", value: "" }), f)).toBe(false);
+    expect(matchesWhen(one({ field: "contact.email", op: "neq", value: "ana@example.com" }), f)).toBe(false);
+  }
+  // a custom value stored blank is missing too
+  const blank = facts({ contact: { custom: { notes: "" } } });
+  expect(matchesWhen(one({ field: "contact.custom.notes", op: "is_empty" }), blank)).toBe(true);
+  expect(matchesWhen(one({ field: "contact.custom.notes", op: "neq", value: "gold" }), blank)).toBe(false);
+  // a value that is there
+  expect(matchesWhen(one({ field: "contact.email", op: "neq", value: "bo@example.com" }), facts())).toBe(true);
+  expect(matchesWhen(one({ field: "contact.email", op: "is_empty" }), facts())).toBe(false);
+});
+
+test("a condition on a deal the run does not have is false, and is_empty is true", () => {
+  const noDeal = facts({ deal: null });
+  for (const condition of [bigDeal, { field: "deal.status", op: "neq", value: "won" }, { field: "deal.stage_key", op: "not_empty" }, { field: "deal.custom.size", op: "lte", value: 9 }] as Condition[])
+    expect(matchesWhen(one(condition), noDeal)).toBe(false);
+  expect(matchesWhen(one({ field: "deal.value_cents", op: "is_empty" }), noDeal)).toBe(true);
+  expect(matchesWhen(one({ field: "deal.status", op: "eq", value: "won" }), facts())).toBe(true);
+  expect(matchesWhen(one({ field: "deal.stage_kind", op: "neq", value: "lost" }), facts())).toBe(true);
+});
+
+test("run.trigger matches the trigger that started the run", () => {
+  const is = (value: string) => one({ field: "run.trigger", op: "eq", value });
+  const isNot = (value: string) => one({ field: "run.trigger", op: "neq", value });
+  expect(matchesWhen(is("t_form01"), facts())).toBe(true);
+  expect(matchesWhen(is("t_tag001"), facts())).toBe(false);
+  expect(matchesWhen(isNot("t_tag001"), facts())).toBe(true);
+  expect(matchesWhen(isNot("t_form01"), facts())).toBe(false);
+  // a test run has no trigger: neither "is" nor "is not" holds
+  const test = facts({ run: { trigger: null } });
+  expect(matchesWhen(is("t_form01"), test)).toBe(false);
+  expect(matchesWhen(isNot("t_form01"), test)).toBe(false);
+  expect(matchesWhen(one({ field: "run.trigger", op: "is_empty" }), test)).toBe(true);
+});
+
+test("11 sets or 21 conditions in a set are refused", () => {
+  const row: Condition = { field: "contact.tags", op: "contains", value: "vip" };
+  const ok = (value: unknown) => branchWhenSchema.safeParse(value).success;
+  expect(ok(when(...Array.from({ length: 10 }, () => [row])))).toBe(true);
+  expect(ok(when(...Array.from({ length: 11 }, () => [row])))).toBe(false);
+  expect(ok(when(Array.from({ length: 20 }, () => row)))).toBe(true);
+  expect(ok(when(Array.from({ length: 21 }, () => row)))).toBe(false);
+  expect(ok({ any: [] })).toBe(false);
+});
+
+test("the operator and value rules are the contact list's", () => {
+  const ok = (condition: unknown) => branchWhenSchema.safeParse({ any: [{ all: [condition] }] }).success;
+  expect(ok({ field: "contact.tags", op: "contains", value: "vip" })).toBe(true);
+  expect(ok({ field: "contact.email", op: "contains", value: "@" })).toBe(false); // includes works on tags only
+  expect(ok({ field: "deal.created_at", op: "older_than_days", value: 30 })).toBe(true);
+  for (const days of [0, -1, 1.5, "30"]) expect(ok({ field: "deal.created_at", op: "older_than_days", value: days })).toBe(false);
+  expect(ok({ field: "deal.value_cents", op: "gte" })).toBe(false); // a value is needed
+  expect(ok({ field: "deal.value_cents", op: "is_empty" })).toBe(true);
+  expect(ok({ field: "deal.value_cents", op: "between", value: 1 })).toBe(false);
+  expect(ok({ field: "Deal.Value", op: "eq", value: 1 })).toBe(false);
+  expect(ok({ field: "deal.value_cents", op: "eq", value: 1, extra: true })).toBe(false);
+});
+
+test("money compares in cents and numbers as numbers", () => {
+  expect(matchesWhen(one({ field: "deal.value_cents", op: "lte", value: 500000 }), facts())).toBe(true);
+  expect(matchesWhen(one({ field: "deal.value_cents", op: "eq", value: "500000" }), facts())).toBe(true);
+  expect(matchesWhen(one({ field: "deal.value_cents", op: "neq", value: 500000 }), facts())).toBe(false);
+  expect(matchesWhen(one({ field: "deal.value_cents", op: "gte", value: "a lot" }), facts())).toBe(false);
+  // a custom number: 10 is more than 9 (never compared as text)
+  expect(matchesWhen(one({ field: "contact.custom.budget", op: "gte", value: 9 }), facts({ contact: { custom: { budget: 10 } } }))).toBe(true);
+  expect(matchesWhen(one({ field: "contact.custom.budget", op: "eq", value: 0 }), facts({ contact: { custom: { budget: 0 } } }))).toBe(true);
+});
+
+test("days count from now; a date field counts whole days in the client's zone", () => {
+  const created = (days: number) => facts({ contact: { created_at: new Date(NOW - days * DAY).toISOString() } });
+  const older = one({ field: "contact.created_at", op: "older_than_days", value: 30 });
+  const newer = one({ field: "contact.created_at", op: "newer_than_days", value: 30 });
+  expect([matchesWhen(older, created(31)), matchesWhen(older, created(29))]).toEqual([true, false]);
+  expect([matchesWhen(newer, created(31)), matchesWhen(newer, created(29))]).toEqual([false, true]);
+  // 03:00 UTC on Oct 11 is still Oct 10 in Chicago: a renewal on Oct 9 is one day back there, two days back in UTC
+  const late = { now: Date.parse("2026-10-11T03:00:00Z"), contact: { custom: { renewal: "2026-10-09" } } };
+  const renewedOver = one({ field: "contact.custom.renewal", op: "older_than_days", value: 1 });
+  expect(matchesWhen(renewedOver, facts({ ...late, zone: "America/Chicago" }))).toBe(false);
+  expect(matchesWhen(renewedOver, facts({ ...late, zone: "UTC" }))).toBe(true);
+  expect(matchesWhen(one({ field: "contact.custom.renewal", op: "gte", value: "2026-10-09" }), facts(late))).toBe(true);
+  expect(matchesWhen(one({ field: "contact.custom.renewal", op: "lte", value: "2026-10-08" }), facts(late))).toBe(false);
+});
+
+test("tags, lists and yes or no fields", () => {
+  expect(matchesWhen(one({ field: "contact.tags", op: "contains", value: "hot" }), facts())).toBe(false);
+  expect(matchesWhen(one({ field: "contact.tags", op: "is_empty" }), facts({ contact: { tags: [] } }))).toBe(true);
+  expect(matchesWhen(one({ field: "contact.tags", op: "not_empty" }), facts())).toBe(true);
+  // a list field holds the option (as the contact list reads it: one that lacks it, even an empty list, "is not" it)
+  const colours = (value: unknown) => facts({ contact: { custom: { colours: value } } });
+  expect(matchesWhen(one({ field: "contact.custom.colours", op: "eq", value: "red" }), colours(["red", "blue"]))).toBe(true);
+  expect(matchesWhen(one({ field: "contact.custom.colours", op: "neq", value: "red" }), colours(["blue"]))).toBe(true);
+  expect(matchesWhen(one({ field: "contact.custom.colours", op: "neq", value: "red" }), colours([]))).toBe(true);
+  expect(matchesWhen(one({ field: "contact.custom.colours", op: "is_empty" }), colours([]))).toBe(true);
+  expect(matchesWhen(one({ field: "contact.custom.colours", op: "neq", value: "red" }), colours(undefined))).toBe(false);
+  const member = (value: unknown) => facts({ contact: { custom: { member: value } } });
+  expect(matchesWhen(one({ field: "contact.custom.member", op: "eq", value: true }), member(true))).toBe(true);
+  expect(matchesWhen(one({ field: "contact.custom.member", op: "eq", value: "false" }), member(false))).toBe(true);
+  expect(matchesWhen(one({ field: "contact.custom.member", op: "eq", value: true }), member(false))).toBe(false);
+  expect(matchesWhen(one({ field: "contact.custom.member", op: "not_empty" }), member(false))).toBe(true);
+});
+
+test("describeWhen reads the conditions as one sentence with no codes", () =>
+  expect(describeWhen(bigDealOrVip, label)).toBe("Deal value is at least $5,000.00, or tags include vip"));
+
+test("describeWhen words every operator, and names choices the way the owner sees them", () => {
+  const words = (field: string, value: string) => (field === "run.trigger" && value === "t_form01" ? "New lead" : undefined);
+  const sentence = describeWhen(
+    when(
+      [
+        { field: "contact.created_at", op: "older_than_days", value: 30 },
+        { field: "deal.created_at", op: "newer_than_days", value: 1 },
+        { field: "contact.email", op: "is_empty" },
+        { field: "deal.stage_kind", op: "eq", value: "won" },
+      ],
+      [{ field: "run.trigger", op: "neq", value: "t_form01" }, { field: "deal.value_cents", op: "lte", value: 12345 }, { field: "contact.tags", op: "not_empty" }],
+      [],
+    ),
+    label,
+    words,
+  );
+  expect(sentence).toBe(
+    "Contact created more than 30 days ago and deal created within the last 1 day and email is empty and deal stage type is Won, or workflow trigger is not New lead and deal value is at most $123.45 and tags are not empty, or always",
+  );
+  expect(sentence).not.toMatch(/\b[a-z]+_[a-z_]+\b|\b[a-z]+\.[a-z_]+\b/);
+  // custom fields go by their labels; one that no longer exists says so
+  const custom = (field: string) => conditionLabel(field, [{ object: "opportunity", key: "size", label: "Size" }]);
+  expect(describeWhen(when([{ field: "deal.custom.size", op: "gte", value: 3 }, { field: "contact.custom.gone", op: "eq", value: "x" }]), custom)).toBe(
+    "Deal size is at least 3 and a field that no longer exists is x",
+  );
+});

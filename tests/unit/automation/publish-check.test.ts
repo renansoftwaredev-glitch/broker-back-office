@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { z } from "zod";
 import { ACTIONS, TRIGGERS } from "@/lib/automation/catalog";
+import type { BranchWhen, Condition } from "@/lib/automation/conditions";
 import { GOAL_EVENTS, parseDefinition, type WorkflowDefinition, type WorkflowNode } from "@/lib/automation/definition";
 import { publishErrors } from "@/lib/automation/publish-check";
 import { defineAction, defineTrigger } from "@/lib/automation/registry";
@@ -41,12 +42,13 @@ const pause = (id: string, minutes: number, max_days = 90): WorkflowNode => ({ i
 const eventWait = (id: string, event: string, on_timeout: WorkflowNode[] = []): WorkflowNode => ({ id, type: "wait", wait: { kind: "event", event, on_timeout }, max_days: 90 });
 const exit = (id: string): WorkflowNode => ({ id, type: "exit" });
 const goTo = (id: string, target: string): WorkflowNode => ({ id, type: "go_to", target, max: 3 });
-const ifElse = (id: string, branches: WorkflowNode[][], elseNodes: WorkflowNode[] = []): WorkflowNode => ({
+const ifElse = (id: string, branches: WorkflowNode[][], elseNodes: WorkflowNode[] = [], when: BranchWhen = { any: [{ all: [] }] }): WorkflowNode => ({
   id,
   type: "if_else",
-  branches: branches.map((nodes, i) => ({ label: `Branch ${i + 1}`, when: { all: [] }, nodes })),
+  branches: branches.map((nodes, i) => ({ label: `Branch ${i + 1}`, when, nodes })),
   else: elseNodes,
 });
+const condition = (field: string, op: Condition["op"], value?: string | number): BranchWhen => ({ any: [{ all: [{ field, op, ...(value === undefined ? {} : { value }) }] }] });
 const trigger = (id: string, kind: string, params: unknown = {}) => ({ id, kind, params });
 const def = (nodes: WorkflowNode[], extra: Partial<WorkflowDefinition> = {}): WorkflowDefinition => ({
   schema: 1,
@@ -222,6 +224,17 @@ const PUBLISH_CASES: [string, WorkflowDefinition, Expected][] = [
     def([text("n_text001", "Thanks")], { triggers: [trigger("t_new0001", "contact.created"), trigger("t_call0001", "test.call")] }),
     one("n_text001", "CALL_TRIGGER_SMS"),
   ],
+  // UNKNOWN_FIELD and UNKNOWN_TRIGGER (Task 73)
+  ["UNKNOWN_FIELD: a condition on a field that does not exist", def([ifElse("n_if00001", [[task("n_task001")]], [], condition("deal.colour", "eq", "red"))]), one("n_if00001", "UNKNOWN_FIELD")],
+  ["UNKNOWN_FIELD: a record that does not exist", def([ifElse("n_if00001", [[task("n_task001")]], [], condition("lead.score", "gte", 3))]), one("n_if00001", "UNKNOWN_FIELD")],
+  [
+    "UNKNOWN_FIELD: once per if/else, however many conditions are wrong",
+    def([ifElse("n_if00001", [[task("n_task001")], [task("n_task002")]], [], { any: [{ all: [{ field: "deal.colour", op: "eq", value: "red" }] }, { all: [{ field: "contact.shoe", op: "is_empty" }] }] })]),
+    one("n_if00001", "UNKNOWN_FIELD"),
+  ],
+  ["control: custom fields of a contact or a deal are known", def([ifElse("n_if00001", [[task("n_task001")]], [], { any: [{ all: [{ field: "contact.custom.budget", op: "gte", value: 5 }, { field: "deal.custom.size", op: "is_empty" }] }] })]), []],
+  ["UNKNOWN_TRIGGER: a condition on a trigger the workflow no longer has", def([ifElse("n_if00001", [[task("n_task001")]], [], condition("run.trigger", "eq", "t_gone01"))]), one("n_if00001", "UNKNOWN_TRIGGER")],
+  ["control: a condition on one of the workflow's triggers", def([ifElse("n_if00001", [[task("n_task001")]], [], condition("run.trigger", "neq", "t_new0001"))]), []],
   // UNKNOWN_EVENT (Task 1 review carry)
   ["UNKNOWN_EVENT: a goal on an event that does not exist", def([task("n_task001")], { goals: [{ on: "payment.recieved", then: { exit: true } }] }), one(null, "UNKNOWN_EVENT")],
   ["UNKNOWN_EVENT: an event wait on an event that does not exist", def([eventWait("n_wait001", "message.answered")]), one("n_wait001", "UNKNOWN_EVENT")],
@@ -291,6 +304,8 @@ describe("publishErrors", () => {
     expect(messageOf(def([draft("n_draft01", "reply"), send("n_send001", "{{draft.reply}}")]), "AI_NEEDS_APPROVAL")).toBe("An AI draft must be approved before it is sent.");
     expect(messageOf(def([approval("n_appr001", [], [send("n_send001", "Sorry")])]), "APPROVAL_TIMEOUT_SENDS")).toBe("A timed-out approval never sends.");
     expect(messageOf(def([text("n_text001", "Hi")], { triggers: [trigger("t_call0001", "test.call")] }), "CALL_TRIGGER_SMS")).toBe("Texts cannot follow a call trigger until counsel confirms it.");
+    expect(messageOf(def([ifElse("n_if00001", [[]], [], condition("deal.colour", "eq", "red"))]), "UNKNOWN_FIELD")).toBe("This condition uses a field that does not exist.");
+    expect(messageOf(def([ifElse("n_if00001", [[]], [], condition("run.trigger", "eq", "t_gone01"))]), "UNKNOWN_TRIGGER")).toBe("This condition names a trigger this workflow no longer has.");
   });
 
   test("UNKNOWN_EVENT names the event, for a wait and for a goal", () => {

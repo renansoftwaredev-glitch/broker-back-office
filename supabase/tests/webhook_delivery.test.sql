@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(37);
+select plan(39);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -205,6 +205,20 @@ select is((select pg_temp.runs('wboth') || array[count(*)::text] from enrollment
 select is((select array_agg(k.first_name || ':' || r.reentry_pending order by k.first_name)
            from enrollments r join workflows w on w.id = r.workflow_id join contacts k on k.id = r.contact_id where w.name = 'wqueue'),
   array['Ann:false', 'h:false', 'Ord:false'], 'in "queue" mode too: one run per delivery, and no pending second start from the same event');
+
+-- ---------------------------------------------------------------- EN69: a delivery that makes a tagged contact adds one tag_added per tag
+
+-- (Task 73) the import inside a delivery emits nothing (engine.bulk), so the delivery adds them itself, after its own event; a contact the
+-- client already had gets none, as a tag a later delivery puts on it is not a new contact's
+set local role service_role;
+update fx set c1 = (select d.contact_id from webhook_delivery(fx.a, fx.ea, 'en69_new', pg_temp.lead('Tia', 'tia@example.com', null) || '{"tags": ["vip", "hot"]}', '[]') d);
+do $$ begin perform webhook_delivery((select a from fx), (select ea from fx), 'en69_old', pg_temp.lead(null, 'k@example.com', null) || '{"tags": ["warm"]}', '[]'); end $$;
+reset role;
+select is((select array_agg(kind || coalesce(':' || (payload #>> '{match,tag}'), '') || ':' || source order by id) from private.automation_events where contact_id = (select c1 from fx)),
+  array['lead.received:hook:' || (select ea from fx), 'contact.tag_added:vip:db', 'contact.tag_added:hot:db'],
+  'EN69: a lead that made its contact with two tags adds the lead, then one tag_added per tag');
+select is((select array_agg(kind order by id) from private.automation_events where contact_id = (select k from fx) and processed_at is null), array['lead.received'],
+  '... and a lead matched to a contact the client had adds none');
 
 -- ---------------------------------------------------------------- not a lead source; refusals
 

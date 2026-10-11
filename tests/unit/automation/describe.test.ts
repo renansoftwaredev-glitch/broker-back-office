@@ -21,6 +21,7 @@ const NOT_REASONS: Record<string, string> = {
   POST: "an HTTP method",
   SMS: "the word in a task title (no SMS consent)",
   UTC: "a time zone",
+  USD: "a currency code",
   PST: "a time zone abbreviation the zone check refuses",
   UTF8: "an encoding",
   YYYY_MM: "a date pattern for partition names",

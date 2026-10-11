@@ -1,0 +1,214 @@
+// If/else on the run's records (Task 73) end to end against the local Supabase: the executor reads the contact and the deal once per
+// visit and takes the first path whose conditions hold; "workflow trigger is" reads the trigger the run was started by
+// (enrollments.trigger_id); and a branch on contact fields agrees with the contact list's own filter (contacts_in_segment).
+import { randomUUID } from "node:crypto";
+import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
+import { type BranchWhen, branchWhenSchema, loadFacts, matchesWhen } from "@/lib/automation/conditions";
+import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
+import type { Json, TablesInsert } from "@/lib/database.types";
+import type { SegmentFilter } from "@/lib/segments/schema";
+import { addDays, localDate } from "@/lib/time";
+import { Fixture, localAdmin, type Member, ok } from "./db";
+import { publishWorkflow, tick } from "./engine-fixture";
+
+const admin = localAdmin();
+let fx: Fixture;
+let owner: Member;
+
+const tag = (id: string, value: string): WorkflowNode => ({ id, type: "action", kind: "add_tag", params: { tag: value } });
+const flow = (triggers: WorkflowDefinition["triggers"], nodes: WorkflowNode[], subject: WorkflowDefinition["settings"]["subject"] = "contact"): WorkflowDefinition => ({
+  schema: 1,
+  triggers,
+  settings: { subject, reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
+  goals: [],
+  nodes,
+});
+const ifElse = (when: BranchWhen, yes: string, no: string): WorkflowNode => ({ id: "n_if000001", type: "if_else", branches: [{ label: "Yes", when, nodes: [tag("n_yes00001", yes)] }], else: [tag("n_no000001", no)] });
+
+async function client(name: string) {
+  return ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name, timezone: "America/Chicago" }).select("id").single(), "make a client");
+}
+async function contact(clientId: number, values: Partial<TablesInsert<"contacts">> = {}): Promise<number> {
+  return ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ana", ...values }).select("id").single(), "make a contact").id;
+}
+const tagsOf = async (contactId: number) => ok(await admin.from("contacts").select("tags").eq("id", contactId).single(), "read a contact").tags;
+// A lead event as webhook_delivery adds one (EN51: `created` when the delivery made the contact)
+async function lead(clientId: number, contactId: number, created: boolean) {
+  const match = { source: "webhook", ...(created ? { created: true } : {}) };
+  ok(await admin.rpc("engine_event_add", { p_client_id: clientId, p_kind: "lead.received", p_source: "test", p_external_id: randomUUID(), p_subject_type: "contact", p_subject_id: contactId, p_contact_id: contactId, p_payload: { match } }), "add a lead event");
+}
+
+beforeAll(async () => {
+  fx = await Fixture.create(admin);
+  owner = await fx.owner();
+  // events left by earlier runs or the demo seed would fill the first ticks' matching: match them now, once
+  for (let i = 0; i < 100 && fx.pendingEvents() > 0; i++) {
+    const { error } = await admin.rpc("engine_match_events", { p_limit: 50 });
+    if (error) throw new Error(`could not drain the event queue: ${error.code}`);
+  }
+});
+
+afterEach(async () => {
+  await fx.resetClients();
+});
+
+afterAll(async () => {
+  await fx?.cleanup();
+});
+
+test("a branch on deal value sends big deals one way and small deals the other", async () => {
+  const c = await client("Deal sizes");
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: c.id, key: "sales", name: "Sales" }).select("id").single(), "make a pipeline");
+  const stage = ok(await admin.from("pipeline_stages").insert({ client_id: c.id, pipeline_id: pipeline.id, key: "new", name: "New" }).select("id").single(), "make a stage");
+  const bigDeal: BranchWhen = { any: [{ all: [{ field: "deal.value_cents", op: "gte", value: 500000 }] }] };
+  const { workflowId } = await publishWorkflow(fx, c, flow([{ id: "t_stage001", kind: "opportunity.stage_entered", params: { pipeline_key: "sales" } }], [ifElse(bigDeal, "big", "small")], "opportunity"));
+  const [bigBuyer, smallBuyer] = [await contact(c.id, { first_name: "Big" }), await contact(c.id, { first_name: "Small" })];
+  const deal = (contactId: number, value_cents: number) => ({ client_id: c.id, pipeline_id: pipeline.id, stage_id: stage.id, contact_id: contactId, name: "Deal", value_cents });
+  ok(await admin.from("opportunities").insert([deal(bigBuyer, 500000), deal(smallBuyer, 499999)]).select("id"), "make the deals");
+  await tick();
+  expect(await tagsOf(bigBuyer)).toEqual(["big"]);
+  expect(await tagsOf(smallBuyer)).toEqual(["small"]);
+  const runs = ok(await admin.from("enrollments").select("id, contact_id").eq("workflow_id", workflowId), "read the runs");
+  const lines = ok(await admin.from("enrollment_events").select("enrollment_id, detail").in("enrollment_id", runs.map((run) => run.id)).eq("kind", "branch"), "read the branch lines");
+  const lineOf = (contactId: number) => lines.find((line) => line.enrollment_id === runs.find((run) => run.contact_id === contactId)?.id)?.detail;
+  expect([lineOf(bigBuyer), lineOf(smallBuyer)]).toEqual([{ branch: 0 }, { branch: "else" }]);
+});
+
+test("a contact's run reads its most recently updated open deal", async () => {
+  const c = await client("Open deals");
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: c.id, key: "sales", name: "Sales" }).select("id").single(), "make a pipeline");
+  const stage = ok(await admin.from("pipeline_stages").insert({ client_id: c.id, pipeline_id: pipeline.id, key: "new", name: "New" }).select("id").single(), "make a stage");
+  const ana = await contact(c.id);
+  const deal = (value_cents: number, status: string, updated_at: string) => ({ client_id: c.id, pipeline_id: pipeline.id, stage_id: stage.id, contact_id: ana, name: "Deal", value_cents, status, updated_at });
+  const [older] = ok(
+    await admin
+      .from("opportunities")
+      .insert([deal(900000, "open", "2026-01-01T00:00:00Z"), deal(2500, "open", "2026-03-01T00:00:00Z"), { ...deal(1000, "lost", "2026-06-01T00:00:00Z"), closed_at: "2026-06-01T00:00:00Z" }])
+      .select("id")
+      .order("id"),
+    "make the deals",
+  );
+  const facts = (subject_type: "contact" | "opportunity", subject_id: number) => loadFacts(admin, { client_id: c.id, contact_id: ana, subject_type, subject_id, trigger_id: null }, Date.now(), "America/Chicago");
+  // the lost deal was updated last, the March one is the newest open one
+  expect((await facts("contact", ana)).deal).toEqual({ pipeline_key: "sales", stage_key: "new", stage_kind: "open", status: "open", value_cents: 2500, created_at: expect.any(String), custom: {} });
+  // a deal's own run reads that deal, whatever else its contact has
+  expect((await facts("opportunity", older!.id)).deal).toMatchObject({ value_cents: 900000 });
+  // a contact with no open deal has none
+  ok(await admin.from("opportunities").update({ status: "won", closed_at: new Date().toISOString() }).eq("contact_id", ana).eq("status", "open").select("id"), "close the deals");
+  expect((await facts("contact", ana)).deal).toBeNull();
+});
+
+test("a branch on which trigger started the run", async () => {
+  const c = await client("Trigger paths");
+  const byForm: BranchWhen = { any: [{ all: [{ field: "run.trigger", op: "eq", value: "t_form01" }] }] };
+  const { workflowId } = await publishWorkflow(
+    fx,
+    c,
+    flow(
+      [
+        { id: "t_form01", kind: "lead.received", params: {} },
+        { id: "t_tag001", kind: "contact.tag_added", params: { tag: "vip" } },
+      ],
+      [ifElse(byForm, "from_form", "from_tag")],
+    ),
+  );
+  const formLead = await contact(c.id, { first_name: "Form", imported_at: new Date().toISOString() });
+  const tagged = await contact(c.id, { first_name: "Tagged" });
+  await lead(c.id, formLead, false);
+  ok(await admin.from("contacts").update({ tags: ["vip"] }).eq("id", tagged).select("id"), "tag a contact");
+  await tick();
+  expect(await tagsOf(formLead)).toEqual(["from_form"]);
+  expect(await tagsOf(tagged)).toEqual(["vip", "from_tag"]);
+  const runs = ok(await admin.from("enrollments").select("contact_id, trigger_id").eq("workflow_id", workflowId).order("contact_id"), "read the runs");
+  expect(runs).toEqual([
+    { contact_id: formLead, trigger_id: "t_form01" },
+    { contact_id: tagged, trigger_id: "t_tag001" },
+  ]);
+});
+
+// EN51: a lead that made its contact also starts "Contact created". One event, one run, and the run records the first of the workflow's
+// triggers (in their order) that the event matches: here "Contact created", listed first, for a new contact; "New lead" for a lead that
+// matched a contact the client already had.
+test("a web lead that made its contact records the first matching trigger, and the branch follows it", async () => {
+  const c = await client("Shared lead event");
+  const byCreated: BranchWhen = { any: [{ all: [{ field: "run.trigger", op: "eq", value: "t_created1" }] }] };
+  const { workflowId } = await publishWorkflow(
+    fx,
+    c,
+    flow(
+      [
+        { id: "t_created1", kind: "contact.created", params: {} },
+        { id: "t_form01", kind: "lead.received", params: {} },
+      ],
+      [ifElse(byCreated, "as_created", "as_lead")],
+    ),
+  );
+  const fresh = await contact(c.id, { first_name: "Fresh", imported_at: new Date().toISOString() });
+  const known = await contact(c.id, { first_name: "Known", imported_at: new Date().toISOString() });
+  await lead(c.id, fresh, true);
+  await lead(c.id, known, false);
+  await tick();
+  expect(await tagsOf(fresh)).toEqual(["as_created"]);
+  expect(await tagsOf(known)).toEqual(["as_lead"]);
+  const runs = ok(await admin.from("enrollments").select("contact_id, trigger_id").eq("workflow_id", workflowId).order("contact_id"), "read the runs");
+  expect(runs).toEqual([
+    { contact_id: fresh, trigger_id: "t_created1" },
+    { contact_id: known, trigger_id: "t_form01" },
+  ]);
+});
+
+// 12 filters x 6 contacts: what a branch decides for a contact equals that contact's membership of the contact list's filter, called the
+// way a member calls it (an aal2 owner: the service role cannot run contacts_in_segment). Values sit far from every day boundary, so the
+// client's zone (the branch) and the database's (the list) agree on them.
+test("contact conditions agree with contacts_in_segment", async () => {
+  const c = await client("Agreement");
+  ok(
+    await admin
+      .from("field_definitions")
+      .insert([
+        { client_id: c.id, object: "contact", key: "budget", label: "Budget", type: "number" },
+        { client_id: c.id, object: "contact", key: "renewal", label: "Renewal", type: "date" },
+        { client_id: c.id, object: "contact", key: "colours", label: "Colours", type: "multi-select", options: ["red", "blue"] },
+        { client_id: c.id, object: "contact", key: "member", label: "Member", type: "boolean" },
+        { client_id: c.id, object: "contact", key: "notes", label: "Notes", type: "text" },
+      ])
+      .select("id"),
+    "make the custom fields",
+  );
+  const today = localDate(new Date(), "America/Chicago");
+  const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+  const rows: Partial<TablesInsert<"contacts">>[] = [
+    { first_name: "One", email: "one@example.test", phone: "+13125550101", source: "web", tags: ["vip", "hot"], custom: { budget: 5000, renewal: addDays(today, -100), colours: ["red"], member: true, notes: "gold" } },
+    { first_name: "Two", email: "", source: null, tags: [], custom: {} },
+    { first_name: "Three", email: "three@example.test", source: "Web", tags: ["hot"], custom: { budget: 100, renewal: addDays(today, 5), colours: [], member: false } },
+    { first_name: "Four", email: null, phone: null, source: "", tags: ["vip"], custom: { budget: 0, notes: "" } },
+    { first_name: "Five", source: "referral", tags: ["cold"], created_at: daysAgo(40), custom: { renewal: addDays(today, -10), colours: ["blue"] } },
+    { first_name: "Six", email: "six@example.test", tags: ["vip"], custom: { budget: 99999.5, member: false } },
+  ];
+  const ids: number[] = [];
+  for (const row of rows) ids.push(await contact(c.id, { ...row, imported_at: new Date().toISOString() }));
+
+  const filters: SegmentFilter[] = [
+    { all: [{ field: "tags", op: "contains", value: "vip" }] },
+    { all: [{ field: "tags", op: "is_empty" }] },
+    { all: [{ field: "email", op: "is_empty" }] },
+    { all: [{ field: "email", op: "eq", value: "one@example.test" }] },
+    { all: [{ field: "source", op: "neq", value: "web" }] },
+    { all: [{ field: "created_at", op: "older_than_days", value: 30 }] },
+    { all: [{ field: "created_at", op: "newer_than_days", value: 30 }, { field: "source", op: "not_empty" }] },
+    { all: [{ field: "custom.budget", op: "gte", value: 100 }] },
+    { all: [{ field: "custom.budget", op: "lte", value: 0 }, { field: "tags", op: "contains", value: "vip" }] },
+    { all: [{ field: "custom.renewal", op: "older_than_days", value: 30 }] },
+    { all: [{ field: "custom.colours", op: "eq", value: "red" }, { field: "custom.member", op: "eq", value: true }] },
+    { all: [{ field: "custom.notes", op: "is_empty" }, { field: "custom.colours", op: "neq", value: "blue" }] },
+  ];
+  const facts = await Promise.all(ids.map((id) => loadFacts(owner.client, { client_id: c.id, contact_id: id, subject_type: "contact", subject_id: id, trigger_id: null }, Date.now(), "America/Chicago")));
+  for (const filter of filters) {
+    const { data, error } = await owner.client.rpc("contacts_in_segment", { p_client_id: c.id, p_filter: filter as unknown as Json }).select("id");
+    if (error) throw new Error(`contacts_in_segment: ${error.code}`);
+    const members = new Set((data ?? []).map((row) => row.id));
+    const when = branchWhenSchema.parse(filter); // the v1 filter, every field prefixed "contact."
+    const branch = facts.map((f) => matchesWhen(when, f));
+    expect(branch, JSON.stringify(filter)).toEqual(ids.map((id) => members.has(id)));
+  }
+});

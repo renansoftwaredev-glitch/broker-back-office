@@ -52,6 +52,27 @@ describe("parseDefinition", () => {
     expect(parseDefinition(wf([ifElse("n_if0001", Array.from({ length: LIMITS.branches }, () => branch()))]), "strict").ok).toBe(true);
   });
 
+  // Task 73: a branch's conditions are sets joined by OR, each a list joined by AND. A branch saved before (one contact filter) is read as
+  // one set of contact fields, so older drafts and versions keep their meaning.
+  test("a branch's when is sets of conditions, and an older contact filter reads as one set", () => {
+    const vip = { field: "tags", op: "contains", value: "vip" };
+    const old = parseDefinition(wf([ifElse("n_if0001", [{ label: "VIP", when: { all: [vip] }, nodes: [] }])]), "strict");
+    expect(old.ok && old.def.nodes[0]).toMatchObject({ branches: [{ when: { any: [{ all: [{ ...vip, field: "contact.tags" }] }] } }] });
+    const sets = { any: [{ all: [{ field: "deal.value_cents", op: "gte", value: 500000 }] }, { all: [{ ...vip, field: "contact.tags" }] }] };
+    const now = parseDefinition(wf([ifElse("n_if0001", [{ label: "Big", when: sets, nodes: [] }])]), "draft");
+    expect(now.ok && now.def.nodes[0]).toMatchObject({ branches: [{ when: sets }] });
+    // the condition rules hold in a draft too
+    const bad = parseDefinition(wf([ifElse("n_if0001", [{ label: "Big", when: { any: [{ all: [{ field: "contact.email", op: "contains", value: "@" }] }] }, nodes: [] }])]), "draft");
+    expect(bad.ok).toBe(false);
+    expect(errorsOf(bad)[0]).toMatchObject({ nodeId: "n_if0001", code: "INVALID_STRUCTURE", message: "Includes works only with tags" });
+    expect(parseDefinition(wf([ifElse("n_if0001", [{ label: "None", when: { any: [] }, nodes: [] }])]), "draft").ok).toBe(false);
+  });
+
+  test("a trigger's filter stays a contact filter", () => {
+    expect(parseDefinition(wf([], { triggers: [{ ...trig(), filter: { all: [{ field: "tags", op: "contains", value: "vip" }] } }] }), "strict").ok).toBe(true);
+    expect(parseDefinition(wf([], { triggers: [{ ...trig(), filter: { any: [{ all: [] }] } }] }), "strict").ok).toBe(false);
+  });
+
   test("go_to max defaults to 3 and may not exceed 20", () => {
     const parse = (extra: Record<string, unknown>) => parseDefinition(wf([tag(), { id: "n_goto01", type: "go_to", target: "n_a00001", ...extra }]), "strict");
     const r = parse({});
