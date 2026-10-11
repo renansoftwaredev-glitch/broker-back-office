@@ -427,3 +427,4 @@ Task 79: re-review All addressed (b2bdaee; I1/EN83 + EN84 help text, M1, M2, M3 
 Task 79: fix round 1/5 (8 addressed, 0 open — I1 EN83 catch-up, M1 comment, M2 trigger order, M3 wording, M5 drop backfill, M6 per-client count, M4 pre-existing, concern 2 targeting; commits 356facb..b2bdaee)
 Task 79: minor (deferred): the sweep's hourly cost grows with workflows × stale deals (2.1 s at 76k deals × 2 workflows; ponytail note); a catch-up's created_at can sit milliseconds in the future (harmless); EN84 publish-while-on limit (as ruled); M3 rest (keys in list/run-log summaries, "Choose a stage" for a deleted stage) — polish pass.
 Task 79: complete (356facb, 5145e04, b2bdaee; EN83, EN84)
+Task 80: implementer dispatched (opus, BASE 669c831); brief task-80-brief.md, carries task-80-carries.md (EN81, EN82, trashed key, latest pack version, Needs, words, both starts, a11y).
