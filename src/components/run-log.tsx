@@ -28,7 +28,7 @@ const ACTS: Record<Act, { label: string; call: typeof retryRuns; title: (n: numb
     title: (n) => `Retry ${runs(n)}?`,
     body: "Each run goes back to the step it stopped at. A step that ran, or a message that may have gone out, is never done twice: the run moves past it.",
     done: (n, on) => (on ? `${runs(n)} will try again.` : `${runs(n)} wait for the workflow to be switched on, then go on from the step they stopped at.`),
-    left: "only failed or paused runs can be retried, or paused because the workflow is off: switch it on; a run that reached 500 steps can only be removed",
+    left: "only failed or paused runs can be retried; a run paused because the workflow is off goes on once it is switched on; a run that reached 500 steps can only be removed",
   },
   skip: {
     label: "Skip this step",
@@ -36,7 +36,7 @@ const ACTS: Record<Act, { label: string; call: typeof retryRuns; title: (n: numb
     title: (n) => `Skip the current step of ${runs(n)}?`,
     body: "Each run moves on to its next step without doing this one.",
     done: (n, on) => (on ? `${runs(n)} will skip their step.` : `${runs(n)} wait for the workflow to be switched on, then go on to their next step.`),
-    left: "only failed or paused runs can skip a step, or paused because the workflow is off: switch it on; a run that reached 500 steps can only be removed",
+    left: "only failed or paused runs can skip a step; a run paused because the workflow is off goes on once it is switched on; a run that reached 500 steps can only be removed",
   },
   remove: {
     label: "Remove",
