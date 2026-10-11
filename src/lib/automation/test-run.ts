@@ -1,0 +1,329 @@
+// The test run (spec 9): one contact walks the workflow the way the executor (step.ts) would take it, with that contact's real data, and
+// every step is said in plain words. Branches are decided, messages are rendered and put to the send gate (asked for the time the run
+// would reach them), waits are fast-forwarded and an event wait goes down its timeout path. Nothing is applied and nothing is sent: the
+// lookups are its only calls. No server imports; the action (runWorkflowTest) passes lookups that only read.
+// ponytail: a record step's own checks (a field that exists, a deal to move) are not simulated; the run would find those when it runs.
+import type { ContentClass } from "@/lib/funding/templates";
+import type { SegmentFilter } from "@/lib/segments/schema";
+import { actionSpec } from "./catalog";
+import { clientCopyProblem, contentCheck } from "./content";
+import { findNode, firstNodeId, nextNodeId, type WorkflowDefinition, type WorkflowNode } from "./definition";
+import { failureTitle, reasonText } from "./describe";
+import { type PlaceholderContext, renderText } from "./placeholders";
+import type { ActionSpec } from "./registry";
+
+/** What private.send_gate answers (send_gate_preview). */
+export type GateDecision = { decision: "send" | "hold" | "block"; reason?: string; until?: string; fallback?: "email" | "task" | "none"; first_sms?: boolean };
+
+// The kinds of the run history (enrollment_events.kind), so the steps are logged as they are (workflow_test_log).
+export type TestStepKind = "step_done" | "step_failed" | "held" | "blocked" | "branch" | "waiting" | "resumed" | "skipped" | "paused" | "failed" | "completed" | "exited";
+
+/** One step in words. `reason` and `detail` (codes and times only) go to the log; `text` and `rendered` are shown, never stored. */
+export type TestStep = {
+  nodeId: string; // "" for the end of the run
+  kind: TestStepKind;
+  text: string;
+  reason?: string;
+  detail?: Record<string, string | number>;
+  rendered?: { subject?: string; body: string };
+};
+
+// Task 73 replaces `matches` with `facts: ConditionFacts`.
+export type TestLookups = {
+  matches(filter: SegmentFilter): Promise<boolean>;
+  gate(channel: "sms" | "email", purpose: string, sendAnyway: boolean, contentClass: ContentClass | null, at: Date): Promise<GateDecision>;
+  closedUntil(at: Date): Promise<Date | null>;
+  context: PlaceholderContext;
+  zone: string;
+  now: Date;
+  canSend?: { email: boolean; sms: boolean }; // a sender is connected (a demo agency's sends count); both by default
+  statusOnly?: boolean; // funding and credit-repair clients: the copy rules on the step's own text (EF7)
+};
+
+type ActionNode = Extract<WorkflowNode, { type: "action" }>;
+type Texts = { subject?: string; body: string };
+type Next = string | null | false; // the next step, null at the end of the workflow, false when the run stops here
+
+const MINUTE = 60_000;
+const DAY = 1_440 * MINUTE;
+const MAX_VISITS = 500; // the executor pauses a run at its 500th step (LOOP_NODE_VISITS)
+const MAX_HOLDS = 3;
+const SMS_MAX = 1_600;
+const NO_EVENT: Record<string, string> = {
+  "message.replied": "No reply",
+  "payment.received": "No payment",
+  "appointment.booked": "No booking",
+  "link.clicked": "No click",
+  "review.received": "No review",
+  "opportunity.stage_entered": "The deal did not move",
+};
+const EVENT_WORDS: Record<string, string> = {
+  "message.replied": "a reply",
+  "payment.received": "a payment",
+  "appointment.booked": "a booking",
+  "link.clicked": "a click",
+  "review.received": "a review",
+  "opportunity.stage_entered": "the deal to move",
+};
+
+const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+const iso = (ms: number) => new Date(ms).toISOString();
+
+export const duration = (minutes: number): string => {
+  const [n, unit] = minutes % 1_440 === 0 ? [minutes / 1_440, "day"] : minutes % 60 === 0 ? [minutes / 60, "hour"] : [minutes, "minute"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+};
+
+// "Tue 9:00 AM America/Chicago", with the date when it is more than 6 days after `from`.
+function when(ms: number, zone: string, from: number): string {
+  let parts: Record<string, string>;
+  try {
+    parts = Object.fromEntries(
+      new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true })
+        .formatToParts(new Date(ms))
+        .map((part) => [part.type, part.value]),
+    );
+  } catch {
+    return iso(ms);
+  }
+  const day = ms - from > 6 * DAY ? `${parts.weekday}, ${parts.month} ${parts.day},` : parts.weekday;
+  return `${day} ${parts.hour}:${parts.minute} ${parts.dayPeriod} ${zone}`;
+}
+
+// send_sms's email fallback (Task 30 adds the param), as step.ts reads it.
+function emailTexts(value: unknown): Texts | null {
+  const v = value as { subject?: unknown; body?: unknown } | null | undefined;
+  return v && typeof v.subject === "string" && typeof v.body === "string" ? { subject: v.subject, body: v.body } : null;
+}
+
+export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups): Promise<TestStep[]> {
+  const steps: TestStep[] = [];
+  const start = lookups.now.getTime();
+  let now = start;
+  const gotos = new Map<string, number>();
+  const at = (ms: number) => when(ms, lookups.zone, start);
+  const canSend = lookups.canSend ?? { email: true, sms: true };
+
+  // A permanent failure, as step.ts's fail(): the step's on_fail, or its kind's default.
+  function fail(node: ActionNode, spec: ActionSpec, code: string, detail: Record<string, string>, opts: { task?: boolean; channel?: "sms" | "email"; rendered?: Texts } = {}): Next {
+    const onFail = node.on_fail ?? { mode: spec.defaultOnFail };
+    const mode = opts.task ? "task" : onFail.mode;
+    const words = `${reasonText(code)}${detail.key ? ` (${detail.key})` : ""}`;
+    const base = { nodeId: node.id, reason: code, ...(opts.rendered ? { rendered: opts.rendered } : {}) };
+    if (mode === "stop") {
+      steps.push({ ...base, kind: "failed", detail, text: `Would fail: ${words}. The run would stop here.` });
+      return false;
+    }
+    const title = ("title" in onFail && onFail.title?.trim()) || failureTitle(spec, code, detail, opts.channel);
+    const after = { continue: " Goes on to the next step.", task: ` A task would be made: «${title}»`, path: " Takes its own steps." }[mode];
+    steps.push({ ...base, kind: "step_failed", detail: { ...detail, then: mode }, text: `Would fail: ${words}.${after}` });
+    const next = nextNodeId(def, node.id);
+    return mode === "path" && onFail.mode === "path" ? (onFail.nodes[0]?.id ?? next) : next;
+  }
+
+  async function message(node: ActionNode, spec: ActionSpec, channel: "sms" | "email", texts: Texts, fallback: Texts | null): Promise<Next> {
+    const next = nextNodeId(def, node.id);
+    const word = channel === "sms" ? "text" : "email";
+    // rendered up front, so the author sees the message even when it would not go out
+    const rendered: Texts = { body: "" };
+    let renderFailure: { code: string; key: string } | null = null;
+    for (const [field, value] of Object.entries(texts) as [keyof Texts, string][]) {
+      const result = renderText(value, lookups.context);
+      if (result.ok) rendered[field] = result.text;
+      else renderFailure ??= { code: result.code, key: result.key };
+    }
+    const shown = renderFailure ? undefined : rendered;
+    // the executor's order (step.ts sendMessage)
+    if (!node.purpose) return fail(node, spec, "PURPOSE_MISSING", {}, { channel, rendered: shown });
+    if (!lookups.context.contact) return fail(node, spec, "NO_CONTACT", {}, { channel });
+    if (!canSend[channel]) return fail(node, spec, "CONNECTION_MISSING", {}, { channel, rendered: shown });
+    if (lookups.statusOnly && Object.values(texts).some((text) => clientCopyProblem(text))) return fail(node, spec, "CLIENT_COPY_CLAIM", {}, { task: true, channel, rendered: shown });
+    if (renderFailure) return fail(node, spec, renderFailure.code, /^[a-z]+\.[A-Za-z0-9_]{1,60}$/.test(renderFailure.key) ? { key: renderFailure.key } : {}, { channel });
+    const gateInput = { channel, purpose: node.purpose, firstSms: false, businessName: lookups.context.client.name };
+    for (const text of Object.values(rendered)) {
+      const check = contentCheck(text, gateInput);
+      if (!check.ok) return fail(node, spec, check.code, {}, { task: true, channel, rendered });
+    }
+    if (channel === "sms" && rendered.body.length > SMS_MAX) return fail(node, spec, "TEXT_TOO_LONG", {}, { channel, rendered });
+
+    for (let holds = 0; holds <= MAX_HOLDS; holds++) {
+      const decision = await lookups.gate(channel, node.purpose, node.send_anyway ?? false, node.content_class ?? null, new Date(now));
+      if (decision.decision === "send") {
+        let body = rendered.body;
+        if (channel === "sms" && decision.first_sms) {
+          const first = contentCheck(body, { ...gateInput, firstSms: true });
+          if (first.ok) body = first.text;
+        }
+        if (channel === "sms" && body.length > SMS_MAX) return fail(node, spec, "TEXT_TOO_LONG", {}, { channel, rendered: { body } });
+        steps.push({ nodeId: node.id, kind: "step_done", detail: { channel }, rendered: { ...rendered, body }, text: `Would send this ${word}${now > start ? ` ${at(now)}` : ""}.` });
+        return next;
+      }
+      const reason = decision.reason ?? "GATE_ERROR";
+      const until = decision.until ? Date.parse(decision.until) : Number.NaN;
+      if (decision.decision === "hold") {
+        const detail = Number.isNaN(until) ? undefined : { until: iso(until) };
+        // these holds wait on a person or on the gate itself: the run stays here
+        if (reason === "ZONE_NEEDED" || reason === "GATE_ERROR" || Number.isNaN(until)) {
+          const words = reason === "ZONE_NEEDED" ? "The run would wait here until someone sets their time zone (a task asks for it)." : "The run would try again later.";
+          steps.push({ nodeId: node.id, kind: "held", reason, detail, rendered, text: `Held: ${reasonText(reason)}. ${words}` });
+          return false;
+        }
+        steps.push({ nodeId: node.id, kind: "held", reason, detail, text: `Held: ${reasonText(reason)}. It would go out ${at(until)}.` });
+        now = Math.max(now, until);
+        continue;
+      }
+      // a block: the email fallback, on for someone who opted out, else the step's on_fail (a task by default)
+      const words = reason === "NO_CONSENT" ? `no ${channel === "sms" ? "SMS" : "email"} consent` : reasonText(reason);
+      const toEmail = decision.fallback === "email" && channel === "sms" && fallback !== null;
+      const goesOn = reason === "OPTED_OUT" || decision.fallback === "none";
+      const onFail = node.on_fail ?? { mode: spec.defaultOnFail };
+      const then = toEmail ? "email" : goesOn ? "none" : onFail.mode;
+      const after = {
+        email: " It would send the email instead.",
+        none: " The run goes on.",
+        stop: " The run would stop here.",
+        continue: " Goes on to the next step.",
+        task: ` A task would be made: «${("title" in onFail && onFail.title?.trim()) || failureTitle(spec, reason, {}, channel)}»`,
+        path: " Takes its own steps.",
+      }[then];
+      steps.push({ nodeId: node.id, kind: "blocked", reason, detail: { channel, then }, rendered, text: `Would not send: ${words}.${after}` });
+      if (toEmail) return message(node, spec, "email", fallback, null);
+      if (goesOn || then === "continue" || then === "task") return next;
+      if (then === "path" && onFail.mode === "path") return onFail.nodes[0]?.id ?? next;
+      return false;
+    }
+    steps.push({ nodeId: node.id, kind: "held", reason: "GATE_ERROR", text: "It would keep waiting until the sending rules let it go." });
+    return false;
+  }
+
+  async function action(node: ActionNode): Promise<Next> {
+    const spec = actionSpec(node.kind)!; // the draft was parsed strictly: the kind and its params are valid
+    const params = spec.params.parse(node.params) as Record<string, unknown>;
+    if (spec.sends) {
+      const texts: Texts = { ...(spec.sends === "email" ? { subject: String(params.subject) } : {}), body: String(params.body) };
+      return message(node, spec, spec.sends, texts, emailTexts(params.email_fallback));
+    }
+    if (spec.delivery !== "internal") {
+      steps.push({ nodeId: node.id, kind: "step_done", text: `Would ${lowerFirst(spec.describe(params))}. Nothing leaves in a test.` });
+      return nextNodeId(def, node.id);
+    }
+    const values = { ...params };
+    for (const field of spec.textFields ?? []) {
+      if (typeof params[field] !== "string") continue;
+      const result = renderText(params[field] as string, lookups.context);
+      if (!result.ok) return fail(node, spec, result.code, /^[a-z]+\.[A-Za-z0-9_]{1,60}$/.test(result.key) ? { key: result.key } : {});
+      values[field] = result.text;
+    }
+    steps.push({ nodeId: node.id, kind: "step_done", text: `Would ${lowerFirst(spec.describe(values))}` });
+    return nextNodeId(def, node.id);
+  }
+
+  async function wait(node: Extract<WorkflowNode, { type: "wait" }>): Promise<Next> {
+    const w = node.wait;
+    const next = nextNodeId(def, node.id);
+    if (w.kind === "record") {
+      steps.push({ nodeId: node.id, kind: "failed", reason: "NOT_BUILT", text: "This kind of wait is not available yet: the run would stop here." });
+      return false;
+    }
+    const until = w.kind === "duration" ? now + w.minutes * MINUTE : w.kind === "until" ? Date.parse(w.at) : now + (w.timeout_minutes ?? node.max_days * 1_440) * MINUTE;
+    if (until <= now) {
+      if (node.if_passed === "exit") {
+        steps.push({ nodeId: node.id, kind: "exited", reason: "WAIT_PASSED", text: "The date has passed, so the run would end here." });
+        return false;
+      }
+      if (node.if_passed === "skip" && next) {
+        steps.push({ nodeId: node.id, kind: "skipped", reason: "WAIT_PASSED", text: "The date has passed, so the next step would be skipped." });
+        return nextNodeId(def, next);
+      }
+      steps.push({ nodeId: node.id, kind: "resumed", reason: "WAIT_PASSED", text: "The date has passed: goes on." });
+      return next;
+    }
+    if (until - now > node.max_days * DAY) {
+      steps.push({ nodeId: node.id, kind: "exited", reason: "WAIT_MAX", text: "The wait would be longer than its limit, so the run would end here." });
+      return false;
+    }
+    const detail = { until: iso(until) };
+    if (w.kind === "event") {
+      const minutes = Math.round((until - now) / MINUTE);
+      steps.push({ nodeId: node.id, kind: "waiting", detail, text: `Would wait for ${EVENT_WORDS[w.event] ?? "it to happen"} until ${at(until)}.` });
+      steps.push({ nodeId: node.id, kind: "resumed", reason: "WAIT_TIMEOUT", text: `${NO_EVENT[w.event] ?? "It did not happen"} in the test: goes on after ${duration(minutes)}.` });
+      now = until;
+      return w.on_timeout[0]?.id ?? next;
+    }
+    steps.push({ nodeId: node.id, kind: "waiting", detail, text: w.kind === "duration" ? `Would wait ${duration(w.minutes)}, until ${at(until)}.` : `Would wait until ${at(until)}.` });
+    now = until;
+    return next;
+  }
+
+  let nodeId: string | null = firstNodeId(def);
+  for (let visits = 0; nodeId !== null; visits++) {
+    if (visits >= MAX_VISITS) {
+      steps.push({ nodeId, kind: "paused", reason: "LOOP_NODE_VISITS", text: "The run would pause here: it reached 500 steps." });
+      return steps;
+    }
+    const node = findNode(def, nodeId);
+    if (!node) {
+      steps.push({ nodeId: "", kind: "failed", reason: "INVALID_DEFINITION", text: "A step it goes to does not exist: the run would stop here." });
+      return steps;
+    }
+    // the workflow's closed-day pause holds every step, as in the executor
+    if (def.settings.pause_on_closed_days) {
+      const closed = await lookups.closedUntil(new Date(now));
+      if (closed && closed.getTime() > now) {
+        steps.push({ nodeId: node.id, kind: "held", reason: "CLOSED_DAY", detail: { until: iso(closed.getTime()) }, text: `Would wait until ${at(closed.getTime())}: the business is closed that day.` });
+        now = closed.getTime();
+      }
+    }
+    let next: Next;
+    switch (node.type) {
+      case "wait":
+        next = await wait(node);
+        break;
+      case "if_else": {
+        let index = -1;
+        for (const [i, branch] of node.branches.entries()) {
+          if (await lookups.matches(branch.when)) {
+            index = i;
+            break;
+          }
+        }
+        const branch = node.branches[index];
+        steps.push({
+          nodeId: node.id,
+          kind: "branch",
+          detail: { branch: index >= 0 ? index : "else" },
+          text: branch ? `Branch «${branch.label.trim() || `Branch ${index + 1}`}» matches` : "No branch matches: goes to Otherwise",
+        });
+        next = (branch ? branch.nodes : node.else)[0]?.id ?? nextNodeId(def, node.id);
+        break;
+      }
+      case "go_to": {
+        const count = gotos.get(node.id) ?? 0;
+        if (count < node.max) {
+          gotos.set(node.id, count + 1);
+          steps.push({ nodeId: node.id, kind: "step_done", text: `Would go back to an earlier step (${count + 1} of ${node.max} times).` });
+          next = node.target;
+        } else {
+          steps.push({ nodeId: node.id, kind: "step_done", text: `Would go on: it went back ${node.max} times already.` });
+          next = nextNodeId(def, node.id);
+        }
+        break;
+      }
+      case "exit":
+        steps.push({ nodeId: node.id, kind: "exited", text: "The workflow would end here." });
+        next = false;
+        break;
+      case "approval":
+        steps.push({ nodeId: node.id, kind: "failed", reason: "NOT_BUILT", text: "Approvals are not available yet: the run would stop here." });
+        next = false;
+        break;
+      case "action":
+        next = await action(node);
+        break;
+    }
+    if (next === false) return steps;
+    nodeId = next;
+  }
+  steps.push({ nodeId: "", kind: "completed", text: "The run would end here." });
+  return steps;
+}

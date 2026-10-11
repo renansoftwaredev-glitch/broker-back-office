@@ -15,6 +15,7 @@ import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { actionSpec } from "./catalog";
 import { clientCopyProblem, contentCheck } from "./content";
 import { findNode, nextNodeId, type WorkflowDefinition, type WorkflowNode } from "./definition";
+import { failureTitle } from "./describe";
 import { buildEffect, type Effect, loadRecord } from "./effects";
 import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, ProviderError, retryDelayMs } from "./errors";
 import { type ActionNode, type Executor, executorFor } from "./executors";
@@ -155,8 +156,9 @@ async function leased(ctx: RunContext, name: "engine_hold" | "engine_stop" | "en
   return done;
 }
 
+// The history line keeps the time it waits for, so the run log can say when it goes on (Task 14).
 const hold = (ctx: RunContext, until: string, reason: string, opts: { attempt?: number; detail?: Detail; release?: boolean } = {}) =>
-  leased(ctx, "engine_hold", { p_until: until, p_reason: reason, p_detail: opts.detail ?? {}, p_attempt: opts.attempt ?? ctx.run.attempt, p_release: opts.release ?? false });
+  leased(ctx, "engine_hold", { p_until: until, p_reason: reason, p_detail: { until, ...opts.detail }, p_attempt: opts.attempt ?? ctx.run.attempt, p_release: opts.release ?? false });
 
 const stop = (ctx: RunContext, status: "failed" | "exited", reason: string | null, detail: Detail = {}) =>
   leased(ctx, "engine_stop", { p_status: status, p_reason: reason, p_detail: detail });
@@ -207,48 +209,6 @@ async function settle(ctx: StepContext, visitNo = ctx.run.visit_no) {
 }
 
 // ---------------------------------------------------------------- failures
-
-// Task titles in plain words (Task 14's REASON_TEXT is the log's list; these are the reasons a step here can fail or be blocked with).
-const REASON_WORDS: Record<string, string> = {
-  COUNSEL_HOLD: "messages for this client are paused",
-  TEXT_BACK_BLOCKED: "texts cannot follow a call yet",
-  SMS_PROVIDER_NOT_ALLOWED: "this client's texts go only through its GoHighLevel account",
-  SMS_CONTENT_CLASS: "only status texts can go to this client's customers",
-  SMS_NOT_A_CLIENT: "they have no deal, so they get no status texts",
-  OPTED_OUT: "they opted out",
-  NO_CONTACT: "the run has no contact to send it to",
-  NO_PHONE: "they have no phone number",
-  NO_EMAIL: "they have no email address",
-  A2P_NOT_APPROVED: "texts wait for A2P approval",
-  GATE_ERROR: "the sending rules could not be checked",
-  MISSING_VALUE: "a value in the message is empty",
-  UNKNOWN_PLACEHOLDER: "the message names a value that does not exist",
-  CLIENT_COPY_CLAIM: "the message breaks the funding copy rules",
-  CARD_NUMBER: "the message holds a card or Social Security number",
-  REG_Z_TERM: "a marketing message cannot name payment terms",
-  REVENUE_PROMISE: "the message promises results",
-  TEXT_TOO_LONG: "the text is longer than 1,600 characters",
-  PURPOSE_MISSING: "the message is not marked marketing or transactional",
-  CONNECTION_MISSING: "nothing is connected to send this",
-  CONNECTION_INVALID: "the connection needs to be renewed",
-  FIELD_UNKNOWN: "that field does not exist for this client",
-  FIELD_INVALID: "the value does not fit the field",
-  TIER2_LOCKED: "the Tier 2 checklist opens after enough verified tradelines",
-  TIMEZONE_INVALID: "the client's time zone is not valid",
-  CR020: "the text held a sensitive number",
-  CR021: "these funding figures are locked",
-  CR024: "funding deals are closed with Mark funded",
-  CR033: "these funding figures are locked",
-  EN001: "that person does not work on this client",
-  "23503": "a record it needs does not exist",
-  "23514": "the record does not allow this change",
-};
-
-function failureTitle(spec: ActionSpec, code: string, detail: Detail, channel: "sms" | "email" | undefined): string {
-  let words = code === "NO_CONSENT" ? `no ${channel === "sms" ? "SMS" : "email"} consent` : (REASON_WORDS[code] ?? "it could not be done");
-  if (typeof detail.key === "string") words += ` (${detail.key})`;
-  return channel ? `${channel === "sms" ? "Text" : "Email"} not sent: ${words}. Contact them another way.` : `Step "${spec.label}" did not run: ${words}.`;
-}
 
 type FailOpts = {
   noted?: boolean; // engine_finish (or the gate's "blocked" line) already says what happened
@@ -665,9 +625,12 @@ async function gateDecision(ctx: StepContext, node: ActionNode, spec: ActionSpec
     if (waiting && reason === "ZONE_NEEDED") await zoneTask(ctx);
     return;
   }
-  line(ctx, "blocked", reason);
-  if (decision.fallback === "email" && channel === "sms" && fallback) return sendMessage(ctx, node, spec, "email", fallback, null);
-  if (reason === "OPTED_OUT" || decision.fallback === "none") return void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) }));
+  // the line says what follows, so the run log reads "Blocked: no SMS consent → task created" (Task 14)
+  const toEmail = decision.fallback === "email" && channel === "sms" && fallback !== null;
+  const goesOn = reason === "OPTED_OUT" || decision.fallback === "none";
+  line(ctx, "blocked", reason, { channel, then: toEmail ? "email" : goesOn ? "none" : (node.on_fail ?? { mode: spec.defaultOnFail }).mode });
+  if (toEmail) return sendMessage(ctx, node, spec, "email", fallback, null);
+  if (goesOn) return void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) }));
   return fail(ctx, node, spec, reason, {}, { noted: true, channel });
 }
 

@@ -1,0 +1,220 @@
+import { AppLink } from "@/components/app-link";
+import { FindRuns, RunTable } from "@/components/run-log";
+import { StatusBadge } from "@/components/status-badge";
+import { SelectField, TextField } from "@/components/text-field";
+import { Button } from "@/components/ui/button";
+import { loadRunLog, PAGE_SIZES, parseRunFilters, RUN_STATUSES, type RunLogFilters, STEP_RESULTS } from "@/lib/automation/load";
+import { getClient, parseId } from "@/lib/data/load";
+
+export const metadata = { title: "Run log" };
+
+const RESULT_WORDS: Record<keyof typeof STEP_RESULTS, string> = { done: "Done", failed: "Failed", unknown: "Not sure it ran", held: "Held", blocked: "Blocked", skipped: "Skipped" };
+
+// One workflow's run log (engine Task 14): its runs, newest first, with why each started, the step it is at and when its next step runs;
+// or (?view=steps) every step result. The filters live in the address (codes, numbers and dates only, never contact data); finding a
+// contact's runs posts its words instead. Owners and admins retry, skip or remove runs in bulk. A run's timeline opens with ?run=<id>.
+export default async function RunLogPage({ params, searchParams }: PageProps<"/clients/[clientId]/workflows/[workflowId]/runs">) {
+  const route = await params;
+  const clientId = parseId(route.clientId);
+  const workflowId = parseId(route.workflowId);
+  const filters = parseRunFilters(await searchParams);
+  const [data, client] = await Promise.all([loadRunLog(clientId, workflowId, filters), getClient(clientId)]);
+  const base = `/clients/${clientId}/workflows/${workflowId}/runs`;
+  // The address for these filters with `change` applied; defaults are left out, so "Failed" is …/runs?status=failed.
+  const href = (change: Partial<RunLogFilters>) => {
+    const f = { ...filters, ...change };
+    const search = new URLSearchParams();
+    if (f.view === "steps") search.set("view", "steps");
+    if (f.view === "runs" && f.status) search.set("status", f.status);
+    if (f.view === "runs" && f.version !== null) search.set("version", String(f.version));
+    if (f.view === "runs" && f.from) search.set("from", f.from);
+    if (f.view === "runs" && f.to) search.set("to", f.to);
+    if (f.view === "steps" && f.step) search.set("step", f.step);
+    if (f.view === "steps" && f.result) search.set("result", f.result);
+    if (f.size !== 25) search.set("size", String(f.size));
+    if (f.run !== null) search.set("run", String(f.run));
+    return search.size ? `${base}?${search}` : base;
+  };
+  const tab = (current: boolean) => (current ? "font-semibold no-underline" : "");
+
+  return (
+    <div className="flex min-w-0 flex-col gap-6">
+      <div className="flex flex-col gap-1">
+        <AppLink href={`/clients/${clientId}/workflows/${workflowId}`} className="w-fit text-sm">
+          Back to the workflow
+        </AppLink>
+        <h1 className="page-title [overflow-wrap:anywhere]">Run log: {data.workflow.name}</h1>
+      </div>
+
+      <nav aria-label="Run log views" className="flex flex-wrap gap-4 text-sm">
+        <AppLink href={href({ view: "runs", run: null })} aria-current={filters.view === "runs" ? "page" : undefined} className={tab(filters.view === "runs")}>
+          Runs
+        </AppLink>
+        <AppLink href={href({ view: "steps", run: null })} aria-current={filters.view === "steps" ? "page" : undefined} className={tab(filters.view === "steps")}>
+          Steps
+        </AppLink>
+      </nav>
+
+      {data.timeline && (
+        <section id="timeline" aria-labelledby="timeline-title" className="card flex min-w-0 scroll-mt-12 flex-col gap-3 p-5">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <h2 id="timeline-title" className="section-title [overflow-wrap:anywhere]">
+              Timeline: {data.timeline.run.contact}
+              {data.timeline.run.test && (
+                <span className="ml-2 align-middle">
+                  <StatusBadge status="Test" />
+                </span>
+              )}
+            </h2>
+            <AppLink href={href({ run: null })} className="text-sm">
+              Close the timeline
+            </AppLink>
+          </div>
+          <p className="meta">
+            {data.timeline.run.status}. {data.timeline.run.reason}. Started {data.timeline.run.started}.
+          </p>
+          {data.timeline.lines.length === 0 ? (
+            <p>Nothing has happened in this run yet.</p>
+          ) : (
+            <ol className="flex flex-col gap-2 text-sm">
+              {data.timeline.lines.map((line) => (
+                <li key={line.id} className="grid gap-x-4 sm:grid-cols-[12rem_minmax(0,1fr)]">
+                  <span className="meta tabular-nums">{line.when}</span>
+                  <span className="[overflow-wrap:anywhere]">
+                    {line.text}
+                    {line.by && <span className="meta"> (by {line.by})</span>}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      )}
+
+      {filters.view === "runs" ? (
+        <section aria-labelledby="runs-title" className="flex min-w-0 flex-col gap-4">
+          <h2 id="runs-title" className="sr-only">
+            Runs
+          </h2>
+          <nav aria-label="Filter by status" className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
+            <AppLink href={href({ status: null, run: null })} aria-current={filters.status === null ? "page" : undefined} className={tab(filters.status === null)}>
+              All
+            </AppLink>
+            {(Object.keys(RUN_STATUSES) as (keyof typeof RUN_STATUSES)[]).map((status) => (
+              <AppLink key={status} href={href({ status, run: null })} aria-current={filters.status === status ? "page" : undefined} className={tab(filters.status === status)}>
+                {RUN_STATUSES[status]}
+              </AppLink>
+            ))}
+          </nav>
+          <form aria-label="More filters" action={base} method="get" className="flex flex-wrap items-end gap-3">
+            {filters.status && <input type="hidden" name="status" value={filters.status} />}
+            <SelectField id="version" label="Version" defaultValue={filters.version === null ? "" : String(filters.version)}>
+              <option value="">All versions</option>
+              {data.versions.map((version) => (
+                <option key={version} value={version}>
+                  Version {version}
+                </option>
+              ))}
+            </SelectField>
+            <TextField id="from" label="Started from" type="date" defaultValue={filters.from ?? ""} />
+            <TextField id="to" label="Started to" type="date" defaultValue={filters.to ?? ""} />
+            <SelectField id="size" label="Runs to a page" defaultValue={String(filters.size)}>
+              {PAGE_SIZES.map((size) => (
+                <option key={size} value={size}>
+                  {size}
+                </option>
+              ))}
+            </SelectField>
+            <Button type="submit" variant="outline">
+              Apply
+            </Button>
+          </form>
+          {data.total > 0 && (
+            <p className="meta">
+              {data.total > data.runs.length ? `Showing the newest ${data.runs.length} of ${data.total} runs.` : `${data.total} ${data.total === 1 ? "run" : "runs"}.`} Days are in the
+              client&apos;s time zone.
+            </p>
+          )}
+          <RunTable rows={data.runs} canManage={data.canManage} link={href({ run: null })} />
+          <FindRuns workflowId={workflowId} labels={data.labels} zone={client.timezone} link={href({ run: null })} />
+        </section>
+      ) : (
+        <section aria-labelledby="steps-title" className="flex min-w-0 flex-col gap-4">
+          <h2 id="steps-title" className="sr-only">
+            Step results
+          </h2>
+          <form aria-label="Filter the step results" action={base} method="get" className="flex flex-wrap items-end gap-3">
+            <input type="hidden" name="view" value="steps" />
+            <SelectField id="step" label="Step" defaultValue={filters.step ?? ""}>
+              <option value="">Any step</option>
+              {data.stepOptions.map((step) => (
+                <option key={step.id} value={step.id}>
+                  {step.label}
+                </option>
+              ))}
+            </SelectField>
+            <SelectField id="result" label="Result" defaultValue={filters.result ?? ""}>
+              <option value="">Any result</option>
+              {(Object.keys(RESULT_WORDS) as (keyof typeof RESULT_WORDS)[]).map((result) => (
+                <option key={result} value={result}>
+                  {RESULT_WORDS[result]}
+                </option>
+              ))}
+            </SelectField>
+            <Button type="submit" variant="outline">
+              Show
+            </Button>
+          </form>
+          {data.results.length === 0 ? (
+            <p className="meta">No step results match.</p>
+          ) : (
+            <div className="card relative overflow-x-auto">
+              <table className="data-table">
+                <caption className="sr-only">Step results</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Step</th>
+                    <th scope="col">Result</th>
+                    <th scope="col">When</th>
+                    <th scope="col">Contact</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.results.map((result) => (
+                    <tr key={result.id}>
+                      <th scope="row" className="min-w-48 font-normal [overflow-wrap:anywhere]">
+                        {result.step}
+                      </th>
+                      <td className="min-w-56">{result.result}</td>
+                      <td className="whitespace-nowrap">{result.when}</td>
+                      <td className="min-w-32 [overflow-wrap:anywhere]">
+                        {result.runId === null ? result.contact : <AppLink href={`${href({ run: result.runId })}#timeline`}>{result.contact}</AppLink>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {data.setAside.length > 0 && (
+        <section aria-labelledby="set-aside-title" className="card flex min-w-0 flex-col gap-2 p-5">
+          <h2 id="set-aside-title" className="section-title">
+            Events that could not start this workflow
+          </h2>
+          <ul className="flex list-disc flex-col gap-1 pl-5 text-sm">
+            {data.setAside.map((event) => (
+              <li key={event.id} className="[overflow-wrap:anywhere]">
+                {event.text}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <p className="meta">History is kept for 13 months.</p>
+    </div>
+  );
+}

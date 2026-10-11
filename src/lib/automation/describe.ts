@@ -1,0 +1,334 @@
+// The run log in plain words (spec 9, like src/lib/sync/describe.ts): a sentence for every reason code the engine writes, one for every
+// history line, why a run started, and the names of steps and triggers. Names are joined in when a page renders, never stored.
+// No server imports: the run log (server), the builder's test panel (client) and the executor's task titles (step.ts) read it.
+import { actionSpec, triggerSpec } from "./catalog";
+import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "./definition";
+import { type ActionSpec, OPTION_WORDS } from "./registry";
+
+// Every reason code the engine can write, in the words a client reads after "Held:", "Blocked:" or "Failed:". No codes and no tool or AI
+// names in them (describe.test.ts reads the engine's source for code literals and checks each has words here). Tasks append theirs.
+export const REASON_TEXT: Record<string, string> = {
+  // the send gate (Task 5) and a message's own checks (Tasks 7, 8, 9)
+  QUIET_HOURS: "quiet hours",
+  NO_CONSENT: "no consent for this message",
+  OPTED_OUT: "they opted out",
+  A2P_NOT_APPROVED: "texts wait for A2P approval",
+  CLOSED_DAY: "the business is closed that day",
+  CAP_MARKETING: "the daily limit of marketing texts",
+  CAP_SMS: "the daily limit of texts",
+  CAP_CHASE: "one payment reminder a day",
+  ZONE_NEEDED: "their time zone is unknown",
+  COUNSEL_HOLD: "messages for this client are paused",
+  TEXT_BACK_BLOCKED: "texts cannot follow a call yet",
+  SMS_PROVIDER_NOT_ALLOWED: "this client's texts go only through its GoHighLevel account",
+  SMS_CONTENT_CLASS: "only status texts can go to this client's customers",
+  SMS_NOT_A_CLIENT: "they have no deal, so they get no status texts",
+  GATE_ERROR: "the sending rules could not be checked",
+  NO_CONTACT: "the run has no contact to send it to",
+  NO_PHONE: "they have no phone number",
+  NO_EMAIL: "they have no email address",
+  MISSING_VALUE: "a value in the message is empty",
+  UNKNOWN_PLACEHOLDER: "the message names a value that does not exist",
+  CLIENT_COPY_CLAIM: "the message breaks the funding copy rules",
+  CARD_NUMBER: "the message holds a card or Social Security number",
+  REG_Z_TERM: "a marketing message cannot name payment terms",
+  REVENUE_PROMISE: "the message promises results",
+  TEXT_TOO_LONG: "the text is longer than 1,600 characters",
+  PURPOSE_MISSING: "the message is not marked marketing or transactional",
+  CONNECTION_MISSING: "nothing is connected to send this",
+  CONNECTION_INVALID: "the connection needs to be renewed",
+  TWILIO_21610: "they unsubscribed from texts",
+  // records (Tasks 7, 9) and the database refusing a change (EF6)
+  FIELD_UNKNOWN: "that field does not exist for this client",
+  FIELD_INVALID: "the value does not fit the field",
+  TIER2_LOCKED: "the Tier 2 checklist opens after enough verified tradelines",
+  TIMEZONE_INVALID: "the client's time zone is not valid",
+  CR020: "the text held a sensitive number",
+  CR021: "these funding figures are locked",
+  CR024: "funding deals are closed with Mark funded",
+  CR033: "these funding figures are locked",
+  EN001: "that person does not work on this client",
+  "23503": "a record it needs does not exist",
+  "23514": "the record does not allow this change",
+  // starting and the loop guards (Tasks 4, 6, 7)
+  SELF_TRIGGER: "the workflow started itself again",
+  LOOP_NODE_VISITS: "the run reached 500 steps",
+  RUNS_PER_DAY: "10 runs for this contact in 24 hours",
+  REENTRY_NEVER: "they already went through it, and it runs once per contact",
+  REENTRY_LIVE: "they are still in it",
+  WORKFLOW_OFF: "the workflow is off",
+  // waiting and ending (Tasks 4, 7, 9)
+  REPLIED: "they replied",
+  GOAL: "it reached its goal",
+  REMOVED: "a person removed it",
+  REMOVED_BY_WORKFLOW: "another workflow removed it",
+  WAIT_PASSED: "the date had already passed",
+  WAIT_MAX: "the wait would be longer than its limit",
+  WAIT_TIMEOUT: "the time to wait ran out",
+  INVALID_DEFINITION: "this version of the workflow cannot be read",
+  NOT_BUILT: "this kind of step is not available yet",
+  INTERRUPTED: "the step was cut off before its outcome was known",
+  STALE: "another try had already taken the run",
+  TRANSIENT: "a short outage",
+  RATE_LIMIT: "the provider asked to slow down",
+  UNEXPECTED: "something unexpected went wrong",
+  FAILED: "the step failed",
+  // webhooks in and out (Tasks 11, 12)
+  WEBHOOK_URL_REFUSED: "the webhook address is not allowed",
+  WEBHOOK_ADDRESS_REFUSED: "the webhook address points to a private network",
+  WEBHOOK_TIMEOUT: "no answer from the webhook in time",
+  WEBHOOK_NETWORK: "the webhook could not be reached",
+  WEBHOOK_UNREACHABLE: "the webhook could not be reached",
+  WEBHOOK_REQUEST_INVALID: "the webhook request could not be made",
+  WEBHOOK_FIELD_NOT_ALLOWED: "this client's invoice amounts cannot be sent to another tool",
+  WEBHOOK_ENDPOINT_MISSING: "the webhook it sends to no longer exists",
+  WEBHOOK_ENDPOINT_OFF: "the webhook it sends to is off",
+  WEBHOOK_SECRET_MISSING: "the webhook's signing key is missing",
+  WEBHOOK_HTTP_401: "the receiving tool refused the webhook: it was not signed in",
+  WEBHOOK_HTTP_403: "the receiving tool refused the webhook",
+  MAPPING_INVALID: "the webhook's field mapping cannot be read",
+  BAD_SIGNATURE: "the webhook's signature did not match",
+  MISSING_HEADERS: "the webhook came without its signature",
+  // publish checks (Task 2), should a version that breaks one ever run
+  INVALID_STRUCTURE: "the workflow's steps cannot be read",
+  INVALID_PARAMS: "a step's settings are not filled in right",
+  UNKNOWN_KIND: "a step is not available",
+  UNKNOWN_EVENT: "it waits for something that cannot happen",
+  GOTO_TARGET: "it goes back to a step that does not exist",
+  SUBJECT_MISMATCH: "its triggers work on different kinds of records",
+  DUPLICATE_ID: "two steps share one name",
+  TOO_MANY_STEPS: "it has more than 100 steps",
+  TOO_MANY_GOALS: "it has more than 5 goals",
+  TOO_DEEP: "its steps sit too many levels deep",
+  ONE_SCHEDULE: "it has more than one schedule",
+  UNREACHABLE: "some steps can never run",
+  WAIT_TOO_LONG: "a wait is longer than its limit",
+  SEND_NEEDS_CONTACT: "a message needs a contact to send to",
+  CALL_TRIGGER_SMS: "texts cannot follow a call yet",
+  AI_NEEDS_APPROVAL: "a draft must be approved before it is sent",
+  APPROVAL_TIMEOUT_SENDS: "a timed-out approval never sends",
+};
+
+// A reason in words, codes the engine builds from parts included: DB_<state> or a bare SQLSTATE (EN43), <PROVIDER>_TIMEOUT,
+// <PROVIDER>_NETWORK and <PROVIDER>_HTTP_<status> (connectors/http.ts). Status 0 is "no answer" (carry 4).
+export function reasonText(code: string | null | undefined): string {
+  if (!code) return "no reason was given";
+  if (Object.hasOwn(REASON_TEXT, code)) return REASON_TEXT[code]!;
+  const http = /^[A-Z][A-Z0-9]*_HTTP_(\d{1,3})$/.exec(code);
+  if (http) return http[1] === "0" ? "no answer" : `the other side answered with error ${http[1]}`;
+  if (/^[A-Z][A-Z0-9]*_TIMEOUT$/.test(code)) return "no answer in time";
+  if (/^[A-Z][A-Z0-9]*_NETWORK$/.test(code)) return "the other side could not be reached";
+  const state = /^(?:DB_)?([0-9A-Z]{5})$/.exec(code)?.[1];
+  if (state) return /^(40|53|57|58)/.test(state) || state === "55P03" ? "the database was busy, so it tries again" : "the database refused this step";
+  return "something went wrong";
+}
+
+// The task a failed or blocked step leaves when its on_fail makes one (Task 9; the test run shows the same words).
+export function failureTitle(spec: Pick<ActionSpec, "label">, code: string, detail: Record<string, unknown>, channel: "sms" | "email" | undefined): string {
+  let words = code === "NO_CONSENT" ? `no ${channel === "sms" ? "SMS" : "email"} consent` : (REASON_TEXT[code] ?? "it could not be done");
+  if (typeof detail.key === "string") words += ` (${detail.key})`;
+  return channel ? `${channel === "sms" ? "Text" : "Email"} not sent: ${words}. Contact them another way.` : `Step "${spec.label}" did not run: ${words}.`;
+}
+
+// ---------------------------------------------------------------- names
+
+const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
+const paramsOf = (params: unknown): Record<string, unknown> => (typeof params === "object" && params !== null ? (params as Record<string, unknown>) : {});
+
+/** What the builder calls a step: its action's label, or the flow step's name. */
+export function stepLabel(node: WorkflowNode): string {
+  switch (node.type) {
+    case "action":
+      return actionSpec(node.kind)?.label ?? "A step that is not available";
+    case "wait":
+      return "Wait";
+    case "if_else":
+      return "If/else";
+    case "go_to":
+      return "Go back to an earlier step";
+    case "exit":
+      return "End the workflow";
+    case "approval":
+      return "Wait for an approval";
+  }
+}
+
+/** A step by the words its author gave it: an email by its subject, a text by its first words (as written, before any value is filled
+ *  in), anything else by its label. */
+export function stepName(node: WorkflowNode): string {
+  if (node.type === "action") {
+    const sends = actionSpec(node.kind)?.sends;
+    const params = paramsOf(node.params);
+    const text = sends === "email" ? params.subject : sends === "sms" ? params.body : undefined;
+    if (typeof text === "string" && text.trim()) return clip(text.trim(), sends === "email" ? 80 : 40);
+  }
+  return stepLabel(node);
+}
+
+/** A trigger in a few words: its label, then the values it is limited to ("Tag added: vip"). */
+export function triggerSummary(trigger: WorkflowTrigger, endpoints: { id: number; name: string }[] = []): string {
+  const spec = triggerSpec(trigger.kind);
+  if (!spec) return "A trigger that is not available";
+  const params = paramsOf(trigger.params);
+  const values = spec.fields.flatMap((field) => {
+    const value = params[field.key];
+    if (field.input === "endpoint" && typeof value === "number") return [endpoints.find((e) => e.id === value)?.name ?? "a webhook"];
+    if (typeof value === "string" && value !== "") return [OPTION_WORDS[value] ?? value];
+    return typeof value === "number" ? [String(value)] : [];
+  });
+  return values.length ? `${spec.label}: ${values.join(", ")}` : spec.label;
+}
+
+/** Why a run started. Task 77 adds "Added in bulk by <name> (<list>)". */
+export function startReason(
+  run: { trigger_id: string | null; started_by: string | null; test: boolean },
+  def: Pick<WorkflowDefinition, "triggers"> | null,
+  memberName: (userId: string) => string,
+): string {
+  if (run.test) return "Test run";
+  if (run.started_by) return `Started by hand by ${memberName(run.started_by)}`;
+  const trigger = run.trigger_id ? def?.triggers.find((t) => t.id === run.trigger_id) : undefined;
+  return trigger ? `Started when: ${triggerSummary(trigger)}` : "Started by a trigger";
+}
+
+/** A run's status in words. */
+export function runStatus(run: { status: string; error_code: string | null; next_run_at: string | null }, now: number): string {
+  switch (run.status) {
+    case "active":
+      return run.next_run_at !== null && Date.parse(run.next_run_at) > now ? "Waiting" : "Active";
+    case "paused":
+      // Retry or Skip would pause it again at once (it is at its 500th step): only Remove helps (carry 2)
+      if (run.error_code === "LOOP_NODE_VISITS") return "Paused: the run reached 500 steps. Remove it; Retry and Skip would pause it again.";
+      return `Paused: ${reasonText(run.error_code)}`;
+    case "failed":
+      return `Failed: ${reasonText(run.error_code)}`;
+    case "completed":
+      return "Completed";
+    case "exited":
+      if (run.error_code === "REMOVED") return "Removed";
+      return run.error_code ? `Ended: ${reasonText(run.error_code)}` : "Ended at an End step";
+    default:
+      return run.status;
+  }
+}
+
+// ---------------------------------------------------------------- history lines
+
+export type LogEvent = { kind: string; reason_code: string | null; detail: Record<string, unknown>; node_id: string | null; created_at: string; test: boolean };
+export type LogContext = {
+  stepLabel(nodeId: string): string;
+  zone: string | null; // the contact's time zone, null when unknown
+  branchLabel?(nodeId: string, branch: number): string;
+};
+
+// Holds the send gate decides: the message goes out at that time. Other holds try again then.
+const SENDS_AT = new Set(["QUIET_HOURS", "CLOSED_DAY", "CAP_MARKETING", "CAP_SMS", "CAP_CHASE", "ZONE_NEEDED", "GATE_ERROR"]);
+// Lines the matcher writes on a run that was not started again.
+const NOT_STARTED = new Set(["SELF_TRIGGER", "RUNS_PER_DAY", "REENTRY_NEVER", "REENTRY_LIVE"]);
+// What happened after a block or a failure (detail.then).
+const THEN: Record<string, string> = {
+  task: " → task created",
+  email: " → email instead",
+  stop: " → the run stopped",
+  continue: " → went on to the next step",
+  path: " → took its own steps",
+  none: " → went on",
+};
+const DAY_MS = 86_400_000;
+
+// "9:00 AM Tue (contact's zone America/Chicago)": the time in the contact's zone, with the date too when it is more than 6 days after
+// `from`. With no known zone, Eastern time (the window the gate uses then).
+export function atTime(iso: unknown, zone: string | null, from?: string): string | null {
+  if (typeof iso !== "string" || Number.isNaN(Date.parse(iso))) return null;
+  const at = new Date(iso);
+  const timeZone = zone ?? "America/New_York";
+  let parts: Record<string, string>;
+  try {
+    parts = Object.fromEntries(
+      new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true })
+        .formatToParts(at)
+        .map((part) => [part.type, part.value]),
+    );
+  } catch {
+    return at.toISOString(); // a zone the runtime does not know
+  }
+  const start = from === undefined ? Number.NaN : Date.parse(from);
+  const far = !Number.isNaN(start) && at.getTime() - start > 6 * DAY_MS;
+  return `${parts.hour}:${parts.minute} ${parts.dayPeriod} ${parts.weekday}${far ? `, ${parts.month} ${parts.day}` : ""} (${zone ? `contact's zone ${zone}` : "Eastern time"})`;
+}
+
+const channelOf = (detail: Record<string, unknown>) => (detail.channel === "sms" || detail.channel === "email" ? detail.channel : undefined);
+const channelWord = (channel: "sms" | "email") => (channel === "sms" ? "text" : "email");
+
+/** One history line in words. A message line's detail carries `channel` (and `demo` for a demo send), joined in from the message at
+ *  render time. */
+export function describeEvent(e: LogEvent, ctx: LogContext): string {
+  const { detail } = e;
+  const name = e.node_id ? ctx.stepLabel(e.node_id) : "";
+  const reason = reasonText(e.reason_code);
+  const channel = channelOf(detail);
+  const then = typeof detail.then === "string" ? (THEN[detail.then] ?? "") : "";
+  const key = typeof detail.key === "string" ? ` (${detail.key})` : "";
+  switch (e.kind) {
+    case "started":
+      return "Started";
+    case "step_done":
+      if (channel) {
+        if (detail.demo === true) return "Demo: not sent";
+        return e.test ? `Test: would send the ${channelWord(channel)} «${name}». Nothing was sent.` : `Sent: ${channelWord(channel)} «${name}»`;
+      }
+      return e.test ? `Test: would do «${name}». Nothing was changed.` : `Done: ${name}`;
+    case "step_failed":
+      return `Failed: ${reason}${key}${then}`;
+    case "step_unknown": {
+      const why = e.reason_code === "INTERRUPTED" ? "the step was cut off before its outcome was known" : "the provider did not answer";
+      return channel || detail.message_id !== undefined ? `Not sure it was sent: ${why}. It will not be sent again.` : `Not sure it ran: ${why}. It will not run again.`;
+    }
+    case "held": {
+      const when = atTime(detail.until, typeof detail.zone === "string" ? detail.zone : ctx.zone, e.created_at);
+      const verb = e.reason_code && SENDS_AT.has(e.reason_code) ? "sends" : "tries again";
+      return `Held: ${reason}${when ? `, ${verb} ${when}` : ""}`;
+    }
+    case "blocked": {
+      if (e.reason_code && NOT_STARTED.has(e.reason_code)) return `Not started again: ${reason}`;
+      const words = e.reason_code === "NO_CONSENT" && channel ? `no ${channel === "sms" ? "SMS" : "email"} consent` : reason;
+      return `Blocked: ${words}${then}`;
+    }
+    case "branch": {
+      if (detail.branch === "else") return "No branch matched: took Otherwise";
+      const index = typeof detail.branch === "number" ? detail.branch : 0;
+      return `Took ${e.node_id && ctx.branchLabel ? `«${ctx.branchLabel(e.node_id, index)}»` : `branch ${index + 1}`}`;
+    }
+    case "waiting": {
+      const when = atTime(detail.until, ctx.zone, e.created_at);
+      return when ? `Waiting until ${when}` : "Waiting";
+    }
+    case "resumed":
+      if (e.reason_code === "WAIT_TIMEOUT") return "The time to wait ran out: went on";
+      return detail.event_id !== undefined ? "What it waited for happened: went on" : "Went on again";
+    case "goal":
+      return "Reached a goal";
+    case "paused":
+      return `Paused: ${reason}`;
+    case "failed":
+      return `Failed: ${reason}`;
+    case "completed":
+      return "Completed";
+    case "exited":
+      return e.reason_code ? `Ended: ${reason}` : "Ended at an End step";
+    case "retried":
+      return "Retried by a person";
+    case "skipped":
+      return e.reason_code ? `Skipped the next step: ${reason}` : "Step skipped by a person";
+    case "removed":
+      return e.reason_code === "REMOVED_BY_WORKFLOW" ? "Removed by another workflow" : "Removed by a person";
+    case "moved":
+      return "Moved to the newest version";
+    case "approved":
+      return "Approved";
+    case "rejected":
+      return "Rejected";
+    default:
+      return "Something happened";
+  }
+}

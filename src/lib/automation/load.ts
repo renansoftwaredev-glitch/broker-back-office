@@ -1,14 +1,16 @@
 import "server-only";
 import { notFound } from "next/navigation";
-import { getClient, getClientPowers, row, rows } from "@/lib/data/load";
+import { getClient, getClientPowers, one, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
-import { formatDateTime } from "@/lib/format";
+import { contactName, formatDateTime } from "@/lib/format";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { addDays, wallClockToIso } from "@/lib/time";
 import { triggerSpec } from "./catalog";
 import { isStatusOnly } from "./content";
-import { parseDefinition, type WorkflowDefinition, type WorkflowTrigger } from "./definition";
+import { parseDefinition, type WorkflowDefinition, walkNodes } from "./definition";
+import { describeEvent, reasonText, runStatus, startReason, stepLabel, stepName, triggerSummary } from "./describe";
 import { connectionProviders, type NeedsStatus, placeholderGaps, type Sending, workflowNeeds } from "./needs";
-import { OPTION_WORDS } from "./registry";
+import type { PlaceholderContext } from "./placeholders";
 
 // What the Workflows list and the builder read, through row-level security: a member sees the workflows of the clients they reach.
 // Decides what to show only; the database enforces who may publish and switch.
@@ -31,10 +33,11 @@ export type WorkflowRow = {
   unpublished: boolean;
 };
 
-// What the client has for its workflows: the status the needs read, the business values for placeholders, its webhooks.
-async function clientFacts(supabase: Supabase, clientId: number) {
+// What the client has for its workflows: the status the needs read, the business values for placeholders, its webhooks, and whether
+// its agency is a demo (sends are recorded, never made).
+export async function clientFacts(supabase: Supabase, clientId: number) {
   const [client, location, settings, connections, endpoints] = await Promise.all([
-    supabase.from("clients").select("name, timezone, booking_url, review_url").eq("id", clientId).maybeSingle(),
+    supabase.from("clients").select("name, timezone, booking_url, review_url, agencies(is_demo)").eq("id", clientId).maybeSingle(),
     supabase.from("locations").select("phone, address").eq("client_id", clientId).order("id").limit(1).maybeSingle(),
     supabase.from("messaging_settings").select("email_provider, sms_provider, a2p_status").eq("client_id", clientId).maybeSingle(),
     supabase.from("connections").select("provider, status").eq("client_id", clientId),
@@ -57,7 +60,7 @@ async function clientFacts(supabase: Supabase, clientId: number) {
     // a connector is set up when its connection works; webhooks when the client has a webhook of its own
     connected: new Set([...live, ...(hooks.length ? ["webhooks"] : [])]),
   };
-  const context = {
+  const context: PlaceholderContext = {
     client: { name: business.name, timezone: business.timezone, booking_url: business.booking_url, review_url: business.review_url },
     location: row(location, "load the location") ?? null,
     contact: null,
@@ -68,21 +71,7 @@ async function clientFacts(supabase: Supabase, clientId: number) {
     event: {},
     vars: {},
   };
-  return { status, context, endpoints: hooks };
-}
-
-// A trigger in a few words for the list: its label, then the values it is limited to ("Tag added: vip").
-function triggerSummary(trigger: WorkflowTrigger, endpoints: Endpoint[]): string {
-  const spec = triggerSpec(trigger.kind);
-  if (!spec) return "A trigger that is not available";
-  const params = typeof trigger.params === "object" && trigger.params !== null ? (trigger.params as Record<string, unknown>) : {};
-  const values = spec.fields.flatMap((field) => {
-    const value = params[field.key];
-    if (field.input === "endpoint" && typeof value === "number") return [endpoints.find((e) => e.id === value)?.name ?? "a webhook"];
-    if (typeof value === "string" && value !== "") return [OPTION_WORDS[value] ?? value];
-    return typeof value === "number" ? [String(value)] : [];
-  });
-  return values.length ? `${spec.label}: ${values.join(", ")}` : spec.label;
+  return { status, context, endpoints: hooks, demo: one(business.agencies)?.is_demo === true };
 }
 
 // A draft or a version as the list reads it; one that does not read (written outside the app) describes nothing.
@@ -93,7 +82,7 @@ const draftOf = (raw: unknown): WorkflowDefinition | null => {
 
 // The list: every workflow of the client not in the trash, by name, with its run counts and what it needs. A published workflow is
 // described by its live version, the one runs start on; a workflow never published by its draft; a draft that differs from the live
-// version is marked (EN54). Both are jsonb, which the database writes in one canonical key order, so their texts compare.
+// version is marked (EN54); both are read as drafts first, so they compare in one shape.
 export async function loadWorkflows(clientId: number): Promise<WorkflowRow[]> {
   const supabase = await createServerSupabase();
   const [client, workflowRows, countRows, facts] = await Promise.all([
@@ -124,7 +113,8 @@ export async function loadWorkflows(clientId: number): Promise<WorkflowRow[]> {
       failed: count?.failed ?? 0,
       lastRun: count?.last_run_at ? formatDateTime(count.last_run_at, client.timezone) : null,
       needs: def ? workflowNeeds(def, { ...facts.status, gaps: placeholderGaps(def, facts.context) }) : [],
-      unpublished: !!live && JSON.stringify(live.definition) !== JSON.stringify(w.draft),
+      // both read the same way first, so only a real change counts (defaults filled in, keys in one order)
+      unpublished: !!live && JSON.stringify(draftOf(live.definition)) !== JSON.stringify(draftOf(w.draft)),
     };
   });
 }
@@ -189,5 +179,290 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
     olderRuns,
     client: { timezone: client.timezone, statusOnly: isStatusOnly(client.pack_key) },
     options,
+  };
+}
+
+// ---------------------------------------------------------------- the run log and a contact's runs (Task 14)
+
+export const RUN_STATUSES = { active: "Active", paused: "Paused", failed: "Failed", completed: "Completed", exited: "Ended" } as const;
+export const STEP_RESULTS = { done: "step_done", failed: "step_failed", unknown: "step_unknown", held: "held", blocked: "blocked", skipped: "skipped" } as const;
+export const PAGE_SIZES = [25, 50, 100] as const;
+
+// The run log's filters, read from the address: codes, numbers and dates only, never contact data (rulings 30, 48).
+export type RunLogFilters = {
+  view: "runs" | "steps";
+  status: keyof typeof RUN_STATUSES | null;
+  version: number | null;
+  from: string | null; // YYYY-MM-DD, a day in the client's zone
+  to: string | null;
+  size: (typeof PAGE_SIZES)[number];
+  run: number | null; // the run whose timeline is open
+  step: string | null; // a step id (steps view)
+  result: keyof typeof STEP_RESULTS | null;
+};
+
+const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
+const day = (text: string) => (/^\d{4}-\d{2}-\d{2}$/.test(text) && !Number.isNaN(Date.parse(`${text}T00:00:00Z`)) && new Date(`${text}T00:00:00Z`).toISOString().startsWith(text) ? text : null);
+const whole = (text: string) => (/^\d{1,9}$/.test(text) && Number(text) > 0 ? Number(text) : null);
+const keyOf = <T extends object>(map: T, text: string) => (Object.hasOwn(map, text) ? (text as keyof T & string) : null);
+
+export function parseRunFilters(query: Record<string, string | string[] | undefined>): RunLogFilters {
+  const size = Number(first(query.size));
+  return {
+    view: first(query.view) === "steps" ? "steps" : "runs",
+    status: keyOf(RUN_STATUSES, first(query.status)),
+    version: whole(first(query.version)),
+    from: day(first(query.from)),
+    to: day(first(query.to)),
+    size: (PAGE_SIZES as readonly number[]).includes(size) ? (size as RunLogFilters["size"]) : 25,
+    run: whole(first(query.run)),
+    step: /^n_[a-z0-9]{6,16}$/.test(first(query.step)) ? first(query.step) : null,
+    result: keyOf(STEP_RESULTS, first(query.result)),
+  };
+}
+
+// A step by its place and words, from the definition the run is on: "Step 2: Send email «Thanks for your request»".
+function stepNames(def: WorkflowDefinition | null) {
+  const list = def ? walkNodes(def).map(({ node }) => node) : [];
+  const find = (id: string) => list.findIndex((node) => node.id === id);
+  return {
+    title(id: string | null): string {
+      if (id === null) return "—";
+      const at = find(id);
+      if (at < 0) return "A step no longer in the workflow";
+      const node = list[at]!;
+      const label = stepLabel(node);
+      const name = stepName(node);
+      return `Step ${at + 1}: ${label}${name === label ? "" : ` «${name}»`}`;
+    },
+    name(id: string): string {
+      const node = list[find(id)];
+      return node ? stepName(node) : "a step";
+    },
+    branch(id: string, index: number): string {
+      const node = list[find(id)];
+      return (node?.type === "if_else" ? node.branches[index]?.label.trim() : "") || `Branch ${index + 1}`;
+    },
+  };
+}
+
+const RUN_COLUMNS = "id, contact_id, status, node_id, version_id, trigger_id, started_by, test, next_run_at, error_code, started_at, updated_at";
+type RunRecord = {
+  id: number;
+  contact_id: number | null;
+  status: string;
+  node_id: string | null;
+  version_id: number | null;
+  trigger_id: string | null;
+  started_by: string | null;
+  test: boolean;
+  next_run_at: string | null;
+  error_code: string | null;
+  started_at: string;
+  updated_at: string;
+};
+type EventRecord = { id: number; kind: string; reason_code: string | null; detail: unknown; node_id: string | null; created_at: string; test: boolean };
+
+export type RunRow = { id: number; contact: string; status: string; reason: string; step: string; nextAt: string; updated: string; started: string; test: boolean };
+export type LogLine = { id: number; when: string; text: string; by: string | null };
+
+// One workflow's run log: its runs (newest first) or its step results, a run's timeline, the step choices and the events set aside.
+// Everything is read through row-level security as the member, and every name is joined in here, at render time.
+export async function loadRunLog(clientId: number, workflowId: number, filters: RunLogFilters) {
+  const supabase = await createServerSupabase();
+  const workflow =
+    row(
+      await supabase.from("workflows").select("id, name, draft, current_version_id").eq("client_id", clientId).eq("id", workflowId).is("deleted_at", null).maybeSingle(),
+      "load the workflow",
+    ) ?? notFound();
+  const [client, powers, team, versionRows, setAsideRows] = await Promise.all([
+    getClient(clientId),
+    getClientPowers(clientId),
+    getClientTeam(clientId),
+    supabase.from("workflow_versions").select("id, version").eq("client_id", clientId).eq("workflow_id", workflowId).order("version", { ascending: false }),
+    supabase.rpc("workflow_set_aside_events", { p_workflow_id: workflowId }),
+  ]);
+  const zone = client.timezone;
+  const when = (iso: string) => formatDateTime(iso, zone);
+  const versions = rows(versionRows, "load the versions");
+  const emails = new Map(team.map((m) => [m.userId, m.email]));
+  const memberName = (id: string) => emails.get(id) || "a former team member";
+  const draft = draftOf(workflow.draft);
+
+  // definitions, read once, of the versions the page names; a test run ran the draft (no version)
+  const defs = new Map<number, WorkflowDefinition | null>();
+  async function readDefs(ids: (number | null | undefined)[]) {
+    const wanted = [...new Set(ids.filter((id): id is number => typeof id === "number" && !defs.has(id)))];
+    if (!wanted.length) return;
+    const found = rows(await supabase.from("workflow_versions").select("id, definition").eq("client_id", clientId).in("id", wanted), "load the versions");
+    for (const v of found) defs.set(v.id, draftOf(v.definition));
+  }
+  const defOf = (versionId: number | null) => (versionId === null ? draft : (defs.get(versionId) ?? null));
+  const versionIdOf = (number: number | null) => (number === null ? null : (versions.find((v) => v.version === number)?.id ?? null));
+
+  // the runs, unless the steps view is open
+  let runs: RunRecord[] = [];
+  let total = 0;
+  if (filters.view === "runs") {
+    let query = supabase.from("enrollments").select(RUN_COLUMNS, { count: "exact" }).eq("client_id", clientId).eq("workflow_id", workflowId);
+    if (filters.status) query = query.eq("status", filters.status);
+    if (filters.version !== null) query = query.eq("version_id", versionIdOf(filters.version) ?? -1);
+    const from = filters.from && wallClockToIso(`${filters.from}T00:00`, zone);
+    const to = filters.to && wallClockToIso(`${addDays(filters.to, 1)}T00:00`, zone);
+    if (from) query = query.gte("started_at", from);
+    if (to) query = query.lt("started_at", to);
+    const result = await query.order("started_at", { ascending: false }).order("id", { ascending: false }).limit(filters.size);
+    runs = rows(result, "load the runs");
+    total = result.count ?? runs.length;
+  }
+
+  // the open run and its history
+  const open: RunRecord | null = filters.run
+    ? row(await supabase.from("enrollments").select(RUN_COLUMNS).eq("client_id", clientId).eq("workflow_id", workflowId).eq("id", filters.run).maybeSingle(), "load the run")
+    : null;
+  const history = open
+    ? rows(
+        await supabase
+          .from("enrollment_events")
+          .select("id, kind, reason_code, detail, node_id, created_at, test, actor_user_id")
+          .eq("client_id", clientId)
+          .eq("enrollment_id", open.id)
+          .order("created_at")
+          .order("id")
+          .limit(300),
+        "load the run's history",
+      )
+    : [];
+
+  // the step results (steps view), newest first; test lines are left out, as in the cards' counts
+  let results: (EventRecord & { enrollment_id: number | null; version: number | null })[] = [];
+  let resultRuns = new Map<number, number | null>();
+  if (filters.view === "steps") {
+    let query = supabase
+      .from("enrollment_events")
+      .select("id, enrollment_id, version, kind, reason_code, detail, node_id, created_at, test")
+      .eq("client_id", clientId)
+      .eq("workflow_id", workflowId)
+      .eq("test", false)
+      .in("kind", filters.result ? [STEP_RESULTS[filters.result]] : Object.values(STEP_RESULTS));
+    if (filters.step) query = query.eq("node_id", filters.step);
+    results = rows(await query.order("created_at", { ascending: false }).order("id", { ascending: false }).limit(filters.size), "load the step results");
+    const runIds = [...new Set(results.flatMap((e) => (e.enrollment_id === null ? [] : [e.enrollment_id])))];
+    if (runIds.length) {
+      const found = rows(await supabase.from("enrollments").select("id, contact_id").eq("client_id", clientId).in("id", runIds), "load the runs");
+      resultRuns = new Map(found.map((r) => [r.id, r.contact_id]));
+    }
+  }
+
+  await readDefs([...runs.map((r) => r.version_id), open?.version_id, workflow.current_version_id, ...results.map((e) => versionIdOf(e.version))]);
+
+  // names and zones of the contacts, and the channel of the messages, the page shows
+  const contactIds = [...new Set([...runs.map((r) => r.contact_id), open?.contact_id, ...resultRuns.values()].filter((id): id is number => typeof id === "number"))];
+  const contactRows = contactIds.length
+    ? rows(await supabase.from("contacts").select("id, first_name, last_name, email, phone, timezone").eq("client_id", clientId).in("id", contactIds), "load the contacts")
+    : [];
+  const contacts = new Map(contactRows.map((c) => [c.id, c]));
+  const messageIds = [...new Set([...history, ...results].flatMap((e) => {
+    const id = (e.detail as { message_id?: unknown } | null)?.message_id;
+    return typeof id === "number" ? [id] : [];
+  }))];
+  const messageRows = messageIds.length ? rows(await supabase.from("messages").select("id, channel, status").eq("client_id", clientId).in("id", messageIds), "load the messages") : [];
+  const messages = new Map(messageRows.map((m) => [m.id, m]));
+  const nameOf = (id: number | null | undefined) => {
+    const contact = typeof id === "number" ? contacts.get(id) : undefined;
+    return contact ? contactName(contact) : id ? "A deleted contact" : "No contact";
+  };
+  const describe = (e: EventRecord, def: WorkflowDefinition | null, contactId: number | null | undefined) => {
+    const detail = typeof e.detail === "object" && e.detail !== null && !Array.isArray(e.detail) ? { ...(e.detail as Record<string, unknown>) } : {};
+    const message = typeof detail.message_id === "number" ? messages.get(detail.message_id) : undefined;
+    if (message) Object.assign(detail, { channel: message.channel, demo: message.status === "demo" });
+    const names = stepNames(def);
+    const contact = typeof contactId === "number" ? contacts.get(contactId) : undefined;
+    return describeEvent({ ...e, detail }, { stepLabel: names.name, branchLabel: names.branch, zone: contact?.timezone ?? null });
+  };
+
+  const now = Date.now();
+  const runRow = (r: RunRecord): RunRow => {
+    const def = defOf(r.version_id);
+    return {
+      id: r.id,
+      contact: nameOf(r.contact_id),
+      status: runStatus(r, now),
+      reason: startReason(r, def, memberName),
+      step: ["active", "paused", "failed"].includes(r.status) ? stepNames(def).title(r.node_id) : "—",
+      nextAt: r.status === "active" && r.next_run_at ? when(r.next_run_at) : "—",
+      updated: when(r.updated_at),
+      started: when(r.started_at),
+      test: r.test,
+    };
+  };
+
+  const current = defOf(workflow.current_version_id) ?? draft;
+  const currentNames = stepNames(current);
+  const draftNames = stepNames(draft);
+  return {
+    workflow: { id: workflow.id, name: workflow.name },
+    canManage: powers.admin,
+    versions: versions.map((v) => v.version),
+    total,
+    runs: runs.map(runRow),
+    timeline: open
+      ? {
+          run: runRow(open),
+          lines: history.map((e): LogLine => ({ id: e.id, when: when(e.created_at), text: describe(e, defOf(open.version_id), open.contact_id), by: e.actor_user_id ? memberName(e.actor_user_id) : null })),
+        }
+      : null,
+    results: results.map((e) => {
+      const def = defOf(versionIdOf(e.version));
+      const contactId = e.enrollment_id === null ? null : resultRuns.get(e.enrollment_id);
+      return { id: e.id, step: stepNames(def).title(e.node_id), result: describe(e, def, contactId), when: when(e.created_at), contact: nameOf(contactId), runId: e.enrollment_id };
+    }),
+    stepOptions: current ? walkNodes(current).map(({ node }) => ({ id: node.id, label: currentNames.title(node.id) })) : [],
+    // the steps a found run may sit at, by the current version's names, else the draft's
+    labels: Object.fromEntries(
+      [...(draft ? walkNodes(draft) : []), ...(current ? walkNodes(current) : [])].map(({ node }) => {
+        const title = currentNames.title(node.id);
+        return [node.id, title === "A step no longer in the workflow" ? draftNames.title(node.id) : title];
+      }),
+    ) as Record<string, string>,
+    setAside: rows(setAsideRows, "load the events set aside").map((e) => ({
+      id: e.id,
+      text: `${triggerSpec(e.kind)?.label ?? "An event"}, ${when(e.created_at)}: it could not be checked against this workflow (${reasonText(e.error_code)}).`,
+    })),
+  };
+}
+
+// A contact's runs, newest first (test runs left out), each with its workflow's name, status in words, step now and a link to its
+// timeline; and the workflows a member may start for the contact by hand (on, with a "Started from a contact" trigger).
+export async function loadContactRuns(clientId: number, contactId: number) {
+  const supabase = await createServerSupabase();
+  const [runResult, workflowRows] = await Promise.all([
+    supabase
+      .from("enrollments")
+      .select("id, workflow_id, version_id, status, node_id, error_code, next_run_at")
+      .eq("client_id", clientId)
+      .eq("contact_id", contactId)
+      .eq("test", false)
+      .order("started_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(20),
+    supabase.from("workflows").select("id, name, enabled, trigger_kinds, deleted_at").eq("client_id", clientId).order("name"),
+  ]);
+  const runs = rows(runResult, "load the contact's runs");
+  const workflows = rows(workflowRows, "load the workflows");
+  const versionIds = [...new Set(runs.flatMap((r) => (r.version_id === null ? [] : [r.version_id])))];
+  const versionRows = versionIds.length ? rows(await supabase.from("workflow_versions").select("id, definition").eq("client_id", clientId).in("id", versionIds), "load the versions") : [];
+  const defs = new Map(versionRows.map((v) => [v.id, draftOf(v.definition)]));
+  const names = new Map(workflows.map((w) => [w.id, w.name]));
+  const now = Date.now();
+  return {
+    runs: runs.map((r) => ({
+      id: r.id,
+      workflow: names.get(r.workflow_id) ?? "A deleted workflow",
+      status: runStatus(r, now),
+      step: ["active", "paused", "failed"].includes(r.status) ? stepNames(r.version_id === null ? null : (defs.get(r.version_id) ?? null)).title(r.node_id) : "—",
+      href: `/clients/${clientId}/workflows/${r.workflow_id}/runs?run=${r.id}`,
+    })),
+    startable: workflows.filter((w) => w.enabled && w.deleted_at === null && w.trigger_kinds.includes("manual")).map((w) => ({ id: w.id, name: w.name })),
   };
 }

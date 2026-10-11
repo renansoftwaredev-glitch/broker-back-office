@@ -1704,6 +1704,9 @@ isOneToOne: false
         isOneToOne: false
         isSetofReturn: true
       } },
+"client_closed_until":
+{ Args: { "p_at": string,"p_client_id": number }; Returns: string
+                           },
 "client_fee_default_set":
 { Args: { "p_client_id": number,"p_fee_bp": number }; Returns: undefined
                            },
@@ -1955,7 +1958,7 @@ isOneToOne: false
             }[]
                            },
 "send_gate_preview":
-{ Args: { "p_channel": string,"p_client_id": number,"p_contact_id": number,"p_content_class": string,"p_purpose": string,"p_workflow_id": number }; Returns: Json
+{ Args: { "p_at"?: string,"p_channel": string,"p_client_id": number,"p_contact_id": number,"p_content_class": string,"p_purpose": string,"p_send_anyway"?: boolean,"p_workflow_id": number }; Returns: Json
                            },
 "set_client_assignments":
 { Args: { "p_client_ids": (number)[],"p_member_id": number }; Returns: undefined
@@ -2057,6 +2060,11 @@ isOneToOne: false
               "active": number,"failed": number,"last_run_at": string,"waiting": number,"workflow_id": number
             }[]
                            },
+"workflow_set_aside_events":
+{ Args: { "p_workflow_id": number }; Returns: {
+              "created_at": string,"error_code": string,"id": number,"kind": string
+            }[]
+                           },
 "workflow_set_enabled":
 { Args: { "p_enabled": boolean,"p_workflow_id": number }; Returns: undefined
                            },
@@ -2064,6 +2072,9 @@ isOneToOne: false
 { Args: { "p_workflow_id": number }; Returns: {
               "failed": number,"held": number,"node_id": string,"reached": number
             }[]
+                           },
+"workflow_test_log":
+{ Args: { "p_contact_id": number,"p_steps": Json,"p_workflow_id": number }; Returns: number
                            }
           }
           Enums: {

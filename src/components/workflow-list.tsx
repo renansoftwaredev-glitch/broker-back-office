@@ -114,15 +114,17 @@ function WorkflowTable({ clientId, rows, canManage }: { clientId: number; rows: 
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const [asking, setAsking] = useState<WorkflowRow | null>(null);
-  // a switch the server has not confirmed yet: kept only while the row still shows what it was switched from, so fresh server data wins
-  const [switched, setSwitched] = useState<Record<number, { from: boolean; to: boolean }>>({});
+  // a switch the server has not confirmed yet, shown until fresh rows arrive: new rows always win (Task 13 carry)
+  const [switched, setSwitched] = useState<Record<number, boolean>>({});
+  const [shownRows, setShownRows] = useState(rows);
+  if (rows !== shownRows) {
+    setShownRows(rows);
+    setSwitched({});
+  }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState("");
-  const isOn = (row: WorkflowRow) => {
-    const pending = switched[row.id];
-    return pending && pending.from === row.enabled ? pending.to : row.enabled;
-  };
+  const isOn = (row: WorkflowRow) => switched[row.id] ?? row.enabled;
 
   async function turn(row: WorkflowRow, enabled: boolean) {
     setBusy(true);
@@ -135,7 +137,7 @@ function WorkflowTable({ clientId, rows, canManage }: { clientId: number; rows: 
       else setMessage(`${row.name} is still on: ${result.error}`);
       return false;
     }
-    setSwitched((current) => ({ ...current, [row.id]: { from: row.enabled, to: enabled } }));
+    setSwitched((current) => ({ ...current, [row.id]: enabled }));
     router.refresh();
     return true;
   }

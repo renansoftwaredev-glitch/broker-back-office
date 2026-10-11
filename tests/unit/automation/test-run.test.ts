@@ -1,0 +1,200 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
+import type { PlaceholderContext } from "@/lib/automation/placeholders";
+import { type GateDecision, simulateRun, type TestLookups } from "@/lib/automation/test-run";
+import type { SegmentFilter } from "@/lib/segments/schema";
+
+// Sunday 2026-10-11 15:00 UTC, 10:00 AM in Chicago
+const NOW = new Date("2026-10-11T15:00:00Z");
+
+const def = (nodes: WorkflowNode[], settings: Partial<WorkflowDefinition["settings"]> = {}): WorkflowDefinition => ({
+  schema: 1,
+  triggers: [{ id: "t_manual01", kind: "manual", params: {} }],
+  settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false, ...settings },
+  goals: [],
+  nodes,
+});
+
+const context: PlaceholderContext = {
+  client: { name: "Acme Heating", timezone: "America/Chicago", booking_url: null, review_url: "https://g.page/acme" },
+  location: { phone: "+13125550100", address: "1 Main St" },
+  contact: { first_name: "Wendy" },
+  appointment: null,
+  invoice: null,
+  owner: null,
+  drafts: {},
+  event: {},
+  vars: {},
+};
+
+const send: GateDecision = { decision: "send", first_sms: false };
+function lookups(over: Partial<TestLookups> = {}): TestLookups {
+  return {
+    matches: vi.fn(async () => false),
+    gate: vi.fn(async () => send),
+    closedUntil: vi.fn(async () => null),
+    context,
+    zone: "America/Chicago",
+    now: NOW,
+    ...over,
+  };
+}
+
+const email = (id: string, subject: string, body: string, extra: Partial<Extract<WorkflowNode, { type: "action" }>> = {}): WorkflowNode => ({
+  id, type: "action", kind: "send_email", params: { subject, body }, purpose: "transactional", ...extra,
+});
+const text = (id: string, body: string, extra: Partial<Extract<WorkflowNode, { type: "action" }>> = {}): WorkflowNode => ({
+  id, type: "action", kind: "send_sms", params: { body }, purpose: "transactional", ...extra,
+});
+const task = (id: string, title: string): WorkflowNode => ({ id, type: "action", kind: "create_task", params: { title } });
+const vip: SegmentFilter = { all: [{ field: "tags", op: "contains", value: "vip" }] } as unknown as SegmentFilter;
+
+let fetchSpy: ReturnType<typeof vi.fn>;
+beforeEach(() => {
+  fetchSpy = vi.fn(() => Promise.reject(new Error("no network in a test run")));
+  vi.stubGlobal("fetch", fetchSpy);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+test("a branch is chosen from the contact's data and the other is skipped", async () => {
+  const flow = def([
+    { id: "n_branch01", type: "if_else", branches: [{ label: "VIP", when: vip, nodes: [task("n_vip00001", "Call the VIP")] }], else: [task("n_other001", "Send the brochure")] },
+    task("n_after001", "Follow up with {{contact.first_name}}"),
+  ]);
+  const yes = await simulateRun(flow, lookups({ matches: vi.fn(async () => true) }));
+  expect(yes.map((s) => [s.nodeId, s.kind, s.text])).toEqual([
+    ["n_branch01", "branch", "Branch «VIP» matches"],
+    ["n_vip00001", "step_done", 'Would create the task "Call the VIP"'],
+    ["n_after001", "step_done", 'Would create the task "Follow up with Wendy"'],
+    ["", "completed", "The run would end here."],
+  ]);
+  expect(yes[0]!.detail).toEqual({ branch: 0 });
+  const no = await simulateRun(flow, lookups());
+  expect(no.map((s) => s.nodeId)).toEqual(["n_branch01", "n_other001", "n_after001", ""]);
+  expect(no[0]).toMatchObject({ text: "No branch matches: goes to Otherwise", detail: { branch: "else" } });
+});
+
+test("messages render with real data; a missing value is shown as the step's failure", async () => {
+  const flow = def([
+    email("n_mail0001", "Thanks for your request", "Hi {{contact.first_name}}, call us at {{business.phone}}."),
+    email("n_mail0002", "Book a time", "Book here: {{business.booking_link}}", { on_fail: { mode: "continue" } }),
+    text("n_text0001", "See you soon, {{contact.first_name}}"),
+  ]);
+  const steps = await simulateRun(flow, lookups({ gate: vi.fn(async () => ({ decision: "send", first_sms: true }) as GateDecision) }));
+  expect(steps[0]).toMatchObject({ kind: "step_done", text: "Would send this email.", rendered: { subject: "Thanks for your request", body: "Hi Wendy, call us at +13125550100." }, detail: { channel: "email" } });
+  expect(steps[1]).toMatchObject({
+    kind: "step_failed",
+    reason: "MISSING_VALUE",
+    detail: { key: "business.booking_link", then: "continue" },
+    text: "Would fail: a value in the message is empty (business.booking_link). Goes on to the next step.",
+  });
+  // a first text gets the business name and the opt-out line, as it would go out
+  expect(steps[2]).toMatchObject({ kind: "step_done", rendered: { body: "Acme Heating: See you soon, Wendy Reply STOP to opt out." } });
+});
+
+test("a closed gate shows the hold and the next open time", async () => {
+  const flow = def([text("n_text0001", "Your technician is on the way")]);
+  const gate = vi
+    .fn<TestLookups["gate"]>()
+    .mockResolvedValueOnce({ decision: "hold", reason: "QUIET_HOURS", until: "2026-10-12T14:00:00.000Z", first_sms: false })
+    .mockResolvedValue(send);
+  const steps = await simulateRun(flow, lookups({ gate }));
+  expect(steps.map((s) => [s.kind, s.reason ?? null, s.text])).toEqual([
+    ["held", "QUIET_HOURS", "Held: quiet hours. It would go out Mon 9:00 AM America/Chicago."],
+    ["step_done", null, "Would send this text Mon 9:00 AM America/Chicago."],
+    ["completed", null, "The run would end here."],
+  ]);
+  // the second question is asked for the time the hold ends
+  expect(gate.mock.calls.map((call) => call[4].toISOString())).toEqual([NOW.toISOString(), "2026-10-12T14:00:00.000Z"]);
+  expect(steps[0]!.detail).toEqual({ until: "2026-10-12T14:00:00.000Z" });
+});
+
+test("a block follows the step's on_fail: a task by default, the email fallback, or on for someone who opted out", async () => {
+  const blocked = (reason: string, fallback: GateDecision["fallback"]): GateDecision => ({ decision: "block", reason, fallback, first_sms: false });
+  const steps = await simulateRun(def([text("n_text0001", "Hi"), task("n_after001", "Next")]), lookups({ gate: vi.fn(async () => blocked("NO_CONSENT", "email")) }));
+  expect(steps[0]).toMatchObject({
+    kind: "blocked",
+    reason: "NO_CONSENT",
+    detail: { channel: "sms", then: "task" },
+    text: "Would not send: no SMS consent. A task would be made: «Text not sent: no SMS consent. Contact them another way.»",
+  });
+  expect(steps[1]).toMatchObject({ nodeId: "n_after001", kind: "step_done" });
+
+  const optedOut = await simulateRun(def([text("n_text0001", "Hi")]), lookups({ gate: vi.fn(async () => blocked("OPTED_OUT", "email")) }));
+  expect(optedOut[0]).toMatchObject({ detail: { channel: "sms", then: "none" }, text: "Would not send: they opted out. The run goes on." });
+
+  const stop = await simulateRun(def([email("n_mail0001", "Hi", "Hi", { on_fail: { mode: "stop" } }), task("n_after001", "Next")]), lookups({ gate: vi.fn(async () => blocked("NO_CONSENT", "task")) }));
+  expect(stop.map((s) => [s.kind, s.text])).toEqual([["blocked", "Would not send: no email consent. The run would stop here."]]);
+});
+
+test("a wait fast-forwards, and an event wait goes down its timeout path", async () => {
+  const flow = def([
+    { id: "n_wait0001", type: "wait", wait: { kind: "duration", minutes: 1_440 }, max_days: 90 },
+    {
+      id: "n_reply001",
+      type: "wait",
+      wait: { kind: "event", event: "message.replied", timeout_minutes: 15, on_timeout: [task("n_nudge001", "Nudge them")] },
+      max_days: 7,
+    },
+    task("n_after001", "Call them"),
+  ]);
+  const gate = vi.fn(async () => send);
+  const steps = await simulateRun(flow, lookups({ gate }));
+  expect(steps.map((s) => [s.nodeId, s.kind, s.text])).toEqual([
+    ["n_wait0001", "waiting", "Would wait 1 day, until Mon 10:00 AM America/Chicago."],
+    ["n_reply001", "waiting", "Would wait for a reply until Mon 10:15 AM America/Chicago."],
+    ["n_reply001", "resumed", "No reply in the test: goes on after 15 minutes."],
+    ["n_nudge001", "step_done", 'Would create the task "Nudge them"'],
+    ["n_after001", "step_done", 'Would create the task "Call them"'],
+    ["", "completed", "The run would end here."],
+  ]);
+  expect(steps[0]!.detail).toEqual({ until: "2026-10-12T15:00:00.000Z" });
+  expect(steps[2]!.reason).toBe("WAIT_TIMEOUT");
+});
+
+test("the workflow's closed-day pause holds every step until the business opens", async () => {
+  const closedUntil = vi.fn<TestLookups["closedUntil"]>().mockResolvedValueOnce(new Date("2026-10-12T05:00:00Z")).mockResolvedValue(null);
+  const steps = await simulateRun(def([task("n_task0001", "Call them")], { pause_on_closed_days: true }), lookups({ closedUntil }));
+  expect(steps.slice(0, 2).map((s) => [s.kind, s.reason ?? null, s.text])).toEqual([
+    ["held", "CLOSED_DAY", "Would wait until Mon 12:00 AM America/Chicago: the business is closed that day."],
+    ["step_done", null, 'Would create the task "Call them"'],
+  ]);
+});
+
+test("go back steps loop at most their count; an end step ends the run", async () => {
+  const flow = def([task("n_task0001", "Try {{contact.first_name}}"), { id: "n_goto0001", type: "go_to", target: "n_task0001", max: 2 }, { id: "n_exit0001", type: "exit" }, task("n_never001", "Never")]);
+  const steps = await simulateRun(flow, lookups());
+  expect(steps.map((s) => s.nodeId)).toEqual(["n_task0001", "n_goto0001", "n_task0001", "n_goto0001", "n_task0001", "n_goto0001", "n_exit0001"]);
+  expect(steps[1]!.text).toBe("Would go back to an earlier step (1 of 2 times).");
+  expect(steps[5]!.text).toBe("Would go on: it went back 2 times already.");
+  expect(steps.at(-1)).toMatchObject({ kind: "exited", text: "The workflow would end here." });
+});
+
+test("nothing is applied: lookups are the only calls", async () => {
+  const flow = def(
+    [
+      { id: "n_branch01", type: "if_else", branches: [{ label: "VIP", when: vip, nodes: [] }], else: [] },
+      email("n_mail0001", "Hi", "Hi {{contact.first_name}}"),
+      task("n_task0001", "Call"),
+      { id: "n_note0001", type: "action", kind: "add_note", params: { text: "Noted" } },
+      { id: "n_tag00001", type: "action", kind: "add_tag", params: { tag: "tested" } },
+      { id: "n_hook0001", type: "action", kind: "webhook.send", params: { endpoint_id: 4, fields: ["contact.first_name"] } },
+    ],
+    { pause_on_closed_days: true },
+  );
+  const l = lookups();
+  const steps = await simulateRun(flow, l);
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(l.matches).toHaveBeenCalledTimes(1);
+  expect(l.gate).toHaveBeenCalledTimes(1);
+  expect(l.closedUntil).toHaveBeenCalledTimes(6); // before each step, like the executor
+  expect(steps.find((s) => s.nodeId === "n_hook0001")?.text).toBe("Would send 1 value to a webhook. Nothing leaves in a test.");
+});
+
+test("a send with nothing connected, or a status-only client's copy that names a tool, does not go", async () => {
+  const flow = def([email("n_mail0001", "Hi", "Hi {{contact.first_name}}")]);
+  const unconnected = await simulateRun(flow, lookups({ canSend: { email: false, sms: false } }));
+  expect(unconnected[0]).toMatchObject({ kind: "step_failed", reason: "CONNECTION_MISSING", rendered: { subject: "Hi", body: "Hi Wendy" } });
+  const claims = await simulateRun(def([email("n_mail0001", "Our AI reviewed your file", "Hi")]), lookups({ statusOnly: true }));
+  expect(claims[0]).toMatchObject({ kind: "step_failed", reason: "CLIENT_COPY_CLAIM", detail: { then: "task" } });
+});

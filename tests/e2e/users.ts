@@ -886,3 +886,82 @@ export async function seedWorkflowRuns(clientId: number, workflowName: string): 
   }));
   must(await admin.from("enrollments").insert(runs).select("id"), "add the runs");
 }
+
+// ---- the run log (engine Task 14; Task 16 reuses seedFailedRuns, EF45)
+
+type Definition = { nodes?: { id: string; type?: string; kind?: string }[] };
+
+async function liveVersion(admin: ReturnType<typeof adminClient>, workflowId: number) {
+  const workflow = must(await admin.from("workflows").select("id, client_id, current_version_id").eq("id", workflowId).single(), "find the workflow");
+  if (workflow.current_version_id === null) throw new Error(`workflow ${workflowId} is not published`);
+  const version = must(await admin.from("workflow_versions").select("id, version, definition").eq("id", workflow.current_version_id).single(), "read the version");
+  return { workflow, version, nodes: (version.definition as Definition).nodes ?? [] };
+}
+
+// A contact of the client, as the contacts page would add it. Removed with the client.
+export async function addContact(clientId: number, firstName: string, lastName: string, email: string | null = null): Promise<number> {
+  const admin = adminClient();
+  return must(await admin.from("contacts").insert({ client_id: clientId, first_name: firstName, last_name: lastName, email }).select("id").single(), "add the contact").id;
+}
+
+// `n` failed runs of a published workflow, as the engine leaves them (a step that kept failing: TRANSIENT), each for a contact of its own
+// ("Failed run 1" …), at the live version's first step. Removed with the client.
+export async function seedFailedRuns(clientId: number, workflowId: number, n: number): Promise<number[]> {
+  const admin = adminClient();
+  const { workflow, nodes } = await liveVersion(admin, workflowId);
+  const contacts = must(
+    await admin.from("contacts").insert(Array.from({ length: n }, (_, i) => ({ client_id: clientId, first_name: "Failed run", last_name: String(i + 1) }))).select("id"),
+    "add the contacts",
+  );
+  const runs = contacts.map((contact) => ({
+    client_id: clientId,
+    workflow_id: workflowId,
+    version_id: workflow.current_version_id,
+    contact_id: contact.id,
+    subject_type: "contact",
+    subject_id: contact.id,
+    node_id: nodes[0]?.id ?? null,
+    status: "failed",
+    error_code: "TRANSIENT",
+  }));
+  return must(await admin.from("enrollments").insert(runs).select("id"), "add the runs").map((run) => run.id);
+}
+
+// Adds a tag to a contact the way any write does: the database's capture trigger queues the event a "Tag added" trigger starts on.
+export async function tagContact(contactId: number, tag: string): Promise<void> {
+  const admin = adminClient();
+  const contact = must(await admin.from("contacts").select("tags").eq("id", contactId).single(), "read the contact");
+  must(await admin.from("contacts").update({ tags: [...contact.tags, tag] }).eq("id", contactId).select("id"), "tag the contact");
+}
+
+// What the engine tick does first (Task 10): match the queued events to workflows, so runs start. No step runs.
+export async function matchEvents(): Promise<void> {
+  const admin = adminClient();
+  for (let round = 0; round < 40; round++) {
+    const { read } = must(await admin.rpc("engine_match_round", { p_limit: 50 }), "match the events") as { read: number };
+    if (read < 50) return;
+  }
+}
+
+// Two step results on a contact's run of a workflow, as the executor writes them: the live version's email step held for quiet hours,
+// and its first step done. Returns the email step's id.
+export async function seedStepResults(workflowId: number, contactId: number): Promise<string> {
+  const admin = adminClient();
+  const { workflow, version, nodes } = await liveVersion(admin, workflowId);
+  const email = nodes.find((node) => node.kind === "send_email");
+  if (!email) throw new Error("the live version has no email step");
+  const run = must(await admin.from("enrollments").select("id").eq("workflow_id", workflowId).eq("contact_id", contactId).eq("test", false).limit(1).single(), "find the run");
+  const line = { client_id: workflow.client_id, enrollment_id: run.id, workflow_id: workflowId, version: version.version };
+  const until = new Date(Date.now() + 86_400_000).toISOString();
+  must(
+    await admin
+      .from("enrollment_events")
+      .insert([
+        { ...line, node_id: nodes[0]!.id, kind: "step_done", detail: {} },
+        { ...line, node_id: email.id, kind: "held", reason_code: "QUIET_HOURS", detail: { until } },
+      ])
+      .select("id"),
+    "add the step results",
+  );
+  return email.id;
+}

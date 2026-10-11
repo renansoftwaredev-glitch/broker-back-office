@@ -1,0 +1,241 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { AppLink } from "@/components/app-link";
+import { StatusBadge } from "@/components/status-badge";
+import { FormError, TextField } from "@/components/text-field";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/workflow-list";
+import { findContactRuns, removeRuns, retryRuns, skipRuns } from "@/lib/actions/workflows";
+import type { RunRow } from "@/lib/automation/load";
+import { formatDateTime } from "@/lib/format";
+
+// The run log's table (engine Task 14). Owners and admins select runs (or every run on the page) and Retry, Skip this step or Remove
+// them, each after one question that states the count; the result is announced and takes focus. Everyone opens a run's timeline from
+// its contact, and finds a contact's runs by name in a box that posts (the words typed never reach an address).
+
+const OFFLINE = "Could not reach the server. Check your connection and try again.";
+const runs = (n: number) => `${n} ${n === 1 ? "run" : "runs"}`;
+
+type Act = "retry" | "skip" | "remove";
+const ACTS: Record<Act, { label: string; call: typeof retryRuns; title: (n: number) => string; body: string; done: (n: number) => string; left: string }> = {
+  retry: {
+    label: "Retry",
+    call: retryRuns,
+    title: (n) => `Retry ${runs(n)}?`,
+    body: "Each run goes back to the step it stopped at. A step that ran, or a message that may have gone out, is never done twice: the run moves past it.",
+    done: (n) => `${runs(n)} will try again.`,
+    left: "only failed or paused runs can be retried, and a run that reached 500 steps can only be removed",
+  },
+  skip: {
+    label: "Skip this step",
+    call: skipRuns,
+    title: (n) => `Skip the current step of ${runs(n)}?`,
+    body: "Each run moves on to its next step without doing this one.",
+    done: (n) => `${runs(n)} will skip their step.`,
+    left: "only failed or paused runs can skip a step, and a run that reached 500 steps can only be removed",
+  },
+  remove: {
+    label: "Remove",
+    call: removeRuns,
+    title: (n) => `Remove ${runs(n)} from this workflow?`,
+    body: "They stop where they are and take no more steps. Their history stays in the log.",
+    done: (n) => `${runs(n)} removed.`,
+    left: "runs that already ended cannot be removed",
+  },
+};
+
+// `link` is the run log's address with its filters; a run's timeline opens with run=<id> added.
+const withRun = (link: string, id: number) => `${link}${link.includes("?") ? "&" : "?"}run=${id}#timeline`;
+
+export function RunTable({ rows, canManage, link }: { rows: RunRow[]; canManage: boolean; link: string }) {
+  const router = useRouter();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const noticeRef = useRef<HTMLParagraphElement>(null);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [shownRows, setShownRows] = useState(rows);
+  const [act, setAct] = useState<Act | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
+  // fresh rows after an action: the selection was of the old ones
+  if (rows !== shownRows) {
+    setShownRows(rows);
+    setSelected(new Set());
+  }
+  useEffect(() => {
+    if (notice) noticeRef.current?.focus();
+  }, [notice]);
+
+  const all = rows.length > 0 && rows.every((row) => selected.has(row.id));
+  const toggle = (id: number) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+
+  async function confirm() {
+    if (!act) return;
+    const ids = [...selected];
+    setBusy(true);
+    setError(null);
+    const result = await ACTS[act].call({ ids }).catch(() => ({ ok: false as const, error: OFFLINE }));
+    setBusy(false);
+    if (!result.ok) return setError(result.error);
+    dialog.current?.close();
+    const left = ids.length - result.data.count;
+    setNotice(`${ACTS[act].done(result.data.count)}${left > 0 ? ` ${runs(left)} could not: ${ACTS[act].left}.` : ""}`);
+    router.refresh();
+  }
+
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      {canManage && rows.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={() => setSelected(all ? new Set() : new Set(rows.map((row) => row.id)))}>
+            {all ? "Clear the selection" : "Select all on this page"}
+          </Button>
+          <span className="meta">{selected.size} selected</span>
+          {(Object.keys(ACTS) as Act[]).map((key) => (
+            <Button
+              key={key}
+              type="button"
+              variant={key === "remove" ? "destructive" : "outline"}
+              size="sm"
+              disabled={selected.size === 0 || busy}
+              onClick={() => {
+                setAct(key);
+                setError(null);
+                dialog.current?.showModal();
+              }}
+            >
+              {ACTS[key].label}
+            </Button>
+          ))}
+        </div>
+      )}
+      <p ref={noticeRef} tabIndex={-1} role="status" aria-live="polite" className="min-h-5 text-sm font-medium outline-offset-2">
+        {notice}
+      </p>
+      {/* kept on the page when no row is left, so the result of an action stays announced */}
+      {rows.length === 0 ? (
+        <p className="meta">No runs match.</p>
+      ) : (
+        /* relative: the screen-reader text in a cell stays inside the scrolling card */
+        <div className="card relative overflow-x-auto">
+          <table className="data-table">
+            <caption className="sr-only">Runs</caption>
+            <thead>
+              <tr>
+                {canManage && (
+                  <th scope="col">
+                    <span className="sr-only">Selected</span>
+                  </th>
+                )}
+                <th scope="col">Contact</th>
+                <th scope="col">Status</th>
+                <th scope="col">Why it started</th>
+                <th scope="col">Step now</th>
+                <th scope="col">Next step at</th>
+                <th scope="col">Last update</th>
+                <th scope="col">Started</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.id}>
+                  {canManage && (
+                    <td>
+                      <label className="flex size-6 items-center justify-center">
+                        <input type="checkbox" className="size-4" checked={selected.has(row.id)} onChange={() => toggle(row.id)} />
+                        <span className="sr-only">Select the run of {row.contact}</span>
+                      </label>
+                    </td>
+                  )}
+                  <th scope="row" className="min-w-40 [overflow-wrap:anywhere]">
+                    <AppLink href={withRun(link, row.id)}>{row.contact}</AppLink>
+                    {row.test && (
+                      <span className="ml-2 align-middle">
+                        <StatusBadge status="Test" />
+                      </span>
+                    )}
+                  </th>
+                  <td className="min-w-40">{row.status}</td>
+                  <td className="min-w-48">{row.reason}</td>
+                  <td className="min-w-48">{row.step}</td>
+                  <td className="whitespace-nowrap">{row.nextAt}</td>
+                  <td className="whitespace-nowrap">{row.updated}</td>
+                  <td className="whitespace-nowrap">{row.started}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {canManage && (
+        <ConfirmDialog dialogRef={dialog} title={act ? ACTS[act].title(selected.size) : ""} confirmLabel={act ? ACTS[act].label : ""} busy={busy} error={error} onConfirm={confirm}>
+          <p>{act ? ACTS[act].body : ""}</p>
+        </ConfirmDialog>
+      )}
+    </div>
+  );
+}
+
+// "Find a contact's runs": the box posts its words to findContactRuns; the runs found show below it.
+export function FindRuns({ workflowId, labels, zone, link }: { workflowId: number; labels: Record<string, string>; zone: string; link: string }) {
+  const [found, setFound] = useState<Awaited<ReturnType<typeof findContactRuns>> | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function find(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const q = String(new FormData(event.currentTarget).get("find-contact") ?? "");
+    setBusy(true);
+    setFound(await findContactRuns({ workflow_id: workflowId, q }).catch(() => ({ ok: false as const, error: OFFLINE })));
+    setBusy(false);
+  }
+
+  return (
+    <section aria-labelledby="find-title" className="card flex min-w-0 flex-col gap-3 p-5">
+      <h2 id="find-title" className="section-title">Find a contact&apos;s runs</h2>
+      <form method="post" aria-labelledby="find-title" noValidate onSubmit={find} className="flex flex-wrap items-end gap-3">
+        <div className="w-full max-w-sm">
+          <TextField
+            id="find-contact"
+            label="Contact"
+            hint="Part of a name, an email or a phone number."
+            autoComplete="off"
+            maxLength={200}
+            error={found && !found.ok ? (found.fieldErrors?.q ?? null) : null}
+          />
+        </div>
+        <Button type="submit" variant="outline" disabled={busy}>
+          Find runs
+        </Button>
+      </form>
+      <div aria-live="polite" className="min-w-0">
+        {found && !found.ok && !found.fieldErrors?.q && <FormError id="find-error" message={found.error} />}
+        {found?.ok &&
+          (found.data.runs.length === 0 ? (
+            <p>No runs of this workflow for a contact like that.</p>
+          ) : (
+            <ul className="flex flex-col divide-y">
+              {found.data.runs.map((run) => (
+                <li key={run.id} className="flex flex-col gap-0.5 py-2 text-sm [overflow-wrap:anywhere]">
+                  <AppLink href={withRun(link, run.id)} className="w-fit font-medium">
+                    {run.contact_name}
+                  </AppLink>
+                  <span>
+                    {run.status}
+                    {run.node_id && labels[run.node_id] ? `, at ${labels[run.node_id]}` : ""}
+                  </span>
+                  <span className="meta">Started {formatDateTime(run.started_at, zone)}</span>
+                </li>
+              ))}
+            </ul>
+          ))}
+      </div>
+    </section>
+  );
+}

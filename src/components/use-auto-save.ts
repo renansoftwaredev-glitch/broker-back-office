@@ -91,6 +91,7 @@ export function createAutoSaver<T>(save: (value: T) => Promise<ActionResult<unkn
         clearTimeout(timer);
         start();
       } else if (queued !== edits) {
+        dispatch({ type: "edit" }); // "Saving…" again, so a second failure is announced too
         start(); // the last save of this edit failed: send it again
       }
     },

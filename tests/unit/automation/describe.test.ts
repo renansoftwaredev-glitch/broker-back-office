@@ -1,0 +1,184 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { describe, expect, test } from "vitest";
+import type { WorkflowDefinition } from "@/lib/automation/definition";
+import {
+  atTime, describeEvent, failureTitle, type LogContext, type LogEvent, REASON_TEXT, reasonText, runStatus, startReason, stepName, triggerSummary,
+} from "@/lib/automation/describe";
+
+const ctx: LogContext = { stepLabel: (id) => (id === "n_mail01" ? "Thanks for your request" : "Call them"), zone: "America/Chicago" };
+const event = (e: Partial<LogEvent>): LogEvent => ({ kind: "step_done", reason_code: null, detail: {}, node_id: "n_mail01", created_at: "2026-10-11T15:00:00Z", test: false, ...e });
+
+test("every reason code has a sentence with no codes in it", () => {
+  for (const [code, text] of Object.entries(REASON_TEXT)) {
+    expect(text, code).not.toMatch(/[A-Z_]{3,}/);
+    expect(text, code).not.toMatch(/\b(?:AI|Claude|Anthropic|Twilio|Zapier)\b/); // plain client words, no tool or AI names
+  }
+});
+
+// Every code literal in the engine's source (the automation and connector code, and the engine's migrations) has its words. A literal
+// that is not a reason the log can show is listed below with why.
+const NOT_REASONS: Record<string, string> = {
+  POST: "an HTTP method",
+  SMS: "the word in a task title (no SMS consent)",
+  UTC: "a time zone",
+  PST: "a time zone abbreviation the zone check refuses",
+  UTF8: "an encoding",
+  YYYY_MM: "a date pattern for partition names",
+  INSERT: "a trigger operation",
+  DELETE: "a trigger operation",
+  ECONNREFUSED: "Node's own error name; mapped to <provider>_NETWORK before anything is stored",
+  ENOTFOUND: "as above",
+  EAI_AGAIN: "as above",
+  ENETUNREACH: "as above",
+  EHOSTUNREACH: "as above",
+  UND_ERR_CONNECT_TIMEOUT: "as above",
+  ZN001: "the gate's internal signal, turned into ZONE_NEEDED",
+};
+const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
+
+function engineSources(): { file: string; text: string; sql: boolean }[] {
+  const ts = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? ts(`${dir}/${entry.name}`) : entry.name.endsWith(".ts") ? [`${dir}/${entry.name}`] : []));
+  const migrations = readdirSync("supabase/migrations")
+    .filter((file) => file >= "20261010165720" && file.endsWith(".sql") && !file.includes("funding")) // engine Task 3 on
+    .map((file) => `supabase/migrations/${file}`);
+  return [...ts("src/lib/automation"), ...ts("src/lib/connectors"), ...migrations].map((file) => ({ file, text: readFileSync(file, "utf8"), sql: file.endsWith(".sql") }));
+}
+
+test("every code the engine's source can write has words", () => {
+  const missing: string[] = [];
+  const sources = engineSources();
+  expect(sources.filter((s) => s.sql).length).toBeGreaterThan(10);
+  for (const { file, text, sql } of sources) {
+    const literal = sql ? /['"]([A-Z][A-Z0-9_]{2,})['"]/g : /["'`]([A-Z][A-Z0-9_]{2,})["'`]/g;
+    for (const [, code] of text.matchAll(literal)) {
+      if (!isNotReason(code!) && !Object.hasOwn(REASON_TEXT, code!)) missing.push(`${code} (${file})`);
+    }
+  }
+  expect([...new Set(missing)]).toEqual([]);
+});
+
+test("codes built from parts read as words too", () => {
+  expect(reasonText("WEBHOOK_HTTP_500")).toBe("the other side answered with error 500");
+  expect(reasonText("WEBHOOK_HTTP_0")).toBe("no answer"); // carry 4
+  expect(reasonText("TWILIO_TIMEOUT")).toBe("no answer in time");
+  expect(reasonText("GOOGLE_NETWORK")).toBe("the other side could not be reached");
+  expect(reasonText("DB_40001")).toBe("the database was busy, so it tries again");
+  expect(reasonText("DB_22023")).toBe("the database refused this step");
+  expect(reasonText("23505")).toBe("the database refused this step");
+  expect(reasonText("CR024")).toBe("funding deals are closed with Mark funded");
+  expect(reasonText(null)).toBe("no reason was given");
+  expect(reasonText("SOMETHING_ELSE_ENTIRELY")).toBe("something went wrong");
+  for (const code of ["WEBHOOK_HTTP_418", "DB_XX000", "NEW_PROVIDER_TIMEOUT", "WHATEVER"]) expect(reasonText(code)).not.toMatch(/[A-Z_]{3,}/);
+});
+
+test("the executor's task titles keep their words (Task 9)", () => {
+  expect(failureTitle({ label: "Send email" }, "MISSING_VALUE", { key: "business.booking_link" }, "email")).toBe(
+    "Email not sent: a value in the message is empty (business.booking_link). Contact them another way.",
+  );
+  expect(failureTitle({ label: "Send text" }, "NO_CONSENT", {}, "sms")).toBe("Text not sent: no SMS consent. Contact them another way.");
+  expect(failureTitle({ label: "Call a test service" }, "TEST_HTTP_404", {}, undefined)).toBe('Step "Call a test service" did not run: it could not be done.');
+});
+
+describe("startReason", () => {
+  const def: Pick<WorkflowDefinition, "triggers"> = {
+    triggers: [
+      { id: "t_manual01", kind: "manual", params: {} },
+      { id: "t_tagvip01", kind: "contact.tag_added", params: { tag: "vip" } },
+    ],
+  };
+  const names = (id: string) => (id === "u1" ? "owner@example.com" : "a former team member");
+  test("startReason names the trigger, the person who started it by hand, or a test run", () => {
+    expect(startReason({ trigger_id: "t_tagvip01", started_by: null, test: false }, def, names)).toBe("Started when: Tag added: vip");
+    expect(startReason({ trigger_id: "t_manual01", started_by: "u1", test: false }, def, names)).toBe("Started by hand by owner@example.com");
+    expect(startReason({ trigger_id: null, started_by: "u1", test: true }, def, names)).toBe("Test run");
+    expect(startReason({ trigger_id: "t_gone0001", started_by: null, test: false }, null, names)).toBe("Started by a trigger");
+  });
+  test("a trigger's summary names its values in words", () => {
+    expect(triggerSummary({ id: "t_stage001", kind: "opportunity.stage_entered", params: { stage_kind: "won" } })).toBe("Deal entered a stage: Won");
+    expect(triggerSummary({ id: "t_lead0001", kind: "lead.received", params: { endpoint_id: 4 } }, [{ id: 4, name: "Site form" }])).toBe("New lead: Site form");
+  });
+});
+
+describe("describeEvent", () => {
+  test("a quiet-hours hold names the time and the contact's zone", () =>
+    expect(
+      describeEvent({ kind: "held", reason_code: "QUIET_HOURS", detail: { until: "2026-10-13T14:00:00Z", zone: "America/Chicago" }, node_id: "n_sms001", created_at: "…", test: false }, ctx),
+    ).toBe("Held: quiet hours, sends 9:00 AM Tue (contact's zone America/Chicago)"));
+
+  test("a hold far ahead gives the date; an unknown zone reads in Eastern time; other holds try again", () => {
+    expect(describeEvent(event({ kind: "held", reason_code: "CAP_MARKETING", detail: { until: "2026-10-20T14:00:00Z" } }), ctx)).toBe(
+      "Held: the daily limit of marketing texts, sends 9:00 AM Tue, Oct 20 (contact's zone America/Chicago)",
+    );
+    expect(describeEvent(event({ kind: "held", reason_code: "QUIET_HOURS", detail: { until: "2026-10-13T16:00:00Z" } }), { ...ctx, zone: null })).toBe(
+      "Held: quiet hours, sends 12:00 PM Tue (Eastern time)",
+    );
+    expect(describeEvent(event({ kind: "held", reason_code: "TRANSIENT", detail: { until: "2026-10-11T15:05:00Z", code: "WEBHOOK_HTTP_503" } }), ctx)).toBe(
+      "Held: a short outage, tries again 10:05 AM Sun (contact's zone America/Chicago)",
+    );
+    expect(describeEvent(event({ kind: "held", reason_code: "QUIET_HOURS" }), ctx)).toBe("Held: quiet hours");
+  });
+
+  test("a block with a task fallback says so", () => {
+    expect(describeEvent(event({ kind: "blocked", reason_code: "NO_CONSENT", detail: { channel: "sms", then: "task" } }), ctx)).toBe("Blocked: no SMS consent → task created");
+    expect(describeEvent(event({ kind: "blocked", reason_code: "A2P_NOT_APPROVED", detail: { channel: "sms", then: "email" } }), ctx)).toBe(
+      "Blocked: texts wait for A2P approval → email instead",
+    );
+    expect(describeEvent(event({ kind: "blocked", reason_code: "RUNS_PER_DAY", node_id: null }), ctx)).toBe("Not started again: 10 runs for this contact in 24 hours");
+  });
+
+  test("an unknown send says it will not be sent again", () => {
+    expect(describeEvent(event({ kind: "step_unknown", reason_code: "TWILIO_TIMEOUT", detail: { message_id: 9, step_run_id: 3 } }), ctx)).toBe(
+      "Not sure it was sent: the provider did not answer. It will not be sent again.",
+    );
+    expect(describeEvent(event({ kind: "step_unknown", reason_code: "INTERRUPTED", detail: { channel: "email" } }), ctx)).toBe(
+      "Not sure it was sent: the step was cut off before its outcome was known. It will not be sent again.",
+    );
+  });
+
+  test("a demo send says Demo: not sent", () => {
+    expect(describeEvent(event({ detail: { channel: "email", demo: true } }), ctx)).toBe("Demo: not sent");
+  });
+
+  test("a sent message is named by its step, never its body; other lines in words", () => {
+    expect(describeEvent(event({ detail: { channel: "email", message_id: 4 } }), ctx)).toBe("Sent: email «Thanks for your request»");
+    expect(describeEvent(event({ detail: { channel: "email" }, test: true }), ctx)).toBe("Test: would send the email «Thanks for your request». Nothing was sent.");
+    expect(describeEvent(event({ node_id: "n_task01" }), ctx)).toBe("Done: Call them");
+    expect(describeEvent(event({ kind: "step_failed", reason_code: "MISSING_VALUE", detail: { key: "business.booking_link", then: "task" } }), ctx)).toBe(
+      "Failed: a value in the message is empty (business.booking_link) → task created",
+    );
+    expect(describeEvent(event({ kind: "branch", detail: { branch: "else" } }), ctx)).toBe("No branch matched: took Otherwise");
+    expect(describeEvent(event({ kind: "branch", detail: { branch: 1 } }), { ...ctx, branchLabel: (_id, i) => ["VIP", "Others"][i]! })).toBe("Took «Others»");
+    expect(describeEvent(event({ kind: "waiting", detail: { until: "2026-10-12T14:00:00Z" } }), ctx)).toBe("Waiting until 9:00 AM Mon (contact's zone America/Chicago)");
+    expect(describeEvent(event({ kind: "paused", reason_code: "SELF_TRIGGER" }), ctx)).toBe("Paused: the workflow started itself again");
+    expect(describeEvent(event({ kind: "exited", reason_code: "REPLIED" }), ctx)).toBe("Ended: they replied");
+    expect(describeEvent(event({ kind: "exited" }), ctx)).toBe("Ended at an End step");
+    expect(describeEvent(event({ kind: "resumed", reason_code: "WAIT_TIMEOUT" }), ctx)).toBe("The time to wait ran out: went on");
+    expect(describeEvent(event({ kind: "removed", reason_code: "REMOVED_BY_WORKFLOW" }), ctx)).toBe("Removed by another workflow");
+    expect(describeEvent(event({ kind: "skipped", reason_code: "WAIT_PASSED" }), ctx)).toBe("Skipped the next step: the date had already passed");
+  });
+
+  test("no line ever shows a code", () => {
+    const kinds = ["started", "step_done", "step_failed", "step_unknown", "held", "blocked", "branch", "waiting", "resumed", "goal", "paused", "failed", "completed", "exited", "retried", "skipped", "removed", "moved", "approved", "rejected", "other"];
+    for (const kind of kinds) for (const reason_code of [null, ...Object.keys(REASON_TEXT), "DB_42P01", "WEBHOOK_HTTP_502"]) {
+      const text = describeEvent(event({ kind, reason_code, detail: { until: "2026-10-12T14:00:00Z" } }), ctx);
+      expect(text.replace(/\bSMS\b|\bA2P\b/g, ""), `${kind} ${reason_code}`).not.toMatch(/[A-Z_]{3,}/);
+    }
+  });
+});
+
+test("run statuses in words, with what Retry would do to a run at its step limit (carry 2)", () => {
+  const now = Date.parse("2026-10-11T15:00:00Z");
+  expect(runStatus({ status: "active", error_code: null, next_run_at: "2026-10-12T15:00:00Z" }, now)).toBe("Waiting");
+  expect(runStatus({ status: "active", error_code: null, next_run_at: "2026-10-11T14:00:00Z" }, now)).toBe("Active");
+  expect(runStatus({ status: "failed", error_code: "WEBHOOK_HTTP_503", next_run_at: null }, now)).toBe("Failed: the other side answered with error 503");
+  expect(runStatus({ status: "paused", error_code: "LOOP_NODE_VISITS", next_run_at: null }, now)).toBe("Paused: the run reached 500 steps. Remove it; Retry and Skip would pause it again.");
+  expect(runStatus({ status: "exited", error_code: "REMOVED", next_run_at: null }, now)).toBe("Removed");
+});
+
+test("a step's name is its author's words: an email's subject, a text's first words, or the label", () => {
+  expect(stepName({ id: "n_mail0001", type: "action", kind: "send_email", params: { subject: "Thanks for your request", body: "Hi {{contact.first_name}}" } })).toBe("Thanks for your request");
+  expect(stepName({ id: "n_text0001", type: "action", kind: "send_sms", params: { body: "We are on our way to you now, see you very soon" } })).toBe("We are on our way to you now, see you ve…");
+  expect(stepName({ id: "n_wait0001", type: "wait", wait: { kind: "duration", minutes: 15 }, max_days: 90 })).toBe("Wait");
+  expect(atTime("not a date", "America/Chicago")).toBeNull();
+});

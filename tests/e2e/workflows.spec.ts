@@ -1,7 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
-import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedWorkflowRuns } from "./users";
+import {
+  addContact, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, matchEvents, seedFailedRuns, seedStepResults, seedWorkflowRuns, tagContact,
+} from "./users";
 
 // The Workflows list and builder (engine Task 13). This spec's own owner and staff member (each with a TOTP factor of their own) join the
 // suite's single agency, with an HVAC client. The owner builds "Lead follow-up" (a wait, then a task), publishes it after fixing the card
@@ -14,6 +16,8 @@ let owner: Credentials;
 let staff: Credentials;
 let clientId = 0;
 let workflowId = 0;
+let wendyId = 0; // Task 14: the contact the test run and the manual start use
+let vicId = 0; // Task 14: the contact a tag starts the workflow for
 
 async function axe(page: Page) {
   const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
@@ -265,6 +269,198 @@ test.describe.serial("workflows", () => {
     }
     // an open "Add a step here" passes too
     await page.getByRole("list", { name: "Steps", exact: true }).getByRole("button", { name: /^Add a step here/ }).first().click();
+    await axe(page);
+  });
+
+  // ---- the test run, the run log and the contact's automations (engine Task 14)
+
+  test("edit, publish, then a test run shows the log and sends nothing", async ({ page }) => {
+    wendyId = await addContact(clientId, "Wendy", "Tester", "wendy@example.test");
+    vicId = await addContact(clientId, "Vic", "Tagged");
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows/${workflowId}`);
+    // an email at the end, and a second trigger: the tag vip
+    await page.getByRole("list", { name: "Steps", exact: true }).getByRole("button", { name: /^Add a step here/ }).last().click();
+    await page.getByLabel(/^Step to add/).selectOption("action:send_email");
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    const mail = page.getByRole("group", { name: /Send email/ });
+    await mail.getByLabel("Subject").fill("Thanks for your request");
+    await mail.getByLabel("Message", { exact: true }).fill("Hi {{contact.first_name}}, we got your request.");
+    await mail.getByLabel("What this message is").selectOption("transactional");
+    await page.getByRole("button", { name: "Add another trigger" }).click();
+    const second = page.getByRole("group", { name: /^Trigger 2/ });
+    await second.getByLabel("Starts when").selectOption({ label: "Tag added" });
+    await second.getByLabel("Only this tag (optional)").fill("vip");
+    await saved(page);
+    await page.getByRole("button", { name: "Publish" }).click();
+    await expect(page.getByText("Published version 5")).toBeVisible();
+
+    // pick Wendy by part of her name; the words typed stay out of the address
+    const panel = page.getByRole("region", { name: "Test run" });
+    await panel.getByLabel("Contact", { exact: true }).fill("Wen");
+    await panel.getByRole("button", { name: "Find" }).click();
+    await expect(panel.getByRole("radio", { name: /Wendy Tester/ })).toBeChecked();
+    await panel.getByRole("button", { name: "Run test" }).click();
+    const steps = panel.getByRole("listitem");
+    await expect(steps).toHaveCount(4);
+    await expect(steps.nth(0)).toHaveText(/^Would wait 15 minutes, until \w{3} \d{1,2}:\d{2} [AP]M America\/Chicago\.$/);
+    await expect(steps.nth(1)).toHaveText('Would create the task "Call them back"');
+    // the message as Wendy would read it; nothing is connected to send email for this client, so it would not go
+    await expect(steps.nth(2)).toContainText("Would fail: nothing is connected to send this. A task would be made: «Email not sent: nothing is connected to send this. Contact them another way.»");
+    await expect(steps.nth(2).locator("blockquote")).toHaveText("Subject: Thanks for your requestHi Wendy, we got your request.");
+    await expect(steps.nth(3)).toHaveText("The run would end here.");
+    await expect(panel.getByText("Nothing was sent or changed.")).toBeVisible();
+    expect(page.url()).not.toContain("Wen");
+
+    // the test is in the run log, marked Test, and nothing happened to Wendy
+    await page.getByRole("link", { name: "Run log" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Run log: Lead follow-up");
+    const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /Wendy Tester/ }) });
+    await expect(row.getByRole("rowheader")).toHaveText("Wendy TesterTest");
+    await expect(row.getByRole("cell").nth(1)).toHaveText("Completed");
+    await expect(row.getByRole("cell").nth(2)).toHaveText("Test run"); // why it started
+    await row.getByRole("link", { name: "Wendy Tester" }).click();
+    const timeline = page.getByRole("region", { name: /^Timeline: Wendy Tester/ });
+    await expect(timeline.getByRole("listitem")).toHaveText([
+      /Started \(by e2e-workflows-owner@example\.com\)$/,
+      /Waiting until \d{1,2}:\d{2} [AP]M \w{3} \(Eastern time\)$/,
+      /Test: would do «Create a task»\. Nothing was changed\.$/,
+      /Failed: nothing is connected to send this → task created$/,
+      /Completed$/,
+    ]);
+    await open(page, `/clients/${clientId}/contacts/${wendyId}`);
+    await expect(page.getByText("No tasks for this contact.")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Automations" })).toContainText("Not in any workflow yet.");
+  });
+
+  test("the contact page shows its automations", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/contacts/${wendyId}`);
+    const automations = page.getByRole("region", { name: "Automations" });
+    await automations.getByRole("combobox", { name: "Start a workflow" }).selectOption({ label: "Lead follow-up" });
+    await automations.getByRole("button", { name: "Start" }).click();
+    await expect(automations).toContainText('Lead follow-up starts for this contact within a minute. If they are already in it, its "Runs again" setting decides.');
+    await matchEvents(); // the engine's next tick
+    await page.reload();
+    const run = page.getByRole("region", { name: "Automations" }).getByRole("listitem");
+    await expect(run).toHaveText(["Lead follow-upActiveStep 1: Wait"]);
+    await expect(run.getByRole("link", { name: "Lead follow-up" })).toHaveAttribute("href", new RegExp(`^/clients/${clientId}/workflows/${workflowId}/runs\\?run=\\d+$`));
+  });
+
+  test("the run log says why each run started and when its next step runs", async ({ page }) => {
+    await tagContact(vicId, "vip");
+    await matchEvents();
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows/${workflowId}/runs`);
+    const rowOf = (name: RegExp) => page.getByRole("row").filter({ has: page.getByRole("rowheader", { name }) });
+    const wendy = rowOf(/^Wendy Tester$/);
+    await expect(wendy.getByRole("cell").nth(2)).toHaveText("Started by hand by e2e-workflows-owner@example.com");
+    await expect(wendy.getByRole("cell").nth(3)).toHaveText("Step 1: Wait");
+    await expect(wendy.getByRole("cell").nth(4)).toHaveText(/^\w{3} \d{1,2}, \d{4}, \d{1,2}:\d{2} [AP]M C[DS]T$/); // due now, in the client's zone
+    await expect(rowOf(/^Vic Tagged/).getByRole("cell").nth(2)).toHaveText("Started when: Tag added: vip");
+    const waiting = rowOf(/^Waiting/);
+    await expect(waiting.getByRole("cell").nth(1)).toHaveText("Waiting");
+    await expect(waiting.getByRole("cell").nth(4)).not.toHaveText("—");
+    await expect(rowOf(/^Wendy Tester/).filter({ hasText: "Test run" }).getByRole("cell").nth(4)).toHaveText("—");
+    await expect(page.getByText("History is kept for 13 months.")).toBeVisible();
+  });
+
+  test("bulk retry of failed runs", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows/${workflowId}/runs`);
+    // the run log URL carries filters only, no contact data
+    await page.getByRole("navigation", { name: "Filter by status" }).getByRole("link", { name: "Failed" }).click();
+    await expect(page).toHaveURL(/\/runs\?status=failed$/);
+    await hydrated(page);
+    // the run the list counted as failed is removed first, with one question that states the count
+    await expect(page.getByRole("row")).toHaveCount(2);
+    await page.getByRole("checkbox", { name: "Select the run of Failed" }).check();
+    await page.getByRole("button", { name: "Remove" }).click();
+    const removing = page.getByRole("dialog", { name: "Remove 1 run from this workflow?" });
+    await removing.getByRole("button", { name: "Remove" }).click();
+    await expect(page.getByRole("status")).toHaveText("1 run removed.");
+    await expect(page.getByRole("status")).toBeFocused();
+    await expect(page.getByText("No runs match.")).toBeVisible();
+
+    await seedFailedRuns(clientId, workflowId, 3);
+    await page.reload();
+    await hydrated(page);
+    // three clicks: the Failed filter (already open), Select all, Retry; then the confirmation
+    await page.getByRole("button", { name: "Select all on this page" }).click();
+    await page.getByRole("button", { name: "Retry" }).click();
+    const retrying = page.getByRole("dialog", { name: "Retry 3 runs?" });
+    await expect(retrying).toContainText("never done twice");
+    await retrying.getByRole("button", { name: "Retry" }).click();
+    await expect(page.getByRole("status")).toHaveText("3 runs will try again.");
+    await expect(page.getByText("No runs match.")).toBeVisible();
+    expect(page.url()).toMatch(/\/runs\?status=failed$/);
+  });
+
+  test("finding a contact's runs keeps the name out of the URL", async ({ page }) => {
+    await loginWithMfa(page, staff);
+    await open(page, `/clients/${clientId}/workflows/${workflowId}/runs`);
+    await expect(page.getByRole("button", { name: "Select all on this page" })).toHaveCount(0); // staff do not retry, skip or remove
+    const find = page.getByRole("region", { name: "Find a contact's runs" });
+    await find.getByLabel("Contact", { exact: true }).fill("Wendy");
+    await find.getByRole("button", { name: "Find runs" }).click();
+    await expect(find.getByRole("listitem")).toHaveCount(2); // her run and her test
+    await expect(find.getByRole("listitem").first()).toContainText("Wendy Tester");
+    await expect(find).toContainText("Active, at Step 1: Wait");
+    expect(page.url()).not.toContain("Wendy");
+    await find.getByRole("listitem").filter({ hasText: "Active" }).getByRole("link", { name: "Wendy Tester" }).click();
+    await expect(page).toHaveURL(/\/runs\?run=\d+#timeline$/);
+    expect(page.url()).not.toContain("Wendy");
+    const timeline = page.getByRole("region", { name: /^Timeline: Wendy Tester/ });
+    await expect(timeline).toContainText("Active. Started by hand by e2e-workflows-owner@example.com.");
+    await expect(timeline.getByRole("listitem")).toHaveText([/Started \(by e2e-workflows-owner@example\.com\)$/]);
+    // staff of the client see the contact's automations too
+    await open(page, `/clients/${clientId}/contacts/${wendyId}`);
+    await expect(page.getByRole("region", { name: "Automations" }).getByRole("listitem")).toHaveText(["Lead follow-upActiveStep 1: Wait"]);
+  });
+
+  test("the steps view filters by step and result with the filters in the URL only", async ({ page }) => {
+    const emailStep = await seedStepResults(workflowId, vicId);
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows/${workflowId}/runs`);
+    await page.getByRole("navigation", { name: "Run log views" }).getByRole("link", { name: "Steps" }).click();
+    await expect(page).toHaveURL(/\/runs\?view=steps$/);
+    await hydrated(page);
+    const results = page.getByRole("table", { name: "Step results" });
+    await expect(results.getByRole("row")).toHaveCount(3);
+    const filter = page.getByRole("form", { name: "Filter the step results" });
+    await filter.getByLabel("Step").selectOption({ label: "Step 3: Send email «Thanks for your request»" });
+    await filter.getByLabel("Result").selectOption({ label: "Held" });
+    await filter.getByRole("button", { name: "Show" }).click();
+    await expect(page).toHaveURL(new RegExp(`/runs\\?view=steps&step=${emailStep}&result=held$`));
+    await expect(results.getByRole("row")).toHaveCount(2);
+    const held = results.getByRole("row").nth(1);
+    await expect(held.getByRole("rowheader")).toHaveText("Step 3: Send email «Thanks for your request»");
+    await expect(held.getByRole("cell").first()).toHaveText(/^Held: quiet hours, sends \d{1,2}:\d{2} [AP]M \w{3} \(Eastern time\)$/);
+    await expect(held.getByRole("cell").last()).toHaveText("Vic Tagged");
+  });
+
+  test("the run log and the contact's automations work at 375 px and pass axe", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await page.setViewportSize({ width: 375, height: 812 });
+    for (const path of [`/clients/${clientId}/workflows/${workflowId}/runs`, `/clients/${clientId}/workflows/${workflowId}/runs?view=steps`, `/clients/${clientId}/contacts/${wendyId}`]) {
+      await open(page, path);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), path).toBe(true);
+      await axe(page);
+      // words, never codes (an email address is a person's, not a code)
+      const text = (await page.locator("main").innerText()).replace(/\S+@\S+/g, "");
+      expect(text, path).not.toMatch(/\b[a-z]+_[a-z_]+\b|\b[a-z]+\.[a-z_]+\b|\b[A-Z]{2,}_[A-Z_]+\b/);
+    }
+    // a run's timeline, and the builder with a test run's steps on it
+    await open(page, `/clients/${clientId}/workflows/${workflowId}/runs?status=active`);
+    await page.getByRole("link", { name: "Wendy Tester" }).first().click();
+    await expect(page.getByRole("region", { name: /^Timeline/ })).toBeVisible();
+    await axe(page);
+    await open(page, `/clients/${clientId}/workflows/${workflowId}`);
+    const panel = page.getByRole("region", { name: "Test run" });
+    await panel.getByLabel("Contact", { exact: true }).fill("Vic");
+    await panel.getByRole("button", { name: "Find" }).click();
+    await panel.getByRole("button", { name: "Run test" }).click();
+    await expect(panel.getByText("Nothing was sent or changed.")).toBeVisible();
     await axe(page);
   });
 });

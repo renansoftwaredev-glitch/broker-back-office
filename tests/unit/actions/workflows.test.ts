@@ -1,5 +1,6 @@
 import { beforeEach, expect, test, vi } from "vitest";
 
+vi.mock("server-only", () => ({}));
 vi.mock("@/lib/supabase/server", async () => {
   const { fake } = await import("./fake-supabase");
   return { createServerSupabase: async () => fake.client() };
@@ -7,7 +8,10 @@ vi.mock("@/lib/supabase/server", async () => {
 
 import { CONFLICT_MESSAGE } from "@/components/use-auto-save";
 import { CODE_MESSAGES, dbFailure } from "@/lib/actions/common";
-import { createWorkflow, moveRunsToCurrent, publishWorkflow, restoreWorkflowVersion, saveWorkflowDraft, setWorkflowEnabled } from "@/lib/actions/workflows";
+import {
+  createWorkflow, findContactRuns, moveRunsToCurrent, publishWorkflow, removeRuns, restoreWorkflowVersion, retryRuns, runWorkflowTest, saveWorkflowDraft, setWorkflowEnabled, skipRuns,
+  startManualRun,
+} from "@/lib/actions/workflows";
 import { fake } from "./fake-supabase";
 
 const BASE = "2026-10-10T10:00:00.654321+00:00"; // the database's text, microseconds and all
@@ -187,4 +191,114 @@ test("switching, restoring and moving runs send the workflow and hand back the n
   expect(fake.one("rpc.workflow_move_runs").payload).toEqual({ p_workflow_id: 5, p_apply: false });
 
   expect(await setWorkflowEnabled({ id: 0, enabled: true })).toMatchObject({ ok: false, fieldErrors: { id: expect.any(String) } });
+});
+
+// ---- Task 14: the test run, bulk actions, manual starts and finding a contact's runs
+
+// What runWorkflowTest reads: the workflow, the contact, then the client's facts (clientFacts in load.ts).
+function testRunReads(draft: unknown) {
+  fake.ok("workflows.select", { id: 5, client_id: 7, draft, updated_at: BASE, clients: { pack_key: "hvac" } });
+  fake.ok("contacts.select", { id: 31, first_name: " Wendy ", email: "wendy@example.test", timezone: "America/Chicago" });
+  fake.ok("clients.select", { name: "Acme Heating", timezone: "America/Chicago", booking_url: null, review_url: null, agencies: { is_demo: false } });
+  fake.ok("locations.select", null);
+  fake.ok("messaging_settings.select", { email_provider: "gmail", sms_provider: "twilio", a2p_status: "approved" });
+  fake.ok("connections.select", [{ provider: "google", status: "connected" }]);
+  fake.ok("webhook_endpoints.select", []);
+  fake.ok("rpc.send_gate_preview", { decision: "send", first_sms: false });
+  fake.ok("rpc.workflow_test_log", 99);
+}
+
+test("a test run walks the draft with the contact's data, asks the gate, logs codes only and sends nothing", async () => {
+  const wait = { id: "n_wait0001", type: "wait", wait: { kind: "duration", minutes: 60 }, max_days: 90 };
+  const mail = { id: "n_email001", type: "action", kind: "send_email", params: { subject: "Thanks", body: "Hi {{contact.first_name}}" }, purpose: "transactional", send_anyway: true };
+  testRunReads(draftOf([wait, mail, task("Call {{contact.first_name}}")]));
+  const before = Date.now();
+  const result = await runWorkflowTest({ id: 5, contact_id: 31 });
+  expect(result.ok).toBe(true);
+  const steps = result.ok ? result.data.steps : [];
+  expect(steps.map((s) => s.kind)).toEqual(["waiting", "step_done", "step_done", "completed"]);
+  expect(steps[1]).toMatchObject({ rendered: { subject: "Thanks", body: "Hi Wendy" } });
+  expect(steps[2]!.text).toBe('Would create the task "Call Wendy"');
+  // the gate is asked as the member, for the time the wait leads to, with the step's send anyway
+  const gate = fake.one("rpc.send_gate_preview").payload as Record<string, unknown>;
+  expect(gate).toMatchObject({ p_client_id: 7, p_contact_id: 31, p_channel: "email", p_purpose: "transactional", p_workflow_id: 5, p_send_anyway: true });
+  expect(Date.parse(gate.p_at as string) - before).toBeGreaterThanOrEqual(3_600_000);
+  // the log holds codes and times only: no text, no message
+  const logged = fake.one("rpc.workflow_test_log").payload as { p_steps: unknown[] };
+  expect(JSON.stringify(logged)).not.toMatch(/Wendy|Thanks|Call/);
+  expect(logged).toMatchObject({ p_workflow_id: 5, p_contact_id: 31 });
+  expect(logged.p_steps).toEqual([
+    { node_id: "n_wait0001", kind: "waiting", reason_code: null, detail: { until: expect.any(String) } },
+    { node_id: "n_email001", kind: "step_done", reason_code: null, detail: { channel: "email" } },
+    { node_id: "n_task0001", kind: "step_done", reason_code: null, detail: {} },
+    { node_id: null, kind: "completed", reason_code: null, detail: {} },
+  ]);
+  // no writes of any kind, and any member may test (no role read)
+  expect(fake.calls.filter((c) => /\.(insert|update|upsert|delete)$/.test(c.key))).toEqual([]);
+  expect(fake.all("agency_members.select")).toEqual([]);
+});
+
+test("a test run of a draft that does not read strictly says what to fix and calls nothing", async () => {
+  testRunReads(draftOf([task()]));
+  expect(await runWorkflowTest({ id: 5, contact_id: 31 })).toMatchObject({ ok: false, error: "Fix 1 step before a test run.", fieldErrors: { n_task0001: expect.any(String) } });
+  expect(fake.all("rpc.workflow_test_log")).toEqual([]);
+  fake.ok("contacts.select", null);
+  testRunReads(draftOf([task("Call")]));
+  fake.ok("contacts.select", null);
+  expect(await runWorkflowTest({ id: 5, contact_id: 999 })).toEqual({ ok: false, error: "Contact not found." });
+});
+
+test("an email to a contact with no address is blocked in the test, as engine_begin blocks it", async () => {
+  testRunReads(draftOf([email("transactional")]));
+  fake.ok("contacts.select", { id: 31, first_name: "Wendy", email: null, timezone: null });
+  const result = await runWorkflowTest({ id: 5, contact_id: 31 });
+  expect(result.ok && result.data.steps[0]).toMatchObject({ kind: "blocked", reason: "NO_EMAIL", detail: { channel: "email", then: "task" } });
+});
+
+test("bulk retry, skip and remove are for owners and admins, and leave runs at their step limit to Remove (carry 2)", async () => {
+  fake.ok("enrollments.select", [
+    { id: 1, client_id: 7, status: "failed", error_code: "TRANSIENT" },
+    { id: 2, client_id: 7, status: "paused", error_code: "LOOP_NODE_VISITS" },
+  ]);
+  fake.ok("clients.select", { agency_id: 1 });
+  fake.ok("agency_members.select", { role: "staff" });
+  expect(await retryRuns({ ids: [1, 2] })).toEqual({ ok: false, error: "Only owners and admins can do this." });
+  expect(fake.all("rpc.enrollment_retry")).toEqual([]);
+
+  fake.ok("agency_members.select", { role: "admin" });
+  fake.ok("rpc.enrollment_retry", 1);
+  expect(await retryRuns({ ids: [1, 2] })).toEqual({ ok: true, data: { count: 1 } });
+  expect(fake.one("rpc.enrollment_retry").payload).toEqual({ p_ids: [1] });
+  fake.ok("rpc.enrollment_skip", 1);
+  expect(await skipRuns({ ids: [1, 2] })).toEqual({ ok: true, data: { count: 1 } });
+  expect(fake.one("rpc.enrollment_skip").payload).toEqual({ p_ids: [1] });
+  fake.ok("rpc.enrollment_remove", 2);
+  expect(await removeRuns({ ids: [1, 2] })).toEqual({ ok: true, data: { count: 2 } });
+  expect(fake.one("rpc.enrollment_remove").payload).toEqual({ p_ids: [1, 2] });
+
+  expect(await retryRuns({ ids: [] })).toMatchObject({ ok: false, fieldErrors: { ids: "Choose at least one run" } });
+  expect(await retryRuns({ ids: Array.from({ length: 101 }, (_, i) => i + 1) })).toMatchObject({ ok: false, fieldErrors: { ids: "Choose 100 runs or fewer" } });
+  fake.fail("rpc.enrollment_remove", failure("CR007"));
+  expect(await removeRuns({ ids: [1] })).toEqual({ ok: false, error: "Only owners and admins can do this." });
+});
+
+test("a manual start queues the workflow for the contact; WF004 says why it cannot", async () => {
+  fake.ok("rpc.enrollment_start_manual", 501);
+  expect(await startManualRun({ workflow_id: 5, contact_id: 31 })).toEqual({ ok: true, data: { id: 501 } });
+  expect(fake.one("rpc.enrollment_start_manual").payload).toEqual({ p_workflow_id: 5, p_contact_id: 31 });
+  fake.fail("rpc.enrollment_start_manual", failure("WF004"));
+  expect(await startManualRun({ workflow_id: 5, contact_id: 31 })).toEqual({ ok: false, error: "This workflow cannot be started by hand." });
+});
+
+test("finding a contact's runs searches in a POST body and never puts the term in a filter", async () => {
+  fake.ok("workflows.select", { client_id: 7 });
+  fake.ok("rpc.search_contacts", [{ id: 31, first_name: "Wendy", last_name: "Tester", email: null, phone: null, source: null, tags: [] }]);
+  fake.ok("enrollments.select", [{ id: 70, contact_id: 31, status: "failed", node_id: "n_task0001", error_code: "TRANSIENT", next_run_at: null, started_at: "2026-10-11T15:00:00Z", test: false }]);
+  expect(await findContactRuns({ workflow_id: 5, q: " Wendy " })).toEqual({
+    ok: true,
+    data: { runs: [{ id: 70, contact_name: "Wendy Tester", status: "Failed: a short outage", node_id: "n_task0001", started_at: "2026-10-11T15:00:00Z" }] },
+  });
+  expect(fake.one("rpc.search_contacts").payload).toEqual({ p_client_id: 7, p_q: "Wendy", p_tag: "", p_page: 0 });
+  expect(JSON.stringify(fake.calls.map((c) => c.filters))).not.toContain("Wendy");
+  expect(await findContactRuns({ workflow_id: 5, q: "  " })).toMatchObject({ ok: false, fieldErrors: { q: "Type part of a name, an email or a phone number" } });
 });

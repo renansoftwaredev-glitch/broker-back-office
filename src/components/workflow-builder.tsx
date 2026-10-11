@@ -4,8 +4,9 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import {
-  addButtonId, type Builder, BuilderContext, CardError, cardId, editList, editNode, FilterRows, type ListRef, moveId, NumberField, ParamFields, paramsOf, readList, StepList, stepLabel,
+  addButtonId, type Builder, BuilderContext, CardError, cardId, editList, editNode, FilterRows, type ListRef, moveId, NumberField, ParamFields, paramsOf, readList, StepList,
 } from "@/components/step-card";
+import { TestRunPanel } from "@/components/test-run";
 import { SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useAutoSave } from "@/components/use-auto-save";
@@ -13,6 +14,7 @@ import { ConfirmDialog } from "@/components/workflow-list";
 import { moveRunsToCurrent, publishWorkflow, restoreWorkflowVersion, saveWorkflowDraft } from "@/lib/actions/workflows";
 import { listTriggers, triggerSpec } from "@/lib/automation/catalog";
 import { newTriggerId, parseDefinition, type WorkflowDefinition, type WorkflowNode, type WorkflowTrigger, walkNodes } from "@/lib/automation/definition";
+import { stepLabel } from "@/lib/automation/describe";
 import type { loadWorkflow } from "@/lib/automation/load";
 import { SUBJECT_TYPES } from "@/lib/automation/registry";
 
@@ -162,7 +164,10 @@ function Editor({ clientId, data, initial }: { clientId: number; data: Data; ini
       <div className="flex min-w-0 flex-col gap-6">
         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
           <div className="flex min-w-0 flex-col gap-1">
-            <AppLink href={`/clients/${clientId}/workflows`} className="text-sm">All workflows</AppLink>
+            <div className="flex flex-wrap gap-x-4 text-sm">
+              <AppLink href={`/clients/${clientId}/workflows`}>All workflows</AppLink>
+              <AppLink href={`/clients/${clientId}/workflows/${workflow.id}/runs`}>Run log</AppLink>
+            </div>
             <h1 className="page-title [overflow-wrap:anywhere]">{name.trim() || "Untitled workflow"}</h1>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -284,6 +289,8 @@ function Editor({ clientId, data, initial }: { clientId: number; data: Data; ini
           </div>
           <p aria-live="polite" className="min-h-5 text-sm font-medium">{published}</p>
         </section>
+
+        <TestRunPanel clientId={clientId} workflowId={workflow.id} enqueue={enqueue} />
 
         <Versions
           data={data}

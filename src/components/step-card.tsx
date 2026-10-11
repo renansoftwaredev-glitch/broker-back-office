@@ -6,6 +6,7 @@ import { SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { actionSpec, listActions } from "@/lib/automation/catalog";
 import { GOAL_EVENTS, newNodeId, type OnFail, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
+import { stepLabel } from "@/lib/automation/describe";
 import type { BuilderOptions, StepCounts } from "@/lib/automation/load";
 import { senderName } from "@/lib/automation/needs";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
@@ -87,23 +88,6 @@ const EVENT_WORDS: Record<string, string> = {
 const ON_FAIL_WORDS: Record<OnFail["mode"], string> = { stop: "Stop the run", continue: "Go on to the next step", task: "Create a task", path: "Run these steps" };
 const CONTENT_WORDS = { status: "Status update", document: "Document request", stip: "Stipulation request", appointment: "Appointment" } as const;
 const CONNECTOR_SUFFIX: Record<Exclude<ConnectorKey, "core">, string> = { webhooks: "(add a webhook first)" };
-
-export function stepLabel(node: Node): string {
-  switch (node.type) {
-    case "action":
-      return actionSpec(node.kind)?.label ?? "A step that is not available";
-    case "wait":
-      return "Wait";
-    case "if_else":
-      return "If/else";
-    case "go_to":
-      return "Go back to an earlier step";
-    case "exit":
-      return "End the workflow";
-    case "approval":
-      return "Wait for an approval";
-  }
-}
 
 // What the add menu offers: the registry's actions by group, then the steps that shape the flow.
 const FLOW = [

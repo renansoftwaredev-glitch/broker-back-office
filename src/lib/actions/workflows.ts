@@ -4,9 +4,13 @@ import { z } from "zod";
 import type { Json } from "@/lib/database.types";
 import { isStatusOnly } from "@/lib/automation/content";
 import { DEFINITION_MAX_BYTES, newTriggerId, parseDefinition, type PublishError, type WorkflowDefinition, walkNodes } from "@/lib/automation/definition";
+import { runStatus } from "@/lib/automation/describe";
+import { clientFacts } from "@/lib/automation/load";
 import { connectionProviders, neededConnectors } from "@/lib/automation/needs";
 import { publishErrors } from "@/lib/automation/publish-check";
+import { type GateDecision, simulateRun, type TestStep } from "@/lib/automation/test-run";
 import { STATUS_ONLY_REFUSED } from "@/lib/connectors/webhooks/spec";
+import { contactName } from "@/lib/format";
 import { attempt, begin, CODE_MESSAGES, dbFailure, fail, recordId, requireClientAdmin, requiredText, type Supabase, writtenId } from "./common";
 import type { ActionResult } from "./result";
 
@@ -172,5 +176,161 @@ export async function moveRunsToCurrent(input: { id: number; apply: boolean }): 
     const { data: runs, error } = await supabase.rpc("workflow_move_runs", { p_workflow_id: data.id, p_apply: data.apply });
     if (error) throw dbFailure(error, "move the running contacts");
     return { ok: true, data: { runs } };
+  });
+}
+
+// ---------------------------------------------------------------- the test run, the run log's bulk actions, manual starts (Task 14)
+
+// Any member who reaches the client. The stored draft (strictly parsed) walks one contact through, with that contact's real data: each
+// branch is decided, each message rendered and put to the send gate (send_gate_preview, asked for the time the run would reach it), and
+// waits are fast-forwarded. Nothing is applied and nothing is sent. The steps are logged as a test run (workflow_test_log): codes and
+// times only; the rendered messages go back to the page and are never stored.
+export async function runWorkflowTest(input: { id: number; contact_id: number }): Promise<ActionResult<{ steps: TestStep[] }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(z.object({ id: workflowId, contact_id: recordId("Choose a contact") }), input);
+    const row = await readWorkflow(supabase, data.id);
+    const strict = parseDefinition(row.draft, "strict");
+    if (!strict.ok) {
+      const failed = refusal(strict.errors);
+      const count = Object.keys(failed.fieldErrors).length;
+      return { ...failed, error: `Fix ${count} ${count === 1 ? "step" : "steps"} before a test run.` };
+    }
+    const { data: contact, error } = await supabase.from("contacts").select("id, first_name, email, timezone").eq("client_id", row.client_id).eq("id", data.contact_id).maybeSingle();
+    if (error) throw dbFailure(error, "load the contact");
+    if (!contact) throw fail("Contact not found.");
+    const facts = await clientFacts(supabase, row.client_id);
+    const clientId = row.client_id;
+
+    const steps = await simulateRun(strict.def, {
+      // the contact list's own filter (contacts_in_segment), as the executor's branch check (engine_contact_matches) reads it
+      // ponytail: the database works out the whole segment to answer for one contact; a one-contact member check if clients grow large
+      async matches(filter) {
+        const { data: found, error: matchError } = await supabase
+          .rpc("contacts_in_segment", { p_client_id: clientId, p_filter: filter as unknown as Json })
+          .select("id")
+          .eq("id", contact.id)
+          .limit(1);
+        if (matchError?.code === "22023") return false; // a filter that no longer reads passes nobody, as in the executor
+        if (matchError) throw dbFailure(matchError, "check a branch");
+        return (found ?? []).length > 0;
+      },
+      async gate(channel, purpose, sendAnyway, contentClass, at) {
+        const { data: decision, error: gateError } = await supabase.rpc("send_gate_preview", {
+          p_client_id: clientId,
+          p_contact_id: contact.id,
+          p_channel: channel,
+          p_purpose: purpose,
+          p_workflow_id: data.id,
+          p_content_class: contentClass as string,
+          p_send_anyway: sendAnyway,
+          p_at: at.toISOString(),
+        });
+        if (gateError) throw dbFailure(gateError, "check the sending rules");
+        const answer = decision as GateDecision;
+        // an email needs an address too (engine_begin's NO_EMAIL)
+        return answer.decision === "send" && channel === "email" && !contact.email ? { decision: "block", reason: "NO_EMAIL", fallback: "task" } : answer;
+      },
+      async closedUntil(at) {
+        const { data: until, error: closedError } = await supabase.rpc("client_closed_until", { p_client_id: clientId, p_at: at.toISOString() });
+        if (closedError) throw dbFailure(closedError, "read the closed days");
+        return until ? new Date(until) : null;
+      },
+      context: { ...facts.context, contact: { first_name: contact.first_name?.trim() || null } },
+      zone: contact.timezone ?? facts.context.client.timezone,
+      now: new Date(),
+      canSend: facts.demo ? { email: true, sms: true } : { email: facts.status.email, sms: facts.status.sms },
+      statusOnly: isStatusOnly(row.clients?.pack_key ?? null),
+    });
+
+    const logged = steps.map((step) => ({ node_id: step.nodeId || null, kind: step.kind, reason_code: step.reason ?? null, detail: step.detail ?? {} }));
+    const { error: logError } = await supabase.rpc("workflow_test_log", { p_workflow_id: data.id, p_contact_id: contact.id, p_steps: logged as unknown as Json });
+    if (logError) throw dbFailure(logError, "save the test run");
+    return { ok: true, data: { steps } };
+  });
+}
+
+const runIds = z.object({ ids: z.array(recordId("Choose a run")).min(1, "Choose at least one run").max(100, "Choose 100 runs or fewer") });
+
+// Owners and admins (requireClientAdmin for each run's client, read through row-level security; the definers check again: CR007).
+// Retry and Skip go through enrollments_act, which never runs a step again that ran or may have (EN46).
+async function actOnRuns(input: { ids: number[] }, act: "enrollment_retry" | "enrollment_skip" | "enrollment_remove", what: string): Promise<ActionResult<{ count: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(runIds, input);
+    const { data: runs, error } = await supabase.from("enrollments").select("id, client_id, status, error_code").in("id", data.ids);
+    if (error) throw dbFailure(error, "load the runs");
+    if (!runs?.length) throw fail("Those runs were not found.");
+    for (const clientId of new Set(runs.map((run) => run.client_id))) await requireClientAdmin(supabase, userId, clientId);
+    // a run paused at its 500th step pauses again at once on Retry or Skip (carry 2): those are left to Remove
+    const ids = runs.filter((run) => act === "enrollment_remove" || !(run.status === "paused" && run.error_code === "LOOP_NODE_VISITS")).map((run) => run.id);
+    if (!ids.length) return { ok: true, data: { count: 0 } };
+    const { data: count, error: actError } = await supabase.rpc(act, { p_ids: ids });
+    if (actError) throw dbFailure(actError, what);
+    return { ok: true, data: { count } };
+  });
+}
+
+export async function retryRuns(input: { ids: number[] }): Promise<ActionResult<{ count: number }>> {
+  return actOnRuns(input, "enrollment_retry", "retry the runs");
+}
+
+export async function skipRuns(input: { ids: number[] }): Promise<ActionResult<{ count: number }>> {
+  return actOnRuns(input, "enrollment_skip", "skip the step");
+}
+
+export async function removeRuns(input: { ids: number[] }): Promise<ActionResult<{ count: number }>> {
+  return actOnRuns(input, "enrollment_remove", "remove the runs");
+}
+
+// Any member who reaches the client: queues a start of an "on" workflow with a "Started from a contact" trigger (WF004 otherwise). The
+// engine starts the run on its next tick, within a minute, unless the workflow's re-entry rule says no.
+export async function startManualRun(input: { workflow_id: number; contact_id: number }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(z.object({ workflow_id: recordId("Choose a workflow"), contact_id: recordId("Choose a contact") }), input);
+    const { data: id, error } = await supabase.rpc("enrollment_start_manual", { p_workflow_id: data.workflow_id, p_contact_id: data.contact_id });
+    if (error) throw dbFailure(error, "start the workflow");
+    return { ok: true, data: { id } };
+  });
+}
+
+type FoundRun = { id: number; contact_name: string; status: string; node_id: string | null; started_at: string };
+
+// Any member: the contacts that match the search (search_contacts, a POST, so the term never reaches an address or a log), then this
+// workflow's runs for them, newest first.
+export async function findContactRuns(input: { workflow_id: number; q: string }): Promise<ActionResult<{ runs: FoundRun[] }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(
+      z.object({ workflow_id: workflowId, q: z.string().trim().min(1, "Type part of a name, an email or a phone number").max(200, "Use 200 characters or fewer") }),
+      input,
+    );
+    const { data: workflow, error } = await supabase.from("workflows").select("client_id").eq("id", data.workflow_id).maybeSingle();
+    if (error) throw dbFailure(error, "load the workflow");
+    if (!workflow) throw fail(NOT_FOUND);
+    // code only: an error message can echo the search text
+    const { data: found, error: searchError } = await supabase.rpc("search_contacts", { p_client_id: workflow.client_id, p_q: data.q, p_tag: "", p_page: 0 });
+    if (searchError) throw dbFailure({ code: searchError.code }, "search the contacts");
+    const contacts = new Map((found ?? []).map((contact) => [contact.id, contact]));
+    if (contacts.size === 0) return { ok: true, data: { runs: [] } };
+    const { data: runs, error: runError } = await supabase
+      .from("enrollments")
+      .select("id, contact_id, status, node_id, error_code, next_run_at, started_at, test")
+      .eq("workflow_id", data.workflow_id)
+      .in("contact_id", [...contacts.keys()])
+      .order("started_at", { ascending: false })
+      .limit(50);
+    if (runError) throw dbFailure(runError, "load the runs");
+    const now = Date.now();
+    const nobody = { first_name: null, last_name: null, email: null, phone: null };
+    return {
+      ok: true,
+      data: {
+        runs: (runs ?? []).map((run) => ({
+          id: run.id,
+          contact_name: contactName((run.contact_id === null ? undefined : contacts.get(run.contact_id)) ?? nobody),
+          status: run.test ? "Test run" : runStatus(run, now),
+          node_id: run.node_id,
+          started_at: run.started_at,
+        })),
+      },
+    };
   });
 }

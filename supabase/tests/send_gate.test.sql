@@ -474,7 +474,7 @@ select is((select count(*) from pg_proc p
   3::bigint, 'the trigger functions are postgres-owned security definers with an empty search_path');
 select is((select array[has_function_privilege('anon', p.oid, 'execute'), has_function_privilege('authenticated', p.oid, 'execute'), p.prosecdef,
                         p.proconfig @> array['search_path=""']]
-           from pg_proc p where p.oid = 'public.send_gate_preview(bigint, bigint, text, text, bigint, text)'::regprocedure),
+           from pg_proc p where p.oid = 'public.send_gate_preview(bigint, bigint, text, text, bigint, text, boolean, timestamptz)'::regprocedure),
   array[false, true, true, true], 'send_gate_preview is a member definer with an empty search_path');
 
 select * from finish();

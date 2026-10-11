@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
+import { ContactAutomations } from "@/components/contact-automations";
 import { ConsentForm, NoteForm, TaskForm } from "@/components/contact-forms";
 import { Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { DeleteContactButton } from "@/components/delete-contact-button";
@@ -9,6 +10,7 @@ import { ReadinessCard } from "@/components/funding/readiness-card";
 import { VaultPanel } from "@/components/funding/vault-panel";
 import { OpportunityForm, type StageGroup } from "@/components/opportunity-form";
 import { StatusBadge } from "@/components/status-badge";
+import { loadContactRuns } from "@/lib/automation/load";
 import { consentsInForce } from "@/lib/consents";
 import { getClient, getClientPowers, getUserId, parseId, row, rows } from "@/lib/data/load";
 import { givenGrants } from "@/lib/funding/authorizations";
@@ -33,7 +35,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   const mine = { client_id: clientId };
 
   // One round trip's worth of independent queries; row-level security limits all of them to this agency's clients.
-  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues] = await Promise.all([
+  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations] = await Promise.all([
     getClient(clientId),
     getUserId(),
     supabase.from("contacts").select("*").match({ ...mine, id: contactId }).maybeSingle(),
@@ -47,6 +49,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     supabase.from("field_definitions").select("key, label, type, options, required").match({ ...mine, object: "opportunity" }).order("position"),
     supabase.from("vault_documents").select("id, class, file_name, status, received_on, uploaded_by, retain_until").match({ ...mine, contact_id: contactId }).order("id"),
     supabase.from("vault_values").select("id, kind, last4, received_on, retain_until, disposed_at").match({ ...mine, contact_id: contactId }).order("id"),
+    loadContactRuns(clientId, contactId),
   ]);
   const contact = row(contactResult, "load the contact") ?? notFound();
   // The vault belongs to the funding and credit-repair packs (spec 2026-10-09 section 6). Who uploaded each file shows as an email, from
@@ -256,6 +259,9 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
             )}
           </Section>
 
+          <Section id="automations" title="Automations">
+            <ContactAutomations contactId={contactId} runs={automations.runs} startable={automations.startable} />
+          </Section>
         </div>
       </div>
     </div>

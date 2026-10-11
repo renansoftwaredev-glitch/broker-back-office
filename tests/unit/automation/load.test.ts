@@ -11,7 +11,7 @@ vi.mock("@/lib/data/load", async (importOriginal) => ({
   getClient: async () => ({ id: 7, agency_id: 1, name: "Acme Heating", timezone: "America/Chicago", pack_key: "hvac", pack_version: 1, tag_options: [] }),
 }));
 
-import { loadWorkflows } from "@/lib/automation/load";
+import { loadWorkflows, parseRunFilters } from "@/lib/automation/load";
 import { fake } from "../actions/fake-supabase";
 
 const manual = { id: "t_manual01", kind: "manual", params: {} };
@@ -56,8 +56,24 @@ test("a published workflow is described by its live version, and a changed draft
   expect(same).toMatchObject({ version: 1, unpublished: false });
 });
 
+test("a draft that only differs in shape (defaults left out, keys in another order) has no unpublished changes (Task 13 carry)", async () => {
+  fake.ok("workflows.select", [{ id: 3, name: "As published", enabled: false, draft: { nodes: live.nodes, triggers: live.triggers, schema: 1 }, current_version_id: 11 }]);
+  const [same] = await loadWorkflows(7);
+  expect(same).toMatchObject({ version: 1, unpublished: false });
+});
+
 test("with no sending settings, email asks for a sender to be chosen and texts default to Twilio (EN55)", async () => {
   fake.ok("messaging_settings.select", null);
   const [, draftOnly] = await loadWorkflows(7);
   expect(draftOnly!.needs).toEqual(["Choose an email sender in the sending settings", "Connect Twilio to send texts", "Texts wait for A2P approval"]);
+});
+
+test("the run log reads only known filters from its address: codes, numbers and real dates (Task 14)", () => {
+  expect(parseRunFilters({ status: "failed", version: "3", from: "2026-10-01", to: "2026-10-11", size: "50", run: "12", view: "steps", step: "n_mail0001", result: "held" })).toEqual({
+    view: "steps", status: "failed", version: 3, from: "2026-10-01", to: "2026-10-11", size: 50, run: 12, step: "n_mail0001", result: "held",
+  });
+  // anything else is dropped: a name, a made-up status, a day that does not exist, a page size not offered
+  expect(parseRunFilters({ status: "Wendy", version: "-1", from: "2026-02-30", to: "tomorrow", size: "1000", run: "x", step: "Wendy", result: ["held", "done"], q: "Wendy" })).toEqual({
+    view: "runs", status: null, version: null, from: null, to: null, size: 25, run: null, step: null, result: "held",
+  });
 });

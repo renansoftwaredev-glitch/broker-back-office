@@ -136,6 +136,22 @@ test("flush after a failed save sends the edit again, and nothing more once it i
   expect(save).toHaveBeenCalledTimes(2);
 });
 
+test("Try again says Saving… while it sends, so a second failure is announced again (Task 13 carry)", async () => {
+  const failed: ActionResult<{ updated_at: string }> = { ok: false, error: "Could not save the workflow. Please try again." };
+  let finish: (value: ActionResult<{ updated_at: string }>) => void = () => {};
+  const save = vi.fn<Save>().mockResolvedValueOnce(failed).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+  const { saver, state } = harness(save);
+  saver.edit("kept");
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(state().status).toBe("error");
+  saver.flush();
+  expect(state()).toEqual({ status: "saving", message: "Saving…" });
+  await vi.advanceTimersByTimeAsync(0); // the save is on its way
+  finish(failed);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state()).toEqual({ status: "error", message: "Not saved: Could not save the workflow. Please try again." });
+});
+
 test("flush does not send an edit a second time while its save is on its way", async () => {
   let finish: (value: ActionResult<{ updated_at: string }>) => void = () => {};
   const save = vi.fn<Save>().mockImplementationOnce(() => new Promise((resolve) => (finish = resolve))).mockResolvedValue(saved);
