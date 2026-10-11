@@ -2052,8 +2052,18 @@ isOneToOne: false
 "workflow_restore_version":
 { Args: { "p_version": number,"p_workflow_id": number }; Returns: undefined
                            },
+"workflow_run_counts":
+{ Args: { "p_client_id": number }; Returns: {
+              "active": number,"failed": number,"last_run_at": string,"waiting": number,"workflow_id": number
+            }[]
+                           },
 "workflow_set_enabled":
 { Args: { "p_enabled": boolean,"p_workflow_id": number }; Returns: undefined
+                           },
+"workflow_step_counts":
+{ Args: { "p_workflow_id": number }; Returns: {
+              "failed": number,"held": number,"node_id": string,"reached": number
+            }[]
                            }
           }
           Enums: {

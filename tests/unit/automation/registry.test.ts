@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { ACTIONS, actionSpec, listActions, listTriggers, TRIGGERS, triggerSpec } from "@/lib/automation/catalog";
-import { type ActionSpec, CONNECTOR_KEYS, defineAction } from "@/lib/automation/registry";
+import { type ActionSpec, CONNECTOR_KEYS, defineAction, OPTION_WORDS } from "@/lib/automation/registry";
 import { WEBHOOK_FIELDS } from "@/lib/connectors/webhooks/spec";
 import { z } from "zod";
 
@@ -416,4 +416,11 @@ describe("describe", () => {
       }
     }
   });
+});
+
+test("every option a step or a trigger offers has the words the builder shows, never the stored code", () => {
+  const options = [...ACTIONS, ...TRIGGERS].flatMap((spec) => spec.fields.flatMap((field) => field.options ?? []));
+  expect(options.length).toBeGreaterThan(0);
+  for (const option of options) expect(OPTION_WORDS[option], option).toMatch(/^[A-Z][a-z]+( [a-z]+)*$/);
+  expect(OPTION_WORDS.opportunity).toBe("Deal");
 });

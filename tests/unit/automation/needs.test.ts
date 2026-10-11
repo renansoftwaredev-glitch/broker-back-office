@@ -1,0 +1,78 @@
+import { expect, test } from "vitest";
+import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "@/lib/automation/definition";
+import { connectionProviders, neededConnectors, type NeedsStatus, placeholderGaps, workflowNeeds } from "@/lib/automation/needs";
+import type { PlaceholderContext } from "@/lib/automation/placeholders";
+
+const manual: WorkflowTrigger = { id: "t_manual01", kind: "manual", params: {} };
+const def = (nodes: WorkflowNode[], triggers: WorkflowTrigger[] = [manual]): WorkflowDefinition => ({
+  schema: 1,
+  triggers,
+  settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
+  goals: [],
+  nodes,
+});
+const email = (body: string): WorkflowNode => ({ id: "n_email001", type: "action", kind: "send_email", params: { subject: "Hello", body }, purpose: "transactional" });
+const sms: WorkflowNode = { id: "n_text0001", type: "action", kind: "send_sms", params: { body: "On our way" }, purpose: "transactional" };
+const task: WorkflowNode = { id: "n_task0001", type: "action", kind: "create_task", params: { title: "Call {{contact.first_name}}" } };
+const hook: WorkflowNode = { id: "n_hook0001", type: "action", kind: "webhook.send", params: { endpoint_id: 4, fields: [] } };
+
+const ready: NeedsStatus = { email: true, sms: true, a2p: "approved", payments: true, calendar: true, esign: true, connected: new Set(["webhooks"]), gaps: [] };
+const ctx: PlaceholderContext = {
+  client: { name: "Acme Heating", timezone: "America/Chicago", booking_url: null, review_url: "https://g.page/acme" },
+  location: { phone: null, address: "1 Main St" },
+  contact: null,
+  appointment: null,
+  invoice: null,
+  owner: null,
+  drafts: {},
+  event: {},
+  vars: {},
+};
+
+test("a workflow with an email step and no email provider needs Google", () => {
+  expect(workflowNeeds(def([email("Thanks for asking")]), { ...ready, email: false })).toEqual(["Connect Google to send email"]);
+});
+
+test("an SMS step before A2P approval says texts wait", () => {
+  expect(workflowNeeds(def([sms]), { ...ready, a2p: "submitted" })).toEqual(["Texts wait for A2P approval"]);
+  expect(workflowNeeds(def([sms]), { ...ready, sms: false, a2p: "not_started" })).toEqual(["Connect Twilio to send texts", "Texts wait for A2P approval"]);
+  expect(workflowNeeds(def([email("Hi")]), { ...ready, a2p: "rejected" })).toEqual([]); // no text step, nothing to wait for
+});
+
+test("a placeholder that resolves empty for this client becomes a plain step to fix", () => {
+  // nested in a branch, with a value per run (contact.first_name) and a value the client has (review link) beside it
+  const branch: WorkflowNode = {
+    id: "n_branch01",
+    type: "if_else",
+    branches: [{ label: "Has a phone", when: { all: [] }, nodes: [email("Call {{business.phone}} or review us at {{business.review_link}}, {{contact.first_name}}")] }],
+    else: [{ id: "n_note0001", type: "action", kind: "add_note", params: { text: "Book at {{ business.booking_link }}" } }],
+  };
+  const gaps = placeholderGaps(def([branch]), ctx);
+  expect(gaps).toEqual(["business.phone", "business.booking_link"]);
+  expect(workflowNeeds(def([branch]), { ...ready, gaps })).toEqual(["Add the business phone in Settings → Locations", "Add the booking link for this client"]);
+  expect(placeholderGaps(def([task]), ctx)).toEqual([]); // a contact's value is filled per run, never a gap
+});
+
+test("a workflow with nothing missing is Ready", () => {
+  expect(workflowNeeds(def([task, email("Hi"), sms, hook]), ready)).toEqual([]);
+  expect(workflowNeeds(def([]), { ...ready, email: false, sms: false, a2p: "not_started", connected: new Set() })).toEqual([]);
+});
+
+test("a webhook step or a lead trigger needs a webhook of the client", () => {
+  const lead: WorkflowTrigger = { id: "t_lead0001", kind: "lead.received", params: {} };
+  expect(neededConnectors(def([hook], [manual, lead]))).toEqual(["webhooks"]);
+  expect(workflowNeeds(def([], [lead]), { ...ready, connected: new Set() })).toEqual(["Add a webhook for this client first"]);
+});
+
+test("needs are read from every list of the tree, once each", () => {
+  const failPath: WorkflowNode = { id: "n_task0002", type: "action", kind: "create_task", params: { title: "x" }, on_fail: { mode: "path", nodes: [sms] } };
+  const wait: WorkflowNode = { id: "n_wait0001", type: "wait", wait: { kind: "event", event: "message.replied", on_timeout: [email("a"), { ...email("b"), id: "n_email002" }] }, max_days: 3 };
+  expect(neededConnectors(def([failPath, wait])).sort()).toEqual(["email_provider", "sms_provider"]);
+});
+
+test("publish names the connections the workflow needs, from the client's sending settings", () => {
+  expect(connectionProviders(["email_provider"], null)).toEqual(["google"]);
+  expect(connectionProviders(["email_provider", "sms_provider"], { email_provider: "gmail", sms_provider: "twilio" })).toEqual(["google", "twilio"]);
+  expect(connectionProviders(["email_provider", "sms_provider"], { email_provider: "microsoft", sms_provider: "ghl" })).toEqual(["ghl", "microsoft"]);
+  expect(connectionProviders(["webhooks"], null)).toEqual([]); // a webhook is not a connection
+});

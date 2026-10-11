@@ -1,7 +1,7 @@
 // The publish checks (spec section 3): rules that look across the whole workflow, so they run when a version is made, on a definition
 // parseDefinition(raw, "strict") has already accepted. They are never part of strict parsing: Task 9 parses every live step strictly,
 // and a cross-reference rule there would fail running workflows when a name changes. Messages are plain words, shown inline in the builder.
-// Tasks 73 and 75 add UNKNOWN_FIELD, UNKNOWN_TRIGGER and SPLIT_TOTAL.
+// Tasks 73 and 75 add UNKNOWN_FIELD, UNKNOWN_TRIGGER and SPLIT_TOTAL; Task 13 added SEND_NEEDS_CONTACT.
 import { actionSpec, triggerSpec } from "./catalog";
 import { childLists, GOAL_EVENTS, type PublishError, type WorkflowDefinition, type WorkflowNode, walkNodes } from "./definition";
 import { PLACEHOLDERS, placeholderFamily, placeholderKeys, strayBraces } from "./placeholders";
@@ -109,6 +109,8 @@ export function publishErrors(def: WorkflowDefinition): PublishError[] {
       }
       if (unapproved.length) add(node.id, "AI_NEEDS_APPROVAL", "An AI draft must be approved before it is sent.");
       if (spec?.sends && !node.purpose) add(node.id, "PURPOSE_MISSING", "Choose whether this message is marketing or transactional.");
+      // A run for the whole business has no contact, so a message there could only fail (EN42; Task 9 fails it with NO_CONTACT).
+      if (spec?.sends && def.settings.subject === "client") add(node.id, "SEND_NEEDS_CONTACT", "A message needs a contact to send to, and this workflow runs for the whole business.");
       if (callTrigger && spec?.sends === "sms") add(node.id, "CALL_TRIGGER_SMS", "Texts cannot follow a call trigger until counsel confirms it.");
     }
   }

@@ -59,6 +59,14 @@ export const CODE_MESSAGES: Record<string, string> = {
   CR035: "This client's pack cannot change once it is the funding or credit repair pack.",
   // a vault item under legal hold blocks its change or delete, and the delete of its contact, client or agency (Task 7, FR22)
   "55000": "This item is under legal hold.",
+  // the automation engine's workflow functions (engine Tasks 4 and 13); WF001 is also use-auto-save.ts's CONFLICT_MESSAGE
+  WF001: "Someone else changed this workflow. Reload to see their version.",
+  WF002: "This workflow cannot be published as it is. Check its triggers and its settings.",
+  WF003: "Publish the workflow before turning it on.",
+  WF004: "This workflow cannot be started by hand.",
+  WF007: "Restore this workflow before turning it on.",
+  // the send gate's block for a text to a contact with no phone number (engine Task 5)
+  NO_PHONE: "This contact has no phone number, so no text can go to them.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

@@ -3,7 +3,8 @@
 // ghl_connection_save (ghl.*), the client_grants trigger (grant.*), vault_legal_hold_set (vault.*), the authorization triggers
 // (authorization_text.*, authorization.*), the tradeline removal trigger (tradeline.*, tradeline_report.*), the incident register's trigger
 // (security_incident.*, read by owners only), lender_set_status (lender.*) and the money audit trigger on fees, commissions, commission
-// events, commission rules and the default client fee (money.*). A code without a label (a later feature's) shows as the code itself.
+// events, commission rules and the default client fee (money.*), and the engine's workflow and run functions (workflow.*, runs.*). A code
+// without a label (a later feature's) shows as the code itself.
 const SETTINGS = {
   field_definitions: "a custom field",
   pipelines: "a pipeline",
@@ -46,6 +47,15 @@ export const AUDIT_LABELS: Record<string, string> = {
   "money.client_fee_defaults.insert": "Set the default client fee",
   "money.client_fee_defaults.update": "Changed the default client fee",
   "money.client_fee_defaults.delete": "Removed the default client fee",
+  // the automation engine's workflow and run functions (engine Task 4)
+  "workflow.published": "Published a workflow",
+  "workflow.enabled": "Turned a workflow on",
+  "workflow.disabled": "Turned a workflow off",
+  "workflow.runs_moved": "Moved running contacts to the newest version",
+  "runs.retried": "Retried workflow runs",
+  "runs.skipped": "Skipped a step of workflow runs",
+  "runs.removed": "Removed contacts from a workflow",
+  "runs.started": "Started a workflow by hand",
   ...Object.fromEntries(
     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
   ),

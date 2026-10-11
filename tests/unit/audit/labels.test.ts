@@ -3,7 +3,8 @@ import { AUDIT_LABELS, auditLabel, SETTINGS_ACTION } from "@/lib/audit/labels";
 
 // Every action code the database writes today: the team functions, ghl_connection_save, the settings trigger on its six tables, the
 // agency_offer trigger (insert and update only), the client_grants trigger and vault_legal_hold_set, and later features' triggers and
-// functions (authorizations, tradelines, incidents, lender status, and the money audit trigger: money.*).
+// functions (authorizations, tradelines, incidents, lender status, the money audit trigger: money.*, and the engine workflow and run
+// functions: workflow.*, runs.*).
 const CODES = [
   "member.invited", "member.role_changed", "member.assignments_changed", "member.removed", "ghl.connection_saved",
   "client.created", "client.updated", "client.deleted",
@@ -18,6 +19,8 @@ const CODES = [
   "money.deal_fees.update", "money.commissions.update", "money.commission_events.insert",
   "money.lender_commission_rules.insert", "money.lender_commission_rules.update", "money.lender_commission_rules.delete",
   "money.client_fee_defaults.insert", "money.client_fee_defaults.update", "money.client_fee_defaults.delete", "money.deal_fees.insert",
+  "workflow.published", "workflow.enabled", "workflow.disabled", "workflow.runs_moved",
+  "runs.retried", "runs.skipped", "runs.removed", "runs.started",
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {
@@ -45,6 +48,14 @@ test("every action code the database writes has a label in words, and no label i
   expect(auditLabel("money.lender_commission_rules.insert")).toBe("Added a commission rule");
   expect(auditLabel("money.lender_commission_rules.update")).toBe("Changed a commission rule");
   expect(auditLabel("money.lender_commission_rules.delete")).toBe("Removed a commission rule");
+  expect(auditLabel("workflow.published")).toBe("Published a workflow");
+  expect(auditLabel("workflow.enabled")).toBe("Turned a workflow on");
+  expect(auditLabel("workflow.disabled")).toBe("Turned a workflow off");
+  expect(auditLabel("workflow.runs_moved")).toBe("Moved running contacts to the newest version");
+  expect(auditLabel("runs.retried")).toBe("Retried workflow runs");
+  expect(auditLabel("runs.skipped")).toBe("Skipped a step of workflow runs");
+  expect(auditLabel("runs.removed")).toBe("Removed contacts from a workflow");
+  expect(auditLabel("runs.started")).toBe("Started a workflow by hand");
 });
 
 test("a code without a label shows as itself, and the Settings area is settings, client and ghl", () => {

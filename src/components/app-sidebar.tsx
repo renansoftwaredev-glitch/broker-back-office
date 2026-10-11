@@ -2,7 +2,7 @@
 
 import {
   BadgeCheck, Building2, ChartNoAxesCombined, Check, ChevronsUpDown, Compass, Gauge, HandCoins, Landmark, LayoutDashboard, ListChecks, type LucideIcon, Package, ScrollText, Settings, ShieldAlert, SquareKanban, Tags,
-  UserCog, Users,
+  UserCog, Users, Workflow,
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
@@ -58,6 +58,7 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
           { href: base, label: "Dashboard", icon: LayoutDashboard, current: mark(base) },
           { href: `${base}/contacts`, label: "Contacts", icon: Users, current: mark(`${base}/contacts`, true) },
           { href: `${base}/pipelines`, label: "Pipelines", icon: SquareKanban, current: mark(`${base}/pipelines`, true) },
+          { href: `${base}/workflows`, label: "Workflows", icon: Workflow, current: mark(`${base}/workflows`, true) },
           // a funding client's lenders (Funding Task 21), program hub and broker profile (Task 22); not on credit-repair or any other pack
           ...(client?.packKey === "funding"
             ? [

@@ -511,6 +511,18 @@ describe("publishErrors", () => {
       { nodeId: "n_send001", code: "PURPOSE_MISSING" },
     ]));
 
+  test("a message in a workflow for the whole business has no contact to go to (EN42)", () => {
+    const daily = { triggers: [trigger("t_sched001", "schedule", { daily_at: "07:00" })], settings: settings("client") };
+    const business = def([send("n_send001", "Hi"), ifElse("n_if00001", [[text("n_text001", "Hi")]]), task("n_task001")], daily);
+    expect(parseDefinition(business, "strict").ok).toBe(true);
+    expect(codes(business)).toEqual([
+      { nodeId: "n_send001", code: "SEND_NEEDS_CONTACT" },
+      { nodeId: "n_text001", code: "SEND_NEEDS_CONTACT" },
+    ]);
+    expect(messageOf(business, "SEND_NEEDS_CONTACT")).toBe("A message needs a contact to send to, and this workflow runs for the whole business.");
+    expect(codes(def([send("n_send001", "Hi")], { triggers: [trigger("t_done0001", "task.completed")], settings: settings("opportunity") }))).toEqual([]);
+  });
+
   test("steps inside an on_fail path and an event wait's timeout list are checked", () => {
     const withPath = send("n_send002", "Hi", { on_fail: { mode: "path", nodes: [send("n_send001", "Hi {{nope}}")] } });
     expect(codes(def([withPath]))).toEqual(one("n_send001", "UNKNOWN_PLACEHOLDER"));

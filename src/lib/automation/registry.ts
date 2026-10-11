@@ -27,6 +27,30 @@ export type ParamField = {
   help?: string;
 };
 
+// `options` are stored values with no labels; these are the words the app shows for them (the app says "deal", never "opportunity").
+// A value with no entry shows as it is stored. A connector adds the words for its own options here.
+export const OPTION_WORDS: Readonly<Record<string, string>> = {
+  contact: "Contact",
+  opportunity: "Deal",
+  open: "Open",
+  won: "Won",
+  lost: "Lost",
+  webhook: "Webhook",
+  // the values an outbound webhook may carry (WEBHOOK_FIELDS)
+  "contact.first_name": "Contact first name",
+  "contact.last_name": "Contact last name",
+  "contact.email": "Contact email",
+  "contact.phone": "Contact phone",
+  "contact.tags": "Contact tags",
+  "contact.source": "Contact source",
+  "opportunity.name": "Deal name",
+  "opportunity.value_cents": "Deal value",
+  "opportunity.stage_key": "Deal stage",
+  "invoice.number": "Invoice number",
+  "invoice.total_cents": "Invoice total",
+  "invoice.status": "Invoice status",
+};
+
 export type ActionSpec = {
   kind: string;
   connector: ConnectorKey;
