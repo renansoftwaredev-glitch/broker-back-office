@@ -317,13 +317,13 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Run log: Lead follow-up");
     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /Wendy Tester/ }) });
     await expect(row.getByRole("rowheader")).toHaveText("Wendy TesterTest");
-    await expect(row.getByRole("cell").nth(1)).toHaveText("Completed");
+    await expect(row.getByRole("cell").nth(1)).toHaveText("Test finished: nothing was sent");
     await expect(row.getByRole("cell").nth(2)).toHaveText("Test run"); // why it started
     await row.getByRole("link", { name: "Wendy Tester" }).click();
     const timeline = page.getByRole("region", { name: /^Timeline: Wendy Tester/ });
     await expect(timeline.getByRole("listitem")).toHaveText([
       /Started \(by e2e-workflows-owner@example\.com\)$/,
-      /Waiting until \d{1,2}:\d{2} [AP]M \w{3} \(Eastern time\)$/,
+      /Waiting until \d{1,2}:\d{2} [AP]M \w{3} \(the client's zone America\/Chicago\)$/,
       /Test: would do «Create a task»\. Nothing was changed\.$/,
       /Failed: nothing is connected to send this → task created$/,
       /Completed$/,
@@ -435,7 +435,7 @@ test.describe.serial("workflows", () => {
     await expect(results.getByRole("row")).toHaveCount(2);
     const held = results.getByRole("row").nth(1);
     await expect(held.getByRole("rowheader")).toHaveText("Step 3: Send email «Thanks for your request»");
-    await expect(held.getByRole("cell").first()).toHaveText(/^Held: quiet hours, sends \d{1,2}:\d{2} [AP]M \w{3} \(Eastern time\)$/);
+    await expect(held.getByRole("cell").first()).toHaveText(/^Held: quiet hours, sends \d{1,2}:\d{2} [AP]M \w{3} \(the client's zone America\/Chicago\)$/);
     await expect(held.getByRole("cell").last()).toHaveText("Vic Tagged");
   });
 

@@ -18,23 +18,25 @@ import { formatDateTime } from "@/lib/format";
 const OFFLINE = "Could not reach the server. Check your connection and try again.";
 const runs = (n: number) => `${n} ${n === 1 ? "run" : "runs"}`;
 
+// While the workflow is off, a retried or skipped run waits (paused) until it is switched on: the words say so instead of promising more.
+const OFF = " The workflow is off: they wait until it is switched on.";
 type Act = "retry" | "skip" | "remove";
-const ACTS: Record<Act, { label: string; call: typeof retryRuns; title: (n: number) => string; body: string; done: (n: number) => string; left: string }> = {
+const ACTS: Record<Act, { label: string; call: typeof retryRuns; title: (n: number) => string; body: string; done: (n: number, on: boolean) => string; left: string }> = {
   retry: {
     label: "Retry",
     call: retryRuns,
     title: (n) => `Retry ${runs(n)}?`,
     body: "Each run goes back to the step it stopped at. A step that ran, or a message that may have gone out, is never done twice: the run moves past it.",
-    done: (n) => `${runs(n)} will try again.`,
-    left: "only failed or paused runs can be retried, and a run that reached 500 steps can only be removed",
+    done: (n, on) => (on ? `${runs(n)} will try again.` : `${runs(n)} wait for the workflow to be switched on, then go on from the step they stopped at.`),
+    left: "only failed or paused runs can be retried, or paused because the workflow is off: switch it on; a run that reached 500 steps can only be removed",
   },
   skip: {
     label: "Skip this step",
     call: skipRuns,
     title: (n) => `Skip the current step of ${runs(n)}?`,
     body: "Each run moves on to its next step without doing this one.",
-    done: (n) => `${runs(n)} will skip their step.`,
-    left: "only failed or paused runs can skip a step, and a run that reached 500 steps can only be removed",
+    done: (n, on) => (on ? `${runs(n)} will skip their step.` : `${runs(n)} wait for the workflow to be switched on, then go on to their next step.`),
+    left: "only failed or paused runs can skip a step, or paused because the workflow is off: switch it on; a run that reached 500 steps can only be removed",
   },
   remove: {
     label: "Remove",
@@ -49,7 +51,7 @@ const ACTS: Record<Act, { label: string; call: typeof retryRuns; title: (n: numb
 // `link` is the run log's address with its filters; a run's timeline opens with run=<id> added.
 const withRun = (link: string, id: number) => `${link}${link.includes("?") ? "&" : "?"}run=${id}#timeline`;
 
-export function RunTable({ rows, canManage, link }: { rows: RunRow[]; canManage: boolean; link: string }) {
+export function RunTable({ rows, canManage, enabled, link }: { rows: RunRow[]; canManage: boolean; enabled: boolean; link: string }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const noticeRef = useRef<HTMLParagraphElement>(null);
@@ -81,12 +83,13 @@ export function RunTable({ rows, canManage, link }: { rows: RunRow[]; canManage:
     const ids = [...selected];
     setBusy(true);
     setError(null);
+    setNotice(""); // so the same sentence a second time is announced again and takes focus
     const result = await ACTS[act].call({ ids }).catch(() => ({ ok: false as const, error: OFFLINE }));
     setBusy(false);
     if (!result.ok) return setError(result.error);
     dialog.current?.close();
     const left = ids.length - result.data.count;
-    setNotice(`${ACTS[act].done(result.data.count)}${left > 0 ? ` ${runs(left)} could not: ${ACTS[act].left}.` : ""}`);
+    setNotice(`${ACTS[act].done(result.data.count, enabled)}${left > 0 ? ` ${runs(left)} could not: ${ACTS[act].left}.` : ""}`);
     router.refresh();
   }
 
@@ -176,7 +179,10 @@ export function RunTable({ rows, canManage, link }: { rows: RunRow[]; canManage:
       )}
       {canManage && (
         <ConfirmDialog dialogRef={dialog} title={act ? ACTS[act].title(selected.size) : ""} confirmLabel={act ? ACTS[act].label : ""} busy={busy} error={error} onConfirm={confirm}>
-          <p>{act ? ACTS[act].body : ""}</p>
+          <p>
+            {act ? ACTS[act].body : ""}
+            {act && act !== "remove" && !enabled ? OFF : ""}
+          </p>
         </ConfirmDialog>
       )}
     </div>
@@ -216,6 +222,7 @@ export function FindRuns({ workflowId, labels, zone, link }: { workflowId: numbe
       </form>
       <div aria-live="polite" className="min-w-0">
         {found && !found.ok && !found.fieldErrors?.q && <FormError id="find-error" message={found.error} />}
+        {found?.ok && found.data.note && <p className="meta">{found.data.note}</p>}
         {found?.ok &&
           (found.data.runs.length === 0 ? (
             <p>No runs of this workflow for a contact like that.</p>

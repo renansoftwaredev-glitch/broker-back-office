@@ -246,6 +246,7 @@ function stepNames(def: WorkflowDefinition | null) {
   };
 }
 
+const TIMELINE_LINES = 300;
 const RUN_COLUMNS = "id, contact_id, status, node_id, version_id, trigger_id, started_by, test, next_run_at, error_code, started_at, updated_at";
 type RunRecord = {
   id: number;
@@ -272,7 +273,7 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
   const supabase = await createServerSupabase();
   const workflow =
     row(
-      await supabase.from("workflows").select("id, name, draft, current_version_id").eq("client_id", clientId).eq("id", workflowId).is("deleted_at", null).maybeSingle(),
+      await supabase.from("workflows").select("id, name, draft, enabled, current_version_id").eq("client_id", clientId).eq("id", workflowId).is("deleted_at", null).maybeSingle(),
       "load the workflow",
     ) ?? notFound();
   const [client, powers, team, versionRows, setAsideRows] = await Promise.all([
@@ -320,19 +321,21 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
   const open: RunRecord | null = filters.run
     ? row(await supabase.from("enrollments").select(RUN_COLUMNS).eq("client_id", clientId).eq("workflow_id", workflowId).eq("id", filters.run).maybeSingle(), "load the run")
     : null;
-  const history = open
+  // the newest 300 lines, shown oldest first (one more is read to know whether older ones were left out)
+  const newest = open
     ? rows(
         await supabase
           .from("enrollment_events")
           .select("id, kind, reason_code, detail, node_id, created_at, test, actor_user_id")
           .eq("client_id", clientId)
           .eq("enrollment_id", open.id)
-          .order("created_at")
-          .order("id")
-          .limit(300),
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: false })
+          .limit(TIMELINE_LINES + 1),
         "load the run's history",
       )
     : [];
+  const history = newest.slice(0, TIMELINE_LINES).reverse();
 
   // the step results (steps view), newest first; test lines are left out, as in the cards' counts
   let results: (EventRecord & { enrollment_id: number | null; version: number | null })[] = [];
@@ -377,8 +380,9 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
     const message = typeof detail.message_id === "number" ? messages.get(detail.message_id) : undefined;
     if (message) Object.assign(detail, { channel: message.channel, demo: message.status === "demo" });
     const names = stepNames(def);
-    const contact = typeof contactId === "number" ? contacts.get(contactId) : undefined;
-    return describeEvent({ ...e, detail }, { stepLabel: names.name, branchLabel: names.branch, zone: contact?.timezone ?? null });
+    // one zone per run: the contact's, else the client's (the zone a test run's own words used)
+    const contactZone = typeof contactId === "number" ? (contacts.get(contactId)?.timezone ?? null) : null;
+    return describeEvent({ ...e, detail }, { stepLabel: names.name, branchLabel: names.branch, zone: contactZone ?? zone, zoneOf: contactZone ? "contact" : "client" });
   };
 
   const now = Date.now();
@@ -387,7 +391,8 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
     return {
       id: r.id,
       contact: nameOf(r.contact_id),
-      status: runStatus(r, now),
+      // a test run is stored completed whatever it found; it never sent or changed anything
+      status: r.test ? "Test finished: nothing was sent" : runStatus(r, now),
       reason: startReason(r, def, memberName),
       step: ["active", "paused", "failed"].includes(r.status) ? stepNames(def).title(r.node_id) : "—",
       nextAt: r.status === "active" && r.next_run_at ? when(r.next_run_at) : "—",
@@ -401,7 +406,7 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
   const currentNames = stepNames(current);
   const draftNames = stepNames(draft);
   return {
-    workflow: { id: workflow.id, name: workflow.name },
+    workflow: { id: workflow.id, name: workflow.name, enabled: workflow.enabled },
     canManage: powers.admin,
     versions: versions.map((v) => v.version),
     total,
@@ -410,6 +415,7 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
       ? {
           run: runRow(open),
           lines: history.map((e): LogLine => ({ id: e.id, when: when(e.created_at), text: describe(e, defOf(open.version_id), open.contact_id), by: e.actor_user_id ? memberName(e.actor_user_id) : null })),
+          cut: newest.length > TIMELINE_LINES,
         }
       : null,
     results: results.map((e) => {

@@ -455,6 +455,45 @@ describe("every step-function call follows EN43 (EN45)", () => {
   });
 });
 
+// The run log (Task 14) reads these details: when a hold goes on, and what followed a block. Each is pinned exactly.
+describe("history details the run log reads", () => {
+  test("a gate hold keeps the time it waits for", async () => {
+    const db = stub({ engine_begin: () => ({ data: { go: false, decision: "hold", reason: "QUIET_HOURS", until: "2026-10-13 14:00:00+00", first_sms: false } }) });
+    await runStep(context(db.db, [mail("n_mail0001"), after]));
+    expect(db.call("engine_hold")).toMatchObject({ p_reason: "QUIET_HOURS", p_until: "2026-10-13 14:00:00+00" });
+    expect(db.call("engine_hold")!.p_detail).toEqual({ until: "2026-10-13 14:00:00+00" });
+  });
+
+  test("a transient hold keeps its time and its code", async () => {
+    const db = stub({ engine_apply: () => ({ error: { code: "40P01" } }) });
+    await runStep(context(db.db, [tag("n_tag00001")]));
+    expect(db.call("engine_hold")!.p_detail).toEqual({ until: iso(NOW + 1_000), code: "40P01" });
+  });
+
+  test("a text blocked for consent says a task follows", async () => {
+    const db = stub({ engine_begin: () => ({ data: { go: false, decision: "block", reason: "NO_CONSENT", fallback: "email", first_sms: false } }) });
+    const text: WorkflowNode = { id: "n_text0001", type: "action", kind: "send_sms", params: { body: "Set." }, purpose: "transactional" };
+    await runStep(context(db.db, [text, after]));
+    expect(db.lines).toEqual([expect.objectContaining({ kind: "blocked", reason_code: "NO_CONSENT", detail: { channel: "sms", then: "task" } })]);
+  });
+
+  test("a text blocked with an email fallback says the email follows", async () => {
+    const spec = ACTIONS.find((a) => a.kind === "send_sms")!;
+    const original = spec.params;
+    spec.params = z.strictObject({ body: z.string(), email_fallback: z.strictObject({ subject: z.string(), body: z.string() }).optional() });
+    try {
+      const blocked = { data: { go: false, decision: "block", reason: "NO_CONSENT", fallback: "email", first_sms: false } };
+      const held = { data: { go: false, decision: "hold", reason: "CLOSED_DAY", until: "2026-10-13 05:00:00+00", first_sms: false } };
+      const db = stub({ engine_begin: (_args, n) => (n === 1 ? blocked : held) });
+      const text: WorkflowNode = { id: "n_text0001", type: "action", kind: "send_sms", params: { body: "Set.", email_fallback: { subject: "Set", body: "Set." } }, purpose: "transactional" };
+      await runStep(context(db.db, [text, after]));
+      expect(db.lines).toEqual([expect.objectContaining({ kind: "blocked", reason_code: "NO_CONSENT", detail: { channel: "sms", then: "email" } })]);
+    } finally {
+      spec.params = original;
+    }
+  });
+});
+
 test("a person's Skip settles a send interrupted at the visit before it as unknown (M8)", async () => {
   const db = stub({ engine_finish: () => ({ data: false }) }, { id: 77, status: "started", error_code: null, visit_no: 3 });
   await runStep(context(db.db, [mail("n_mail0001"), after], { wait: { skip: true }, visit_no: 4 }));

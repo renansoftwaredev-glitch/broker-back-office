@@ -117,6 +117,13 @@ describe("describeEvent", () => {
       "Held: a short outage, tries again 10:05 AM Sun (contact's zone America/Chicago)",
     );
     expect(describeEvent(event({ kind: "held", reason_code: "QUIET_HOURS" }), ctx)).toBe("Held: quiet hours");
+    // the run log falls back to the client's zone and says so
+    expect(describeEvent(event({ kind: "waiting", detail: { until: "2026-10-12T14:00:00Z" } }), { ...ctx, zone: "America/Denver", zoneOf: "client" })).toBe(
+      "Waiting until 8:00 AM Mon (the client's zone America/Denver)",
+    );
+    expect(describeEvent(event({ kind: "held", reason_code: "QUIET_HOURS", detail: { until: "2026-10-12T14:00:00Z" } }), { ...ctx, zone: "America/Denver", zoneOf: "client" })).toBe(
+      "Held: quiet hours, sends 8:00 AM Mon (the client's zone America/Denver)",
+    );
   });
 
   test("a block with a task fallback says so", () => {

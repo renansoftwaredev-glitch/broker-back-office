@@ -170,6 +170,29 @@ test("go back steps loop at most their count; an end step ends the run", async (
   expect(steps.at(-1)).toMatchObject({ kind: "exited", text: "The workflow would end here." });
 });
 
+test("a workflow that keeps looping stops the test at 600 steps, which the log keeps; closed days are asked once a day", async () => {
+  const goBacks = Array.from({ length: 15 }, (_, i): WorkflowNode => ({ id: `n_back${String(i).padStart(4, "0")}`, type: "go_to", target: "n_reply001", max: 20 }));
+  const flow = def(
+    [
+      { id: "n_reply001", type: "wait", wait: { kind: "event", event: "message.replied", timeout_minutes: 1, on_timeout: [] }, max_days: 1 },
+      email("n_mail0001", "Still there?", "Hi {{contact.first_name}}"),
+      ...goBacks,
+    ],
+    { pause_on_closed_days: true },
+  );
+  // every other question is held a minute, so each pass adds lines faster than it adds visits
+  let asked = 0;
+  const gate = vi.fn<TestLookups["gate"]>(async (_c, _p, _s, _cc, at) =>
+    ++asked % 2 === 1 ? { decision: "hold", reason: "QUIET_HOURS", until: new Date(at.getTime() + 60_000).toISOString() } : send,
+  );
+  const closedUntil = vi.fn(async () => null);
+  const steps = await simulateRun(flow, lookups({ gate, closedUntil }));
+  expect(steps.length).toBeLessThanOrEqual(600);
+  expect(steps.length).toBeGreaterThan(580);
+  expect(steps.at(-1)).toMatchObject({ kind: "paused", reason: "TEST_STOPPED", text: "The test stopped here: the workflow kept looping." });
+  expect(closedUntil).toHaveBeenCalledTimes(1); // the whole test stays inside one day of the client's
+});
+
 test("nothing is applied: lookups are the only calls", async () => {
   const flow = def(
     [
@@ -187,7 +210,7 @@ test("nothing is applied: lookups are the only calls", async () => {
   expect(fetchSpy).not.toHaveBeenCalled();
   expect(l.matches).toHaveBeenCalledTimes(1);
   expect(l.gate).toHaveBeenCalledTimes(1);
-  expect(l.closedUntil).toHaveBeenCalledTimes(6); // before each step, like the executor
+  expect(l.closedUntil).toHaveBeenCalledTimes(1); // before each step like the executor, asked once for the day
   expect(steps.find((s) => s.nodeId === "n_hook0001")?.text).toBe("Would send 1 value to a webhook. Nothing leaves in a test.");
 });
 

@@ -24,6 +24,13 @@ describe("redact", () => {
     ["a phone and an email", "+12125550123 ana.lima@example.com", "+12125550123 ana.lima@example.com"],
   ])("%s", (_what, value, expected) => expect(redact(value)).toBe(expected));
 
+  test("a card or SSN written in fullwidth digits, with en-dashes or hidden characters, is masked too (EN41)", () => {
+    expect(redact("card ４１１１ １１１１ １１１１ １１１１")).toBe("card [removed]");
+    expect(redact("SSN 123–45–6789")).toBe("SSN [removed]");
+    expect(redact("card 4111​1111​1111​1111")).toBe("card [removed]");
+    expect(redact(["Ｖｉｃ", "ｖｉｐ　ｃｌｉｅｎｔ"])).toEqual(["Ｖｉｃ", "ｖｉｐ　ｃｌｉｅｎｔ"]); // no number: as it was typed
+  });
+
   test("lists are redacted item by item; numbers and nulls pass as they are", () => {
     expect(redact(["vip", "card 4111 1111 1111 1111", `app.example.test/d/${T}`])).toEqual(["vip", "card [removed]", "[document link]"]);
     expect(redact(1_250_000)).toBe(1_250_000);

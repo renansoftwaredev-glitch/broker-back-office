@@ -5,6 +5,7 @@
 // ponytail: a record step's own checks (a field that exists, a deal to move) are not simulated; the run would find those when it runs.
 import type { ContentClass } from "@/lib/funding/templates";
 import type { SegmentFilter } from "@/lib/segments/schema";
+import { localDate } from "@/lib/time";
 import { actionSpec } from "./catalog";
 import { clientCopyProblem, contentCheck } from "./content";
 import { findNode, firstNodeId, nextNodeId, type WorkflowDefinition, type WorkflowNode } from "./definition";
@@ -47,6 +48,8 @@ type Next = string | null | false; // the next step, null at the end of the work
 const MINUTE = 60_000;
 const DAY = 1_440 * MINUTE;
 const MAX_VISITS = 500; // the executor pauses a run at its 500th step (LOOP_NODE_VISITS)
+const MAX_STEPS = 600; // the most a test's log keeps (workflow_test_log)
+const STEPS_PER_VISIT = 12; // the most lines one step adds: a closed day, holds, a block and its email fallback's holds
 const MAX_HOLDS = 3;
 const SMS_MAX = 1_600;
 const NO_EVENT: Record<string, string> = {
@@ -103,6 +106,18 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
   const gotos = new Map<string, number>();
   const at = (ms: number) => when(ms, lookups.zone, start);
   const canSend = lookups.canSend ?? { email: true, sms: true };
+  // closed days are whole days of the client's: asked once per day the test reaches
+  const closedDays = new Map<string, Date | null>();
+  async function closedUntil(ms: number): Promise<Date | null> {
+    let day: string;
+    try {
+      day = localDate(new Date(ms), lookups.context.client.timezone);
+    } catch {
+      day = iso(ms).slice(0, 10); // a zone the runtime does not know
+    }
+    if (!closedDays.has(day)) closedDays.set(day, await lookups.closedUntil(new Date(ms)));
+    return closedDays.get(day) ?? null;
+  }
 
   // A permanent failure, as step.ts's fail(): the step's on_fail, or its kind's default.
   function fail(node: ActionNode, spec: ActionSpec, code: string, detail: Record<string, string>, opts: { task?: boolean; channel?: "sms" | "email"; rendered?: Texts } = {}): Next {
@@ -261,6 +276,10 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
       steps.push({ nodeId, kind: "paused", reason: "LOOP_NODE_VISITS", text: "The run would pause here: it reached 500 steps." });
       return steps;
     }
+    if (steps.length > MAX_STEPS - STEPS_PER_VISIT) {
+      steps.push({ nodeId, kind: "paused", reason: "TEST_STOPPED", text: "The test stopped here: the workflow kept looping." });
+      return steps;
+    }
     const node = findNode(def, nodeId);
     if (!node) {
       steps.push({ nodeId: "", kind: "failed", reason: "INVALID_DEFINITION", text: "A step it goes to does not exist: the run would stop here." });
@@ -268,7 +287,7 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
     }
     // the workflow's closed-day pause holds every step, as in the executor
     if (def.settings.pause_on_closed_days) {
-      const closed = await lookups.closedUntil(new Date(now));
+      const closed = await closedUntil(now);
       if (closed && closed.getTime() > now) {
         steps.push({ nodeId: node.id, kind: "held", reason: "CLOSED_DAY", detail: { until: iso(closed.getTime()) }, text: `Would wait until ${at(closed.getTime())}: the business is closed that day.` });
         now = closed.getTime();

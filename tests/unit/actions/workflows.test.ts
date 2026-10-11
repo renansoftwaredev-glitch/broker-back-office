@@ -296,9 +296,16 @@ test("finding a contact's runs searches in a POST body and never puts the term i
   fake.ok("enrollments.select", [{ id: 70, contact_id: 31, status: "failed", node_id: "n_task0001", error_code: "TRANSIENT", next_run_at: null, started_at: "2026-10-11T15:00:00Z", test: false }]);
   expect(await findContactRuns({ workflow_id: 5, q: " Wendy " })).toEqual({
     ok: true,
-    data: { runs: [{ id: 70, contact_name: "Wendy Tester", status: "Failed: a short outage", node_id: "n_task0001", started_at: "2026-10-11T15:00:00Z" }] },
+    data: { runs: [{ id: 70, contact_name: "Wendy Tester", status: "Failed: a short outage", node_id: "n_task0001", started_at: "2026-10-11T15:00:00Z" }], note: null },
   });
   expect(fake.one("rpc.search_contacts").payload).toEqual({ p_client_id: 7, p_q: "Wendy", p_tag: "", p_page: 0 });
   expect(JSON.stringify(fake.calls.map((c) => c.filters))).not.toContain("Wendy");
   expect(await findContactRuns({ workflow_id: 5, q: "  " })).toMatchObject({ ok: false, fieldErrors: { q: "Type part of a name, an email or a phone number" } });
+
+  // 51 answers mean more match than the page of 50 looked at: the runs of the first 50 only, and it says so
+  fake.ok("rpc.search_contacts", Array.from({ length: 51 }, (_, i) => ({ id: i + 1, first_name: "Pat", last_name: String(i + 1), email: null, phone: null, source: null, tags: [] })));
+  fake.ok("enrollments.select", []);
+  expect(await findContactRuns({ workflow_id: 5, q: "Pat" })).toEqual({ ok: true, data: { runs: [], note: "Showing runs for the first 50 matching contacts; type more of the name." } });
+  const asked = fake.all("enrollments.select").at(-1)!.filters.find((f) => f[0] === "in") as [string, string, number[]];
+  expect(asked[2]).toHaveLength(50);
 });

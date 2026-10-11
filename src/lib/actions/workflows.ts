@@ -292,11 +292,12 @@ export async function startManualRun(input: { workflow_id: number; contact_id: n
   });
 }
 
+const SEARCH_PAGE = 50;
 type FoundRun = { id: number; contact_name: string; status: string; node_id: string | null; started_at: string };
 
 // Any member: the contacts that match the search (search_contacts, a POST, so the term never reaches an address or a log), then this
 // workflow's runs for them, newest first.
-export async function findContactRuns(input: { workflow_id: number; q: string }): Promise<ActionResult<{ runs: FoundRun[] }>> {
+export async function findContactRuns(input: { workflow_id: number; q: string }): Promise<ActionResult<{ runs: FoundRun[]; note: string | null }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(
       z.object({ workflow_id: workflowId, q: z.string().trim().min(1, "Type part of a name, an email or a phone number").max(200, "Use 200 characters or fewer") }),
@@ -308,8 +309,10 @@ export async function findContactRuns(input: { workflow_id: number; q: string })
     // code only: an error message can echo the search text
     const { data: found, error: searchError } = await supabase.rpc("search_contacts", { p_client_id: workflow.client_id, p_q: data.q, p_tag: "", p_page: 0 });
     if (searchError) throw dbFailure({ code: searchError.code }, "search the contacts");
-    const contacts = new Map((found ?? []).map((contact) => [contact.id, contact]));
-    if (contacts.size === 0) return { ok: true, data: { runs: [] } };
+    // search_contacts answers a page of 50, and one more when more match: only that page is looked at
+    const contacts = new Map((found ?? []).slice(0, SEARCH_PAGE).map((contact) => [contact.id, contact]));
+    const note = (found ?? []).length > SEARCH_PAGE ? `Showing runs for the first ${SEARCH_PAGE} matching contacts; type more of the name.` : null;
+    if (contacts.size === 0) return { ok: true, data: { runs: [], note } };
     const { data: runs, error: runError } = await supabase
       .from("enrollments")
       .select("id, contact_id, status, node_id, error_code, next_run_at, started_at, test")
@@ -326,10 +329,11 @@ export async function findContactRuns(input: { workflow_id: number; q: string })
         runs: (runs ?? []).map((run) => ({
           id: run.id,
           contact_name: contactName((run.contact_id === null ? undefined : contacts.get(run.contact_id)) ?? nobody),
-          status: run.test ? "Test run" : runStatus(run, now),
+          status: run.test ? "Test finished: nothing was sent" : runStatus(run, now),
           node_id: run.node_id,
           started_at: run.started_at,
         })),
+        note,
       },
     };
   });

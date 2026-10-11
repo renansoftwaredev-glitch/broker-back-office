@@ -16,13 +16,16 @@ import type { SafePost } from "@/lib/automation/net";
 import type { StepContext } from "@/lib/automation/step";
 import { signStandardWebhook } from "@/lib/automation/webhooks";
 import type { Json } from "@/lib/database.types";
-import { stripSensitive } from "@/lib/funding/sensitive";
+import { findSensitive, stripSensitive } from "@/lib/funding/sensitive";
+import { fold } from "@/lib/proposals/modules";
 import { STATUS_ONLY_REFUSED, type WebhookField } from "./spec";
 
 const refusal = (code: string) => new ProviderError(code, 400, false, null); // nothing was sent
 
 // Task 5's private.redact_text, the same patterns in the same order: document and proposal link tokens (with a scheme, without one, or
-// with %2F for a slash), then SSNs and card numbers (F's stripSensitive, the TypeScript twin of private.mask_sensitive).
+// with %2F for a slash), then SSNs and card numbers (F's stripSensitive, the TypeScript twin of private.mask_sensitive). The numbers are
+// looked for in the folded text (EN41, as messages are checked): fullwidth digits, en-dashes or hidden zero-width characters are the same
+// number to whoever reads it. A value with no such number goes out as it was.
 const LINKS: [RegExp, string][] = [
   [/https?:\/\/\S*\/d\/[A-Za-z0-9_-]{43}/gi, "[document link]"],
   [/https?:\/\/\S*\/p\/[A-Za-z0-9_-]{43}/gi, "[proposal link]"],
@@ -30,7 +33,11 @@ const LINKS: [RegExp, string][] = [
   [/[^\s/]*(?:\/|%2f)p(?:\/|%2f)[A-Za-z0-9_-]{43}/gi, "[proposal link]"],
 ];
 export function redact(value: Json): Json {
-  if (typeof value === "string") return stripSensitive(LINKS.reduce((text, [pattern, words]) => text.replace(pattern, words), value)).text;
+  if (typeof value === "string") {
+    const text = LINKS.reduce((out, [pattern, words]) => out.replace(pattern, words), value);
+    const folded = fold(text);
+    return findSensitive(folded) ? stripSensitive(folded).text : text;
+  }
   if (Array.isArray(value)) return value.map(redact);
   return value;
 }

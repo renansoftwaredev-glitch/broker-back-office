@@ -73,6 +73,7 @@ export const REASON_TEXT: Record<string, string> = {
   RATE_LIMIT: "the provider asked to slow down",
   UNEXPECTED: "something unexpected went wrong",
   FAILED: "the step failed",
+  TEST_STOPPED: "the workflow kept looping, so the test stopped",
   // webhooks in and out (Tasks 11, 12)
   WEBHOOK_URL_REFUSED: "the webhook address is not allowed",
   WEBHOOK_ADDRESS_REFUSED: "the webhook address points to a private network",
@@ -217,7 +218,8 @@ export function runStatus(run: { status: string; error_code: string | null; next
 export type LogEvent = { kind: string; reason_code: string | null; detail: Record<string, unknown>; node_id: string | null; created_at: string; test: boolean };
 export type LogContext = {
   stepLabel(nodeId: string): string;
-  zone: string | null; // the contact's time zone, null when unknown
+  zone: string | null; // the zone times are shown in: the contact's, else the client's (the run log passes one); null for Eastern time
+  zoneOf?: "contact" | "client"; // whose zone `zone` is (the contact's unless said)
   branchLabel?(nodeId: string, branch: number): string;
 };
 
@@ -236,9 +238,10 @@ const THEN: Record<string, string> = {
 };
 const DAY_MS = 86_400_000;
 
-// "9:00 AM Tue (contact's zone America/Chicago)": the time in the contact's zone, with the date too when it is more than 6 days after
-// `from`. With no known zone, Eastern time (the window the gate uses then).
-export function atTime(iso: unknown, zone: string | null, from?: string): string | null {
+// "9:00 AM Tue (contact's zone America/Chicago)": the time in the given zone, with the date too when it is more than 6 days after `from`.
+// The instant is the same in any zone; the run log names the contact's zone, else the client's. Given no zone at all it shows Eastern
+// time (for a contact whose zone is unknown the gate opens at the later of New York's and Los Angeles's hours, which is noon Eastern).
+export function atTime(iso: unknown, zone: string | null, from?: string, zoneOf: "contact" | "client" = "contact"): string | null {
   if (typeof iso !== "string" || Number.isNaN(Date.parse(iso))) return null;
   const at = new Date(iso);
   const timeZone = zone ?? "America/New_York";
@@ -254,7 +257,8 @@ export function atTime(iso: unknown, zone: string | null, from?: string): string
   }
   const start = from === undefined ? Number.NaN : Date.parse(from);
   const far = !Number.isNaN(start) && at.getTime() - start > 6 * DAY_MS;
-  return `${parts.hour}:${parts.minute} ${parts.dayPeriod} ${parts.weekday}${far ? `, ${parts.month} ${parts.day}` : ""} (${zone ? `contact's zone ${zone}` : "Eastern time"})`;
+  const whose = zoneOf === "client" ? "the client's zone" : "contact's zone";
+  return `${parts.hour}:${parts.minute} ${parts.dayPeriod} ${parts.weekday}${far ? `, ${parts.month} ${parts.day}` : ""} (${zone ? `${whose} ${zone}` : "Eastern time"})`;
 }
 
 const channelOf = (detail: Record<string, unknown>) => (detail.channel === "sms" || detail.channel === "email" ? detail.channel : undefined);
@@ -285,7 +289,7 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
       return channel || detail.message_id !== undefined ? `Not sure it was sent: ${why}. It will not be sent again.` : `Not sure it ran: ${why}. It will not run again.`;
     }
     case "held": {
-      const when = atTime(detail.until, typeof detail.zone === "string" ? detail.zone : ctx.zone, e.created_at);
+      const when = typeof detail.zone === "string" ? atTime(detail.until, detail.zone, e.created_at) : atTime(detail.until, ctx.zone, e.created_at, ctx.zoneOf);
       const verb = e.reason_code && SENDS_AT.has(e.reason_code) ? "sends" : "tries again";
       return `Held: ${reason}${when ? `, ${verb} ${when}` : ""}`;
     }
@@ -300,7 +304,7 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
       return `Took ${e.node_id && ctx.branchLabel ? `«${ctx.branchLabel(e.node_id, index)}»` : `branch ${index + 1}`}`;
     }
     case "waiting": {
-      const when = atTime(detail.until, ctx.zone, e.created_at);
+      const when = atTime(detail.until, ctx.zone, e.created_at, ctx.zoneOf);
       return when ? `Waiting until ${when}` : "Waiting";
     }
     case "resumed":

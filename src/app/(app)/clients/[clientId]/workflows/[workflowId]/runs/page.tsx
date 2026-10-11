@@ -73,6 +73,7 @@ export default async function RunLogPage({ params, searchParams }: PageProps<"/c
           <p className="meta">
             {data.timeline.run.status}. {data.timeline.run.reason}. Started {data.timeline.run.started}.
           </p>
+          {data.timeline.cut && <p className="meta">Showing the latest 300 lines.</p>}
           {data.timeline.lines.length === 0 ? (
             <p>Nothing has happened in this run yet.</p>
           ) : (
@@ -135,7 +136,7 @@ export default async function RunLogPage({ params, searchParams }: PageProps<"/c
               client&apos;s time zone.
             </p>
           )}
-          <RunTable rows={data.runs} canManage={data.canManage} link={href({ run: null })} />
+          <RunTable rows={data.runs} canManage={data.canManage} enabled={data.workflow.enabled} link={href({ run: null })} />
           <FindRuns workflowId={workflowId} labels={data.labels} zone={client.timezone} link={href({ run: null })} />
         </section>
       ) : (
