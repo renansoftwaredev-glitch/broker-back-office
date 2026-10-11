@@ -1,6 +1,6 @@
 export type Throttle = { take(): Promise<void> };
 
-const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+export const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 // Sliding window: at most `max` calls in any `windowMs`. take() resolves when the caller may make a request.
 // Defaults are the spec's 80 per 10 s, below GHL's burst limit of 100 per 10 s. The default clock is performance.now():

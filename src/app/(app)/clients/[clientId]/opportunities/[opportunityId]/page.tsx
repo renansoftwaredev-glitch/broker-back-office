@@ -17,7 +17,7 @@ import { EditOpportunity } from "@/components/opportunity-form";
 import { ProposalSection } from "@/components/proposal-section";
 import { StatusBadge } from "@/components/status-badge";
 import { checklistOf } from "@/lib/checklists";
-import { type AuthKind, givenGrants } from "@/lib/funding/authorizations";
+import { type AuthKind, givenGrants, isFundingPack } from "@/lib/funding/authorizations";
 import { dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
 import { programHref } from "@/lib/funding/lenders";
 import { matchLenders } from "@/lib/funding/match";
@@ -112,7 +112,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   ]);
   const deal = row(dealResult, "load the opportunity") ?? notFound();
   // The vault belongs to the funding and credit-repair packs; see the contact page.
-  const vault = client.pack_key === "funding" || client.pack_key === "credit-repair";
+  const vault = isFundingPack(client.pack_key);
   // Tradelines live on the funding pack's business credit deals (Task 14)
   const businessCredit = client.pack_key === "funding" && one(deal.pipelines)?.key === BUSINESS_CREDIT;
   // The readiness checklist of the deal's contact, on personal funding, business credit and credit repair deals (Task 15), and its business
