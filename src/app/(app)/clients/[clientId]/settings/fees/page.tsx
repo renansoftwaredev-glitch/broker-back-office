@@ -12,9 +12,9 @@ export const metadata = { title: "Fee settings" };
 // Settings with the other owner-and-admin pages (Access, Billing) because it is a setting of the client account, not a figure of the day;
 // Funding HQ stays a read-out of the numbers.
 export default async function FeeSettingsPage({ params }: PageProps<"/clients/[clientId]/settings/fees">) {
-  const client = await getClient(parseId((await params).clientId));
+  const id = parseId((await params).clientId);
+  const [client, powers] = await Promise.all([getClient(id), getClientPowers(id)]); // the powers need only the id: one round trip, not two
   if (client.pack_key !== "funding") notFound();
-  const powers = await getClientPowers(client.id);
   if (!powers.admin || !powers.money) notFound();
   const supabase = await createServerSupabase();
   const saved = row(await supabase.from("client_fee_defaults").select("fee_bp").eq("client_id", client.id).maybeSingle(), "load the client fee");

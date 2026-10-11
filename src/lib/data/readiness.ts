@@ -26,7 +26,9 @@ export async function loadReadinessFacts(
   documents: ChosenDocuments = { ready: null, missing: [] },
 ): Promise<ReadinessFacts> {
   const [dealResult, grantResult] = await Promise.all([
-    supabase.from("opportunities").select("id, created_at, custom, pipelines(key)").match({ client_id: clientId, contact_id: contactId }),
+    // each deal's tradelines and their reports ride along (one round trip, not a second read after this one); row-level security applies
+    // to the embed as it does to a read of its own
+    supabase.from("opportunities").select("id, created_at, custom, pipelines(key), tradelines(tradeline_reports(id))").match({ client_id: clientId, contact_id: contactId }),
     supabase
       .from("authorizations")
       .select("id, contact_id, kind, status, revokes_id, captured_at, scope")
@@ -35,10 +37,7 @@ export async function loadReadinessFacts(
   const deals = rows(dealResult, "load the contact's deals");
   const grants = rows(grantResult, "load the authorizations");
   const credit = deals.filter((d) => one(d.pipelines)?.key === BUSINESS_CREDIT);
-  const tradelines =
-    credit.length === 0
-      ? []
-      : rows(await supabase.from("tradelines").select("tradeline_reports(id)").eq("client_id", clientId).in("opportunity_id", credit.map((d) => d.id)), "load the tradelines");
+  const tradelines = credit.flatMap((d) => d.tradelines);
   const personal = fields(
     deals
       .filter((d) => one(d.pipelines)?.key === PERSONAL_FUNDING)

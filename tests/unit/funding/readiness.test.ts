@@ -322,19 +322,21 @@ describe("saveReadinessInputs", () => {
 
 describe("loadReadinessFacts", () => {
   beforeEach(() => fake.reset());
-  const deal = (id: number, key: string, created_at: string, custom: Record<string, unknown> = {}) => ({ id, created_at, custom, pipelines: { key } });
+  // each deal arrives with its tradelines and their reports (one embedded read, B2)
+  const deal = (id: number, key: string, created_at: string, custom: Record<string, unknown> = {}, reports: number[][] = []) =>
+    ({ id, created_at, custom, pipelines: { key }, tradelines: reports.map((ids) => ({ tradeline_reports: ids.map((r) => ({ id: r })) })) });
   const grant = (id: number, status: string, captured_at: string, scope: Record<string, unknown>, revokes_id: number | null = null) =>
     ({ id, contact_id: 5, kind: "credit_pull", status, revokes_id, captured_at, scope });
 
   test("reads the contact's deals, verified tradelines, a business bureau score, an in-force soft-pull authorization and the newest personal figures", async () => {
     fake.ok("opportunities.select", [
-      deal(1, "business_credit", "2026-09-01T00:00:00Z", { paydex: 80 }),
-      deal(2, "business_credit", "2026-09-02T00:00:00Z"),
-      deal(3, "personal_funding", "2026-09-01T00:00:00Z", { annual_income_stated: 9_000_000, monthly_debt_stated: 100_000 }),
+      deal(1, "business_credit", "2026-09-01T00:00:00Z", { paydex: 80 }, [[1], []]),
+      deal(2, "business_credit", "2026-09-02T00:00:00Z", {}, [[2, 3]]),
+      // a tradeline on a deal that is not business credit is not counted
+      deal(3, "personal_funding", "2026-09-01T00:00:00Z", { annual_income_stated: 9_000_000, monthly_debt_stated: 100_000 }, [[4]]),
       deal(4, "personal_funding", "2026-10-01T00:00:00Z", { annual_income_stated: 12_000_000, monthly_debt_stated: 300_000 }),
       deal(5, "business_funding", "2026-10-02T00:00:00Z", { annual_income_stated: 1 }),
     ]);
-    fake.ok("tradelines.select", [{ tradeline_reports: [{ id: 1 }] }, { tradeline_reports: [] }, { tradeline_reports: [{ id: 2 }, { id: 3 }] }]);
     fake.ok("authorizations.select", [grant(10, "granted", "2026-09-01T00:00:00Z", { pull_type: "soft" })]);
     const supabase = fake.client() as never;
     expect(await loadReadinessFacts(supabase, 7, 5, null)).toEqual({
@@ -347,7 +349,7 @@ describe("loadReadinessFacts", () => {
       monthlyDebtCents: 300_000,
     });
     expect(fake.one("opportunities.select").filters).toEqual(expect.arrayContaining([["match", { client_id: 7, contact_id: 5 }]]));
-    expect(fake.one("tradelines.select").filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["in", "opportunity_id", [1, 2]]]));
+    expect(fake.all("tradelines.select")).toEqual([]); // no second read: the reports came with the deals
     expect(fake.one("authorizations.select").filters).toEqual(expect.arrayContaining([["match", { client_id: 7, contact_id: 5, kind: "credit_pull" }]]));
   });
 

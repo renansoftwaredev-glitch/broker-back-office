@@ -124,44 +124,57 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const lenderDeal = client.pack_key === "funding" && LENDER_PIPELINES.includes(pipelineKey);
   // The lender sections (matching, submissions, offers, the commission) need the lender hub on the client's plan (plans spec §9.4); the fee
   // line, the documents and Mark funded stay on the funding pack (ruling PL16: without the hub it asks for no lender and keeps no commission).
-  const lenderHub = lenderDeal && (await moduleOn(clientId, "lender_hub"));
-  const [powers, team, link, tradelineRows, dealLenders] = vault
-    ? await Promise.all([
-        getClientPowers(clientId),
-        getClientTeam(clientId),
-        linkData(supabase, clientId, id, deal.contact_id),
-        businessCredit
-          ? supabase
-              .from("tradelines")
-              .select(
-                "id, vendor, type, applied_on, approved_on, limit_cents, terms, fee_cents, renewal_on, due_on, paid_on, claimed_bureaus, claim_source, tradeline_reports(id, bureau, seen_on, vault_document_id, source_note)",
-              )
-              .match({ ...mine, opportunity_id: id })
-              .order("id")
-              .then((result) => rows(result, "load the tradelines"))
-          : [],
-        lenderHub ? loadDealLenders(supabase, clientId, id, deal.contact_id) : null,
-      ])
-    : [null, [], null, [], null];
-  // Money (Task 27): fee line and commission, loaded only for holders of the money power, so nobody else's page carries any of it. The
-  // commission, its clawbacks and returns are the lender hub's; the fee line and Mark funded's starting fee stay on the funding pack.
-  const money =
-    lenderDeal && powers?.money
-      ? await Promise.all([
-          supabase.from("deal_fees").select("id, base_cents, rate_bp, amount_cents, status, invoice_ref, invoiced_on, paid_on, paid_cents").match({ ...mine, opportunity_id: id }).maybeSingle(),
-          lenderHub
-            ? supabase
-                .from("commissions")
-                .select("id, lender_id, expected_cents, due_on, late_on, received_cents, received_on, clawback_ends_on, clawed_back_cents, clawed_back_on, clawback_reason, returned_cents, returned_on, fee_reason")
-                .match({ ...mine, opportunity_id: id })
-                .maybeSingle()
+  const lenderHubP = lenderDeal ? moduleOn(clientId, "lender_hub") : Promise.resolve(false);
+  const documents = rows(vaultDocs, "load the documents");
+  const proposals = client.pack_key === "ai-agency" && canManageBilling(roles, client.agency_id);
+  const proposal = row(proposalResult, "load the proposal");
+  // The second round: each read starts as soon as what it needs is known, so the longest chain sets the time, not the sum of the steps.
+  // The deal's lenders wait only for the plan, the readiness card only for the lenders (its chosen lender), the money only for the powers.
+  const powersP = vault ? getClientPowers(clientId) : null;
+  const lendersP = vault ? lenderHubP.then((hub) => (hub ? loadDealLenders(supabase, clientId, id, deal.contact_id) : null)) : null;
+  const [lenderHub, powers, team, link, tradelineRows, dealLenders, money, readinessCard, offer] = await Promise.all([
+    lenderHubP,
+    powersP,
+    vault ? getClientTeam(clientId) : [],
+    vault ? linkData(supabase, clientId, id, deal.contact_id) : null,
+    businessCredit
+      ? supabase
+          .from("tradelines")
+          .select(
+            "id, vendor, type, applied_on, approved_on, limit_cents, terms, fee_cents, renewal_on, due_on, paid_on, claimed_bureaus, claim_source, tradeline_reports(id, bureau, seen_on, vault_document_id, source_note)",
+          )
+          .match({ ...mine, opportunity_id: id })
+          .order("id")
+          .then((result) => rows(result, "load the tradelines"))
+      : [],
+    lendersP,
+    // Money (Task 27): fee line and commission, loaded only for holders of the money power, so nobody else's page carries any of it. The
+    // commission, its clawbacks and returns are the lender hub's; the fee line and Mark funded's starting fee stay on the funding pack.
+    lenderDeal && powersP
+      ? Promise.all([powersP, lenderHubP]).then(([{ money: moneyPower }, hub]) =>
+          moneyPower
+            ? Promise.all([
+                supabase.from("deal_fees").select("id, base_cents, rate_bp, amount_cents, status, invoice_ref, invoiced_on, paid_on, paid_cents").match({ ...mine, opportunity_id: id }).maybeSingle(),
+                hub
+                  ? supabase
+                      .from("commissions")
+                      .select("id, lender_id, expected_cents, due_on, late_on, received_cents, received_on, clawback_ends_on, clawed_back_cents, clawed_back_on, clawback_reason, returned_cents, returned_on, fee_reason")
+                      .match({ ...mine, opportunity_id: id })
+                      .maybeSingle()
+                  : null,
+                hub
+                  ? supabase.from("commission_events").select("id, kind, cents, on_date, reason, commissions!inner(opportunity_id)").match({ ...mine, "commissions.opportunity_id": id }).order("id")
+                  : null,
+                supabase.from("client_fee_defaults").select("fee_bp").match(mine).maybeSingle(), // Task 36: Mark funded starts from it (FR59)
+              ])
             : null,
-          lenderHub
-            ? supabase.from("commission_events").select("id, kind, cents, on_date, reason, commissions!inner(opportunity_id)").match({ ...mine, "commissions.opportunity_id": id }).order("id")
-            : null,
-          supabase.from("client_fee_defaults").select("fee_bp").match(mine).maybeSingle(), // Task 36: Mark funded starts from it (FR59)
-        ])
-      : null;
+        )
+      : null,
+    readinessContact === null
+      ? null
+      : Promise.resolve(lendersP).then((dl) => loadReadiness(supabase, clientId, readinessContact, client.timezone, chosenLender(dl?.submissions ?? [], dl?.lenders ?? [], documents))),
+    proposals && proposal && proposal.proposal_versions.length > 0 ? loadOffer(supabase, client.agency_id) : null,
+  ]);
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const stages = rows(stageRows, "load the stages").filter((s) => s.pipeline_id === deal.pipeline_id);
   const stageNames = new Map(stages.map((s) => [s.id, s.name]));
@@ -170,7 +183,6 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const checklist = checklistOf(stage?.checklist);
   // The Tier 2 checklist stays closed until TIER2_MIN_VERIFIED of the deal's tradelines are verified on file (spec §4.3)
   const tierLock = businessCredit && stage?.key === TIER2_STAGE ? tier2Lock(verifiedCount(tradelineRows)) : null;
-  const documents = rows(vaultDocs, "load the documents");
   const fileNames = new Map(documents.map((d) => [d.id, d.file_name]));
   const tradelines: TradelineRow[] = tradelineRows.map(({ tradeline_reports, ...t }) => ({
     ...t,
@@ -237,16 +249,12 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const events = money?.[2] ? rows(money[2], "load the clawbacks and returns").map(({ id, kind, cents, on_date, reason }) => ({ id, kind, cents, on_date, reason })) : [];
   // the client fee Mark funded offers money holders, in percent: the client's default, else 10% (FR59); nobody else gets the field
   const feeDefault = money ? feePercent(row(money[3], "load the client fee")?.fee_bp ?? DEFAULT_FEE_BP) : null;
-  const readinessCard =
-    readinessContact === null ? null : await loadReadiness(supabase, clientId, readinessContact, client.timezone, chosenLender(submissions, lenders, documents));
-  const proposals = client.pack_key === "ai-agency" && canManageBilling(roles, client.agency_id);
-  const proposal = row(proposalResult, "load the proposal");
   // Once a version is sent, the deal offers to create the client on the accepted option's plan: Option A's plan from the latest sent version
   // (not the draft, which may have changed since), then Starter (Option B). A version that names no plan leaves only Starter. Names are the
   // saved ones.
   let acceptPlans: { key: PlanKey; name: string }[] = [];
   if (proposals && proposal && proposal.proposal_versions.length > 0) {
-    const { plans } = (await loadOffer(supabase, client.agency_id)) ?? DEFAULT_OFFER;
+    const { plans } = offer ?? DEFAULT_OFFER;
     acceptPlans = acceptPlanKeys(proposal.proposal_versions).map((key) => ({ key, name: plans[key].name }));
   }
   const values = {

@@ -20,8 +20,9 @@ const param = (value: string | string[] | undefined) => (Array.isArray(value) ? 
 // in Settings beside Access, where the vault grants are given, because it is the owners' and admins' area and the vault serves both packs;
 // Funding HQ's Vault alerts link here.
 export default async function VaultLogPage({ params, searchParams }: PageProps<"/clients/[clientId]/settings/vault-log">) {
-  const client = await getClient(parseId((await params).clientId));
-  if (!isFundingPack(client.pack_key) || !(await getClientPowers(client.id)).admin) notFound();
+  const id = parseId((await params).clientId);
+  const [client, powers] = await Promise.all([getClient(id), getClientPowers(id)]); // the powers need only the id: one round trip, not two
+  if (!isFundingPack(client.pack_key) || !powers.admin) notFound();
   const page = Math.min(positiveInt(param((await searchParams).page)) ?? 1, MAX_PAGE) - 1; // the address counts pages from 1
   const supabase = await createServerSupabase();
   const [entries, team] = await Promise.all([

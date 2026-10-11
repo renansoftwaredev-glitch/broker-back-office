@@ -69,27 +69,33 @@ export default async function LenderPage({ params }: PageProps<"/clients/[client
 
   // the manager and backup by name, tagged lender_contact or not any more
   const named = [lender.manager_contact_id, lender.backup_contact_id].filter((c): c is number => c !== null && !tagged.some((t) => t.id === c));
-  const others = named.length
-    ? rows(await supabase.from("contacts").select("id, first_name, last_name, email, phone").match(mine).in("id", named), "load the lender contacts")
-    : [];
+  // The untagged manager and backup, and the commission rules (only for members with money access; the database hides them from anyone
+  // else): independent, so read together.
+  const [others, rules] = await Promise.all([
+    named.length
+      ? supabase
+          .from("contacts")
+          .select("id, first_name, last_name, email, phone")
+          .match(mine)
+          .in("id", named)
+          .then((result) => rows(result, "load the lender contacts"))
+      : [],
+    powers.money
+      ? supabase
+          .from("lender_commission_rules")
+          .select("id, agreement_id, product, position, rate_bp, basis, payout_timing, payout_days, renewal_rate_bp, section_ref")
+          .match(mine)
+          .in("agreement_id", agreements.map((a) => a.id))
+          .order("id")
+          .then((result) => rows(result, "load the commission rules"))
+      : [],
+  ]);
   const contactOf = (contactId: number | null) => {
     const c = [...tagged, ...others].find((t) => t.id === contactId);
     return c ? <AppLink href={`/clients/${client.id}/contacts/${c.id}`}>{contactName(c)}</AppLink> : NOT_STATED;
   };
   // the choices: tagged contacts, and the current manager and backup even if no longer tagged, so a save does not clear them
   const contacts: ContactOption[] = [...tagged, ...others].map((c) => ({ id: c.id, name: contactName(c) }));
-
-  const rules = powers.money
-    ? rows(
-        await supabase
-          .from("lender_commission_rules")
-          .select("id, agreement_id, product, position, rate_bp, basis, payout_timing, payout_days, renewal_rate_bp, section_ref")
-          .match(mine)
-          .in("agreement_id", agreements.map((a) => a.id))
-          .order("id"),
-        "load the commission rules",
-      )
-    : [];
 
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const programName = new Map(programs.map((p) => [p.id, p.name]));
