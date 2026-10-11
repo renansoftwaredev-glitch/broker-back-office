@@ -1,6 +1,4 @@
 import { z } from "zod";
-import { parseDefinition } from "@/lib/automation/definition";
-import { publishErrors } from "@/lib/automation/publish-check";
 import { FormulaError, parseFormula } from "@/lib/proposals/formula";
 import { MODULE_KEYS } from "@/lib/proposals/modules";
 import { segmentFilterSchema } from "@/lib/segments/schema";
@@ -213,17 +211,15 @@ export function estimateRestsOnAssumption(estimate: Pick<RoiEstimate, "formula">
   return names.some((name) => (basis.get(name) ?? "assumption") === "assumption");
 }
 
-// A workflow template (engine Task 17). apply_pack installs it as a published version 1, switched off, so it must pass what a publish
-// checks: strict parsing and the publish checks. The definition is kept exactly as written; the key and name fit the workflows table.
-export const workflowTemplateSchema = z
-  .strictObject({ name: text.max(120), definition: z.unknown() })
-  .check((ctx) => {
-    const parsed = parseDefinition(ctx.value.definition, "strict");
-    const errors = parsed.ok ? publishErrors(parsed.def) : parsed.errors;
-    for (const e of errors) {
-      ctx.issues.push({ code: "custom", message: `${e.code}${e.nodeId ? ` at ${e.nodeId}` : ""}: ${e.message}`, input: ctx.value, path: ["definition"] });
-    }
-  });
+// A workflow template (engine Task 17): its shape only, so a stored pack stays readable whatever rules the engine adds later. The strict
+// parse and the publish checks run where packs are loaded from files (loadAllPacks, so seed:packs), which also fills `needs`: the
+// connections a publish of the definition needs (neededConnectors), which apply_pack turns into providers. The definition is kept
+// exactly as written; the key and name fit the workflows table.
+export const workflowTemplateSchema = z.strictObject({
+  name: text.max(120),
+  definition: z.unknown(),
+  needs: z.array(z.string().regex(/^[a-z_]+$/)).optional(),
+});
 export type WorkflowTemplate = z.infer<typeof workflowTemplateSchema>;
 // workflows_key_check in the engine tables migration
 const workflowKey = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/);

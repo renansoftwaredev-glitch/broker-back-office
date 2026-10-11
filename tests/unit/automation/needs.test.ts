@@ -90,3 +90,13 @@ test("publish names the connections the workflow needs, from the client's sendin
   expect(connectionProviders(["email_provider", "sms_provider"], { email_provider: "microsoft", sms_provider: "ghl" })).toEqual(["ghl", "microsoft"]);
   expect(connectionProviders(["webhooks"], null)).toEqual([]); // a webhook is not a connection
 });
+
+// EN63: apply_pack (supabase/migrations/*_pack_template_needs.sql) maps a template's needs by this rule in SQL. apply_pack.test.sql
+// asserts the first four cases on installed templates; a change here must change apply_pack too.
+test("the providers an installed template's version records are the ones apply_pack's twin computes", () => {
+  expect(connectionProviders(["webhooks", "email_provider"], null)).toEqual(["google"]);
+  expect(connectionProviders(["sms_provider", "email_provider"], null)).toEqual(["google", "twilio"]);
+  expect(connectionProviders(["webhooks", "email_provider"], { email_provider: "microsoft", sms_provider: "telnyx" })).toEqual(["microsoft"]);
+  expect(connectionProviders(["sms_provider", "email_provider"], { email_provider: "microsoft", sms_provider: "telnyx" })).toEqual(["microsoft", "telnyx"]);
+  expect(connectionProviders(["payment_provider", "calendar_provider", "esign_provider", "core"], null)).toEqual([]);
+});

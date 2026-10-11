@@ -1,6 +1,6 @@
 {
   "key": "plumbing",
-  "version": 1,
+  "version": 2,
   "name": "Plumbing",
   "base": "job-estimate",
   "pipelines": [

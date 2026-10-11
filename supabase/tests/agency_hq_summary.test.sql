@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(49);
+select plan(50);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -224,6 +224,13 @@ insert into private.automation_events (client_id, kind, source, external_id, pay
   from workflows w where w.name = 'c-trash';
 insert into private.automation_events (client_id, kind, source, external_id, processed_at, error_code)
   select id, 'contact.created', 'test', 'x1', now() - interval '1 hour', '23514' from clients where name = 'X';
+-- EN51 (Task 17 fix round 1): two webhook leads of C set aside an hour ago. The one whose delivery made the contact (created: true) was
+-- also meant for "Contact created", so it counts for c-lead; the one matched to a contact that existed does not (no workflow of C starts on
+-- a new lead).
+insert into private.automation_events (client_id, kind, source, external_id, payload, processed_at, error_code)
+  select c.id, 'lead.received', 'test', v.ext, jsonb_build_object('match', jsonb_build_object('source', 'webhook') || v.m), now() - interval '1 hour', '23514'
+  from clients c cross join (values ('l1', '{"created": true}'::jsonb), ('l2', '{}'::jsonb)) v (ext, m)
+  where c.name = 'C';
 
 -- The reasons workflow_problems(client) gives, as reason:workflow (or provider):count, in order.
 create function pg_temp.reasons(p_client text) returns text[] language sql as $$
@@ -292,9 +299,13 @@ set local role authenticated;
 
 select results_eq($$select name from agency_hq_summary()$$, array['C'], 'another agency sees only its own client');
 select is((select row(leads_7d, leads_week, last_lead_on)::text from agency_hq_summary() where name = 'C'), '(0,0,)', 'a client with no contacts gets zero leads and no last lead date, not nulls');
-select is((select workflow_problems from agency_hq_summary() where name = 'C'), 4, 'a visit-guard pause, a schedule that stopped, a stalled run and an event set aside in the last 24 hours count');
-select is(pg_temp.reasons('C'), array['paused:c-sched:1', 'schedule:c-sched:1', 'set_aside:c-lead:1', 'stalled:c-sched:1'],
-  'the workflow list names C''s reasons; nothing of the trashed workflow, no stalled test run');
+select is((select workflow_problems from agency_hq_summary() where name = 'C'), 5,
+  'a visit-guard pause, a schedule that stopped, a stalled run and two events set aside in the last 24 hours (a new contact, a lead that made one) count');
+select is(pg_temp.reasons('C'), array['paused:c-sched:1', 'schedule:c-sched:1', 'set_aside:c-lead:2', 'stalled:c-sched:1'],
+  'the workflow list names C''s reasons; nothing of the trashed workflow, no stalled test run, no lead matched to a contact that existed');
+select is((select array_agg(kind order by id) from workflow_set_aside_events((select id from workflows where name = 'c-lead'))),
+  array['contact.created', 'contact.created', 'lead.received'],
+  'c-lead''s run log lists its set-aside new contacts and the lead that made a contact (EN51), not the lead matched to an existing one');
 select is(pg_temp.disagree(), 0::bigint, 'every HQ count is the sum of the reasons the workflow list names (owner M2)');
 
 -- ---------------------------------------------------------------- outsider O

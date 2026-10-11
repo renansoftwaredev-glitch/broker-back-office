@@ -1,6 +1,6 @@
 {
   "key": "consult",
-  "version": 1,
+  "version": 2,
   "name": "High-ticket consult business",
   "archetype": "consult",
   "pipelines": [
@@ -62,7 +62,7 @@
     { "object": "opportunity", "key": "referral_partner", "label": "Referral partner", "type": "text", "required": false },
     { "object": "opportunity", "key": "lost_reason", "label": "Lost reason", "type": "dropdown", "options": ["Not a fit", "No response", "Chose another provider", "Price", "Not ready", "Declined by us", "Referred out"], "required": false }
   ],
-  "tags": ["new_lead", "qualified", "long_term_nurture", "past_client", "referral_partner", "review_requested", "do_not_contact"],
+  "tags": ["new_lead", "qualified", "long_term_nurture", "past_client", "referral_partner", "review_requested", "do_not_contact", "web_lead"],
   "segments": [
     { "key": "new_leads_7d", "name": "New in the last 7 days", "filter": { "all": [{ "field": "created_at", "op": "newer_than_days", "value": 7 }] } },
     { "key": "disqualified", "name": "Disqualified", "filter": { "all": [{ "field": "custom.disqualification_reason", "op": "not_empty" }] } },

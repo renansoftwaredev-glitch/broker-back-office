@@ -182,7 +182,8 @@ describe("overlaySchema", () => {
   });
 });
 
-// Engine Task 17: a template is installed as a published version, so it must pass what a publish checks.
+// Engine Task 17: the pack schema checks a template's shape only; the strict parse and publish checks run in loadAllPacks (merge.test.ts),
+// so a stored pack stays readable on the Packs pages whatever rule the engine adds later.
 describe("workflow templates", () => {
   const definition = (over: Record<string, unknown> = {}) => ({
     schema: 1,
@@ -204,19 +205,12 @@ describe("workflow templates", () => {
     expect("workflows" in packSchema.parse(pack())).toBe(false);
   });
 
-  test("a template whose definition fails the strict schema is refused with its path", () => {
-    expect(issues({ speed_to_lead: template({ triggers: [{ id: "t_lead01", kind: "lead.nope", params: {} }] }) })).toEqual([
-      { path: ["workflows", "speed_to_lead", "definition"], message: 'UNKNOWN_KIND at t_lead01: The trigger "lead.nope" is not available.' },
-    ]);
-    expect(issues({ speed_to_lead: template({ nodes: [{ id: "bad", type: "exit" }] }) })[0]?.path).toEqual(["workflows", "speed_to_lead", "definition"]);
-  });
-
-  test("a template that fails a publish check is refused with its path", () => {
-    const send = { id: "n_mail01", type: "action", kind: "send_email", params: { subject: "Hi", body: "Hi {{owner.name}}" } };
-    expect(issues({ speed_to_lead: template({ nodes: [send] }) })).toEqual([
-      { path: ["workflows", "speed_to_lead", "definition"], message: "UNKNOWN_PLACEHOLDER at n_mail01: This step uses {{owner.name}}, which is not a known value." },
-      { path: ["workflows", "speed_to_lead", "definition"], message: "PURPOSE_MISSING at n_mail01: Choose whether this message is marketing or transactional." },
-    ]);
+  test("a stored template whose definition no longer passes today's checks still reads, so its pack page stays readable", () => {
+    const later = { id: "n_mail01", type: "action", kind: "send_email", params: { subject: "Hi", body: "Hi {{owner.name}}" } };
+    expect(issues({ speed_to_lead: template({ triggers: [{ id: "t_lead01", kind: "lead.retired", params: {} }] }) })).toEqual([]);
+    expect(issues({ speed_to_lead: template({ nodes: [later] }) })).toEqual([]);
+    expect(issues({ speed_to_lead: { ...template(), needs: ["webhooks", "email_provider"] } })).toEqual([]);
+    expect(issues({ speed_to_lead: { ...template(), needs: ["Email provider"] } }).length).toBeGreaterThan(0);
   });
 
   test("a template key is one the workflows table accepts, and a name fits it", () => {

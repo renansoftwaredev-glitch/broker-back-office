@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(54);
+select plan(59);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -32,7 +32,8 @@ insert into agency_members (agency_id, user_id, role)
 insert into clients (agency_id, name, tag_options)
   select a.id, v.n, v.t::text[]
   from agencies a
-  join (values ('agency-1', 'A', '{}'), ('agency-1', 'T', '{vip,hot}'), ('agency-1', 'B', '{}'), ('agency-2', 'C', '{}'), ('agency-1', 'W', '{}')) v (an, n, t)
+  join (values ('agency-1', 'A', '{}'), ('agency-1', 'T', '{vip,hot}'), ('agency-1', 'B', '{}'), ('agency-2', 'C', '{}'), ('agency-1', 'W', '{}'),
+               ('agency-1', 'W2', '{}')) v (an, n, t)
     on v.an = a.name;
 insert into client_assignments (agency_id, client_id, user_id)
   select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'B';
@@ -86,13 +87,20 @@ insert into packs (key, version, archetype, name, definition) values
   $json$::jsonb),
   ('otherpack', 1, 'job-estimate', 'Other pack', '{}');
 
--- Workflow templates (engine Task 17). checkpack v1: speed_to_lead (a new lead) and daily_check (every day at 07:00, a schedule). v2 adds
--- tag_check and renames speed_to_lead, which a client that has it keeps as it is (ruling 19).
-create function pg_temp.template(p_name text, p_trigger jsonb, p_subject text) returns jsonb language sql as $$
-  select jsonb_build_object('name', p_name, 'definition', jsonb_build_object(
+-- Workflow templates (engine Task 17). checkpack v1: speed_to_lead (a new lead, then an email) and daily_check (every day at 07:00, a
+-- task). v2 adds tag_check (a text, then an email) and renames speed_to_lead, which a client that has it keeps as it is (ruling 19). Each
+-- template's needs are what loadAllPacks fills in (neededConnectors). W2 has sending settings: Microsoft for email, Telnyx for texts.
+create function pg_temp.template(p_name text, p_trigger jsonb, p_subject text, p_sends text[] default '{}', p_needs jsonb default '[]')
+returns jsonb language sql as $$
+  select jsonb_build_object('name', p_name, 'needs', p_needs, 'definition', jsonb_build_object(
     'schema', 1, 'triggers', jsonb_build_array(p_trigger),
     'settings', jsonb_build_object('subject', p_subject, 'reentry', 'after_end', 'stop_on_reply', false, 'pause_on_closed_days', false),
-    'goals', '[]'::jsonb, 'nodes', '[{"id": "n_task0001", "type": "action", "kind": "create_task", "params": {"title": "Look"}}]'::jsonb))
+    'goals', '[]'::jsonb,
+    'nodes', coalesce((select jsonb_agg(jsonb_build_object('id', 'n_send000' || o, 'type', 'action', 'kind', k, 'purpose', 'transactional',
+                                                           'params', case k when 'send_sms' then '{"body": "Hi"}'::jsonb
+                                                                            else '{"subject": "Hi", "body": "Hi"}'::jsonb end) order by o)
+                       from unnest(p_sends) with ordinality u (k, o)),
+                      '[{"id": "n_task0001", "type": "action", "kind": "create_task", "params": {"title": "Look"}}]'::jsonb)))
 $$;
 insert into packs (key, version, archetype, name, definition)
   select 'checkpack', v.version, 'job-estimate', 'Check pack', jsonb_build_object(
@@ -101,12 +109,16 @@ insert into packs (key, version, archetype, name, definition)
     'workflows', v.workflows)
   from (values
     (1, jsonb_build_object(
-          'speed_to_lead', pg_temp.template('Speed to lead', '{"id": "t_lead01", "kind": "lead.received", "params": {}}', 'contact'),
+          'speed_to_lead', pg_temp.template('Speed to lead', '{"id": "t_lead01", "kind": "lead.received", "params": {}}', 'contact',
+                                            '{send_email}', '["webhooks", "email_provider"]'),
           'daily_check', pg_temp.template('Daily check', '{"id": "t_daily01", "kind": "schedule", "params": {"daily_at": "07:00"}}', 'client'))),
     (2, jsonb_build_object(
-          'speed_to_lead', pg_temp.template('Speed to lead, renamed', '{"id": "t_lead01", "kind": "lead.received", "params": {}}', 'contact'),
+          'speed_to_lead', pg_temp.template('Speed to lead, renamed', '{"id": "t_lead01", "kind": "lead.received", "params": {}}', 'contact',
+                                            '{send_email}', '["webhooks", "email_provider"]'),
           'daily_check', pg_temp.template('Daily check', '{"id": "t_daily01", "kind": "schedule", "params": {"daily_at": "07:00"}}', 'client'),
-          'tag_check', pg_temp.template('Tag check', '{"id": "t_tag0001", "kind": "contact.tag_added", "params": {}}', 'contact')))) v (version, workflows);
+          'tag_check', pg_temp.template('Tag check', '{"id": "t_tag0001", "kind": "contact.tag_added", "params": {}}', 'contact',
+                                        '{send_sms,send_email}', '["sms_provider", "email_provider"]')))) v (version, workflows);
+insert into messaging_settings (client_id, email_provider, sms_provider) select id, 'microsoft', 'telnyx' from clients where name = 'W2';
 
 create temp table fx as
 select
@@ -116,7 +128,8 @@ select
   (select id from clients where name = 'T') as t,
   (select id from clients where name = 'B') as b,
   (select id from clients where name = 'C') as c,
-  (select id from clients where name = 'W') as tw;
+  (select id from clients where name = 'W') as tw,
+  (select id from clients where name = 'W2') as tw2;
 grant select on fx to authenticated;
 create temp table created (id bigint);
 grant select, insert on created to authenticated;
@@ -244,8 +257,8 @@ select is(
   (select array_agg(row(w.name, w.draft = v.definition, v.needs, v.published_by, w.trigger_kinds, w.next_fire_at is null)::text order by w.key)
    from workflows w join workflow_versions v on v.id = w.current_version_id where w.client_id = (select tw from fx)),
   array['("Daily check",t,{},11111111-1111-1111-1111-111111111111,{schedule},f)',
-        '("Speed to lead",t,{},11111111-1111-1111-1111-111111111111,{lead.received},t)'],
-  'each has the pack''s name, a draft equal to its version, no needs yet, its trigger kinds, and a next fire only for the schedule');
+        '("Speed to lead",t,{google},11111111-1111-1111-1111-111111111111,{lead.received},t)'],
+  'each has the pack''s name, a draft equal to its version, the providers a publish records (no sending settings: Google for email), its trigger kinds, and a next fire only for the schedule');
 
 -- a re-apply never adds a second copy and never renames; a newer version adds only the template the client lacks
 update workflows set name = 'Mine now' where client_id = (select tw from fx) and key = 'speed_to_lead';
@@ -260,6 +273,27 @@ select is(
 select is(
   (select count(*) from audit_log where client_id = (select tw from fx) and action = 'workflow.published' and actor_user_id = '11111111-1111-1111-1111-111111111111'),
   3::bigint, 'each installed template is audited as published, by the member who applied the pack');
+
+-- EN63: the providers come from the client's sending settings as a publish's do (connectionProviders; tests/unit/automation/needs.test.ts
+-- pins the same cases in TypeScript)
+select is(
+  (select needs from workflows w join workflow_versions v on v.id = w.current_version_id where w.client_id = (select tw from fx) and w.key = 'tag_check'),
+  array['google', 'twilio'], 'with no sending settings, email needs Google and texts need Twilio');
+select lives_ok($$select apply_pack((select tw2 from fx), 'checkpack', 2)$$, 'a client with sending settings takes the pack');
+select is(
+  (select array_agg(w.key || ':' || v.needs::text order by w.key) from workflows w join workflow_versions v on v.id = w.current_version_id
+   where w.client_id = (select tw2 from fx)),
+  array['daily_check:{}', 'speed_to_lead:{microsoft}', 'tag_check:{microsoft,telnyx}'], 'its settings name the providers: Microsoft for email, Telnyx for texts');
+
+-- switched on, a template whose needed connection stops working raises the broken-connection reason (Task 16)
+select lives_ok($$select workflow_set_enabled((select id from workflows where client_id = (select tw from fx) and key = 'speed_to_lead'), true)$$,
+  'an owner switches the installed Speed to lead on');
+reset role;
+insert into connections (client_id, provider, status) select tw, 'google', 'invalid' from fx;
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local role authenticated;
+select is((select array_agg(reason || ':' || provider) from workflow_problems((select tw from fx)) where reason = 'connection'), array['connection:google'],
+  'Google stopped working and the template that is on needs it: the workflow list and HQ name it');
 
 -- read as the superuser: members cannot call private.next_fire
 reset role;

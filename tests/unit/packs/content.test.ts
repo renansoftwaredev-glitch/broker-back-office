@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 import { actionSpec } from "@/lib/automation/catalog";
 import { clientCopyProblem, isStatusOnly } from "@/lib/automation/content";
 import { parseDefinition, walkNodes } from "@/lib/automation/definition";
+import { connectionProviders, neededConnectors } from "@/lib/automation/needs";
 import { publishErrors } from "@/lib/automation/publish-check";
 import { claimProblems } from "@/lib/funding/claims";
 import { loadAllPacks } from "@/lib/packs/load";
@@ -837,5 +838,26 @@ test("no pack's never list asks the AI to take card numbers", () => {
   for (const key of ["appointment", "b2b", "job-estimate", "membership"])
     expect(neverLines(pack(key)).filter((line) => /card number/i.test(line)), key).toEqual(["Never take card numbers; send a payment link instead"]);
   expect(neverLines(pack("visit")).filter((line) => /^Never take card numbers/.test(line))).toEqual([]);
-  for (const p of packs) expect(p.version, p.key).toBe(1); // ruling 17
+});
+
+// EN64: a published pack version never changes (seed:packs refuses an edit, and staging holds version 1). Task 17's templates, never lines
+// and web_lead tag are version 2 of every pack; version 1 is as it was before (git history at a7a3360, and any database that holds it).
+test("every pack carries Task 17's content as version 2, and every pack has the web_lead tag Speed to lead adds", () => {
+  for (const p of packs) {
+    expect(p.version, p.key).toBe(2);
+    expect(p.tags, p.key).toContain("web_lead");
+  }
+});
+
+// EN63: a template carries the connections a publish of it needs, and apply_pack turns them into providers by connectionProviders' rule.
+test("speed to lead needs a webhook and an email sender; installed with no sending settings, its version needs Google, as a publish records", () => {
+  for (const p of packs) {
+    const t = p.workflows!.speed_to_lead!;
+    const parsed = parseDefinition(t.definition, "strict");
+    if (!parsed.ok) throw new Error(`${p.key} does not parse`);
+    expect(t.needs, p.key).toEqual(neededConnectors(parsed.def));
+    expect(connectionProviders(neededConnectors(parsed.def), null), p.key).toEqual(["google"]);
+  }
+  expect(pack("hvac").workflows!.speed_to_lead!.needs).toEqual(["webhooks", "email_provider"]);
+  for (const key of ["agency_sales_checklists", "agency_onboarding_checklists"]) expect(pack("ai-agency").workflows![key]!.needs, key).toEqual([]);
 });

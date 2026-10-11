@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(36);
+select plan(37);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -156,13 +156,13 @@ select is(pg_temp.consents_of((select id from contacts where email = 'oli@exampl
 
 -- ---------------------------------------------------------------- EN51: "Contact created" also starts for a delivery that made the contact
 
--- Engine Task 17. The events so far are set aside as matched. Two workflows of A that are on: wcc starts on a new contact only; wboth on a
--- new contact or a new lead. Then three deliveries: a new lead (Ann), a lead matched to h by email, and a new contact through the endpoint
+-- Engine Task 17. The events so far are set aside as matched. Three workflows of A that are on: wcc starts on a new contact only; wboth on a
+-- new contact or a new lead; wqueue too, with re-entry "queue" (a second match of the same event would leave a pending start). Then three deliveries: a new lead (Ann), a lead matched to h by email, and a new contact through the endpoint
 -- that is not a lead source (Ord). One event each, matched once.
 update private.automation_events set processed_at = now() where processed_at is null;
-create function pg_temp.wf(p_name text, p_triggers jsonb) returns bigint language plpgsql as $$
+create function pg_temp.wf(p_name text, p_triggers jsonb, p_settings jsonb default '{}') returns bigint language plpgsql as $$
 declare
-  v_def jsonb := jsonb_build_object('schema', 1, 'triggers', p_triggers, 'settings', '{}'::jsonb, 'goals', '[]'::jsonb,
+  v_def jsonb := jsonb_build_object('schema', 1, 'triggers', p_triggers, 'settings', p_settings, 'goals', '[]'::jsonb,
                                     'nodes', '[{"id": "n_tag0001", "type": "action", "kind": "add_tag", "params": {"tag": "seen"}}]'::jsonb);
   v_w bigint;
 begin
@@ -176,6 +176,8 @@ end $$;
 do $$ begin
   perform pg_temp.wf('wcc', '[{"id": "t_created1", "kind": "contact.created", "params": {}}]');
   perform pg_temp.wf('wboth', '[{"id": "t_created1", "kind": "contact.created", "params": {}}, {"id": "t_lead0001", "kind": "lead.received", "params": {}}]');
+  perform pg_temp.wf('wqueue', '[{"id": "t_created1", "kind": "contact.created", "params": {}}, {"id": "t_lead0001", "kind": "lead.received", "params": {}}]',
+                     '{"reentry": "queue"}');
 end $$;
 set local role service_role;
 do $$ begin
@@ -200,6 +202,9 @@ select is((select pg_temp.runs('wboth') || array[count(*)::text] from enrollment
            where w.name = 'wboth' and h.kind = 'blocked'),
   array['Ann:t_created1', 'h:t_lead0001', 'Ord:t_created1', '0'],
   'a workflow that starts on a new contact or a new lead starts once for the one event, by its first trigger that matches; nothing is refused');
+select is((select array_agg(k.first_name || ':' || r.reentry_pending order by k.first_name)
+           from enrollments r join workflows w on w.id = r.workflow_id join contacts k on k.id = r.contact_id where w.name = 'wqueue'),
+  array['Ann:false', 'h:false', 'Ord:false'], 'in "queue" mode too: one run per delivery, and no pending second start from the same event');
 
 -- ---------------------------------------------------------------- not a lead source; refusals
 

@@ -1,6 +1,6 @@
 {
   "key": "funding",
-  "version": 1,
+  "version": 2,
   "name": "Funding brokerage",
   "base": "b2b",
   "internal": true,

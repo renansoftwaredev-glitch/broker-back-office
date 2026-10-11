@@ -292,7 +292,7 @@ test.describe.serial("client settings and packs", () => {
     await axe(page);
 
     await hvac.getByRole("link", { name: "View setup of HVAC" }).click();
-    await expect(page).toHaveURL(/\/packs\/hvac\/1$/);
+    await expect(page).toHaveURL(/\/packs\/hvac\/2$/);
     await expect(page.getByRole("heading", { level: 1, name: "HVAC setup" })).toBeVisible();
     await expect(page.getByText("Based on: Job / estimate business")).toBeVisible();
     for (const section of ["Pipelines", "Fields", "Tags", "Saved lists", "Things to keep in mind"]) {
@@ -329,7 +329,7 @@ test.describe.serial("client settings and packs", () => {
     await expect(card("HVAC")).not.toContainText(INTERNAL_PACK_LABEL);
     await expect(card("HVAC").getByRole("link", { name: "Use this setup of HVAC" })).toBeVisible();
 
-    await page.goto("/packs/funding/1");
+    await page.goto("/packs/funding/2");
     await expect(page.getByRole("heading", { level: 1, name: "Funding brokerage setup" })).toBeVisible();
     await expect(page.getByText(INTERNAL_PACK_LABEL, { exact: true })).toBeVisible();
     await expect(page.getByText(`${PACK_HELP.page} ${PACK_HELP.internal}`, { exact: true })).toBeVisible();
@@ -349,11 +349,11 @@ test.describe.serial("client settings and packs", () => {
 
   test("the AI agency setup in plain words: header, summary, pipeline flows, field groups and how to use each part", async ({ page }) => {
     const pack = loadAllPacks().find((p) => p.key === "ai-agency")!;
-    await open(page, "/packs/ai-agency/1");
+    await open(page, "/packs/ai-agency/2");
     await expect(page.getByRole("heading", { level: 1, name: "AI agency setup" })).toBeVisible();
     await expect(page.getByText(PACK_HELP.page)).toBeVisible();
     await expect(page.getByText("Based on: B2B services and coaching")).toBeVisible();
-    await expect(page.getByText(/^Version 1 · Published [A-Z][a-z]{2} \d{1,2}, \d{4}$/)).toBeVisible();
+    await expect(page.getByText(/^Version 2 · Published [A-Z][a-z]{2} \d{1,2}, \d{4}$/)).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Versions" })).toHaveCount(0); // one version: no switcher
     await expect(page.getByText("ai-agency", { exact: true })).toHaveCount(0); // no key row
 
@@ -417,7 +417,7 @@ test.describe.serial("client settings and packs", () => {
       await expect(page.getByRole("heading", { level: 2, name: "AI agency", exact: true })).toBeVisible();
       await expect(page.getByRole("link", { name: /^View setup/ }).first()).toBeVisible();
       await expect(page.getByRole("link", { name: /Use this setup/ })).toHaveCount(0);
-      await page.goto("/packs/ai-agency/1");
+      await page.goto("/packs/ai-agency/2");
       await expect(page.getByRole("heading", { level: 1, name: "AI agency setup" })).toBeVisible();
       await expect(page.getByRole("link", { name: /Use this setup/ })).toHaveCount(0);
     } finally {

@@ -1,6 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { parseDefinition } from "@/lib/automation/definition";
+import { neededConnectors } from "@/lib/automation/needs";
+import { publishErrors } from "@/lib/automation/publish-check";
 import { mergePack } from "./merge";
 import { overlaySchema, packSchema, type PackDefinition, type WorkflowTemplate, workflowTemplatesSchema } from "./schema";
 
@@ -20,6 +23,24 @@ function withShared(raw: unknown, shared: Record<string, WorkflowTemplate>): unk
   const own = (raw as { workflows?: unknown }).workflows;
   if (own !== undefined && (typeof own !== "object" || own === null || Array.isArray(own))) return raw;
   return { ...raw, workflows: { ...shared, ...own } };
+}
+
+// Engine Task 17: apply_pack installs every template as a published version 1, so each must pass what a publish checks (the strict parse,
+// then the publish checks), reported at workflows.<key>.definition. Each gets `needs`, computed as a publish computes them
+// (neededConnectors), never written by hand; apply_pack turns them into the client's providers as connectionProviders does (EN63).
+function checkTemplates(pack: PackDefinition): PackDefinition {
+  if (!pack.workflows) return pack;
+  const problems: string[] = [];
+  const workflows = Object.fromEntries(
+    Object.entries(pack.workflows).map(([key, template]) => {
+      const parsed = parseDefinition(template.definition, "strict");
+      const errors = parsed.ok ? publishErrors(parsed.def) : parsed.errors;
+      for (const e of errors) problems.push(`workflows.${key}.definition: ${e.code}${e.nodeId ? ` at ${e.nodeId}` : ""}: ${e.message}`);
+      return [key, { ...template, needs: parsed.ok ? neededConnectors(parsed.def) : [] }];
+    }),
+  );
+  if (problems.length) throw new Error(problems.join("\n"));
+  return { ...pack, workflows };
 }
 
 // Reads packs/base/*.json and packs/overlays/*.json; returns the bases followed by each overlay merged onto its base.
@@ -51,7 +72,7 @@ export function loadAllPacks(rootDir: string = join(process.cwd(), "packs")): Pa
   for (const name of jsonFiles(join(rootDir, "base"))) {
     const file = join("base", name);
     try {
-      const pack = packSchema.parse(withShared(read(join(rootDir, file)), shared));
+      const pack = checkTemplates(packSchema.parse(withShared(read(join(rootDir, file)), shared)));
       if (pack.key !== pack.archetype) throw new Error(`base pack key "${pack.key}" must equal its archetype "${pack.archetype}"`);
       bases.set(pack.key, pack);
       add(pack);
@@ -67,7 +88,7 @@ export function loadAllPacks(rootDir: string = join(process.cwd(), "packs")): Pa
       if (bases.has(overlay.key)) throw new Error(`overlay key "${overlay.key}" is already a base key`);
       const base = bases.get(overlay.base);
       if (!base) throw new Error(`unknown base "${overlay.base}"`);
-      add(mergePack(base, overlay));
+      add(checkTemplates(mergePack(base, overlay)));
     } catch (e) {
       fail(file, e);
     }

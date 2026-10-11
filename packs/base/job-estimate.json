@@ -1,6 +1,6 @@
 {
   "key": "job-estimate",
-  "version": 1,
+  "version": 2,
   "name": "Job / estimate business",
   "archetype": "job-estimate",
   "pipelines": [
@@ -42,7 +42,7 @@
     { "object": "opportunity", "key": "estimate_sent_date", "label": "Estimate sent on", "type": "date", "required": false },
     { "object": "opportunity", "key": "lost_reason", "label": "Lost reason", "type": "dropdown", "options": ["Price", "Timing", "Went with competitor", "Financing declined", "No response"], "required": false }
   ],
-  "tags": ["new_lead", "estimate_sent", "repeat_customer", "referral", "review_requested", "reviewed", "do_not_contact"],
+  "tags": ["new_lead", "estimate_sent", "repeat_customer", "referral", "review_requested", "reviewed", "do_not_contact", "web_lead"],
   "segments": [
     { "key": "new_leads_7d", "name": "New in the last 7 days", "filter": { "all": [{ "field": "created_at", "op": "newer_than_days", "value": 7 }] } },
     { "key": "past_customers_12_months", "name": "Past customers 12+ months", "filter": { "all": [{ "field": "custom.last_service_date", "op": "older_than_days", "value": 365 }] } },

@@ -1,6 +1,6 @@
 {
   "key": "b2b",
-  "version": 1,
+  "version": 2,
   "name": "B2B services and coaching",
   "archetype": "b2b",
   "pipelines": [
@@ -59,7 +59,7 @@
     { "object": "opportunity", "key": "monthly_recurring_revenue", "label": "Monthly recurring revenue", "type": "money", "required": false },
     { "object": "opportunity", "key": "deposit_paid", "label": "Deposit / setup fee paid", "type": "boolean", "required": false }
   ],
-  "tags": ["lead", "prospect", "client", "past_client", "referral_partner", "outbound_prospect", "webinar_attendee", "do_not_contact"],
+  "tags": ["lead", "prospect", "client", "past_client", "referral_partner", "outbound_prospect", "webinar_attendee", "do_not_contact", "web_lead"],
   "segments": [
     { "key": "new_leads_7d", "name": "New in the last 7 days", "filter": { "all": [{ "field": "created_at", "op": "newer_than_days", "value": 7 }] } },
     { "key": "referred_leads", "name": "Referred leads", "filter": { "all": [{ "field": "custom.referral_source", "op": "not_empty" }] } },

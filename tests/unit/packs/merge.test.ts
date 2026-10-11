@@ -2,6 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
+import { parseDefinition } from "@/lib/automation/definition";
+import { neededConnectors } from "@/lib/automation/needs";
 import { loadAllPacks } from "@/lib/packs/load";
 import { mergePack } from "@/lib/packs/merge";
 import type { PackDefinition, PackOverlay, RoiBlock } from "@/lib/packs/schema";
@@ -212,6 +214,45 @@ describe("loadAllPacks", () => {
   test("an invalid shared template file is reported by name", () => {
     const root = makeRoot({ "shared/workflows.json": { Greet: template("Greet") }, "base/job-estimate.json": base });
     expect(() => loadAllPacks(root)).toThrow(/shared[\\/]workflows\.json/);
+  });
+
+  // apply_pack installs every template as a published version, so loading (and so seed:packs) refuses one a publish would refuse
+  const withNodes = (name: string, over: Record<string, unknown>) => ({ ...template(name), definition: { ...template(name).definition, ...over } });
+  test("a template that fails the strict parse is refused with its path, in a base or an overlay", () => {
+    const root = makeRoot({
+      "base/job-estimate.json": { ...base, workflows: { greet: withNodes("Greet", { triggers: [{ id: "t_lead0001", kind: "lead.nope", params: {} }] }) } },
+      "base/visit.json": visit,
+      "overlays/dental.json": ov({ key: "dental", name: "Dental", base: "visit", workflows: { bad: withNodes("Bad", { nodes: [{ id: "bad", type: "exit" }] }) } }),
+    });
+    expect.assertions(2);
+    try {
+      loadAllPacks(root);
+    } catch (e) {
+      const msg = (e as Error).message;
+      expect(msg).toMatch(/base[\\/]job-estimate\.json: workflows\.greet\.definition: UNKNOWN_KIND at t_lead0001: The trigger "lead\.nope" is not available\./);
+      expect(msg).toMatch(/overlays[\\/]dental\.json: workflows\.bad\.definition: INVALID_STRUCTURE/);
+    }
+  });
+
+  test("a template that fails a publish check is refused with its path", () => {
+    const send = { id: "n_mail0001", type: "action", kind: "send_email", params: { subject: "Hi", body: "Hi {{owner.name}}" } };
+    const root = makeRoot({ "base/job-estimate.json": { ...base, workflows: { greet: withNodes("Greet", { nodes: [send] }) } } });
+    expect(() => loadAllPacks(root)).toThrow(
+      /workflows\.greet\.definition: UNKNOWN_PLACEHOLDER at n_mail0001: This step uses \{\{owner\.name\}\}, which is not a known value\.\nworkflows\.greet\.definition: PURPOSE_MISSING at n_mail0001/,
+    );
+  });
+
+  test("each template carries the connections a publish of it needs (neededConnectors), whatever the file says", () => {
+    const lead = withNodes("Lead", {
+      triggers: [{ id: "t_lead0001", kind: "lead.received", params: {} }],
+      nodes: [{ id: "n_mail0001", type: "action", kind: "send_email", purpose: "transactional", params: { subject: "Hi", body: "Thanks" } }],
+    });
+    const root = makeRoot({ "base/job-estimate.json": { ...base, workflows: { lead: { ...lead, needs: ["sms_provider"] }, plain: template("Plain") } } });
+    const loaded = loadAllPacks(root)[0]!.workflows!;
+    expect(loaded.lead!.needs).toEqual(["webhooks", "email_provider"]);
+    expect(loaded.plain!.needs).toEqual([]);
+    const parsed = parseDefinition(lead.definition, "strict");
+    expect(parsed.ok && neededConnectors(parsed.def)).toEqual(loaded.lead!.needs);
   });
 
   test("returns [] when the packs directories do not exist", () => {

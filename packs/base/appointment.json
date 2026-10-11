@@ -1,6 +1,6 @@
 {
   "key": "appointment",
-  "version": 1,
+  "version": 2,
   "name": "Appointment-based business",
   "archetype": "appointment",
   "pipelines": [
@@ -61,7 +61,7 @@
     { "object": "opportunity", "key": "financing", "label": "Financing", "type": "dropdown", "options": ["Not offered", "Applied", "Approved", "Declined", "Paid in full"], "required": false },
     { "object": "opportunity", "key": "lost_reason", "label": "Objection / lost reason", "type": "dropdown", "options": ["Price", "Timing", "Insurance", "Went elsewhere", "No response", "Other"], "required": false }
   ],
-  "tags": ["new_lead", "vip", "referral", "no_show_risk", "recall_due", "review_requested", "reviewed", "do_not_contact"],
+  "tags": ["new_lead", "vip", "referral", "no_show_risk", "recall_due", "review_requested", "reviewed", "do_not_contact", "web_lead"],
   "segments": [
     { "key": "new_leads_7d", "name": "New in the last 7 days", "filter": { "all": [{ "field": "created_at", "op": "newer_than_days", "value": 7 }] } },
     { "key": "overdue_6_months", "name": "Last visit 6+ months ago", "filter": { "all": [{ "field": "custom.last_visit_date", "op": "older_than_days", "value": 180 }] } },

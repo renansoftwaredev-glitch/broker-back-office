@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
 import {
-  addContact, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, matchEvents, seedFailedRuns, seedStepResults, seedWorkflowRuns, tagContact,
+  addContact, createClientAsAdmin, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, matchEvents, seedFailedRuns, seedStepResults, seedWorkflowRuns, tagContact,
 } from "./users";
 
 // The Workflows list and builder (engine Task 13). This spec's own owner and staff member (each with a TOTP factor of their own) join the
@@ -72,6 +72,22 @@ test.describe.serial("workflows", () => {
       "Add the business phone in Settings → Locations",
     ]);
     await expect(page.getByRole("region", { name: "Workflow problems" })).toHaveCount(0);
+  });
+
+  // Task 17 fix round 1: a client on no pack has no templates, so its list is empty and says so.
+  test("a client with no workflows says so", async ({ page }) => {
+    const bare = `${CLIENT} bare`;
+    await deleteClientsNamed(bare);
+    const bareId = await createClientAsAdmin(bare);
+    try {
+      await loginWithMfa(page, owner);
+      await open(page, `/clients/${bareId}/workflows`);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
+      await expect(page.getByText("No workflows yet")).toBeVisible();
+      await expect(page.getByRole("table")).toHaveCount(0);
+    } finally {
+      await deleteClientsNamed(bare);
+    }
   });
 
   test("an owner creates a workflow, adds two steps, and the draft saves itself", async ({ page }) => {
