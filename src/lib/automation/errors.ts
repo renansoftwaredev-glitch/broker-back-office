@@ -39,7 +39,8 @@ export const AUTH_WAIT_MS = 72 * 3_600_000;
 export const GATE_ERROR_HOLD_MS = 15 * 60_000;
 
 // An outcome we cannot tell (a 5xx, a timeout, a thrown error) is `unknown` for a send (at_most_once): sending again could double it.
-// Every other delivery is safe to repeat, so it is `transient`, except a webhook that left and got no answer (below).
+// Every other delivery is safe to repeat, so it is `transient`: an outbound webhook (same_id_resend) goes again with its same webhook-id,
+// which a Standard Webhooks receiver dedupes on, after a 5xx, a timeout or a reset alike (spec 4.3 and 4.5; EN53).
 export function classify(error: unknown, delivery: Delivery): FailureClass {
   const unclear = delivery === "at_most_once" ? "unknown" : "transient";
   if (!(error instanceof ProviderError)) return unclear;
@@ -50,10 +51,6 @@ export function classify(error: unknown, delivery: Delivery): FailureClass {
   // a 3xx too: a redirect is never followed (webhooks) and fetch follows the rest itself, so one that gets here repeats on a retry
   if (error.status !== null && error.status >= 300 && error.status < 500) return "permanent";
   if (!error.reached) return "transient";
-  // An outbound webhook that left and got no answer (a timeout, a reset) may have been taken: recorded unknown, never sent again on its
-  // own. It goes again, with its same webhook-id, only when the receiver answered that it failed (5xx) or a crash lost the outcome (spec
-  // 4.3; Task 12 carry 1).
-  if (error.status === null && delivery === "same_id_resend") return "unknown";
   return unclear;
 }
 

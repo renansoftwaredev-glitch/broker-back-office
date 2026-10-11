@@ -533,11 +533,24 @@ async function runExecutor(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   try {
     out = ctx.demo ? { status: "done", providerRef: "demo" } : await executor(ctx, node, stepKey(ctx.run));
   } catch (error) {
-    return providerFailed(ctx, node, spec, stepRunId, spec.connector, error);
+    return providerFailed(ctx, node, spec, stepRunId, spec.connector, executorFailure(error));
   }
   // EN10: a status-only client's run keeps no values from an outside step (amounts and pay links stay out of run vars)
   const vars = out.vars && !ctx.statusOnly ? { vars: out.vars } : {};
   await finish(ctx, stepRunId, "done", out.providerRef ?? null, null, { node_id: nextNodeId(ctx.def, node.id), ...vars });
+}
+
+// An executor's own database read (an endpoint, a secret, a record) that failed follows EN43 like a step function's: a broken schema or
+// function stalls loudly (up: the step stays begun, the lease runs out, nothing is marked); contention and resources retry on the ladder;
+// anything else is the database refusing the step, a permanent failure. The code is DB_<SQLSTATE>, so the history and logs show it. An
+// executor reads before it sends (send.ts records its status without throwing), so nothing was reached.
+function executorFailure(error: unknown): unknown {
+  if (!(error instanceof DbError)) return error;
+  const state = sqlState(error);
+  if (!state) return new ProviderError(failureCode(error), null, false, null);
+  const kind = verdict(state);
+  if (kind === "stall") throw error;
+  return new ProviderError(`DB_${state}`, kind === "permanent" ? 400 : null, false, null);
 }
 
 // A provider's failure by class (spec 4.5). Only the code is kept or logged.

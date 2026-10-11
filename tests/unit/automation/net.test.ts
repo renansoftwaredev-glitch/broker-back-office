@@ -20,12 +20,14 @@ function fakeDns(addresses: Address[], error?: NodeJS.ErrnoException) {
   });
 }
 
-// An https.request that records each call and then does `answer`. `connect` asks options.lookup as Node does for a hostname (all: true)
-// and keeps the addresses the socket would connect to; a lookup error becomes the request's error.
+// An https.request that records each call and then does `answer`. Its socket is handed over at once ('socket'), as Node does. `connect`
+// asks options.lookup as Node does for a hostname (all: true), keeps the addresses the socket would connect to, then finishes the TLS
+// handshake ('secureConnect'); a lookup error becomes the request's error.
 function fakeRequest(answer: Answer) {
   const calls: { options: https.RequestOptions; body: string; connectedTo: Address[] }[] = [];
   const request = vi.fn((options: https.RequestOptions, onResponse: (res: Readable) => void) => {
     const req = new EventEmitter() as FakeReq;
+    const socket = new EventEmitter();
     req.destroyed = false;
     req.destroy = () => void (req.destroyed = true);
     const call = { options, body: "", connectedTo: [] as Address[] };
@@ -33,14 +35,21 @@ function fakeRequest(answer: Answer) {
     req.end = (body = "") => {
       call.body += body;
       const connect = (then: () => void) => {
-        if (!options.lookup) return then(); // an IP literal: Node calls no lookup
+        const handshake = () => {
+          socket.emit("secureConnect");
+          then();
+        };
+        if (!options.lookup) return handshake(); // an IP literal: Node calls no lookup
         options.lookup(String(options.hostname), { all: true }, (error, addresses) => {
           if (error) return void req.emit("error", error);
           call.connectedTo = addresses as Address[];
-          then();
+          handshake();
         });
       };
-      process.nextTick(() => answer({ req, options, respond: onResponse, connect }));
+      process.nextTick(() => {
+        req.emit("socket", socket);
+        answer({ req, options, respond: onResponse, connect });
+      });
     };
     return req;
   });
@@ -81,11 +90,15 @@ describe("isBlockedAddress", () => {
 
   test.each([
     "192.0.0.8", "192.0.2.1", "198.18.0.1", "198.19.255.255", "198.51.100.7", "203.0.113.9", "100::1", "::7f00:1", "0:0:0:0:0:ffff:7f00:1", "::FFFF:A9FE:A9FE", "fe80::1%eth0", "", "1.2.3",
+    "64:ff9b:1::a00:1", "64:ff9b:1:ffff::1", "2002:7f00:1::1", "2002:c0a8:101::1", "2002::",
   ])("the other reserved ranges and forms are refused too: %s", (ip) => expect(isBlockedAddress(ip)).toBe(true));
 
-  test("a mapped public address is the public address", () => {
+  test("a mapped public address is the public address; next to the blocked prefixes the internet is open", () => {
     expect(isBlockedAddress("::ffff:8.8.8.8")).toBe(false);
     expect(isBlockedAddress("::ffff:808:808")).toBe(false);
+    expect(isBlockedAddress("64:ff9b:2::1")).toBe(false); // outside RFC 8215's /48
+    expect(isBlockedAddress("2003::1")).toBe(false); // past 6to4's /16
+    expect(isBlockedAddress("2001:4860:4860::8888")).toBe(false);
   });
 });
 
@@ -214,7 +227,43 @@ describe("createSafePost", () => {
     const { request } = fakeRequest(({ connect }) => connect(() => {}));
     const outcome = createSafePost({ lookup: lookup as never, request, timeoutMs: 500 })("https://hooks.example.com/x", "{}", HEADERS).catch((e: unknown) => e);
     await vi.advanceTimersByTimeAsync(500);
-    expect(await outcome).toMatchObject({ code: "WEBHOOK_TIMEOUT" });
+    expect(await outcome).toMatchObject({ code: "WEBHOOK_TIMEOUT", reached: false }); // no connection, so nothing left
+  });
+
+  test("an answer beats the timer: a body that never ends keeps its status", async () => {
+    vi.useFakeTimers();
+    let endless: Readable | undefined;
+    const { request } = fakeRequest(({ connect, respond }) =>
+      connect(() => {
+        endless = Object.assign(new Readable({ read() {} }), { statusCode: 200, headers: {} }); // headers sent, then nothing
+        respond(endless);
+      }),
+    );
+    const outcome = createSafePost({ lookup: fakeDns(PUBLIC) as never, request })("https://hooks.example.com/x", "{}", HEADERS).then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error }),
+    );
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await outcome).toEqual({ value: { status: 200, retryAfterMs: null } });
+    expect(endless?.destroyed).toBe(true);
+  });
+
+  test("a request Node refuses to build is refused for good, with nothing sent", async () => {
+    const request = vi.fn(() => {
+      throw Object.assign(new TypeError('Invalid character in header content ["webhook-id"]'), { code: "ERR_INVALID_CHAR" });
+    });
+    const post = createSafePost({ lookup: fakeDns(PUBLIC) as never, request: request as never });
+    const error = await post("https://hooks.example.com/x", "{}", { "webhook-id": "line\r\nX-Injected: 1" }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ProviderError);
+    expect(error).toMatchObject({ code: "WEBHOOK_REQUEST_INVALID", status: 400, reached: false, message: "WEBHOOK_REQUEST_INVALID" });
+  });
+
+  test("a failure before the TLS handshake finished was never reached", async () => {
+    const tls = fakeRequest(({ req }) => void req.emit("error", Object.assign(new Error("certificate has expired"), { code: "CERT_HAS_EXPIRED" })));
+    await expect(createSafePost({ lookup: fakeDns(PUBLIC) as never, request: tls.request })("https://hooks.example.com/x", "{}", HEADERS)).rejects.toMatchObject({
+      code: "WEBHOOK_NETWORK",
+      reached: false,
+    });
   });
 
   test("a host that does not resolve was never reached; a reset after connecting was", async () => {

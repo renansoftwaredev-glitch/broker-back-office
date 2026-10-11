@@ -3,11 +3,13 @@
 // delivery's time and status on the endpoint. Posts go to a fake (deps.post) except in the SSRF test, which runs the real guard against an
 // address it refuses before any lookup or socket. Nothing here reaches the network.
 import dns from "node:dns";
+import { EventEmitter } from "node:events";
 import https from "node:https";
+import { Readable } from "node:stream";
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { ProviderError } from "@/lib/automation/errors";
-import type { SafePost } from "@/lib/automation/net";
+import { createSafePost, type SafePost } from "@/lib/automation/net";
 import { verifyStandardWebhook } from "@/lib/automation/webhooks";
 import type { WebhookField } from "@/lib/connectors/webhooks/spec";
 import type { Json, TablesInsert } from "@/lib/database.types";
@@ -266,19 +268,52 @@ test("an SSRF target is refused and the run follows on_fail", async () => {
   expect(lookup).not.toHaveBeenCalled();
 });
 
-test("a webhook that got no answer is recorded unknown and never sent again", async () => {
+test("a webhook that got no answer goes again with the same webhook-id (EN53)", async () => {
   const c = await client("Timeout");
   const target = await endpoint(c.id);
   const { workflowId } = await publishWorkflow(fx, c, flow([hook(target.id, ["contact.first_name"]), tag("n_tag00001", "after")]));
   await contact(c.id);
-  const { post, posted } = fakePost(new ProviderError("WEBHOOK_TIMEOUT", null, true, null));
-  await tick({ post });
-  const run = await runOf(workflowId);
-  expect(run.status).toBe("completed"); // the run goes on
-  expect((await stepRuns(run.id)).find((s) => s.node_id === HOOK)).toMatchObject({ status: "unknown", error_code: "WEBHOOK_TIMEOUT" });
-  expect((await endpointRow(target.id)).last_status).toBe(0);
-  await tick({ post });
-  expect(posted).toHaveLength(1);
+  let answer: number | Error = new ProviderError("WEBHOOK_TIMEOUT", null, true, null);
+  const { post, posted } = fakePost(() => answer);
+  await tick({ post, random: () => 0 });
+  let run = await runOf(workflowId);
+  expect([run.status, run.error_code, run.attempt]).toEqual(["active", "TRANSIENT", 1]); // on the retry ladder
+  expect((await endpointRow(target.id)).last_status).toBe(0); // no answer came
+
+  answer = 200;
+  await makeDue(run.id);
+  await tick({ post, random: () => 0 });
+  run = await runOf(workflowId);
+  expect(run.status).toBe("completed");
+  expect(posted).toHaveLength(2);
+  expect(posted[1]!.headers["webhook-id"]).toBe(posted[0]!.headers["webhook-id"]); // the receiver drops it if the first one did arrive
+  expect((await stepRuns(run.id)).filter((s) => s.node_id === HOOK).map((s) => s.status)).toEqual(["done"]);
+  expect((await endpointRow(target.id)).last_status).toBe(200);
+});
+
+test("an answer whose body never ends still counts, and the endpoint keeps its real status", async () => {
+  const c = await client("Endless body");
+  const target = await endpoint(c.id);
+  const { workflowId } = await publishWorkflow(fx, c, flow([hook(target.id, ["contact.first_name"])]));
+  await contact(c.id);
+  // The real guard over a fake network: the host resolves to a public address, and the receiver sends 200, then never ends its body.
+  const lookup = ((_host: string, _options: unknown, callback: (error: null, addresses: { address: string; family: number }[]) => void) =>
+    callback(null, [{ address: "93.184.216.34", family: 4 }])) as never;
+  let endless: Readable | undefined;
+  const request = ((options: https.RequestOptions, onResponse: (res: Readable) => void) =>
+    Object.assign(new EventEmitter(), {
+      destroy() {},
+      end() {
+        options.lookup!(String(options.hostname), { all: true }, () => {
+          endless = Object.assign(new Readable({ read() {} }), { statusCode: 200, headers: {} });
+          onResponse(endless);
+        });
+      },
+    })) as never;
+  await tick({ post: createSafePost({ lookup, request, timeoutMs: 200 }) });
+  expect((await runOf(workflowId)).status).toBe("completed");
+  expect((await endpointRow(target.id)).last_status).toBe(200);
+  expect(endless?.destroyed).toBe(true);
 });
 
 test("a 401 or a redirect fails the step at once; a 429 waits for Retry-After", async () => {

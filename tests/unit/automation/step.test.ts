@@ -7,7 +7,7 @@ vi.mock("server-only", () => ({}));
 
 import { ACTIONS } from "@/lib/automation/catalog";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
-import { ProviderError } from "@/lib/automation/errors";
+import { DbError, ProviderError } from "@/lib/automation/errors";
 import { EXECUTORS } from "@/lib/automation/executors";
 import { defineAction } from "@/lib/automation/registry";
 import { failRun, runStep, type StepContext } from "@/lib/automation/step";
@@ -38,6 +38,7 @@ function stub(answers: Record<string, (args: Record<string, unknown>, n: number)
     const filters: Record<string, unknown> = {};
     const data = () => {
       if (table === "contacts") return { first_name: "Ana" };
+      if (table === "webhook_endpoints") return { id: 5, direction: "out", url: "https://hooks.example.test/in", enabled: true };
       if (table !== "step_runs" || !stepRow) return null;
       return stepRow.visit_no === undefined || filters.visit_no === stepRow.visit_no ? stepRow : null;
     };
@@ -286,6 +287,48 @@ describe("provider failures and lost outcomes", () => {
     expect(db.names()).toEqual(["engine_finish", "engine_stop"]);
     expect(db.call("engine_finish")).toMatchObject({ p_step_run_id: 77, p_status: "unknown", p_error_code: "INTERRUPTED", p_next: null });
     expect(db.call("engine_stop")).toMatchObject({ p_status: "exited", p_reason: "REPLIED" });
+  });
+});
+
+describe("an executor's own database reads follow EN43 (Task 12 fix round 1)", () => {
+  const hook = (extra: Partial<Extract<WorkflowNode, { type: "action" }>> = {}): WorkflowNode => ({
+    id: "n_hook0001",
+    type: "action",
+    kind: "webhook.send",
+    params: { endpoint_id: 5, fields: ["contact.first_name"] },
+    ...extra,
+  });
+  const secretFails = (code: string) => ({ connection_secret_read: () => ({ error: { code } }) });
+
+  test("the webhook's secret read meeting contention retries on the ladder, with its SQLSTATE as the code", async () => {
+    const db = stub(secretFails("40001"));
+    await runStep(context(db.db, [hook(), after]));
+    expect(db.names()).toEqual(["engine_begin", "connection_secret_read", "engine_hold"]);
+    expect(db.call("engine_hold")).toMatchObject({ p_reason: "TRANSIENT", p_attempt: 1, p_detail: { code: "DB_40001" }, p_release: true });
+  });
+
+  test("a refusal fails the step with its SQLSTATE and takes on_fail", async () => {
+    const db = stub(secretFails("22023"));
+    await runStep(context(db.db, [hook({ on_fail: { mode: "continue" } }), after]));
+    expect(db.names()).toEqual(["engine_begin", "connection_secret_read", "engine_finish", "engine_apply"]);
+    expect(db.call("engine_finish")).toMatchObject({ p_step_run_id: 7, p_status: "failed", p_error_code: "DB_22023", p_next: null });
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
+  });
+
+  test("a broken schema or function stalls loudly: nothing is recorded and the step stays begun", async () => {
+    const db = stub(secretFails("XX000"));
+    await expect(runStep(context(db.db, [hook(), after]))).rejects.toMatchObject({ code: "XX000" });
+    expect(db.names()).toEqual(["engine_begin", "connection_secret_read"]);
+  });
+
+  test("any executor's DbError is sorted the same way", async () => {
+    call.next = () => Promise.reject(new DbError("read the record", "57014"));
+    const db = stub();
+    await runStep(context(db.db, [outside("n_call0001")]));
+    expect(db.call("engine_hold")).toMatchObject({ p_reason: "TRANSIENT", p_attempt: 1, p_detail: { code: "DB_57014" } });
+    call.next = () => Promise.reject(new DbError("read the record", "42883"));
+    await expect(runStep(context(stub().db, [outside("n_call0001")]))).rejects.toBeInstanceOf(DbError);
+    call.next = () => Promise.resolve({ status: "done" });
   });
 });
 

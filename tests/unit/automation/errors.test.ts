@@ -38,7 +38,7 @@ describe("classify (spec 4.5)", () => {
     [new Error("boom"), "idempotent_key", "transient"],
     ["a thrown string", "at_most_once", "unknown"],
     [undefined, "same_id_resend", "transient"],
-    // Task 12: a webhook (same_id_resend) is re-sent with its same id when the receiver said it failed (5xx, 408, 425) or never got it
+    // Task 12: a webhook (same_id_resend) is re-sent with its same id after a 5xx, a 408 or 425, a timeout or a reset (EN53)
     [new ProviderError("WEBHOOK_HTTP_302", 302, true, null), "same_id_resend", "permanent"], // a redirect is never followed, so it repeats
     [new ProviderError("X_HTTP_304", 304, true, null), "idempotent_key", "permanent"],
     [new ProviderError("WEBHOOK_HTTP_401", 401, true, null), "same_id_resend", "permanent"], // a webhook has no connection to renew
@@ -46,8 +46,10 @@ describe("classify (spec 4.5)", () => {
     [new ProviderError("WEBHOOK_HTTP_429", 429, true, 5_000), "same_id_resend", "rate_limit"],
     [new ProviderError("WEBHOOK_HTTP_408", 408, true, null), "same_id_resend", "transient"],
     [new ProviderError("WEBHOOK_HTTP_503", 503, true, null), "same_id_resend", "transient"],
-    [new ProviderError("WEBHOOK_TIMEOUT", null, true, null), "same_id_resend", "unknown"], // carry 1: no answer after it left: recorded unknown
-    [new ProviderError("WEBHOOK_NETWORK", null, true, null), "same_id_resend", "unknown"],
+    [new ProviderError("WEBHOOK_TIMEOUT", null, true, null), "same_id_resend", "transient"], // EN53: the receiver dedupes on webhook-id
+    [new ProviderError("WEBHOOK_NETWORK", null, true, null), "same_id_resend", "transient"],
+    [new ProviderError("WEBHOOK_TIMEOUT", null, false, null), "same_id_resend", "transient"],
+    [new ProviderError("X_NETWORK", null, true, null), "at_most_once", "unknown"], // a send's lost answer is unchanged
     [new ProviderError("WEBHOOK_UNREACHABLE", null, false, null), "same_id_resend", "transient"], // nothing left: safe to try again
     [new ProviderError("WEBHOOK_ADDRESS_REFUSED", 400, false, null), "same_id_resend", "permanent"],
   ])("classify %o on %s is %s", (error, delivery, expected) => expect(classify(error, delivery as Delivery)).toBe(expected));

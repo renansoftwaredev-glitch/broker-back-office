@@ -5,7 +5,7 @@
 // status (and a Retry-After) comes back. Every failure leaves as a ProviderError holding a code, never the URL, a header or the body.
 // Not "server-only": run.ts uses it as the engine's default post, and the route and the tests import run.ts. Node built-ins only.
 import dns from "node:dns";
-import type { ClientRequest } from "node:http";
+import type { ClientRequest, IncomingMessage } from "node:http";
 import https from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import { notSent, retryAfterMs } from "@/lib/connectors/http";
@@ -16,13 +16,14 @@ export type SafePost = (url: string, body: string, headers: Record<string, strin
 
 // IANA special-purpose ranges a webhook may never reach: "this network", private, CGNAT, loopback, link-local (cloud metadata), IETF
 // protocol assignments, documentation, benchmarking, multicast, reserved and broadcast; IPv6 unspecified, loopback and IPv4-compatible
-// (::/96), discard, documentation, NAT64, unique local, link-local and multicast.
+// (::/96), discard, documentation, NAT64 (the well-known prefix and RFC 8215's local one), 6to4 (it carries an IPv4 address of any kind),
+// unique local, link-local and multicast.
 const BLOCKED = new BlockList();
 const V4: [string, number][] = [
   ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24],
   ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24], ["203.0.113.0", 24], ["224.0.0.0", 4], ["240.0.0.0", 4],
 ];
-const V6: [string, number][] = [["::", 96], ["100::", 64], ["2001:db8::", 32], ["64:ff9b::", 96], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8]];
+const V6: [string, number][] = [["::", 96], ["100::", 64], ["2001:db8::", 32], ["64:ff9b::", 96], ["64:ff9b:1::", 48], ["2002::", 16], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8]];
 for (const [network, prefix] of V4) BLOCKED.addSubnet(network, prefix, "ipv4");
 for (const [network, prefix] of V6) BLOCKED.addSubnet(network, prefix, "ipv6");
 
@@ -46,7 +47,8 @@ export function isBlockedAddress(ip: string): boolean {
   }
 }
 
-const refused = (code: "WEBHOOK_URL_REFUSED" | "WEBHOOK_ADDRESS_REFUSED") => new ProviderError(code, 400, false, null);
+// Permanent, and nothing was sent.
+const refused = (code: "WEBHOOK_URL_REFUSED" | "WEBHOOK_ADDRESS_REFUSED" | "WEBHOOK_REQUEST_INVALID") => new ProviderError(code, 400, false, null);
 
 export type SafePostOptions = {
   lookup?: typeof dns.lookup;
@@ -71,16 +73,22 @@ export function createSafePost(opts: SafePostOptions = {}): SafePost {
     return new Promise((resolve, reject) => {
       let settled = false;
       let addressRefused = false;
+      // the TLS connection is up: from here a byte of the request may have left; before it (DNS, TCP, the handshake) none has
+      let connected = false;
       let answer: { status: number; retryAfterMs: number | null } | null = null;
       let req: ClientRequest | undefined;
+      let res: IncomingMessage | undefined;
       const settle = (outcome: () => void) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        res?.pause(); // stops the flow at once: destroy alone lets one more chunk through
+        res?.destroy();
         req?.destroy();
         outcome();
       };
-      const timer = setTimeout(() => settle(() => reject(new ProviderError("WEBHOOK_TIMEOUT", null, true, null))), timeoutMs);
+      // An answer that came beats the timer: a body that never ends does not undo its status.
+      const timer = setTimeout(() => settle(() => (answer ? resolve(answer) : reject(new ProviderError("WEBHOOK_TIMEOUT", null, connected, null)))), timeoutMs);
 
       // Node asks this for the host's addresses (all of them: happy eyeballs) and connects only to what it hands back: the addresses it
       // checked, from one DNS answer.
@@ -107,32 +115,31 @@ export function createSafePost(opts: SafePostOptions = {}): SafePost {
             agent: false, // a socket of its own, connected to an address checked for this call
             ...(literal ? {} : { lookup: guard, servername: host }),
           },
-          (res) => {
+          (response) => {
+            res = response;
             // a 3xx is a status like any other: https.request follows nothing
-            answer = { status: res.statusCode ?? 0, retryAfterMs: retryAfterMs(res.headers["retry-after"] ?? null) };
-            const done = () => settle(() => {
-              res.pause(); // stops the flow at once: destroy alone lets one more chunk through
-              res.destroy();
-              resolve(answer!);
-            });
+            answer = { status: response.statusCode ?? 0, retryAfterMs: retryAfterMs(response.headers["retry-after"] ?? null) };
+            const done = () => settle(() => resolve(answer!));
             let read = 0;
-            res.on("data", (chunk: Buffer) => {
+            response.on("data", (chunk: Buffer) => {
               read += chunk.length;
               if (read >= maxBytes) done(); // the rest is never read
             });
-            res.on("end", done);
-            res.on("error", done); // the answer came; a body that breaks off does not change it
+            response.on("end", done);
+            response.on("error", done); // the answer came; a body that breaks off does not change it
           },
         );
       } catch {
-        return settle(() => reject(new ProviderError("WEBHOOK_NETWORK", null, false, null))); // refused before anything was sent
+        // Node refused to build the request (a header value it cannot send, for example): nothing left, and a retry would fail the same way
+        return settle(() => reject(refused("WEBHOOK_REQUEST_INVALID")));
       }
+      req.on("socket", (socket) => socket.once("secureConnect", () => void (connected = true)));
       req.on("error", (error) =>
         settle(() => {
           if (answer) resolve(answer);
           else if (addressRefused) reject(refused("WEBHOOK_ADDRESS_REFUSED"));
           else if (notSent(error)) reject(new ProviderError("WEBHOOK_UNREACHABLE", null, false, null)); // no DNS answer, no connection
-          else reject(new ProviderError("WEBHOOK_NETWORK", null, true, null)); // it may have got through
+          else reject(new ProviderError("WEBHOOK_NETWORK", null, connected, null)); // after the handshake it may have got through
         }),
       );
       req.end(body);

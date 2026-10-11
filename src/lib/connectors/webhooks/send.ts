@@ -7,7 +7,8 @@
 // - Signed as Standard Webhooks: webhook-id is the step key, the same on every attempt of the step, so the receiver can drop a repeat.
 // - Every attempt writes the endpoint's last_delivery_at and last_status (0 when no answer came); that write never changes the outcome.
 // - 2xx is done. Anything else is a ProviderError WEBHOOK_HTTP_<status> for classify: 3xx and 4xx permanent (429 waits for Retry-After;
-//   408 and 425 retry), 5xx on the ladder with the same id.
+//   408 and 425 retry); a 5xx, a timeout or a reset goes on the ladder with the same id (EN53). A database read that fails throws its
+//   DbError, which step.ts sorts by EN43.
 import "server-only";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import type { ActionNode } from "@/lib/automation/executors";
@@ -28,7 +29,7 @@ const LINKS: [RegExp, string][] = [
   [/[^\s/]*(?:\/|%2f)d(?:\/|%2f)[A-Za-z0-9_-]{43}/gi, "[document link]"],
   [/[^\s/]*(?:\/|%2f)p(?:\/|%2f)[A-Za-z0-9_-]{43}/gi, "[proposal link]"],
 ];
-function redact(value: Json): Json {
+export function redact(value: Json): Json {
   if (typeof value === "string") return stripSensitive(LINKS.reduce((text, [pattern, words]) => text.replace(pattern, words), value)).text;
   if (Array.isArray(value)) return value.map(redact);
   return value;
