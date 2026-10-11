@@ -2,10 +2,11 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { buildProposal, type ProposalContent } from "../../src/lib/proposals/build";
 import { CATALOG } from "../../src/lib/proposals/catalog";
+import { MONEY_WORDS } from "../../src/lib/funding/money";
 import { OFFER_HELP } from "../../src/lib/proposals/offer";
 import { addDays, localDate } from "../../src/lib/time";
 import { draft, live, offer, roiPack } from "../fixtures/proposal";
-import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
+import { type Credentials, expand, hydrated, loginWithMfa, script } from "./helpers";
 import {
   addLocation,
   addMemberToAgency,
@@ -21,6 +22,7 @@ import {
   seedDealMoney,
   seedFundingLenders,
   seedSentProposal,
+  storeFundingConfirmation,
   useAllowance,
 } from "./users";
 
@@ -666,6 +668,10 @@ test.describe.serial("plans and entitlements", () => {
     await expectNoViolations(page);
   });
 
+  // Funding HQ's number tiles: each is one link named by its figure (hq-panels.tsx)
+  const tile = (page: Page, label: string) => page.getByRole("link", { name: new RegExp(`^${label}\\b`) });
+  const COMMISSION_TILES = ["Commissions expected", "Commissions received", "Commissions late"];
+
   test("without the lender hub a funding deal shows only its fee line and Funding HQ no lender panels; the add-on brings them back", async ({ page }) => {
     // Still on Starter with no add-on. A deal at Closing (Mark funded's stage) with a fee line and its lender's commission on file.
     const dealId = await seedDeal(lenderClient, {
@@ -689,16 +695,45 @@ test.describe.serial("plans and entitlements", () => {
     await expect(s.money).toBeVisible();
     await expect(s.fee).toBeVisible();
     await expect(page.getByText("$4,850", { exact: true })).toBeVisible(); // the fee line stays on the funding pack
-    for (const hidden of [s.lenders, s.markFunded, s.commission]) await expect(hidden).toHaveCount(0);
+    await expect(s.markFunded).toBeVisible(); // Mark funded is core on the funding pack (PL16)
+    for (const hidden of [s.lenders, s.commission]) await expect(hidden).toHaveCount(0);
     await page.goto(`/clients/${lenderClient}/funding`);
     await expect(page.getByRole("heading", { level: 1, name: "Funding HQ" })).toBeVisible();
     await expect(s.stuck).toBeVisible(); // Funding HQ stays on the pack
-    for (const hidden of [s.lenders, s.upkeep]) await expect(hidden).toHaveCount(0);
+    await expect(tile(page, "Fees outstanding")).toBeVisible(); // so do its fee tiles; the commission tiles are the hub's
+    for (const hidden of [s.lenders, s.upkeep, ...COMMISSION_TILES.map((label) => tile(page, label))]) await expect(hidden).toHaveCount(0);
 
     await putOnPlan(lenderClient, { plan_key: "starter", addons: ["lender_hub"] });
     await page.goto(`/clients/${lenderClient}/opportunities/${dealId}`);
     for (const shown of [s.lenders, s.markFunded, s.money, s.fee, s.commission]) await expect(shown).toBeVisible();
     await page.goto(`/clients/${lenderClient}/funding`);
-    for (const shown of [s.lenders, s.upkeep, s.stuck]) await expect(shown).toBeVisible();
+    for (const shown of [s.lenders, s.upkeep, s.stuck, ...COMMISSION_TILES.map((label) => tile(page, label))]) await expect(shown).toBeVisible();
+  });
+
+  test("without the lender hub an owner marks a funding deal Funded with no lender, and gets its fee line on the deal and in Funding HQ", async ({ page }) => {
+    await putOnPlan(lenderClient, { plan_key: "starter" }); // back to Starter with no add-on
+    const dealId = await seedDeal(lenderClient, {
+      name: "E2E Plans core funded deal", stageKey: "closing", pipelineKey: "business_funding", custom: { product: "Term loan" }, company: "Core Funded Bakery",
+      contactFirst: "Robin", contactLast: "Funded", ownerEmail,
+    });
+    await storeFundingConfirmation(lenderClient, dealId);
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${lenderClient}/opportunities/${dealId}`);
+    await hydrated(page);
+    const form = await expand(page, MONEY_WORDS.markFunded);
+    await expect(form.getByLabel(MONEY_WORDS.lender)).toHaveCount(0); // no lender, so no commission
+    await expect(form.getByLabel(MONEY_WORDS.feeInput)).toHaveValue("10"); // the client's fee starts from its default
+    await form.getByLabel(MONEY_WORDS.funded, { exact: true }).fill("40,000");
+    await form.getByLabel(MONEY_WORDS.net, { exact: true }).fill("40000");
+    await form.getByRole("button", { name: MONEY_WORDS.mark }).click();
+    await expect(page.getByRole("status").filter({ hasText: MONEY_WORDS.marked })).toHaveText(`${MONEY_WORDS.marked} ${MONEY_WORDS.feeMade}`);
+    await expect(page.getByRole("region", { name: "Details" })).toContainText("Funded");
+    const money = page.getByRole("region", { name: MONEY_WORDS.section });
+    for (const words of ["Fee rate10%", "Base (net disbursed)$40,000", "Fee$4,000", "StatusTo invoice"]) await expect(money).toContainText(words);
+    await expect(page.getByRole("heading", { name: "Lender commission", exact: true })).toHaveCount(0);
+    await page.goto(`/clients/${lenderClient}/funding`);
+    await expect(tile(page, "Fees outstanding")).toHaveAccessibleName(/^Fees outstanding \$8,850\./); // this fee line and the earlier deal's $4,850
+    for (const label of COMMISSION_TILES) await expect(tile(page, label)).toHaveCount(0);
+    await expect(page.locator("#funded")).toContainText("E2E Plans core funded deal$40,000 funded"); // the won deal counts as funded
   });
 });

@@ -1519,6 +1519,9 @@ isOneToOne: false
 "client_internal_set":
 { Args: { "p_client_id": number,"p_internal": boolean }; Returns: undefined
                            },
+"client_module_on":
+{ Args: { "p_client_id": number,"p_module": string }; Returns: boolean
+                           },
 "client_plan_set":
 { Args: { "p_addons": (string)[],"p_ai_tier": string,"p_client_id": number,"p_plan_key": string,"p_use_plan_fee": boolean }; Returns: boolean
                            },

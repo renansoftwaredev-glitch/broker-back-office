@@ -42,10 +42,11 @@ const PINNED = {   // FR72: docs/offers/pricing.md
   addon_prices: { ai_agents: { monthly_cents: null, setup_cents: 49700 }, white_label: { monthly_cents: 4900, setup_cents: 29700 } },   // white_label: FR81 decision 16
 };
 
-// A row saved before this feature: plans with prices, no includes or ai_tier, no addons column.
+// A row saved before this feature: plans with prices, no includes or ai_tier, and the addons the plans migration gave every existing
+// row ('{}', the column's default).
 const oldRow = (): AgencyOffer => {
   const plans = Object.fromEntries(Object.entries(fixtureOffer.plans).map(([k, p]) => [k, { ...p, includes: undefined, ai_tier: undefined }]));
-  return offerSchema.parse(JSON.parse(JSON.stringify({ ...fixtureOffer, plans, addons: undefined }))); // JSON drops the undefined parts
+  return offerSchema.parse(JSON.parse(JSON.stringify({ ...fixtureOffer, plans, addons: {} }))); // JSON drops the undefined parts
 };
 
 test("the core is crm and automations", () => expect(CORE_MODULE_KEYS).toEqual(["crm", "automations"]));

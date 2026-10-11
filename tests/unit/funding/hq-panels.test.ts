@@ -18,13 +18,13 @@ const names = (cells: ReturnType<typeof numberCells>) => cells.map((c) => `${c.l
 
 describe("numberCells", () => {
   it("without the money power: the four file tiles only, empty ones none yet", () => {
-    expect(names(numberCells(7, empty, null))).toEqual([
+    expect(names(numberCells(7, empty, null, true))).toEqual([
       "Funded this month none yet",
       "Funded this year none yet",
       "Complete documents within 7 days, links made this month none yet",
       "Median days from application to funded, this year none yet",
     ]);
-    expect(names(numberCells(7, tiles, null))).toEqual([
+    expect(names(numberCells(7, tiles, null, true))).toEqual([
       "Funded this month $50,000",
       "Funded this year $120,000",
       "Complete documents within 7 days, links made this month 3 of 5",
@@ -33,7 +33,7 @@ describe("numberCells", () => {
   });
 
   it("with it: the fee and commission tiles, a true 0 as $0, and none yet with no rows at all", () => {
-    expect(names(numberCells(7, tiles, money)).slice(4)).toEqual([
+    expect(names(numberCells(7, tiles, money, true)).slice(4)).toEqual([
       "Fees invoiced, this month $0",
       `${FEES_COLLECTED_LABEL}, this month $1,200.50`,
       "Fees outstanding $5,000",
@@ -41,12 +41,21 @@ describe("numberCells", () => {
       "Commissions received, this month $0",
       "Commissions late 0",
     ]);
-    const none = numberCells(7, tiles, { ...money, hasFees: false, hasCommissions: false }).slice(4);
+    const none = numberCells(7, tiles, { ...money, hasFees: false, hasCommissions: false }, true).slice(4);
     expect(none.map((c) => c.value)).toEqual(Array(6).fill("none yet"));
   });
 
+  it("without the lender hub: the fee tiles stay, the three commission tiles go (plans spec §9.4)", () => {
+    expect(names(numberCells(7, tiles, money, false)).slice(4)).toEqual([
+      "Fees invoiced, this month $0",
+      `${FEES_COLLECTED_LABEL}, this month $1,200.50`,
+      "Fees outstanding $5,000",
+    ]);
+    expect(numberCells(7, tiles, null, false)).toEqual(numberCells(7, tiles, null, true));
+  });
+
   it("every tile is one link whose name holds its figure", () => {
-    const html = renderToStaticMarkup(createElement(FundingNumbers, { cells: numberCells(7, tiles, money) }));
+    const html = renderToStaticMarkup(createElement(FundingNumbers, { cells: numberCells(7, tiles, money, true) }));
     expect(html.match(/<a /g)).toHaveLength(10);
     expect(html).toContain('aria-label="Funded this month $50,000. Go to the files funded this year"');
     expect(html).toContain('href="/clients/7/funding#funded"');
@@ -54,7 +63,7 @@ describe("numberCells", () => {
   });
 
   it("a tile whose figure the list under its link does not itemize says so, and the documents tile names the stuck files", () => {
-    const [, , docs, , ...fees] = numberCells(7, tiles, money);
+    const [, , docs, , ...fees] = numberCells(7, tiles, money, true);
     expect(docs).toMatchObject({ href: "/clients/7/funding#stuck", action: "Go to the stuck files; that list does not show these links" });
     expect(fees).toHaveLength(6);
     for (const cell of fees) expect(cell, cell.label).toMatchObject({ href: "/clients/7/funding#funded", action: expect.stringContaining("does not itemize this figure") });

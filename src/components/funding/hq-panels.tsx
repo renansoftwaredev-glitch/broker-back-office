@@ -30,7 +30,8 @@ export type Cell = { label: string; period: string | null; value: string; href: 
 // Funded volume and the median read the files' own figures (anyone on the client); the fee and commission tiles come
 // only when `money` is given, which the page loads only for holders of the money power (FR49). An empty value says "none yet", never
 // "$0": funded sums are never 0 once a file is funded (Mark funded refuses 0), and a fee or commission 0 is shown only when such rows exist.
-export function numberCells(clientId: number, tiles: ReturnType<typeof fundingTiles>, money: MoneyFigures | null): Cell[] {
+// The commission tiles are the lender hub's (plans spec §9.4): without `lenderHub` only the fee tiles come.
+export function numberCells(clientId: number, tiles: ReturnType<typeof fundingTiles>, money: MoneyFigures | null, lenderHub: boolean): Cell[] {
   const base = `/clients/${clientId}/funding`;
   // The only list the page has for these tiles is this year's funded files. Fee and commission figures can come from deals funded in earlier
   // years and the list shows no fees, so those tiles say what opens and that it does not itemize the figure.
@@ -64,9 +65,13 @@ export function numberCells(clientId: number, tiles: ReturnType<typeof fundingTi
     { label: "Fees invoiced", period: "this month", value: fee(money.fees_invoiced_cents), ...notListed },
     { label: FEES_COLLECTED_LABEL, period: "this month", value: fee(money.fees_collected_cents), ...notListed },
     { label: "Fees outstanding", period: null, value: fee(money.fees_outstanding_cents), ...notListed },
-    { label: "Commissions expected", period: "due this month", value: commission(money.commissions_expected_cents), ...notListed },
-    { label: "Commissions received", period: "this month", value: commission(money.commissions_received_cents), ...notListed },
-    { label: "Commissions late", period: null, value: money.hasCommissions ? formatCount(money.commissions_late) : NONE, ...notListed },
+    ...(lenderHub
+      ? [
+          { label: "Commissions expected", period: "due this month", value: commission(money.commissions_expected_cents), ...notListed },
+          { label: "Commissions received", period: "this month", value: commission(money.commissions_received_cents), ...notListed },
+          { label: "Commissions late", period: null, value: money.hasCommissions ? formatCount(money.commissions_late) : NONE, ...notListed },
+        ]
+      : []),
   ];
 }
 

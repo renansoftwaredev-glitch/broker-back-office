@@ -284,10 +284,15 @@ test("two tiers with one name still read; only the save refuses them (an old row
   expect(tierNameProblems(DEFAULT_OFFER)).toEqual([]);
 });
 test("a row saved before this feature still reads", () => {
-  // The stored fixture without includes, ai_tier or addons, as a row saved before this feature holds it.
+  // The stored fixture without includes or ai_tier, and with the addons the plans migration gave every existing row ('{}'), as a row
+  // saved before this feature holds it.
   const plans = Object.fromEntries(PLAN_KEYS.map((key) => [key, { ...storedFixture.plans[key], includes: undefined, ai_tier: undefined }]));
-  const r = offerSchema.safeParse(JSON.parse(JSON.stringify({ ...storedFixture, plans, addons: undefined })));
+  const r = offerSchema.safeParse(JSON.parse(JSON.stringify({ ...storedFixture, plans, addons: {} })));
   expect(r.success).toBe(true);
+  // A row with no addons key at all reads the same, and so does one that saved only some of the parts.
+  expect(offerSchema.parse(JSON.parse(JSON.stringify({ ...storedFixture, plans, addons: undefined }))).addons).toEqual({ modules: {}, ai: {}, services: {} });
+  const services = { connection: { monthly_cents: 100, setup_cents: null } };
+  expect(offerSchema.parse({ ...storedFixture, addons: { services } }).addons).toEqual({ modules: {}, ai: {}, services });
   expect(r.data!.addons).toEqual({ modules: {}, ai: {}, services: {} });
   expect(r.data!.plans.starter).not.toHaveProperty("includes");
   // Its form shows the defaults.

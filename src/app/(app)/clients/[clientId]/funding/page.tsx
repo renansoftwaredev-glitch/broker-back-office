@@ -21,9 +21,9 @@ const LENDER_REASONS: StuckReason[] = ["no_decision", "stip", "offer_expiring"];
 //  * The fee and commission figures are loaded only for holders of the money power (FR49), so nobody else's page or RSC payload can
 //    carry them, whatever the database would answer.
 //  * Vault alerts are loaded only for owners and admins (the log's own policy says the same).
-//  * Funding HQ is the funding pack's; its lender scorecard, the Upkeep panel (lenders and the broker profile's insurance) and the stuck
-//    reasons that come from submissions (no decision, a stip overdue, an offer expiring) are the lender hub's, read and shown only when
-//    the client's plan holds it (plans spec §9.4).
+//  * Funding HQ is the funding pack's; its lender scorecard, the Upkeep panel (lenders and the broker profile's insurance), the commission
+//    tiles and the stuck reasons that come from submissions (no decision, a stip overdue, an offer expiring) are the lender hub's, read and
+//    shown only when the client's plan holds it (plans spec §9.4).
 // The generated types mark every column of the funding RPCs non-null; the rows are read as the hand-written types of hq.ts.
 export default async function FundingHqPage({ params }: PageProps<"/clients/[clientId]/funding">) {
   const client = await getClient(parseId((await params).clientId));
@@ -91,7 +91,7 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
         <p className="meta">As of {dayWords(today)}, in {client.name}&apos;s time zone.</p>
         {files.length === 1000 && <p className="meta">Showing the first 1,000 files; some may be missing.</p>}
       </div>
-      <FundingNumbers cells={numberCells(id, fundingTiles(files, today), money)} />
+      <FundingNumbers cells={numberCells(id, fundingTiles(files, today), money, lenderHub)} />
       <StuckFiles clientId={id} files={stuck} />
       <FundedFiles clientId={id} files={funded} />
       {lenderHub && <LenderScorecard clientId={id} rows={scorecardRows(stats)} period={`from ${dayWords(yearStart)} to ${dayWords(today)}`} />}

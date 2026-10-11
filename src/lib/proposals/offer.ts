@@ -153,22 +153,28 @@ const planSchema = z.strictObject({
   ai_tier: z.enum(AI_TIERS, { error: "Choose an AI tier, or none" }).nullable().optional(),
 });
 const priceSchema = z.strictObject({ monthly_cents: cents.nullable(), setup_cents: cents.nullable() });
-// A row saved before plans and entitlements has no addons: it reads as none saved, so every part takes its default.
+// A row saved before plans and entitlements holds addons '{}' (the plans migration's column default), or none at all: each part it lacks
+// reads as none saved, so that part takes its default (offerSetup).
 const addonsSchema = z
   .strictObject({
-    modules: z.partialRecord(z.enum(MODULE_KEYS, { error: "Choose a module" }), priceSchema).check((ctx) => {
-      for (const key of Object.keys(ctx.value) as ModuleKey[]) if (isCore(key)) ctx.issues.push({ code: "custom", message: CORE_MESSAGE, input: ctx.value, path: [key] });
-    }),
-    ai: z.partialRecord(
-      z.enum(AI_TIERS, { error: "Choose an AI tier" }),
-      z.strictObject({
-        name: required(40, "Name this tier").optional(),
-        monthly_cents: cents.nullable().optional(),
-        includes: moduleList.optional(),
-        caps: z.partialRecord(z.enum(USAGE_METRIC_KEYS), whole(0, 10_000_000, CAP_MESSAGE).nullable()).optional(),
-      }),
-    ),
-    services: z.partialRecord(z.enum(SERVICE_KEYS), priceSchema),
+    modules: z
+      .partialRecord(z.enum(MODULE_KEYS, { error: "Choose a module" }), priceSchema)
+      .check((ctx) => {
+        for (const key of Object.keys(ctx.value) as ModuleKey[]) if (isCore(key)) ctx.issues.push({ code: "custom", message: CORE_MESSAGE, input: ctx.value, path: [key] });
+      })
+      .default(() => ({})),
+    ai: z
+      .partialRecord(
+        z.enum(AI_TIERS, { error: "Choose an AI tier" }),
+        z.strictObject({
+          name: required(40, "Name this tier").optional(),
+          monthly_cents: cents.nullable().optional(),
+          includes: moduleList.optional(),
+          caps: z.partialRecord(z.enum(USAGE_METRIC_KEYS), whole(0, 10_000_000, CAP_MESSAGE).nullable()).optional(),
+        }),
+      )
+      .default(() => ({})),
+    services: z.partialRecord(z.enum(SERVICE_KEYS), priceSchema).default(() => ({})),
   })
   .default(() => ({ modules: {}, ai: {}, services: {} }));
 const percent = whole(50, 100, "Use a percent from 50 to 100");

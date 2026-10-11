@@ -21,8 +21,9 @@ export function noFeeReason(d: { submitted: boolean; sba: boolean; card: boolean
 
 // What deal_mark_funded returns: "created" when this call made the row; "exists" when the deal was already marked with the same lender
 // and figures (a double click, a second tab, or a deal moved off Funded and marked again); otherwise why there is no fee line, or that
-// the agreement does not state the commission.
-export type MarkFundedSummary = { fee: "created" | "exists" | NoFeeReason; commission: "created" | "exists" | "not_stated" };
+// the agreement does not state the commission. Commission "off": the client's plan has no lender hub, so no lender or commission is kept
+// (ruling PL16: Mark funded itself is core on the funding pack).
+export type MarkFundedSummary = { fee: "created" | "exists" | NoFeeReason; commission: "created" | "exists" | "not_stated" | "off" };
 
 export const NO_FEE_TEXT: Record<NoFeeReason, string> = {
   never_submitted: "No fee line: the deal was never submitted to a lender.",
@@ -156,10 +157,12 @@ export function payoutWords(c: Parameters<typeof payoutState>[0], today: string)
   return { not_stated: "Not stated", not_due: "Not due yet", due: "Due" }[state];
 }
 
-// What Mark funded did, in words: "exists" means the deal was already marked with these figures.
+// What Mark funded did, in words: "exists" means the deal was already marked with these figures. Without the lender hub nothing is said of
+// a commission.
 export function markFundedWords(s: MarkFundedSummary): string {
   if (s.fee === "exists" || s.commission === "exists") return MONEY_WORDS.already;
   const fee = s.fee === "created" ? MONEY_WORDS.feeMade : NO_FEE_TEXT[s.fee];
+  if (s.commission === "off") return `${MONEY_WORDS.marked} ${fee}`;
   return `${MONEY_WORDS.marked} ${fee} ${s.commission === "created" ? MONEY_WORDS.commissionMade : MONEY_WORDS.commissionNotStated}`;
 }
 

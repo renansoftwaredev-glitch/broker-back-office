@@ -121,8 +121,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const readinessContact = lanes ? deal.contact_id : null;
   // Matching, packages and the send log, on business and personal funding deals (Task 24)
   const lenderDeal = client.pack_key === "funding" && LENDER_PIPELINES.includes(pipelineKey);
-  // The lender sections (matching, submissions, offers, Mark funded, the commission) need the lender hub on the client's plan (plans spec
-  // §9.4); the fee line and the documents stay on the funding pack.
+  // The lender sections (matching, submissions, offers, the commission) need the lender hub on the client's plan (plans spec §9.4); the fee
+  // line, the documents and Mark funded stay on the funding pack (ruling PL16: without the hub it asks for no lender and keeps no commission).
   const lenderHub = lenderDeal && (await moduleOn(clientId, "lender_hub"));
   const [powers, team, link, tradelineRows, dealLenders] = vault
     ? await Promise.all([
@@ -143,7 +143,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
       ])
     : [null, [], null, [], null];
   // Money (Task 27): fee line and commission, loaded only for holders of the money power, so nobody else's page carries any of it. The
-  // commission, its clawbacks and returns, and Mark funded's starting fee are the lender hub's; the fee line stays on the funding pack.
+  // commission, its clawbacks and returns are the lender hub's; the fee line and Mark funded's starting fee stay on the funding pack.
   const money =
     lenderDeal && powers?.money
       ? await Promise.all([
@@ -158,7 +158,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
           lenderHub
             ? supabase.from("commission_events").select("id, kind, cents, on_date, reason, commissions!inner(opportunity_id)").match({ ...mine, "commissions.opportunity_id": id }).order("id")
             : null,
-          lenderHub ? supabase.from("client_fee_defaults").select("fee_bp").match(mine).maybeSingle() : null, // Task 36: Mark funded starts from it (FR59)
+          supabase.from("client_fee_defaults").select("fee_bp").match(mine).maybeSingle(), // Task 36: Mark funded starts from it (FR59)
         ])
       : null;
   const emails = new Map(team.map((m) => [m.userId, m.email]));
@@ -235,7 +235,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const commission = money?.[1] ? row(money[1], "load the commission") : null;
   const events = money?.[2] ? rows(money[2], "load the clawbacks and returns").map(({ id, kind, cents, on_date, reason }) => ({ id, kind, cents, on_date, reason })) : [];
   // the client fee Mark funded offers money holders, in percent: the client's default, else 10% (FR59); nobody else gets the field
-  const feeDefault = money?.[3] ? feePercent(row(money[3], "load the client fee")?.fee_bp ?? DEFAULT_FEE_BP) : null;
+  const feeDefault = money ? feePercent(row(money[3], "load the client fee")?.fee_bp ?? DEFAULT_FEE_BP) : null;
   const readinessCard =
     readinessContact === null ? null : await loadReadiness(supabase, clientId, readinessContact, client.timezone, chosenLender(submissions, lenders, documents));
   const proposals = client.pack_key === "ai-agency" && canManageBilling(roles, client.agency_id);
@@ -279,8 +279,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
               ]}
             />
             <MoveStageForm id={id} stages={stages.map(({ id, name, kind }) => ({ id, name, kind }))} current={deal.stage_id} wonByMarkFunded={lenderDeal} />
-            {lenderHub && (
-              <MarkFundedForm opportunityId={id} state={mark.state} lenders={mark.lenders} preselected={mark.preselected} today={today} fee={feeDefault} />
+            {lenderDeal && (
+              <MarkFundedForm opportunityId={id} state={mark.state} lenders={lenderHub ? mark.lenders : null} preselected={mark.preselected} today={today} fee={feeDefault} />
             )}
           </Section>
 

@@ -189,7 +189,12 @@ type OfferRow = OfferFigures & { id: number; disclosure_document_id: number | nu
 // The published offers of the deal that are still the client's to see, oldest first, in full: only while the deal is still the link's
 // contact's (final review M1, as link_disclosure_key and link_offer_choice check); an offer of a declined or withdrawn submission has left
 // the link (fix round 1, I1, the rule of those two functions), and one past its expiry date in the client's time zone is marked expired (M8).
+// Offers are the lender hub's (ruling PL17): without it on the client's plan none is read. The service role is not limited by the
+// restrictive policies, so the plan is asked here.
 async function offerViews(db: ScopedDb, opportunityId: number, contactId: number, timeZone: string, offerId?: number): Promise<OfferView[]> {
+  const { data: hub, error: hubError } = await db.rpc("client_module_on", { p_module: "lender_hub" });
+  if (hubError) throw failure("read a document link's plan", hubError.code);
+  if (hub !== true) return [];
   let query = db
     .select("offers", OFFER_COLUMNS)
     .eq("opportunity_id", opportunityId)

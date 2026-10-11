@@ -4,7 +4,7 @@ import { z } from "zod";
 import { FEE_STATUSES, type MarkFundedSummary } from "@/lib/funding/money";
 import { MAX_VALUE_CENTS, toCents } from "@/lib/money";
 import { cleanFigure, typedCents } from "@/lib/proposals/figure";
-import { requireModule } from "@/lib/plans/entitlements";
+import { moduleOn, requireModule } from "@/lib/plans/entitlements";
 import { addDays, localDate } from "@/lib/time";
 import { attempt, BEFORE_2200, begin, dbFailure, fail, invalid, isDay, optionalDay, recordId, requiredText, type Supabase } from "./common";
 import type { ActionResult } from "./result";
@@ -13,8 +13,9 @@ import type { ActionResult } from "./result";
 // anyone who reaches the client, the four money definers for holders of the money power (FR49: members never write deal_fees or
 // commissions directly). Amounts are typed in dollars and sent as integer cents; a rate is typed in percent and sent as basis points. The
 // functions' 22023 refusals are sentences written for the person, so they are shown as they come back (carry 1); any other refusal is
-// mapped by dbFailure. Mark funded and the commission actions need the lender hub on the client's plan (plans spec §9.4: requireModule,
-// PL001); the fee actions stay on the funding pack.
+// mapped by dbFailure. The commission actions need the lender hub on the client's plan (plans spec §9.4: requireModule, PL001); the fee
+// actions stay on the funding pack. Mark funded is core on the funding pack (ruling PL16): only its lender, and with it the commission,
+// needs the lender hub.
 
 // Dollars as typed ("$50,000.00") to integer cents, read from the digits (no float drift): at most 2 decimals, above zero.
 const AMOUNT = "Enter an amount above zero, like 50000 or 50,000.00";
@@ -63,7 +64,7 @@ async function commissionClient(supabase: Supabase, id: number): Promise<number 
 const markSchema = z
   .object({
     opportunity_id: recordId(),
-    lender_id: recordId("Choose the lender"),
+    lender_id: recordId("Choose the lender").nullable(), // null: no lender, for a client without the lender hub (PL16)
     funded_on: day("Enter the funded date"),
     funded: dollars,
     net_disbursed: dollars,
@@ -72,11 +73,11 @@ const markSchema = z
   .refine((v) => !(v.funded > 0 && v.net_disbursed > v.funded), { path: ["net_disbursed"], message: "The net disbursed cannot be more than the funded amount" });
 
 // Marks the deal funded with the lender and the funding figures: the database moves it to Funded and makes the fee line and the
-// commission once (a second call with the same figures says "exists"). The funded date may be today in the client's zone plus one day of
-// tolerance here; the database holds it to the client's own today.
+// commission once (a second call with the same figures says "exists"). Without the lender hub there is no lender (null) and no commission
+// (PL16). The funded date may be today in the client's zone plus one day of tolerance here; the database holds it to the client's own today.
 export async function markFunded(input: {
   opportunity_id: number;
-  lender_id: number;
+  lender_id: number | null;
   funded_on: string;
   funded: string;
   net_disbursed: string;
@@ -86,13 +87,15 @@ export async function markFunded(input: {
     const { data, supabase } = await begin(markSchema, input);
     const { data: deal, error: dealError } = await supabase.from("opportunities").select("client_id, clients(timezone)").eq("id", data.opportunity_id).maybeSingle();
     if (dealError) throw dbFailure(dealError, "check the deal");
-    if (deal) await requireModule(deal.client_id, "lender_hub");
+    // a lender is the lender hub's; with the hub on one must be chosen
+    if (deal && data.lender_id !== null) await requireModule(deal.client_id, "lender_hub");
+    else if (deal && (await moduleOn(deal.client_id, "lender_hub"))) throw invalid({ lender_id: "Choose the lender" });
     // no row: a deal the caller cannot see goes on to the function, which refuses it as any other (no oracle)
     const timeZone = deal?.clients?.timezone;
     if (timeZone && data.funded_on > addDays(localDate(new Date(), timeZone), 1)) throw invalid({ funded_on: "Use today or an earlier date" });
     const { data: summary, error } = await supabase.rpc("deal_mark_funded", {
       p_opportunity_id: data.opportunity_id,
-      p_lender_id: data.lender_id,
+      p_lender_id: data.lender_id as number, // the generated types cannot say it may be null
       p_funded_on: data.funded_on,
       p_funded_cents: data.funded,
       p_net_disbursed_cents: data.net_disbursed,
