@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(37);
+select plan(40);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -117,6 +117,17 @@ end $$;
 create function pg_temp.picks_in_order(p_n int, p_users uuid[], p_weights int[]) returns uuid[] language sql as $$
   select pg_temp.pick_n(gen_random_uuid()::text, p_n, p_users, p_weights);
 $$;
+-- p_n picks of one split whose share list flips between 1:1 and 100:1 (M, D) every p_every picks, in order (EN68c)
+create function pg_temp.alternate(p_key text, p_n int, p_every int) returns uuid[] language plpgsql as $$
+declare
+  v_got uuid[] := '{}';
+begin
+  for i in 0 .. p_n - 1 loop
+    v_got := v_got || engine_pick_owner((select id from clients where name = 'A'), p_key, array[pg_temp.u('M'), pg_temp.u('D')],
+                                        case when (i / p_every) % 2 = 0 then array[1, 1] else array[100, 1] end);
+  end loop;
+  return v_got;
+end $$;
 -- the longest run of one person picked again and again
 create function pg_temp.longest_run(p_picks uuid[]) returns int language plpgsql as $$
 declare
@@ -178,8 +189,11 @@ select is(array[engine_pick_owner((select a from fx), 'w:rm', array[pg_temp.u('M
                 engine_pick_owner((select a from fx), 'w:rm', array[pg_temp.u('M'), pg_temp.u('S')], array[1, 1])],
   array[pg_temp.u('M'), pg_temp.u('M')], 'staff unassigned from the client are no longer picked');
 reset role;
-select is(pg_temp.counts('w:rm'), 'M:3,S:1', 'and their count stays as it was');
 insert into client_assignments (agency_id, client_id, user_id) select agency_id, id, pg_temp.u('S') from clients where name = 'A';
+set local role service_role;
+select is(pg_temp.pick_n('w:rm', 2, array[pg_temp.u('M'), pg_temp.u('S')], array[1, 1]), array[pg_temp.u('M'), pg_temp.u('S')],
+  'assigned again, they take turns at once: no catching up, no waiting');
+reset role;
 
 -- nobody left: no pick and no counter for anyone
 set local role service_role;
@@ -195,7 +209,10 @@ select is(array[engine_pick_owner((select a from fx), 'w:list', array[pg_temp.u(
                 engine_pick_owner((select a from fx), 'w:list', array[pg_temp.u('D'), pg_temp.u('S')], array[1, 1])],
   array[pg_temp.u('M'), pg_temp.u('D'), pg_temp.u('S'), pg_temp.u('D')], 'a person taken off the list is not picked');
 reset role;
-select is(pg_temp.counts('w:list'), 'D:2,M:1,S:1', 'and keeps their count');
+set local role service_role;
+select is(pg_temp.pick_n('w:list', 3, array[pg_temp.u('M'), pg_temp.u('D'), pg_temp.u('S')], array[1, 1, 1]), array[pg_temp.u('S'), pg_temp.u('M'), pg_temp.u('D')],
+  'put back on the list, they take turns with the others at once');
+reset role;
 
 -- EN68b: a share change, a newcomer and a person coming back take no long run of picks
 set local role service_role;
@@ -215,6 +232,22 @@ insert into client_assignments (agency_id, client_id, user_id) select agency_id,
 set local role service_role;
 select is(pg_temp.longest_run(pg_temp.pick_n('w:back', 9, array[pg_temp.u('M'), pg_temp.u('S'), pg_temp.u('D')], array[1, 1, 1])), 1,
   'a person who comes back after 100 picks takes turns at once, not a run of the picks they missed');
+reset role;
+
+-- EN68c: two share lists alternating on one split (an old version's runs beside the new one's) never overflow and stay small; in each
+-- stretch of 1:1 picks the two take turns evenly
+set local role service_role;
+select lives_ok($$select pg_temp.alternate('w:flip', 200, 1)$$, 'a split whose shares flip between 1:1 and 100:1 on every pick raises no error over 200 picks');
+reset role;
+select ok((select max(assigned) <= 200 from private.assignment_rotations where rotation_key = 'w:flip'), 'and its counters stay small');
+set local role service_role;
+select is((with p as (select pg_temp.alternate('w:phase', 200, 10) as picks)
+           select array_agg(distinct x.n order by x.n)
+           from (select count(*) filter (where y.u = pg_temp.u('M')) as n
+                 from p, unnest(p.picks) with ordinality as y (u, i)
+                 where ((y.i - 1) / 10) % 2 = 0
+                 group by (y.i - 1) / 10) x),
+  array[5]::bigint[], 'every stretch of 10 picks at 1:1 gives each of the two 5, whatever came between');
 reset role;
 
 -- what the function refuses
