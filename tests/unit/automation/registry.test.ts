@@ -314,7 +314,8 @@ describe("Deal has not moved (Task 79)", () => {
   test("it runs for deals only: a number of days, then an optional pipeline and stage", () => {
     expect(stale?.subjects).toEqual(["opportunity"]);
     expect(stale?.fields.map((field) => [field.key, field.input])).toEqual([["days", "number"], ["pipeline_key", "stage"], ["stage_key", "stage"]]);
-    expect(stale?.fields[0]).toMatchObject({ min: 1, max: 365 });
+    // the field's own message is the schema's (review M3): "Use a whole number of days from 1 to 365"
+    expect(stale?.fields[0]).toMatchObject({ min: 1, max: 365, unit: "days" });
     // EN39: a workflow switched on today starts for deals that are already stale, at the next hourly check
     expect(stale?.fields[0]?.help).toContain("Deals that are already past the days count start at the next hourly check.");
   });

@@ -147,9 +147,12 @@ export class Fixture {
     return ok(await this.admin.from("sync_jobs").insert({ client_id: client.id, direction, mode }).select("id").single(), "queue a job").id;
   }
 
-  /** How many automation events a client has queued (engine Task 6; the queue is in schema private, which no API role reads). */
-  automationEvents(client: TestClient): number {
-    const [row] = superuserQuery(`select count(*)::int as n from private.automation_events where client_id = ${Number(client.id)}`) as { n: number }[];
+  /** How many automation events a client has queued (engine Task 6; the queue is in schema private, which no API role reads), of one kind
+   *  when `kind` is given. */
+  automationEvents(client: Pick<TestClient, "id">, kind?: string): number {
+    if (kind !== undefined && !/^[a-z][a-z_]*(\.[a-z][a-z_]*)+$/.test(kind)) throw new Error(`not an event kind: ${kind}`);
+    const ofKind = kind === undefined ? "" : ` and kind = '${kind}'`;
+    const [row] = superuserQuery(`select count(*)::int as n from private.automation_events where client_id = ${Number(client.id)}${ofKind}`) as { n: number }[];
     return row!.n;
   }
 

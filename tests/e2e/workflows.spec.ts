@@ -704,7 +704,7 @@ test.describe.serial("workflows", () => {
     await expect(stale.getByText("Only open deals count. Deals that are already past the days count start at the next hourly check.", { exact: true })).toBeVisible();
     const days = stale.getByLabel("Days without a stage change");
     await days.fill("400");
-    await expect(stale.getByText("Use a whole number from 1 to 365", { exact: true })).toBeVisible();
+    await expect(stale.getByText("Use a whole number of days from 1 to 365", { exact: true })).toBeVisible();
     await days.fill("14");
     await expect(stale.getByText("No stage change for 14 days in any pipeline", { exact: true })).toBeVisible();
     // the stage list is the chosen pipeline's

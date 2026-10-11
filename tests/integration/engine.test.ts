@@ -568,7 +568,9 @@ test("a stale deal starts the follow-up workflow with the deal as its subject", 
   fx.ageDeal(old!.id, 15);
   fx.ageDeal(fresh!.id, 13);
 
-  expect(fx.staleSweep()).toBe(1);
+  // this client's events, not the sweep's count: the scheduled sweep (:35) or another client's stale workflow may run in between (review M6)
+  fx.staleSweep();
+  expect(fx.automationEvents(c, "opportunity.stale")).toBe(1);
   await tick();
   const run = await runOf(workflowId);
   expect(run).toMatchObject({ subject_type: "opportunity", subject_id: old!.id, contact_id: contactId, trigger_id: "t_stale001", status: "completed" });
@@ -576,7 +578,8 @@ test("a stale deal starts the follow-up workflow with the deal as its subject", 
   expect((await contactRow(contactId)).tags).toContain("quote_nudged");
 
   // once per stage visit: the next hourly check adds nothing, so the deal is not nudged again
-  expect(fx.staleSweep()).toBe(0);
+  fx.staleSweep();
+  expect(fx.automationEvents(c, "opportunity.stale")).toBe(1);
   await tick();
   expect(await count("enrollments", { workflow_id: workflowId })).toBe(1);
 });

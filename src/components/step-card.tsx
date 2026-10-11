@@ -171,9 +171,9 @@ export const numberText = (text: string, value: number | undefined): string =>
   (text.trim() === "" ? undefined : Number(text)) === value ? text : value === undefined ? "" : String(value);
 
 // A whole number typed freely: what is typed stays on screen, and only a number from min to max reaches the step (empty: `onChange(undefined)`
-// when `optional`).
+// when `optional`). `unit` names what it counts in the range's message ("Use a whole number of days from 1 to 365").
 export function NumberField({
-  id, label, name, value, min, max, optional = false, hint, errorId, onChange,
+  id, label, name, value, min, max, unit, optional = false, hint, errorId, onChange,
 }: {
   id: string;
   label: string;
@@ -181,6 +181,7 @@ export function NumberField({
   value: number | undefined;
   min: number;
   max: number;
+  unit?: string;
   optional?: boolean;
   hint?: string;
   errorId?: string; // the id of a message about this field shown elsewhere (the field points to it and is marked invalid)
@@ -203,7 +204,7 @@ export function NumberField({
       value={text}
       hint={hint}
       errorId={errorId}
-      error={valid ? null : `Use a whole number from ${min} to ${max.toLocaleString("en-US")}`}
+      error={valid ? null : `Use a whole number ${unit ? `of ${unit} ` : ""}from ${min} to ${max.toLocaleString("en-US")}`}
       onChange={(event) => {
         const next = event.target.value;
         setText(next);
@@ -280,7 +281,7 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
     case "textarea":
       return <TextAreaField id={id} label={field.label} hint={field.help} value={text} onChange={(event) => set(event.target.value)} />;
     case "number":
-      return <NumberField id={id} label={field.label} hint={field.help} optional value={typeof value === "number" ? value : undefined} min={field.min ?? 0} max={field.max ?? 100_000_000_000} onChange={set} />;
+      return <NumberField id={id} label={field.label} hint={field.help} optional value={typeof value === "number" ? value : undefined} min={field.min ?? 0} max={field.max ?? 100_000_000_000} unit={field.unit} onChange={set} />;
     case "select":
       return choose((field.options ?? []).map((o) => [o, OPTION_WORDS[o] ?? o]));
     case "stage":

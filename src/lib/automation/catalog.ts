@@ -376,7 +376,8 @@ const coreTriggers: TriggerSpec[] = [
     },
   }),
   // Task 79: no stage change for a number of days. The hourly sweep (private.stale_deal_sweep) adds one event per deal, stage visit and
-  // number of days, so a deal that stays put starts it once, and again only after it moves and sits again.
+  // number of days, so a deal that stays put starts it once, and again only after it moves and sits again. A workflow switched on after
+  // that event was made gets its own catch-up event at the next sweep (EN83), so the help's "already past the days count" stays true.
   defineTrigger({
     kind: "opportunity.stale",
     connector: "core",
@@ -396,6 +397,7 @@ const coreTriggers: TriggerSpec[] = [
         input: "number",
         min: 1,
         max: 365,
+        unit: "days",
         help: "Only open deals count. Deals that are already past the days count start at the next hourly check.",
       },
       { key: "pipeline_key", label: "Pipeline (optional)", input: "stage", help: "Empty watches deals in every pipeline." },

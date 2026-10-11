@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(26);
+select plan(38);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -14,12 +14,13 @@ do $$ begin
 end $$;
 
 -- "Deal has not moved" (Task 79): the stage clock members cannot change, the hourly sweep and its events. Fixtures (superuser; rolled
--- back at the end): M = owner of agency 1. Clients of agency 1 (back-dated one day): A, B, X (archived), Q (paused) and F (funding).
+-- back at the end): M = owner of agency 1. Clients of agency 1 (back-dated one day): A, B, C, X (archived), Q (paused) and F (funding).
 -- A: pipelines sales (quote open, won won) and other (start open). Open deals d15 (15 days and 2 hours in quote, contact ka) and d13
 --    (13 days in quote, its clock kept in fx.d13_entered), dwon (won, 30 days) and dother (other pipeline, 30 days). Workflows: ws (on,
 --    {days: 14, pipeline_key: sales}), and three that must add nothing: woff (off, {days: 1}), wdel (on but deleted, {days: 1}) and wold
 --    ({days: 1} in version 1 only; version 2, the current one, says {days: 200}).
 -- B: pipeline sales (quote, won), deal b15 (15 days in quote, contact kb); its workflows are made later.
+-- C: pipeline sales (quote, won), deals c15 (15 days in quote) and c20 (5 days, aged later), contact kc; its workflows are made later.
 -- X and Q: pipeline sales (quote, won), one deal 30 days in quote and a workflow on with {days: 14}.
 -- F: pipeline business_funding (applied open, funded won), deal fd in applied.
 -- Every workflow runs for deals and ends at once (an exit). pg_temp.age moves a clock back as the superuser, with the keep-trigger off.
@@ -28,14 +29,14 @@ insert into agencies (name) values ('agency-1');
 insert into agency_members (agency_id, user_id, role) select id, '11111111-1111-1111-1111-111111111111', 'owner' from agencies;
 insert into clients (agency_id, name, timezone, pack_key, status, created_at)
   select a.id, v.n, 'America/Chicago', v.pack, v.status, now() - interval '1 day'
-  from agencies a cross join (values ('A', null, 'active'), ('B', null, 'active'), ('X', null, 'archived'), ('Q', null, 'active'),
+  from agencies a cross join (values ('A', null, 'active'), ('B', null, 'active'), ('C', null, 'active'), ('X', null, 'archived'), ('Q', null, 'active'),
                                      ('F', 'funding', 'active')) v (n, pack, status);
 insert into messaging_settings (client_id, paused_reason) select id, 'Paused by the agency' from clients where name = 'Q';
 set local engine.bulk = on;
-insert into contacts (client_id, first_name) select id, 'k' || lower(name) from clients where name in ('A', 'B');
+insert into contacts (client_id, first_name) select id, 'k' || lower(name) from clients where name in ('A', 'B', 'C');
 set local engine.bulk = off;
 insert into pipelines (client_id, key, name)
-  select c.id, v.k, v.n from clients c join (values ('A', 'sales', 'Sales'), ('A', 'other', 'Other'), ('B', 'sales', 'Sales'),
+  select c.id, v.k, v.n from clients c join (values ('A', 'sales', 'Sales'), ('A', 'other', 'Other'), ('B', 'sales', 'Sales'), ('C', 'sales', 'Sales'),
                                                    ('X', 'sales', 'Sales'), ('Q', 'sales', 'Sales'), ('F', 'business_funding', 'Business funding')) v (c, k, n)
     on c.name = v.c;
 insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind)
@@ -85,6 +86,7 @@ $$;
 create temp table fx as
 select
   (select id from clients where name = 'A') as a,
+  (select id from clients where name = 'C') as c,
   (select id from clients where name = 'X') as x,
   (select id from clients where name = 'Q') as q,
   (select k.id from contacts k join clients c on c.id = k.client_id where c.name = 'A') as ka,
@@ -97,6 +99,8 @@ select
   pg_temp.deal('A', 'sales', 'won', 'dwon', 'won') as dwon,
   pg_temp.deal('A', 'other', 'start', 'dother') as dother,
   pg_temp.deal('B', 'sales', 'quote', 'b15') as b15,
+  pg_temp.deal('C', 'sales', 'quote', 'c15') as c15,
+  pg_temp.deal('C', 'sales', 'quote', 'c20') as c20,
   pg_temp.deal('X', 'sales', 'quote', 'x30') as x30,
   pg_temp.deal('Q', 'sales', 'quote', 'q30') as q30,
   pg_temp.deal('F', 'business_funding', 'applied', 'fd') as fd,
@@ -109,7 +113,7 @@ select
 do $$ begin
   perform pg_temp.age(d15, interval '15 days 2 hours'), pg_temp.age(d13, interval '13 days'), pg_temp.age(dwon, interval '30 days'),
           pg_temp.age(dother, interval '30 days'), pg_temp.age(b15, interval '15 days'), pg_temp.age(x30, interval '30 days'),
-          pg_temp.age(q30, interval '30 days')
+          pg_temp.age(q30, interval '30 days'), pg_temp.age(c15, interval '15 days'), pg_temp.age(c20, interval '5 days')
   from fx;
 end $$;
 update workflows set deleted_at = now() where id = (select wdel from fx);
@@ -182,17 +186,26 @@ select is((select count(*) from cron.job where jobname = 'stale-deal-sweep'), 1:
 select is((select schedule || ' ' || command from cron.job where jobname = 'stale-deal-sweep'), '35 * * * * select private.stale_deal_sweep()', 'at 35 minutes past every hour');
 select is((select array_agg(p.proname::text || ':' || p.prosecdef::text || ':' || coalesce(array_to_string(p.proconfig, ','), '') order by p.proname)
            from pg_proc p
-           where p.pronamespace = 'private'::regnamespace and p.proname in ('stale_deal_sweep', 'keep_stage_entered_at', 'backfill_stage_entered_at')
+           where p.pronamespace = 'private'::regnamespace and p.proname in ('stale_deal_sweep', 'keep_stage_entered_at')
              and not has_function_privilege('anon', p.oid, 'execute') and not has_function_privilege('authenticated', p.oid, 'execute')
              and not has_function_privilege('service_role', p.oid, 'execute')),
-          array['backfill_stage_entered_at:false:search_path=""', 'keep_stage_entered_at:false:search_path=""', 'stale_deal_sweep:true:search_path=""'],
-          'no API role runs the three functions; the sweep is a definer, and all have an empty search_path');
+          array['keep_stage_entered_at:false:search_path=""', 'stale_deal_sweep:true:search_path=""'],
+          'no API role runs the two functions; the sweep is a definer, and both have an empty search_path');
+-- the backfill ran once, in 20261011191726_stale_deals.sql; it disabled triggers and rewrote every clock, so it is not kept (review M5)
+select hasnt_function('private', 'backfill_stage_entered_at', 'the one-time backfill is gone, so it can never rewrite the clocks again');
 select is(pg_get_indexdef('public.opportunities_stale_idx'::regclass),
           'CREATE INDEX opportunities_stale_idx ON public.opportunities USING btree (client_id, stage_entered_at) WHERE (status = ''open''::text)',
           'open deals are indexed by client and clock');
 select is((select pg_get_triggerdef(t.oid) from pg_trigger t where t.tgrelid = 'public.opportunities'::regclass and t.tgname = 'stage_entered_at'),
           'CREATE TRIGGER stage_entered_at BEFORE INSERT OR UPDATE ON public.opportunities FOR EACH ROW EXECUTE FUNCTION private.keep_stage_entered_at()',
-          'the clock is kept on every insert and update, after the other row triggers (by name)');
+          'the clock is kept on every insert and update');
+-- Row triggers of one timing fire in name order. The keep-trigger must be the last before-row trigger that runs on insert or update, so it
+-- sees the stage_id the row is finally written with (carry 2); a before-delete trigger never meets it.
+select is((select t.tgname::text from pg_trigger t
+           where t.tgrelid = 'public.opportunities'::regclass and not t.tgisinternal
+             and t.tgtype & 1 = 1 and t.tgtype & 2 = 2 and t.tgtype & (4 | 16) <> 0  -- row, before, insert or update
+           order by t.tgname collate "C" desc limit 1),
+          'stage_entered_at', 'and it runs after the other before-row triggers on deals (they fire in name order), so it sees the final stage');
 
 -- ---------------------------------------------------------------- one event for every workflow that wants it (B)
 
@@ -223,22 +236,55 @@ select is((select array_agg(external_id) from private.automation_events where ki
           'after 7 days the event of the stage visit the deal is still in stays, and the older visit''s goes');
 select is(private.stale_deal_sweep(), 0, 'so the sweep never adds the same stage visit again');
 
--- ---------------------------------------------------------------- the backfill (it re-reads every deal, so it comes last)
+-- ---------------------------------------------------------------- a workflow switched on later catches up (EN83)
 
-create temp table fbf as
-select pg_temp.deal('A', 'sales', 'quote', 'bf1') as bf1, pg_temp.deal('A', 'sales', 'quote', 'bf2') as bf2;
-alter table public.opportunities disable trigger set_updated_at;
-update opportunities set created_at = now() - interval '20 days', updated_at = now() - interval '20 days' where id = (select bf1 from fbf);
-update opportunities set created_at = now() - interval '40 days', updated_at = now() - interval '40 days' where id = (select bf2 from fbf);
-alter table public.opportunities enable trigger set_updated_at;
-insert into activities (client_id, opportunity_id, type, created_at)
-  select (select a from fx), bf1, 'stage_change', now() - v.ago from fbf cross join (values (interval '10 days'), (interval '3 days'), (interval '-1 day')) v (ago);
-do $$ begin perform private.backfill_stage_entered_at(); end $$;
-select is((select array_agg(stage_entered_at order by id) from opportunities where id in (select bf1 from fbf union all select bf2 from fbf)),
-          array[now() - interval '3 days', now() - interval '40 days'],
-          'the backfill takes the newest stage change (never one in the future), else when the deal was made');
-select is((select array_agg(updated_at order by id) from opportunities where id in (select bf1 from fbf union all select bf2 from fbf)),
-          array[now() - interval '20 days', now() - interval '40 days'], 'and no deal looks edited by it');
+-- C: wa ({days: 14}) has been on for 3 hours. The sweep made c15's shared event 2 hours ago, and wa started from it (that run has ended
+-- since, so a second start of wa would not be refused). wb ({days: 14} in sales, the same days) is switched on an hour ago, after that
+-- event. c20 goes stale only now, after wb was switched on.
+create temp table fc as select pg_temp.wf('C', 'wa', pg_temp.stale('{"days": 14}')) as wa, null::bigint as wb, null::bigint as catch_up;
+update workflows set enabled_at = now() - interval '3 hours' where id = (select wa from fc);
+select is(private.stale_deal_sweep(), 1, 'C: workflow A''s sweep makes the deal''s shared event');
+update private.automation_events set created_at = now() - interval '2 hours' where kind = 'opportunity.stale' and subject_id = (select c15 from fx);
+do $$ begin for i in 1 .. 4 loop perform public.engine_match_events(50); end loop; end $$;
+select is((select array_agg(workflow_id) from enrollments where subject_type = 'opportunity' and subject_id = (select c15 from fx)),
+          (select array[wa] from fc), 'and A starts from it');
+update enrollments set status = 'completed', ended_at = now() where workflow_id = (select wa from fc);
+update fc set wb = pg_temp.wf('C', 'wb', pg_temp.stale('{"days": 14, "pipeline_key": "sales"}'));
+update workflows set enabled_at = now() - interval '1 hour' where id = (select wb from fc);
+do $$ begin perform pg_temp.age(c20, interval '10 days') from fx; end $$;
+
+select is(private.stale_deal_sweep(), 2, 'B switched on later: the next sweep adds a catch-up event for B, and the shared event of the deal that has just gone stale');
+select is((select array_agg(external_id order by id) from private.automation_events
+           where kind = 'opportunity.stale' and client_id = (select c from fx) and payload #> '{match,workflow_id}' is not null),
+          (select array[format('stale:%s:%s:14:w%s:%s', o.id, extract(epoch from o.stage_entered_at), w.id, extract(epoch from w.enabled_at))]
+           from opportunities o, workflows w where o.id = (select c15 from fx) and w.id = (select wb from fc)),
+          'one catch-up event, for B, only for the deal whose shared event was made before B was switched on');
+update fc set catch_up = (select id from private.automation_events
+                          where kind = 'opportunity.stale' and client_id = (select c from fx) and payload #> '{match,workflow_id}' is not null);
+select is((select payload -> 'match' from private.automation_events where id = (select catch_up from fc)),
+          (select jsonb_build_object('pipeline_key', 'sales', 'stage_key', 'quote', 'stage_kind', 'open', 'days', 14, 'workflow_id', wb) from fc),
+          'it carries the deal''s keys and the days, as the shared event does, and the workflow it is for');
+do $$ begin for i in 1 .. 4 loop perform public.engine_match_events(50); end loop; end $$;
+select is((select array_agg(workflow_id order by id) from enrollments where subject_type = 'opportunity' and subject_id = (select c15 from fx)),
+          (select array[wa, wb] from fc), 'B starts for that deal from its catch-up event, and A does not start again from it');
+select is((select r.caused_by_event_id = f.catch_up from enrollments r, fc f where r.workflow_id = f.wb and r.subject_id = (select c15 from fx)),
+          true, 'B''s run is the catch-up event''s');
+select is((select array_agg(workflow_id order by workflow_id) from enrollments where subject_type = 'opportunity' and subject_id = (select c20 from fx)),
+          (select array[wa, wb] from fc), 'the deal that went stale after B was switched on starts both from its shared event');
+select is(private.stale_deal_sweep(), 0, 'a further sweep adds nothing: one catch-up per switch-on');
+update private.automation_events set processed_at = now() - interval '8 days' where kind = 'opportunity.stale' and client_id = (select c from fx);
+do $$ begin perform private.engine_maintenance(); end $$;
+select is(private.stale_deal_sweep(), 0, 'after 7 days maintenance keeps the catch-up event of the stage visit too, so it is never added again');
+-- B's runs end; B is switched off and on again while a sweep runs: its enabled_at is after the sweep's own now(), so the shared events of
+-- both deals are older than the switch-on
+update enrollments set status = 'completed', ended_at = now() where workflow_id = (select wb from fc);
+update workflows set enabled = false where id = (select wb from fc);
+update workflows set enabled = true where id = (select wb from fc);
+update workflows set enabled_at = now() + interval '1 second' where id = (select wb from fc);
+select is(private.stale_deal_sweep(), 2, 'switched off and on again, B catches up once more for each deal still in its stage visit (EN83)');
+do $$ begin for i in 1 .. 4 loop perform public.engine_match_events(50); end loop; end $$;
+select is((select array_agg(subject_id order by subject_id, id) from enrollments where workflow_id = (select wb from fc)),
+          (select array[c15, c15, c20, c20] from fx), 'and starts from them, though it was switched on after the sweep began');
 
 select * from finish();
 rollback;
