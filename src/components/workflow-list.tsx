@@ -1,6 +1,7 @@
 "use client";
 
 import { CirclePause, Copy, EllipsisVertical, TriangleAlert, Workflow } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
@@ -14,8 +15,9 @@ import type { WorkflowRow } from "@/lib/automation/load";
 import type { ProblemLine } from "@/lib/automation/problems";
 import { formatCount } from "@/lib/format";
 
-// The Workflows list (engine Task 13): a new workflow by name, then every workflow with its switch (owners and admins; staff see On or
-// Off in words), version, run counts and what it still needs. Switching on asks once, because a live workflow sends real messages.
+// The Workflows list (engine Task 13): a new workflow from a template (the gallery, Task 80) or blank by name, then every workflow with its
+// switch (owners and admins; staff see On or Off in words), version, run counts and what it still needs. Switching on asks once, because a
+// live workflow sends real messages.
 // Task 78: the rows sit under their folder's heading ("No folder" first); each row's menu moves it to a folder (whoever may edit it) and,
 // for owners and admins on a workflow that is off, deletes it after one question. The Deleted view lists the trash with Restore.
 
@@ -127,7 +129,7 @@ export function WorkflowList({
           <DeletedTable rows={rows} canManage={canManage} say={say} />
         ) : total === 0 ? (
           <EmptyState icon={Workflow} title="No workflows yet">
-            Name one above and press Create workflow.
+            Browse templates above, or name one and press Create workflow.
           </EmptyState>
         ) : rows.length === 0 ? (
           <p className="meta">No workflows match. Change the search or the filters above.</p>
@@ -151,16 +153,29 @@ function NewWorkflowForm({ clientId }: { clientId: number }) {
     if (made) router.push(`/clients/${clientId}/workflows/${made.id}`);
   }
 
+  // Two starts, as GoHighLevel's landing page offers: a ready-made template from the gallery (Task 80), or a blank workflow by name.
   return (
-    <form ref={formRef} method="post" aria-labelledby={titleId} onSubmit={onSubmit} noValidate className="card flex flex-col gap-3 p-5">
+    <form ref={formRef} method="post" aria-labelledby={titleId} onSubmit={onSubmit} noValidate className="card flex flex-col gap-4 p-5">
       <h2 id={titleId} className="section-title">New workflow</h2>
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="w-full max-w-sm">
-          <TextField id="workflow-name" label="Name" autoComplete="off" maxLength={120} error={fieldErrors.name} />
+      <div className="grid min-w-0 gap-x-8 gap-y-6 md:grid-cols-2">
+        <div className="flex min-w-0 flex-col items-start gap-2">
+          <h3 className="font-medium">Start from a template</h3>
+          <p className="meta">Ready-made workflows from every pack. One is added switched off, as a draft, for you to review.</p>
+          <Link href={`/clients/${clientId}/workflows/templates`} className={buttonVariants({ variant: "outline" })}>
+            Browse templates
+          </Link>
         </div>
-        <Button type="submit" disabled={busy}>Create workflow</Button>
+        <div className="flex min-w-0 flex-col gap-2">
+          <h3 className="font-medium">Start blank</h3>
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="w-full max-w-sm">
+              <TextField id="workflow-name" label="Name" autoComplete="off" maxLength={120} error={fieldErrors.name} />
+            </div>
+            <Button type="submit" disabled={busy}>Create workflow</Button>
+          </div>
+          <FormError id={`${titleId}-error`} message={error && !fieldErrors.name ? error : null} />
+        </div>
       </div>
-      <FormError id={`${titleId}-error`} message={error && !fieldErrors.name ? error : null} />
     </form>
   );
 }

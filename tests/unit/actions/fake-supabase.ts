@@ -33,6 +33,11 @@ export class FakeSupabase {
     this.queued.set(key, [...(this.queued.get(key) ?? []), { data, error: null }]);
   }
 
+  /** The next query for `key` fails with a database error; queued with okOnce's, in order. */
+  failOnce(key: string, error: DbError) {
+    this.queued.set(key, [...(this.queued.get(key) ?? []), { data: null, error }]);
+  }
+
   /** The query for `key` is a count query ({ count: "exact", head: true }) that finds `count` rows. */
   count(key: string, count: number) {
     this.results.set(key, { data: null, error: null, count });

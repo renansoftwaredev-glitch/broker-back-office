@@ -11,9 +11,10 @@ import { CODE_MESSAGES, dbFailure } from "@/lib/actions/common";
 import { parseDefinition } from "@/lib/automation/definition";
 import { splitPath, splitSeed } from "@/lib/automation/split";
 import {
-  cancelBulkAdd, createDraftWorkflow, createWorkflow, deleteWorkflow, duplicateWorkflow, findContactRuns, moveRunsToCurrent, moveToFolder, previewBulkAdd, publishWorkflow, removeRuns, restoreWorkflow,
+  addTemplate, cancelBulkAdd, createDraftWorkflow, createWorkflow, deleteWorkflow, duplicateWorkflow, findContactRuns, moveRunsToCurrent, moveToFolder, previewBulkAdd, publishWorkflow, removeRuns, restoreWorkflow,
   restoreWorkflowVersion, retryRuns, runWorkflowTest, saveWorkflowDraft, setWorkflowEnabled, skipRuns, startBulkAdd, startManualRun,
 } from "@/lib/actions/workflows";
+import { loadAllPacks } from "@/lib/packs/load";
 import { fake } from "./fake-supabase";
 
 const BASE = "2026-10-10T10:00:00.654321+00:00"; // the database's text, microseconds and all
@@ -556,6 +557,142 @@ test("Duplicate copies a draft with an unfinished step, and the copy cannot be p
     fieldErrors: { n_task0001: "Enter a title", n_task0002: "Enter a title" },
   });
   expect(fake.all("rpc.workflow_publish")).toEqual([]);
+});
+
+// ---- Task 80: the template gallery
+
+// The packs table as members read it: every pack's newest version, with its merged definition (speed_to_lead in every base, the AI agency
+// pack's two checklists), plus a version 1 of HVAC without templates that a newer version replaced (EN64).
+const packRows = (extra: (rows: { key: string; version: number; name: string; definition: unknown }[]) => void = () => {}) => {
+  const rows: { key: string; version: number; name: string; definition: unknown }[] = loadAllPacks().map((pack) => ({ key: pack.key, version: pack.version, name: pack.name, definition: pack }));
+  rows.push({ key: "hvac", version: 1, name: "HVAC", definition: { archetype: "job-estimate" } });
+  extra(rows);
+  return rows;
+};
+// What addTemplate reads: the client's pack, the packs, then whether the client has a workflow with the template's key (the trash included).
+function templateReads(packKey: string | null, taken: { id: number }[] = [], packs = packRows()) {
+  fake.ok("clients.select", { pack_key: packKey });
+  fake.ok("packs.select", packs);
+  fake.ok("workflows.select", taken);
+}
+const speedToLead = () => loadAllPacks().find((pack) => pack.key === "hvac")!.workflows!.speed_to_lead!.definition;
+type TemplateInsert = Inserted & { key?: string };
+
+test("addTemplate creates an off, unpublished workflow with the template key", async () => {
+  templateReads("hvac");
+  fake.ok("workflows.insert", [{ id: 31 }]);
+  expect(await addTemplate({ client_id: 7, template_key: "speed_to_lead" })).toEqual({ ok: true, data: { id: 31, name: "Speed to lead" } });
+  const payload = fake.one("workflows.insert").payload as TemplateInsert;
+  // the key, the client, the template's name and its definition as the strict schema reads it, read on the server from the packs: nothing
+  // that switches it on or publishes it (the table's defaults are off and no version)
+  expect(Object.keys(payload).sort()).toEqual(["client_id", "draft", "key", "name"]);
+  expect(payload).toMatchObject({ client_id: 7, key: "speed_to_lead", name: "Speed to lead" });
+  const strict = parseDefinition(speedToLead(), "strict");
+  expect(strict.ok && payload.draft).toEqual(strict.ok ? strict.def : null);
+  // the key check reads this client's workflows with that key, in the trash too (a deleted workflow keeps its key for 90 days)
+  const check = fake.one("workflows.select");
+  expect(check.filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "key", "speed_to_lead"]]));
+  expect(check.filters.some(([method, column]) => column === "deleted_at" || method === "is")).toBe(false);
+  // any member who reaches the client (EN81): no role check, no publish, no runs
+  expect(fake.all("agency_members.select")).toEqual([]);
+  expect(fake.calls.filter((call) => call.key.startsWith("rpc.") || call.key.startsWith("enrollments") || call.key.startsWith("workflow_versions"))).toEqual([]);
+  expect(fake.one("clients.select").filters).toContainEqual(["eq", "id", 7]);
+
+  // staff add one too, under row-level security; the AI agency pack's checklists are open to every client
+  fake.reset();
+  member("staff");
+  templateReads("plumbing");
+  fake.ok("workflows.insert", [{ id: 32 }]);
+  expect(await addTemplate({ client_id: 7, template_key: "agency_sales_checklists" })).toEqual({ ok: true, data: { id: 32, name: "Sales stage checklists" } });
+  expect(fake.one("workflows.insert").payload).toMatchObject({ key: "agency_sales_checklists", name: "Sales stage checklists" });
+});
+
+test("adding the same template twice makes a copy with no key", async () => {
+  templateReads("hvac", [{ id: 3 }]);
+  fake.ok("workflows.insert", [{ id: 33 }]);
+  expect(await addTemplate({ client_id: 7, template_key: "speed_to_lead" })).toEqual({ ok: true, data: { id: 33, name: "Speed to lead (copy)" } });
+  const payload = fake.one("workflows.insert").payload as TemplateInsert;
+  expect(Object.keys(payload).sort()).toEqual(["client_id", "draft", "name"]);
+  expect(payload.name).toBe("Speed to lead (copy)");
+  // the copy is the template as the strict schema reads it, like the first one
+  const strict = parseDefinition(speedToLead(), "strict");
+  expect(strict.ok && payload.draft).toEqual(strict.ok ? strict.def : null);
+});
+
+test("a template taken meanwhile lands as a copy, never as 'That already exists'", async () => {
+  templateReads("hvac");
+  // the first insert names the key, which another tab took a moment ago; the second is the copy
+  fake.failOnce("workflows.insert", failure("23505", 'duplicate key value violates unique constraint "workflows_client_id_key_key"'));
+  fake.ok("workflows.insert", [{ id: 34 }]);
+  expect(await addTemplate({ client_id: 7, template_key: "speed_to_lead" })).toEqual({ ok: true, data: { id: 34, name: "Speed to lead (copy)" } });
+  const [first, second] = fake.all("workflows.insert").map((call) => call.payload as TemplateInsert);
+  expect(first).toMatchObject({ key: "speed_to_lead", name: "Speed to lead" });
+  expect(Object.keys(second!).sort()).toEqual(["client_id", "draft", "name"]);
+  expect(second!.name).toBe("Speed to lead (copy)");
+});
+
+test("addTemplate refuses an unknown template and the funding and credit repair packs' templates for other clients, in words", async () => {
+  // EN82, with a template of each (neither pack has one today)
+  const fixture = (tag: string, name: string) => ({
+    name,
+    definition: {
+      schema: 1,
+      triggers: [{ id: "t_fund0001", kind: "contact.tag_added", params: { tag } }],
+      settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
+      goals: [],
+      nodes: [{ id: "n_task0001", type: "action", kind: "create_task", params: { title: "Check where the file stands" } }],
+    },
+  });
+  const regulated = packRows((rows) => {
+    for (const row of rows) {
+      const definition = row.definition as { workflows?: Record<string, unknown> };
+      if (row.key === "funding" && row.version === 2) row.definition = { ...definition, workflows: { ...definition.workflows, funding_status_check: fixture("funded", "Funding status check") } };
+      if (row.key === "credit-repair" && row.version === 2) row.definition = { ...definition, workflows: { ...definition.workflows, dispute_check: fixture("disputed", "Dispute check") } };
+    }
+  });
+  for (const packKey of ["hvac", "credit-repair", null]) {
+    fake.reset();
+    templateReads(packKey, [], regulated);
+    expect(await addTemplate({ client_id: 7, template_key: "funding_status_check" })).toEqual({ ok: false, error: "This template is only for clients on the Funding brokerage pack." });
+    expect(fake.all("workflows.insert")).toEqual([]);
+  }
+  fake.reset();
+  templateReads("funding", [], regulated);
+  fake.ok("workflows.insert", [{ id: 35 }]);
+  expect(await addTemplate({ client_id: 7, template_key: "funding_status_check" })).toEqual({ ok: true, data: { id: 35, name: "Funding status check" } });
+  fake.reset();
+  templateReads("hvac", [], regulated);
+  expect(await addTemplate({ client_id: 7, template_key: "dispute_check" })).toEqual({ ok: false, error: "This template is only for clients on the Credit repair pack." });
+
+  // a key no pack has, one far too long, and one that is not a key at all: plain words, nothing written
+  for (const template_key of ["teleport", "x".repeat(200), "DROP TABLE"]) {
+    fake.reset();
+    templateReads("hvac");
+    expect(await addTemplate({ client_id: 7, template_key })).toEqual({ ok: false, error: "That template is not available. Reload the page to see the templates there are." });
+    expect(fake.all("workflows.insert")).toEqual([]);
+  }
+  // a client the member does not reach
+  fake.reset();
+  fake.ok("clients.select", null);
+  expect(await addTemplate({ client_id: 7, template_key: "speed_to_lead" })).toEqual({ ok: false, error: "Client not found." });
+  expect(await addTemplate({ client_id: 0, template_key: "speed_to_lead" })).toMatchObject({ ok: false, fieldErrors: { client_id: "Choose a client" } });
+  expect(fake.all("workflows.insert")).toEqual([]);
+});
+
+test("Duplicate and describe-it drafts stay for owners and admins and take no key, now that the insert path is open to members", async () => {
+  source(ready);
+  member("staff");
+  expect(await duplicateWorkflow({ id: 5 })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+  expect(fake.all("workflows.insert")).toEqual([]);
+  fake.reset();
+  member("staff");
+  expect(await createDraftWorkflow({ client_id: 7, name: "x", draft: ready })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+  // an extra key in the input of the other paths writes nothing more: no key reaches a duplicate or a describe-it draft
+  fake.reset();
+  member();
+  fake.ok("workflows.insert", [{ id: 36 }]);
+  expect(await createDraftWorkflow({ client_id: 7, name: "x", draft: ready, key: "speed_to_lead" } as never)).toEqual({ ok: true, data: { id: 36 } });
+  expect(Object.keys(fake.one("workflows.insert").payload as object).sort()).toEqual(["client_id", "draft", "name"]);
 });
 
 // ---- Task 77: adding contacts in bulk

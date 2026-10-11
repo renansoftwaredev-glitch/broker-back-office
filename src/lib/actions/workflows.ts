@@ -7,6 +7,7 @@ import { isStatusOnly } from "@/lib/automation/content";
 import { DEFINITION_MAX_BYTES, newTriggerId, parseDefinition, type PublishError, type WorkflowDefinition, walkNodes } from "@/lib/automation/definition";
 import { runStatus } from "@/lib/automation/describe";
 import { DbError } from "@/lib/automation/errors";
+import { galleryFor, galleryFrom, latestPacks } from "@/lib/automation/gallery";
 import { clientFacts } from "@/lib/automation/load";
 import { connectionProviders, neededConnectors } from "@/lib/automation/needs";
 import { publishErrors } from "@/lib/automation/publish-check";
@@ -97,18 +98,22 @@ export async function createWorkflow(input: { client_id: number; name: string })
 
 const draftInput = z.object({ client_id: recordId("Choose a client"), name, draft: z.unknown() });
 
-// Owners and admins (CR007 for staff): a new workflow from a draft, switched off and unpublished: the table's defaults (not enabled, no
-// version) say so, and the insert grant cannot change them. The caller has begun the action once (`begin`) and hands over the session and
-// the checked input. `mode` is how the draft is read: "strict" for a draft that comes from outside (the describe-it seam), "draft" for a
-// copy of work in progress that auto-save already stored (EN66). It is an argument of this private function, never of an exported action,
-// so no caller from the browser can choose it.
+const COPY = " (copy)";
+// "<name> (copy)", with the name cut so all of it fits (never leaving half of an emoji).
+const copyName = (original: string) => `${original.trim().slice(0, NAME_MAX - COPY.length).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}${COPY}`;
+
+// A new workflow from a draft, switched off and unpublished: the table's defaults (not enabled, no version) say so, and the insert grant
+// cannot change them. The caller has begun the action once (`begin`), checked who may (owners and admins for a duplicate or a describe-it
+// draft; any member who reaches the client for a template, EN81) and hands over the session and the checked input. `mode` is how the draft
+// is read: "strict" for a draft that comes from outside (the describe-it seam, a pack template), "draft" for a copy of work in progress that
+// auto-save already stored (EN66). `key` is a pack template's (Task 80): taken since the caller looked (another tab, another member), the
+// template lands as "<name> (copy)" without it, never as "That already exists". `mode` and `key` are arguments of this private function,
+// never of an exported action's input, so no caller from the browser can choose them. The data says the name the workflow got.
 async function insertDraft(
   mode: "draft" | "strict",
   supabase: Supabase,
-  userId: string,
-  data: z.output<typeof draftInput> & { folder?: string | null },
-): Promise<ActionResult<{ id: number }>> {
-  await requireClientAdmin(supabase, userId, data.client_id);
+  data: z.output<typeof draftInput> & { folder?: string | null; key?: string },
+): Promise<ActionResult<{ id: number; name: string }>> {
   const parsed = parseDefinition(data.draft, mode);
   if (!parsed.ok) {
     const failed = refusal(parsed.errors);
@@ -118,22 +123,31 @@ async function insertDraft(
   if (tooLarge(parsed.def)) throw fail(TOO_LARGE);
   const { data: rows, error } = await supabase
     .from("workflows")
-    .insert({ client_id: data.client_id, name: data.name, draft: parsed.def as unknown as NonNullable<Json>, ...(data.folder === undefined ? {} : { folder: data.folder }) })
+    .insert({
+      client_id: data.client_id,
+      name: data.name,
+      draft: parsed.def as unknown as NonNullable<Json>,
+      ...(data.folder === undefined ? {} : { folder: data.folder }),
+      ...(data.key === undefined ? {} : { key: data.key }),
+    })
     .select("id");
+  // workflows_client_id_key_key, the one unique key a member's insert can meet
+  if (error?.code === "23505" && data.key !== undefined) return insertDraft(mode, supabase, { ...data, key: undefined, name: copyName(data.name) });
   if (error) throw writeFailure(error, "create the workflow");
-  return writtenId(rows, null, "create the workflow", "Client not found.");
+  const { data: made } = writtenId(rows, null, "create the workflow", "Client not found.");
+  return { ok: true, data: { id: made.id, name: data.name } };
 }
 
-const COPY = " (copy)";
-// "<name> (copy)", with the name cut so all of it fits (never leaving half of an emoji).
-const copyName = (original: string) => `${original.trim().slice(0, NAME_MAX - COPY.length).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}${COPY}`;
+// The id alone, as the owner-only paths have always answered.
+const idAlone = (result: ActionResult<{ id: number; name: string }>): ActionResult<{ id: number }> => (result.ok ? { ok: true, data: { id: result.data.id } } : result);
 
 // Owners and admins. A workflow made from a finished draft the describe-it seam built: always read strictly, as a version would be, so
 // a generated draft never skips the strict schema. The person reads it, fixes what the publish check says, and publishes it.
 export async function createDraftWorkflow(input: { client_id: number; name: string; draft: unknown }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(draftInput, input);
-    return insertDraft("strict", supabase, userId, data);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    return idAlone(await insertDraft("strict", supabase, data));
   });
 }
 
@@ -145,7 +159,47 @@ export async function duplicateWorkflow(input: { id: number }): Promise<ActionRe
   return attempt(async () => {
     const { data, supabase, userId } = await begin(z.object({ id: workflowId }), input);
     const source = await readWorkflow(supabase, data.id);
-    return insertDraft("draft", supabase, userId, { client_id: source.client_id, name: copyName(source.name), draft: source.draft, folder: source.folder });
+    await requireClientAdmin(supabase, userId, source.client_id);
+    return idAlone(await insertDraft("draft", supabase, { client_id: source.client_id, name: copyName(source.name), draft: source.draft, folder: source.folder }));
+  });
+}
+
+// ---------------------------------------------------------------- the template gallery (Task 80)
+
+const UNKNOWN_TEMPLATE = "That template is not available. Reload the page to see the templates there are.";
+
+// Any member who reaches the client (EN81: any member may already make a blank workflow, and this one lands off and unpublished too; owners
+// and admins publish it and switch it on as usual). The template is read here, from the newest version of every pack (EN64), never taken
+// from the browser: strict-parsed and passing the publish checks (galleryFor leaves out any that does not), it becomes a new workflow under
+// the template's key, so the list and a pack applied later know it. When the client already has a workflow with that key, in Deleted too
+// (a deleted workflow keeps its key for 90 days, Task 78), it lands as "<name> (copy)" with no key. The funding and credit repair packs'
+// templates are for their own clients only (EN82). The data names the workflow made, so the page can say which.
+export async function addTemplate(input: { client_id: number; template_key: string }): Promise<ActionResult<{ id: number; name: string }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(z.object({ client_id: recordId("Choose a client"), template_key: z.string(UNKNOWN_TEMPLATE) }), input);
+    const { data: client, error } = await supabase.from("clients").select("pack_key").eq("id", data.client_id).maybeSingle();
+    if (error) throw dbFailure(error, "load the client");
+    if (!client) throw fail("Client not found.");
+    const { data: packRows, error: packError } = await supabase.from("packs").select("key, version, name, definition");
+    if (packError) throw dbFailure(packError, "load the templates");
+    const packs = latestPacks(packRows ?? []);
+    const template = galleryFor(packs, client.pack_key).find((t) => t.key === data.template_key);
+    if (!template) {
+      const theirs = galleryFrom(packs).find((t) => t.key === data.template_key);
+      if (!theirs) throw fail(UNKNOWN_TEMPLATE);
+      const names = theirs.packKeys.map((key) => packs.find((pack) => pack.key === key)?.name ?? key);
+      throw fail(`This template is only for clients on the ${names.join(" or ")} pack.`);
+    }
+    // the key check counts the trash: Restore there brings the original back, so the gallery offers a copy instead
+    const { data: taken, error: takenError } = await supabase.from("workflows").select("id").eq("client_id", data.client_id).eq("key", template.key).limit(1);
+    if (takenError) throw dbFailure(takenError, "check the client's workflows");
+    const fresh = !taken?.length;
+    return insertDraft("strict", supabase, {
+      client_id: data.client_id,
+      name: fresh ? template.name : copyName(template.name),
+      draft: template.definition,
+      ...(fresh ? { key: template.key } : {}),
+    });
   });
 }
 

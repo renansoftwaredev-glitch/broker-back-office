@@ -14,6 +14,7 @@ import {
 const ownerEmail = "e2e-workflows-owner@example.com";
 const staffEmail = "e2e-workflows-staff@example.com";
 const CLIENT = "E2E Workflows";
+const GALLERY_CLIENT = "E2E Workflows gallery"; // Task 80: a client made without a pack (EF45), so it starts with no workflows
 let owner: Credentials;
 let staff: Credentials;
 let clientId = 0;
@@ -53,6 +54,7 @@ test.describe.serial("workflows", () => {
   });
   test.afterAll(async () => {
     await deleteClientsNamed(CLIENT);
+    await deleteClientsNamed(GALLERY_CLIENT);
     await deleteUserByEmail(staffEmail);
     await deleteUserByEmail(ownerEmail);
   });
@@ -1171,5 +1173,155 @@ test.describe.serial("workflows", () => {
     // its history: the two runs the delete ended say why
     await open(page, `/clients/${clientId}/workflows/${promoId}/runs`);
     await expect(page.getByRole("cell", { name: "Ended: the workflow was deleted" })).toHaveCount(2);
+  });
+
+  // ---- the template gallery (engine Task 80)
+
+  // Any member browses every pack's templates by name and category, reads one's steps as sentences, and adds it in one click: it lands Off,
+  // as a draft, for review. A template the client has says "Added" with a link; one in Deleted says so and offers a copy.
+  let galleryId = 0;
+  const gallery = (page: Page, id: number) => open(page, `/clients/${id}/workflows/templates`);
+  const templateCard = (page: Page, name: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { level: 3, name, exact: true }) });
+  // words, never codes; a value in quotes is the template's own text (a tag such as "web_lead", an email's subject), shown as written
+  const codeFree = (text: string) => expect(text.replace(/"[^"]*"/g, '""')).not.toMatch(/\b[a-z]+_[a-z_]+\b|\b[a-z]+\.[a-z_]+\b|\b[A-Z]{2,}_[A-Z_]+\b|\{\{/);
+  const ADDED = (name: string) => `Added ${name}. It is off, as a draft: read it, then an owner or admin publishes it and turns it on.`;
+
+  test("a client with no workflows adds Speed to lead from the gallery and sees it Off in the list", async ({ page }) => {
+    await deleteClientsNamed(GALLERY_CLIENT);
+    galleryId = await createClientAsAdmin(GALLERY_CLIENT);
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${galleryId}/workflows`);
+    await expect(page.getByText("No workflows yet")).toBeVisible();
+    // "New workflow" offers both starts
+    const start = page.getByRole("form", { name: "New workflow" });
+    await expect(start.getByRole("heading", { level: 3 })).toHaveText(["Start from a template", "Start blank"]);
+    await start.getByRole("link", { name: "Browse templates" }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${galleryId}/workflows/templates$`));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflow templates");
+    await expect(page).toHaveTitle(/^Workflow templates/);
+    await hydrated(page);
+    // For every business first, then each pack's own by its name
+    await expect(page.getByRole("heading", { level: 2 })).toHaveText(["For every business", "AI agency"]);
+
+    // typing part of the name finds it; the address holds the search and the category, nothing else
+    const find = page.getByRole("search", { name: "Find templates" });
+    await find.getByLabel("Search by name").fill("lead");
+    await find.getByLabel("Search by name").press("Enter");
+    await expect(page).toHaveURL(new RegExp(`/clients/${galleryId}/workflows/templates\\?q=lead&category=$`));
+    await expect(page.getByRole("heading", { level: 3 })).toHaveText(["Speed to lead"]);
+    const speed = templateCard(page, "Speed to lead");
+    await expect(speed.getByText("Starts when a new lead arrives.", { exact: true })).toBeVisible();
+    await expect(speed.getByText("6 steps", { exact: true })).toBeVisible();
+    // what it needs before it can work for this client: no email sender, no webhook, no location phone, no pipeline for its deal
+    await expect(speed.getByRole("list", { name: "Needs for this client" }).getByRole("listitem")).toHaveText([
+      "Choose an email sender in the sending settings",
+      "Add a webhook for this client first",
+      "Add the business phone in Settings → Locations",
+      "Add a pipeline in Settings → Pipelines",
+    ]);
+    // its steps as sentences
+    const steps = speed.getByRole("list", { name: "Steps of Speed to lead" });
+    await expect(steps).toBeHidden();
+    await speed.locator("summary").click();
+    await expect(steps.getByRole("listitem")).toHaveText([
+      'Create the deal "[Contact first name] web lead"',
+      'Add the tag "web_lead"',
+      'Send the email "We got your request"',
+      'Wait up to 15 minutes for a reply. If it does not come: send the email "Following up on your request"',
+      /^Create the task "Call \[Contact first name\] about their r.*", due in 1 hour$/,
+    ]);
+
+    // an add that does not get through is said on the card, and focus stays on its button
+    const add = speed.getByRole("button", { name: "Add to this client (Speed to lead)" });
+    await page.route("**/*", offline);
+    await add.click();
+    await expect(speed.getByText(`Speed to lead was not added: ${UNREACHABLE}`, { exact: true })).toBeVisible();
+    await expect(add).toBeFocused();
+    await page.unroute("**/*", offline);
+    // one click adds it; the card says so, with a link, and then reads Added
+    await add.click();
+    await expect(speed.getByText(ADDED("Speed to lead"), { exact: true })).toBeFocused();
+    await expect(speed.getByRole("link", { name: "Open Speed to lead" })).toHaveAttribute("href", new RegExp(`^/clients/${galleryId}/workflows/\\d+$`));
+    await expect(speed.getByText("Added", { exact: true })).toBeVisible();
+    await expect(speed.getByRole("button", { name: /^Add to this client/ })).toHaveCount(0);
+
+    // the list: Off, a draft never published, with its Needs
+    await page.getByRole("link", { name: "All workflows" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
+    const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Speed to lead/ }) });
+    await expect(row.getByRole("switch", { name: "Speed to lead is off" })).not.toBeChecked();
+    await expect(row.getByRole("cell").nth(1)).toHaveText("Draft only");
+    await expect(row.getByRole("cell").last().getByRole("listitem")).toHaveText([
+      "Choose an email sender in the sending settings",
+      "Add a webhook for this client first",
+      "Add the business phone in Settings → Locations",
+    ]);
+  });
+
+  test("a template the client already has shows Added with a link", async ({ page }) => {
+    // staff reach the gallery too, and see what the HVAC pack installed
+    await loginWithMfa(page, staff);
+    await gallery(page, clientId);
+    const speed = templateCard(page, "Speed to lead");
+    await expect(speed.getByText("Added", { exact: true })).toBeVisible();
+    await expect(speed.getByRole("button", { name: /^Add/ })).toHaveCount(0);
+    const link = speed.getByRole("link", { name: "Open Speed to lead" });
+    await expect(link).toHaveAttribute("href", new RegExp(`^/clients/${clientId}/workflows/\\d+$`));
+    // every pack's templates are open to every client (EN82 keeps funding's and credit repair's to their own): staff add one in one click
+    const sales = templateCard(page, "Sales stage checklists");
+    await sales.getByRole("button", { name: "Add to this client (Sales stage checklists)" }).click();
+    await expect(sales.getByText(ADDED("Sales stage checklists"), { exact: true })).toBeFocused();
+    await link.click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Speed to lead");
+  });
+
+  test("a template the client has in Deleted says so, links there and adds a copy", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${galleryId}/workflows`);
+    await page.getByRole("button", { name: "Actions for Speed to lead" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await page.getByRole("dialog", { name: "Delete Speed to lead?" }).getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(page.getByText("Deleted Speed to lead. You can restore it from Deleted for 90 days.", { exact: true })).toBeFocused();
+
+    await gallery(page, galleryId);
+    const speed = templateCard(page, "Speed to lead");
+    await expect(speed.getByText("In Deleted", { exact: true })).toBeVisible();
+    await expect(speed.getByRole("link", { name: "See it in Deleted (Speed to lead)" })).toHaveAttribute("href", `/clients/${galleryId}/workflows?status=deleted`);
+    await expect(speed.getByRole("button", { name: /^Add to this client/ })).toHaveCount(0);
+    await speed.getByRole("button", { name: "Add a copy (Speed to lead)" }).click();
+    await expect(speed.getByText(ADDED("Speed to lead (copy)"), { exact: true })).toBeFocused();
+    await speed.getByRole("link", { name: "Open Speed to lead (copy)" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Speed to lead (copy)");
+  });
+
+  test("the gallery works at 375 px and passes axe", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await gallery(page, galleryId);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await axe(page);
+    // every preview open
+    for (const summary of await page.locator("main summary").all()) await summary.click();
+    await expect(page.getByRole("list", { name: /^Steps of / })).toHaveCount(3);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await axe(page);
+    codeFree(await page.locator("main").innerText());
+
+    // the category select narrows to one pack's templates
+    const find = page.getByRole("search", { name: "Find templates" });
+    await find.getByLabel("Category").selectOption({ label: "AI agency" });
+    await find.getByRole("button", { name: "Show" }).click();
+    await expect(page).toHaveURL(/\?q=&category=AI\+agency$/);
+    await expect(page.getByRole("heading", { level: 3 })).toHaveText(["Onboarding stage checklists", "Sales stage checklists"]);
+    // anything that is not the gallery's own is dropped, never echoed back
+    await open(page, `/clients/${galleryId}/workflows/templates?category=Nowhere&q=${"x".repeat(81)}&contact=31`);
+    await expect(page.getByRole("heading", { level: 3 })).toHaveCount(3);
+    await expect(page.getByLabel("Search by name")).toHaveValue("");
+    await expect(page.getByLabel("Category")).toHaveValue("");
+    expect(await page.locator("main").innerText()).not.toMatch(/Nowhere|xxxxxxxx/);
+    // and the list's two starts fit too
+    await open(page, `/clients/${galleryId}/workflows`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await axe(page);
   });
 });
