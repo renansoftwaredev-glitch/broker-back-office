@@ -596,3 +596,4 @@ Task 21: minor (deferred): M8 demo "Notify the team" makes no task; M9 AlertClie
 Carry → main merges (EN103) and every branch merge: agencies.alert_client_id makes unnamed clients<->agencies PostgREST embeds ambiguous (PGRST201) — grep for them at each merge.
 Task 21: fix round 1 sent (resume implementer: I1, I2, M3, M4, M7).
 Session restart (2026-10-12): Docker Desktop had stopped; both stacks restarted. Task 21 fixer was stopped mid-round with uncommitted test edits (email_and_alerts.test.sql, connectors-gmail.test.ts, db.ts), no fix commits — resumed with the same findings.
+Second session restart: the resumed Task 21 fixer stopped again with no progress. Fix round 1 re-dispatched to a fresh implementer (opus) with brief, report, review and the same five findings (I1, I2, M3, M4, M7).
