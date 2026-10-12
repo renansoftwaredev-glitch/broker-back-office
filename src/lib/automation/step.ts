@@ -17,7 +17,7 @@ import { stripSensitive } from "@/lib/funding/sensitive";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { addDays, DAY_MS, localDate, wallClockToIso } from "@/lib/time";
 import { actionSpec } from "./catalog";
-import { loadAppointment, loadFacts, matchesWhen } from "./conditions";
+import { appointmentOpen, loadAppointment, loadFacts, matchesWhen } from "./conditions";
 import { clientCopyProblem, contentCheck } from "./content";
 import { findNode, nextNodeId, type WorkflowDefinition, type WorkflowNode } from "./definition";
 import { failureTitle } from "./describe";
@@ -419,27 +419,36 @@ async function runWait(ctx: StepContext, node: WaitNode, wait: RunWait) {
 // A time around the run's appointment (Task 22, EF18): its start plus the offset (-1440 is a day before), the appointment read as the
 // branches read it (the run's own, else the contact's next booked or confirmed one). The run waits for that time and for
 // appointment.changed (the matcher wakes a run waiting for an event of its contact or subject): a change comes back here as a new visit and
-// works the time out again from the new start, so a moved appointment moves its reminders. One already past follows if_passed; no
-// appointment to wait for ends the run (NO_APPOINTMENT).
+// works the time out again from the new start, so a moved appointment moves its reminders. One already past follows if_passed.
+// Review I1: the appointment is read again at every visit, the time's own included, because some moves wake nothing (a quiet full sync, a
+// move matched while the run was leased here): gone ends the run (NO_APPOINTMENT), cancelled or over ends it (APPOINTMENT_CLOSED), and
+// one moved later than the time the wait was set for waits for its new time. The stored time, not the app's clock, decides "moved
+// later" (the claim compared next_run_at with the database's clock, M7).
 const CHANGED = "appointment.changed";
 async function runRecordWait(ctx: StepContext, node: WaitNode, w: Extract<WaitNode["wait"], { kind: "record" }>, wait: RunWait) {
   const armed = wait.node === node.id && wait.event === CHANGED && typeof wait.timeout_at === "string" && wait.fired !== CHANGED;
+  const appointment = await loadAppointment(ctx.db, ctx.run, ctx.now);
+  if (!appointment) return void (await stop(ctx, "exited", "NO_APPOINTMENT"));
+  if (!appointmentOpen(appointment)) return void (await stop(ctx, "exited", "APPOINTMENT_CLOSED"));
+  const until = Date.parse(appointment.starts_at) + w.offset_minutes * MINUTE;
+  const arm = (quiet: boolean) => {
+    const time = iso(until);
+    if (!quiet) line(ctx, "waiting", null, { until: time });
+    return apply(ctx, NONE, { node_id: node.id, next_run_at: time, wait: { node: node.id, event: CHANGED, timeout_at: time } });
+  };
   if (!armed) {
-    const appointment = await loadAppointment(ctx.db, ctx.run, ctx.now);
-    if (!appointment) return void (await stop(ctx, "exited", "NO_APPOINTMENT"));
-    const until = Date.parse(appointment.starts_at) + w.offset_minutes * MINUTE;
     if (until <= ctx.now) return passed(ctx, node);
     if (until - ctx.now > node.max_days * DAY) return void (await stop(ctx, "exited", "WAIT_MAX"));
-    const time = iso(until);
-    line(ctx, "waiting", null, { until: time });
-    return void (await apply(ctx, NONE, { node_id: node.id, next_run_at: time, wait: { node: node.id, event: CHANGED, timeout_at: time } }));
+    return void (await arm(false));
   }
-  const until = Date.parse(wait.timeout_at!);
-  // woken early (a retry): it waits on (the claim compared next_run_at with the database's clock, M7)
-  if ((ms(ctx.run.next_run_at) ?? Number.POSITIVE_INFINITY) < until) {
-    return void (await apply(ctx, NONE, { node_id: node.id, next_run_at: iso(until), wait: { node: node.id, event: CHANGED, timeout_at: wait.timeout_at } }));
-  }
-  await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) });
+  const set = Date.parse(wait.timeout_at!);
+  const early = (ms(ctx.run.next_run_at) ?? Number.POSITIVE_INFINITY) < set; // woken before its time (a retry)
+  // at its time with the appointment where it was (or earlier): it goes on
+  if (!early && until <= set) return void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) }));
+  // moved later since the wait was set, or woken early: it waits for the time the appointment gives now
+  if (until - ctx.now > node.max_days * DAY) return void (await stop(ctx, "exited", "WAIT_MAX"));
+  if (early && until <= ctx.now) return void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) }));
+  await arm(until === set);
 }
 
 // The recurring wait's next day and time after now, in the workflow's zone (settings.timezone): the contact's, else the client's (null:
@@ -668,7 +677,7 @@ async function runExecutor(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   }
   // EN10: a status-only client's run keeps no values from an outside step (amounts and pay links stay out of run vars)
   const vars = out.vars && !ctx.statusOnly ? { vars: out.vars } : {};
-  await finish(ctx, stepRunId, "done", out.providerRef ?? null, null, { node_id: nextNodeId(ctx.def, node.id), ...vars });
+  await finish(ctx, stepRunId, "done", out.providerRef ?? null, out.code && isCode(out.code) ? out.code : null, { node_id: nextNodeId(ctx.def, node.id), ...vars });
 }
 
 // An executor's own database read (an endpoint, a secret, a record) that failed follows EN43 like a step function's: a broken schema or

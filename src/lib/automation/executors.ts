@@ -8,7 +8,7 @@ import { googleCalendar } from "@/lib/connectors/google/calendar";
 import { sendWebhook } from "@/lib/connectors/webhooks/send";
 import type { Json } from "@/lib/database.types";
 import { stripSensitive } from "@/lib/funding/sensitive";
-import { loadAppointment } from "./conditions";
+import { appointmentOpen, loadAppointment } from "./conditions";
 import type { WorkflowNode } from "./definition";
 import { DbError, ProviderError } from "./errors";
 import { connectionProviders } from "./needs";
@@ -21,6 +21,7 @@ export type ActionNode = Extract<WorkflowNode, { type: "action" }>;
 // something has left: an at-most-once step is never repeated after that (carry 2), so any failure that follows is "unknown".
 export type ExecutorStep = { send: Json | null; to: Json | null; sent: boolean; connection?: string };
 
+// `code`: a done step's note for the run log (a code with words in REASON_TEXT), such as ALREADY_IN_CALENDAR.
 // `node.params` are the action's parsed params. `key` is the step key, `${run.id}:${node.id}:${run.visit_no}`: the same on every attempt of
 // one step, so a resend carries the same id (same_id_resend) or idempotency key (idempotent_key). Throws ProviderError on failure.
 export type Executor = (
@@ -28,7 +29,7 @@ export type Executor = (
   node: ActionNode,
   key: string,
   step: ExecutorStep,
-) => Promise<{ status: "done"; providerRef?: string; vars?: Record<string, string> }>;
+) => Promise<{ status: "done"; providerRef?: string; vars?: Record<string, string>; code?: string }>;
 
 // ---------------------------------------------------------------- "Notify the team" (Task 21)
 
@@ -118,11 +119,15 @@ const internalNotice: Executor = async (ctx, node, key, step) => {
 
 // The run's appointment as an event in the client's calendar (Google Calendar: the one built), its contact as the guest with no invite
 // email (EN106). At most once: the event's id is made from the ids (EN105), so a person's retry after an unknown outcome finds the event
-// instead of adding a second. A failure names the Google connection, so a reconnect wakes a step held for it.
+// instead of adding a second. A failure names the Google connection, so a reconnect wakes a step held for it. Review I2: an appointment
+// that came from a calendar (source other than manual) is in that calendar already, so the step is done with nothing added and the run
+// log says so; a cancelled or finished one gets no event (APPOINTMENT_CLOSED, permanent).
 const createEvent: Executor = async (ctx, _node, _key, step) => {
   step.connection = "google";
   const appointment = await loadAppointment(ctx.db, ctx.run, ctx.now);
   if (!appointment) throw new ProviderError("NO_APPOINTMENT", 400, false, null);
+  if (!appointmentOpen(appointment)) throw new ProviderError("APPOINTMENT_CLOSED", 400, false, null);
+  if (appointment.source !== "manual") return { status: "done", code: "ALREADY_IN_CALENDAR", ...(appointment.external_id && { providerRef: appointment.external_id }) };
   const { data, error } = await ctx.db.select("contacts", "email").eq("id", appointment.contact_id).maybeSingle();
   if (error) throw new DbError("read the guest's address", error.code);
   const attendeeEmail = (data as { email: string | null } | null)?.email?.trim() || null;

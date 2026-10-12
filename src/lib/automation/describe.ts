@@ -126,6 +126,8 @@ export const REASON_TEXT: Record<string, string> = {
   MESSAGE_TOO_LARGE: "the email is larger than 1 MB, the most this app sends",
   // appointments and Google Calendar (Task 22)
   NO_APPOINTMENT: "there is no upcoming appointment to work from",
+  APPOINTMENT_CLOSED: "the appointment was cancelled or is already over",
+  ALREADY_IN_CALENDAR: "the appointment came from the calendar, so it is there already",
   CALENDAR_SCOPE_MISSING: "Google was connected without permission to add calendar events: connect Google again and allow it",
   CALENDAR_HTTP_401: "Google Calendar refused the connection: connect Google again and allow adding calendar events",
   CALENDAR_HTTP_403: "Google Calendar refused the event: the Google account does not allow it",
@@ -431,6 +433,7 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
         return e.test ? `Test: would send the ${channelWord(channel)} «${name}». Nothing was sent.` : `Sent: ${channelWord(channel)} «${name}»`;
       }
       if (detail.skipped === "has_owner") return "Skipped: already has an owner"; // an owner step's turns, only for those with no owner yet
+      if (e.reason_code === "ALREADY_IN_CALENDAR") return `Skipped: ${reason}`; // Task 22 review I2: a booking the calendar brought in
       return e.test ? `Test: would do «${name}». Nothing was changed.` : `Done: ${name}`;
     case "step_failed":
       return `Failed: ${reason}${key}${then}`;

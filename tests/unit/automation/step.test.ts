@@ -424,9 +424,12 @@ describe("history lines and waits", () => {
 describe("a time around the appointment", () => {
   const DAY_MS = 86_400_000;
   const before = (field: "appointment.starts_at" | "invoice.due_on" = "appointment.starts_at"): WorkflowNode => ({ id: "n_wait0001", type: "wait", wait: { kind: "record", field, offset_minutes: -1440 }, max_days: 30 });
-  const appointment = (startsAt: number | null) => ({
+  const appointment = (startsAt: number | null, status = "booked") => ({
     appointments: (filters: Record<string, unknown>) => ({
-      data: startsAt === null || filters.id !== 9 ? null : { id: 9, contact_id: 4, title: "Visit", starts_at: iso(startsAt), ends_at: iso(startsAt + 3_600_000), status: "booked" },
+      data:
+        startsAt === null || filters.id !== 9
+          ? null
+          : { id: 9, contact_id: 4, title: "Visit", starts_at: iso(startsAt), ends_at: iso(startsAt + 3_600_000), status, source: "manual", external_id: null },
     }),
   });
   const forAppointment = { subject_type: "appointment", subject_id: 9 } as const;
@@ -463,6 +466,45 @@ describe("a time around the appointment", () => {
     db = stub({}, null, null, appointment(NOW + 3 * DAY_MS));
     await runStep(context(db.db, [before("invoice.due_on"), after], forAppointment));
     expect(db.call("engine_stop")).toMatchObject({ p_status: "failed", p_reason: "NOT_BUILT" });
+  });
+
+  // Fix round 1 (review I1): at its time the wait reads the appointment again, since a move it did not hear about (a quiet full sync, or
+  // one matched while the run was leased) changes no wait, and a cancelled visit gets no reminder.
+  const atItsTime = (at: string) => ({ ...forAppointment, next_run_at: at, wait: { node: "n_wait0001", event: "appointment.changed", timeout_at: at } });
+
+  test("at its time: an appointment that is gone ends the run", async () => {
+    const db = stub({}, null, null, appointment(null));
+    await runStep(context(db.db, [before(), after], atItsTime(iso(NOW))));
+    expect(db.call("engine_stop")).toMatchObject({ p_status: "exited", p_reason: "NO_APPOINTMENT" });
+    expect(db.call("engine_apply")).toBeUndefined();
+  });
+
+  test("at its time, or on arrival: a cancelled or finished appointment ends the run", async () => {
+    for (const status of ["cancelled", "no_show", "completed"]) {
+      let db = stub({}, null, null, appointment(NOW + DAY_MS, status));
+      await runStep(context(db.db, [before(), after], atItsTime(iso(NOW))));
+      expect(db.call("engine_stop"), status).toMatchObject({ p_status: "exited", p_reason: "APPOINTMENT_CLOSED" });
+      db = stub({}, null, null, appointment(NOW + 3 * DAY_MS, status));
+      await runStep(context(db.db, [before(), after], forAppointment));
+      expect(db.call("engine_stop"), status).toMatchObject({ p_status: "exited", p_reason: "APPOINTMENT_CLOSED" });
+      expect(db.call("engine_apply")).toBeUndefined();
+    }
+  });
+
+  test("at its time: an appointment moved later since waits for its new time", async () => {
+    const db = stub({}, null, null, appointment(NOW + 4 * DAY_MS, "confirmed"));
+    await runStep(context(db.db, [before(), after], atItsTime(iso(NOW))));
+    const at = iso(NOW + 3 * DAY_MS);
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_wait0001", next_run_at: at, wait: { node: "n_wait0001", event: "appointment.changed", timeout_at: at } } });
+    expect(db.lines).toEqual([expect.objectContaining({ kind: "waiting", detail: { until: at } })]);
+  });
+
+  test("at its time: an appointment unchanged (or moved earlier) goes on", async () => {
+    for (const start of [NOW + DAY_MS, NOW + DAY_MS - 3_600_000]) {
+      const db = stub({}, null, null, appointment(start, "confirmed"));
+      await runStep(context(db.db, [before(), after], atItsTime(iso(NOW))));
+      expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
+    }
   });
 });
 

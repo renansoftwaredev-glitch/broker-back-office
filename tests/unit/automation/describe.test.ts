@@ -318,3 +318,8 @@ test("a webhook's last delivery in words, in the client's zone; status 0 is no a
   expect(deliveryWords(at, 0, "America/Chicago")).toBe("Failed Oct 9, 9:02 AM (no answer)");
   expect(deliveryWords(null, null, "America/Chicago")).toBe("No delivery yet");
 });
+
+test("a calendar step for a booking the calendar brought in reads as skipped, in words (Task 22 review I2)", () => {
+  expect(describeEvent(event({ kind: "step_done", reason_code: "ALREADY_IN_CALENDAR" }), ctx)).toBe("Skipped: the appointment came from the calendar, so it is there already");
+  expect(describeEvent(event({ kind: "step_failed", reason_code: "APPOINTMENT_CLOSED" }), ctx)).toMatch(/^Failed: the appointment was cancelled or is already over/);
+});

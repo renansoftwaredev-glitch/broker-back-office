@@ -260,3 +260,84 @@ test("a Calendar permission failure leaves the connection and Gmail on (carry 8b
   await poll(c);
   expect(calendar.lists).toHaveLength(asked);
 });
+
+// Review I1: a move the wait never heard about (recorded by a quiet full sync after a 410, so no appointment.changed) is read again when
+// the wait's time comes: the reminder moves to the new time instead of going out at the old one.
+test("a move a quiet full sync records still moves the reminder (review I1)", async () => {
+  const c = await calendarClient("Quiet move");
+  await contact(c);
+  const { workflowId } = await publishWorkflow(fx, { id: c }, flow([
+    { id: "n_wait0001", type: "wait", wait: { kind: "record", field: "appointment.starts_at", offset_minutes: -1440 }, max_days: 30 },
+    tag("n_tag00001", "reminded"),
+  ]));
+  await poll(c);
+  const start = minute(Date.now() + 3 * DAY);
+  calendar.put(booking("quiet00001", start));
+  await poll(c);
+  let [run] = await runOf(workflowId);
+  expect(Date.parse(run!.next_run_at!)).toBe(start - DAY);
+
+  // moved in Google while the sync token expired: the full sync records the move quietly, and the run is not woken
+  const later = start + 2 * DAY;
+  calendar.put(booking("quiet00001", later));
+  calendar.expireSyncTokens();
+  await poll(c);
+  expect(Date.parse((await appointmentsOf(c))[0]!.starts_at)).toBe(later);
+  expect(fx.automationEvents({ id: c }, "appointment.changed")).toBe(0);
+  [run] = await runOf(workflowId);
+  expect(Date.parse(run!.next_run_at!)).toBe(start - DAY);
+
+  // the old time comes: the wait reads the appointment again and waits for the new time; nothing goes out
+  const due = async (at: number) =>
+    ok(
+      await admin.from("enrollments").update({ next_run_at: iso(Date.now() - 1_000), wait: { ...(run!.wait as Record<string, string>), timeout_at: iso(at) } }).eq("id", run!.id).select("id"),
+      "make the wait due",
+    );
+  await due(start - DAY);
+  await tick();
+  [run] = await runOf(workflowId);
+  expect(run).toMatchObject({ status: "active", node_id: "n_wait0001" });
+  expect(Date.parse(run!.next_run_at!)).toBe(later - DAY);
+  // moved quietly once more, to tomorrow less a minute: when the wait's time comes it is the appointment's own (a day before), so it goes on
+  const soon = minute(Date.now()) + DAY - MINUTE;
+  calendar.put(booking("quiet00001", soon));
+  calendar.expireSyncTokens();
+  await poll(c);
+  [run] = await runOf(workflowId);
+  await due(soon - DAY);
+  await tick();
+  expect((await runOf(workflowId))[0]!.status).toBe("completed");
+});
+
+// Review I2: a booking that came from Google Calendar is in the calendar already, so the step adds nothing; a cancelled or finished
+// appointment gets no event.
+test("Create a calendar event leaves Google's own bookings alone and refuses a closed appointment (review I2)", async () => {
+  const c = await calendarClient("No duplicates");
+  const ana = await contact(c);
+  const step: WorkflowNode = { id: "n_event001", type: "action", kind: "calendar.create_event", params: {} };
+  const { workflowId } = await publishWorkflow(fx, { id: c }, flow([step, tag("n_tag00001", "after")]));
+  await poll(c);
+  calendar.put(booking("fromgoogle", Date.now() + 2 * DAY));
+  await poll(c);
+  const [run] = await runOf(workflowId);
+  expect(run!.status).toBe("completed");
+  expect(calendar.inserts).toEqual([]);
+  expect(ok(await admin.from("step_runs").select("status, provider_ref, error_code").eq("enrollment_id", run!.id).eq("node_id", "n_event001").single(), "read the step")).toEqual({
+    status: "done",
+    provider_ref: "fromgoogle",
+    error_code: "ALREADY_IN_CALENDAR",
+  });
+
+  // a closed appointment: the step fails with its code and adds nothing
+  const closed = await publishWorkflow(fx, { id: c }, { ...flow([step]), triggers: [{ id: "t_noshow01", kind: "appointment.no_show", params: {} }] });
+  const id = ok(
+    await admin.from("appointments").insert({ client_id: c, contact_id: ana, title: "Visit", starts_at: iso(Date.now() + DAY), ends_at: iso(Date.now() + DAY + HOUR), status: "booked" }).select("id").single(),
+    "book",
+  ).id;
+  ok(await admin.from("appointments").update({ status: "no_show" }).eq("id", id).select("id"), "mark a no-show");
+  await tick();
+  const [failed] = await runOf(closed.workflowId);
+  expect(failed!.status).toBe("failed");
+  expect(ok(await admin.from("enrollments").select("error_code").eq("id", failed!.id).single(), "read the run").error_code).toBe("APPOINTMENT_CLOSED");
+  expect(calendar.inserts.filter((insert) => insert.body.id === `trc${c}a${id}`)).toEqual([]);
+});
