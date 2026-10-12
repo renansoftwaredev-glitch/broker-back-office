@@ -115,6 +115,38 @@ isOneToOne: true
       referencedColumns: ["id"]
     }
                   ]
+                },"appointments": {
+                  Row: {
+                    "client_id": number,"contact_id": number,"created_at": string,"ends_at": string,"external_id": string | null,"id": number,"opportunity_id": number | null,"source": string,"starts_at": string,"status": string,"title": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"contact_id": number,"created_at"?: string,"ends_at": string,"external_id"?: string | null,"id"?: never,"opportunity_id"?: number | null,"source"?: string,"starts_at": string,"status"?: string,"title": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"contact_id"?: number,"created_at"?: string,"ends_at"?: string,"external_id"?: string | null,"id"?: never,"opportunity_id"?: number | null,"source"?: string,"starts_at"?: string,"status"?: string,"title"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "appointments_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "appointments_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "appointments_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"audit_log": {
                   Row: {
                     "action": string,"actor_user_id": string | null,"after": Json | null,"agency_id": number,"before": Json | null,"client_id": number | null,"created_at": string,"id": number,"object_id": string | null,"object_type": string | null,"updated_at": string
@@ -1874,8 +1906,16 @@ isOneToOne: false
 "engine_apply":
 { Args: { "p_client_id": number,"p_effect": Json,"p_enrollment_id": number,"p_lock": string,"p_next": Json,"p_node_id": string,"p_visit_no": number }; Returns: Json
                            },
+"engine_appointments_sync":
+{ Args: { "p_client_id": number,"p_events": Json,"p_quiet": boolean }; Returns: number
+                           },
 "engine_begin":
 { Args: { "p_client_id": number,"p_enrollment_id": number,"p_lock": string,"p_node_id": string,"p_provider": string,"p_send": Json,"p_visit_no": number }; Returns: Json
+                           },
+"engine_calendar_contacts":
+{ Args: { "p_client_id": number,"p_emails": (string)[] }; Returns: {
+              "contact_id": number,"email": string
+            }[]
                            },
 "engine_claim":
 { Args: { "p_limit": number }; Returns: {
