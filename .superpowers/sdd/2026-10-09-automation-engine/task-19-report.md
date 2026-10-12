@@ -297,3 +297,95 @@ workflow_failing.
 - Gate e2e run 1 (03:39): no test ran. "Error: Timed out waiting 120000ms from config.webServer" (Next: "Slow filesystem detected" for
   .next/dev, 1.6 GB). Ports were free; the only next-server process is Supabase Studio's. Then demo:reset ran (OK). Re-run of the whole
   suite started 03:42: "Running 252 tests using 1 worker".
+
+## Rulings EN89/EN90
+
+Commit: db100ed `fix(demo): sample runs show only what the engine does (no email, a stopped step)`. 4 files, staged by path, not pushed:
+scripts/demo-data.ts, scripts/seed-demo.ts, tests/unit/scripts/demo-data.test.ts, docs/demo.md.
+
+### What changed
+
+**EN89, Northside.** The blocked run is the newest hand-made lead with a phone and no email (`leads(..., phoneOnly)`), with outcome
+`{ blocked: "NO_EMAIL" }`.
+- Both emails are blocked. Each block makes the step's task: "Email not sent: they have no email address. Contact them another way."
+- The two other runs are leads with an email, as before.
+- The walker now follows each step's own "What if it fails" exactly as step.ts `fail()` does:
+  - task → the task, then go on;
+  - stop → the run fails at that step;
+  - any other mode stops the seed.
+- The old `stop` outcome (CONNECTION_MISSING) is gone.
+
+**EN90, Clearflow.**
+- `DemoWorkflowPlan` gains `changes`. Clearflow's is `[{ workflow: speed_to_lead, node: n_reply01, onFail: { mode: "stop" } }]`.
+- `withChanges(def, key, changes)` is exported, and both the plan and the seed use it.
+- The seed (`seedWorkflows` stage 0), as the demo owner (aal2), does what the builder does:
+  1. checks the changed definition (strict parse + `publishErrors`);
+  2. saves the draft (`update ... eq updated_at`);
+  3. calls `workflow_publish(p_workflow_id, p_expected_updated_at, p_needs = connectionProviders(neededConnectors(def), settings))`, as
+     `publishWorkflow` does;
+  4. only then switches the workflow on and writes the run on the live version (v2).
+- Every contact the plan draws for Clearflow has an email. So Clearflow gains one lead: "Website form", phone-only, 30 h ago, the first
+  free made-up name and 555-01xx number. It is added after every random draw, so the rest of the plan is unchanged (25 contacts).
+- The run fails at n_reply01, visit 3, `NO_EMAIL`, ended_at null. There is no step run for that step and no task.
+- History: started, step_done ×2, `failed NO_EMAIL`, `blocked NO_EMAIL {channel: email, then: stop}`.
+
+### The engine's own rows for EN90
+
+A throwaway integration file, deleted and never staged, ran the real engine for a demo client: Speed to lead with n_reply01 set to
+`{mode: stop}`, and a phone-only contact. It recorded:
+- the run: failed, node n_reply01, visit 3, error NO_EMAIL, ended_at null;
+- history `started`, `step_done {deal_create}`, `step_done {tag_add}`, `failed NO_EMAIL {}`, `blocked NO_EMAIL {then: stop, channel: email}`;
+- step runs at n_deal01 (1) and n_tag001 (2) only;
+- no message, no task.
+
+The seed writes exactly this.
+
+EN89's shape (`step_done {task_create}` then `blocked NO_EMAIL {then: task}` on both emails, two "Email not sent: they have no email
+address…" tasks) is the capture logged earlier.
+
+### Evidence
+
+**RED.** The updated unit file against the pre-ruling demo-data.ts (given a no-op `withChanges` export so it imports): 3 failed / 92
+passed. The three are exactly the EN89 Northside test, the EN90 Clearflow test, and the "only Clearflow publishes a change" assertion.
+
+**GREEN.**
+
+| Check | Result |
+|---|---|
+| `npx vitest run tests/unit/scripts/demo-data.test.ts` | 95/95 |
+| `npm test` | 153 files / 4115 passed |
+| `npm run test:int -- tests/integration/demo.test.ts` | 8/8 |
+| `npm run typecheck` | clean |
+| `npm run lint` | clean |
+| `npm run demo:reset` | twice, both OK, each printing the two lines below |
+
+What each `demo:reset` printed:
+- `Clearflow Plumbing (Demo): 25 contacts, 24 deals, …` with `Workflows: Speed to lead version 2 published by the owner; Speed to lead on;
+  1 sample run (1 failed), which made 1 deal and 0 tasks; 0 emails recorded "Demo: not sent"`
+- `Agency HQ: "Workflow failing" on Clearflow Plumbing (Demo)`: the seed's own asserting check, kept.
+
+**Checked in the database after the first reset.**
+- Clearflow's Speed to lead has v1 (on_fail task) and v2 (on_fail stop, current, published_by set, needs {google}).
+- The run is on v2, failed, n_reply01, visit 3, NO_EMAIL. Its contact has no email and phone +17735550100.
+- Audit: workflow.published (pack install), workflow.published (the owner's v2), workflow.enabled, each with an actor.
+- The run log's own words, through describeEvent:
+  - Northside: "Blocked: they have no email address → task created" ×2, with its two done tasks.
+  - Clearflow: "Failed: they have no email address", then "Blocked: they have no email address → the run stopped". runStatus reads
+    "Failed: they have no email address".
+
+**e2e.** No spec reads the seeded demo data. A grep of tests/e2e for the demo client names, demo-owner and is_demo finds only
+`createMemberInDemoAgency` (users.ts:440, used by demo-badge.spec.ts). It builds its own demo agency with "E2E Demo client", so no e2e run
+was needed.
+
+No shared app code changed (scripts and their test only), so the full gate was not re-run, per the ruling.
+
+### docs/demo.md
+
+- Clearflow row:
+  - the owner set the first email to stop the run when it cannot go out;
+  - 25 contacts, one a web lead who left only a phone number.
+- Northside sample run: the third lead left no email address, so both emails were blocked with their tasks.
+- Clearflow sample run: the owner changed "What if it fails" from "Create a task" to "Stop the run" and published version 2; the run
+  stopped, failed.
+- Closing note: each run is what the engine records for a demo client in that situation.
+- "NO_CONSENT", "no email consent" and "nothing is connected" no longer appear.
