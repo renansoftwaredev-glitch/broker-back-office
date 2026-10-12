@@ -176,3 +176,61 @@ The dev-server line "The destination stream errored while writing data" showed t
 - **Page tokens**: a page token Google stops taking (400) would fail each poll until the cursor is cleared. No page says whether page tokens expire.
 - **Gmail-only tests**: every Google connection now polls Calendar every 5 minutes. In tests without the Calendar mock, the poll fails with CALENDAR_HTTP_404 and logs the code (harmless).
 - **Renan**: `calendar.events` is treated as sensitive (carry 16). Plan for Google app verification before clients connect; it is already on your list.
+
+## Fix round 1 (review I1, I2, M2, M3)
+
+Status: DONE. No SQL change: no new migration, gen:types gave no diff. Commits (staged by path, not pushed):
+- 87a45d7 fix(calendar): a record wait reads its appointment again at its time; the calendar step skips calendar bookings and closed appointments (review I1, I2)
+- ee13b69 fix(calendar): email is ready only with Gmail's permission; a full sync leaves out past events (review M2, M3)
+
+### Per finding
+- **I1 (record wait re-checks):**
+  - Change: `step.ts` `runRecordWait` now reads the appointment (`loadAppointment`) on every visit, the time's own included.
+    - None → exited NO_APPOINTMENT.
+    - Not booked or confirmed → exited APPOINTMENT_CLOSED (new words: "the appointment was cancelled or is already over"). This also applies on arrival.
+    - Claimed at its time with start + offset later than the stored time → re-armed at the new time, with a waiting line. This catches moves a quiet full sync recorded, or that were matched while the run was leased.
+    - Otherwise (unchanged, or moved earlier) → the next step.
+    - Woken early → re-armed at the time the appointment gives now.
+    - "Moved later" is judged against the stored time, never the app clock (M7).
+  - `conditions.ts`: `loadAppointment` reads `source` and `external_id` too; new `appointmentOpen`.
+  - Tests:
+    - step.test.ts +4: gone; cancelled / no_show / completed, at its time and on arrival; moved later; unchanged and moved earlier.
+    - Integration "a move a quiet full sync records still moves the reminder (review I1)":
+      1. Booking from an incremental poll; the run waits until start − 24 h.
+      2. Moved in Google while the sync token expired: the 410 full sync records the move with no `appointment.changed`, and the run is not woken.
+      3. At the old time the run re-arms at the new start − 24 h.
+      4. Moved quietly again to now + 1 day − 1 min: at its time it goes on, and the run completes.
+- **I2 (no duplicate events):**
+  - Change in `executors.ts` `calendar.create_event`:
+    - Status not booked or confirmed → `ProviderError("APPOINTMENT_CLOSED", 400)`, permanent.
+    - `source !== 'manual'` → done with no Google call, `provider_ref` = the event's external id, and the code ALREADY_IN_CALENDAR on the step. The run log reads "Skipped: the appointment came from the calendar, so it is there already". `Executor` results may carry a `code`, which `runExecutor` passes to `engine_finish` (a done step with a reason code; engine_finish already allows it).
+  - Tests:
+    - Integration "Create a calendar event leaves Google's own bookings alone and refuses a closed appointment (review I2)": a Google booking runs the step with `calendar.inserts` empty and step `{done, "fromgoogle", ALREADY_IN_CALENDAR}`; a no-show appointment's step fails the run with APPOINTMENT_CLOSED and adds nothing.
+    - describe.test +1 (both lines in words).
+- **M2 (email ready needs Gmail's permission):**
+  - Change: `needs.ts` `emailReady(sending, connected, gmailAllowed = true)` is false when Gmail is the sender and the scope is gone. `load.ts` passes whether the Google connection still has `gmail.send`; the Workflows list then says "Connect Google to send email".
+  - Tests: needs.test +1 line; load.test (+ case: connected with Calendar only → not ready). The load and workflows unit fixtures now give the Google row its Gmail scope.
+- **M3 (no past events in a full sync):**
+  - Change: `calendar.ts` adds exported `syncRows(items, contacts, clientId, quiet, now)`, which `record` uses. During a quiet full sync it drops events that have already ended; cancellations are kept. An incremental sync keeps everything.
+  - Test: google-calendar.test "a quiet full sync leaves out events that have already ended; a change after it does not" (also: another client's id is dropped).
+
+### RED (tests first, before any code change)
+- `npx vitest run tests/unit/automation/step.test.ts tests/unit/automation/needs.test.ts tests/unit/connectors/google-calendar.test.ts`: 5 failed / 107 passed (gone, closed, moved later, M2, M3).
+  - "unchanged goes on" passed already; it pins the old behaviour.
+- `npx vitest run --config vitest.integration.config.ts tests/integration/connectors-calendar.test.ts` (4 GB cap): 2 failed / 5 passed.
+  - I1: the run went on at the old time instead of re-arming at the new one.
+  - I2: `calendar.inserts` had the duplicate.
+
+### GREEN and gate (after ee13b69)
+| Step | Result |
+|---|---|
+| unit, the three files | all pass; then `npm test` 160 files, 4230 passed |
+| connectors-calendar.test.ts | 7/7. One test fix: the I1 case's last leg first used a stored time in the future, which reads as "woken early". It now moves the appointment so its time has truly come. |
+| `npm run test:db` | 64 files, 3736 tests, PASS |
+| `npm run test:int` (capped) | 26 files, 219 passed |
+| `npm run typecheck` / `npm run lint` | clean / clean |
+| `npm run gen:types` | no diff |
+| `npx playwright test tests/e2e/workflows.spec.ts -g "no-show from the contact page\|only that deal"` | 2 passed |
+| `npm run demo:reset` | 0 |
+
+Not changed (review M1, M5, M7: not ruled into this round). M5 (a Trifecta-made event's move updating a closed appointment) is harmless now: I1 exits a closed appointment's wait before anything is sent.
