@@ -1,0 +1,19 @@
+# Final review before the E1 staging release — shared brief
+
+**What is being released:** the automation engine's phase E1 (plan `docs/superpowers/plans/2026-10-09-automation-engine.md`, Tasks 1–19 and 67, 68, 73–80), merged onto main 20282ad. Every task already passed its own task review (spec + quality) and fix rounds; see `progress.md`. This review is the whole-branch gate: it looks ACROSS tasks for what per-task reviews cannot see, and decides what must be fixed before this code goes to staging (Vercel production at trifecta-crm.vercel.app + the hosted staging Supabase).
+
+**Frozen copy to read:** `/home/user/review-e1` (a detached worktree at 5a7c3b6 — read files there, never in `/home/user/trifecta-crm`, whose working tree changes while Task 20 is built). Your area's diff file (base 20282ad = main, head 5a7c3b6) is named in your dispatch, in `/home/user/trifecta-crm/.superpowers/sdd/2026-10-09-automation-engine/final-e1/`. Read it in passes if needed; say so.
+
+**Read first:** `cloud-context.md`, `review-common.md` (Focus list) and `dispatch-common.md` in the ledger folder; the plan's Global Constraints (lines 148–196) and Review Focus (right after them); rulings EN1–EN91 in `progress.md` only as needed for a named risk.
+
+**What to look for (cross-task and release-blocking):**
+- Security: tenant isolation (no path to another agency's or an unassigned client's data), definers with `search_path=''`, aal2, explicit grants (no function executable by anon unless the plan says so), RLS on every new table, service role only through `scopedDb` and the ruling-53 allow-list, secrets only in Vault, no tokens/SSNs/card numbers/bodies in logs or URLs, SSRF guard on outbound webhooks, webhook signature checks.
+- Correctness that crosses tasks: a function re-created by a later task from an OLDER body (lost behaviour) — for every function re-created more than once on the branch, the last body must contain every earlier task's change; contract mismatches between SQL and TS; the send gate never bypassed; no message re-sent automatically on a lost outcome; funding guards never roll back a payment or inbound event.
+- Release safety for a hosted database: anything in the migrations that would fail or misbehave on a database that already holds real data from main (backfills, `not null` adds, unique indexes on existing rows, cron jobs scheduled twice, extensions), and anything that needs a hosted setting (vault secrets, env vars) — list each for Renan.
+- Product rules: no AI/tool names in client-facing funding/credit text; nothing promises results; numbers sourced or labelled; WCAG basics; plain errors.
+
+**Rules:** read-only everywhere (do not modify either checkout, the index or branches); no subagents; do not run suites, db reset, demo scripts or e2e. You may run a focused unit file from `/home/user/review-e1` only if it needs no database (`npx vitest run <file>`), and read-only selects against the local stack (`npx supabase db query --local "<select>"` from `/home/user/trifecta-crm`; that database runs the engine branch at its newest migration). Never read `.env.local` or `.demo/login.md`. The only file you write is your own review file named in the dispatch.
+
+**Severity:** Critical = unsafe to release (data leak, privilege hole, data loss on the hosted DB, a migration that fails on staging). Important = must fix before release (lost behaviour, wrong result a user will hit, a guard that can be bypassed). Minor = can wait (log it). Name file:line (in the frozen copy) for each, with what, why, and the fix.
+
+**Output (your review file):** Verdict "**Release:** Ready | Fix first" + one-line reasoning; Critical / Important / Minor; "Hosted setup Renan must do" (vault secrets, env vars, cron checks) if your area has any; "Checked" (what you verified, how). Final message: SHORT — verdict, counts, one line per Critical/Important.
