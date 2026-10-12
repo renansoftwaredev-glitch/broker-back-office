@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { clientCopyProblem } from "@/lib/automation/content";
 import { parseDefinition, type WorkflowDefinition, type WorkflowNode } from "@/lib/automation/definition";
+import { publishErrors } from "@/lib/automation/publish-check";
 import { checklistTasks } from "@/lib/checklists";
 import { normalizePhone } from "@/lib/contacts/phone";
 import { type FieldDefinition, validateCustom } from "@/lib/fields/validate";
@@ -28,6 +29,7 @@ import {
   generateDemo,
   placeholderPdf,
   sealPlaceholder,
+  withChanges,
 } from "../../../scripts/demo-data";
 
 const packs = loadAllPacks();
@@ -71,7 +73,7 @@ function nodeIds(nodes: WorkflowNode[]): string[] {
   });
 }
 // The tasks a client's sample runs made (the checklist ones are the client's own tasks).
-const runTasks = (steps: DemoRunStep[]): DemoRunTask[] => steps.flatMap((s) => (s.did === "task" || s.did === "blocked" ? [s.task] : []));
+const runTasks = (steps: DemoRunStep[]): DemoRunTask[] => steps.flatMap((s) => (s.did === "task" || (s.did === "blocked" && s.then === "task") ? [s.task] : []));
 
 describe("the plan", () => {
   const clients = plan(NOWS[0]!);
@@ -393,9 +395,11 @@ describe("workflows", () => {
       ["funding", []],
     ]);
     for (const key of ["summit", "hartley", "funding"]) expect(wf(key).runs).toEqual([]);
+    // the only change the owner publishes is Clearflow's (EN90)
+    expect(KEYS.filter((key) => wf(key).changes.length > 0)).toEqual(["clearflow"]);
   });
 
-  test("Northside: three completed Speed to lead runs, two whose emails are recorded Demo: not sent, one the gate blocked with its task", () => {
+  test("Northside: three completed Speed to lead runs, two whose emails are recorded Demo: not sent, one lead with no email address whose sends are blocked with their tasks (EN89)", () => {
     const { runs } = wf("northside");
     const northside = client(clients, "northside");
     expect(runs.map((run) => run.status)).toEqual(["completed", "completed", "completed"]);
@@ -412,11 +416,15 @@ describe("workflows", () => {
       expect(step.body).toContain(northside.location.phone);
     }
     expect(sent[0]!.step.body).toContain("thanks for contacting Northside Heating & Air (Demo).");
-    const blocked = runs.flatMap((run) => run.steps.flatMap((step) => (step.did === "blocked" ? [step] : [])));
-    expect(blocked.map((step) => [step.reason, step.task.title])).toEqual([
-      ["NO_CONSENT", "Email not sent: no email consent. Contact them another way."],
-      ["NO_CONSENT", "Email not sent: no email consent. Contact them another way."],
+    const blocked = runs.flatMap((run) => run.steps.flatMap((step) => (step.did === "blocked" && step.then === "task" ? [{ run, step }] : [])));
+    // engine_begin blocks an email to a contact with no address (NO_EMAIL), and the step's on_fail (task) makes its task: what the real
+    // engine records for a demo client (the gate never blocks a transactional email for consent)
+    expect(blocked.map(({ step }) => [step.reason, step.task.title])).toEqual([
+      ["NO_EMAIL", "Email not sent: they have no email address. Contact them another way."],
+      ["NO_EMAIL", "Email not sent: they have no email address. Contact them another way."],
     ]);
+    for (const { run } of blocked) expect([northside.contacts[run.contact]!.email, northside.contacts[run.contact]!.phone !== null]).toEqual([null, true]);
+    for (const { run } of sent) expect(northside.contacts[run.contact]!.email).not.toBeNull();
     for (const run of runs) {
       const name = northside.contacts[run.contact]!.firstName;
       expect(run.steps[0]).toMatchObject({ did: "deal", name: `${name} web lead`, pipeline: "sales", stage: "new_lead" });
@@ -426,16 +434,27 @@ describe("workflows", () => {
   });
 
   test("Clearflow has one failed run, so HQ lists Workflow failing for it", () => {
-    const { runs } = wf("clearflow");
+    const clearflow = client(clients, "clearflow");
+    const { runs, changes } = wf("clearflow");
+    // the owner changed the first email to stop the workflow when it cannot go out, and published that as version 2 (EN90)
+    expect(changes).toEqual([{ workflow: "speed_to_lead", node: "n_reply01", onFail: { mode: "stop" } }]);
+    const reply = (def: WorkflowDefinition) => def.nodes.find((node) => node.id === "n_reply01") as { on_fail?: unknown };
+    expect(reply(template(clearflow, "speed_to_lead")).on_fail).toEqual({ mode: "task" }); // as the pack installs it
+    const changed = withChanges(template(clearflow, "speed_to_lead"), "speed_to_lead", changes);
+    expect(reply(changed).on_fail).toEqual({ mode: "stop" });
+    expect(parseDefinition(changed, "strict").ok).toBe(true);
+    expect(publishErrors(changed)).toEqual([]);
     expect(runs).toHaveLength(1);
     const [run] = runs;
     expect(run!.status).toBe("failed");
     expect(run!.steps.map((s) => [s.node, s.did])).toEqual([
       ["n_deal01", "deal"],
       ["n_tag001", "tag"],
-      ["n_reply01", "stop"],
+      ["n_reply01", "blocked"],
     ]);
-    expect(run!.steps.at(-1)).toMatchObject({ reason: "CONNECTION_MISSING" });
+    // a lead that left only a phone number: the first email is blocked with NO_EMAIL, and that step now stops the run
+    expect(run!.steps.at(-1)).toMatchObject({ reason: "NO_EMAIL", then: "stop" });
+    expect([clearflow.contacts[run!.contact]!.email, clearflow.contacts[run!.contact]!.source]).toEqual([null, "Website form"]);
     expect(clients.filter((c) => wf(c.key).runs.some((r) => r.status === "failed")).map((c) => c.key)).toEqual(["clearflow"]);
     const flags = clientFlags(
       { client_since: "2026-01-01", last_lead_on: "2026-10-07", oldest_overdue_on: null, last_sync_status: null, funding_stuck: 0, workflow_problems: runs.length, billing_status: null, term_ends_on: null, started_on: null, went_live_on: null },
@@ -474,7 +493,7 @@ describe("workflows", () => {
     for (const c of clients) {
       for (const run of wf(c.key).runs) {
         for (const step of run.steps) {
-          const texts = step.did === "message" ? [step.subject, step.body] : step.did === "task" || step.did === "blocked" ? [step.task.title] : [];
+          const texts = step.did === "message" ? [step.subject, step.body] : step.did === "task" || (step.did === "blocked" && step.then === "task") ? [step.task.title] : [];
           for (const text of texts) {
             expect(clientCopyProblem(text), text).toBeNull();
             expect(claimProblems(text), text).toEqual([]);

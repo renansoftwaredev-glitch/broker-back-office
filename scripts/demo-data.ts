@@ -10,7 +10,7 @@
 // The workflow runs (demoWorkflows) are sample runs too: what the engine would have written for the switched-on templates, with every
 // message recorded "Demo: not sent", as a demo agency's sends always are.
 import { actionSpec } from "@/lib/automation/catalog";
-import { parseDefinition, type WorkflowDefinition, type WorkflowNode } from "@/lib/automation/definition";
+import { parseDefinition, walkNodes, type WorkflowDefinition, type WorkflowNode } from "@/lib/automation/definition";
 import { failureTitle } from "@/lib/automation/describe";
 import { type PlaceholderContext, renderText } from "@/lib/automation/placeholders";
 import { checklistTasks } from "@/lib/checklists";
@@ -650,6 +650,7 @@ type Spec = {
   mainPipeline?: string; // whose first two open stages take this week's new leads; the pack's first pipeline when not set
   openWithinDays?: number; // open deals were made at most this many days ago (default 30), stuck ones aside
   funding?: (clock: Clock, deals: DemoDeal[]) => DemoFunding;
+  phoneOnlyLead?: true; // a web lead that left only a phone number, 30 hours ago (Speed to lead's failed sample run: demoWorkflows)
 };
 
 // SAMPLE fees, not real contracts: what the plan costs in the offer the demo agency saves (DEFAULT_OFFER, the FR72 launch prices: Starter
@@ -892,7 +893,9 @@ const SPECS: Spec[] = [
     areas: ["773", "312", "630"],
     counts: { fresh: 5, recent: 8, old: 11, imported: 5 },
     maxOverdue: 6,
-    // Past due: live for 125 days, card declined, a task 6 days overdue as well.
+    // Past due: live for 125 days, card declined, a task 6 days overdue as well. Every contact the plan draws has an email address, so the
+    // lead whose Speed to lead run failed (no email address to send to) is added.
+    phoneOnlyLead: true,
     plan: "starter",
     billing: (today) => billing("starter", "past_due", addDays(today, -140), addDays(today, -125), addDays(today, 225), "Card declined twice; retry scheduled. (Sample note.)"),
     deals: [
@@ -1050,6 +1053,19 @@ function messageCap(spec: Spec): number {
 }
 
 type Stage = { key: string; kind: "open" | "won" | "lost" };
+
+// A lead that came in through the website form 30 hours ago and left only a phone number: the first made-up name and the first number of
+// the office's area code (555-0100 to 555-0199) that the client does not use yet. It is made after every random draw, so the rest of the
+// plan is the same with or without it.
+function phoneOnlyLead(contacts: DemoContact[], officePhone: string, area: string, now: number): DemoContact {
+  const names = new Set(contacts.map((c) => `${c.firstName} ${c.lastName}`));
+  const first = FIRST.find((f) => LAST.some((l) => !names.has(`${f} ${l}`))) ?? fail("no made-up name left");
+  const last = LAST.find((l) => !names.has(`${first} ${l}`))!;
+  const phones = new Set([officePhone, ...contacts.map((c) => c.phone)]);
+  const phone = Array.from({ length: 100 }, (_, i) => `+1${area}5550${100 + i}`).find((p) => !phones.has(p)) ?? fail(`no free 555-01xx number in ${area}`);
+  const createdAt = iso(Math.round((now - 30 * HOUR) / 1000) * 1000);
+  return { firstName: first, lastName: last, email: null, phone, source: "Website form", tags: [], custom: {}, createdAt, importedAt: null, mine: false };
+}
 
 function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, packs: PackDefinition[]): DemoClient {
   const pack = packs.find((p) => p.key === spec.pack) ?? fail(`No pack ${spec.pack}`);
@@ -1255,13 +1271,16 @@ function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, pac
     consents.push({ contact: optedOut, channel: "sms", status: "revoked", source: "Entered by staff", evidence: "Asked not to be texted; noted by staff.", capturedAt: iso(lerp(Date.parse(contact.createdAt), now, 0.8)) });
   }
 
+  const location = { name: spec.office.name, address: spec.office.address, phone: phoneIn(r, spec.office.area) };
+  if (spec.phoneOnlyLead) contacts.push(phoneOnlyLead(contacts, location.phone, spec.office.area, now));
+
   return {
     key: spec.key,
     name: spec.name,
     packKey: spec.pack,
     packVersion: pack.version,
     timezone: spec.timeZone,
-    location: { name: spec.office.name, address: spec.office.address, phone: phoneIn(r, spec.office.area) },
+    location,
     customBuild: spec.customBuild ?? null,
     contacts,
     deals,
@@ -1294,15 +1313,16 @@ export type DemoRunStep = { node: string; at: string } & (
   | { did: "deal"; name: string; pipeline: string; stage: string } // create_deal: a deal in the client's first pipeline, first open stage
   | { did: "tag"; tag: string } // add_tag
   | { did: "message"; channel: "email"; purpose: "transactional" | "marketing"; subject: string; body: string; status: "demo" } // "Demo: not sent"
-  | { did: "blocked"; channel: "email"; reason: string; task: DemoRunTask } // the send gate said no: the step's on_fail task
+  | { did: "blocked"; channel: "email"; reason: string; then: "task"; task: DemoRunTask } // the send was blocked: the step's on_fail task
+  | { did: "blocked"; channel: "email"; reason: string; then: "stop" } // the send was blocked and the step's on_fail stops the run: failed here
   | { did: "wait"; until: string } // an event wait set, with the time it gives up
   | { did: "timeout" } // that time ran out: its on_timeout steps
   | { did: "task"; task: DemoRunTask } // create_task
   | { did: "checklist"; tasks: number[] } // add_stage_checklist: the client's checklist tasks it added (indexes into tasks)
-  | { did: "stop"; reason: string } // the step failed and stopped the run: the run is failed here
 );
 
-/** A sample run of a switched-on template: completed after its last step, or failed at a `stop` step. */
+/** A sample run of a switched-on template, on the workflow's live version (the template, with the plan's changes): completed after its
+ *  last step, or failed at a blocked send whose step stops the run. */
 export type DemoRun = {
   workflow: string; // the template's key, as apply_pack installs it
   trigger: string; // the id of the template's trigger that started it
@@ -1314,17 +1334,31 @@ export type DemoRun = {
   steps: DemoRunStep[];
 };
 
-/** Which of a client's templates the demo switches on, and the sample runs they have had. */
-export type DemoWorkflowPlan = { on: string[]; runs: DemoRun[] };
+/** A change the owner made to an installed template and published as its next version, as the builder does: a step's "if it fails". */
+export type DemoChange = { workflow: string; node: string; onFail: { mode: "stop" } };
+
+/** Which of a client's templates the demo switches on, the changes the owner published first, and the sample runs they have had. */
+export type DemoWorkflowPlan = { on: string[]; changes: DemoChange[]; runs: DemoRun[] };
 
 const MINUTE = 60_000;
 const LEAD_TEMPLATE = "speed_to_lead";
-type Outcome = { sent: true } | { blocked: string } | { stop: string };
+type Outcome = { sent: true } | { blocked: string };
 
 function templateOf(pack: PackDefinition, key: string): WorkflowDefinition {
   const template = pack.workflows?.[key] ?? fail(`The ${pack.key} pack has no workflow template ${key}`);
   const parsed = parseDefinition(template.definition, "strict");
   return parsed.ok ? parsed.def : fail(`The ${pack.key} pack's template ${key} does not read`);
+}
+
+/** A definition with the owner's changes made to it (a step's "if it fails"); the seed publishes exactly this as the next version. */
+export function withChanges(def: WorkflowDefinition, key: string, changes: DemoChange[]): WorkflowDefinition {
+  const out = structuredClone(def);
+  for (const change of changes.filter((c) => c.workflow === key)) {
+    const node = walkNodes(out).find(({ node: n }) => n.id === change.node)?.node ?? fail(`${key} has no step ${change.node}`);
+    if (node.type !== "action") fail(`${key}: ${change.node} is not an action`);
+    (node as Extract<WorkflowNode, { type: "action" }>).on_fail = change.onFail;
+  }
+  return out;
 }
 
 // A task a run made: done 40 minutes later once it was due more than a day before now (someone did it), else still open, so no sample
@@ -1333,12 +1367,13 @@ function runTask(title: string, createdMs: number, dueMs: number, now: number): 
   return { title, createdAt: iso(createdMs), dueAt: iso(dueMs), doneAt: dueMs < now - DAY ? iso(Math.min(now, createdMs + 40 * MINUTE)) : null };
 }
 
-// One run of the lead template for a lead that arrived as `contact` (the run starts just after its contact is made) and did not reply, so
-// its wait gives up and the follow-up goes too. Each of its sends is recorded "Demo: not sent", blocked by the gate (`blocked`: the step's
-// on_fail task), or fails and stops the run (`stop`). The steps are the template's own, read from the pack, with its texts rendered as
-// the engine renders them; a step kind this walk does not know stops the seed rather than invent a result.
-function leadRun(client: DemoClient, pack: PackDefinition, contact: number, outcome: Outcome, now: number): DemoRun {
-  const def = templateOf(pack, LEAD_TEMPLATE);
+// One run of the lead template (with the owner's changes) for a lead that arrived as `contact` (the run starts just after its contact is
+// made) and did not reply, so its wait gives up and the follow-up goes too. Each send is recorded "Demo: not sent", or blocked
+// (`blocked`, a reason the engine gives a demo client too, such as NO_EMAIL), and then follows its step's own "if it fails" as the engine
+// does: a task and on, or the run stops failed. The steps are the template's own, read from the pack, with its texts rendered as the
+// engine renders them; a step kind or "if it fails" this walk does not know stops the seed rather than invent a result.
+function leadRun(client: DemoClient, pack: PackDefinition, contact: number, outcome: Outcome, now: number, changes: DemoChange[] = []): DemoRun {
+  const def = withChanges(templateOf(pack, LEAD_TEMPLATE), LEAD_TEMPLATE, changes);
   const trigger = def.triggers.find((t) => t.kind === "lead.received") ?? fail(`${LEAD_TEMPLATE} has no lead trigger`);
   const person = client.contacts[contact] ?? fail(`${client.key}: no contact ${contact}`);
   const pipeline = pack.pipelines[0] ?? fail(`${pack.key}: no pipeline`);
@@ -1383,12 +1418,16 @@ function leadRun(client: DemoClient, pack: PackDefinition, contact: number, outc
         const due = when + Number(params.due_in_hours ?? 0) * HOUR;
         steps.push({ node: node.id, at: iso(when), did: "task", task: runTask(render(params.title), when, due, now) });
       } else if (node.kind === "send_email") {
-        if ("stop" in outcome) {
-          steps.push({ node: node.id, at: iso(when), did: "stop", reason: outcome.stop });
-          stopped = true;
-        } else if ("blocked" in outcome) {
-          const title = failureTitle(actionSpec(node.kind)!, outcome.blocked, {}, "email");
-          steps.push({ node: node.id, at: iso(when), did: "blocked", channel: "email", reason: outcome.blocked, task: runTask(title, when, when, now) });
+        if ("blocked" in outcome) {
+          const spec = actionSpec(node.kind)!;
+          const mode = node.on_fail?.mode ?? spec.defaultOnFail;
+          if (mode === "stop") {
+            steps.push({ node: node.id, at: iso(when), did: "blocked", channel: "email", reason: outcome.blocked, then: "stop" });
+            stopped = true;
+          } else if (mode === "task") {
+            const title = (node.on_fail && "title" in node.on_fail && node.on_fail.title?.trim()) || failureTitle(spec, outcome.blocked, {}, "email");
+            steps.push({ node: node.id, at: iso(when), did: "blocked", channel: "email", reason: outcome.blocked, then: "task", task: runTask(title, when, when, now) });
+          } else fail(`The demo's sample runs do not follow an on_fail ${mode}`);
         } else {
           const purpose = node.purpose ?? fail(`${LEAD_TEMPLATE}: ${node.id} has no purpose`);
           steps.push({ node: node.id, at: iso(when), did: "message", channel: "email", purpose, subject: render(params.subject), body: render(params.body), status: "demo" });
@@ -1401,17 +1440,19 @@ function leadRun(client: DemoClient, pack: PackDefinition, contact: number, outc
 }
 
 // The leads a sample lead run can belong to: contacts made by hand (an import starts no runs) at least an hour before now (so the run has
-// finished), with an email address, those with no deal first (the run makes their deal), then the newest.
-function leads(client: DemoClient, now: number): number[] {
+// finished), with an email address (or, `phoneOnly`, with a phone and no email), those with no deal first (the run makes their deal),
+// then the newest.
+function leads(client: DemoClient, now: number, phoneOnly = false): number[] {
   const hasDeal = (i: number) => client.deals.some((d) => d.contact === i);
+  const fits = (c: DemoContact) => (phoneOnly ? c.email === null && c.phone !== null : c.email !== null);
   return client.contacts
-    .flatMap((c, i) => (c.importedAt === null && c.email !== null && Date.parse(c.createdAt) <= now - HOUR ? [i] : []))
+    .flatMap((c, i) => (c.importedAt === null && fits(c) && Date.parse(c.createdAt) <= now - HOUR ? [i] : []))
     .sort((a, b) => Number(hasDeal(a)) - Number(hasDeal(b)) || Date.parse(client.contacts[b]!.createdAt) - Date.parse(client.contacts[a]!.createdAt) || a - b);
 }
 
 // The stage-checklist workflows' runs: one for each deal whose checklist a workflow added (buildClient, rows marked `checklist`), by the
 // template whose trigger watches that deal's pipeline, started just after the deal entered its stage.
-function checklistRuns(client: DemoClient, pack: PackDefinition): { on: string[]; runs: DemoRun[] } {
+function checklistRuns(client: DemoClient, pack: PackDefinition): DemoWorkflowPlan {
   const templates = Object.keys(pack.workflows ?? {}).flatMap((key) => {
     const def = templateOf(pack, key);
     const trigger = def.triggers.find((t) => t.kind === "opportunity.stage_entered");
@@ -1437,37 +1478,44 @@ function checklistRuns(client: DemoClient, pack: PackDefinition): { on: string[]
       steps: [{ node: template.node, at: madeAt, did: "checklist", tasks }],
     };
   });
-  return { on: templates.map((t) => t.key).filter((key) => runs.some((run) => run.workflow === key)), runs };
+  return { on: templates.map((t) => t.key).filter((key) => runs.some((run) => run.workflow === key)), changes: [], runs };
 }
 
 /**
- * The client's switched-on workflows and their sample runs (docs/demo.md "What each client shows today"): templates its pack installed,
- * keyed as apply_pack installs them. Northside Heating & Air: Speed to lead on, three completed runs (two whose emails are recorded
- * "Demo: not sent", one whose sends the gate blocked with NO_CONSENT, each with its task). Clearflow Plumbing: Speed to lead on, one run
- * failed with CONNECTION_MISSING, so Agency HQ shows "Workflow failing". Trifecta (Demo): both stage-checklist workflows on, one completed
- * run per checklist they added. Nothing else is switched on; the funding client's never are (EN86: funding texts are status-only, and the
- * funding offer policy keeps funding talk out of marketing automations).
+ * The client's switched-on workflows and their sample runs (docs/demo.md "Workflows"): templates its pack installed, keyed as apply_pack
+ * installs them, and only what the real engine does for a demo client (EN89, EN90).
+ * - Northside Heating & Air: Speed to lead on, three completed runs. Two leads' emails are recorded "Demo: not sent". The third lead left
+ *   no email address, so both emails are blocked with NO_EMAIL (engine_begin), each with the step's task.
+ * - Clearflow Plumbing: Speed to lead on, after the owner changed its first email to stop the workflow when the email cannot go out
+ *   (version 2). A lead that left only a phone number: the first email is blocked with NO_EMAIL and the run stops, failed, so Agency HQ
+ *   shows "Workflow failing".
+ * - Trifecta (Demo): both stage-checklist workflows on, one completed run per checklist they added.
+ * Nothing else is switched on; the funding client's never are (EN86: funding texts are status-only, and the funding offer policy keeps
+ * funding talk out of marketing automations).
  */
 export function demoWorkflows(client: DemoClient, now: Date, packs: PackDefinition[]): DemoWorkflowPlan {
   const pack = packs.find((p) => p.key === client.packKey) ?? fail(`No pack ${client.packKey}`);
   const t = now.getTime();
-  const lead = (index: number) => leads(client, t)[index] ?? fail(`${client.key}: not enough leads for the sample runs`);
+  const lead = (index: number, phoneOnly = false) => leads(client, t, phoneOnly)[index] ?? fail(`${client.key}: not enough leads for the sample runs`);
   switch (client.key) {
     case "northside":
       return {
         on: [LEAD_TEMPLATE],
+        changes: [],
         runs: [
-          leadRun(client, pack, lead(2), { sent: true }, t),
-          leadRun(client, pack, lead(1), { blocked: "NO_CONSENT" }, t),
+          leadRun(client, pack, lead(1), { sent: true }, t),
+          leadRun(client, pack, lead(0, true), { blocked: "NO_EMAIL" }, t),
           leadRun(client, pack, lead(0), { sent: true }, t),
         ].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt)),
       };
-    case "clearflow":
-      return { on: [LEAD_TEMPLATE], runs: [leadRun(client, pack, lead(0), { stop: "CONNECTION_MISSING" }, t)] };
+    case "clearflow": {
+      const changes: DemoChange[] = [{ workflow: LEAD_TEMPLATE, node: "n_reply01", onFail: { mode: "stop" } }];
+      return { on: [LEAD_TEMPLATE], changes, runs: [leadRun(client, pack, lead(0, true), { blocked: "NO_EMAIL" }, t, changes)] };
+    }
     case "trifecta":
       return checklistRuns(client, pack);
     default:
-      return { on: [], runs: [] };
+      return { on: [], changes: [], runs: [] };
   }
 }
 

@@ -22,6 +22,8 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { Secret, TOTP } from "otpauth";
 import { addLenderDirectory } from "@/lib/data/lenders";
 import { parseDefinition, type WorkflowNode } from "@/lib/automation/definition";
+import { connectionProviders, neededConnectors } from "@/lib/automation/needs";
+import { publishErrors } from "@/lib/automation/publish-check";
 import type { Database, Json } from "@/lib/database.types";
 import { type FieldDefinition, validateCustom } from "@/lib/fields/validate";
 import { STATE_RULES } from "@/lib/funding/rules";
@@ -45,6 +47,7 @@ import {
   generateDemo,
   placeholderPdf,
   sealPlaceholder,
+  withChanges,
 } from "./demo-data";
 import { findUserByEmail, localServiceClient, parseAppUrl, portOf } from "./shared";
 
@@ -655,6 +658,29 @@ const LEASE_MS = 120_000; // engine_claim's lease, which a send's step run keeps
 async function seedWorkflows(db: Db, owner: DemoUser, plan: DemoClient, wf: DemoWorkflowPlan, ids: Seeded): Promise<string> {
   if (wf.on.length === 0) return "no workflow on";
   const { clientId, contactIds, dealIds, taskIds } = ids;
+
+  // 0. the owner's changes to an installed template, published as its next version as the builder does: the draft saved, then
+  //    workflow_publish with the needs the publish action works out (EN90: Clearflow's first email stops the workflow when it cannot go out)
+  const published: string[] = [];
+  for (const key of [...new Set(wf.changes.map((c) => c.workflow))]) {
+    const row = must(await owner.session.from("workflows").select("id, name, draft, updated_at").eq("client_id", clientId).eq("key", key).single(), `read ${key}`);
+    const stored = parseDefinition(row.draft, "strict");
+    if (!stored.ok) throw new Error(`The installed ${key} does not read`);
+    const def = withChanges(stored.def, key, wf.changes);
+    const problems = publishErrors(def);
+    if (problems.length) throw new Error(`The demo's change to ${key} does not publish: ${problems.map((p) => p.code).join(", ")}`);
+    const saved = must(
+      await owner.session.from("workflows").update({ draft: def as unknown as NonNullable<Json> }).eq("id", row.id).eq("updated_at", row.updated_at).select("updated_at").single(),
+      `save the change to ${row.name}`,
+    );
+    const settings = await owner.session.from("messaging_settings").select("email_provider, sms_provider").eq("client_id", clientId).maybeSingle();
+    if (settings.error) throw new Error(`Could not read the sending settings: ${settings.error.message}`);
+    const version = must(
+      await owner.session.rpc("workflow_publish", { p_workflow_id: row.id, p_expected_updated_at: saved.updated_at, p_needs: connectionProviders(neededConnectors(def), settings.data) }),
+      `publish the change to ${row.name}`,
+    );
+    published.push(`${row.name} version ${version} published by the owner`);
+  }
   const installed = must(await db.from("workflows").select("id, key, name, current_version_id").eq("client_id", clientId), "read the workflows");
   const workflow = (key: string) => installed.find((w) => w.key === key) ?? missing(`the workflow ${key}`);
   const versions = must(
@@ -694,7 +720,7 @@ async function seedWorkflows(db: Db, owner: DemoUser, plan: DemoClient, wf: Demo
           "add a sample run's deal",
         );
         made.set(step, id);
-      } else if (step.did === "task" || step.did === "blocked") {
+      } else if (step.did === "task" || (step.did === "blocked" && step.then === "task")) {
         const t = step.task;
         const { id } = must(
           await db
@@ -741,7 +767,7 @@ async function seedWorkflows(db: Db, owner: DemoUser, plan: DemoClient, wf: Demo
               node_id: last.node,
               visit_no: run.steps.length, // one visit per step
               next_run_at: run.steps.at(-2)?.at ?? run.startedAt, // the last move on to a step
-              error_code: last.did === "stop" ? last.reason : null,
+              error_code: last.did === "blocked" && last.then === "stop" ? last.reason : null,
               trigger_id: run.trigger,
               started_at: run.startedAt,
               ended_at: run.status === "completed" ? last.at : null, // a failed run waits for a person: Retry, Skip or Remove
@@ -760,7 +786,7 @@ async function seedWorkflows(db: Db, owner: DemoUser, plan: DemoClient, wf: Demo
   // one step run per step (a step that stopped the run made none), then each message with its step run, then the step runs' message ids
   const stepRows = wf.runs.flatMap((run, r) =>
     run.steps.flatMap((step, i) =>
-      step.did === "stop"
+      step.did === "blocked" && step.then === "stop" // engine_begin refused it and the step stopped the run: no step run
         ? []
         : [{ step, row: { client_id: clientId, enrollment_id: runIds[r]!, node_id: step.node, visit_no: i + 1, status: "done", attempt: 0, provider: step.did === "message" ? "demo" : null, provider_ref: step.did === "message" ? "demo" : null, lease_until: step.did === "message" ? later(step.at, LEASE_MS) : null, created_at: step.at, updated_at: step.at } }],
     ),
@@ -821,15 +847,17 @@ async function seedWorkflows(db: Db, owner: DemoUser, plan: DemoClient, wf: Demo
       if (step.did === "deal") out.push(line(node, at, "step_done", null, { kind: "deal_create", opportunity_id: made.get(step)! }));
       else if (step.did === "tag") out.push(line(node, at, "step_done", null, { kind: "tag_add", contact_id: contactOf(run) }));
       else if (step.did === "message") out.push(line(node, at, "step_done", null, { message_id: message.get(step)!, step_run_id: stepRun.get(step)! }));
-      else if (step.did === "blocked") out.push(line(node, at, "step_done", null, { kind: "task_create", task_id: made.get(step)! }), line(node, then, "blocked", step.reason, { channel: step.channel, then: "task" }));
+      else if (step.did === "blocked" && step.then === "task") out.push(line(node, at, "step_done", null, { kind: "task_create", task_id: made.get(step)! }), line(node, then, "blocked", step.reason, { channel: step.channel, then: "task" }));
+      // the step stopped the run: engine_stop's line, then the gate's (held until the stop succeeded)
+      else if (step.did === "blocked") out.push(line(node, at, "failed", step.reason, {}), line(node, then, "blocked", step.reason, { channel: step.channel, then: "stop" }));
       else if (step.did === "wait") out.push(line(node, at, "step_done", null, { kind: "none" }), line(node, then, "waiting", null, { until: step.until }));
       else if (step.did === "timeout") out.push(line(node, at, "step_done", null, { kind: "none" }), line(node, then, "resumed", "WAIT_TIMEOUT", {}));
       else if (step.did === "task") out.push(line(node, at, "step_done", null, { kind: "task_create", task_id: made.get(step)! }));
-      else if (step.did === "checklist") {
+      else {
         const deal = plan.deals[run.deal!]!;
         out.push(line(node, at, "step_done", null, { kind: "checklist_add", opportunity_id: dealOf(run)!, stage_id: ids.stage(deal.pipeline, deal.stage), added: step.tasks.length }));
         for (const i of step.tasks) if (!taskIds[i]) missing(`the checklist task ${i}`);
-      } else out.push(line(node, at, "failed", step.reason, {}));
+      }
     }
     const last = run.steps.at(-1)!;
     if (run.status === "completed") out.push(line(last.node, last.at, "completed", null, {}));
@@ -842,8 +870,8 @@ async function seedWorkflows(db: Db, owner: DemoUser, plan: DemoClient, wf: Demo
   const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
   const steps = wf.runs.flatMap((run) => run.steps);
   const deals = steps.filter((step) => step.did === "deal").length;
-  const tasks = steps.filter((step) => step.did === "task" || step.did === "blocked").length;
-  return `${names} on; ${count(wf.runs.length, "sample run")} (${failed} failed), which made ${count(deals, "deal")} and ${count(tasks, "task")}; ${count(sends.length, "email")} recorded "Demo: not sent"`;
+  const tasks = steps.filter((step) => step.did === "task" || (step.did === "blocked" && step.then === "task")).length;
+  return `${[...published, `${names} on`].join("; ")}; ${count(wf.runs.length, "sample run")} (${failed} failed), which made ${count(deals, "deal")} and ${count(tasks, "task")}; ${count(sends.length, "email")} recorded "Demo: not sent"`;
 }
 
 // ---------------------------------------------------------------- main
