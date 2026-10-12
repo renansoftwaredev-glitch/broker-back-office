@@ -347,14 +347,14 @@ isOneToOne: true
                   ]
                 },"clients": {
                   Row: {
-                    "agency_id": number,"booking_url": string | null,"created_at": string,"id": number,"name": string,"pack_key": string | null,"pack_version": number | null,"review_url": string | null,"status": string,"tag_options": (string)[],"timezone": string,"updated_at": string
+                    "agency_id": number,"booking_url": string | null,"created_at": string,"deleted_at": string | null,"deleted_from_status": string | null,"id": number,"kept_reason": string | null,"name": string,"pack_key": string | null,"pack_version": number | null,"review_url": string | null,"status": string,"tag_options": (string)[],"timezone": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "agency_id": number,"booking_url"?: string | null,"created_at"?: string,"id"?: never,"name": string,"pack_key"?: string | null,"pack_version"?: number | null,"review_url"?: string | null,"status"?: string,"tag_options"?: (string)[],"timezone"?: string,"updated_at"?: string
+                    "agency_id": number,"booking_url"?: string | null,"created_at"?: string,"deleted_at"?: string | null,"deleted_from_status"?: string | null,"id"?: never,"kept_reason"?: string | null,"name": string,"pack_key"?: string | null,"pack_version"?: number | null,"review_url"?: string | null,"status"?: string,"tag_options"?: (string)[],"timezone"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "agency_id"?: number,"booking_url"?: string | null,"created_at"?: string,"id"?: never,"name"?: string,"pack_key"?: string | null,"pack_version"?: number | null,"review_url"?: string | null,"status"?: string,"tag_options"?: (string)[],"timezone"?: string,"updated_at"?: string
+                    "agency_id"?: number,"booking_url"?: string | null,"created_at"?: string,"deleted_at"?: string | null,"deleted_from_status"?: string | null,"id"?: never,"kept_reason"?: string | null,"name"?: string,"pack_key"?: string | null,"pack_version"?: number | null,"review_url"?: string | null,"status"?: string,"tag_options"?: (string)[],"timezone"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -1773,6 +1773,9 @@ isOneToOne: false
 "client_closed_until":
 { Args: { "p_at": string,"p_client_id": number }; Returns: string
                            },
+"client_delete":
+{ Args: { "p_client_id": number,"p_name": string }; Returns: undefined
+                           },
 "client_entitlements":
 { Args: { "p_client_ids": (number)[] }; Returns: {
               "all_modules": boolean,"client_id": number,"modules": (string)[],"usage": Json
@@ -1794,6 +1797,9 @@ isOneToOne: false
 { Args: { "p_client_id": number }; Returns: {
               "admin": boolean,"money": boolean,"vault": boolean
             }[]
+                           },
+"client_restore":
+{ Args: { "p_client_id": number }; Returns: undefined
                            },
 "commission_clawback":
 { Args: { "p_cents": number,"p_commission_id": number,"p_on": string,"p_reason": string }; Returns: undefined
@@ -1841,6 +1847,11 @@ isOneToOne: false
                            },
 "deal_mark_funded":
 { Args: { "p_fee_bp"?: number,"p_funded_cents": number,"p_funded_on": string,"p_lender_id": number,"p_net_disbursed_cents": number,"p_opportunity_id": number }; Returns: Json
+                           },
+"deleted_clients":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "deleted_at": string,"id": number,"kept_reason": string,"name": string,"pack": string,"purge_on": string
+            }[]
                            },
 "document_link_create":
 { Args: { "p_client_id": number,"p_contact_id": number,"p_due_at": string,"p_expires_at": string,"p_items": Json,"p_opportunity_id": number,"p_token_hash": string }; Returns: number
