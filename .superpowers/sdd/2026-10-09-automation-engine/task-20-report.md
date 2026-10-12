@@ -323,3 +323,66 @@ connected. Ask whoever runs the app." (EF14), `oauth_state_create` (dbFailure + 
   GET search navigation without `await hydrated(page)`; under load the click can land before React attaches its handler, so no "not
   added" message appears (gate run above; passes alone). One `await hydrated(page)` after the `toHaveURL(...?q=lead&category=$)` line
   would close it; left for the controller (EN93's fix wave or Task 80's owner), not changed here.
+
+## Fix round 1
+
+Commit: `435f573 fix(google): polls save through the scoped client; the card says what works today; no orphan secret` (20 files, staged
+by path, cloud-context trailer, not pushed; on the controller's e9d25bc). Earlier commits untouched. Review: task-20-review.md; rulings in
+progress.md (M1 release scope; the four additions and step.ts accepted).
+
+### Changes
+
+| Item | Where | Change |
+|---|---|---|
+| I1 | `run.ts` `poll()` | `engine_poll_done` goes through the poll's `scopedDb` (`db.rpc`, which adds `p_client_id`), not the raw service-role client. The header (l.5-7) lists the ruling 53 calls again: engine_match_round, engine_fire_schedules, engine_claim_polls, engine_claim, and the run's client's own row. |
+| M1 (ruling) | `needs.ts`, `load.ts`, `step-card.tsx`, `spec.ts` | `EMAIL_SENDERS_BUILT` (empty; Task 21 adds "gmail" with its sender, Tasks 53/58 theirs), `emailReady(sending, connected)` (chosen + built + connection live) for `clientFacts.status.email`, and `emailSenderWait(sending, connected)`. A Google-connected client with Gmail chosen is not Ready: the Workflows list says "Sending email through Gmail arrives with a later update" (not "Connect Google…", since it is connected); the builder's add menu says the same in brackets; the test run stops the email with CONNECTION_MISSING, as the engine does. Not connected: "Connect Google to send email", as before (EN55). The Google card: "Connects the client's own Google account. Sending workflow emails through Gmail and adding appointments to Google Calendar arrive with a later update." (no dates; Calendar is not built either, Task 22). |
+| M2 | callback route | Writes in this order: upsert the row with only `provider` and `vault_secret_name` (a new row is `pending`, an existing one keeps its status), then `connection_secret_store`, then update the row to connected with scopes, `last_error_code` null, `connected_by` (the audit trigger's actor) and `next_poll_at`. A failure at any step leaves no secret without a row whose delete removes it; a `pending` row is never used by a step (googleAccessToken wants `connected`). |
+| M3 | `oauth.ts`, `spec.ts`, `describe.ts`, route | `admin_policy_enforced` → `GOOGLE_ADMIN_BLOCKED` (on refresh: `ProviderError(…, 403, false, null)`, auth: the step waits for a reconnect and the card says why). Words: REASON_TEXT "the client's Google Workspace admin blocked this app"; card "The client's Google Workspace admin blocked this app. Ask them to allow it, then connect again."; at connect time `?error=admin` → "Google was not connected: the client's Google Workspace admin does not allow this app, so nothing was saved. Ask them to allow it, then select Connect Google again." |
+| M4 | `src/lib/audit/labels.ts` | `connection.connected` → "Connected an outside account"; `SETTINGS_ACTION` = `/^(settings|client|ghl|connection)\./` (the Audit log's Settings filter). |
+| M5 | `supabase/migrations/20261012061651_engine_poll_done_keeps_invalid.sql` (made with `migration new`) | `engine_poll_done` re-created from its only body (20261012050308); the diff is one line: `last_error_code = case when c.status = 'invalid' then c.last_error_code else p_error_code end`. Same signature; revoke and grant restated. |
+
+### Tests (red first)
+- `tests/unit/automation/polls.test.ts` (new, 3): runEngine with a fake service-role client and a spied `scopedDb`: the poll's
+  `engine_poll_done` goes through the scoped client of client 7 with the expected arguments; an auth failure marks the connection
+  through the scoped client under the lease (filters client_id, id, poll_locked_until) and keeps the cursor; a source check pins run.ts's
+  direct `admin.rpc` calls to the four claims and `admin.from` to `clients`.
+- `needs.test.ts` (+1), `load.test.ts` (+1): a Google-connected client with Gmail chosen and an email step gets "Sending email through
+  Gmail arrives with a later update", not Ready; not connected still says "Connect Google to send email".
+- `tests/unit/actions/workflows.test.ts` (+1, fixture): the test run's email for a Google-connected, non-demo client stops with
+  CONNECTION_MISSING before the gate; the shared fixture now uses a demo agency so the other test-run tests still reach the gate.
+- `google-oauth.test.ts` (+1, 3 changed): GOOGLE_ADMIN_BLOCKED (403, auth, words; at connect time too); the `admin` notice; the card's
+  new sentence (no "Sends"); the admin-block card sentence.
+- `labels.test.ts`: `connection.connected` in CODES; Settings filter count 27 → 28, with the label and the filter asserted.
+- `oauth_states.test.sql` (54 → 56): a poll that ends after the connection was marked invalid frees its lease and keeps
+  `GOOGLE_AUTH_REVOKED` (and saves its cursor).
+- `connectors-google.test.ts` (9 → 10): "a connection that cannot be saved leaves no secret behind (fix round 1, M2)": a test-only trigger
+  (`Fixture.refuseConnected`, in schema private, dropped in `finally`) refuses the connected write; the callback answers `?error=google`
+  and logs `{ code: "DB_P0001", clientId }`; the row exists `pending` with the secret's name and no actor; deleting it removes the
+  secret; the next connect works.
+- `tests/e2e/connections.spec.ts`: the card's new sentence.
+- RED (before any code change): unit 11 failed / 39 passed across the five files (labels ×2, needs, load, polls ×3, google-oauth ×4);
+  pgTAP test 49 failed ("keeps the code that stopped the connection"); the M2 integration test failed with the row `null` while the token
+  sat in Vault, which is the orphan the review describes. That RED run left one real orphan, `conn_google_748`, in the local Vault; it made
+  send_gate.test.sql's Vault counts fail (110, 113, 115) until I deleted it (a local test leftover, removed by name, only if no row
+  names it). No orphan remains (query: 0).
+
+### Commands and outputs (in this checkout)
+
+| Command | Output |
+|---|---|
+| `npx supabase migration up --local` | applied 20261012061651_engine_poll_done_keeps_invalid.sql |
+| `npx supabase test db supabase/tests/oauth_states.test.sql` | 56/56 PASS |
+| `npm run test:db` | 60 files, 3499 tests, PASS (after removing the RED run's orphan secret) |
+| `npm test` | 155 files, 4155 passed |
+| `npm run test:int -- tests/integration/connectors-google.test.ts` | 10 passed |
+| `npm run test:int` (tests/integration/db.ts changed) | 23 files, 193 passed |
+| `npm run gen:types` | no change (same signatures) |
+| `npm run typecheck` / `npm run lint` | clean / clean |
+| `npx playwright test tests/e2e/connections.spec.ts` | 9 passed (1.1 m), Chromium 156 |
+| `npm run demo:reset` | 0 |
+
+### Notes
+- The run log still words a send that has no sender as "nothing is connected to send this" (CONNECTION_MISSING), now also for a
+  Google-connected client until Task 21. Task 21 removes the case by registering the sender (and adds "gmail" to `EMAIL_SENDERS_BUILT`;
+  with the card's second sentence, that is the M1 ruling's two-sentence change).
+- M6 (no deadline in `PollContext`) is a carry to Task 22 by ruling; not changed here.
