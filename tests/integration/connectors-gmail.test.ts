@@ -3,7 +3,7 @@
 // client's own, as production), the unsubscribe and review links, the daily "Workflow failing" alert through the engine route, staff
 // notices, and the timeline. Nothing reaches Google: GOOGLE_BASE_URL points at the mock for the whole file; LINK_TOKEN_SECRET is this
 // file's own (never .env.local's).
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
@@ -228,6 +228,19 @@ test("one-click unsubscribe revokes marketing email consent and the next marketi
   for (const again of [new Request(url, { method: "POST" }), new Request(url, { method: "POST", body: form })]) {
     expect((await unsubscribePost(again, routeArgs(tokenOf(url)))).status).toBe(200);
   }
+  // fix round 1, M3: a chunked POST with no Content-Length is answered after at most 4096 bytes of its body. The stream ends after 4 MB
+  // (a hard bound: an unbounded read of an endless stream exhausted the PC's memory), so a full read shows as 64 pulls, not a crash.
+  let pulled = 0;
+  const big = new ReadableStream({
+    pull(controller) {
+      pulled += 1;
+      if (pulled > 64) controller.close();
+      else controller.enqueue(new Uint8Array(65_536));
+    },
+  });
+  const chunked = await unsubscribePost(new Request(url, { method: "POST", body: big, duplex: "half" } as RequestInit), routeArgs(tokenOf(url)));
+  expect([chunked.status, await chunked.text()]).toEqual([200, expect.stringContaining("You are unsubscribed.")]);
+  expect(pulled).toBeLessThanOrEqual(2); // the stream's own first pull and the one refill after the bounded read, never the whole body
   expect(await revoked()).toEqual([{ status: "revoked", source: "unsubscribe_link" }]);
 
   // the second marketing email meets the gate: opted out, nothing sent, the run goes on
@@ -278,6 +291,13 @@ test("the review link records a click, redirects, and ends a review request on i
     ]);
   }
   expect(fx.automationEvents({ id: c }, "link.clicked")).toBe(1); // once a day per link
+  // fix round 1, M4: the dedupe key is the token's SHA-256 and the client's date; the live token is stored nowhere
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+  const stored = fx.automationEventRows({ id: c });
+  expect(stored.filter((e) => e.kind === "link.clicked").map((e) => [e.source, e.external_id])).toEqual([
+    ["link", `${createHash("sha256").update(tokenOf(url)).digest("hex")}:${day}`],
+  ]);
+  expect(JSON.stringify(stored)).not.toContain(tokenOf(url));
 
   await tick();
   const run = await runOf(workflowId);
@@ -307,7 +327,8 @@ test("a failing workflow sends its owners one alert a day", async () => {
   vi.stubEnv("WORKER_SECRET", "engine-secret-for-gmail-tests-0123");
   const tickRoute = () => engineRoute(new Request("http://localhost/api/engine", { method: "POST", headers: { Authorization: "Bearer engine-secret-for-gmail-tests-0123" } }));
 
-  expect((await tickRoute()).status).toBe(200);
+  // two ticks that overlap (pg_cron every 30 s, a 35 s budget) send it once (fix round 1, I1: the mark is a claim)
+  expect((await Promise.all([tickRoute(), tickRoute()])).map((r) => r.status)).toEqual([200, 200]);
   const ours = gmail.sent.filter((s) => s.subject.startsWith("Workflow failing"));
   expect(ours.map((s) => s.to).sort()).toEqual([await emailOf(owner), await emailOf(adminMember)].sort()); // never staff
   for (const sent of ours) {
@@ -319,6 +340,27 @@ test("a failing workflow sends its owners one alert a day", async () => {
   expect(await emailOf(staff)).not.toBe(ours[0]!.to);
   expect((await tickRoute()).status).toBe(200);
   expect(gmail.sent.filter((s) => s.subject.startsWith("Workflow failing"))).toHaveLength(2); // at most one a day
+});
+
+test("the alert phase starts no new alert once the tick's budget is spent (fix round 1, I1)", async () => {
+  const alerts = await gmailClient("Agency desk");
+  expect((await owner.client.rpc("agency_set_alert_client", { p_client_id: alerts })).error).toBeNull();
+  const c = await client("Two broken");
+  for (const name of ["First", "Second"]) {
+    const { workflowId, versionId } = await publishWorkflow(fx, { id: c }, flow([{ id: "n_tag0001", type: "action", kind: "add_tag", params: { tag: "x" } }]));
+    ok(await admin.from("workflows").update({ name }).eq("id", workflowId).select("id"), "name it");
+    ok(await admin.from("enrollments").insert({ client_id: c, workflow_id: workflowId, version_id: versionId, subject_type: "client", subject_id: c, status: "failed", error_code: "NOT_BUILT" }).select("id"), "a failed run");
+  }
+  const asked: string[][] = [];
+  // the addresses arrive after the budget is gone: the first alert finishes, no second one starts
+  const slow = async (ids: string[]) => {
+    asked.push(ids);
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    return [await emailOf(owner)];
+  };
+  await tick({ budgetMs: 2_000, alertEmails: slow });
+  expect(asked).toHaveLength(1);
+  expect(gmail.sent.filter((s) => s.subject.startsWith("Workflow failing"))).toHaveLength(1);
 });
 
 test("a revoked Google token marks the connection invalid and holds the step", async () => {

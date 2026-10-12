@@ -45,6 +45,33 @@ const failed = (code: string | undefined) => {
   return new Response("Something went wrong. Please try again.", { status: 500, headers: { ...HEADERS, "Content-Type": "text/plain; charset=utf-8" } });
 };
 
+// The first `max` bytes of the body as text, then the rest is cancelled unread; "" when there is none or it fails.
+async function head(request: Request, max: number): Promise<string> {
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (size < max) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      size += value.byteLength;
+    }
+  } catch {
+    return "";
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes.subarray(0, max));
+}
+
 class LookupError extends Error {
   constructor(readonly code: string | undefined) {
     super("lookup");
@@ -85,8 +112,9 @@ export async function POST(request: Request, { params }: RouteContext<"/u/[token
     const found = await recipient((await params).token);
     if (!found) return gone();
     const { db, contactId } = found;
-    // the body only says how it came (RFC 8058's one-click, or the page's button); at most a few hundred bytes are read
-    const sent = Number(request.headers.get("content-length") ?? "0") <= 4096 ? await request.text().catch(() => "") : "";
+    // the body only says how it came (RFC 8058's one-click, or the page's button); at most 4096 bytes are read, whatever
+    // Content-Length says or omits (a chunked body may be endless)
+    const sent = await head(request, 4096);
     const latest = await db
       .select("consents", "status, source")
       .eq("contact_id", contactId)

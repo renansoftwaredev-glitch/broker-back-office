@@ -187,6 +187,16 @@ export class Fixture {
     return row!.n;
   }
 
+  /** The client's automation events (schema private) as stored: kind, source, external id and payload, oldest first. */
+  automationEventRows(client: Pick<TestClient, "id">): { kind: string; source: string; external_id: string; payload: unknown }[] {
+    return superuserQuery(`select kind, source, external_id, payload from private.automation_events where client_id = ${Number(client.id)} order by id`) as {
+      kind: string;
+      source: string;
+      external_id: string;
+      payload: unknown;
+    }[];
+  }
+
   /** How many OAuth states (engine Task 20; schema private, which no API role reads) the user has open, used or not yet expired alike. */
   oauthStates(userId: string): number {
     if (!/^[0-9a-f-]{36}$/.test(userId)) throw new Error("not a user id");
