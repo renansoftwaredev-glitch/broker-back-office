@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readLinkToken } from "@/lib/automation/links";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -5,8 +6,8 @@ import { localDate } from "@/lib/time";
 
 // GET /r/<token> (engine Task 21): the tracked review link ({{review.link}}). Outside the proxy (Task 10); the signed token (links.ts: the
 // client and the contact, ids only) is the only check. It records the click as a link.clicked event of that contact, once per token and
-// day in the client's own zone (external id "<token>:<local date>"), which ends a review request on its goal, then sends the person on
-// to the client's review page: https only, else the same 404 words as a token that does not read. A click whose contact is gone still
+// day in the client's own zone (external id "<sha256 hex of the token>:<local date>": the live token is stored nowhere), which ends a
+// review request on its goal, then sends the person on to the client's review page: https only, else the same 404 words as a token that does not read. A click whose contact is gone still
 // goes on to the page. Every answer is no-store and noindex; logs carry a code only.
 
 const HEADERS = { "Cache-Control": "no-store", "X-Robots-Tag": "noindex" };
@@ -30,7 +31,7 @@ export async function GET(_request: Request, { params }: RouteContext<"/r/[token
     const added = await db.rpc("engine_event_add", {
       p_kind: "link.clicked",
       p_source: "link",
-      p_external_id: `${token}:${day}`,
+      p_external_id: `${createHash("sha256").update(token).digest("hex")}:${day}`, // the live token is stored nowhere
       p_subject_type: "contact",
       p_subject_id: ids.k,
       p_contact_id: ids.k,
