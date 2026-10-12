@@ -320,7 +320,7 @@ test("an answer whose body never ends still counts, and the endpoint keeps its r
   expect(endless?.destroyed).toBe(true);
 });
 
-test("a 401 or a redirect fails the step at once; a 429 waits for Retry-After", async () => {
+test("a 401 or a redirect fails the step at once; a 429 waits for Retry-After on the ladder, and ends after its last rung", async () => {
   for (const status of [401, 302]) {
     const c = await client(`Refused ${status}`);
     const target = await endpoint(c.id);
@@ -342,10 +342,19 @@ test("a 401 or a redirect fails the step at once; a 429 waits for Retry-After", 
   const now = Date.now();
   const post: SafePost = async () => ({ status: 429, retryAfterMs: 120_000 });
   await tick({ post, now: () => now });
-  const run = await runOf(workflowId);
+  let run = await runOf(workflowId);
   expect([run.status, run.error_code]).toEqual(["active", "RATE_LIMIT"]);
-  expect(Date.parse(run.next_run_at!)).toBe(now + 120_000);
-  expect(run.attempt).toBe(0);
+  expect(Date.parse(run.next_run_at!)).toBe(now + 120_000); // longer than the first rung (at most 1 minute)
+  expect(run.attempt).toBe(1); // EN93: a 429 takes a rung like any retryable failure
+  expect(await stepRuns(run.id)).toEqual([]); // freed: the receiver refused it, nothing was done
+
+  // a receiver that always answers 429 is not tried forever: past the last rung the run fails, the dead letter
+  ok(await admin.from("enrollments").update({ attempt: 6 }).eq("id", run.id).select("id"), "climb to the last rung");
+  await makeDue(run.id);
+  await tick({ post });
+  run = await runOf(workflowId);
+  expect([run.status, run.error_code]).toEqual(["failed", "RATE_LIMIT"]);
+  expect((await stepRuns(run.id)).map((s) => [s.status, s.error_code])).toEqual([["failed", "WEBHOOK_HTTP_429"]]);
 });
 
 test("a funding client's webhook never carries an invoice total", async () => {

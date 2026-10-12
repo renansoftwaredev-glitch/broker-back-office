@@ -7,6 +7,7 @@ vi.mock("server-only", () => ({}));
 
 import { ACTIONS } from "@/lib/automation/catalog";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
+import { reasonText } from "@/lib/automation/describe";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import { EXECUTORS } from "@/lib/automation/executors";
 import { defineAction } from "@/lib/automation/registry";
@@ -276,11 +277,35 @@ describe("database answers (EN43)", () => {
 });
 
 describe("provider failures and lost outcomes", () => {
-  test("a rate limit keeps the attempt and waits at least 30 seconds, even for Retry-After 0", async () => {
+  // EN93 (final review B): a 429 climbs the retry ladder like any retryable failure, so a receiver that always answers 429 ends.
+  test("a rate limit takes the next rung of the ladder and waits at least 30 seconds, even for Retry-After 0", async () => {
     call.next = () => Promise.reject(new ProviderError("TEST_HTTP_429", 429, true, 0));
     const db = stub();
     await runStep(context(db.db, [outside("n_call0001")], { attempt: 2, first_failed_at: iso(NOW - 60_000) }));
-    expect(db.call("engine_hold")).toMatchObject({ p_reason: "RATE_LIMIT", p_attempt: 2, p_until: iso(NOW + 30_000), p_release: false });
+    expect(db.call("engine_hold")).toMatchObject({ p_reason: "RATE_LIMIT", p_attempt: 3, p_until: iso(NOW + 30_000), p_release: false });
+  });
+
+  test("a rate limit waits for the longer of its Retry-After and the rung", async () => {
+    call.next = () => Promise.reject(new ProviderError("TEST_HTTP_429", 429, true, 120_000));
+    const asked = stub();
+    await runStep(context(asked.db, [outside("n_call0001")]));
+    expect(asked.call("engine_hold")).toMatchObject({ p_reason: "RATE_LIMIT", p_attempt: 1, p_until: iso(NOW + 120_000) });
+
+    // the fourth rung (2 h, full jitter) is longer than the 5 s asked for
+    call.next = () => Promise.reject(new ProviderError("TEST_HTTP_429", 429, true, 5_000));
+    const rung = stub();
+    await runStep({ ...context(rung.db, [outside("n_call0001")], { attempt: 3 }), random: () => 0.5 });
+    expect(rung.call("engine_hold")).toMatchObject({ p_reason: "RATE_LIMIT", p_attempt: 4, p_until: iso(NOW + 3_600_000) });
+  });
+
+  test("past the ladder's last rung a rate limit fails the step and the run (the dead letter), in words", async () => {
+    call.next = () => Promise.reject(new ProviderError("TEST_HTTP_429", 429, true, 60_000));
+    const db = stub();
+    await runStep(context(db.db, [outside("n_call0001"), after], { attempt: 6 }));
+    expect(db.names()).toEqual(["engine_begin", "engine_finish", "engine_stop"]);
+    expect(db.call("engine_finish")).toMatchObject({ p_step_run_id: 7, p_status: "failed", p_error_code: "TEST_HTTP_429", p_next: null });
+    expect(db.call("engine_stop")).toMatchObject({ p_status: "failed", p_reason: "RATE_LIMIT", p_detail: { code: "TEST_HTTP_429" } });
+    expect(reasonText("RATE_LIMIT")).toBe("the provider asked to slow down");
   });
 
   test("a permanent 4xx records the failure, then takes on_fail", async () => {

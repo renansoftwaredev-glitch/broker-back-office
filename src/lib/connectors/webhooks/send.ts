@@ -7,9 +7,9 @@
 //   credit-repair) never sends an invoice total (EN10): such a step fails with WEBHOOK_FIELD_NOT_ALLOWED.
 // - Signed as Standard Webhooks: webhook-id is the step key, the same on every attempt of the step, so the receiver can drop a repeat.
 // - Every attempt writes the endpoint's last_delivery_at and last_status (0 when no answer came); that write never changes the outcome.
-// - 2xx is done. Anything else is a ProviderError WEBHOOK_HTTP_<status> for classify: 3xx and 4xx permanent (429 waits for Retry-After;
-//   408 and 425 retry); a 5xx, a timeout or a reset goes on the ladder with the same id (EN53). A database read that fails throws its
-//   DbError, which step.ts sorts by EN43.
+// - 2xx is done. Anything else is a ProviderError WEBHOOK_HTTP_<status> for classify: 3xx and 4xx permanent (429 waits for Retry-After,
+//   on the ladder (EN93); 408 and 425 retry); a 5xx, a timeout or a reset goes on the ladder with the same id (EN53). A database read
+//   that fails throws its DbError, which step.ts sorts by EN43.
 import "server-only";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import type { ActionNode } from "@/lib/automation/executors";

@@ -611,9 +611,16 @@ async function providerFailed(ctx: StepContext, node: ActionNode, spec: ActionSp
       return;
     }
     case "rate_limit": {
-      // the attempt stays: being told to slow down is not a failure of the step
-      const wait = Math.max((error as ProviderError).retryAfterMs ?? MINUTE, RATE_LIMIT_FLOOR_MS);
-      await hold(ctx, iso(ctx.now + wait), "RATE_LIMIT", { detail: { code } });
+      // EN93: being told to slow down climbs the ladder like any retryable failure, so a receiver that always answers 429 ends: past the
+      // last rung the step and the run fail with RATE_LIMIT (the dead letter), the provider's code on the step. Each wait is the longer of
+      // the Retry-After asked for and the rung, never under 30 s. The step is freed (engine_hold): the call was refused, nothing was done.
+      const delay = retryDelayMs(run.attempt, ms(run.first_failed_at), ctx.now, ctx.random);
+      if (delay === null) {
+        if (await finish(ctx, stepRunId, "failed", null, code, null)) await stop(ctx, "failed", "RATE_LIMIT", { code });
+        return;
+      }
+      const wait = Math.max((error as ProviderError).retryAfterMs ?? 0, delay, RATE_LIMIT_FLOOR_MS);
+      await hold(ctx, iso(ctx.now + wait), "RATE_LIMIT", { attempt: run.attempt + 1, detail: { code } });
       return;
     }
     case "transient": {
