@@ -1,5 +1,6 @@
 import { existsSync, globSync, readFileSync } from "node:fs";
 import { matchesGlob } from "node:path";
+import ts from "typescript";
 import { expect, test } from "vitest";
 
 // Ruling 54 (docs/superpowers/rulings/2026-10-07-core-crm-rulings.md): service-role code lives only in these files. The files from before
@@ -15,7 +16,9 @@ const ALLOWED = [
   "src/app/api/vault/**",
   // ruling 53 (engine plan Task 10): the engine route and its kick, webhooks in, OAuth callbacks, the public unsubscribe and review
   // links. The action files ruling 53 names (connections.ts, payments.ts, reviews.ts) are added by the task that first imports the
-  // admin client in each.
+  // admin client in each. Inside them the client goes through scopedDb, except ruling 53's cross-client calls, pinned in
+  // ENGINE_DIRECT_CALLS below: the claim functions engine_match_round, engine_fire_schedules, engine_claim_polls and engine_claim, the
+  // engine's read of a run's client row by its id, and webhook_endpoint_resolve.
   "src/app/api/engine/route.ts",
   "src/lib/automation/kick.ts",
   "src/app/api/hooks/**",
@@ -76,4 +79,106 @@ test("the check and the globs catch what they must", () => {
   expect(matchesGlob("src/app/public/d/x.ts", "src/app/(public)/d/**")).toBe(false);
   expect(ALLOWED.some((g) => matchesGlob("src/lib/vault/files.ts", g))).toBe(false); // browser code: never the service role
   expect(ALLOWED.some((g) => matchesGlob("src/lib/actions/vault.ts", g))).toBe(false); // the vault's actions reach Storage through server.ts
+});
+
+// ---------------------------------------------------------------- ruling 53 inside the engine's files (final review B, EN93)
+
+// The engine's files hold the service-role client in a value named `admin` (run.ts gets it from runEngine's caller, so the import check
+// above never sees what run.ts does with it). Read from each file's syntax tree, every use of that value must be a direct call pinned here
+// (ruling 53's cross-client calls), or handing it to scopedDb or to run.ts's read of its run's client row; a `createAdminSupabase()` must
+// land in such a value or go straight to scopedDb. Anything else (another table or function, a name that is not a literal, passing it to
+// a step, an alias) is listed, and fails the test until it gets its own reviewed line.
+const ENGINE_FILES = ["src/lib/automation/**", "src/app/api/engine/**", "src/app/api/hooks/**", "src/app/api/oauth/**"];
+const ENGINE_DIRECT_CALLS = [
+  "src/app/api/hooks/in/[publicId]/route.ts: rpc webhook_endpoint_resolve", // the endpoint and its client, by public id
+  "src/lib/automation/run.ts: from clients", // the run's client's own row, by its id
+  "src/lib/automation/run.ts: rpc engine_claim",
+  "src/lib/automation/run.ts: rpc engine_claim_polls",
+  "src/lib/automation/run.ts: rpc engine_fire_schedules",
+  "src/lib/automation/run.ts: rpc engine_match_round",
+];
+const HANDED_TO = new Set(["scopedDb", "readClient"]);
+
+// Each use of the service-role client in one file that is not a declaration or an allowed hand-off: "<file>: rpc <name>" for a direct call
+// with a literal name, else what the use is.
+function serviceRoleUses(file: string, text: string): string[] {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const uses: string[] = [];
+  const calleeOf = (call: ts.CallExpression) => (ts.isIdentifier(call.expression) ? call.expression.text : call.expression.getText(source));
+  // what is done with the client, `value` (`admin`, or `deps.admin`); `strict`: any other use is listed too (an alias, a step's argument)
+  const classify = (value: ts.Expression, strict: boolean) => {
+    const parent = value.parent;
+    if (ts.isPropertyAccessExpression(parent) && parent.expression === value) {
+      const call = parent.parent;
+      const [first] = ts.isCallExpression(call) && call.expression === parent ? call.arguments : [];
+      uses.push(`${file}: ${parent.name.text} ${first && ts.isStringLiteral(first) ? first.text : "(not a literal name)"}`);
+    } else if (ts.isElementAccessExpression(parent) && parent.expression === value) uses.push(`${file}: ElementAccessExpression`);
+    else if (ts.isCallExpression(parent) && parent.arguments.includes(value)) {
+      if (!HANDED_TO.has(calleeOf(parent))) uses.push(`${file}: handed to ${calleeOf(parent)}`);
+    } else if (strict) uses.push(`${file}: ${ts.SyntaxKind[parent.kind]}`);
+  };
+  const visit = (node: ts.Node) => {
+    const parent = node.parent;
+    if (ts.isIdentifier(node) && node.text === "admin" && parent) {
+      const declaration =
+        ((ts.isPropertyAssignment(parent) || ts.isPropertySignature(parent) || ts.isParameter(parent) || ts.isVariableDeclaration(parent) ||
+          ts.isPropertyDeclaration(parent)) && parent.name === node) ||
+        (ts.isBindingElement(parent) && parent.name === node && !parent.propertyName);
+      // `x.admin`: only its use as a client counts (`powers.admin` is a role flag, read as a value)
+      if (ts.isPropertyAccessExpression(parent) && parent.name === node) classify(parent, false);
+      else if (!declaration) classify(node, true);
+    }
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "createAdminSupabase" && parent) {
+      const named = (ts.isVariableDeclaration(parent) || ts.isPropertyAssignment(parent)) && parent.initializer === node && parent.name.getText(source) === "admin";
+      const scoped = ts.isCallExpression(parent) && calleeOf(parent) === "scopedDb" && parent.arguments[0] === node;
+      if (!named && !scoped) uses.push(`${file}: createAdminSupabase() in ${ts.SyntaxKind[parent.kind]}`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return uses;
+}
+
+test("ruling 53: the engine's files call the service-role client directly only for the cross-client calls", () => {
+  const files = globSync("src/**/*.{ts,tsx}")
+    .map((f) => f.replaceAll("\\", "/"))
+    .filter((f) => ENGINE_FILES.some((g) => matchesGlob(f, g)));
+  expect(files).toEqual(expect.arrayContaining(["src/lib/automation/run.ts", "src/lib/automation/kick.ts", "src/app/api/engine/route.ts"]));
+  expect(files.flatMap((f) => serviceRoleUses(f, readFileSync(f, "utf8"))).sort()).toEqual(ENGINE_DIRECT_CALLS);
+});
+
+test("the ruling 53 scan catches what it must", () => {
+  const uses = (code: string) => serviceRoleUses("x.ts", code);
+  // allowed: declarations, a property of something else, words in a string, scopedDb and the client row's read, the client made as `admin`
+  expect(
+    uses(`type D = { admin: Client };
+      async function readClient(admin: Client) {}
+      const { admin, now = Date.now } = deps;
+      const db = scopedDb(admin, 7);
+      readClient(admin, db, 7);
+      const ok = powers.admin && "an owner or admin";
+      const row = { canManage: powers.admin };
+      const scoped = scopedDb(deps.admin, 7);
+      runEngine({ admin: createAdminSupabase() });
+      const admin2 = scopedDb(createAdminSupabase(), 7);
+      { const admin = createAdminSupabase(); }`),
+  ).toEqual([]);
+  expect(uses(`admin.rpc("engine_claim", {}); admin.from("contacts").select("id");`)).toEqual(["x.ts: rpc engine_claim", "x.ts: from contacts"]);
+  for (const [code, use] of [
+    [`admin.from(table)`, "x.ts: from (not a literal name)"],
+    [`deps.admin.rpc("engine_effect")`, "x.ts: rpc engine_effect"],
+    [`runStep(deps.admin)`, "x.ts: handed to runStep"],
+    [`const { admin: service } = deps;`, "x.ts: BindingElement"],
+    ["admin\n  .rpc(`engine_${kind}`)", "x.ts: rpc (not a literal name)"],
+    [`admin["from"]("contacts")`, "x.ts: ElementAccessExpression"],
+    [`admin.storage.from("vault")`, "x.ts: storage (not a literal name)"],
+    [`runStep({ ...ctx, admin })`, "x.ts: ShorthandPropertyAssignment"],
+    [`runStep({ db: admin })`, "x.ts: PropertyAssignment"],
+    [`await runStep(ctx, admin)`, "x.ts: handed to runStep"],
+    [`const service = admin;`, "x.ts: VariableDeclaration"],
+    [`createAdminSupabase().from("contacts")`, "x.ts: createAdminSupabase() in PropertyAccessExpression"],
+    [`const sr = createAdminSupabase();`, "x.ts: createAdminSupabase() in VariableDeclaration"],
+  ]) {
+    expect(uses(code!), code).toEqual([use]);
+  }
 });

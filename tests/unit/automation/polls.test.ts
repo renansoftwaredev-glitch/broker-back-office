@@ -1,6 +1,6 @@
 // The engine's poll seam inside runEngine (engine Task 20, fix round 1, I1): a claimed poll reads and writes its connection only through
-// scopedDb for the connection's client; the service-role client is called directly only for the cross-client claims (ruling 53).
-import { readFileSync } from "node:fs";
+// scopedDb for the connection's client; the service-role client is called directly only for the cross-client claims (ruling 53; the
+// source scan of run.ts's direct calls lives in tests/unit/admin-client-guard.test.ts, EN93).
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Database, Tables } from "@/lib/database.types";
@@ -125,13 +125,4 @@ test("a poll Google stopped marks its connection invalid under its lease, throug
   ]);
   expect(rpcs.find((r) => r.name === "engine_poll_done")!.args).toMatchObject({ p_client_id: 7, p_cursor: "c-0", p_error_code: "GOOGLE_AUTH_REVOKED" });
   expect(logged).toEqual([["engine: a poll failed", { code: "GOOGLE_AUTH_REVOKED", connectionId: 41, clientId: 7 }]]);
-});
-
-test("run.ts calls the service-role client directly only for the cross-client claims and its client's own row (ruling 53)", () => {
-  spec = { provider: "none", everyMs: 1, run: async () => ({ cursor: null }) }; // for afterEach
-  POLLS.push(spec);
-  const source = readFileSync("src/lib/automation/run.ts", "utf8");
-  const direct = (kind: "rpc" | "from") => [...source.matchAll(new RegExp(`\\badmin\\.${kind}\\(\\s*"([a-z_]+)"`, "g"))].map((m) => m[1]).sort();
-  expect(direct("rpc")).toEqual(["engine_claim", "engine_claim_polls", "engine_fire_schedules", "engine_match_round"]);
-  expect(direct("from")).toEqual(["clients"]);
 });

@@ -4,7 +4,7 @@
 // a step, and no step function stays open across a provider call. A round that claims, starts and polls nothing ends the tick.
 // Not "server-only": the route and the integration tests import it. Service-role access is through scopedDb, one per run's or polled
 // connection's client, except the cross-client claim functions (ruling 53: engine_match_round, engine_fire_schedules, engine_claim_polls,
-// engine_claim) and the read of the run's client's own row by its id (polls.test.ts pins this list).
+// engine_claim) and the read of the run's client's own row by its id (tests/unit/admin-client-guard.test.ts pins this list).
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Tables } from "@/lib/database.types";
 import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
