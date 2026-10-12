@@ -1,4 +1,4 @@
-import { toCents } from "@/lib/money";
+import { formatMoney, toCents } from "@/lib/money";
 import type { Labelled } from "./figures";
 
 export type { Labelled, Unit } from "./figures";
@@ -7,12 +7,11 @@ export type { Labelled, Unit } from "./figures";
 // bundling the price catalog, the offer or the draft schema. `figures.ts` re-exports them for everything else.
 
 const wholeUsd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 0, maximumFractionDigits: 0 });
-const centsUsd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const upTo2 = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 const upTo1 = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 
 // "$1,496" when whole, "$4,969.80" otherwise, "-$397" below zero.
-export const usd = (cents: number): string => (cents % 100 === 0 ? wholeUsd : centsUsd).format(cents / 100);
+export const usd = (cents: number): string => (cents % 100 === 0 ? wholeUsd.format(cents / 100) : formatMoney(cents));
 export const pct = (share: number): string => `${+(share * 100).toFixed(2)}%`;
 export const showValue = (l: Pick<Labelled, "value" | "unit">): string =>
   l.unit === "money" ? usd(l.value) : l.unit === "share" ? pct(l.value) : l.unit === "hours" ? `${upTo1.format(l.value)} h` : upTo2.format(l.value);

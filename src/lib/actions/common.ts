@@ -4,6 +4,8 @@ import { z } from "zod";
 import { normalizePhone } from "@/lib/contacts/phone";
 import type { Database, Json } from "@/lib/database.types";
 import { mergeCustom, validateCustom } from "@/lib/fields/validate";
+import { MAX_VALUE_CENTS, toCents } from "@/lib/money";
+import { isRecord } from "@/lib/record";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { ActionError, type ActionResult, fail } from "./result";
 
@@ -136,8 +138,9 @@ export const requiredText = (message: string, max = 200) =>
   z.string().trim().min(1, message).max(max, `Use ${max} characters or fewer`);
 
 // Blank becomes null, so a form can clear a column.
-export const optionalText = (max = 200) =>
-  z.string().trim().max(max, `Use ${max} characters or fewer`).transform((v) => v || null).nullish();
+export const blankText = (max: number) =>
+  z.string().trim().max(max, `Use ${max} characters or fewer`).transform((v) => v || null);
+export const optionalText = (max = 200) => blankText(max).nullish();
 
 export const phone = z
   .string()
@@ -158,8 +161,15 @@ export const email = z
 
 export const teamMember = z.guid({ error: "Not a team member" }).nullish();
 
-// A real calendar day as YYYY-MM-DD, before 2200; blank is null.
-export const isDay = (text: string) => text >= "0001-01-01" && z.iso.date().safeParse(text).success;
+// A real calendar day as YYYY-MM-DD, as the date column reads it (the column has no year 0).
+export const isDay = (text: unknown): text is string => typeof text === "string" && text >= "0001-01-01" && z.iso.date().safeParse(text).success;
+// Blank is null.
+export const anyDay = z
+  .string()
+  .trim()
+  .refine((t) => t === "" || isDay(t), "Use a date")
+  .transform((t) => t || null);
+// Before 2200; blank is null.
 export const BEFORE_2200 = "Use a date before 2200";
 export const optionalDay = z
   .string()
@@ -167,6 +177,18 @@ export const optionalDay = z
   .refine((t) => t === "" || isDay(t), "Use a date")
   .refine((t) => t === "" || t < "2200-01-01", BEFORE_2200)
   .transform((t) => t || null);
+
+// Dollars as typed ("5,000" and "$5000.50" read as dollars) to integer cents; blank is null. `example` is the amount named in the message.
+export const optionalDollars = (example = "5000") =>
+  z
+    .string()
+    .trim()
+    .transform((text, ctx) => {
+      if (text === "") return null;
+      const cents = toCents(text.replace(/^\$/, "").replaceAll(",", ""));
+      if (cents === null || cents > MAX_VALUE_CENTS) ctx.issues.push({ code: "custom", message: `Enter an amount like ${example} or ${example}.50`, input: text });
+      return cents;
+    });
 
 // A whole number from min to max as typed; blank is null.
 export const optionalWhole = (min: number, max: number) =>
@@ -287,7 +309,7 @@ export async function checkReferences(
       const { data: row, error } = await supabase.from(table).select("custom").eq("client_id", clientId).eq("id", updating).maybeSingle();
       if (error) throw dbFailure(error, `check the ${object}`);
       if (!row) throw fail(`${label} not found.`);
-      stored = typeof row.custom === "object" && row.custom !== null && !Array.isArray(row.custom) ? row.custom : {};
+      stored = isRecord(row.custom) ? row.custom : {};
     }
     const { data: defs, error } = await supabase
       .from("field_definitions")

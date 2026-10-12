@@ -1,6 +1,6 @@
 import "server-only";
 import { getUserId, one, row, rows } from "@/lib/data/load";
-import { contactName } from "@/lib/format";
+import { contactName } from "@/lib/contacts/phone";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localPeriod } from "@/lib/time";
 import { type DashboardSummary, LEAD_SOURCE_LIMIT, summarizeDashboard } from "./summary";

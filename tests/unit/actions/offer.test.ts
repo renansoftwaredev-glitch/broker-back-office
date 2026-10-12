@@ -6,20 +6,10 @@ vi.mock("@/lib/supabase/server", async () => {
 });
 
 import { saveAgencyOffer } from "@/lib/actions/offer";
-import { DEFAULT_OFFER, toOfferForm, type OfferFormValues } from "@/lib/proposals/offer";
+import type { OfferFormValues } from "@/lib/proposals/offer";
+import { form, line, plan } from "../../fixtures/proposal";
 import { fake } from "./fake-supabase";
 
-// Task 4's test form (tests/unit/proposals/offer.test.ts).
-type FormPlan = OfferFormValues["plans"]["starter"];
-const line = (title: string, monthly: string, module = "crm") => ({ module, title, what: `${title}: what`, why: `${title}: why`, monthly });
-const plan = (name: string, monthly = "", setup = "", groups: FormPlan["groups"] = []): FormPlan => ({ name, monthly, setup, usage: "", term: "", groups, includes: [], ai_tier: "" });
-const { addon_prices, service_prices, ai } = toOfferForm(DEFAULT_OFFER);
-const form: OfferFormValues = { addon_prices, service_prices, ai, plans: {
-    starter: plan("Starter", "497", "497", [{ title: "Your new platform", lines: [line("Every lead in one place", "497")] }]),
-    growth: plan("Growth", "1497", "2500", [{ title: "Your new platform", lines: [line("Every lead in one place", "997"), line("Moving your data over", "500")] }]),
-    complete: plan("Complete") },
-  annual_discount: "16.67", answer_rate: "98", text_share: "95", text_seconds: "60", pilot_days: "14", onboarding_days: "7", validity_days: "30",
-  booking_url: "https://cal.example.com/renan", reply_email: "renan@example.com", demo_url: "", faq: [] };
 
 beforeEach(() => {
   fake.reset();

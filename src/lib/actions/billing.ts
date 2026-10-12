@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { BILLING_STATUSES } from "@/lib/hq/flags";
 import { toCents } from "@/lib/money";
-import { attempt, begin, dbFailure, fail, recordId } from "./common";
+import { anyDay, attempt, begin, blankText, dbFailure, fail, isDay, recordId } from "./common";
 import type { ActionResult } from "./result";
 
 // The text of each form field, as typed. Money is in dollars here and in cents in the database.
@@ -44,20 +44,7 @@ const term = z
   });
 
 // Always sent, so that an input that leaves it out cannot clear the stored notes. Blank is null.
-const notes = z
-  .string()
-  .trim()
-  .max(2000, "Use 2000 characters or fewer")
-  .transform((text) => text || null);
-
-// A real calendar day, as the date column reads it (the column has no year 0).
-const isDay = (text: unknown): text is string => typeof text === "string" && text >= "0001-01-01" && z.iso.date().safeParse(text).success;
-// Blank is null.
-const day = z
-  .string()
-  .trim()
-  .refine((text) => text === "" || isDay(text), "Use a date")
-  .transform((text) => text || null);
+const notes = blankText(2000);
 
 // Zod skips a check on the whole object once a field has failed, so the date-order checks opt in with `when`: every error then shows at
 // once. They compare only two real days (a field that failed holds whatever was typed), and only when the input is an object at all.
@@ -70,9 +57,9 @@ const billingSchema = z
     monthly_fee: fee,
     setup_fee: fee,
     term_months: term,
-    started_on: day,
-    went_live_on: day,
-    term_ends_on: day,
+    started_on: anyDay,
+    went_live_on: anyDay,
+    term_ends_on: anyDay,
     billing_status: z.enum(BILLING_STATUSES, { error: "Choose a billing status" }),
     notes,
   })

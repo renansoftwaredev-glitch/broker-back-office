@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { saveAgreement } from "@/lib/actions/lenders";
 import { AGREEMENT_TERMS, type AgreementTerms, agreementTermWords, ENDS_ON_HINT, type TermKey, termFormValue } from "@/lib/funding/lenders";
+import { isRecord } from "@/lib/record";
 
 // A lender agreement on the lender page (Funding Task 21, spec §5.3): its terms in words, "not stated" for every one left blank (never a
 // market figure, DL §4.2), each stated term beside the agreement section it comes from; and the form that adds or saves one.
@@ -37,7 +38,7 @@ export function AgreementTermsList({ agreement: a }: { agreement: AgreementRow }
   );
 }
 
-const refsOf = (refs: unknown): Record<string, unknown> => (typeof refs === "object" && refs !== null && !Array.isArray(refs) ? (refs as Record<string, unknown>) : {});
+const refsOf = (refs: unknown): Record<string, unknown> => (isRecord(refs) ? refs : {});
 
 // Adds an agreement to the lender, or saves one (`agreement`). The signed file is a vault document of class lender_agreement, uploaded with
 // the agreement files below the agreements and chosen here.

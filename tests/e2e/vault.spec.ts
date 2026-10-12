@@ -1,10 +1,9 @@
 import { readFileSync } from "node:fs";
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { fromBase64, unseal, unwrapKey } from "../../src/lib/vault/crypto";
 import { documentContext } from "../../src/lib/vault/files";
-import { ageMfa, type Credentials, hydrated, localQuery, loginWithMfa, stepUp } from "./helpers";
-import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, grantAccess, seedDeal, vaultObject } from "./users";
+import { ageMfa, axe, type Credentials, hydrated, localQuery, loginWithMfa, PDF, stepUp } from "./helpers";
+import { createPackClient, deleteClientsNamed, deleteUserByEmail, grantAccess, seedDeal, signedUp, vaultObject } from "./users";
 
 // The vault in the app (Funding Task 8). This spec's own owner and staff member (each with a TOTP factor of their own) join the suite's
 // single agency; the staff member is assigned to this spec's funding client, with no vault grant. Files are sealed in the browser and
@@ -14,16 +13,10 @@ const ownerEmail = "e2e-vault-owner@example.com";
 const staffEmail = "e2e-vault-staff@example.com";
 const CLIENT = "E2E Vault";
 const ORIGINAL = "Chase statement March 2026.pdf";
-const PDF = Buffer.from("%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n");
 let owner: Credentials;
 let staff: Credentials;
 let clientId = 0;
 let dealId = 0;
-
-async function axe(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-  expect(violations.map((v) => v.id)).toEqual([]);
-}
 
 async function openDeal(page: Page) {
   await page.goto(`/clients/${clientId}/opportunities/${dealId}`);
@@ -39,11 +32,9 @@ async function switchTo(page: Page, who: Credentials) {
 test.describe.serial("the vault", () => {
   test.beforeAll(async () => {
     await deleteClientsNamed(CLIENT); // left by an interrupted run
-    const madeOwner = await createMember(ownerEmail, { role: "owner" });
-    owner = { email: ownerEmail, password: madeOwner.password, totpSecret: await enrollTotp(ownerEmail, madeOwner.password) };
+    owner = await signedUp(ownerEmail, { role: "owner" });
     clientId = await createPackClient(owner, CLIENT, "funding");
-    const madeStaff = await createMember(staffEmail, { role: "staff", clientIds: [clientId] });
-    staff = { email: staffEmail, password: madeStaff.password, totpSecret: await enrollTotp(staffEmail, madeStaff.password) };
+    staff = await signedUp(staffEmail, { role: "staff", clientIds: [clientId] });
     dealId = await seedDeal(clientId, { name: "Vault deal", stageKey: "new_lead", custom: {}, company: "Vault Bakery", contactFirst: "Robin", contactLast: "Vault", ownerEmail });
   });
   test.afterAll(async () => {

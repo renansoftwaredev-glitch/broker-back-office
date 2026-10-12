@@ -1,8 +1,9 @@
 import "server-only";
 import { notFound } from "next/navigation";
+import { contactName } from "@/lib/contacts/phone";
 import { getClient, getClientPowers, one, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
-import { contactName, formatDateTime } from "@/lib/format";
+import { formatDateTime } from "@/lib/format";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { addDays, wallClockToIso } from "@/lib/time";
 import { triggerSpec } from "./catalog";

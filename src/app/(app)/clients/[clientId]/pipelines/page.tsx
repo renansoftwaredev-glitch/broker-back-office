@@ -4,8 +4,9 @@ import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
 import { PipelineBoard } from "@/components/pipeline-board";
 import { StatusBadge } from "@/components/status-badge";
-import { one, parseId, rows } from "@/lib/data/load";
-import { contactName, formatMoney } from "@/lib/format";
+import { one, param, parseId, rows } from "@/lib/data/load";
+import { contactName } from "@/lib/contacts/phone";
+import { formatMoney } from "@/lib/format";
 import { positiveInt } from "@/lib/ids";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -16,7 +17,6 @@ const VIEWS = [
   { label: "Board", list: false },
   { label: "List", list: true },
 ];
-const param = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
 
 // One pipeline at a time, as a board or a list. The pipeline and the view are ids and words, so they live in the URL.
 export default async function PipelinesPage({ params, searchParams }: PageProps<"/clients/[clientId]/pipelines">) {
@@ -26,11 +26,24 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
   const base = `/clients/${clientId}/pipelines`;
   const supabase = await createServerSupabase();
 
-  const pipelines = rows(
-    await supabase.from("pipelines").select("id, name").eq("client_id", clientId).order("position").order("id"),
-    "load the pipelines",
-  );
+  const board = (pipelineId: number) =>
+    Promise.all([
+      supabase.from("pipeline_stages").select("id, name, kind").match({ client_id: clientId, pipeline_id: pipelineId }).order("position").order("id"),
+      supabase
+        .from("opportunities")
+        .select("id, name, value_cents, status, stage_id, contact_id, contacts(first_name, last_name, email, phone)")
+        .match({ client_id: clientId, pipeline_id: pipelineId })
+        .order("id", { ascending: false })
+        .limit(DEAL_LIMIT + 1), // one more than shown, to know whether there are more
+    ]);
+  // Every tab link names its pipeline (?pipeline=<id>), so that board is read beside the pipeline list; it is used only when the id is one
+  // of this client's pipelines, else the board is read after the list as before.
   const wanted = positiveInt(param(query.pipeline));
+  const [pipelineRows, early] = await Promise.all([
+    supabase.from("pipelines").select("id, name").eq("client_id", clientId).order("position").order("id"),
+    wanted === null ? null : board(wanted),
+  ]);
+  const pipelines = rows(pipelineRows, "load the pipelines");
   const pipeline = pipelines.find((p) => p.id === wanted) ?? pipelines[0];
   if (!pipeline) {
     return (
@@ -41,15 +54,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
     );
   }
 
-  const [stageRows, dealRows] = await Promise.all([
-    supabase.from("pipeline_stages").select("id, name, kind").match({ client_id: clientId, pipeline_id: pipeline.id }).order("position").order("id"),
-    supabase
-      .from("opportunities")
-      .select("id, name, value_cents, status, stage_id, contact_id, contacts(first_name, last_name, email, phone)")
-      .match({ client_id: clientId, pipeline_id: pipeline.id })
-      .order("id", { ascending: false })
-      .limit(DEAL_LIMIT + 1), // one more than shown, to know whether there are more
-  ]);
+  const [stageRows, dealRows] = early && pipeline.id === wanted ? early : await board(pipeline.id);
   const stages = rows(stageRows, "load the stages");
   const found = rows(dealRows, "load the opportunities");
   const deals = found.slice(0, DEAL_LIMIT).map((deal) => {

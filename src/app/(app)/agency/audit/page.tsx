@@ -1,5 +1,4 @@
 import { Building2, ScrollText } from "lucide-react";
-import { notFound } from "next/navigation";
 import { z } from "zod";
 import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
@@ -7,7 +6,8 @@ import { SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { auditDiff } from "@/lib/audit/diff";
 import { auditLabel, SETTINGS_ACTION, TEAM_ACTION } from "@/lib/audit/labels";
-import { getMemberRoles, rows } from "@/lib/data/load";
+import { administeredAgencies } from "@/lib/data/administered";
+import { param, rows } from "@/lib/data/load";
 import { getAgencyTeam } from "@/lib/data/team";
 import { formatDateTime } from "@/lib/format";
 import { positiveInt } from "@/lib/ids";
@@ -21,7 +21,6 @@ const PER_PAGE = 50;
 const AREAS = { all: "All", team: "Team", settings: "Settings" } as const;
 type Area = keyof typeof AREAS;
 
-const param = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
 // A real calendar day of 1900 to 2099 written YYYY-MM-DD, or null.
 const day = (text: string) => {
   const ms = /^(19|20)\d{2}-\d{2}-\d{2}$/.test(text) ? Date.parse(`${text}T00:00:00Z`) : NaN;
@@ -33,8 +32,7 @@ const userId = (text: string) => (z.guid().safeParse(text).success ? text : null
 // database shows them their own agency's rows and nobody else any. Someone who owns or administers more than one agency is told so instead
 // (not supported yet). The filters live in the address: ids, an area and dates only. Days are UTC days, and times are shown in UTC.
 export default async function AuditLogPage({ searchParams }: PageProps<"/agency/audit">) {
-  const administered = (await getMemberRoles()).filter((m) => m.role === "owner" || m.role === "admin");
-  if (administered.length === 0) notFound();
+  const administered = await administeredAgencies();
   if (administered.length > 1)
     return (
       <div className="flex flex-col gap-6">

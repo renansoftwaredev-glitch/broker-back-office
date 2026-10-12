@@ -8,9 +8,11 @@ const geistSans = Geist({
   subsets: ["latin"],
 });
 
+// Not preloaded: only the authenticator setup key and a revealed vault value use it, so other pages should not fetch it.
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
+  preload: false,
 });
 
 const petrona = Petrona({

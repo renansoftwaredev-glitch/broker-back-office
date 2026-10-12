@@ -141,7 +141,7 @@ export function createSyncStore(db: ScopedDb, jobId: number): SyncStore {
     },
 
     async findSharedContact(contactId, email, phone) {
-      // find_shared_contact compares lower(email) and phone exactly, through their indexes (migration find_shared_contact).
+      // find_shared_contact compares email_key (stored lower(email)) and phone exactly, through their indexes (migrations find_shared_contact, perf_contacts_email_key).
       const { data, error } = await db.rpc("find_shared_contact", { p_exclude: contactId, p_email: email ?? undefined, p_phone: phone ?? undefined });
       if (error) throw failed("look for a contact with the same email or phone", error);
       return data ?? null;

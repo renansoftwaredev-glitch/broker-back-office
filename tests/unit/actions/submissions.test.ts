@@ -7,7 +7,6 @@ vi.mock("@/lib/supabase/server", async () => {
   return { createServerSupabase: async () => fake.client() };
 });
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
-vi.mock("server-only", () => ({})); // the stips list shows a new link with the link panel's box, whose actions reach link.ts
 // The vault's open (Task 8) needs the KEK and Storage; the panels only name it.
 vi.mock("@/lib/actions/vault", () => ({ openVaultItem: vi.fn() }));
 
@@ -25,17 +24,15 @@ import {
   SUBMISSION_STATUS_WORDS, submissionReason,
 } from "@/lib/funding/submissions";
 import { dealFacts } from "@/lib/funding/deal-facts";
-import { fake } from "./fake-supabase";
+import { fake, failure, textOf } from "./fake-supabase";
 
 // The matching panel, the per-lender packages and the send log on a funding deal (Funding Task 24, spec §5.4, §5.5).
-const failure = (code: string, message = `raw database text for ${code}`) => ({ code, message });
 const input = { opportunity_id: 21, lender_id: 5, product: "Merchant cash advance", issuer: null };
-const textOf = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/\s+/g, " ");
 
 beforeEach(() => {
   fake.reset();
   // made after the plans migration, so not an own account by the launch backfill: answer as one (plans Task 8, PE1)
-  fake.ok("rpc.client_entitlements", [{ client_id: 7, all_modules: true, modules: [], usage: {} }]);
+  fake.allModulesOn(7);
 });
 
 // ---------------------------------------------------------------- the actions

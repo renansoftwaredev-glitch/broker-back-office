@@ -2,15 +2,13 @@ import { notFound } from "next/navigation";
 import { Collapsible } from "@/components/collapsible";
 import { AuthorizationTextForm, type LatestText } from "@/components/funding/authorization-text-form";
 import { canManageBilling, getClient, getMemberRoles, parseId, rows } from "@/lib/data/load";
-import { formatDateTime } from "@/lib/format";
+import { dayWords, formatDateTime } from "@/lib/format";
 import { AUTH_KIND_LABELS, AUTH_KINDS, type AuthKind, isFundingPack } from "@/lib/funding/authorizations";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Authorization settings" };
 
-// A date column ("2026-10-01") as "Oct 1, 2026": a calendar day, so read in UTC.
-const day = (iso: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(iso));
-const review = (on: string | null) => (on ? `Counsel reviewed on ${day(on)}` : "Not reviewed");
+const review = (on: string | null) => (on ? `Counsel reviewed on ${dayWords(on)}` : "Not reviewed");
 
 // Funding and credit-repair clients only (ruling FR7); owners and admins read, owners publish. Anyone else gets a 404, as for a page that
 // does not exist; the database refuses a publish by anyone but an owner as well. One section per kind, in the link's order: its latest

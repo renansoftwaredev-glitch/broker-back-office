@@ -2,20 +2,19 @@ import { notFound } from "next/navigation";
 import { Collapsible } from "@/components/collapsible";
 import { IncidentForm, type IncidentRow, NoticesForm } from "@/components/funding/rules-forms";
 import { getMemberRoles, rows } from "@/lib/data/load";
-import { formatCount } from "@/lib/format";
+import { dayWords, formatCount } from "@/lib/format";
+import { isRecord } from "@/lib/record";
 import { consumersText, noticeDeadlines } from "@/lib/funding/incidents";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Incidents" };
 
-// A date column ("2026-10-09") as "Oct 9, 2026": a calendar day, so read in UTC.
-const day = (iso: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(iso));
 const counts = (value: unknown): Record<string, number> =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
+  isRecord(value)
     ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === "number"))
     : {};
 const dates = (value: unknown): Record<string, string> =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
+  isRecord(value)
     ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
     : {};
 
@@ -58,7 +57,7 @@ export default async function IncidentsPage() {
           const id = `incident-${row.id}`;
           return (
             <section key={row.id} aria-labelledby={id} className="card flex max-w-4xl flex-col gap-3 p-5">
-              <h2 id={id} className="section-title">{`Discovered ${day(row.discovered_on)}`}</h2>
+              <h2 id={id} className="section-title">{`Discovered ${dayWords(row.discovered_on)}`}</h2>
               <p className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{row.summary}</p>
               <p className="meta">
                 {`${formatCount(total)} consumers${total > 0 ? `: ${consumersText(incident.consumers_by_state)}` : ""}`}
@@ -83,8 +82,8 @@ export default async function IncidentsPage() {
                       {due.map((notice) => (
                         <tr key={notice.recipient}>
                           <th scope="row">{notice.recipient}</th>
-                          <td className={notice.due_on ? "whitespace-nowrap" : undefined}>{notice.due_on ? day(notice.due_on) : notice.due_note}</td>
-                          <td className="whitespace-nowrap">{sent[notice.recipient] ? `Sent ${day(sent[notice.recipient]!)}` : "Not sent"}</td>
+                          <td className={notice.due_on ? "whitespace-nowrap" : undefined}>{notice.due_on ? dayWords(notice.due_on) : notice.due_note}</td>
+                          <td className="whitespace-nowrap">{sent[notice.recipient] ? `Sent ${dayWords(sent[notice.recipient]!)}` : "Not sent"}</td>
                           <td className="min-w-64 text-sm">{notice.basis}</td>
                         </tr>
                       ))}

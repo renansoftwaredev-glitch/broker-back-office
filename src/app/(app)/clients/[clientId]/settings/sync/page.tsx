@@ -2,7 +2,7 @@ import { AppLink } from "@/components/app-link";
 import { Collapsible } from "@/components/collapsible";
 import { StartSyncForm } from "@/components/sync-start";
 import { ErrorsTable, JobsTable } from "@/components/sync-jobs";
-import { getClient, parseId, row, rows } from "@/lib/data/load";
+import { getClient, param, parseId, row, rows } from "@/lib/data/load";
 import { positiveInt } from "@/lib/ids";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -10,7 +10,6 @@ export const metadata = { title: "Sync" };
 
 const ERRORS_PER_PAGE = 50;
 const JOBS_SHOWN = 20;
-const param = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
 
 export default async function SyncSettingsPage({ params, searchParams }: PageProps<"/clients/[clientId]/settings/sync">) {
   const client = await getClient(parseId((await params).clientId));

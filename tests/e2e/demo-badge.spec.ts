@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { type Credentials, loginWithMfa } from "./helpers";
-import { addToSingleAgency, createClientAsAdmin, createMember, createMemberInDemoAgency, deleteAgency, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
+import { addToSingleAgency, createClientAsAdmin, createMemberInDemoAgency, deleteAgency, deleteClientsNamed, deleteUserByEmail, enrollTotp, signedUp } from "./users";
 
 // The "Demo data" badge in the top bar: shown when the user's agency has is_demo, and only then. Both agencies are made through the test
 // helpers (service role), not by the demo script.
@@ -24,8 +24,7 @@ test.describe.serial("demo data badge", () => {
 
     plainClientId = await createClientAsAdmin(PLAIN_CLIENT); // the badge is read from the client list, so the control needs a client to read
     // staff of the single ordinary agency (the demo agency above is ignored), assigned to the control client so they can read it
-    const member = await createMember(plainEmail, { role: "staff", clientIds: [plainClientId] });
-    plain = { email: plainEmail, password: member.password, totpSecret: await enrollTotp(plainEmail, member.password) };
+    plain = await signedUp(plainEmail, { role: "staff", clientIds: [plainClientId] });
   });
   test.afterAll(async () => {
     await deleteClientsNamed(PLAIN_CLIENT);

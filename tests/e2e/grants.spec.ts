@@ -1,7 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
-import { type Credentials, hydrated, loginWithMfa } from "./helpers";
-import { createClientAsAdmin, createMember, deleteClientsNamed, deleteUserByEmail, enrollTotp, grantAccess } from "./users";
+import { expect, test } from "@playwright/test";
+import { axe, type Credentials, hydrated, loginWithMfa } from "./helpers";
+import { createClientAsAdmin, deleteClientsNamed, deleteUserByEmail, grantAccess, signedUp } from "./users";
 
 // Money and vault grants (Funding Task 1). This spec's own admin and staff member (each with a TOTP factor of their own) join the suite's
 // single agency; the staff member is assigned to this spec's own client. An admin gives the vault grant on the client's Access settings
@@ -13,19 +12,12 @@ let admin: Credentials;
 let staff: Credentials;
 let clientId = 0;
 
-async function axe(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-  expect(violations.map((v) => v.id)).toEqual([]);
-}
-
 test.describe.serial("money and vault grants", () => {
   test.beforeAll(async () => {
     await deleteClientsNamed(CLIENT); // left by an interrupted run
-    const created = await createMember(adminEmail, { role: "admin" });
-    admin = { email: adminEmail, password: created.password, totpSecret: await enrollTotp(adminEmail, created.password) };
+    admin = await signedUp(adminEmail, { role: "admin" });
     clientId = await createClientAsAdmin(CLIENT);
-    const assigned = await createMember(staffEmail, { role: "staff", clientIds: [clientId] });
-    staff = { email: staffEmail, password: assigned.password, totpSecret: await enrollTotp(staffEmail, assigned.password) };
+    staff = await signedUp(staffEmail, { role: "staff", clientIds: [clientId] });
   });
   test.afterAll(async () => {
     await deleteClientsNamed(CLIENT);

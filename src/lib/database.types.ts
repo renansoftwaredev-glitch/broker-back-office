@@ -509,14 +509,14 @@ isOneToOne: false
                   ]
                 },"contacts": {
                   Row: {
-                    "client_id": number,"company_id": number | null,"created_at": string,"custom": NonNullable<Json>,"email": string | null,"first_name": string | null,"id": number,"imported_at": string | null,"last_name": string | null,"location_id": number | null,"owner_user_id": string | null,"phone": string | null,"source": string | null,"tags": (string)[],"timezone": string | null,"updated_at": string
+                    "client_id": number,"company_id": number | null,"created_at": string,"custom": NonNullable<Json>,"email": string | null,"email_key": string | null,"first_name": string | null,"id": number,"imported_at": string | null,"last_name": string | null,"location_id": number | null,"owner_user_id": string | null,"phone": string | null,"source": string | null,"tags": (string)[],"timezone": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"company_id"?: number | null,"created_at"?: string,"custom"?: NonNullable<Json>,"email"?: string | null,"first_name"?: string | null,"id"?: never,"imported_at"?: string | null,"last_name"?: string | null,"location_id"?: number | null,"owner_user_id"?: string | null,"phone"?: string | null,"source"?: string | null,"tags"?: (string)[],"timezone"?: string | null,"updated_at"?: string
+                    "client_id": number,"company_id"?: number | null,"created_at"?: string,"custom"?: NonNullable<Json>,"email"?: string | null,"email_key"?: never,"first_name"?: string | null,"id"?: never,"imported_at"?: string | null,"last_name"?: string | null,"location_id"?: number | null,"owner_user_id"?: string | null,"phone"?: string | null,"source"?: string | null,"tags"?: (string)[],"timezone"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "client_id"?: number,"company_id"?: number | null,"created_at"?: string,"custom"?: NonNullable<Json>,"email"?: string | null,"first_name"?: string | null,"id"?: never,"imported_at"?: string | null,"last_name"?: string | null,"location_id"?: number | null,"owner_user_id"?: string | null,"phone"?: string | null,"source"?: string | null,"tags"?: (string)[],"timezone"?: string | null,"updated_at"?: string
+                    "client_id"?: number,"company_id"?: number | null,"created_at"?: string,"custom"?: NonNullable<Json>,"email"?: string | null,"email_key"?: never,"first_name"?: string | null,"id"?: never,"imported_at"?: string | null,"last_name"?: string | null,"location_id"?: number | null,"owner_user_id"?: string | null,"phone"?: string | null,"source"?: string | null,"tags"?: (string)[],"timezone"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -1817,6 +1817,7 @@ isOneToOne: false
 "created_at": string,
 "custom": NonNullable<Json>,
 "email": string | null,
+"email_key": string | null,
 "first_name": string | null,
 "id": number,
 "imported_at": string | null,

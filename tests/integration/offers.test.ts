@@ -1,15 +1,14 @@
 // Task 25 fix round 1, M3: making the client's link is serialized per deal. Several members' calls at once on a deal with no open link,
 // each with its own token (publishing an offer, asking for a stip), leave the deal with one open link, made by exactly one of the calls,
 // and every request on it. An owner signed in with TOTP calls the functions as the app does; the fixtures are written with the service role.
-import { randomBytes, randomUUID } from "node:crypto";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { Secret, TOTP } from "otpauth";
+import { randomUUID } from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import type { Database } from "@/lib/database.types";
 import { newLinkToken } from "@/lib/proposals/token";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { linkView, resolveDocumentLink } from "@/lib/vault/link";
-import { Fixture, localAdmin, ok } from "./db";
+import { Fixture, localAdmin, ok, removeUser, signedInMember } from "./db";
 
 const admin = localAdmin();
 const stamp = randomUUID().slice(0, 8);
@@ -47,29 +46,16 @@ const expires = () => new Date(Date.now() + 14 * 86_400_000).toISOString();
 beforeAll(async () => {
   fx = await Fixture.create(admin);
   clientId = (await fx.client(`Offer Bakery ${stamp}`, { connect: false })).id;
-  // made after the plans migration, so the launch backfill did not make it an own account: mark it as one (plans Task 8, PE1)
-  ok(await admin.from("client_plans").upsert({ client_id: clientId, internal: true }, { onConflict: "client_id" }).select("client_id"), "mark an own account");
+  await fx.ownAccount(clientId);
   const pipeline = ok(await admin.from("pipelines").insert({ client_id: clientId, key: "business_funding", name: "Business funding" }).select("id").single(), "make a pipeline");
   ok(await admin.from("pipeline_stages").insert({ client_id: clientId, pipeline_id: pipeline.id, key: "decisions_in", name: "Decisions In" }).select("id"), "make a stage");
   ok(await admin.from("lenders").insert({ client_id: clientId, name: "Example Capital (Demo)", class: "term", status: "active" }).select("id"), "add a lender");
 
-  const password = randomBytes(12).toString("hex");
-  const { data, error } = await admin.auth.admin.createUser({ email: ownerEmail, password, email_confirm: true });
-  if (error) throw new Error(`could not create the owner: ${error.code}`);
-  ok(await admin.from("agency_members").insert({ agency_id: fx.agencyId, user_id: data.user.id, role: "owner" }).select("id"), "add the owner");
-  owner = createClient<Database>(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, { auth: { autoRefreshToken: false, persistSession: false } });
-  const signIn = await owner.auth.signInWithPassword({ email: ownerEmail, password });
-  if (signIn.error) throw new Error(`could not sign in: ${signIn.error.code}`);
-  const { data: factor, error: enrollError } = await owner.auth.mfa.enroll({ factorType: "totp" });
-  if (enrollError) throw new Error(`could not enroll: ${enrollError.code}`);
-  const verify = await owner.auth.mfa.challengeAndVerify({ factorId: factor.id, code: new TOTP({ secret: Secret.fromBase32(factor.totp.secret) }).generate() });
-  if (verify.error) throw new Error(`could not verify: ${verify.error.code}`);
+  owner = (await signedInMember(admin, fx.agencyId, ownerEmail)).client;
 });
 
 afterAll(async () => {
-  const { data } = await admin.auth.admin.listUsers({ perPage: 1000 });
-  const user = data.users.find((u) => u.email === ownerEmail);
-  if (user) await admin.auth.admin.deleteUser(user.id);
+  await removeUser(admin, ownerEmail);
   await fx?.cleanup();
 });
 

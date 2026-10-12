@@ -1,8 +1,7 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import { type Credentials, expand, hydrated, loginWithMfa, savePassword, script, submitCode } from "./helpers";
+import { axe, createClientInUi, type Credentials, expand, hydrated, loginWithMfa, savePassword, script, submitCode } from "./helpers";
 import { type MockGhl, startMockGhl } from "./mock-ghl";
-import { clearMail, createMember, deleteClientsNamed, deleteUserByEmail, enrollTotp, randomPassword, totp, waitForTokenLink } from "./users";
+import { clearMail, deleteClientsNamed, deleteUserByEmail, randomPassword, signedUp, totp, waitForTokenLink } from "./users";
 
 // The Team and Audit log screens and what staff see (Task 24). This spec's own admin joins the suite's single agency (whose owner is the
 // global setup's e2e owner), so the Owner role is never offered. The invited staff member reaches one client; the other staff member none.
@@ -22,11 +21,6 @@ let clientA = 0;
 const memberRow = (page: Page, email: string) => page.getByRole("table", { name: "Team members" }).getByRole("row").filter({ hasText: email });
 const noControls = (page: Page) => expect(page.locator("main").locator("button, input, select, textarea, summary")).toHaveCount(0);
 
-async function axe(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-  expect(violations.map((v) => v.id)).toEqual([]);
-}
-
 test.describe.serial("team and audit log", () => {
   test.beforeAll(async () => {
     script("seed-packs");
@@ -34,10 +28,8 @@ test.describe.serial("team and audit log", () => {
     for (const name of [CLIENT_A, CLIENT_B]) await deleteClientsNamed(name); // left by an interrupted run
     await deleteUserByEmail(staffEmail);
     await clearMail(staffEmail);
-    const created = await createMember(adminEmail, { role: "admin" });
-    admin = { email: adminEmail, password: created.password, totpSecret: await enrollTotp(adminEmail, created.password) };
-    const none = await createMember(zeroEmail, { role: "staff" });
-    zero = { email: zeroEmail, password: none.password, totpSecret: await enrollTotp(zeroEmail, none.password) };
+    admin = await signedUp(adminEmail, { role: "admin" });
+    zero = await signedUp(zeroEmail, { role: "staff" });
   });
   test.afterAll(async () => {
     await mock?.close();
@@ -79,12 +71,7 @@ test.describe.serial("team and audit log", () => {
     for (const name of [CLIENT_A, CLIENT_B]) {
       await page.goto("/clients/new");
       await hydrated(page);
-      await page.getByLabel("Name (required)", { exact: true }).fill(name);
-      await page.getByLabel("Time zone (required)").selectOption("America/Chicago");
-      await page.getByLabel("Location name (required)").fill("Main office");
-      await page.getByLabel("Industry pack (required)").selectOption({ label: "HVAC" });
-      await page.getByRole("button", { name: "Create client" }).click();
-      await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/);
+      await createClientInUi(page, name, { zone: "America/Chicago" });
       if (name === CLIENT_A) clientA = Number(/\/clients\/(\d+)\//.exec(page.url())![1]);
     }
 

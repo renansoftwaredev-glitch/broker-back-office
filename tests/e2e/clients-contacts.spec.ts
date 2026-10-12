@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { expectColor } from "./helpers/color";
-import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
-import { createMember, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
+import { createClientInUi, type Credentials, hydrated, loginWithMfa, script } from "./helpers";
+import { deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
 
 const memberEmail = "e2e-clients@example.com"; // this spec's own member, with its own TOTP factor
 const clientName = `E2E HVAC ${Date.now()}`;
@@ -23,8 +23,7 @@ const openForm = (page: Page, title: string) => page.locator("summary", { hasTex
 test.describe.serial("clients and contacts", () => {
   test.beforeAll(async () => {
     script("seed-packs"); // the pack picker reads the packs table; seeding is idempotent
-    const { password } = await createMember(memberEmail);
-    member = { email: memberEmail, password, totpSecret: await enrollTotp(memberEmail, password) };
+    member = await signedUp(memberEmail);
   });
   test.afterAll(async () => {
     await deleteClientsNamed(clientName);
@@ -42,13 +41,7 @@ test.describe.serial("clients and contacts", () => {
     // client
     await page.getByRole("link", { name: "New client" }).click();
     await hydrated(page);
-    await page.getByLabel("Name (required)", { exact: true }).fill(clientName);
-    await page.getByLabel("Time zone (required)").selectOption("America/New_York");
-    await page.getByLabel("Location name (required)").fill("Main office");
-    await page.getByLabel("Industry pack (required)").selectOption({ label: "HVAC" });
-    await page.getByRole("button", { name: "Create client" }).click();
-    await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/);
-    contactsUrl = new URL(page.url()).pathname;
+    contactsUrl = await createClientInUi(page, clientName);
     await expect(page.getByRole("link", { name: clientName })).toBeVisible();
     await page.goto("/clients");
     await expect(page.getByRole("link", { name: clientName })).toBeVisible();

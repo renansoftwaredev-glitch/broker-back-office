@@ -9,6 +9,7 @@ import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { type OfferInput, publishOffer, saveOffer } from "@/lib/actions/offers";
+import { dollarsText } from "@/lib/money";
 import { LINK_COPY } from "@/lib/funding/link-copy";
 import { comparisonRows, NO_DISCLOSURE_REASONS, NO_DISCLOSURE_WORDS, OFFER_WORDS as W, type OfferFigures } from "@/lib/funding/offers";
 import { renderTemplate } from "@/lib/funding/templates";
@@ -95,7 +96,6 @@ export function SubmissionOffers({ submissionId, lender, offers, disclosures, na
   );
 }
 
-const dollars = (cents: number | null) => (cents === null ? "" : (cents / 100).toFixed(2));
 // The form's fields: the offers columns as the lender states them (null is blank, "not stated").
 const MONEY = [
   ["amount", "Amount", "amount_cents"],
@@ -156,7 +156,7 @@ export function OfferForm({ submissionId, offer }: { submissionId: number; offer
       <p className="meta">{W.figuresHint}</p>
       <div className="grid gap-3 sm:grid-cols-2">
         {MONEY.map(([name, label, column]) => (
-          <TextField key={name} label={label} inputMode="decimal" {...field(name)} defaultValue={dollars(f?.[column] ?? null)} hint="In dollars" />
+          <TextField key={name} label={label} inputMode="decimal" {...field(name)} defaultValue={dollarsText(f?.[column] ?? null)} hint="In dollars" />
         ))}
         <TextField label="Term in months" inputMode="numeric" {...field("term_months")} defaultValue={f?.term_months?.toString() ?? ""} />
         <TextField label="Offer expires on" type="date" {...field("expires_on")} defaultValue={f?.expires_on ?? ""} />
@@ -165,7 +165,7 @@ export function OfferForm({ submissionId, offer }: { submissionId: number; offer
           <option value="yes">Yes</option>
           <option value="no">No</option>
         </SelectField>
-        <TextField label={W.basis} inputMode="decimal" {...field("basis_amount")} defaultValue={dollars(offer?.basis_amount_cents ?? null)} hint={W.basisHint} />
+        <TextField label={W.basis} inputMode="decimal" {...field("basis_amount")} defaultValue={dollarsText(offer?.basis_amount_cents ?? null)} hint={W.basisHint} />
       </div>
       {TEXT.map(([name, label, max]) => (
         <TextField key={name} label={label} {...field(name)} defaultValue={f?.[name] ?? ""} maxLength={max} />

@@ -6,8 +6,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { FakeSupabase } from "../actions/fake-supabase";
 
 // The document link (Funding Task 12): the token lookup, the view the page gets, the scope in words (FR27) and the page's markup.
-// server-only throws outside a Next.js server build; the service-role client is a fake that records every query.
-vi.mock("server-only", () => ({}));
+// The service-role client is a fake that records every query.
 const admin = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminSupabase: () => admin.client }));
 

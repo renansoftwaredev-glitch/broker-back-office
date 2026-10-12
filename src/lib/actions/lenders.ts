@@ -17,7 +17,7 @@ import { addDays, localDate } from "@/lib/time";
 import { VAULT_CLASSES } from "@/lib/vault/files";
 import { requireFundingClient as requirePack } from "@/lib/data/lenders";
 import { requireModule } from "@/lib/plans/entitlements";
-import { attempt, BEFORE_2200, begin, dbFailure, fail, invalid, isDay, optionalDay, optionalWhole, recordId, requiredText, type Supabase, writtenId } from "./common";
+import { attempt, BEFORE_2200, begin, blankText, dbFailure, fail, invalid, isDay, optionalDay, optionalWhole, recordId, requiredText, type Supabase, writtenId } from "./common";
 import type { ActionResult } from "./result";
 
 // The lender screens' actions (Funding Task 21, spec §5.3). Members who reach a funding client keep its lenders, agreements and criteria;
@@ -29,12 +29,6 @@ import type { ActionResult } from "./result";
 
 // Dates before 2200: agreements' grow-only retention would keep a mistyped far date forever.
 const day = optionalDay;
-const text = (max: number) =>
-  z
-    .string()
-    .trim()
-    .max(max, `Use ${max} characters or fewer`)
-    .transform((t) => t || null);
 const whole = optionalWhole;
 // Dollars as typed ("$250,000.50") to integer cents.
 const dollars = (min: number) =>
@@ -112,11 +106,11 @@ const lenderSchema = z.object({
     .max(200, "Use 200 characters or fewer")
     .refine((t) => !looksLikePassword(t), CREDENTIALS_PASSWORD)
     .transform((t) => t || null),
-  support_desk: text(500),
+  support_desk: blankText(500),
   turn_time_hours: whole(0, 8760),
-  turn_time_source: text(500),
+  turn_time_source: blankText(500),
   bans_double_funding: yesNo,
-  conduct_notes: text(4000),
+  conduct_notes: blankText(4000),
   next_review_on: day,
   manager_contact_id: recordId().nullable(),
   backup_contact_id: recordId().nullable(),
@@ -188,7 +182,7 @@ export type AgreementInput = {
   section_refs: Partial<Record<TermKey, string>>; // the agreement section each term comes from
 };
 
-const TERM_FIELDS = { date: day, months: whole(0, 1200), days: whole(0, 3650), yesno: yesNo, money: dollars(0), text: text(2000) } as const;
+const TERM_FIELDS = { date: day, months: whole(0, 1200), days: whole(0, 3650), yesno: yesNo, money: dollars(0), text: blankText(2000) } as const;
 const SECTION_TERMS = AGREEMENT_TERMS.filter((t) => t.section).map((t) => t.key);
 
 const agreementSchema = z
@@ -255,10 +249,10 @@ const ruleSchema = z.object({
   position: whole(1, 20),
   rate: percent,
   basis: optionalChoice(COMMISSION_BASES, "Choose a basis from the list"),
-  payout_timing: text(200),
+  payout_timing: blankText(200),
   payout_days: whole(0, 3650),
   renewal_rate: percent,
-  section_ref: text(100),
+  section_ref: blankText(100),
 });
 
 // Adds a commission rule to an agreement, or saves one (by id). Money holders only (owners, admins, staff with the money grant); the
@@ -297,7 +291,7 @@ const VALUE_FIELDS = {
   count: (c: { min?: number; max?: number }) => whole(c.min ?? 0, c.max ?? 1_000_000),
   money: (c: { min?: number }) => dollars(c.min ?? 0),
   percent: () => percent,
-  text: (c: { max?: number }) => text(c.max ?? 500),
+  text: (c: { max?: number }) => blankText(c.max ?? 500),
   choice: (c: { options?: Record<string, string> }) => optionalChoice(Object.keys(c.options ?? {}), "Choose one from the list"),
   states: () =>
     z.string().transform((t, ctx) => {

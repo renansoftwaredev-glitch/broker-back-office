@@ -1,7 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import { type Credentials, expand, hydrated, loginWithMfa } from "./helpers";
-import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDeal } from "./users";
+import { axe, type Credentials, expand, hydrated, loginWithMfa, PDF } from "./helpers";
+import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedDeal, signedUp } from "./users";
 
 // Business credit building (Funding Task 14, spec §4.3). This spec's own owner (with a TOTP factor of their own) joins the suite's single
 // agency, with a funding client whose business credit deal sits at the Tier 2 stage. What a vendor says it reports and what was seen on a
@@ -9,15 +8,9 @@ import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, 
 // readiness checklist (Task 15) counts what is ready. No step sets a legal hold or gives an authorization.
 const ownerEmail = "e2e-business-credit-owner@example.com";
 const CLIENT = "E2E Business Credit";
-const PDF = Buffer.from("%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n");
 let owner: Credentials;
 let clientId = 0;
 let dealId = 0;
-
-async function axe(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-  expect(violations.map((v) => v.id)).toEqual([]);
-}
 
 async function openDeal(page: Page) {
   await page.goto(`/clients/${clientId}/opportunities/${dealId}`);
@@ -28,8 +21,7 @@ async function openDeal(page: Page) {
 test.describe.serial("business credit tradelines", () => {
   test.beforeAll(async () => {
     await deleteClientsNamed(CLIENT); // left by an interrupted run
-    const made = await createMember(ownerEmail, { role: "owner" });
-    owner = { email: ownerEmail, password: made.password, totpSecret: await enrollTotp(ownerEmail, made.password) };
+    owner = await signedUp(ownerEmail, { role: "owner" });
     clientId = await createPackClient(owner, CLIENT, "funding");
     dealId = await seedDeal(clientId, {
       name: "Credit build",

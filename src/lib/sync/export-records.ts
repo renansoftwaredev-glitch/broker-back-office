@@ -1,4 +1,5 @@
 import type { GhlCustomFieldInput, GhlFieldValue, OpportunityInput, UpdateContactInput } from "@/lib/ghl/types";
+import { isRecord } from "@/lib/record";
 import type { ExportCtx, Outcome } from "./export-common";
 import { claim, PAGE_SIZE, RecordError, sameName, updateMapped } from "./export-common";
 import type { PageRow, StageRow, SyncStore } from "./store";
@@ -44,7 +45,7 @@ async function mappedFields(store: SyncStore, object: "contact" | "opportunity")
 
 // A record's `custom` values, for the fields that are mapped. Blank values and keys without a mapped field are left out.
 function customFieldsOf(fields: MappedField[], custom: unknown): GhlCustomFieldInput[] {
-  const values = typeof custom === "object" && custom !== null && !Array.isArray(custom) ? (custom as Record<string, unknown>) : {};
+  const values = isRecord(custom) ? custom : {};
   return fields.flatMap((f) => {
     const value = Object.hasOwn(values, f.key) ? toGhlValue(f.type, values[f.key]) : undefined;
     return value === undefined ? [] : [{ id: f.ghlId, fieldValue: value }];
@@ -198,7 +199,7 @@ export function tasksPhase({ ghl, store }: ExportCtx) {
 
 export function notesPhase({ ghl, store }: ExportCtx) {
   return async (n: PageRow<"notes">): Promise<Outcome> => {
-    const body = typeof n.body === "object" && n.body !== null && !Array.isArray(n.body) ? n.body.text : undefined;
+    const body = isRecord(n.body) ? n.body.text : undefined;
     if (typeof body !== "string" || body.trim() === "") return "skipped"; // nothing to send
     const contactId = await ghlContact(store, n.contact_id);
     const known = await store.getGhlId("note", n.id);

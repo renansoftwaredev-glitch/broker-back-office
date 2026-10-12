@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
-import { assignClients, createMember, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedChecklistDeals } from "./users";
+import { createClientInUi, type Credentials, hydrated, loginWithMfa, script } from "./helpers";
+import { assignClients, deleteClientsNamed, deleteUserByEmail, seedChecklistDeals, signedUp } from "./users";
 
 const memberEmail = "e2e-agency-os@example.com"; // this spec's own owner, with its own TOTP factor
 const staffEmail = "e2e-agency-os-staff@example.com"; // a staff member of the same agency, with a TOTP factor of their own
@@ -14,10 +14,8 @@ let deals = { live: 0, sourced: 0 }; // set by the checklist test, used by the o
 test.describe.serial("agency os", () => {
   test.beforeAll(async () => {
     script("seed-packs");
-    const { password } = await createMember(memberEmail);
-    member = { email: memberEmail, password, totpSecret: await enrollTotp(memberEmail, password) };
-    const { password: staffPassword } = await createMember(staffEmail, { role: "staff" }); // joins the agency the owner just made or found; assigned below
-    staff = { email: staffEmail, password: staffPassword, totpSecret: await enrollTotp(staffEmail, staffPassword) };
+    member = await signedUp(memberEmail);
+    staff = await signedUp(staffEmail, { role: "staff" }); // joins the agency the owner just made or found; assigned below
   });
   test.afterAll(async () => {
     await deleteClientsNamed(clientName);
@@ -31,12 +29,7 @@ test.describe.serial("agency os", () => {
   test("the AI agency pack seeds and its pipelines show on the board", async ({ page }) => {
     await page.goto("/clients/new");
     await hydrated(page);
-    await page.getByLabel("Name (required)", { exact: true }).fill(clientName);
-    await page.getByLabel("Time zone (required)").selectOption("America/Chicago");
-    await page.getByLabel("Location name (required)").fill("Main office");
-    await page.getByLabel("Industry pack (required)").selectOption({ label: "AI agency" });
-    await page.getByRole("button", { name: "Create client" }).click();
-    await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/);
+    await createClientInUi(page, clientName, { zone: "America/Chicago", pack: "AI agency" });
     clientId = Number(/\/clients\/(\d+)\/contacts$/.exec(new URL(page.url()).pathname)![1]);
 
     // The board shows only for a pipeline that holds a deal, so give Sales and Onboarding one each.

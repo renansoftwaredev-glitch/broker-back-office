@@ -13,11 +13,12 @@ export default async function NewClientPage({ searchParams }: PageProps<"/client
   const admin = (await getMemberRoles()).find((member) => canManageBilling([member]));
   if (!admin) notFound();
   const supabase = await createServerSupabase();
-  // Highest version first, so the first row seen for a key is its latest version.
-  const all = rows(
-    await supabase.from("packs").select("key, version, name, internal:definition->internal").order("version", { ascending: false }),
-    "load the packs",
-  );
+  // Highest version first, so the first row seen for a key is its latest version. The saved offer (for the plan names below) is read alongside.
+  const [packRows, savedOffer] = await Promise.all([
+    supabase.from("packs").select("key, version, name, internal:definition->internal").order("version", { ascending: false }),
+    loadOffer(supabase, admin.agency_id),
+  ]);
+  const all = rows(packRows, "load the packs");
   // FR56: a pack on hold (HELD_PACKS) is not offered, so `?pack=` cannot choose it either.
   const latest = new Map<string, (typeof all)[number]>();
   for (const pack of all) if (!latest.has(pack.key) && !HELD_PACKS.includes(pack.key)) latest.set(pack.key, pack);
@@ -31,7 +32,7 @@ export default async function NewClientPage({ searchParams }: PageProps<"/client
   const preset = typeof asked === "string" ? latest.get(asked) : undefined;
   // The three plans by the names the agency saved (the launch names without a readable offer). `?plan=<key>` follows the same rule as
   // `?pack=`: only one of the three preselects it, anything else is ignored and Starter stays chosen.
-  const offer = (await loadOffer(supabase, admin.agency_id)) ?? DEFAULT_OFFER;
+  const offer = savedOffer ?? DEFAULT_OFFER;
   const plans = PLAN_KEYS.map((key) => ({ key, name: offer.plans[key].name }));
   const askedPlan = (await searchParams).plan;
   const plan = PLAN_KEYS.find((key) => key === askedPlan);

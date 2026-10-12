@@ -15,44 +15,14 @@ import { loadAllPacks } from "@/lib/packs/load";
 import { roiSchema } from "@/lib/packs/schema";
 import { buildProposal, factsCheck } from "@/lib/proposals/build";
 import { CATALOG } from "@/lib/proposals/catalog";
-import type { ProposalDraft } from "@/lib/proposals/draft";
 import { loadOffer, loadOfferState, loadRoiPacks } from "@/lib/proposals/load";
 import { MODULES } from "@/lib/proposals/modules";
-import { DEFAULT_OFFER, offerFormSchema, toOfferForm, type OfferFormValues } from "@/lib/proposals/offer";
 import { tokenHash } from "@/lib/proposals/token";
+import { draft, offer as storedOffer } from "../../fixtures/proposal";
 import { fake, type Call } from "./fake-supabase";
 
-// Task 6's fixtures: the HVAC pack as the packs table stores it, an offer whose lines add up to the fees, and a full draft.
+// The HVAC pack as the packs table stores it; the offer and the full draft are the shared fixtures (tests/fixtures/proposal.ts).
 const hvacDefinition = JSON.parse(JSON.stringify(loadAllPacks().find((p) => p.key === "hvac")));
-type FormPlan = OfferFormValues["plans"]["starter"];
-const line = (title: string, monthly: string, module = "crm") => ({ module, title, what: `${title}: what`, why: `${title}: why`, monthly });
-const plan = (name: string, monthly = "", setup = "", groups: FormPlan["groups"] = []): FormPlan => ({ name, monthly, setup, usage: "", term: "", groups, includes: [], ai_tier: "" });
-const { addon_prices, service_prices, ai } = toOfferForm(DEFAULT_OFFER);
-const storedOffer = offerFormSchema.parse({
-  addon_prices, service_prices, ai,
-  plans: {
-    starter: plan("Starter", "497", "497", [{ title: "Your new platform", lines: [line("Every lead in one place", "497")] }]),
-    growth: plan("Growth", "1497", "2500", [{ title: "Your new platform", lines: [line("Every lead in one place", "1497")] }, { title: "Follow-up", lines: [line("Estimate follow-up", "0", "campaigns")] }]),
-    complete: plan("Complete"),
-  },
-  annual_discount: "16.67", answer_rate: "98", text_share: "95", text_seconds: "60", pilot_days: "14", onboarding_days: "7", validity_days: "30",
-  booking_url: "https://cal.example.com/renan", reply_email: "renan@example.com", demo_url: "", faq: [],
-} satisfies OfferFormValues);
-const draft: ProposalDraft = {
-  prepared_for: { person: "Pat Hartley", business: "Hartley HVAC" },
-  pack_key: "hvac",
-  locations: 1,
-  figures: { inbound_calls_per_month: { value: "500", basis: "business" } },
-  show_estimates: { missed_calls_recovered: true, unsold_estimate_follow_up: true, membership_renewals: true, staff_hours_saved: true },
-  staff_hours: "",
-  gross_margin: "",
-  show_wage: true,
-  tools: [],
-  option_a: "growth",
-  include_options: true,
-  note: "",
-  missed_call_test: { date: "", placed: "", answered: "", recording_url: "" },
-};
 const proposal = { id: 12, client_id: 7, opportunity_id: 21, draft, link_token_hash: null, link_revoked_at: null, clients: { agency_id: 1, timezone: "America/Chicago", agencies: { name: "Trifecta" } } };
 const send = (valid_until = "2026-11-08") => sendProposal({ proposal_id: 12, valid_until });
 const payload = (call: Call) => call.payload as Record<string, unknown>;

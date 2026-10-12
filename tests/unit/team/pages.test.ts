@@ -5,7 +5,6 @@ const state = vi.hoisted(() => ({
   roles: [] as { agency_id: number; role: string }[],
   team: vi.fn(),
 }));
-vi.mock("server-only", () => ({}));
 vi.mock("@/lib/supabase/server", async () => {
   const { fake } = await import("../actions/fake-supabase");
   return { createServerSupabase: async () => fake.client() };

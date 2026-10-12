@@ -11,7 +11,7 @@ import { createDocumentLink, reviewDocumentRequest, revokeAuthorization, turnOff
 import { AUTH_KIND_LABELS, AUTH_KINDS, type AuthKind, DATA_CLASS_WORDS, FUNDING_PRODUCTS, LENDER_CLASS_WORDS } from "@/lib/funding/authorizations";
 import { renderTemplate } from "@/lib/funding/templates";
 import { LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
-import { toCents } from "@/lib/money";
+import { dollarsText, toCents } from "@/lib/money";
 import { checklistRequests, LINK_CLASSES, type VaultClass } from "@/lib/vault/files";
 
 export type LinkRequestRow = { id: number; kind: string; title: string | null; status: string; reason: string | null };
@@ -156,7 +156,6 @@ export function LinkShownOnce({ path, message: compose }: { path: string; messag
 type DocRow = { key: number; title: string; class: VaultClass; checked: boolean };
 // A dollars field to whole cents: blank is no figure; text that is not an amount is sent as null, which the action names.
 const centsOf = (text: string) => (text.trim() === "" ? undefined : toCents(text));
-const dollarsOf = (cents: number | undefined) => (cents === undefined ? "" : (cents / 100).toFixed(2));
 
 function RequestForm({
   clientId,
@@ -399,7 +398,7 @@ function ScopeFields({
           </SelectField>
           <p className="meta">Figures the client confirms (optional, in dollars). They come from the deal; once agreed, they are locked.</p>
           {FIGURES.map(([key, label]) => (
-            <TextField key={key} label={label} id={`link_${key}`} inputMode="decimal" defaultValue={dollarsOf(figures[key])} error={errorFor(`attested.${key}`)} />
+            <TextField key={key} label={label} id={`link_${key}`} inputMode="decimal" defaultValue={dollarsText(figures[key])} error={errorFor(`attested.${key}`)} />
           ))}
         </>
       );

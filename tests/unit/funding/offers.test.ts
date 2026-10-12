@@ -3,7 +3,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 // Decisions, stips and offers on a funding deal, and the client's offers on the link (Funding Task 25, spec §5.6, §7; rulings FR47, FR48).
-vi.mock("server-only", () => ({}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }));
 vi.mock("@/lib/supabase/server", async () => {
   const { fake } = await import("../actions/fake-supabase");
@@ -38,7 +37,7 @@ import { documentContext } from "@/lib/vault/files";
 import { linkOfferFigures, linkView } from "@/lib/vault/link";
 import type { Database } from "@/lib/database.types";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { fake, FakeSupabase } from "../actions/fake-supabase";
+import { fake, FakeSupabase, failure, textOf } from "../actions/fake-supabase";
 
 const NONE: OfferFigures = {
   amount_cents: null, net_disbursed_cents: null, total_repayment_cents: null, term_months: null, payment_cents: null, payment_frequency: null, fees_text: null,
@@ -49,7 +48,6 @@ const MCA: OfferFigures = {
   ...NONE, amount_cents: 5_000_000, net_disbursed_cents: 4_850_000, total_repayment_cents: 6_000_000, payment_frequency: "Daily, business days",
   holdback_text: "10% of daily card sales", rate_text: "1.20 factor", fees_text: "Origination 3%", personal_guarantee: true, expires_on: "2026-10-30",
 };
-const textOf = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/\s+/g, " ");
 
 beforeEach(() => {
   fake.reset();
@@ -173,9 +171,8 @@ test("a stip may be deleted only while its request is still only asked (the data
 // A funding client, made after the plans migration, so answered as an own account (the launch rule, PL6; plans Task 8, PE1).
 const funding = () => {
   fake.ok("clients.select", { pack_key: "funding" });
-  fake.ok("rpc.client_entitlements", [{ client_id: 7, all_modules: true, modules: [], usage: {} }]);
+  fake.allModulesOn(7);
 };
-const failure = (code: string, message = `raw database text for ${code}`) => ({ code, message });
 
 describe("setSubmissionStatus", () => {
   test("a decline needs its reason code before anything is called; only a decline sends one", async () => {

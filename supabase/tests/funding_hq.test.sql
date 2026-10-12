@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(58);
+select plan(67);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -474,6 +474,272 @@ update deal_fees set status = 'void' where opportunity_id = (select id from oppo
 select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
 select is((select fees_outstanding_cents from funding_money_stats((select b from fx), (select today_b from fx) - 30, (select today_b from fx))), 190000::bigint,
   'a void fee is not outstanding');
+
+-- ---------------------------------------------------------------- refactor & optimize B1: the same rows as the previous bodies
+
+-- funding_files and funding_lender_stats were rewritten for speed (audit-db.md F1, F2; still security invoker). The previous bodies
+-- (20261010164225_funding_pack_scope.sql, 20261010131439_funding_hq.sql) are kept here verbatim as the reference: for every caller below,
+-- each call answers exactly the same rows, both ways (except all), for every client (none: all of them; A, B, archived Z, an unknown id)
+-- and two periods. D = admin of agency 1, added here.
+reset role;
+insert into auth.users (id) values ('77777777-7777-7777-7777-777777777777');
+insert into agency_members (agency_id, user_id, role) select id, '77777777-7777-7777-7777-777777777777', 'admin' from agencies where name = 'agency-1';
+
+create function pg_temp.funding_files_v1(p_client_id bigint default null)
+returns table (
+  client_id bigint,
+  opportunity_id bigint,
+  name text,
+  pipeline_key text,
+  stage_name text,
+  stage_kind text,
+  created_on date,
+  closed_on date,
+  entered_stage_at timestamptz,
+  today date,
+  follow_up_due_at timestamptz,
+  decided boolean,
+  link_created_at timestamptz,
+  docs_requested int,
+  docs_received int,
+  docs_complete_at timestamptz,
+  overdue_stips int,
+  offer_expires_on date,
+  offer_chosen boolean,
+  funded_cents bigint,
+  funded_on date,
+  time_zone text
+)
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  with c as (
+    select cl.id, cl.timezone, (now() at time zone cl.timezone)::date as today
+    from public.clients cl
+    where cl.pack_key = 'funding' and ((p_client_id is null and cl.status = 'active') or cl.id = p_client_id)
+  )
+  select o.client_id, o.id, o.name, p.key, s.name, s.kind,
+         case when isfinite(o.created_at) then (o.created_at at time zone c.timezone)::date end,
+         case when isfinite(o.closed_at) then (o.closed_at at time zone c.timezone)::date end,
+         coalesce(st.entered_at, case when isfinite(o.created_at) and o.created_at <= now() then o.created_at end),
+         c.today,
+         sub.follow_up_due_at,
+         sub.decided,
+         lk.created_at,
+         coalesce(lk.requested, 0),
+         coalesce(lk.received, 0),
+         lk.complete_at,
+         stp.overdue,
+         ofr.expires_on,
+         ofr.chosen,
+         case when jsonb_typeof(o.custom -> 'funded_amount') = 'number' and pg_input_is_valid(o.custom ->> 'funded_amount', 'bigint')
+              then (o.custom ->> 'funded_amount')::bigint end,
+         case when o.custom ->> 'funded_on' ~ '^\d{4}-\d{2}-\d{2}$' and pg_input_is_valid(o.custom ->> 'funded_on', 'date')
+              then (o.custom ->> 'funded_on')::date end,
+         c.timezone
+  from c
+  join public.opportunities o on o.client_id = c.id
+  join public.pipelines p on p.client_id = o.client_id and p.id = o.pipeline_id
+  join public.pipeline_stages s on s.pipeline_id = o.pipeline_id and s.id = o.stage_id
+  cross join lateral (
+    select max(a.created_at) as entered_at
+    from public.activities a
+    where a.client_id = o.client_id and a.opportunity_id = o.id and a.type = 'stage_change' and a.created_at <= now() and isfinite(a.created_at)
+  ) st
+  cross join lateral (
+    select min(x.follow_up_due_at) filter (where x.status in ('submitted', 'acknowledged', 'in_underwriting', 'stips_requested')) as follow_up_due_at,
+           count(*) filter (where x.status not in ('packaged', 'withdrawn')) > 0
+             and count(*) filter (where x.status in ('submitted', 'acknowledged', 'in_underwriting', 'stips_requested')) = 0 as decided
+    from public.submissions x
+    where x.client_id = o.client_id and x.opportunity_id = o.id
+  ) sub
+  left join lateral (
+    select l.created_at,
+           count(*)::int as requested,
+           count(*) filter (where r.status in ('received', 'accepted', 'done'))::int as received,
+           case when bool_and(r.status in ('received', 'accepted', 'done')) then max(r.received_at) end as complete_at
+    from public.document_links l
+    join public.document_requests r on r.client_id = l.client_id and r.link_id = l.id and r.kind = 'document'
+    where l.client_id = o.client_id and l.opportunity_id = o.id
+    group by l.id, l.created_at
+    order by l.created_at desc, l.id desc
+    limit 1
+  ) lk on true
+  cross join lateral (
+    select count(*)::int as overdue
+    from public.submissions x
+    join public.submission_stips t on t.client_id = x.client_id and t.submission_id = x.id
+    where x.client_id = o.client_id and x.opportunity_id = o.id and x.status not in ('declined', 'withdrawn')
+      and t.status in ('requested', 'asked_of_client') and t.due_on < c.today
+  ) stp
+  cross join lateral (
+    select min(f.expires_on) filter (where f.client_choice is null and x.status not in ('declined', 'withdrawn')
+                                       and isfinite(f.expires_on) and f.expires_on >= c.today) as expires_on,
+           coalesce(bool_or(f.client_choice = 'accepted'), false) as chosen
+    from public.offers f
+    join public.submissions x on x.client_id = f.client_id and x.id = f.submission_id
+    where f.client_id = o.client_id and f.opportunity_id = o.id
+  ) ofr
+  where p.key in ('business_funding', 'personal_funding')
+$$;
+
+create function pg_temp.funding_lender_stats_v1(p_client_id bigint, p_from date, p_to date)
+returns table (
+  lender_id bigint,
+  name text,
+  submitted int,
+  approved int,
+  offers int,
+  funded int,
+  median_days_to_decision numeric,
+  median_days_to_funding numeric,
+  stips_per_deal numeric,
+  decline_codes jsonb,
+  last_contact_on date,
+  next_review_on date,
+  volume_minimum_cents bigint,
+  funded_30d_cents bigint,
+  withdrawn int,
+  status text,
+  has_active_agreement boolean,
+  open_commissions int
+)
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  with c as (
+    select cl.id, cl.timezone, (now() at time zone cl.timezone)::date as today
+    from public.clients cl
+    where cl.id = p_client_id
+  ),
+  sent as (
+    select x.lender_id, x.status, x.decline_code,
+           extract(epoch from x.decided_at - x.submitted_at) / 86400 as decision_days,
+           extract(epoch from x.funded_at - x.submitted_at) / 86400 as funding_days,
+           (select count(*) from public.submission_stips t where t.client_id = x.client_id and t.submission_id = x.id) as stips,
+           exists (select 1 from public.offers f
+                   where f.client_id = x.client_id and f.opportunity_id = x.opportunity_id and f.submission_id = x.id) as has_offer
+    from c
+    join public.submissions x on x.client_id = c.id
+    where x.submitted_at is not null and (x.submitted_at at time zone c.timezone)::date between p_from and p_to
+  ),
+  counts as (
+    select s.lender_id,
+           count(*) filter (where s.status <> 'withdrawn')::int as submitted,
+           count(*) filter (where s.status in ('offer', 'accepted', 'funded'))::int as approved,
+           count(*) filter (where s.status <> 'withdrawn' and s.has_offer)::int as offers,
+           count(*) filter (where s.status = 'funded')::int as funded,
+           count(*) filter (where s.status = 'withdrawn')::int as withdrawn,
+           round((percentile_cont(0.5) within group (order by s.decision_days::float8)
+                    filter (where s.status in ('offer', 'accepted', 'funded', 'declined')))::numeric, 1) as decision,
+           round((percentile_cont(0.5) within group (order by s.funding_days::float8) filter (where s.status = 'funded'))::numeric, 1) as funding,
+           round(sum(s.stips) filter (where s.status <> 'withdrawn') / nullif(count(*) filter (where s.status <> 'withdrawn'), 0), 1) as stips_per_deal
+    from sent s
+    group by s.lender_id
+  ),
+  declines as (
+    select d.lender_id, jsonb_object_agg(d.decline_code, d.n) as codes
+    from (select s.lender_id, s.decline_code, count(*)::int as n from sent s where s.status = 'declined' group by s.lender_id, s.decline_code) d
+    group by d.lender_id
+  ),
+  contacted as (
+    select l.id as lender_id, max(a.created_at) as at
+    from c
+    join public.lenders l on l.client_id = c.id
+    join public.activities a on a.client_id = l.client_id and a.contact_id in (l.manager_contact_id, l.backup_contact_id)
+    where a.type in ('call', 'sms', 'email') and a.created_at <= now() and isfinite(a.created_at)
+    group by l.id
+  ),
+  last_sent as (
+    select x.lender_id, max(x.submitted_at) as at
+    from c
+    join public.submissions x on x.client_id = c.id
+    group by x.lender_id
+  ),
+  agreements as (
+    select a.lender_id, max(a.volume_minimum_cents) as volume_minimum_cents
+    from c
+    join public.lender_agreements a on a.client_id = c.id
+    where a.status = 'active'
+    group by a.lender_id
+  ),
+  funded_30d as (
+    select x.lender_id, sum(fd.cents)::bigint as cents
+    from c
+    join public.submissions x on x.client_id = c.id and x.status = 'funded'
+    join public.opportunities o on o.client_id = x.client_id and o.id = x.opportunity_id
+    cross join lateral (
+      select case when jsonb_typeof(o.custom -> 'funded_amount') = 'number' and pg_input_is_valid(o.custom ->> 'funded_amount', 'bigint')
+                  then (o.custom ->> 'funded_amount')::bigint end as cents,
+             case when o.custom ->> 'funded_on' ~ '^\d{4}-\d{2}-\d{2}$' and pg_input_is_valid(o.custom ->> 'funded_on', 'date')
+                  then (o.custom ->> 'funded_on')::date end as funded_on
+    ) fd
+    where fd.funded_on between c.today - 29 and c.today
+    group by x.lender_id
+  ),
+  open_payouts as (
+    select m.lender_id, count(*)::int as n
+    from c
+    join public.commissions m on m.client_id = c.id
+    where m.received_on is null or m.clawback_ends_on >= c.today
+    group by m.lender_id
+  )
+  select l.id, l.name, coalesce(k.submitted, 0), coalesce(k.approved, 0), coalesce(k.offers, 0), coalesce(k.funded, 0), k.decision, k.funding,
+         k.stips_per_deal, coalesce(d.codes, '{}'::jsonb), (greatest(ct.at, ls.at) at time zone c.timezone)::date, l.next_review_on,
+         ag.volume_minimum_cents, coalesce(f.cents, 0), coalesce(k.withdrawn, 0), l.status, ag.lender_id is not null, coalesce(op.n, 0)
+  from c
+  join public.lenders l on l.client_id = c.id
+  left join counts k on k.lender_id = l.id
+  left join declines d on d.lender_id = l.id
+  left join contacted ct on ct.lender_id = l.id
+  left join last_sent ls on ls.lender_id = l.id
+  left join agreements ag on ag.lender_id = l.id
+  left join funded_30d f on f.lender_id = l.id
+  left join open_payouts op on op.lender_id = l.id
+  order by l.name, l.id
+$$;
+
+create function pg_temp.files_diff() returns bigint language sql as $$
+  select sum((select count(*) from (select * from public.funding_files(c) except all select * from pg_temp.funding_files_v1(c)) d)
+           + (select count(*) from (select * from pg_temp.funding_files_v1(c) except all select * from public.funding_files(c)) d))::bigint
+  from (select null::bigint union all select a from fx union all select b from fx union all select z from fx union all select fake from fx) ids (c);
+$$;
+create function pg_temp.stats_diff() returns bigint language sql as $$
+  select sum((select count(*) from (select * from public.funding_lender_stats(c, f, t) except all select * from pg_temp.funding_lender_stats_v1(c, f, t)) d)
+           + (select count(*) from (select * from pg_temp.funding_lender_stats_v1(c, f, t) except all select * from public.funding_lender_stats(c, f, t)) d))::bigint
+  from (select a from fx union all select b from fx union all select fake from fx) ids (c),
+       (select today_a - 30, today_a from fx union all select '2000-01-01'::date, '2100-01-01'::date) p (f, t);
+$$;
+-- the rows compared (the reference's files, A's lenders and B's lenders, over all time), pinned for each caller so an equality over
+-- nothing cannot pass
+create function pg_temp.compared() returns bigint[] language sql as $$
+  select array[(select count(*) from pg_temp.funding_files_v1()),
+               (select count(*) from pg_temp.funding_lender_stats_v1((select a from fx), '2000-01-01', '2100-01-01')),
+               (select count(*) from pg_temp.funding_lender_stats_v1((select b from fx), '2000-01-01', '2100-01-01'))];
+$$;
+
+select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
+select is(pg_temp.compared(), array[7, 4, 2]::bigint[], 'owner: the reference reads the fixture''s funding files and lenders');
+select is(pg_temp.files_diff(), 0::bigint, 'owner: funding_files answers the same rows as its previous body');
+select is(pg_temp.stats_diff(), 0::bigint, 'owner: funding_lender_stats answers the same rows as its previous body');
+select pg_temp.as('77777777-7777-7777-7777-777777777777', 'aal2');
+select is(array[pg_temp.files_diff(), pg_temp.stats_diff()] || pg_temp.compared(), array[0, 0, 7, 4, 2]::bigint[], 'admin: the same rows (7 files, 4 and 2 lenders)');
+select pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2');
+select is(array[pg_temp.files_diff(), pg_temp.stats_diff()] || pg_temp.compared(), array[0, 0, 2, 4, 0]::bigint[], 'staff without the money grant: the same rows (A only: 2 files, 4 lenders)');
+select pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2');
+select is(array[pg_temp.files_diff(), pg_temp.stats_diff()] || pg_temp.compared(), array[0, 0, 2, 4, 0]::bigint[], 'staff with the money grant: the same rows (A only: 2 files, 4 lenders)');
+select pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2');
+select is(array[pg_temp.files_diff(), pg_temp.stats_diff()] || pg_temp.compared(), array[0, 0, 0, 0, 0]::bigint[], 'owner of another agency: the same rows (none)');
+select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal1');
+select is(array[pg_temp.files_diff(), pg_temp.stats_diff()] || pg_temp.compared(), array[0, 0, 0, 0, 0]::bigint[], 'no MFA: the same rows (none)');
+reset role;
+update client_plans set internal = false, plan_key = 'complete', addons = '{}' where client_id = (select a from fx);
+select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
+select is(array[pg_temp.files_diff(), pg_temp.stats_diff()] || pg_temp.compared(), array[0, 0, 7, 0, 2]::bigint[], 'client A without the lender hub: the same rows (its files stay, its lenders are hidden)');
 
 select * from finish();
 rollback;

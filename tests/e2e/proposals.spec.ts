@@ -1,4 +1,3 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, test } from "@playwright/test";
 import { buildProposal, DEAD_LINK_MESSAGE, SECTION_TITLES, type ProposalContent } from "../../src/lib/proposals/build";
 import { CATALOG } from "../../src/lib/proposals/catalog";
@@ -6,7 +5,7 @@ import { OFFER_HELP } from "../../src/lib/proposals/offer";
 import { addDays, localDate } from "../../src/lib/time";
 import { draft, live, offer, roiPack } from "../fixtures/proposal";
 import { APP_URL } from "./app-url";
-import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
+import { axe, type Credentials, hydrated, loginWithMfa, script } from "./helpers";
 import {
   addMemberToAgency,
   assignClients,
@@ -157,8 +156,7 @@ test.describe.serial("proposals", () => {
     await expect(starter.getByLabel("Recommend this plan on proposals")).not.toBeChecked();
     await expect(page.getByText("Recommended", { exact: true })).toHaveCount(1);
     await starter.getByLabel("Recommend this plan on proposals").check();
-    const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-    expect(violations.map((v) => v.id)).toEqual([]);
+    await axe(page);
 
     // Plan texts a prospect reads carry the reminder (M2).
     await expect(growth.getByLabel("Usage")).toHaveAccessibleDescription("No promises of revenue, jobs or return.");
@@ -333,8 +331,7 @@ test.describe.serial("proposals", () => {
       expect(await page.locator("[data-proposal]").evaluate((e) => getComputedStyle(e).backgroundColor)).toBe(light);
       // Around the page too: the document's color scheme (scrollbar, overscroll) and the body behind it stay light.
       expect(await page.evaluate(() => [getComputedStyle(document.documentElement).colorScheme, getComputedStyle(document.body).backgroundColor])).toEqual(["light", light]);
-      const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze(); // skip Next's dev tools (F26)
-      expect(violations.map((v) => v.id)).toEqual([]);
+      await axe(page);
     });
 
     test("what-if: a slider recomputes in the browser, labelled Your what-if; the sent figures stay and nothing is saved", async ({ browser }) => {
@@ -374,8 +371,7 @@ test.describe.serial("proposals", () => {
       await page.emulateMedia({ media: "print" });
       await expect(page.getByRole("region", { name: "Try your own numbers" })).toBeHidden();
       await page.emulateMedia({ media: "screen" });
-      const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-      expect(violations.map((v) => v.id)).toEqual([]);
+      await axe(page);
     });
   });
 
@@ -585,8 +581,7 @@ test.describe.serial("proposals", () => {
       await expect(cite).toHaveAttribute("href", "#v2-source-1");
       await expect(versions.locator('[id="v2-source-1"]')).toHaveCount(1);
       await expect(page.locator('[id="source-1"]')).toHaveCount(0);
-      const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-      expect(violations.map((v) => v.id)).toEqual([]);
+      await axe(page);
       await page.context().clearCookies();
       await loginWithMfa(page, staff);
       await page.goto(`/clients/${clientId}/opportunities/${dealId}`);

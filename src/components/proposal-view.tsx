@@ -2,6 +2,7 @@ import Image from "next/image";
 import type { CSSProperties, ReactNode } from "react";
 import { NO_GUARANTEE_YET, NO_SOFTWARE, NO_TIME, PLANNED_HEADING, PROOF_TITLE, SECTION_TITLES, type PlanOption, type ProposalContent } from "@/lib/proposals/build";
 import { labelWord, pct, showValue, usd, type Estimate, type Labelled, type Range } from "@/lib/proposals/figures";
+import { dayWords } from "@/lib/format";
 import { type PlanKey, usdExact } from "@/lib/proposals/offer";
 import "./proposal-view.css";
 
@@ -10,11 +11,10 @@ import "./proposal-view.css";
 // theme (F26). It never receives the link token. It renders what the snapshot holds and computes no figure: each number shows beside its
 // label in words, with any formula it carries, and a citation links to the Sources list and back.
 
-const dayFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 // "2026-10-09" → "Oct 9, 2026"; anything else prints as stored.
 const day = (date: string): string => {
   const ms = /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(`${date}T00:00:00Z`) : NaN;
-  return Number.isNaN(ms) ? date : dayFormat.format(ms);
+  return Number.isNaN(ms) ? date : dayWords(date);
 };
 // Links come from the stored snapshot: only an https link becomes one.
 const https = (url: string | null): string | null => (url !== null && /^https:\/\/\S+$/i.test(url) ? url : null);

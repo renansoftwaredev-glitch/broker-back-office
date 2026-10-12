@@ -14,7 +14,7 @@ import { publishErrors } from "@/lib/automation/publish-check";
 import { describeNames } from "@/lib/automation/registry";
 import { type GateDecision, simulateRun, type TestStep } from "@/lib/automation/test-run";
 import { STATUS_ONLY_REFUSED } from "@/lib/connectors/webhooks/spec";
-import { contactName } from "@/lib/format";
+import { contactName } from "@/lib/contacts/phone";
 import { stripSensitive } from "@/lib/funding/sensitive";
 import { describeFilter } from "@/lib/packs/describe";
 import { segmentFilterSchema } from "@/lib/segments/schema";

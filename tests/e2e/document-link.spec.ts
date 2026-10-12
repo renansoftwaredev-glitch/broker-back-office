@@ -1,4 +1,4 @@
-import AxeBuilder from "@axe-core/playwright";
+import { writeFileSync } from "node:fs";
 import { type BrowserContextOptions, expect, type Page, test } from "@playwright/test";
 import { AUTH_KIND_LABELS } from "../../src/lib/funding/authorizations";
 import { claimProblems } from "../../src/lib/funding/claims";
@@ -6,8 +6,8 @@ import { LINK_COPY } from "../../src/lib/funding/templates";
 import { fromBase64, unseal, unwrapKey } from "../../src/lib/vault/crypto";
 import { documentContext } from "../../src/lib/vault/files";
 import { APP_URL } from "./app-url";
-import { type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa } from "./helpers";
-import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, expireDocumentLink, LINK_TEXTS, seedDocumentLink, vaultObject } from "./users";
+import { axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, PDF } from "./helpers";
+import { createPackClient, deleteClientsNamed, deleteUserByEmail, expireDocumentLink, LINK_TEXTS, seedDocumentLink, signedUp, vaultObject } from "./users";
 
 // The client's document link, /d/<token> (Funding Task 12), opened in fresh browser contexts with no login. This spec's own owner (with
 // a TOTP factor of its own) makes the funding client; the first link is seeded with the service role, and the owner makes another one on
@@ -18,7 +18,6 @@ const APP_ORIGIN = new URL(APP_URL).origin;
 const ownerEmail = "e2e-document-link-owner@example.com";
 const CLIENT = "E2E Document Link";
 const TITLE = `${LINK_COPY.heading} ${CLIENT}`;
-const PDF = Buffer.from("%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n");
 const GIF = Buffer.from("GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;", "latin1");
 let owner: Credentials;
 let clientId = 0;
@@ -28,18 +27,51 @@ let madeUrl = ""; // the link the owner made on the deal page (Task 13)
 const ID_TITLE = "A government ID for every owner"; // two of the docs_needed stage's "Collect …" items
 const STATEMENTS_TITLE = "3 to 6 months of business bank statements, all pages";
 
-async function axe(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-  expect(violations.map((v) => v.id)).toEqual([]);
-}
-
 // Tool names anywhere in the HTML, head included (rule 12), by the claims check's own rules for them. `next dev` also writes the server's
 // stack for a 404 into the page (React's dev-only debug info), and its file paths hold this checkout's folder ("…\AI CRM Platform\…");
-// a production build sends no stack. So only the checkout's full path is taken out first, as written raw and JSON-escaped once or twice.
+// a production build sends no stack. So the checkout's full path is taken out first, as written raw and JSON-escaped once or twice, then
+// any app source file's path ("…/src/lib/supabase/admin.ts", with / or \ in any escaping), any file:// URL and any /_next/static/ URL:
+// a dev stack frame can name a source file whose folder is a tool's name, and `next dev` names its chunks after source paths
+// ("/_next/static/chunks/src_lib_supabase_browser_ts_….js", which dev may list on this page once other pages have shared it; a
+// production chunk is named by its hash). Copy that names a tool is still found.
 const CHECKOUT = [process.cwd()];
 CHECKOUT.push(JSON.stringify(CHECKOUT[0]!).slice(1, -1), JSON.stringify(JSON.stringify(CHECKOUT[0]!).slice(1, -1)).slice(1, -1));
-const toolWords = (html: string) =>
-  claimProblems(CHECKOUT.reduce((text, path) => text.replaceAll(path, ""), html)).filter((problem) => problem.includes("names a tool"));
+const SOURCE_PATH = /[\\/]+src(?:[\\/]+[\w.@()[\]-]+)+?\.tsx?\b/g;
+// file-name characters only, so a tool word joined by "," ";" or "&" is never taken out with the URL
+const FILE_URL = /file:\/\/[\w@%~.:/\\()[\]-]+/g;
+const NEXT_ASSET = /\/_next\/static\/[\w@%~./()[\]-]+/g;
+const withoutPaths = (html: string) =>
+  CHECKOUT.reduce((text, path) => text.replaceAll(path, ""), html).replace(FILE_URL, "").replace(NEXT_ASSET, "").replace(SOURCE_PATH, "");
+const toolWords = (html: string) => claimProblems(withoutPaths(html)).filter((problem) => problem.includes("names a tool"));
+// The check. On a failure the page's HTML is attached to the report and saved beside the test's results, and each finding carries the
+// text around the word, so the failure says where the word came from.
+async function expectNoToolWords(html: string, label?: string) {
+  const text = withoutPaths(html);
+  const found = toolWords(html).map((problem) => {
+    const at = text.toLowerCase().indexOf((/^"([^"]+)"/.exec(problem)?.[1] ?? "").toLowerCase());
+    return `${problem} … ${text.slice(Math.max(0, at - 160), at + 160)}`;
+  });
+  if (found.length > 0) {
+    const name = `page${label ? `-${label.slice(0, 12)}` : ""}.html`;
+    writeFileSync(test.info().outputPath(name), html);
+    await test.info().attach(name, { body: html, contentType: "text/html" });
+  }
+  expect(found, label).toEqual([]);
+}
+
+test("the tool-word check skips source-file paths, file URLs and dev chunk URLs, and still finds a tool named in the copy", () => {
+  for (const debug of [
+    '"C:\\\\Users\\\\me\\\\app\\\\src\\\\lib\\\\supabase\\\\admin.ts"',
+    "[project]/src/lib/supabase/admin.ts [app-rsc] (ecmascript)",
+    "at file:///C:/Users/me/app/src/lib/supabase/admin.ts:3:9",
+    '<script src="/_next/static/chunks/src_lib_supabase_browser_ts_17s5gloien98b._.js"></script>',
+    '<script src="/_next/static/chunks/src_lib_supabase_browser_ts_17s5gloien98b._.js?v=1760150000000"></script>',
+    '<link rel="preload" href="/_next/static/chunks/node_modules_@supabase_auth-js_dist_module_0abc123._.js" as="script">',
+  ])
+    expect(toolWords(debug), debug).toEqual([]);
+  for (const copy of ["<p>Your files are kept in Supabase.</p>", "<p>see /_next/static/a.js,Supabase</p>", 'data-x="/_next/static/a.js&quot;,&quot;Supabase&quot;"'])
+    expect(toolWords(copy), copy).not.toEqual([]);
+});
 // The headers of a private link: not indexed, no referrer, not kept, never framed.
 function privateHeaders(headers: Record<string, string>) {
   expect(headers["x-robots-tag"]).toBe("noindex, nofollow");
@@ -58,8 +90,7 @@ test.describe.serial("the document link", () => {
   test.beforeAll(async () => {
     deleteE2eAuthorizations(); // left by an interrupted run
     await deleteClientsNamed(CLIENT);
-    const made = await createMember(ownerEmail, { role: "owner" });
-    owner = { email: ownerEmail, password: made.password, totpSecret: await enrollTotp(ownerEmail, made.password) };
+    owner = await signedUp(ownerEmail, { role: "owner" });
     clientId = await createPackClient(owner, CLIENT, "funding");
     seeded = await seedDocumentLink(clientId);
   });
@@ -89,7 +120,7 @@ test.describe.serial("the document link", () => {
 
     // the whole HTML, head included: no tool, no "agency", nobody's name but the business's, and no script from elsewhere
     const html = await page.content();
-    expect(toolWords(html)).toEqual([]);
+    await expectNoToolWords(html);
     expect(html).not.toMatch(/agency/i);
     expect(html).not.toMatch(/Robin|Linkmore/);
     expect(await page.evaluate(() => [...document.scripts].filter((s) => s.src && new URL(s.src).origin !== location.origin).length)).toBe(0);
@@ -224,7 +255,7 @@ test.describe.serial("the document link", () => {
       await expect(page.locator("main")).toHaveText(`${LINK_COPY.notActive}${LINK_COPY.unavailable}`); // the same page for every dead link
       await expect(page).toHaveTitle("Documents");
       const html = await page.content();
-      expect(toolWords(html), token).toEqual([]);
+      await expectNoToolWords(html, token);
       expect(html).not.toMatch(/agency/i);
       expect(html).not.toContain(CLIENT);
     }

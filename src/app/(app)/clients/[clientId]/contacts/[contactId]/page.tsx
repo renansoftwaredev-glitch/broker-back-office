@@ -13,12 +13,13 @@ import { StatusBadge } from "@/components/status-badge";
 import { loadContactRuns } from "@/lib/automation/load";
 import { consentsInForce } from "@/lib/consents";
 import { getClient, getClientPowers, getUserId, parseId, row, rows } from "@/lib/data/load";
-import { givenGrants } from "@/lib/funding/authorizations";
+import { givenGrants, isFundingPack } from "@/lib/funding/authorizations";
 import { READINESS_WORDS } from "@/lib/funding/readiness";
 import { loadReadiness } from "@/lib/data/readiness";
 import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
-import { contactName, formatDateTime, formatMoney, formatPhone } from "@/lib/format";
+import { contactName, formatPhone } from "@/lib/contacts/phone";
+import { formatDateTime, formatMoney } from "@/lib/format";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { CONTACT_ZONES, NO_CONTACT_ZONE } from "@/lib/time";
 import { type ValueKind, type VaultClass, vaultActor } from "@/lib/vault/files";
@@ -35,11 +36,28 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   const supabase = await createServerSupabase();
   const mine = { client_id: clientId };
 
+  // A promise, not the query builder: the vault part below waits on it too, and each await of a builder would send the query again.
+  const contactRead = Promise.resolve(supabase.from("contacts").select("*").match({ ...mine, id: contactId }).maybeSingle());
+  // The vault belongs to the funding and credit-repair packs (spec 2026-10-09 section 6). Who uploaded each file shows as an email, from
+  // the client's team. Every authorization the contact gave, so each can be revoked while in force, whatever deal it was given on (FR25),
+  // and the contact's readiness checklist (Task 15). It needs only the client and the contact, so it runs beside the reads below; a
+  // contact that is not found reads none of it.
+  const vaultRead = Promise.all([getClient(clientId), contactRead]).then(([c, found]) =>
+    isFundingPack(c.pack_key) && !found.error && found.data
+      ? Promise.all([
+          getClientPowers(clientId),
+          getClientTeam(clientId),
+          supabase.from("authorizations").select("id, contact_id, opportunity_id, kind, status, revokes_id, captured_at").match({ ...mine, contact_id: contactId }),
+          loadReadiness(supabase, clientId, contactId, c.timezone),
+        ])
+      : null,
+  );
+
   // One round trip's worth of independent queries; row-level security limits all of them to this agency's clients.
-  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations] = await Promise.all([
+  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart] = await Promise.all([
     getClient(clientId),
     getUserId(),
-    supabase.from("contacts").select("*").match({ ...mine, id: contactId }).maybeSingle(),
+    contactRead,
     supabase.from("field_definitions").select("key, label, type, options, required").match({ ...mine, object: "contact" }).order("position"),
     supabase.from("activities").select("id, type, body, created_at, opportunity_id").match({ ...mine, contact_id: contactId }).order("created_at", { ascending: false }).limit(TIMELINE_LIMIT),
     supabase.from("tasks").select("id, title, due_at, done_at").match({ ...mine, contact_id: contactId }).order("due_at", { nullsFirst: false }),
@@ -51,21 +69,11 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     supabase.from("vault_documents").select("id, class, file_name, status, received_on, uploaded_by, retain_until").match({ ...mine, contact_id: contactId }).order("id"),
     supabase.from("vault_values").select("id, kind, last4, received_on, retain_until, disposed_at").match({ ...mine, contact_id: contactId }).order("id"),
     loadContactRuns(clientId, contactId),
+    vaultRead,
   ]);
   const contact = row(contactResult, "load the contact") ?? notFound();
-  // The vault belongs to the funding and credit-repair packs (spec 2026-10-09 section 6). Who uploaded each file shows as an email, from
-  // the client's team.
-  const vault = client.pack_key === "funding" || client.pack_key === "credit-repair";
-  // Every authorization the contact gave, so each can be revoked while in force, whatever deal it was given on (FR25)
-  // and the contact's readiness checklist (Task 15)
-  const [powers, team, authorizations, readinessCard] = vault
-    ? await Promise.all([
-        getClientPowers(clientId),
-        getClientTeam(clientId),
-        supabase.from("authorizations").select("id, contact_id, opportunity_id, kind, status, revokes_id, captured_at").match({ ...mine, contact_id: contactId }),
-        loadReadiness(supabase, clientId, contactId, client.timezone),
-      ])
-    : [null, [], null, null];
+  const vault = isFundingPack(client.pack_key);
+  const [powers, team, authorizations, readinessCard] = vaultPart ?? [null, [], null, null];
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const when = (iso: string) => formatDateTime(iso, client.timezone);
   const name = contactName(contact);

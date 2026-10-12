@@ -3,6 +3,7 @@
 //  * Every clock reads a stored time (carry 1). "N days" counts calendar days from the client's today, and a stored time is first put
 //    on the client's calendar (carry 2): each row carries its client's time_zone and today.
 //  * The scorecard shows components only, never a combined score; a rate reads "3 of 5 (60%)", or "no submissions" (carry 7).
+import { plural } from "@/lib/format";
 import { usd } from "@/lib/proposals/figure";
 import { daysBetween, localDate } from "@/lib/time";
 import { dayWords, lenderStatusWords } from "./lenders";
@@ -67,7 +68,6 @@ export const FEES_COLLECTED_LABEL = "Fees collected (by last payment date)";
 
 export type StuckReason = "stage" | "no_decision" | "documents" | "stip" | "offer_expiring";
 
-const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 // A stored time as the client's calendar day.
 const dayOf = (iso: string, timeZone: string) => localDate(new Date(iso), timeZone);
 

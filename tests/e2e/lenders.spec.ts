@@ -1,7 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import { ageMfa, type Credentials, expand, hydrated, localQuery, loginWithMfa, stepUp } from "./helpers";
-import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedFundedDeal, seedFundingLenders } from "./users";
+import { ageMfa, axe, type Credentials, expand, hydrated, localQuery, loginWithMfa, PDF, stepUp } from "./helpers";
+import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedFundedDeal, seedFundingLenders, signedUp } from "./users";
 
 // The lender screens (Funding Task 21, spec §5.3). This spec's own owner and staff member (each with a TOTP factor of their own) join the
 // suite's single agency, with a funding client holding two fictional lenders (seedFundingLenders) and a credit-repair client. Every class,
@@ -14,17 +13,11 @@ const ownerEmail = "e2e-lenders-owner@example.com";
 const staffEmail = "e2e-lenders-staff@example.com";
 const CLIENT = "E2E Lenders";
 const CREDIT = "E2E Lenders Credit";
-const PDF = Buffer.from("%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n");
 let owner: Credentials;
 let staff: Credentials;
 let clientId = 0;
 let creditId = 0;
 let lenders: { active: number; paused: number };
-
-async function axe(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-  expect(violations.map((v) => v.id)).toEqual([]);
-}
 
 async function open(page: Page, path: string) {
   await page.goto(path);
@@ -34,12 +27,10 @@ async function open(page: Page, path: string) {
 test.describe.serial("lender screens", () => {
   test.beforeAll(async () => {
     for (const name of [CLIENT, CREDIT]) await deleteClientsNamed(name); // left by an interrupted run
-    const made = await createMember(ownerEmail, { role: "owner" });
-    owner = { email: ownerEmail, password: made.password, totpSecret: await enrollTotp(ownerEmail, made.password) };
+    owner = await signedUp(ownerEmail, { role: "owner" });
     clientId = await createPackClient(owner, CLIENT, "funding");
     creditId = await createPackClient(owner, CREDIT, "credit-repair");
-    const assigned = await createMember(staffEmail, { role: "staff", clientIds: [clientId, creditId] });
-    staff = { email: staffEmail, password: assigned.password, totpSecret: await enrollTotp(staffEmail, assigned.password) };
+    staff = await signedUp(staffEmail, { role: "staff", clientIds: [clientId, creditId] });
     lenders = await seedFundingLenders(clientId);
   });
   test.afterAll(async () => {

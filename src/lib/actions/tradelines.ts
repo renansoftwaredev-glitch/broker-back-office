@@ -3,9 +3,8 @@
 import { z } from "zod";
 import { one } from "@/lib/data/load";
 import { BUREAU_LABELS, BUREAUS, type Bureau, TRADELINE_TYPES, TRADELINE_WORDS, type TradelineType } from "@/lib/funding/tradelines";
-import { MAX_VALUE_CENTS, toCents } from "@/lib/money";
 import { localDate } from "@/lib/time";
-import { attempt, begin, dbFailure, fail, invalid, recordId, requiredText, type Supabase, writtenId } from "./common";
+import { anyDay, attempt, begin, blankText, dbFailure, fail, invalid, isDay, optionalDollars, recordId, requiredText, type Supabase, writtenId } from "./common";
 import type { ActionResult } from "./result";
 
 // Tradelines on a business credit deal (Funding Task 14, spec §4.3). The vendor's claim and the verified reports are separate writes to
@@ -32,51 +31,26 @@ export type TradelineInput = {
   claim_source: string;
 };
 
-// A real calendar day, as the date column reads it (the column has no year 0).
-const isDay = (text: string) => text >= "0001-01-01" && z.iso.date().safeParse(text).success;
-// Blank is null.
-const day = z
-  .string()
-  .trim()
-  .refine((text) => text === "" || isDay(text), "Use a date")
-  .transform((text) => text || null);
-// Blank is null; "5,000" and "$5000.50" read as dollars.
-const dollars = z
-  .string()
-  .trim()
-  .transform((text, ctx) => {
-    if (text === "") return null;
-    const cents = toCents(text.replace(/^\$/, "").replaceAll(",", ""));
-    if (cents === null || cents > MAX_VALUE_CENTS) ctx.issues.push({ code: "custom", message: "Enter an amount like 5000 or 5000.50", input: text });
-    return cents;
-  });
-const optional = (max: number) =>
-  z
-    .string()
-    .trim()
-    .max(max, `Use ${max} characters or fewer`)
-    .transform((text) => text || null);
-
 const tradelineSchema = z.object({
   client_id: recordId(),
   opportunity_id: recordId(),
   id: recordId().optional(),
   vendor: requiredText("Enter the vendor", 120),
   type: z.enum(TRADELINE_TYPES, { error: "Choose a type from the list" }),
-  applied_on: day,
-  approved_on: day,
-  limit: dollars,
-  terms: optional(200),
-  fee: dollars,
-  renewal_on: day,
-  due_on: day,
-  paid_on: day,
+  applied_on: anyDay,
+  approved_on: anyDay,
+  limit: optionalDollars(),
+  terms: blankText(200),
+  fee: optionalDollars(),
+  renewal_on: anyDay,
+  due_on: anyDay,
+  paid_on: anyDay,
   // once each, in a fixed order
   claimed_bureaus: z
     .array(z.enum(BUREAUS, { error: "Choose D&B, Experian or Equifax" }))
     .max(10)
     .transform((list) => BUREAUS.filter((bureau) => list.includes(bureau))),
-  claim_source: optional(200),
+  claim_source: blankText(200),
 });
 
 // Adds a tradeline to the deal, or saves one of its tradelines (by id). The deal and the client never change on a save, and
@@ -118,7 +92,7 @@ const reportSchema = z
     bureau: z.enum(BUREAUS, { error: "Choose D&B, Experian or Equifax" }),
     seen_on: z.string().trim().refine(isDay, "Use a date"),
     vault_document_id: recordId().nullable(),
-    source_note: optional(200),
+    source_note: blankText(200),
   })
   // FR34: the report it was seen on, or where it was seen
   .refine((r) => r.vault_document_id !== null || r.source_note !== null, { path: ["source_note"], error: TRADELINE_WORDS.sourceMissing });

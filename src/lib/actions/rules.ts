@@ -4,22 +4,13 @@ import { z } from "zod";
 import { isFundingPack } from "@/lib/funding/authorizations";
 import { NOTICE_RECIPIENTS, parseConsumers } from "@/lib/funding/incidents";
 import { isState, REGISTRATION_KINDS, REGISTRATION_STATUSES, type RegistrationKind, type RegistrationStatus, STATE_RULES } from "@/lib/funding/rules";
-import { MAX_VALUE_CENTS, toCents } from "@/lib/money";
-import { attempt, begin, dbFailure, fail, recordId, requireAgencyAdmin, requireClientAdmin, type Supabase, writtenId } from "./common";
+import { anyDay, attempt, begin, blankText, dbFailure, fail, isDay, optionalDollars, recordId, requireAgencyAdmin, requireClientAdmin, type Supabase, writtenId } from "./common";
 import type { ActionResult } from "./result";
 
 // State rules, registrations and the incident register (Funding Task 17). State rules come from the research (CD §3.1) for the caller's
 // agency; registrations only record a client's own state registrations and never block anything (ruling FR36); incidents are for owners
 // only. The database enforces each rule; these actions check first so the message is plain.
 
-// A real calendar day, as the date column reads it (the column has no year 0).
-const isDay = (text: string) => text >= "0001-01-01" && z.iso.date().safeParse(text).success;
-// Blank is null.
-const day = z
-  .string()
-  .trim()
-  .refine((text) => text === "" || isDay(text), "Use a date")
-  .transform((text) => text || null);
 const state = z
   .string()
   .trim()
@@ -65,24 +56,11 @@ const registrationSchema = z.object({
   id: recordId().optional(),
   state,
   kind: z.enum(REGISTRATION_KINDS, { error: "Choose a kind from the list" }),
-  number: z
-    .string()
-    .trim()
-    .max(100, "Use 100 characters or fewer")
-    .transform((text) => text || null),
+  number: blankText(100),
   status: z.enum(REGISTRATION_STATUSES, { error: "Choose a status from the list" }),
-  renews_on: day,
-  // blank is null; "10,000" and "$10000.00" read as dollars
-  bond: z
-    .string()
-    .trim()
-    .transform((text, ctx) => {
-      if (text === "") return null;
-      const cents = toCents(text.replace(/^\$/, "").replaceAll(",", ""));
-      if (cents === null || cents > MAX_VALUE_CENTS) ctx.issues.push({ code: "custom", message: "Enter an amount like 10000 or 10000.50", input: text });
-      return cents;
-    }),
-  bond_expires_on: day,
+  renews_on: anyDay,
+  bond: optionalDollars("10000"),
+  bond_expires_on: anyDay,
 });
 
 // Registrations are for funding and credit-repair clients only (ruling FR7; the database refuses the rest too). Checked before anything

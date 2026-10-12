@@ -20,7 +20,7 @@
 //
 // Endpoints and fields were checked against https://marketplace.gohighlevel.com/docs/ghl/... (October 2026).
 
-import { createThrottle, type Throttle } from "./throttle";
+import { createThrottle, defaultSleep, type Throttle } from "./throttle";
 import {
   GHL_API_VERSION,
   GHL_DEFAULT_BASE_URL,
@@ -53,7 +53,6 @@ const DEADLINE_GRACE_MS = 5_000;
 const MAX_DETAIL_LENGTH = 300;
 const MAX_PAGE_SIZE = 100;
 
-const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const enc = encodeURIComponent;
 
 type Query = Record<string, string | number | undefined>;

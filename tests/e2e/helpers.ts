@@ -1,6 +1,7 @@
 // Shared by the e2e specs: the e2e owner's credentials (written by global setup), the real login and MFA steps, and the admin scripts.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { deleteAuthorizationsSql } from "../integration/db";
 import { totp } from "./users";
@@ -12,6 +13,34 @@ export const owner = () => JSON.parse(readFileSync("tests/e2e/.auth/totp.json", 
 // Runs one of the real admin scripts against the local database.
 export const script = (name: string, ...args: string[]) =>
   execFileSync(process.execPath, ["--import", "tsx", `scripts/${name}.ts`, ...args], { encoding: "utf8" });
+
+// A file the upload tests send, with the PDF magic bytes.
+export const PDF = Buffer.from("%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n");
+
+// The page has no WCAG 2.2 AA violations, skipping Next's dev tools; `exclude` names more selectors to leave out.
+export async function axe(page: Page, ...exclude: string[]) {
+  const { violations } = await exclude
+    .reduce((builder, selector) => builder.exclude(selector), new AxeBuilder({ page }).exclude("nextjs-portal"))
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(violations.map((v) => v.id)).toEqual([]);
+}
+
+// Fills the New client form (the page is already on it) and sends it: the client's name, time zone and industry pack (by its label).
+export async function fillNewClient(page: Page, name: string, { zone = "America/New_York", pack = "HVAC" }: { zone?: string; pack?: string } = {}) {
+  await page.getByLabel("Name (required)", { exact: true }).fill(name);
+  await page.getByLabel("Time zone (required)").selectOption(zone);
+  await page.getByLabel("Location name (required)").fill("Main office");
+  await page.getByLabel("Industry pack (required)").selectOption({ label: pack });
+  await page.getByRole("button", { name: "Create client" }).click();
+}
+
+// fillNewClient, then waits for the client's contacts page and returns its address, "/clients/<id>/contacts".
+export async function createClientInUi(page: Page, name: string, options?: { zone?: string; pack?: string }): Promise<string> {
+  await fillNewClient(page, name, options);
+  await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/);
+  return new URL(page.url()).pathname;
+}
 
 // Waits until React has taken over every form and every button on the page. A form filled and sent before that does a plain browser
 // submit instead of running its handler, which can put what was typed into the address bar; a button clicked before that does nothing

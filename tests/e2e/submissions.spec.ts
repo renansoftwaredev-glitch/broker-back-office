@@ -1,13 +1,12 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { AUTH_KIND_LABELS } from "../../src/lib/funding/authorizations";
 import { claimProblems } from "../../src/lib/funding/claims";
 import { CHOICE_FIRST, DECLINE_CODE_WORDS, OFFER_WORDS, STIP_STATUS_WORDS } from "../../src/lib/funding/offers";
 import { MATCH_WORDS, PACKAGE_WORDS, SUBMISSION_STATUS_WORDS } from "../../src/lib/funding/submissions";
 import { LINK_COPY } from "../../src/lib/funding/templates";
-import { ageMfa, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, stepUp } from "./helpers";
+import { ageMfa, axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, PDF, stepUp } from "./helpers";
 import {
-  createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, publishAuthorizationTexts, seedDeal, seedFundingLenders, seedSubmissionLenders,
+  createPackClient, deleteClientsNamed, deleteUserByEmail, publishAuthorizationTexts, seedDeal, seedFundingLenders, seedSubmissionLenders, signedUp,
   SUBMISSION_TEXTS,
 } from "./users";
 
@@ -21,7 +20,6 @@ import {
 const ownerEmail = "e2e-submissions-owner@example.com";
 const CLIENT = "E2E Submissions";
 const EXAMPLE = "Example Capital (Demo)";
-const PDF = Buffer.from("%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n");
 let owner: Credentials;
 let clientId = 0;
 let dealId = 0;
@@ -29,11 +27,6 @@ let personalId = 0;
 let lenders: { active: number; paused: number };
 let staff: Page | null = null;
 let linkUrl = ""; // the deal's link made in test 2, still open for Task 25's tests
-
-async function axe(page: Page, ...exclude: string[]) {
-  const { violations } = await exclude.reduce((builder, selector) => builder.exclude(selector), new AxeBuilder({ page }).exclude("nextjs-portal")).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-  expect(violations.map((v) => v.id)).toEqual([]);
-}
 
 async function dealPage(id = dealId) {
   await staff!.goto(`/clients/${clientId}/opportunities/${id}`);
@@ -55,8 +48,7 @@ test.describe.serial("matching, packaging and submit", () => {
   test.beforeAll(async () => {
     deleteE2eAuthorizations(); // left by an interrupted run
     await deleteClientsNamed(CLIENT);
-    const made = await createMember(ownerEmail, { role: "owner" });
-    owner = { email: ownerEmail, password: made.password, totpSecret: await enrollTotp(ownerEmail, made.password) };
+    owner = await signedUp(ownerEmail, { role: "owner" });
     clientId = await createPackClient(owner, CLIENT, "funding");
     lenders = await seedFundingLenders(clientId);
     await seedSubmissionLenders(clientId);

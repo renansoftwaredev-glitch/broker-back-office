@@ -6,11 +6,9 @@ vi.mock("@/lib/supabase/server", async () => {
 });
 
 import { setClientGrant } from "@/lib/actions/grants";
-import { fake } from "./fake-supabase";
+import { fake, failure } from "./fake-supabase";
 
 const S = "44444444-4444-4444-4444-444444444444";
-const failure = (code: string) => ({ code, message: `raw database text for ${code}` });
-
 beforeEach(() => {
   fake.reset();
 });

@@ -1,23 +1,20 @@
-import { notFound } from "next/navigation";
 import { LoadStateRules } from "@/components/funding/rules-forms";
-import { getMemberRoles, rows } from "@/lib/data/load";
+import { administeredAgencies } from "@/lib/data/administered";
+import { rows } from "@/lib/data/load";
+import { dayWords } from "@/lib/format";
 import { capText, PRODUCT_LABELS, type Product, stateName } from "@/lib/funding/rules";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "State rules" };
 
-// A date column ("2026-10-08") as "Oct 8, 2026": a calendar day, so read in UTC.
-const day = (iso: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(iso));
 const host = (url: string) => (URL.canParse(url) ? new URL(url).host : url);
 
 // The agency's state commercial-financing disclosure rules (Funding Task 17): each one as the research states it, with its source and the
 // day it was last verified. Owners and admins read them and load them from the research; anyone else gets a 404. The page states facts:
 // it neither warns nor holds anything up (ruling FR36).
 export default async function StateRulesPage() {
-  const roles = await getMemberRoles();
   // ponytail: one agency per user today, so the first owner (else admin) membership is the agency; an agency picker comes with multi-agency users.
-  const role = roles.find((m) => m.role === "owner") ?? roles.find((m) => m.role === "admin");
-  if (!role) notFound();
+  const role = (await administeredAgencies())[0]!;
   const supabase = await createServerSupabase();
   const rules = rows(
     await supabase
@@ -71,7 +68,7 @@ export default async function StateRulesPage() {
                 <a href={rule.source_url} className="underline underline-offset-2">
                   {host(rule.source_url)}
                 </a>
-                {` · Last verified ${day(rule.last_verified_on)}`}
+                {` · Last verified ${dayWords(rule.last_verified_on)}`}
               </p>
             </section>
           );

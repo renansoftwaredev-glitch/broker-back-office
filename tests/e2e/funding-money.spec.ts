@@ -1,13 +1,12 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { claimProblems } from "../../src/lib/funding/claims";
 import { dayWords } from "../../src/lib/funding/lenders";
 import { MONEY_WORDS, NO_FEE_TEXT } from "../../src/lib/funding/money";
 import { READINESS_LABEL, READINESS_WORDS } from "../../src/lib/funding/readiness";
 import { localDate } from "../../src/lib/time";
-import { type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa } from "./helpers";
+import { axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa } from "./helpers";
 import {
-  createMember, createPackClient, deleteClientsNamed, deleteDealAs, deleteUserByEmail, enrollTotp, grantAccess, seedClosingDeal, seedDeal, seedFundingLenders,
+  createPackClient, deleteClientsNamed, deleteDealAs, deleteUserByEmail, grantAccess, seedClosingDeal, seedDeal, seedFundingLenders, signedUp,
   storeFundingConfirmation,
 } from "./users";
 
@@ -26,11 +25,6 @@ let clientId = 0;
 const deals = { bakery: 0, sba: 0, credit: 0, fee: 0, other: 0 };
 let otherId = 0;
 let today = "";
-
-async function axe(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-  expect(violations.map((v) => v.id)).toEqual([]);
-}
 
 async function dealPage(who: keyof typeof emails, id: number) {
   const page = pages[who]!;
@@ -57,13 +51,11 @@ test.describe.serial("money on the deal", () => {
     deleteE2eAuthorizations();
     await deleteClientsNamed(CLIENT);
     await deleteClientsNamed(OTHER);
-    const owner = await createMember(emails.owner, { role: "owner" });
-    people.owner = { email: emails.owner, password: owner.password, totpSecret: await enrollTotp(emails.owner, owner.password) };
+    people.owner = await signedUp(emails.owner, { role: "owner" });
     clientId = await createPackClient(people.owner, CLIENT, "funding");
     today = localDate(new Date(), "America/Chicago");
     for (const who of ["staff", "grant"] as const) {
-      const made = await createMember(emails[who], { role: "staff", clientIds: [clientId] });
-      people[who] = { email: emails[who], password: made.password, totpSecret: await enrollTotp(emails[who], made.password) };
+      people[who] = await signedUp(emails[who], { role: "staff", clientIds: [clientId] });
     }
     await grantAccess(clientId, emails.grant, ["money"]);
     const { active } = await seedFundingLenders(clientId);

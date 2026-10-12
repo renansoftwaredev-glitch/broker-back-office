@@ -3,13 +3,12 @@
 // TOTP, then opens the file through the vault's own action. The one-Confirm test (Task 36) gives authorizations on a link of its own; the
 // fixture's cleanup removes them as the superuser (FR26).
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { Secret, TOTP } from "otpauth";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import type { Database, TablesInsert } from "@/lib/database.types";
 import { fromBase64, seal, unseal } from "@/lib/vault/crypto";
 import { documentContext, type VaultClass } from "@/lib/vault/files";
-import { Fixture, localAdmin, ok } from "./db";
+import { Fixture, localAdmin, ok, removeUser, signedInMember } from "./db";
 
 process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this run's own KEK unless the environment has one
 
@@ -70,8 +69,7 @@ const uploads = async () => ok(await admin.from("document_links").select("upload
 beforeAll(async () => {
   fx = await Fixture.create(admin);
   clientId = (await fx.client(`Link Bakery ${stamp}`, { connect: false })).id;
-  // made after the plans migration, so the launch backfill did not make it an own account: mark it as one (plans Task 8, PE1)
-  ok(await admin.from("client_plans").upsert({ client_id: clientId, internal: true }, { onConflict: "client_id" }).select("client_id"), "mark an own account");
+  await fx.ownAccount(clientId);
   contactId = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Robin", email: "robin@example.com" }).select("id").single(), "make a contact").id;
   const body = "I agree that my application may be shared with the lenders named here.";
   const text = ok(
@@ -94,25 +92,13 @@ beforeAll(async () => {
   ).id;
 
   // an owner of the agency, with TOTP verified just now (MFA fresh), as the app's cookie session would be
-  const password = randomBytes(12).toString("hex");
-  const { data, error } = await admin.auth.admin.createUser({ email: ownerEmail, password, email_confirm: true });
-  if (error) throw new Error(`could not create the owner: ${error.code}`);
-  ok(await admin.from("agency_members").insert({ agency_id: fx.agencyId, user_id: data.user.id, role: "owner" }).select("id"), "add the owner");
-  ownerClient = createClient<Database>(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, { auth: { autoRefreshToken: false, persistSession: false } });
-  const signIn = await ownerClient.auth.signInWithPassword({ email: ownerEmail, password });
-  if (signIn.error) throw new Error(`could not sign in: ${signIn.error.code}`);
-  const { data: factor, error: enrollError } = await ownerClient.auth.mfa.enroll({ factorType: "totp" });
-  if (enrollError) throw new Error(`could not enroll: ${enrollError.code}`);
-  const verify = await ownerClient.auth.mfa.challengeAndVerify({ factorId: factor.id, code: new TOTP({ secret: Secret.fromBase32(factor.totp.secret) }).generate() });
-  if (verify.error) throw new Error(`could not verify: ${verify.error.code}`);
+  ownerClient = (await signedInMember(admin, fx.agencyId, ownerEmail)).client;
 });
 
 afterAll(async () => {
   const files = ok(await admin.from("vault_documents").select("storage_path").eq("client_id", clientId), "list the files");
   if (files.length > 0) await admin.storage.from("vault").remove(files.map((f) => f.storage_path));
-  const { data } = await admin.auth.admin.listUsers({ perPage: 1000 });
-  const owner = data.users.find((u) => u.email === ownerEmail);
-  if (owner) await admin.auth.admin.deleteUser(owner.id);
+  await removeUser(admin, ownerEmail);
   await fx?.cleanup();
 });
 

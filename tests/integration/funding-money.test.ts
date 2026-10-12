@@ -1,16 +1,15 @@
 // Task 26 (plan Review Focus 4; carry 3): Mark funded called several times at once, as a double click or two tabs would, makes one fee
 // line and one commission; and the funded deal counts in the broker profile's "Funded in the last 30 days" (loadBroker, Task 22) at its
 // dollars. An owner signed in with TOTP calls the function as the app does; the fixtures are written with the service role.
-import { randomBytes, randomUUID } from "node:crypto";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { Secret, TOTP } from "otpauth";
+import { randomUUID } from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { loadBroker } from "@/lib/data/lenders";
 import type { Database } from "@/lib/database.types";
 import { figureWords } from "@/lib/funding/lenders";
 import type { MarkFundedSummary } from "@/lib/funding/money";
 import { localDate } from "@/lib/time";
-import { Fixture, localAdmin, ok } from "./db";
+import { Fixture, localAdmin, ok, removeUser, signedInMember } from "./db";
 
 const admin = localAdmin();
 const stamp = randomUUID().slice(0, 8);
@@ -24,29 +23,16 @@ let owner: SupabaseClient<Database>;
 beforeAll(async () => {
   fx = await Fixture.create(admin);
   clientId = (await fx.client(`Money Bakery ${stamp}`, { connect: false })).id;
-  // made after the plans migration, so the launch backfill did not make it an own account: mark it as one (plans Task 8, PE1)
-  ok(await admin.from("client_plans").upsert({ client_id: clientId, internal: true }, { onConflict: "client_id" }).select("client_id"), "mark an own account");
+  await fx.ownAccount(clientId);
   // a funding client: Mark funded and the won-stage guard hold for the funding pack only (final review I1)
   ok(await admin.from("clients").update({ pack_key: "funding" }).eq("id", clientId).select("id"), "put the client on the funding pack");
   timeZone = ok(await admin.from("clients").select("timezone").eq("id", clientId).single(), "read the time zone").timezone;
 
-  const password = randomBytes(12).toString("hex");
-  const { data, error } = await admin.auth.admin.createUser({ email: ownerEmail, password, email_confirm: true });
-  if (error) throw new Error(`could not create the owner: ${error.code}`);
-  ok(await admin.from("agency_members").insert({ agency_id: fx.agencyId, user_id: data.user.id, role: "owner" }).select("id"), "add the owner");
-  owner = createClient<Database>(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, { auth: { autoRefreshToken: false, persistSession: false } });
-  const signIn = await owner.auth.signInWithPassword({ email: ownerEmail, password });
-  if (signIn.error) throw new Error(`could not sign in: ${signIn.error.code}`);
-  const { data: factor, error: enrollError } = await owner.auth.mfa.enroll({ factorType: "totp" });
-  if (enrollError) throw new Error(`could not enroll: ${enrollError.code}`);
-  const verify = await owner.auth.mfa.challengeAndVerify({ factorId: factor.id, code: new TOTP({ secret: Secret.fromBase32(factor.totp.secret) }).generate() });
-  if (verify.error) throw new Error(`could not verify: ${verify.error.code}`);
+  owner = (await signedInMember(admin, fx.agencyId, ownerEmail)).client;
 });
 
 afterAll(async () => {
-  const { data } = await admin.auth.admin.listUsers({ perPage: 1000 });
-  const user = data.users.find((u) => u.email === ownerEmail);
-  if (user) await admin.auth.admin.deleteUser(user.id);
+  await removeUser(admin, ownerEmail);
   await fx?.cleanup();
 });
 

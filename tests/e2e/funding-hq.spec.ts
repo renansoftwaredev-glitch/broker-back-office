@@ -1,4 +1,3 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { AUTH_KIND_LABELS } from "../../src/lib/funding/authorizations";
 import { FEES_COLLECTED_LABEL } from "../../src/lib/funding/hq";
@@ -7,10 +6,10 @@ import { CHOICE_FIRST, OFFER_WORDS } from "../../src/lib/funding/offers";
 import { MATCH_WORDS, PACKAGE_WORDS, SUBMISSION_STATUS_WORDS } from "../../src/lib/funding/submissions";
 import { LINK_COPY } from "../../src/lib/funding/templates";
 import { localDate } from "../../src/lib/time";
-import { type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa } from "./helpers";
+import { axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, PDF } from "./helpers";
 import {
-  assignClients, createClientAsAdmin, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, publishAuthorizationTexts, seedDeal,
-  seedFundingLenders, stateExampleSoftPull, SUBMISSION_TEXTS, waitPastPeriodBoundary,
+  assignClients, createClientAsAdmin, createPackClient, deleteClientsNamed, deleteUserByEmail, publishAuthorizationTexts, seedDeal,
+  seedFundingLenders, signedUp, stateExampleSoftPull, SUBMISSION_TEXTS, waitPastPeriodBoundary,
 } from "./users";
 
 // Funding HQ and Dave's path (Funding Task 29, spec §9.3, §12). This spec's own owner (Dave, an owner) and staff member S (assigned, no
@@ -29,7 +28,6 @@ const STALLED = "Stalled bakery file";
 const emails = { owner: "e2e-fundinghq-owner@example.com", staff: "e2e-fundinghq-staff@example.com" };
 const people = {} as Record<keyof typeof emails, Credentials>;
 const pages: Partial<Record<keyof typeof emails, Page>> = {};
-const PDF = Buffer.from("%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n");
 // the five business-track authorizations, in the link's order (spec §7)
 const TEXTS = { e_records: { title: "Electronic records", body: "I agree to get the records of my file electronically." }, ...SUBMISSION_TEXTS };
 const KINDS = ["e_records", "data_sharing", "credit_pull", "application", "fee_terms"] as const;
@@ -44,12 +42,6 @@ let plainId = 0;
 let dealId = 0;
 let lenderId = 0;
 let today = "";
-
-async function axe(page: Page, ...exclude: string[]) {
-  const builder = exclude.reduce((b, selector) => b.exclude(selector), new AxeBuilder({ page }).exclude("nextjs-portal"));
-  const { violations } = await builder.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-  expect(violations.map((v) => v.id)).toEqual([]);
-}
 
 async function open(who: keyof typeof emails, path: string) {
   const page = pages[who]!;
@@ -101,8 +93,7 @@ test.describe.serial("Funding HQ", () => {
     deleteE2eAuthorizations(); // left by an interrupted run
     for (const name of [CLIENT, CREDIT, PLAIN]) await deleteClientsNamed(name);
     for (const who of ["owner", "staff"] as const) {
-      const made = await createMember(emails[who], { role: who });
-      people[who] = { email: emails[who], password: made.password, totpSecret: await enrollTotp(emails[who], made.password) };
+      people[who] = await signedUp(emails[who], { role: who });
     }
     creditId = await createPackClient(people.owner, CREDIT, "credit-repair");
     plainId = await createClientAsAdmin(PLAIN);

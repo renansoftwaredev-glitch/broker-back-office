@@ -1,6 +1,6 @@
 import { expect, type Locator, test, type Page } from "@playwright/test";
-import { type Credentials, hydrated, loginWithMfa, script } from "./helpers";
-import { createMember, deleteClientsNamed, deleteOpportunitiesNamed, deleteUserByEmail, enrollTotp } from "./users";
+import { createClientInUi, type Credentials, hydrated, loginWithMfa, script } from "./helpers";
+import { deleteClientsNamed, deleteOpportunitiesNamed, deleteUserByEmail, signedUp } from "./users";
 
 const memberEmail = "e2e-pipelines@example.com"; // this spec's own member, with its own TOTP factor
 const stamp = Date.now();
@@ -21,13 +21,7 @@ async function open(page: Page, path: string) {
 
 async function createClientWithContact(page: Page, name: string, contact: string) {
   await open(page, "/clients/new");
-  await page.getByLabel("Name (required)", { exact: true }).fill(name);
-  await page.getByLabel("Time zone (required)").selectOption("America/New_York");
-  await page.getByLabel("Location name (required)").fill("Main office");
-  await page.getByLabel("Industry pack (required)").selectOption({ label: "HVAC" });
-  await page.getByRole("button", { name: "Create client" }).click();
-  await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/);
-  const contactsUrl = new URL(page.url()).pathname;
+  const contactsUrl = await createClientInUi(page, name);
   await open(page, `${contactsUrl}/new`);
   await page.getByLabel("First name").fill(contact);
   await page.getByRole("button", { name: "Save contact" }).click();
@@ -75,8 +69,7 @@ const card = (page: Page, stage: string, deal: string) => column(page, stage).ge
 test.describe.serial("pipelines, opportunities and tasks", () => {
   test.beforeAll(async () => {
     script("seed-packs");
-    const { password } = await createMember(memberEmail);
-    member = { email: memberEmail, password, totpSecret: await enrollTotp(memberEmail, password) };
+    member = await signedUp(memberEmail);
   });
   test.afterAll(async () => {
     await deleteClientsNamed(clientName);

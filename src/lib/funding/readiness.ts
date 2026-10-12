@@ -2,9 +2,9 @@
 // ready" per lane with the blockers, the inputs that cannot be judged yet and the ones that need a refresh. There is no weighted formula
 // and no score, because no source gives weights (BC §8.2); each rule uses a sourced threshold, and an input with no sourced cutoff is
 // shown without a pass or fail.
-import { z } from "zod";
-import { formatMoney } from "@/lib/format";
+import { dayWords, formatMoney, plural } from "@/lib/format";
 import { daysBetween } from "@/lib/time";
+import type { ReadinessInputs } from "./readiness-schema";
 import { READINESS_MAX_UTILIZATION, READINESS_REFRESH_DAYS, TIER2_MIN_VERIFIED } from "./thresholds";
 
 // Word for word from spec §8 (BC §8.2), wherever the checklist appears.
@@ -44,41 +44,8 @@ export const READINESS_WORDS = {
 
 export type Dated<T> = { value: T; as_of: string };
 
-const day = z.iso.date({ error: "Use a date" });
-// null clears a saved input (save_readiness_inputs drops it)
-const dated = <T extends z.ZodType>(value: T) => z.strictObject({ value, as_of: day }).nullable().optional();
-const count = z.int({ error: "Enter a whole number, 0 or more" }).min(0, "Enter a whole number, 0 or more").max(10_000, "Enter 10,000 or less");
-// a share, 0 to 1; staff enter it as a percentage
-const share = z.number({ error: "Enter a number from 0 to 100" }).min(0, "Enter a number from 0 to 100").max(1, "Enter a number from 0 to 100");
-const yes = z.boolean({ error: "Choose yes or no" });
-const label = (what: string) => z.string({ error: `Enter the ${what}` }).trim().min(1, `Enter the ${what}`).max(40, "Use 40 characters or fewer");
-
-export const readinessInputsSchema = z.strictObject({
-  personal: z
-    .strictObject({
-      total_utilization: dated(share),
-      max_card_utilization: dated(share),
-      open_negative_items: dated(count),
-      report_reviewed_on: dated(day),
-      open_errors: dated(count),
-      hard_inquiries_12m: dated(count),
-      recent_accounts: dated(count),
-      score: dated(z.strictObject({ score: z.int({ error: "Enter the score as a whole number" }).min(0).max(999, "Enter the score as a whole number"), bureau: label("bureau"), model: label("model") })),
-    })
-    .optional(),
-  business: z
-    .strictObject({
-      entity: dated(yes),
-      ein: dated(yes),
-      bank_account: dated(yes),
-      address_phone_consistent: dated(yes),
-      duns_issued: dated(yes),
-      payments_past_terms: dated(count),
-      years_in_business: dated(z.number({ error: "Enter a number of years" }).min(0, "Enter a number of years").max(200, "Enter a number of years")),
-    })
-    .optional(),
-});
-export type ReadinessInputs = z.infer<typeof readinessInputsSchema>;
+// The inputs' schema (readinessInputsSchema) lives in readiness-schema.ts, so the browser's card does not bundle zod; only the type is here.
+export type { ReadinessInputs };
 
 export type ReadinessFacts = {
   verifiedTradelines: number;
@@ -96,12 +63,8 @@ export type Lane = { ready: number; total: number; blockers: string[]; notYet: s
 // "Personal: 3 of 8 ready"
 export const laneText = (name: string, lane: Lane) => `${name}: ${lane.ready} of ${lane.total} ready`;
 
-const dayFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-// "2026-10-01" → "Oct 1, 2026"
-export const formatDay = (date: string) => dayFormat.format(Date.parse(`${date}T00:00:00Z`));
 // 0.31 → "31%"; 3600 basis points → "36%"
 const pct = (share: number) => `${Math.round(share * 1000) / 10}%`;
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 type Verdict = { kind: "ready" } | { kind: "blockers" | "notYet"; text: string };
 const READY: Verdict = { kind: "ready" };
@@ -132,7 +95,7 @@ export function readiness(
   // An input with no sourced cutoff: its value and date, never a pass or fail.
   function show<T>(into: Lane, name: string, input: Dated<T> | null | undefined, text: (value: T) => string) {
     if (!input) return;
-    into.shown.push({ label: name, value: `${text(input.value)} (as of ${formatDay(input.as_of)})` });
+    into.shown.push({ label: name, value: `${text(input.value)} (as of ${dayWords(input.as_of)})` });
     if (isStale(input)) into.stale.push(`${name}: needs refresh`);
   }
   const atMost = (name: string, share: number) =>

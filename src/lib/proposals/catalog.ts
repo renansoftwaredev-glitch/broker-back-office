@@ -15,7 +15,6 @@ import prices from "./software-prices.json" with { type: "json" }; // the attrib
 
 export const CATALOG_BASES = ["V", "VS", "D", "T", "NP", "unverified"] as const;
 export type CatalogBasis = (typeof CATALOG_BASES)[number];
-export type CatalogFit = "replace" | "connect" | "connect_partial" | "stays";
 
 export const catalogRowSchema = z.strictObject({
   id: z.string().min(1),

@@ -4,7 +4,7 @@ import { type FieldDefinition, validateCustom } from "@/lib/fields/validate";
 import { claimProblems } from "@/lib/funding/claims";
 import { type FundingFile, stuckReasons } from "@/lib/funding/hq";
 import { feeCents, noFeeReason } from "@/lib/funding/money";
-import { readinessInputsSchema } from "@/lib/funding/readiness";
+import { readinessInputsSchema } from "@/lib/funding/readiness-schema";
 import { CARD_PRODUCTS } from "@/lib/funding/submissions";
 import { DEFAULT_FEE_BP } from "@/lib/funding/thresholds";
 import { clientFlags, type FlagInput } from "@/lib/hq/flags";

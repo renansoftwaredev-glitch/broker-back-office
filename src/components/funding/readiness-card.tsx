@@ -7,7 +7,8 @@ import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { saveReadinessInputs } from "@/lib/actions/readiness";
-import { type Dated, formatDay, type Lane, laneText, READINESS_LABEL, READINESS_WORDS as W, type ReadinessInputs, type ReadinessLane } from "@/lib/funding/readiness";
+import { dayWords } from "@/lib/format";
+import { type Dated, type Lane, laneText, READINESS_LABEL, READINESS_WORDS as W, type ReadinessInputs, type ReadinessLane } from "@/lib/funding/readiness";
 
 type Result = { personal: Lane; business: Lane };
 type Personal = NonNullable<ReadinessInputs["personal"]>;
@@ -43,9 +44,9 @@ function savedText(kind: Kind, input: Dated<unknown> | null | undefined): string
   if (!input) return "Not entered yet";
   const value = input.value;
   // a date input is its own date (the report review)
-  if (kind === "date") return `Saved: ${formatDay(String(value))}`;
+  if (kind === "date") return `Saved: ${dayWords(String(value))}`;
   const text = kind === "percent" ? `${Math.round(Number(value) * 1000) / 10}%` : kind === "yesno" ? (value ? "Yes" : "No") : String(value);
-  return `Saved: ${text} (as of ${formatDay(input.as_of)})`;
+  return `Saved: ${text} (as of ${dayWords(input.as_of)})`;
 }
 
 // The typed text as the value the checklist stores; text that is not a number goes as typed, so the server names the field in error.
@@ -200,7 +201,7 @@ function ReadinessForm({ clientId, contactId, today, inputs, lanes }: { clientId
                 id={`${p}personal-score`}
                 inputMode="numeric"
                 error={errorFor("personal.score.value.score")}
-                hint={personal.score ? `Saved: ${personal.score.value.score}, ${personal.score.value.bureau}, ${personal.score.value.model} (as of ${formatDay(personal.score.as_of)})` : "Not entered yet"}
+                hint={personal.score ? `Saved: ${personal.score.value.score}, ${personal.score.value.bureau}, ${personal.score.value.model} (as of ${dayWords(personal.score.as_of)})` : "Not entered yet"}
               />
               {personal.score && clearBox(`${p}personal-score`, "Score")}
             </div>

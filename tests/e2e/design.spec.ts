@@ -2,8 +2,11 @@ import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { APP_URL } from "./app-url";
 import { expectColor } from "./helpers/color";
-import { type Credentials, hydrated, loginWithMfa, script, signIn } from "./helpers";
-import { createClientAsAdmin, createMember, createMemberInEmptyAgency, deleteAgency, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDesignData, seedImportedContact, seedLongContact } from "./users";
+import { createClientInUi, type Credentials, hydrated, loginWithMfa, script, signIn } from "./helpers";
+import {
+  createClientAsAdmin, createMember, createMemberInEmptyAgency, deleteAgency, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDesignData,
+  seedImportedContact, seedLongContact, signedUp,
+} from "./users";
 
 test("login page: Trifecta title and icons, Petrona loaded, theme from the cookie", async ({ page, context, request }) => {
   await page.goto("/login");
@@ -94,6 +97,27 @@ function hrefProblem(href: string): string | null {
   return null;
 }
 
+// A phone number in any shape an address could carry it, raw or URL-encoded (a space may be "+" or %20): 2125550101, 212-555-0101,
+// 212.555.0101, (212) 555-0101, 212+555+0101, +1 212 555 0101, %2B12125550101. Ten digits make one; a record id is plain digits too and
+// passes 1,000,000 in time (RO11), so a run of seven is not a phone.
+const PHONE = /(?:\(|%28)?\d{3}(?:\)|%29)?(?:[ .+-]|%20)?\d{3}(?:[ .+-]|%20)?\d{4}/i;
+
+test("the phone check finds a phone number in any shape and lets record ids through", () => {
+  for (const phone of ["/contacts/2125550101", "?search=212-555-0101", "212.555.0101", "(212) 555-0101", "%28212%29%20555-0101", "+1 212 555 0101", "%2B12125550101", "tel:+12125550101", "?search=212+555+0101", "%28212%29+555-0101"])
+    expect(phone, phone).toMatch(PHONE);
+  for (const id of ["/clients/6117/contacts/1182229", "/clients/12/contacts/345", "/tasks?client=99999999", "/clients/123/pipelines?pipeline=4567"])
+    expect(id, id).not.toMatch(PHONE);
+});
+
+// An SSN (123-45-6789) or EIN (12-3456789) written with its dashes. Plain nine digits are left to the phone check and the record ids.
+const SSN_EIN = /(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)|(?<!\d)\d{2}-\d{7}(?!\d)/;
+
+test("the SSN and EIN check finds dashed numbers and lets record ids through", () => {
+  for (const tax of ["?search=123-45-6789", "/x/123-45-6789/y", "?ein=12-3456789", "%3F123-45-6789"]) expect(tax, tax).toMatch(SSN_EIN);
+  for (const id of ["/clients/6117/contacts/1182229", "/tasks?client=99999999", "/clients/123-456/contacts/7", "?page=2-3"])
+    expect(id, id).not.toMatch(SSN_EIN);
+});
+
 test("the link allow-list lets ids and route words through and refuses anything else", () => {
   for (const ok of ["/hq", "/clients", "/clients/12/contacts", "/clients/12/contacts/345", "/clients/12/settings/locations", "/tasks?client=12", "/clients/12/pipelines?view=list", "/clients/12/contacts?search=1&page=2&tag=vip&segment=3&pipeline=4"])
     expect(hrefProblem(ok), ok).toBeNull();
@@ -118,12 +142,7 @@ let seeded = { contactId: 0, dealId: 0 };
 async function createClient(page: Page, name: string) {
   await page.goto("/clients/new");
   await hydrated(page);
-  await page.getByLabel("Name (required)", { exact: true }).fill(name);
-  await page.getByLabel("Time zone (required)").selectOption("America/Chicago");
-  await page.getByLabel("Location name (required)").fill("Main office");
-  await page.getByLabel("Industry pack (required)").selectOption({ label: "HVAC" });
-  await page.getByRole("button", { name: "Create client" }).click();
-  await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/);
+  await createClientInUi(page, name, { zone: "America/Chicago" });
   // No reload: the layout's client list was refreshed by the create action, so the shell already names the new client and offers its pages.
   await expect(page.getByRole("button", { name: `Switch client. Current client: ${name}` })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Dashboard", exact: true })).toBeVisible();
@@ -133,8 +152,7 @@ async function createClient(page: Page, name: string) {
 test.describe.serial("design pass", () => {
   test.beforeAll(async () => {
     script("seed-packs"); // the pack picker reads the packs table; seeding is idempotent
-    const { password } = await createMember(memberEmail);
-    member = { email: memberEmail, password, totpSecret: await enrollTotp(memberEmail, password) };
+    member = await signedUp(memberEmail);
   });
   test.afterAll(async () => {
     await deleteClientsNamed(clientAName);
@@ -377,7 +395,9 @@ test.describe.serial("design pass", () => {
     expect(all.length).toBeGreaterThan(8);
     for (const href of all.filter((href) => !href.startsWith("#"))) {
       expect(hrefProblem(href), href).toBeNull();
-      expect(href).not.toMatch(/@|\d{7,}|dana|design/i);
+      expect(href).not.toMatch(/@|dana|design/i);
+      expect(href).not.toMatch(PHONE);
+      expect(href).not.toMatch(SSN_EIN);
     }
   });
 
@@ -826,8 +846,7 @@ test.describe("screenshots", () => {
     expect(shotClientName).toHaveLength(82);
     expect(darkRing, "--ring in the .dark block of src/app/globals.css").toBeTruthy();
     script("seed-packs");
-    const { password } = await createMember(shotEmail);
-    shot = { email: shotEmail, password, totpSecret: await enrollTotp(shotEmail, password) };
+    shot = await signedUp(shotEmail);
     plain = await createMember(plainEmail);
     const context = await browser.newContext();
     try {

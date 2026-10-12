@@ -1,6 +1,7 @@
 import { MAX_TAGS, prepareImportRows, tagsNotAdded, type PreparedRow } from "@/lib/contacts/prepare-import";
 import { validateCustom } from "@/lib/fields/validate";
 import type { GhlContact, GhlDndChannel } from "@/lib/ghl/types";
+import { isRecord } from "@/lib/record";
 import { PAGE_SIZE, type Outcome } from "./export-common";
 import { readAll, type ImportCtx, type Phase } from "./import-common";
 import type { ContactChanges, PageRow, SyncStore } from "./store";
@@ -59,7 +60,6 @@ function customOf(c: GhlContact, fields: Fields, notes: string[]): Record<string
 const DND_CHANNELS = [["SMS", "sms"], ["Email", "email"], ["Call", "voice"]] as const satisfies readonly (readonly [GhlDndChannel, string])[];
 const revokedChannels = (c: GhlContact) => DND_CHANNELS.filter(([ghl]) => c.dnd === true || c.dndSettings?.[ghl]?.status === "active").map(([, channel]) => channel);
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isBlank = (value: unknown) => value == null || (typeof value === "string" && value.trim() === "") || (Array.isArray(value) && value.length === 0);
 
 // What a contact we already have lacks and GHL has (ruling 42: an import never overwrites a value that is there). Null when there is nothing to add.
@@ -73,7 +73,7 @@ function gaps(existing: PageRow<"contacts">, row: PreparedRow, notes: string[]):
   const tags = fresh.slice(0, Math.max(MAX_TAGS - existing.tags.length, 0));
   if (fresh.length > tags.length) notes.push(tagsNotAdded(fresh.length - tags.length));
   if (tags.length > 0) changes.tags = [...existing.tags, ...tags];
-  const stored = isObject(existing.custom) ? existing.custom : {};
+  const stored = isRecord(existing.custom) ? existing.custom : {};
   const missing = Object.entries(row.custom).filter(([key]) => !Object.hasOwn(stored, key) || isBlank(stored[key]));
   if (missing.length > 0) changes.custom = { ...stored, ...Object.fromEntries(missing) };
   return Object.keys(changes).length > 0 ? changes : null;

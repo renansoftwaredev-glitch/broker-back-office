@@ -20,17 +20,23 @@ export async function findUserByEmail(db: Admin, email: string): Promise<User | 
   }
 }
 
-// Each of the given users that exists, by id. Same page-by-page scan as findUserByEmail; it stops once every id is found.
+// Each of the given users that exists, by id: one getUserById per id, never a scan of every account in the project. An id with no account
+// (Auth's user_not_found, a 404) is left out; any other failure throws.
+// ponytail: one Auth call per member, BATCH at a time; fine up to a few dozen members. Past that, a security definer SQL function that
+// returns the emails of the caller's agency members in one call.
+const BATCH = 10;
 export async function usersById(db: Admin, ids: string[]): Promise<Map<string, User>> {
-  const wanted = new Set(ids);
   const found = new Map<string, User>();
-  if (wanted.size === 0) return found;
-  for (let page = 1; ; page++) {
-    const { data, error } = await db.auth.admin.listUsers({ page, perPage: 1000 });
-    if (error) throw error;
-    for (const user of data.users) if (wanted.has(user.id)) found.set(user.id, user);
-    if (found.size === wanted.size || data.users.length < 1000) return found;
+  const unique = [...new Set(ids)];
+  for (let at = 0; at < unique.length; at += BATCH) {
+    const results = await Promise.all(unique.slice(at, at + BATCH).map((id) => db.auth.admin.getUserById(id)));
+    for (const { data, error } of results) {
+      if (error?.code === "user_not_found" || error?.status === 404) continue;
+      if (error) throw error;
+      found.set(data.user.id, data.user);
+    }
   }
+  return found;
 }
 
 // The email of each of the given users that has one.

@@ -4,7 +4,6 @@ import type { Database } from "@/lib/database.types";
 
 // disposeDue against a fake service-role client: the order of the steps per item, and what a refusal or a failure stops. The database
 // side is vault_dispose.test.sql; the real Storage is tests/integration/vault.test.ts.
-vi.mock("server-only", () => ({}));
 
 import { disposeDue } from "@/lib/vault/dispose";
 

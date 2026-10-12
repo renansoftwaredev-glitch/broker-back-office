@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import type { ActionResult } from "@/lib/actions/result";
 import { recordTradelineReport, removeTradeline, removeTradelineReport, saveTradeline } from "@/lib/actions/tradelines";
-import { formatMoney } from "@/lib/format";
+import { dayWords, formatMoney } from "@/lib/format";
+import { dollarsText } from "@/lib/money";
 import {
   BUREAU_LABELS, BUREAUS, type Bureau, EXPECTED_NOTE, expectedBy, TRADELINE_TYPE_LABELS, TRADELINE_TYPES, TRADELINE_WORDS as W, type TradelineType,
 } from "@/lib/funding/tradelines";
@@ -32,10 +33,6 @@ export type TradelineRow = {
 };
 type CreditReport = { id: number; file_name: string };
 
-const dayFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-// "2026-11-30" → "Nov 30, 2026"
-const day = (date: string) => dayFormat.format(Date.parse(`${date}T00:00:00Z`));
-const dollars = (cents: number | null) => (cents === null ? "" : (cents / 100).toFixed(2));
 const box = "size-4 shrink-0 accent-primary";
 
 // Tradelines on a business credit deal (Funding Task 14, spec §4.3). Each shows two lists that never merge: the bureaus the vendor says it
@@ -99,14 +96,14 @@ function TradelineItem({ clientId, opportunityId, today, tradeline: t, creditRep
 }) {
   const id = `tl-${t.id}`;
   const facts: [string, string | null][] = [
-    ["Applied", t.applied_on && day(t.applied_on)],
-    ["Approved", t.approved_on && day(t.approved_on)],
+    ["Applied", t.applied_on && dayWords(t.applied_on)],
+    ["Approved", t.approved_on && dayWords(t.approved_on)],
     ["Credit limit", t.limit_cents === null ? null : formatMoney(t.limit_cents)],
     ["Terms", t.terms],
     ["Fee", t.fee_cents === null ? null : formatMoney(t.fee_cents)],
-    ["Renewal date", t.renewal_on && day(t.renewal_on)],
-    ["Invoice due", t.due_on && day(t.due_on)],
-    ["Paid", t.paid_on && day(t.paid_on)],
+    ["Renewal date", t.renewal_on && dayWords(t.renewal_on)],
+    ["Invoice due", t.due_on && dayWords(t.due_on)],
+    ["Paid", t.paid_on && dayWords(t.paid_on)],
   ];
   const shown = facts.filter((fact): fact is [string, string] => !!fact[1]);
   const open = BUREAUS.filter((bureau) => !t.reports.some((r) => r.bureau === bureau));
@@ -132,7 +129,7 @@ function TradelineItem({ clientId, opportunityId, today, tradeline: t, creditRep
       )}
       {t.approved_on && (
         <p className="text-sm">
-          {W.expected} {day(expectedBy(t.approved_on))} {EXPECTED_NOTE}
+          {W.expected} {dayWords(expectedBy(t.approved_on))} {EXPECTED_NOTE}
         </p>
       )}
 
@@ -160,7 +157,7 @@ function TradelineItem({ clientId, opportunityId, today, tradeline: t, creditRep
             ) : (
               reports.map((r) => (
                 <li key={r.bureau} className="break-words">
-                  {`${BUREAU_LABELS[r.bureau]}, seen ${day(r.seen_on)}${r.document ? `, on ${r.document}` : r.note ? `: ${r.note}` : ""}`}
+                  {`${BUREAU_LABELS[r.bureau]}, seen ${dayWords(r.seen_on)}${r.document ? `, on ${r.document}` : r.note ? `: ${r.note}` : ""}`}
                 </li>
               ))
             )}
@@ -259,9 +256,9 @@ function TradelineForm({ clientId, opportunityId, tradeline: t }: { clientId: nu
       <div className="grid gap-3 sm:grid-cols-2">
         <TextField label="Applied on" type="date" {...field("applied_on")} defaultValue={t?.applied_on ?? ""} />
         <TextField label="Approved on" type="date" {...field("approved_on")} defaultValue={t?.approved_on ?? ""} hint={W.approvedHint} />
-        <TextField label="Credit limit" inputMode="decimal" {...field("limit")} defaultValue={dollars(t?.limit_cents ?? null)} hint="In dollars, for example 5000" />
+        <TextField label="Credit limit" inputMode="decimal" {...field("limit")} defaultValue={dollarsText(t?.limit_cents ?? null)} hint="In dollars, for example 5000" />
         <TextField label="Terms" {...field("terms")} defaultValue={t?.terms ?? ""} maxLength={200} hint="For example: Net 30" />
-        <TextField label="Fee" inputMode="decimal" {...field("fee")} defaultValue={dollars(t?.fee_cents ?? null)} hint="In dollars; leave blank if none" />
+        <TextField label="Fee" inputMode="decimal" {...field("fee")} defaultValue={dollarsText(t?.fee_cents ?? null)} hint="In dollars; leave blank if none" />
         <TextField label="Renewal date" type="date" {...field("renewal_on")} defaultValue={t?.renewal_on ?? ""} />
         <TextField label="Invoice due" type="date" {...field("due_on")} defaultValue={t?.due_on ?? ""} />
         <TextField label="Paid on" type="date" {...field("paid_on")} defaultValue={t?.paid_on ?? ""} />

@@ -9,13 +9,12 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { searchContacts } from "@/lib/actions/contacts";
 import { listSegmentContacts } from "@/lib/actions/segments";
 import { type ContactListRow, TAG_FILTER, toListRow } from "@/lib/contacts/search";
-import { getClient, parseId, rows } from "@/lib/data/load";
+import { getClient, param, parseId, rows } from "@/lib/data/load";
 import { positiveInt } from "@/lib/ids";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Contacts" };
 
-const param = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
 
 // Search text is deliberately not read from the URL: the search box sends it to a server action (see ContactList),
 // so a name, email or phone never lands in an address, a request log or the browser history. `?search=1` (from the top bar's search

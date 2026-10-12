@@ -1,6 +1,5 @@
-import { notFound } from "next/navigation";
 import { OfferForm } from "@/components/offer-form";
-import { getMemberRoles } from "@/lib/data/load";
+import { administeredAgencies } from "@/lib/data/administered";
 import { loadOfferState, UNREADABLE_OFFER } from "@/lib/proposals/load";
 import { DEFAULT_OFFER, OFFER_HELP, toOfferForm } from "@/lib/proposals/offer";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -12,10 +11,8 @@ const SAVE_FIRST = "Save your plans and prices first. Nothing is saved yet, so t
 
 // Owners edit; admins read, because they build proposals; anyone else gets a 404. The database enforces the same rule (spec §7).
 export default async function OfferPage() {
-  const roles = await getMemberRoles();
   // ponytail: one agency per user today, so the first owner (else admin) membership is the agency; an agency picker comes with multi-agency users.
-  const role = roles.find((m) => m.role === "owner") ?? roles.find((m) => m.role === "admin");
-  if (!role) notFound();
+  const role = (await administeredAgencies())[0]!;
   // No row yet, or one that does not pass: the defaults, with the FR72 launch prices. A row that does not pass says so, never silently.
   const { offer, unreadable } = await loadOfferState(await createServerSupabase(), role.agency_id);
   const readOnly = role.role !== "owner";

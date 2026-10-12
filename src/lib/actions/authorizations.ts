@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { AUTH_KINDS, isFundingPack } from "@/lib/funding/authorizations";
 import { claimProblems } from "@/lib/funding/claims";
-import { attempt, begin, dbFailure, fail, recordId, requiredText } from "./common";
+import { anyDay, attempt, begin, dbFailure, fail, recordId, requiredText } from "./common";
 import type { ActionResult } from "./result";
 
 // The Authorizations settings page's action (Funding Task 10). The database enforces who publishes (owners of the client's agency, after
@@ -16,12 +16,8 @@ const publishSchema = z
     kind: z.enum(AUTH_KINDS, { error: "Choose an authorization" }),
     title: requiredText("Enter a title"),
     body: z.string().trim().min(1, "Enter the text").max(20000, "Use 20000 characters or fewer"),
-    // a real calendar day (the date column has no year 0); blank is null: not reviewed
-    counsel_reviewed_on: z
-      .string()
-      .trim()
-      .refine((text) => text === "" || (text >= "0001-01-01" && z.iso.date().safeParse(text).success), "Use a date")
-      .transform((text) => text || null),
+    // blank is null: not reviewed
+    counsel_reviewed_on: anyDay,
   })
   .superRefine((input, ctx) => {
     // FC52: a line break between them, so the title's last word and the text's first are never read as one

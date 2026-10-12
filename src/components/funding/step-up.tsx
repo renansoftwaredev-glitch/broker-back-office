@@ -4,7 +4,7 @@ import { type FormEvent, useState } from "react";
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { codeErrorMessage } from "@/lib/auth/messages";
-import { createBrowserSupabase } from "@/lib/supabase/browser";
+import { loadBrowserSupabase, OFFLINE_MESSAGE } from "@/lib/supabase/lazy-browser";
 
 // A fresh authenticator code before a vault item opens (spec §6: MFA verified in the last 5 minutes). The browser verifies it and stores
 // the new session in the cookies, so the server call that follows carries a token whose MFA time is now.
@@ -17,6 +17,12 @@ export function StepUp({ onVerified, onCancel }: { onVerified: () => void; onCan
     const code = String(new FormData(event.currentTarget).get("step-up-code") ?? "").trim();
     setBusy(true);
     setError(null);
+    const createBrowserSupabase = await loadBrowserSupabase(); // loaded on submit, not with the page
+    if (!createBrowserSupabase) {
+      setError(OFFLINE_MESSAGE);
+      setBusy(false);
+      return;
+    }
     const supabase = createBrowserSupabase();
     const { data } = await supabase.auth.mfa.listFactors();
     const factor = data?.totp[0]; // verified factors only
