@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(16);
+select plan(17);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -17,8 +17,8 @@ end $$;
 -- 20261011050729_perf_contacts_email_key.sql matches a row's email on the stored, indexed contacts.email_key; the engine's
 -- 20261010194535_engine_events.sql turns engine.bulk on first, so an import (a CSV of up to 500 rows, or a GoHighLevel import of
 -- thousands, GHL row A18) starts no runs. Fixtures (superuser; rolled back at the end): U = owner of agency 1; client A (back-dated
--- one day) with two published, enabled workflows, wc (contact.created) and wt (tag vip); 2,500 contacts with mixed-case emails, made
--- with engine.bulk on so they start nothing.
+-- one day) with three published, enabled workflows, wc (contact.created), wt (tag vip) and wv (tag csv, the tag the CSV import adds);
+-- 2,500 contacts with mixed-case emails, made with engine.bulk on so they start nothing.
 insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111');
 insert into agencies (name) values ('agency-1');
 insert into agency_members (agency_id, user_id, role)
@@ -61,7 +61,8 @@ end $$;
 create temp table fx as
 select (select id from clients where name = 'A') as a,
        pg_temp.wf('wc', '{"id": "t_created1", "kind": "contact.created", "params": {}}') as wc,
-       pg_temp.wf('wt', '{"id": "t_tagvip1", "kind": "contact.tag_added", "params": {"tag": "vip"}}') as wt;
+       pg_temp.wf('wt', '{"id": "t_tagvip1", "kind": "contact.tag_added", "params": {"tag": "vip"}}') as wt,
+       pg_temp.wf('wv', '{"id": "t_tagcsv1", "kind": "contact.tag_added", "params": {"tag": "csv"}}') as wv;
 grant select on fx to authenticated, service_role;
 
 -- ---------------------------------------------------------------- the one body
@@ -134,7 +135,9 @@ reset role;
 set local engine.bulk = off;
 
 select is((select count(*) from private.automation_events), 0::bigint, 'the CSV import queued no event either');
-select is((select count(*) from enrollments where client_id = (select a from fx)), 0::bigint, 'and started no run');
+-- wv watches the tag every CSV row adds: had the import queued its 500 tag events, the matcher would start runs here
+select is((select count(*) from public.engine_match_events(1000)), 0::bigint, 'the matcher finds nothing to start after the CSV import');
+select is((select count(*) from enrollments where client_id = (select a from fx)), 0::bigint, 'and started no run, though a workflow watches its tag');
 
 select * from finish();
 rollback;

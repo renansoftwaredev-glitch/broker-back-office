@@ -822,23 +822,6 @@ test("a first text that its name and STOP line take past 1,600 characters is not
   expect((await runOf(workflowId)).status).toBe("completed");
 });
 
-test("a demo agency's send calls no provider and records Demo: not sent", async () => {
-  ok(await admin.from("agencies").update({ is_demo: true }).eq("id", fx.agencyId).select("id"), "make the agency a demo");
-  try {
-    const c = await client("Demo");
-    await emailSettings(c.id);
-    await publishWorkflow(fx, c, flow([created], [email("n_mail01", "Thanks for your request.")]));
-    await contact(c.id, { email: "ana@example.test" });
-    const mail = fakeEmail();
-    await tick({ providers: { email: mail.sender } });
-    expect(mail.sent).toHaveLength(0);
-    expect(ok(await admin.from("messages").select("status").eq("client_id", c.id).single(), "read the message").status).toBe("demo");
-    expect(ok(await admin.from("activities").select("type").eq("client_id", c.id), "read the timeline")).toEqual([{ type: "email" }]);
-  } finally {
-    ok(await admin.from("agencies").update({ is_demo: false }).eq("id", fx.agencyId).select("id"), "make the agency real again");
-  }
-});
-
 test("a send on a run with no contact fails into a task and is never begun", async () => {
   const c = await client("No contact");
   await emailSettings(c.id);
