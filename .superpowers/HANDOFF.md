@@ -93,3 +93,81 @@ else { Write-Host "Docker Desktop is not running: start it, then run in this fol
 
 Write-Host "Done. Engine folder:" (git -C $eng log -1 --oneline) " Main folder:" (git -C $main log -1 --oneline)
 ```
+
+## Detailed notes for the next session (read all)
+
+### First 10 minutes — check that GitHub and the files match
+1. `git fetch --all --prune`, then compare each branch with GitHub. Each line must show `0 0`:
+   - `git rev-list --left-right --count origin/feat/automation-engine...feat/automation-engine`
+   - the same for `feat/delete-client`, `release/engine-e1` and `main`.
+2. `git log --oneline -15 origin/feat/automation-engine`. The newest commits are ledger commits ("chore(sdd): …"). The last code commit on this branch is 3de20da (EN13 re-stamp) plus the E1 fix wave.
+3. `git log --oneline -15 origin/feat/delete-client`. Look for the "fix round 1" commits (C1 money/vault helpers, I1 stale deals). If they are missing, fix round 1 was lost: redo it.
+4. `git log --oneline -3 origin/main` must show `30ab6cc deploy automation engine` (Renan's commit) on top of `9184fbb`. If main has moved, read the new commits before doing anything.
+5. Compare the ledger's last lines (`.superpowers/sdd/2026-10-09-automation-engine/progress.md`) with what `git log` shows. If they disagree, trust git, and add a ledger line saying what you found.
+6. Check that the files the ledger names exist: `ls supabase/migrations | tail -5` on each branch. The engine branch ends with Task 20's `20261012061651_engine_poll_done_keeps_invalid.sql`. The delete-client branch ends with `20261012191004_client_trash_runs.sql`, plus any fix-round-1 migration.
+
+### Environment (cloud container)
+- **Docker:** `service docker start` (or `nohup dockerd &`).
+  - Subagents may be refused permission to start Docker. The controller starts it.
+  - If an image pull gets 429 from Docker Hub: `docker pull mirror.gcr.io/<repo>:<tag>`, then `docker tag mirror.gcr.io/<repo>:<tag> <repo>:<tag>`. This was needed for `supabase/postgres:17.11.0.004` and `postgrest/postgrest:v16.4`.
+- **Two local stacks are possible:**
+  - the engine branch's stack (config in commit dca4a38: project `AI_CRM_Platform_Engine`, ports 553xx, app 3100, GHL mock 4699);
+  - a main-based worktree's stack (project `AI_CRM_Platform`, 543xx, app 3000, mock 4599).
+  - Never mix them.
+- **`.env.local` (local only).** Write it from `npx supabase status -o json`, with these keys:
+  - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SERVICE_ROLE_KEY` (the local default keys);
+  - random `WORKER_SECRET` (24 bytes hex) and `VAULT_KEK_V1` (32 bytes base64);
+  - `GHL_BASE_URL=`, `APP_URL=http://localhost:3100`, `GHL_MOCK_PORT=4699`, `MAILPIT_URL=http://127.0.0.1:55324`.
+  - After writing it, never read it again. Check it by running `npm run demo:reset`: its guard refuses a key that does not match the running stack.
+- **Browser:** `npx playwright install chromium` (needs `cdn.playwright.dev` allowed).
+- **Worktree `node_modules`:** a symlink breaks Next 16's dev server. Copy it instead (`cp -r`).
+- **The container restarts without warning.** Docker stops and subagents die. After a restart: start Docker, `npx supabase start`, `npm run demo:reset`, then re-dispatch lost agents (their uncommitted work is gone). Tell every implementer to commit each green part at once.
+- **Renan interrupting a tool call also kills running subagents.** Restart them only when he asks.
+
+### How this build has been run (the SDD rhythm)
+- **Per task:**
+  1. `bash .claude/skills/subagent-driven-development/scripts/task-brief docs/superpowers/plans/2026-10-09-automation-engine.md <N>`. The script writes into a `…-plans` folder: move the file into the ledger folder.
+  2. Write `task-N-carries.md`: the "Carry → Task N" lines plus your rulings.
+  3. For connector tasks, run a read-only "Verify first" research subagent (sonnet) that reads the provider's official pages (WebFetch fails on DNS here, so use `curl` through the proxy) and writes `task-N-verify.md`.
+  4. Implementer (opus).
+  5. Review package: `git diff BASE..HEAD -- . ':(exclude).superpowers' ':(exclude).claude'`, written to the ledger folder. The skill's `review-package` script includes ledger commits, so don't use it.
+  6. Opus reviewer, which writes `task-N-review.md`.
+  7. Fix rounds: resume the implementer with SendMessage.
+  8. Scoped re-review: resume the reviewer.
+  9. The "Task N: complete" line.
+  10. Commit and push the ledger (`git add -f` for new ledger files).
+- **Only one committer in a checkout at a time.** The controller commits ledger files by path only (`git commit -- <paths>`), never during a merge.
+- **The stop hook asks to commit and push.** Commit only your own ledger files. Never commit a subagent's half-done work.
+
+### Releases to staging (learned 2026-10-12)
+1. Cut a release branch from `feat/automation-engine`: drop `.superpowers/` and `.claude/skills/subagent-driven-development`, revert dca4a38, and re-stamp any engine migration that sorts before main's newest (EN13).
+2. Run the full gate on its own stack, INCLUDING `npm run build`.
+3. Get Renan's yes, then push the branch.
+4. Renan runs `npx supabase db push` from `C:\Users\Renan\Desktop\AI CRM Platform Staging`, checked out detached at the pushed branch. This must happen BEFORE main moves.
+5. With his OK, fast-forward main: `git push origin <sha>:refs/heads/main`.
+6. Vercel (Hobby) refuses commits not authored by Renan. He pushes an empty commit from the Staging folder:
+   `git fetch origin; git checkout --detach origin/main; git commit --allow-empty -m "deploy …"; git push origin HEAD:main`
+7. Then the go-live §9 checks. Talk him through every step with exact commands. He uses PowerShell, so `curl` is `curl.exe`.
+
+### Staging state
+- main = 30ab6cc, deployed and Ready.
+- The engine is on: vault `engine_url` is set and `/api/engine` answers 401 without the secret.
+- Pack v2 is seeded: 13 keys. `credit-repair` and `funding` are new; credit repair is on hold, so it must not be used.
+- Go-live §9 steps 8–11 may not be done yet: the vault-delete re-check, client time zones, tick checks, and the next-day jobs. Ask Renan.
+- Renan has not created the "Trifecta Funding" client yet. Funding HQ appears inside a Funding-pack client.
+
+### Open decisions with Renan
+- E-sign: build our own "Documents & Contracts" in place of BoldSign (Task 52)? Estimate: basic 2–3 days, full 1–2 weeks. When?
+- Moving to Vercel Pro would remove the deploy-commit step.
+- The audit tool is approved (all 5 choices). Its timing follows the roadmap unless he moves it.
+- Outbound engine (roadmap 2e): plan it for Trifecta's own prospecting AND as a paid client add-on (full outbound for B2B clients; win-back + inbound for consumer businesses).
+
+### Rulings index
+EN1–EN102 are in the ledger, each as "Ruling EN<n>: …". The latest:
+- EN83/EN84: stale-deal catch-up and its help words.
+- EN85–EN91: the demo.
+- EN92/EN93/EN98: release mechanics.
+- EN94: the column move.
+- EN95–EN97: Task 21 Gmail: link tokens, From address, size cap.
+- EN99: the new build order.
+- EN100–EN102: delete client.
