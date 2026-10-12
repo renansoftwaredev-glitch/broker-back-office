@@ -234,3 +234,40 @@ Status: DONE. No SQL change: no new migration, gen:types gave no diff. Commits (
 | `npm run demo:reset` | 0 |
 
 Not changed (review M1, M5, M7: not ruled into this round). M5 (a Trifecta-made event's move updating a closed appointment) is harmless now: I1 exits a closed appointment's wait before anything is sent.
+
+## Fix round 2 (re-review N1, N2, N3)
+
+Status: DONE. No SQL change, so no new migration; gen:types gave no diff. Commit: c29cae2 fix(calendar): a record wait keeps its own appointment and a wait after the visit outlives it; past-due early claims follow if_passed; only Google bookings skip the calendar step (re-review N1, N2, N3). Staged by path, not pushed.
+
+### Per finding
+- **N1 (positive-offset record waits):**
+  - Change in `step.ts` `runRecordWait`:
+    - Arming stores the appointment's id in the wait (`wait.appointment`). Each later visit (its time, an early wake, a move's re-entry) reads that row by id with the new `conditions.ts` `loadAppointmentById`, never "the contact's next appointment".
+    - Closed rule: `cancelled` always closes the wait. `no_show` and `completed` close it only when `offset_minutes < 0` (a reminder before the visit).
+  - Tests (step.test.ts):
+    - "a wait after the visit goes on at its time when the visit is completed or a no-show; a cancellation still ends it" (+120).
+    - "a contact's wait after the visit keeps its own appointment when the contact books a later one" (stored id 9; the contact's next visit is id 12).
+    - The arming test now expects `appointment: 9` in the wait.
+    - The −1440 cases with no_show, completed and cancelled still exit APPOINTMENT_CLOSED (the existing round-1 test).
+- **N2 (early claim with its time past):** `step.ts`, a run claimed early whose new time has already passed now follows `passed()` (if_passed), as on arrival. Test: "claimed early with its time already past, it follows if_passed" (if_passed exit → exited WAIT_PASSED).
+- **N3 (only Google bookings skip):** `executors.ts` skips the call only when `source === "google"`. Test: the I2 integration case adds a `source: 'jobber'` booking, which still gets its event `trc<c>a<id>`.
+
+### RED (tests first)
+- `npx vitest run tests/unit/automation/step.test.ts`: 4 failed / 88 passed (the arming id, the +120 completed/no-show case, the contact's own appointment, N2).
+- `npx vitest run --config vitest.integration.config.ts tests/integration/connectors-calendar.test.ts` (4 GB cap): 1 failed / 6 passed (`expected [] to deeply equal ['trc1779a116']`, N3).
+
+### GREEN and gate (after c29cae2)
+| Step | Result |
+|---|---|
+| step.test.ts | 92 passed |
+| connectors-calendar.test.ts | 7 passed |
+| `npm test` | 160 files, 4233 passed |
+| `npm run test:int` (capped) | 26 files, 219 passed |
+| `npm run test:db` | 64 files, 3736 tests, PASS |
+| `npm run typecheck` / `npm run lint` | clean / clean |
+| `npm run gen:types` | no diff |
+| `npx playwright test tests/e2e/workflows.spec.ts -g "no-show from the contact page\|only that deal"` | 2 passed |
+| `npm run demo:reset` | 0 |
+
+### Left as it is (for later)
+- On arrival, a contact-subject run still reads the contact's next booked or confirmed appointment from now on. A contact workflow started by "Appointment completed" with a wait after the visit finds no upcoming appointment and exits NO_APPOINTMENT. Such a workflow should use subject appointment (the run's own visit); the Task 23 templates do. Reading the triggering event's appointment on arrival would need the event's subject on the run.
