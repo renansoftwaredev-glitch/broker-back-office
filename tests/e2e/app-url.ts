@@ -16,3 +16,9 @@ export const APP_PORT = portOf(APP_URL);
 
 // The port of the GHL mock (mock-ghl.ts).
 export const GHL_MOCK_PORT = parsePort(process.env.GHL_MOCK_PORT, 4599, "GHL_MOCK_PORT");
+
+// The port of the Google mock (tests/integration/mocks/google.ts, engine Task 20): the app is started with GOOGLE_BASE_URL pointing at it.
+export const GOOGLE_MOCK_PORT = parsePort(process.env.GOOGLE_MOCK_PORT, 4698, "GOOGLE_MOCK_PORT");
+export const GOOGLE_MOCK_URL = `http://127.0.0.1:${GOOGLE_MOCK_PORT}`;
+// Test-only values for the app's Google OAuth client, so an e2e run never uses real Google keys, whatever .env.local holds (EN88).
+export const GOOGLE_TEST_CLIENT = { id: "e2e-google-client.apps.example.test", secret: "e2e-google-client-secret" };

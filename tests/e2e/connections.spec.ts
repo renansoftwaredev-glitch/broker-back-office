@@ -1,13 +1,16 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { signStandardWebhook } from "../../src/lib/automation/webhooks";
+import { startGoogleMock } from "../integration/mocks/google";
+import { APP_URL, GOOGLE_MOCK_PORT, GOOGLE_MOCK_URL, GOOGLE_TEST_CLIENT } from "./app-url";
 import { type Credentials, expand, hydrated, loginWithMfa } from "./helpers";
 import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
 
 // A client's Connections and Closed days settings (engine Task 15). This spec's own owner and assigned staff member (each with a TOTP factor
 // of their own) join the suite's single agency, with an HVAC client. The owner adds an inbound webhook and a form posts a signed lead to it;
 // the secret shows once; a yearly closed day takes three fields and Save; staff read every card and change nothing; pausing a client's
-// workflows shows on its Workflows list until they are resumed.
+// workflows shows on its Workflows list until they are resumed. The owner connects Google in two clicks (Task 20): "Connect Google", then
+// Google's own Allow on the Google mock (tests/integration/mocks/google.ts, on GOOGLE_MOCK_PORT; the app was started pointing at it).
 const ownerEmail = "e2e-connections-owner@example.com";
 const staffEmail = "e2e-connections-staff@example.com";
 const CLIENT = "E2E Connections";
@@ -187,13 +190,64 @@ test.describe.serial("connections", () => {
     await expect(page.getByRole("heading", { name: "Closed days", exact: true })).toBeFocused();
   });
 
+  test("an owner connects Google in two clicks and lands back on the page with Google connected", async ({ page }) => {
+    const google = await startGoogleMock({ port: GOOGLE_MOCK_PORT, clientId: GOOGLE_TEST_CLIENT.id, clientSecret: GOOGLE_TEST_CLIENT.secret });
+    google.consent = "page"; // Google's own page, with its Allow button
+    try {
+      await loginWithMfa(page, owner);
+      await open(page, connections());
+      const card = page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Google", exact: true }) });
+      await expect(card).toContainText("Not connected");
+      await expect(card).toContainText("Sends workflow emails from the client's Gmail and adds appointments to its Google Calendar.");
+      await expect(card).toContainText("Google does not charge for this.");
+
+      await card.getByRole("button", { name: "Connect Google", exact: true }).click(); // click 1
+      await expect(page).toHaveURL(new RegExp(`^${GOOGLE_MOCK_URL}/o/oauth2/v2/auth\\?`));
+      const allow = page.getByRole("button", { name: "Allow", exact: true });
+      const callback = (await allow.getAttribute("href"))!;
+      await allow.click(); // click 2: Google's own Allow
+      await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/settings/connections\\?connected=google$`));
+      await hydrated(page);
+      await expect(page.getByRole("status").filter({ hasText: "Google connected." })).toBeVisible();
+      await expect(card).toContainText("Connected");
+      await expect(card).toContainText("Allowed: send email from Gmail, add events to Google Calendar.");
+      await expect(card.getByRole("button", { name: "Connect Google again", exact: true })).toBeVisible();
+      // Google was asked for offline access, the consent screen, both scopes and the state, and the code was sent back once
+      expect(google.authorizations).toHaveLength(1);
+      expect(google.authorizations[0]).toMatchObject({
+        access_type: "offline",
+        prompt: "consent",
+        include_granted_scopes: "true",
+        scope: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events",
+        redirect_uri: `${APP_URL}/api/oauth/google/callback`,
+      });
+      expect(google.tokenRequests.map((r) => r.grant_type)).toEqual(["authorization_code"]);
+      expect(page.url()).not.toMatch(/code=|state=/); // the code and the state never stay in the app's address
+      await axe(page);
+
+      // the same Google answer again (Back, a reload): the state is spent, so nothing is stored and the page says why
+      await page.goto(callback);
+      await hydrated(page);
+      await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/settings/connections\\?error=state$`));
+      await expect(page.getByRole("alert").filter({ hasText: "That Google sign-in expired or was already used, so nothing was saved." })).toBeVisible();
+      expect(google.tokenRequests).toHaveLength(1);
+    } finally {
+      await google.close();
+    }
+  });
+
   test("staff see the cards and no buttons that change them", async ({ page }) => {
     await loginWithMfa(page, staff);
     await open(page, connections());
     const tabs = page.getByRole("navigation", { name: "Settings pages" });
     await expect(tabs.getByRole("link", { name: "Connections", exact: true })).toBeVisible();
     await expect(tabs.getByRole("link", { name: "Closed days", exact: true })).toBeVisible();
-    await expect(page.getByRole("list", { name: "Connections" }).getByRole("listitem")).toHaveCount(2);
+    await expect(page.getByRole("list", { name: "Connections" }).getByRole("listitem")).toHaveCount(3);
+    // the Google card in words (connected by the owner above), with no Connect button for staff
+    const google = page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Google", exact: true }) });
+    await expect(google).toContainText("Connected");
+    await expect(google).toContainText("Allowed: send email from Gmail, add events to Google Calendar.");
+    await expect(page.getByRole("list", { name: "Connections" }).getByRole("button")).toHaveCount(0);
     await expect(page.getByRole("region", { name: "Website form", exact: true })).toContainText("On");
     // an outbound address is a credential (EN59): staff see its host, never the address
     await expect(page.getByRole("region", { name: "Zapier", exact: true })).toContainText("Sends toexample.com");
