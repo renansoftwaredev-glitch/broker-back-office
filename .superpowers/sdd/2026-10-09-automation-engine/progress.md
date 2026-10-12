@@ -576,3 +576,4 @@ Ruling: a client restored with sending paused or archived sets nothing aside, so
 Ruling: M3 stays deferred (purged clients' unreadable vault files remain in Storage) — Carry → the polish pass: remove them through the Storage API around the purge — cost: storage space only.
 Delete client: complete (commits 30ab6cc..0af6e53, review clean after fix round 1; 1 minor deferred). Release gate: a33501e full gate + 0af6e53 test-only change. Next: Renan's release steps (db push from the Staging folder at origin/feat/delete-client, then main fast-forward on his OK, then his deploy commit, then go-live §10 checks).
 Renan 2026-10-12: staging db push done from the Staging folder at origin/feat/delete-client 0af6e53 (dry run listed exactly the 3 delete-client migrations; all 3 applied). Waiting on his OK to fast-forward main to 0af6e53.
+Renan 2026-10-12: go-live §10 cron check on staging OK — client-purge, 41 3 * * *, active true. Still waiting on his OK for the main push.
