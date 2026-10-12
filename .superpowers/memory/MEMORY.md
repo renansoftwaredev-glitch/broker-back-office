@@ -1,4 +1,4 @@
-- [START HERE: handoff](handoff.md) — new account 2026-10-10: read .superpowers/HANDOFF.md, then the SDD ledger; current step = ledger's last lines
+- [START HERE: handoff](handoff.md) — read .superpowers/HANDOFF.md, then the engine ledger (.superpowers/sdd/2026-10-09-automation-engine/progress.md); current step = its last lines
 - [Local backup](local-backup.md) — git hooks bundle every branch + SDD ledgers to Desktop\AI CRM Platform Backups after each commit
 - [Staging hosting](staging-hosting.md) — Supabase ref uclvrurgjogbrqejpbxr, linked only from the Staging worktree; Vercel next
 - [Engine in parallel](engine-parallel.md) — automation engine builds in worktree "AI CRM Platform Automations" beside funding; ledger in main .superpowers
@@ -13,3 +13,6 @@
 - [Prices approved](prices-approved.md) — launch prices approved 2026-10-10, editable; re-check after first 5–10 clients
 - [Vision: most powerful AI company](vision-most-powerful.md) — Renan's bar: real AI results, proof, sales reach; GHL parity is table stakes
 - [Funding offer policy](funding-offer-policy.md) — offer funding to clients' businesses with consent; never to their consumers, coaching buyers, or by text
+- [Cloud build](cloud-build.md) — since 2026-10-11 the engine builds in a Claude Code cloud session; restarts, Docker Hub 429 → mirror.gcr.io, local-only .env.local
+- [Vercel deploys only Renan's commits](vercel-author.md) — Hobby plan: every release to main ends with Renan's own (empty) commit; release gates run `npm run build`
+- [Decisions 2026-10-12](build-order-2026-10-12.md) — texting + calls before payments (EN99); audit choices approved; Delete client (EN100); e-sign question open; Dave video
