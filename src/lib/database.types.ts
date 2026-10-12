@@ -57,17 +57,23 @@ isOneToOne: false
                   ]
                 },"agencies": {
                   Row: {
-                    "created_at": string,"id": number,"is_demo": boolean,"name": string,"updated_at": string
+                    "alert_client_id": number | null,"created_at": string,"id": number,"is_demo": boolean,"name": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"id"?: never,"is_demo"?: boolean,"name": string,"updated_at"?: string
+                    "alert_client_id"?: number | null,"created_at"?: string,"id"?: never,"is_demo"?: boolean,"name": string,"updated_at"?: string
                   }
                   Update: {
-                    "created_at"?: string,"id"?: never,"is_demo"?: boolean,"name"?: string,"updated_at"?: string
+                    "alert_client_id"?: number | null,"created_at"?: string,"id"?: never,"is_demo"?: boolean,"name"?: string,"updated_at"?: string
                   }
                   Relationships: [
-                    
+                    {
+      foreignKeyName: "agencies_alert_client_id_fkey"
+      columns: ["alert_client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
                   ]
                 },"agency_members": {
                   Row: {
@@ -1733,6 +1739,9 @@ isOneToOne: false
               "billing_status": string,"client_id": number,"client_since": string,"last_lead_on": string,"last_sync_status": string,"leads_7d": number,"leads_week": number,"monthly_fee_cents": number,"name": string,"oldest_overdue_on": string,"open_value_cents": number,"overdue_tasks": number,"pack_key": string,"pack_version": number,"started_on": string,"term_ends_on": string,"timezone": string,"today": string,"went_live_on": string,"won_month_cents": number,"workflow_problems": number
             }[]
                            },
+"agency_set_alert_client":
+{ Args: { "p_client_id": number }; Returns: undefined
+                           },
 "apply_pack":
 { Args: { "p_client_id": number,"p_pack_key": string,"p_pack_version": number }; Returns: Json
                            },
@@ -1848,6 +1857,9 @@ isOneToOne: false
 "document_request_review":
 { Args: { "p_reason": string,"p_request_id": number,"p_status": string }; Returns: undefined
                            },
+"engine_alert_sent":
+{ Args: { "p_client_id": number,"p_workflow_id": number }; Returns: undefined
+                           },
 "engine_apply":
 { Args: { "p_client_id": number,"p_effect": Json,"p_enrollment_id": number,"p_lock": string,"p_next": Json,"p_node_id": string,"p_visit_no": number }; Returns: Json
                            },
@@ -1927,6 +1939,11 @@ isOneToOne: false
 "engine_contact_matches":
 { Args: { "p_client_id": number,"p_contact_id": number,"p_filter": Json }; Returns: boolean
                            },
+"engine_due_alerts":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "alert_client_id": number,"client_id": number,"problems": number,"workflow_id": number,"workflow_name": string
+            }[]
+                           },
 "engine_event_add":
 { Args: { "p_client_id": number,"p_contact_id": number,"p_external_id": string,"p_kind": string,"p_payload": Json,"p_source": string,"p_subject_id": number,"p_subject_type": string }; Returns: number
                            },
@@ -1947,6 +1964,9 @@ isOneToOne: false
                            },
 "engine_next_fire":
 { Args: { "p_after": string,"p_client_id": number,"p_params": Json,"p_tz": string }; Returns: string
+                           },
+"engine_owners_and_admins":
+{ Args: { "p_client_id": number }; Returns: string[]
                            },
 "engine_pick_owner":
 { Args: { "p_client_id": number,"p_rotation_key": string,"p_users": (string)[],"p_weights": (number)[] }; Returns: string

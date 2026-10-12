@@ -48,7 +48,7 @@ const deletedWords = (iso: string, timeZone: string) =>
 // its agency is a demo (sends are recorded, never made).
 export async function clientFacts(supabase: Supabase, clientId: number) {
   const [client, location, settings, connections, endpoints] = await Promise.all([
-    supabase.from("clients").select("name, timezone, booking_url, review_url, agencies(is_demo)").eq("id", clientId).maybeSingle(),
+    supabase.from("clients").select("name, timezone, booking_url, review_url, agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).maybeSingle(),
     supabase.from("locations").select("phone, address").eq("client_id", clientId).order("id").limit(1).maybeSingle(),
     supabase.from("messaging_settings").select("email_provider, sms_provider, a2p_status").eq("client_id", clientId).maybeSingle(),
     supabase.from("connections").select("provider, status").eq("client_id", clientId),

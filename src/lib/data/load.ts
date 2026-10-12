@@ -77,11 +77,12 @@ export const getClientPowers = cache(async (clientId: number): Promise<{ admin: 
 
 // The clients the user can see, by name. One query per request, shared by the app shell's sidebar and the client list. The raw result is
 // returned so that each caller decides what a failure means: the list shows the error page, the sidebar goes on with no clients.
-// `agencies(is_demo)` rides along (a to-one embed, filtered by the agencies select policy) so the shell can label a demo workspace
+// `agencies(is_demo)` rides along (a to-one embed, filtered by the agencies select policy; named by its foreign key, as agencies.alert_client_id
+// is a second link between the two tables, engine Task 21) so the shell can label a demo workspace
 // without a query of its own; see toSidebarClients and showDemoBadge in src/lib/shell.ts.
 export const getClients = cache(async () => {
   const supabase = await createServerSupabase();
-  return supabase.from("clients").select("id, name, timezone, pack_key, pack_version, status, agencies(is_demo)").order("name");
+  return supabase.from("clients").select("id, name, timezone, pack_key, pack_version, status, agencies!clients_agency_id_fkey(is_demo)").order("name");
 });
 
 // Pack names for the sidebar, newest version first (so the first name seen for a key is the current one).

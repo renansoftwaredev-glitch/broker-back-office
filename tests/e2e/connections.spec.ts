@@ -220,7 +220,7 @@ test.describe.serial("connections", () => {
         access_type: "offline",
         prompt: "consent",
         include_granted_scopes: "true",
-        scope: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events",
+        scope: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events openid email",
         redirect_uri: `${APP_URL}/api/oauth/google/callback`,
       });
       expect(google.tokenRequests.map((r) => r.grant_type)).toEqual(["authorization_code"]);

@@ -63,7 +63,7 @@ async function readVersion(db: ScopedDb, id: number): Promise<Version | null> {
 async function readClient(admin: SupabaseClient<Database>, db: ScopedDb, clientId: number): Promise<ClientFacts & { demo: boolean }> {
   // clients has no client_id column for scopedDb to filter on: this reads the run's own client by its id, and nothing else
   const [client, location, settings] = await Promise.all([
-    admin.from("clients").select("name, timezone, booking_url, review_url, pack_key, agencies(is_demo)").eq("id", clientId).single(),
+    admin.from("clients").select("name, timezone, booking_url, review_url, pack_key, agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).single(),
     db.select("locations", "phone, address").order("id").limit(1).maybeSingle(),
     db.select("messaging_settings", "*").maybeSingle(),
   ]);

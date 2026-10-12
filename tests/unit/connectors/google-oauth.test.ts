@@ -67,14 +67,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("the auth URL asks for offline access, consent, the chosen scopes and the state", () => {
+test("the auth URL asks for offline access, consent, the chosen scopes (with openid email, EN96) and the state", () => {
   const url = new URL(googleAuthUrl(STATE, [GOOGLE_SCOPES.gmail, GOOGLE_SCOPES.calendar]));
   expect(url.origin + url.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
   expect(Object.fromEntries(url.searchParams)).toEqual({
     client_id: CLIENT_ID,
     redirect_uri: "https://app.example.test/api/oauth/google/callback", // appUrl, EF14
     response_type: "code",
-    scope: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events",
+    // EN96 (Task 21): openid email, so the token answer names the Google account (gmail.send cannot read it later)
+    scope: "https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events openid email",
     access_type: "offline",
     prompt: "consent",
     include_granted_scopes: "true",
@@ -161,6 +162,24 @@ test.each([
 });
 
 describe("exchangeGoogleCode", () => {
+  // An ID token as Google's token endpoint returns it with openid email: header.claims.signature, base64url.
+  const idToken = (claims: Record<string, unknown>) =>
+    ["e30", Buffer.from(JSON.stringify(claims)).toString("base64url"), "c2lnbmF0dXJl"].join(".");
+
+  test("returns the account's verified address from the ID token (EN96), and nothing for an unverified one", async () => {
+    for (const [claims, email] of [
+      [{ email: "owner@client.example.test", email_verified: true, sub: "1" }, "owner@client.example.test"],
+      [{ email: "owner@client.example.test", email_verified: false }, null],
+      [{ email: "not an address", email_verified: true }, null],
+      [{ sub: "1" }, null],
+    ] as const) {
+      tokenEndpoint(200, { access_token: "ya29.x", refresh_token: REFRESH, scope: GOOGLE_SCOPES.gmail, id_token: idToken(claims), token_type: "Bearer" });
+      expect((await exchangeGoogleCode("4/code", "https://app.example.test/api/oauth/google/callback")).email).toBe(email);
+    }
+    tokenEndpoint(200, { access_token: "ya29.x", refresh_token: REFRESH, scope: GOOGLE_SCOPES.gmail, id_token: "not-a-token", token_type: "Bearer" });
+    expect((await exchangeGoogleCode("4/code", "https://app.example.test/api/oauth/google/callback")).email).toBeNull();
+  });
+
   test("posts Google's form and returns the refresh token and the scopes granted", async () => {
     tokenEndpoint(200, {
       access_token: "ya29.x",
@@ -172,6 +191,7 @@ describe("exchangeGoogleCode", () => {
     expect(await exchangeGoogleCode("4/code-from-google", "https://app.example.test/api/oauth/google/callback")).toEqual({
       refreshToken: REFRESH,
       scopes: [GOOGLE_SCOPES.calendar, GOOGLE_SCOPES.gmail],
+      email: null, // no ID token in this answer
     });
     expect(sent.map((s) => s.url)).toEqual(["https://oauth2.googleapis.com/token"]);
     expect(Object.fromEntries(sent[0]!.body)).toEqual({

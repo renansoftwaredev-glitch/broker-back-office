@@ -128,7 +128,7 @@ test("the callback stores the refresh token in Vault and marks the connection co
     client_id: CLIENT_ID,
     redirect_uri: `${APP}/api/oauth/google/callback`,
     response_type: "code",
-    scope: `${GOOGLE_SCOPES.gmail} ${GOOGLE_SCOPES.calendar}`,
+    scope: `${GOOGLE_SCOPES.gmail} ${GOOGLE_SCOPES.calendar} openid email`, // EN96: the account address comes with the token answer
     access_type: "offline",
     prompt: "consent",
     include_granted_scopes: "true",

@@ -112,6 +112,19 @@ export const REASON_TEXT: Record<string, string> = {
   GOOGLE_CODE_INVALID: "Google's sign-in answer had expired",
   GOOGLE_ADMIN_BLOCKED: "the client's Google Workspace admin blocked this app",
   EN004: "a demo client never connects to an outside account",
+  // email through Gmail and the public links (Task 21). Google's limits as Google states them (task-21-verify.md rows 8-9).
+  GMAIL_SCOPE_MISSING: "Google was connected without permission to send email: connect Google again and allow sending email",
+  GOOGLE_EMAIL_MISSING: "the connected Google account's address is not known: connect Google again",
+  GMAIL_RATE_LIMIT: "Gmail asked to slow down",
+  GMAIL_DAILY_LIMIT:
+    "the Gmail account reached its daily sending limit (Google allows 500 emails a day from a personal Gmail account and 2,000 a day per Google Workspace user, shared with the person's own email), so it waits for the next day",
+  GMAIL_DOMAIN_POLICY: "the client's Google Workspace admin turned off Gmail for apps",
+  GMAIL_BAD_RECIPIENT: "Gmail refused the email address as invalid",
+  GMAIL_HTTP_403: "Gmail refused the email: the Google account does not allow it",
+  GMAIL_BAD_MESSAGE: "the email could not be made: check its subject and the contact's email address",
+  MESSAGE_TOO_LARGE: "the email is larger than 1 MB, the most this app sends",
+  LINK_SECRET_MISSING: "the app's key for signing links is not set up yet",
+  APP_URL_MISSING: "the app's web address is not set up yet",
   BAD_SIGNATURE: "the webhook's signature did not match",
   MISSING_HEADERS: "the webhook came without its signature",
   // publish checks (Task 2), should a version that breaks one ever run

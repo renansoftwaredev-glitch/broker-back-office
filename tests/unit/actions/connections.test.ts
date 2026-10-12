@@ -345,7 +345,7 @@ describe("startGoogleConnect", () => {
     const url = new URL(navigation.to!);
     expect(url.origin + url.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
     expect(url.searchParams.get("state")).toBe(`7.${STATE}`);
-    expect(url.searchParams.get("scope")).toBe("https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events");
+    expect(url.searchParams.get("scope")).toBe("https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events openid email");
     expect(url.searchParams.get("redirect_uri")).toBe("http://localhost:3100/api/oauth/google/callback");
     expect(url.searchParams.get("client_id")).toBe("unit-google-client");
   });

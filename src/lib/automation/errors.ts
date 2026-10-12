@@ -30,7 +30,18 @@ export type FailureClass = "permanent" | "auth" | "rate_limit" | "transient" | "
 
 // Codes that never succeed on a retry, whatever the status. Tasks add theirs. A webhook's 401 or 403 is the receiver refusing it: there is
 // no connection of ours to renew, so it takes the step's on_fail at once (Task 12).
-export const PERMANENT_CODES = new Set(["TWILIO_21610", "WEBHOOK_HTTP_401", "WEBHOOK_HTTP_403"]);
+export const PERMANENT_CODES = new Set([
+  "TWILIO_21610",
+  "WEBHOOK_HTTP_401",
+  "WEBHOOK_HTTP_403",
+  // Gmail (Task 21): an admin turned Gmail apps off, a refused address, a message we would not build or that is over our cap, and any
+  // other 403 (a permission problem the owner must fix; verify row 31). The connection itself is not invalid, so none of these is "auth".
+  "GMAIL_DOMAIN_POLICY",
+  "GMAIL_BAD_RECIPIENT",
+  "GMAIL_BAD_MESSAGE",
+  "GMAIL_HTTP_403",
+  "MESSAGE_TOO_LARGE",
+]);
 
 // [A] spec 4.5 and 5. Full jitter below each rung; the whole ladder stays inside RETRY_TOTAL_MS.
 export const RETRY_LADDER_MS = [60_000, 300_000, 1_800_000, 7_200_000, 28_800_000, 86_400_000];

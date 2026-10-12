@@ -47,7 +47,7 @@ export async function sendProposal(input: {
     const { data, supabase } = await begin(sendInput, input);
     const { data: row, error } = await supabase
       .from("proposals")
-      .select("id, client_id, opportunity_id, draft, link_token_hash, link_revoked_at, clients(agency_id, timezone, agencies(name))")
+      .select("id, client_id, opportunity_id, draft, link_token_hash, link_revoked_at, clients(agency_id, timezone, agencies!clients_agency_id_fkey(name))")
       .eq("id", data.proposal_id)
       .maybeSingle();
     if (error) throw dbFailure(error, "load the proposal");

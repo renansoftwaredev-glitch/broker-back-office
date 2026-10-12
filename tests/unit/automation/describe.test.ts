@@ -37,6 +37,8 @@ const NOT_REASONS: Record<string, string> = {
   SENTENCE_EMPTY: "a describe-it refusal: its message is shown as it is, and no run ever logs it",
   SENTENCE_TOO_LONG: "as above",
   DESCRIBE_UNAVAILABLE: "as above",
+  CR007: "a member's refusal, worded by CODE_MESSAGES (agency_set_alert_client, Task 21); no run meets it",
+  EN005: "a member's refusal, worded by CODE_MESSAGES (a consent after a link unsubscribe, Task 21); the engine writes no member consent",
   TEMPLATE_REFUSED: "a log code: the template gallery left out a stored template today's checks refuse (Task 80); never shown, never stored",
 };
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES

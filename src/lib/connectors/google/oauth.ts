@@ -16,7 +16,7 @@ const TOKENS = "https://oauth2.googleapis.com";
 export const GOOGLE_CALLBACK_PATH = "/api/oauth/google/callback";
 
 // GOOGLE_BASE_URL (tests and the e2e run only): every Google address on that one host, with Google's own paths after it.
-function googleUrl(origin: string, path: string): string {
+export function googleUrl(origin: string, path: string): string {
   const base = process.env.GOOGLE_BASE_URL?.trim().replace(/\/+$/, "");
   return `${base || origin}${path}`;
 }
@@ -44,7 +44,8 @@ export function googleAuthUrl(state: string, scopes: string[]): string {
     client_id: id,
     redirect_uri: googleRedirectUri(),
     response_type: "code",
-    scope: scopes.join(" "),
+    // EN96: "openid email" (not sensitive) so the token answer names the account; gmail.send cannot read it later
+    scope: [...scopes, "openid", "email"].join(" "),
     access_type: "offline",
     prompt: "consent",
     include_granted_scopes: "true",
@@ -68,7 +69,19 @@ const tokenAnswer = z.object({
   access_token: z.string().min(1),
   refresh_token: z.string().min(1).optional(),
   scope: z.string().optional(),
+  id_token: z.string().optional(),
 });
+
+// The Google account's address from the ID token of a token answer (EN96). The answer came straight from Google's token endpoint over
+// TLS, so its signature is not checked again (OpenID Connect Core 3.1.3.7); only a verified address counts. Nothing of the token is kept.
+function accountEmail(idToken: string | undefined): string | null {
+  try {
+    const claims = JSON.parse(Buffer.from(idToken?.split(".")[1] ?? "", "base64url").toString("utf8")) as { email?: unknown; email_verified?: unknown };
+    return typeof claims.email === "string" && claims.email_verified === true && /^[^\s@]+@[^\s@]+$/.test(claims.email) ? claims.email : null;
+  } catch {
+    return null;
+  }
+}
 
 // Google's error codes that are not "try again later": invalid_grant (a revoked or expired refresh token, a used or wrong code) and the
 // app's own client being refused.
@@ -98,11 +111,12 @@ async function tokenCall(form: Record<string, string>, invalidGrant: string) {
 /**
  * The callback's exchange of Google's one-time code for the client's refresh token and the scopes Google granted. Google promises a
  * refresh token only "the first time" (verify row 4c), so an answer without one is GOOGLE_NO_REFRESH_TOKEN and nothing is kept (EN87).
+ * `email`: the account's verified address from the ID token (EN96), or null; it becomes the From of every Gmail send.
  */
-export async function exchangeGoogleCode(code: string, redirectUri: string): Promise<{ refreshToken: string; scopes: string[] }> {
+export async function exchangeGoogleCode(code: string, redirectUri: string): Promise<{ refreshToken: string; scopes: string[]; email: string | null }> {
   const answer = await tokenCall({ grant_type: "authorization_code", code, redirect_uri: redirectUri }, "GOOGLE_CODE_INVALID");
   if (!answer.refresh_token) throw new ProviderError("GOOGLE_NO_REFRESH_TOKEN", null, true, null);
-  return { refreshToken: answer.refresh_token, scopes: (answer.scope ?? "").split(" ").filter(Boolean) };
+  return { refreshToken: answer.refresh_token, scopes: (answer.scope ?? "").split(" ").filter(Boolean), email: accountEmail(answer.id_token) };
 }
 
 // One access token per tick: the engine gives each step its own ScopedDb for the tick, and nothing keeps the token after that handle is
