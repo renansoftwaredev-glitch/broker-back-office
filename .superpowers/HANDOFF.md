@@ -49,8 +49,12 @@ Read this first, then the engine ledger. Renan, the owner, is moving the build t
 
 The session then: starts Docker (if Docker Hub answers 429, pulls the image from `mirror.gcr.io/<path>` and tags it), `npm ci`, `npx supabase start`, writes a LOCAL-only `.env.local` from `npx supabase status`, `npx playwright install chromium`.
 
-## Delete client (side feature, Ruling EN100) — status
-Built on branch `feat/delete-client` (from live main 30ab6cc) in a second worktree; see `.superpowers/sdd/2026-10-09-automation-engine/delete-client-brief.md` and `delete-client-report.md`, and the ledger's last lines for its review state. Release steps (when reviewed): Renan runs `db push` from his Staging folder checked out at `origin/feat/delete-client`, then main is fast-forwarded to it, then Renan pushes his empty deploy commit; then the `client-purge` cron check from go-live.
+## Delete client (side feature, Rulings EN100–EN102) — CURRENT STEP at the move (2026-10-12 ~20:30 UTC)
+- Branch `feat/delete-client` on GitHub (from live main 30ab6cc). Built + pre-review fix (EN101 no member hard-delete, EN102 no late messages after Restore). Review: 1 Critical + 1 Important → **fix round 1 was running when the account ran out.**
+- Fix round 1 scope (ledger, last lines): C1 re-create `private.money_client_ids()` and `private.vault_client_ids()` from their newest bodies so a grant holder cannot reach a client in Deleted (+ pgTAP before/after Restore); I1 at Restore set aside already-stale deals' stale events; M1 42501 for non-members; M2 `vault_legal_hold_set` refuses a Deleted client's item; M4 Restore message mentions stopped bulk-add batches; M5 FULL gate (whole test:int + whole e2e + `npm run build`).
+- New session: `git fetch origin feat/delete-client`, make a separate worktree for it (e.g. `git worktree add ../delete-client origin/feat/delete-client -b feat/delete-client`), revert nothing (it is cut from main: main's 543xx ports), start ITS stack there, check `git log` for "fix round 1" commits; if missing, dispatch a fresh implementer with the scope above + delete-client-brief.md, delete-client-report.md, delete-client-review.md; then a scoped re-review.
+- Release (ask Renan first): push the branch; Renan runs `db push` from his Staging folder at `origin/feat/delete-client`; fast-forward main to it; Renan pushes his empty deploy commit (Vercel Hobby); check the `client-purge` cron (go-live note).
+- Deferred: M3 (purge leaves unreadable vault files in Storage). Carry → engine: later engine migrations copy client_ids_of / money_client_ids / vault_client_ids / engine functions from the delete-client migrations' bodies.
 
 ## Update Renan's PC (one PowerShell block)
 Open **PowerShell**, paste the whole block, press Enter. It only pulls from GitHub and copies notes; it never deletes your files, and it stops if a folder has unsaved changes.
