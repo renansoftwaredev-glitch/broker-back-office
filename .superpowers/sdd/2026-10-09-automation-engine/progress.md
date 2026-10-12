@@ -595,3 +595,4 @@ Carry → Task 22: Gmail-only scope or 401 failures must not mark the whole Goog
 Task 21: minor (deferred): M8 demo "Notify the team" makes no task; M9 AlertClientForm error not tied to its button (aria-describedby) and the form lives in google-connect.tsx; M10 engine_due_alerts re-scans every 30 s tick (consider every few minutes).
 Carry → main merges (EN103) and every branch merge: agencies.alert_client_id makes unnamed clients<->agencies PostgREST embeds ambiguous (PGRST201) — grep for them at each merge.
 Task 21: fix round 1 sent (resume implementer: I1, I2, M3, M4, M7).
+Session restart (2026-10-12): Docker Desktop had stopped; both stacks restarted. Task 21 fixer was stopped mid-round with uncommitted test edits (email_and_alerts.test.sql, connectors-gmail.test.ts, db.ts), no fix commits — resumed with the same findings.
