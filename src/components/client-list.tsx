@@ -230,7 +230,7 @@ function DeletedTable({ rows, say }: { rows: DeletedClient[]; say: Say }) {
     const result = await restoreClient({ id: row.id }).catch(unreachable);
     setBusy(false);
     if (!result.ok) return say(`${row.name} was not restored: ${result.error}`);
-    say(`Restored ${row.name}. Workflow runs it had under way stay paused: resume them from each workflow's runs.`, false, true);
+    say(`Restored ${row.name}. Workflow runs it had under way stay paused: resume them from each workflow's runs. Bulk adds that were waiting do not continue.`, false, true);
     router.refresh();
   }
 

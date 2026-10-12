@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(99);
+select plan(115);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -23,12 +23,15 @@ insert into auth.users (id) values
   ('11111111-1111-1111-1111-111111111111'),
   ('22222222-2222-2222-2222-222222222222'),
   ('44444444-4444-4444-4444-444444444444'),
-  ('55555555-5555-5555-5555-555555555555');
+  ('55555555-5555-5555-5555-555555555555'),
+  ('66666666-6666-6666-6666-666666666666'),
+  ('77777777-7777-7777-7777-777777777777');
 insert into agencies (name) values ('agency-1'), ('agency-2');
 insert into agency_members (agency_id, user_id, role)
   select a.id, v.u::uuid, v.r from agencies a
   join (values ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'), ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'),
-               ('agency-1', '55555555-5555-5555-5555-555555555555', 'admin'), ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r)
+               ('agency-1', '55555555-5555-5555-5555-555555555555', 'admin'), ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner'),
+               ('agency-1', '66666666-6666-6666-6666-666666666666', 'staff'), ('agency-1', '77777777-7777-7777-7777-777777777777', 'staff')) v (n, u, r)
     on v.n = a.name;
 insert into clients (agency_id, name, pack_key, pack_version, status, timezone, created_at)
   select a.id, v.c, v.pack, case when v.pack is not null then 1 end, v.status, 'America/Chicago', now() - interval '1 day'
@@ -39,6 +42,13 @@ insert into clients (agency_id, name, pack_key, pack_version, status, timezone, 
     on v.n = a.name;
 insert into client_assignments (agency_id, client_id, user_id)
   select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name in ('Acme Plumbing', 'Bayside');
+-- fix round 1 (C1): G holds the money grant on A, V the vault grant
+insert into client_assignments (agency_id, client_id, user_id)
+  select c.agency_id, c.id, u.u::uuid from clients c, (values ('66666666-6666-6666-6666-666666666666'), ('77777777-7777-7777-7777-777777777777')) u (u)
+  where c.name = 'Acme Plumbing';
+insert into client_grants (client_id, user_id, kind)
+  select c.id, g.u::uuid, g.k from clients c, (values ('66666666-6666-6666-6666-666666666666', 'money'), ('77777777-7777-7777-7777-777777777777', 'vault')) g (u, k)
+  where c.name = 'Acme Plumbing';
 
 -- A's records: a contact, a deal, a proposal with a live link, a due run of an enabled workflow, a due daily schedule, a queued event,
 -- a Google connection whose poll is due, a GHL connection with a queued sync job, and an inbound webhook.
@@ -53,6 +63,15 @@ insert into proposals (client_id, opportunity_id, link_token_hash, link_expires_
   select client_id, id, sha256(convert_to('Tok' || repeat('x', 40), 'UTF8')), now() + interval '7 days' from opportunities;
 insert into proposal_versions (proposal_id, client_id, version, content, valid_until)
   select id, client_id, 1, '{"v": 1}', current_date + 7 from proposals;
+-- fix round 1: a second deal (I1), a fee line on Ana's deal (C1), a stored value with its secret and a stored document (C1, M2)
+insert into opportunities (client_id, pipeline_id, stage_id, name, contact_id)
+  select s.client_id, s.pipeline_id, s.id, 'Bea deal', (select id from contacts where first_name = 'Bea') from pipeline_stages s;
+insert into deal_fees (client_id, opportunity_id, base_cents) select client_id, id, 100000 from opportunities where name = 'Ana deal';
+insert into vault_values (client_id, contact_id, kind, last4, received_on) select client_id, id, 'ssn', '6789', '2026-10-01' from contacts where first_name = 'Ana';
+insert into private.vault_secrets (client_id, value_id, wrapped_key, ciphertext, kek_version) select client_id, id, '\x00', '\x01', 'v1' from vault_values;
+insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select client_id, 'tax_return', 'tax-return-1.pdf', 'application/pdf', 10, 'stored', 'staff', client_id || '/' || gen_random_uuid()
+  from contacts where first_name = 'Ana';
 
 create function pg_temp.wf(p_name text, p_triggers jsonb, p_subject text default 'contact') returns bigint
 language plpgsql as $$
@@ -70,6 +89,22 @@ begin
   return v_w;
 end $$;
 create function pg_temp.state(p_run bigint) returns text language sql as $$ select status || ':' || coalesce(error_code, '') from enrollments where id = p_run $$;
+-- a member just past MFA (the vault opens only within 5 minutes of a TOTP check)
+create function pg_temp.as_fresh(p_user uuid) returns void language plpgsql as $$
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', 'aal2',
+    'amr', json_build_array(json_build_object('method', 'totp', 'timestamp', extract(epoch from now())::bigint)))::text, true);
+  perform set_config('role', 'authenticated', true);
+end $$;
+-- a deal's stage clock moved back (the keep-trigger holds it; off for this one statement, as Fixture.ageDeal does), starting nothing
+create function pg_temp.age(p_deal bigint, p_days int) returns void language plpgsql as $$
+begin
+  perform set_config('engine.bulk', 'on', true);
+  alter table public.opportunities disable trigger stage_entered_at;
+  update public.opportunities set stage_entered_at = now() - make_interval(days => p_days) where id = p_deal;
+  alter table public.opportunities enable trigger stage_entered_at;
+  perform set_config('engine.bulk', 'off', true);
+end $$;
 create function pg_temp.as(p_user uuid, p_aal text) returns void language plpgsql as $$
 begin
   perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', p_aal)::text, true);
@@ -91,6 +126,12 @@ select
   (select id from contacts where first_name = 'Bea') as bea,
   pg_temp.wf('Manual', '[{"id": "t_manual01", "kind": "manual", "params": {}}]') as wm,
   pg_temp.wf('Daily', '[{"id": "t_daily01", "kind": "schedule", "params": {"daily_at": "07:00"}}]', 'client') as wd,
+  pg_temp.wf('Stale', '[{"id": "t_stale001", "kind": "opportunity.stale", "params": {"days": 7}}]', 'opportunity') as ws,
+  (select id from opportunities where name = 'Ana deal') as ana_deal,
+  (select id from opportunities where name = 'Bea deal') as bea_deal,
+  (select id from deal_fees) as fee,
+  (select id from vault_values) as val,
+  (select id from vault_documents where client_id = (select id from clients where name = 'Acme Plumbing')) as doc,
   'Tok' || repeat('x', 40) as token,
   'AcmeHook0123456789abcdef'::text as hook;
 alter table fx add column run bigint, add column event bigint, add column job bigint, add column conn bigint, add column s_member bigint,
@@ -150,6 +191,14 @@ select is((select schedule || ' ' || command from cron.job where jobname = 'clie
   'the purge runs nightly at 03:41 UTC');
 select is((select count(*) from cron.job where jobname = 'client-purge'), 1::bigint, 'and is scheduled once');
 
+-- ---------------------------------------------------------------- grant holders before the delete (fix round 1, C1)
+
+do $$ begin perform pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2'); end $$;
+select is((select count(*) from deal_fees where client_id = (select a from fx)), 1::bigint, 'G, with the money grant, reads A''s fee line');
+do $$ begin perform pg_temp.as_fresh('77777777-7777-7777-7777-777777777777'); end $$;
+select is((select vault_open('value', (select val from fx), 'review', null) ->> 'ok'), 'true', 'V, with the vault grant, opens A''s stored value');
+reset role;
+
 -- ---------------------------------------------------------------- who may delete
 
 do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
@@ -157,8 +206,9 @@ select throws_ok($$select client_delete((select a from fx), 'Acme Plumbing')$$, 
 do $$ begin perform pg_temp.as('55555555-5555-5555-5555-555555555555', 'aal2'); end $$;
 select throws_ok($$select client_delete((select a from fx), 'Acme Plumbing')$$, 'CR007', null, 'nor can an admin');
 do $$ begin perform pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2'); end $$;
-select throws_ok($$select client_delete((select a from fx), 'Acme Plumbing')$$, 'CR007', null, 'nor the owner of another agency');
-select throws_ok($$select client_delete(999999999, 'Acme Plumbing')$$, 'CR007', null, 'a client that does not exist is refused alike');
+-- fix round 1 (M1): someone outside the client's agency, or a client that does not exist, gets the not-found refusal (42501)
+select throws_ok($$select client_delete((select a from fx), 'Acme Plumbing')$$, '42501', null, 'the owner of another agency is refused as for a client out of reach');
+select throws_ok($$select client_delete(999999999, 'Acme Plumbing')$$, '42501', null, 'a client that does not exist is refused alike');
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal1'); end $$;
 select throws_ok($$select client_delete((select a from fx), 'Acme Plumbing')$$, '42501', null, 'an owner without MFA cannot delete');
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
@@ -212,6 +262,17 @@ select is((select array_agg(id order by id) from clients), (select array[b] from
 select is((select count(*) from contacts), 0::bigint, 'and none of A''s contacts');
 do $$ begin perform pg_temp.as('55555555-5555-5555-5555-555555555555', 'aal2'); end $$;
 select is((select count(*) from clients where id = (select a from fx)), 0::bigint, 'the admin does not see A either');
+-- fix round 1 (C1): nor do the grant holders reach A's money or its vault
+do $$ begin perform pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2'); end $$;
+select is((select count(*) from deal_fees where client_id = (select a from fx)), 0::bigint, 'G no longer reads A''s fee line');
+select throws_ok($$select fee_update((select fee from fx), 1000, 'to_invoice', null, null, null, null)$$, '42501', null, 'nor changes it');
+select is((select row(admin, money, vault)::text from client_powers((select a from fx))), '(f,f,f)', 'and holds no power on A');
+do $$ begin perform pg_temp.as_fresh('77777777-7777-7777-7777-777777777777'); end $$;
+select is((select vault_open('value', (select val from fx), 'review', null) ->> 'code'), 'NO_ACCESS', 'V cannot open A''s stored value');
+-- fix round 1 (M2): nor can the owner change a legal hold on an item of a client in Deleted
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select throws_ok($$select vault_legal_hold_set('document', (select doc from fx), true)$$, '42501', null,
+  'the owner cannot set a legal hold on A''s document while A is in Deleted');
 reset role;
 select is((select count(*) from private.client_ids_of('44444444-4444-4444-4444-444444444444') x where x = (select a from fx)), 0::bigint,
   'client_ids_of leaves A out for its assigned staff');
@@ -256,6 +317,8 @@ select is((select processed_at is not null and error_code = 'CLIENT_DELETED' fro
   'the event queued before the delete is set aside');
 
 -- ---------------------------------------------------------------- service-role paths skip a client in Deleted
+-- fix round 1 (I1): Ana's deal goes stale while A is in Deleted (no event: the stage clock is moved by hand)
+select pg_temp.age((select ana_deal from fx), 10);
 -- stragglers: a run and an event that reach A after its delete (written by something that committed as the delete did)
 insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, node_id, status, next_run_at)
   select f.a, f.wm, w.current_version_id, f.bea, 'contact', f.bea, 'n_first1', 'active', now() - interval '1 minute'
@@ -295,7 +358,7 @@ select throws_ok($$select client_restore((select a from fx))$$, 'CR007', null, '
 do $$ begin perform pg_temp.as('55555555-5555-5555-5555-555555555555', 'aal2'); end $$;
 select throws_ok($$select client_restore((select a from fx))$$, 'CR007', null, 'nor an admin');
 do $$ begin perform pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2'); end $$;
-select throws_ok($$select client_restore((select a from fx))$$, 'CR007', null, 'nor another agency''s owner');
+select throws_ok($$select client_restore((select a from fx))$$, '42501', null, 'nor another agency''s owner (refused as out of reach, M1)');
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal1'); end $$;
 select throws_ok($$select client_restore((select a from fx))$$, '42501', null, 'nor an owner without MFA');
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
@@ -341,6 +404,24 @@ reset role;
 set local role service_role;
 select is((select array_agg(c.id) from engine_claim(25) c where c.client_id = (select a from fx)), (select array[run] from fx), 'and only that run is claimed');
 reset role;
+-- fix round 1 (C1, M2): the grant holders reach A's money and vault again, and the owner its legal holds
+do $$ begin perform pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2'); end $$;
+select is((select count(*) from deal_fees where client_id = (select a from fx)), 1::bigint, 'after the restore G reads A''s fee line again');
+select lives_ok($$select fee_update((select fee from fx), 1000, 'to_invoice', null, null, null, null)$$, 'and changes it');
+select is((select row(admin, money, vault)::text from client_powers((select a from fx))), '(f,t,f)', 'G holds the money power again');
+do $$ begin perform pg_temp.as_fresh('77777777-7777-7777-7777-777777777777'); end $$;
+select is((select vault_open('value', (select val from fx), 'review', null) ->> 'ok'), 'true', 'V opens A''s stored value again');
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select lives_ok($$select vault_legal_hold_set('document', (select doc from fx), true)$$, 'the owner sets a legal hold on A''s document again');
+select lives_ok($$select vault_legal_hold_set('document', (select doc from fx), false)$$, 'and lifts it');
+reset role;
+-- fix round 1 (I1): a deal that went stale while A was in Deleted starts nothing after the restore; one that goes stale afterwards does
+select is(private.stale_deal_sweep(), 0, 'the hourly sweep adds no event for the deal that went stale while A was in Deleted');
+select is((select processed_at is not null and error_code = 'CLIENT_DELETED' from private.automation_events
+           where client_id = (select a from fx) and external_id like 'stale:' || (select ana_deal from fx) || ':%'), true,
+  'the restore recorded its stale event as set aside');
+select pg_temp.age((select bea_deal from fx), 10);
+select is(private.stale_deal_sweep(), 1, 'a deal that goes stale after the restore fires');
 
 -- ---------------------------------------------------------------- the purge, 30 days after a delete
 
