@@ -326,7 +326,8 @@ test("an invalid connection holds steps; reconnecting resumes them", async () =>
   await tick({ providers: { email: sender } });
   const held = await runOf(workflowId);
   expect([held.status, held.error_code, (held.wait as { provider?: string }).provider]).toEqual(["active", "CONNECTION_INVALID", "google"]);
-  expect(ok(await admin.from("connections").select("status, last_error_code").eq("client_id", c.id).single(), "read the connection")).toEqual({ status: "invalid", last_error_code: "GMAIL_HTTP_401" });
+  // Gmail refusing the token takes Gmail's permission away and leaves the connection on, so Calendar goes on (carry 8b, Task 22)
+  expect(ok(await admin.from("connections").select("status, last_error_code").eq("client_id", c.id).single(), "read the connection")).toEqual({ status: "connected", last_error_code: "GMAIL_HTTP_401" });
   expect(mail.sent).toHaveLength(0);
 
   revoked = false;
@@ -730,7 +731,8 @@ test("a date already passed skips the next step; a wait past its limit ends the 
 
 test("steps the engine cannot run yet, or a version it cannot read, fail closed", async () => {
   const c = await client("Not built");
-  const record = await publishWorkflow(fx, c, flow([created], [{ id: "n_wait01", type: "wait", wait: { kind: "record", field: "appointment.starts_at", offset_minutes: -60 }, max_days: 90 }]));
+  // an invoice's due date (Task 24; the appointment's start is read since Task 22)
+  const record = await publishWorkflow(fx, c, flow([created], [{ id: "n_wait01", type: "wait", wait: { kind: "record", field: "invoice.due_on", offset_minutes: -60 }, max_days: 90 }]));
   const approval = await publishWorkflow(fx, c, flow([created], [{ id: "n_ok000001", type: "approval", approver: { role: "owner_or_admin" }, reviews: [], timeout_hours: 24, on_timeout: [] }]));
   const unknownGoal = await publishWorkflow(fx, c, flow([created], [tag("n_tag0001", "x")], { goals: [{ on: "not.an.event", then: { exit: true } }] }));
   await contact(c.id);
