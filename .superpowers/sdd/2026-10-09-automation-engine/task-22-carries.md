@@ -20,3 +20,5 @@ Apply every item. Exact values stay in task-22-brief.md; Google's facts in task-
 14. **410**: a 410 with reason `fullSyncRequired` clears `poll_cursor` and the next poll does a full sync (records without trigger events, like item 4's restore sync, so a resync does not re-fire "Appointment booked" for old events); one sync token per calendar (primary only in this task).
 15. **Rate limits**: 403 `rateLimitExceeded`/`userRateLimitExceeded`, 429 and 5xx → retryable with the engine's existing backoff (plus jitter if the shared helper has it); 403 `quotaExceeded` → not retried, the poll waits for its next slot. Spread polls: `next_poll_at = now() + 5 min [A] + random 0–60 s`.
 16. **Scope class** (NOT FOUND): `calendar.events` is treated as sensitive (Google app verification before clients); already on Renan's list ("Google Cloud production project + verification"). No narrower scope in this task.
+
+8b. Gmail-only failures (Task 21 review M5): a Gmail scope or 401 failure must not mark the whole Google connection invalid so that Calendar stops; make scope-level failures scoped (mark only the missing capability), and a Calendar failure likewise must not stop Gmail.
