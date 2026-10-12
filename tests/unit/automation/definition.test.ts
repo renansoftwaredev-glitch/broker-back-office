@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { actionSpec } from "@/lib/automation/catalog";
 import {
+  fitSubject,
   findNode,
   firstNodeId,
   GOAL_EVENTS,
@@ -11,6 +12,7 @@ import {
   nextNodeId,
   parseDefinition,
   walkNodes,
+  type WorkflowDefinition,
 } from "@/lib/automation/definition";
 
 let seq = 0;
@@ -707,3 +709,30 @@ function nested(levels: number): unknown[] {
   for (let i = 0; i < levels; i++) inner = [ifElse(nid(), [branch(inner)])];
   return inner;
 }
+
+// Ruling EN110 (Task 22 fix round 3): "Who it runs for" follows the triggers. When every trigger is an appointment's, a contact workflow
+// becomes an appointment workflow, so a wait after the visit reads that visit; a person's own pick of Contact afterwards sticks.
+describe("fitSubject", () => {
+  const draft = (kinds: string[], subject: WorkflowDefinition["settings"]["subject"] = "contact"): WorkflowDefinition => ({
+    schema: 1,
+    triggers: kinds.map((kind, i) => ({ id: `t_trig000${i}`, kind, params: {} })),
+    settings: { subject, reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
+    goals: [],
+    nodes: [],
+  });
+
+  test("a new workflow started by Appointment completed runs for appointments", () => {
+    expect(fitSubject(draft(["appointment.completed"]), draft([])).settings.subject).toBe("appointment");
+    expect(fitSubject(draft(["appointment.booked", "appointment.no_show"]), draft(["contact.created"])).settings.subject).toBe("appointment");
+  });
+
+  test("mixed triggers leave it as it is", () => {
+    expect(fitSubject(draft(["appointment.booked", "contact.created"]), draft(["appointment.booked"])).settings.subject).toBe("contact");
+    // a schedule still makes it the whole business
+    expect(fitSubject(draft(["schedule"]), draft([])).settings.subject).toBe("client");
+  });
+
+  test("a person's own pick of Contact survives a later trigger change", () => {
+    expect(fitSubject(draft(["appointment.booked", "appointment.changed"]), draft(["appointment.booked"])).settings.subject).toBe("contact");
+  });
+});

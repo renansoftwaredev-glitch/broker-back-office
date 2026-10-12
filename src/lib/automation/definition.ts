@@ -365,6 +365,22 @@ function strictErrors(def: WorkflowDefinition): PublishError[] {
 // `draft` checks structure only (node types, ids, nesting, the else list, 1 to 10 triggers with unique ids), so a half-filled step can be
 // saved. `strict` also checks the limits, that every kind is registered with params its schema accepts, and at most one schedule.
 // The returned definition has defaults filled in; a step's `params` stay exactly as given.
+// When the triggers allow only some kinds of record, "Who it runs for" follows them (a schedule runs for the whole business). Ruling EN110
+// (Task 22): when the triggers become all appointment triggers, a contact workflow becomes an appointment workflow, so a wait around the
+// visit reads that visit. Only on that change: a person who then picks Contact keeps it through later trigger edits.
+const allAppointments = (def: Pick<WorkflowDefinition, "triggers">) => def.triggers.length > 0 && def.triggers.every((t) => t.kind.startsWith("appointment."));
+export function fitSubject(next: WorkflowDefinition, previous?: Pick<WorkflowDefinition, "triggers">): WorkflowDefinition {
+  if (next.settings.subject === "contact" && allAppointments(next) && !(previous && allAppointments(previous))) {
+    return { ...next, settings: { ...next.settings, subject: "appointment" } };
+  }
+  const lists = next.triggers.flatMap((trigger) => {
+    const spec = triggerSpec(trigger.kind);
+    return spec ? [spec.subjects] : [];
+  });
+  const shared = SUBJECT_TYPES.filter((subject) => lists.every((subjects) => subjects.includes(subject)));
+  return lists.length && shared.length && !shared.includes(next.settings.subject) ? { ...next, settings: { ...next.settings, subject: shared[0]! } } : next;
+}
+
 export function parseDefinition(raw: unknown, mode: "draft" | "strict"): { ok: true; def: WorkflowDefinition } | { ok: false; errors: PublishError[] } {
   try {
     // The per-parse error map is consulted only for an issue the schema gave no message of its own, so it marks zod's wording.

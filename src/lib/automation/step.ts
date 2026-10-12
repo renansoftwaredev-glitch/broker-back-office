@@ -454,7 +454,8 @@ async function runRecordWait(ctx: StepContext, node: WaitNode, w: Extract<WaitNo
   if (!early && until <= set) return void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) }));
   // moved later since the wait was set, or woken early: it waits for the time the appointment gives now
   if (until - ctx.now > node.max_days * DAY) return void (await stop(ctx, "exited", "WAIT_MAX"));
-  if (early && until <= ctx.now) return passed(ctx, node); // re-review N2: as on arrival
+  // re-review N2: moved earlier into the past, as on arrival (if_passed); fix round 3: its own time just came, so it goes on
+  if (early && until <= ctx.now) return until < set ? passed(ctx, node) : void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) }));
   await arm(until === set);
 }
 

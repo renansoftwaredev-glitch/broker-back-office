@@ -531,6 +531,15 @@ describe("a time around the appointment", () => {
     expect(db.call("engine_stop")).toMatchObject({ p_status: "exited", p_reason: "WAIT_PASSED" });
   });
 
+  // Fix round 3: made due just before its time and claimed just after it, with the appointment where it was: the reminder still goes
+  test("claimed early by the database's clock but after its time by ours, an unchanged appointment goes on, whatever if_passed says", async () => {
+    const db = stub({}, null, null, appointment(NOW + DAY_MS - 30_000));
+    const exitIfPassed: WorkflowNode = { ...before(), if_passed: "exit" } as WorkflowNode;
+    await runStep(context(db.db, [exitIfPassed, after], { ...forAppointment, next_run_at: iso(NOW - 60_000), wait: { node: "n_wait0001", event: "appointment.changed", timeout_at: iso(NOW - 30_000), appointment: 9 } }));
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
+    expect(db.call("engine_stop")).toBeUndefined();
+  });
+
   test("at its time: an appointment unchanged (or moved earlier) goes on", async () => {
     for (const start of [NOW + DAY_MS, NOW + DAY_MS - 3_600_000]) {
       const db = stub({}, null, null, appointment(start, "confirmed"));

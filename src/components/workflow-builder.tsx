@@ -14,7 +14,7 @@ import { useAutoSave } from "@/components/use-auto-save";
 import { ConfirmDialog } from "@/components/workflow-list";
 import { moveRunsToCurrent, publishWorkflow, restoreWorkflowVersion, saveWorkflowDraft } from "@/lib/actions/workflows";
 import { listTriggers, triggerSpec } from "@/lib/automation/catalog";
-import { newTriggerId, parseDefinition, type WorkflowDefinition, type WorkflowNode, type WorkflowTrigger, walkNodes } from "@/lib/automation/definition";
+import { fitSubject, newTriggerId, parseDefinition, type WorkflowDefinition, type WorkflowNode, type WorkflowTrigger, walkNodes } from "@/lib/automation/definition";
 import { stepLabel } from "@/lib/automation/describe";
 import type { loadWorkflow } from "@/lib/automation/load";
 import { type DescribeNames, describeNames, SUBJECT_TYPES } from "@/lib/automation/registry";
@@ -29,16 +29,6 @@ const OFFLINE = "Could not reach the server. Check your connection and try again
 const SUBJECT_WORDS = { contact: "Contacts", opportunity: "Deals", invoice: "Invoices", appointment: "Appointments", client: "The whole business" } as const;
 const REENTRY_WORDS = { never: "Never", after_end: "After the last run ends", queue: "Queue one" } as const;
 const triggerCardId = (id: string) => `trigger-${id}`;
-
-// When the triggers allow only some kinds of record, "Who it runs for" follows them (a schedule runs for the whole business).
-function fitSubject(def: WorkflowDefinition): WorkflowDefinition {
-  const lists = def.triggers.flatMap((trigger) => {
-    const spec = triggerSpec(trigger.kind);
-    return spec ? [spec.subjects] : [];
-  });
-  const shared = SUBJECT_TYPES.filter((subject) => lists.every((subjects) => subjects.includes(subject)));
-  return lists.length && shared.length && !shared.includes(def.settings.subject) ? { ...def, settings: { ...def.settings, subject: shared[0]! } } : def;
-}
 
 export function WorkflowBuilder({ clientId, data }: { clientId: number; data: Data }) {
   const [parsed] = useState(() => parseDefinition(data.workflow.draft, "draft"));
@@ -133,7 +123,7 @@ function Editor({ clientId, data, initial }: { clientId: number; data: Data; ini
     },
   };
 
-  const setTriggers = (change: (triggers: WorkflowTrigger[]) => WorkflowTrigger[]) => setDef((current) => fitSubject({ ...current, triggers: change(current.triggers) }));
+  const setTriggers = (change: (triggers: WorkflowTrigger[]) => WorkflowTrigger[]) => setDef((current) => fitSubject({ ...current, triggers: change(current.triggers) }, current));
   const setSettings = (patch: Partial<WorkflowDefinition["settings"]>) => setDef((current) => ({ ...current, settings: { ...current.settings, ...patch } }));
 
   async function publish() {
