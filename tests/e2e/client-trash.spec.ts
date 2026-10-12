@@ -91,7 +91,7 @@ test.describe.serial("delete a client", () => {
     await axe(page);
 
     await deletedRow(page).getByRole("button", { name: `Restore ${CLIENT}` }).click(); // one click
-    await expect(page.getByText(`Restored ${CLIENT}.`, { exact: true })).toBeFocused();
+    await expect(page.getByText(`Restored ${CLIENT}. Workflow runs it had under way stay paused: resume them from each workflow's runs.`, { exact: true })).toBeFocused();
     await expect(deletedRow(page)).toHaveCount(0);
     await page.getByRole("navigation", { name: "Client views" }).getByRole("link", { name: "All", exact: true }).click();
     await expect(clientRow(page)).toHaveCount(1);
@@ -132,6 +132,6 @@ test.describe.serial("delete a client", () => {
     expect(await noSidewaysScroll()).toBe(true);
     await axe(page);
     await deletedRow(page).getByRole("button", { name: `Restore ${CLIENT}` }).click();
-    await expect(page.getByText(`Restored ${CLIENT}.`, { exact: true })).toBeFocused();
+    await expect(page.getByText(`Restored ${CLIENT}. Workflow runs it had under way stay paused: resume them from each workflow's runs.`, { exact: true })).toBeFocused();
   });
 });

@@ -217,7 +217,7 @@ function DeleteDialog({
 }
 
 // The clients in Deleted, newest first: when each was deleted and when it goes for good (or why it is kept); Restore brings one back with
-// one click. Restore keeps focus while it works (focusableWhenDisabled), so after a refusal focus is still on it; after a restore the row
+// one click (EN102: the runs the delete paused stay paused until the owner resumes them, which the sentence says). Restore keeps focus while it works (focusableWhenDisabled), so after a refusal focus is still on it; after a restore the row
 // goes, and focus moves to the sentence that says so.
 function DeletedTable({ rows, say }: { rows: DeletedClient[]; say: Say }) {
   const router = useRouter();
@@ -230,7 +230,7 @@ function DeletedTable({ rows, say }: { rows: DeletedClient[]; say: Say }) {
     const result = await restoreClient({ id: row.id }).catch(unreachable);
     setBusy(false);
     if (!result.ok) return say(`${row.name} was not restored: ${result.error}`);
-    say(`Restored ${row.name}.`, false, true);
+    say(`Restored ${row.name}. Workflow runs it had under way stay paused: resume them from each workflow's runs.`, false, true);
     router.refresh();
   }
 
