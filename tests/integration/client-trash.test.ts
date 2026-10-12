@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
-// Ruling EN100 against the local database: a client in Deleted is out of reach of the service-role paths too. The riskiest two run here
-// end to end: a webhook delivery (the route answers the same 404 as for an unknown address and saves nothing) and an engine tick (a lead
-// queued just before the delete starts nothing until the client is restored). The kick is mocked (it needs a Next.js request scope).
+// Ruling EN100 against the local database: a client in Deleted is out of reach of the service-role paths too. The riskiest run here end to
+// end: a webhook delivery (the route answers the same 404 as for an unknown address and saves nothing) and engine ticks. EN102: nothing
+// that waited reaches a customer late after a Restore: a lead queued before the delete starts nothing, a run waiting at the delete stays
+// paused until the owner resumes it, and a schedule that came due meanwhile does not fire at once. The kick is mocked (it needs a Next.js
+// request scope).
 vi.mock("@/lib/automation/kick", () => ({ kickEngine: vi.fn() }));
 
 import { POST } from "@/app/api/hooks/in/[publicId]/route";
@@ -12,7 +14,7 @@ import type { Json } from "@/lib/database.types";
 import { newLinkToken } from "@/lib/proposals/token";
 import { resolveDocumentLink } from "@/lib/vault/link";
 import { Fixture, localAdmin, type Member, ok } from "./db";
-import { publishWorkflow, tick } from "./engine-fixture";
+import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 
 const admin = localAdmin();
 let fx: Fixture;
@@ -91,7 +93,7 @@ test("a webhook delivery to a client in Deleted is the 404 of an unknown address
   expect(await contactsOf(h.clientId)).toHaveLength(1);
 });
 
-test("an engine tick starts nothing for a client in Deleted; its waiting lead starts once it is restored", async () => {
+test("a lead queued just before the delete starts nothing, not even after the restore (EN102)", async () => {
   const h = await hook("Trash tick");
   const { workflowId } = await publishWorkflow(fx, { id: h.clientId }, lead);
   expect((await deliver(h, "msg_lead")).status).toBe(200); // the lead and its event, queued
@@ -99,12 +101,61 @@ test("an engine tick starts nothing for a client in Deleted; its waiting lead st
 
   await tick();
   expect(await runsOf(workflowId)).toEqual([]);
-  expect((await contactsOf(h.clientId))[0]!.tags).toEqual([]);
-
   await restore(h.clientId);
   await tick();
-  expect(await runsOf(workflowId)).toEqual([{ status: "completed" }]);
-  expect((await contactsOf(h.clientId))[0]!.tags).toEqual(["speed_to_lead"]);
+  expect(await runsOf(workflowId)).toEqual([]);
+  expect((await contactsOf(h.clientId))[0]!.tags).toEqual([]);
+});
+
+test("a run waiting at the delete does not send after the restore; the owner resumes it from the run log (EN102)", async () => {
+  const c = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: "Trash wait" }).select("id").single(), "make a client");
+  ok(await admin.from("messaging_settings").insert({ client_id: c.id, email_provider: "gmail" }).select("client_id"), "set the email provider");
+  const { workflowId } = await publishWorkflow(fx, c, {
+    ...lead,
+    triggers: [{ id: "t_created1", kind: "contact.created", params: {} }],
+    nodes: [
+      { id: "n_wait0001", type: "wait", wait: { kind: "duration", minutes: 60 }, max_days: 90 },
+      { id: "n_mail0001", type: "action", kind: "send_email", params: { subject: "Your request", body: "Thanks." }, purpose: "transactional" },
+    ],
+  });
+  ok(await admin.from("contacts").insert({ client_id: c.id, first_name: "Ana", email: "ana.wait@example.test" }).select("id").single(), "make a contact");
+  const mail = fakeEmail();
+  await tick({ providers: { email: mail.sender } });
+  const [run] = ok(await admin.from("enrollments").select("id, status, node_id").eq("workflow_id", workflowId), "read the run");
+  expect(run).toMatchObject({ status: "active", node_id: "n_wait0001" }); // waiting its hour
+
+  await remove(c.id, "Trash wait");
+  await restore(c.id);
+  // the hour passes
+  const past = new Date(Date.now() - 1_000).toISOString();
+  const { wait } = ok(await admin.from("enrollments").select("wait").eq("id", run!.id).single(), "read the wait");
+  const moved = { ...(wait as Record<string, Json>), ...("until" in (wait as object) ? { until: past } : {}) };
+  ok(await admin.from("enrollments").update({ next_run_at: past, wait: moved }).eq("id", run!.id).select("id"), "make the run due");
+  await tick({ providers: { email: mail.sender } });
+  expect(mail.sent).toEqual([]);
+  expect(ok(await admin.from("enrollments").select("status, error_code").eq("id", run!.id).single(), "read the run")).toEqual({ status: "paused", error_code: "CLIENT_DELETED" });
+
+  // the owner resumes it from the run log (Skip moves past the wait), and only then it sends
+  await done(owner.client.rpc("enrollment_skip", { p_ids: [run!.id] }), "skip the wait");
+  await tick({ providers: { email: mail.sender } });
+  expect(mail.sent).toEqual([{ to: "ana.wait@example.test", subject: "Your request", body: "Thanks." }]);
+});
+
+test("a schedule that came due while the client was in Deleted does not fire on the restore (EN102)", async () => {
+  const c = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: "Trash schedule" }).select("id").single(), "make a client");
+  const { workflowId } = await publishWorkflow(fx, c, {
+    ...lead,
+    triggers: [{ id: "t_daily001", kind: "schedule", params: { daily_at: "07:00" } }],
+    settings: { ...lead.settings, subject: "client" },
+  });
+  await remove(c.id, "Trash schedule");
+  ok(await admin.from("workflows").update({ next_fire_at: new Date(Date.now() - 60_000).toISOString() }).eq("id", workflowId).select("id"), "the schedule comes due");
+  await tick();
+  await restore(c.id);
+  await tick();
+  expect(await runsOf(workflowId)).toEqual([]);
+  const { next_fire_at } = ok(await admin.from("workflows").select("next_fire_at").eq("id", workflowId).single(), "read the schedule");
+  expect(Date.parse(next_fire_at!)).toBeGreaterThan(Date.now()); // its next occurrence
 });
 
 test("a document link of a client in Deleted is a dead link until the client is restored", async () => {

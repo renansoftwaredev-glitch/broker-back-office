@@ -293,9 +293,8 @@ select throws_ok(
 select throws_ok(
   $$update clients set agency_id = (select agency2 from fx) where id = (select a from fx)$$,
   '42501', null, 'member cannot move a client to another agency');
-select isnt_empty(
-  $$delete from clients where name = 'A3' returning id$$,
-  'an owner can delete a client');
+-- EN101: no member deletes a client row, not even an owner: Delete client puts it in Deleted, and the client-purge job removes it
+select throws_ok($$delete from clients where name = 'A3'$$, '42501', null, 'an owner cannot hard-delete a client');
 
 -- agencies, agency_members and packs: select only, writes are not even granted
 select throws_ok($$insert into agencies (name) values ('mine')$$, '42501', null, 'member cannot create an agency');
@@ -353,9 +352,7 @@ reset role;
 set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 
-select is_empty(
-  $$delete from clients where name = 'A2' returning id$$,
-  'staff cannot delete a client');
+select throws_ok($$delete from clients where name = 'A2'$$, '42501', null, 'staff cannot delete a client');
 select isnt_empty(
   $$update readiness_inputs set updated_by = '44444444-4444-4444-4444-444444444444' where contact_id = (select ca from fx) returning id$$,
   'assigned staff save readiness inputs on their client');
@@ -364,9 +361,7 @@ reset role;
 set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 
-select isnt_empty(
-  $$delete from clients where name = 'A2' returning id$$,
-  'an admin can delete a client');
+select throws_ok($$delete from clients where name = 'A2'$$, '42501', null, 'nor can an admin (EN101)');
 
 -- ---------------------------------------------------------------- member M2 of the other agency
 reset role;
@@ -435,7 +430,7 @@ select is(
                                  'enrollment_events', 'messages', 'connections', 'enrollment_jobs') then 'SELECT'
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows',
-                                 'messaging_settings')
+                                 'messaging_settings', 'clients')
                 then 'INSERT,SELECT,UPDATE'
               when c.relname = 'tradeline_reports' then 'DELETE,INSERT,SELECT'
               when c.relname = 'webhook_endpoints' then 'DELETE,SELECT,UPDATE'

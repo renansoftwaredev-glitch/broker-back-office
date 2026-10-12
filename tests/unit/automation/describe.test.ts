@@ -70,6 +70,13 @@ test("every code the engine's source can write has words", () => {
   expect([...new Set(missing)]).toEqual([]);
 });
 
+// EN102: deleting a client pauses its live runs and sets aside its queued events; the run log says why
+test("a run paused by a client's delete says so in its status and its history", () => {
+  expect(runStatus({ status: "paused", error_code: "CLIENT_DELETED", next_run_at: null }, Date.now())).toBe("Paused: the client was deleted");
+  expect(describeEvent(event({ kind: "paused", reason_code: "CLIENT_DELETED" }), ctx)).toBe("Paused: the client was deleted");
+  expect(reasonText("CLIENT_DELETED")).toBe("the client was deleted");
+});
+
 test("codes built from parts read as words too", () => {
   expect(reasonText("WEBHOOK_HTTP_500")).toBe("the other side answered with error 500");
   expect(reasonText("WEBHOOK_HTTP_0")).toBe("no answer"); // carry 4

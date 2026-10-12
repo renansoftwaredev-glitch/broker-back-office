@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(86);
+select plan(99);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -43,7 +43,7 @@ insert into client_assignments (agency_id, client_id, user_id)
 -- A's records: a contact, a deal, a proposal with a live link, a due run of an enabled workflow, a due daily schedule, a queued event,
 -- a Google connection whose poll is due, a GHL connection with a queued sync job, and an inbound webhook.
 set local engine.bulk = on;
-insert into contacts (client_id, first_name) select id, 'Ana' from clients where name = 'Acme Plumbing';
+insert into contacts (client_id, first_name) select id, n from clients, (values ('Ana'), ('Bea')) v (n) where name = 'Acme Plumbing';
 set local engine.bulk = off;
 insert into pipelines (client_id, key, name) select id, 'sales', 'Sales' from clients where name = 'Acme Plumbing';
 insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind) select client_id, id, 'new', 'New', 0, 'open' from pipelines;
@@ -69,6 +69,7 @@ begin
   where id = v_w;
   return v_w;
 end $$;
+create function pg_temp.state(p_run bigint) returns text language sql as $$ select status || ':' || coalesce(error_code, '') from enrollments where id = p_run $$;
 create function pg_temp.as(p_user uuid, p_aal text) returns void language plpgsql as $$
 begin
   perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', p_aal)::text, true);
@@ -87,11 +88,13 @@ select
   (select id from clients where name = 'F2') as f2,
   (select id from clients where name = 'Zeta') as z,
   (select id from contacts where first_name = 'Ana') as ana,
+  (select id from contacts where first_name = 'Bea') as bea,
   pg_temp.wf('Manual', '[{"id": "t_manual01", "kind": "manual", "params": {}}]') as wm,
   pg_temp.wf('Daily', '[{"id": "t_daily01", "kind": "schedule", "params": {"daily_at": "07:00"}}]', 'client') as wd,
   'Tok' || repeat('x', 40) as token,
   'AcmeHook0123456789abcdef'::text as hook;
-alter table fx add column run bigint, add column event bigint, add column job bigint, add column conn bigint, add column s_member bigint;
+alter table fx add column run bigint, add column event bigint, add column job bigint, add column conn bigint, add column s_member bigint,
+  add column late bigint, add column late_event bigint;
 insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, node_id, status, next_run_at)
   select f.a, f.wm, w.current_version_id, f.ana, 'contact', f.ana, 'n_first1', 'active', now() - interval '1 minute'
   from fx f join workflows w on w.id = f.wm;
@@ -168,7 +171,14 @@ select throws_ok($$update clients set deleted_at = now(), deleted_from_status = 
   'an admin cannot put a client in Deleted by writing the row');
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
 select throws_ok($$update clients set kept_reason = 'x' where id = (select b from fx)$$, '42501', null, 'nor an owner write a kept reason');
+-- EN101: no member deletes a client row through the API, not even an owner: Delete client puts it in Deleted, the purge removes it
+select throws_ok($$delete from clients where id = (select b from fx)$$, '42501', null, 'an owner cannot hard-delete a client through the API');
+do $$ begin perform pg_temp.as('55555555-5555-5555-5555-555555555555', 'aal2'); end $$;
+select throws_ok($$delete from clients where id = (select b from fx)$$, '42501', null, 'nor can an admin');
 reset role;
+select is((select count(*) from pg_policies where schemaname = 'public' and tablename = 'clients' and cmd = 'DELETE'), 0::bigint, 'clients has no delete policy');
+select is((select array_agg(has_table_privilege(r, 'public.clients', 'delete') order by r) from unnest(array['anon', 'authenticated', 'service_role']) r),
+  array[false, false, true], 'members hold no delete on clients (server code keeps it; the purge runs as the owner)');
 select is((select deleted_at from clients where id = (select a from fx)), null, 'A is still where it was');
 
 -- ---------------------------------------------------------------- an owner deletes A
@@ -237,14 +247,35 @@ select is_empty($$select * from deleted_clients()$$, 'nor staff');
 do $$ begin perform pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2'); end $$;
 select is_empty($$select * from deleted_clients()$$, 'nor another agency''s owner');
 
--- ---------------------------------------------------------------- service-role paths skip a client in Deleted
+-- ---------------------------------------------------------------- at the delete (EN102): its runs pause, its queued events are set aside
 reset role;
+select is((select pg_temp.state(run) from fx), 'paused:CLIENT_DELETED', 'the delete pauses A''s waiting run, as switching a workflow off does');
+select is((select kind || ':' || reason_code || ':' || actor_user_id from enrollment_events where enrollment_id = (select run from fx) order by id desc limit 1),
+  'paused:CLIENT_DELETED:11111111-1111-1111-1111-111111111111', 'its history says it paused because the client was deleted, and by whom');
+select is((select processed_at is not null and error_code = 'CLIENT_DELETED' from private.automation_events where id = (select event from fx)), true,
+  'the event queued before the delete is set aside');
+
+-- ---------------------------------------------------------------- service-role paths skip a client in Deleted
+-- stragglers: a run and an event that reach A after its delete (written by something that committed as the delete did)
+insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, node_id, status, next_run_at)
+  select f.a, f.wm, w.current_version_id, f.bea, 'contact', f.bea, 'n_first1', 'active', now() - interval '1 minute'
+  from fx f join workflows w on w.id = f.wm;
+update fx set late = (select id from enrollments where contact_id = fx.bea);
+insert into private.automation_events (client_id, kind, source, external_id, payload)
+  select a, 'contact.tag_added', 'test', 'tag-2', '{"match": {"tag": "vip"}}' from fx;
+update fx set late_event = (select id from private.automation_events where external_id = 'tag-2');
 set local role service_role;
 select is_empty($$select 1 from engine_claim(25) c where c.client_id = (select a from fx)$$, 'the engine claims no run of a client in Deleted');
+reset role;
+select is((select pg_temp.state(late) from fx), 'paused:CLIENT_DELETED', 'and pauses one that started as it was deleted');
+select is((select kind || ':' || reason_code from enrollment_events where enrollment_id = (select late from fx) order by id desc limit 1),
+  'paused:CLIENT_DELETED', 'saying why');
+set local role service_role;
 select is((select count(*) from engine_fire_schedules(10)), 0::bigint, 'fires none of its schedules (A''s is the only one due)');
 reset role;
 select is((select count(*)::int from engine_match_events(50)), 0, 'the matcher starts nothing');
-select is((select processed_at from private.automation_events where id = (select event from fx)), null, 'and leaves its event waiting, unmatched');
+select is((select processed_at is not null and error_code = 'CLIENT_DELETED' from private.automation_events where id = (select late_event from fx)), true,
+  'and sets aside an event that reached it after the delete');
 set local role service_role;
 select is_empty($$select 1 from engine_claim_polls(10) c where c.client_id = (select a from fx)$$, 'claims none of its polls');
 select is_empty($$select 1 from claim_sync_job() j where j.client_id = (select a from fx)$$, 'the GHL sync claims none of its jobs');
@@ -253,9 +284,9 @@ reset role;
 set local role anon;
 select is(proposal_view((select token from fx), true), null, 'its proposal link opens nothing');
 reset role;
-select is((select row(e.status, e.locked_until is null, (select count(*) from enrollments x where x.workflow_id = f.wd), w.next_fire_at < now(), p.visit_count)::text
-           from fx f join enrollments e on e.id = f.run join workflows w on w.id = f.wd join proposals p on p.client_id = f.a),
-  '(active,t,0,t,0)', 'its run, its schedule and its proposal are as they were');
+select is((select row((select count(*) from enrollments x where x.workflow_id = f.wd), w.next_fire_at < now(), p.visit_count)::text
+           from fx f join workflows w on w.id = f.wd join proposals p on p.client_id = f.a),
+  '(0,t,0)', 'its schedule did not fire and its proposal was not opened');
 
 -- ---------------------------------------------------------------- who may restore
 
@@ -276,7 +307,7 @@ select is((select row(action, object_id, before, after, actor_user_id)::text fro
   (select row('client.restore', a::text, null::jsonb, null::jsonb, '11111111-1111-1111-1111-111111111111'::uuid)::text from fx),
   'the restore is audited with ids only');
 do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
-select is((select count(*) from contacts where client_id = (select a from fx)), 1::bigint, 'its assigned staff see it and its contacts again');
+select is((select count(*) from contacts where client_id = (select a from fx)), 2::bigint, 'its assigned staff see it and its contacts again');
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
 select lives_ok($$select client_restore((select a from fx))$$, 'restoring a client that is not in Deleted changes nothing');
 -- an archived client keeps its status: archived before the delete, archived after the restore
@@ -285,18 +316,30 @@ select lives_ok($$select client_restore((select b from fx))$$, 'and restores it'
 reset role;
 select is((select row(status, deleted_at)::text from clients where id = (select b from fx)), '(archived,)', 'B is archived again, as it was before');
 
--- and everything moves again
+-- after the restore (EN102): nothing that waited reaches a customer late; data catches up, and the owner starts again what they want
 set local role service_role;
-select is((select array_agg(c.id) from engine_claim(25) c where c.client_id = (select a from fx)), (select array[run] from fx), 'its run is claimed again');
-select is((select count(*) from engine_fire_schedules(10)), 1::bigint, 'its schedule fires');
+select is_empty($$select 1 from engine_claim(25) c where c.client_id = (select a from fx)$$, 'its paused runs stay paused: the engine claims none');
+reset role;
+select is((select array_agg(pg_temp.state(x) order by x) from fx, unnest(array[run, late]) x), array['paused:CLIENT_DELETED', 'paused:CLIENT_DELETED'],
+  'both runs are still paused because the client was deleted');
+select is((select next_fire_at > now() from workflows where id = (select wd from fx)), true, 'the schedule that came due meanwhile moved to its next occurrence');
+set local role service_role;
+select is((select count(*) from engine_fire_schedules(10)), 0::bigint, 'so it does not fire on the restore');
 select isnt_empty($$select 1 from engine_claim_polls(10) c where c.client_id = (select a from fx)$$, 'its poll is claimed');
-select is((select j.id from claim_sync_job() j), (select job from fx), 'its sync job is claimed');
+select is((select j.id from claim_sync_job() j), (select job from fx), 'its sync job is claimed (data only, it may run late)');
 select is((select client_id from webhook_endpoint_resolve((select hook from fx))), (select a from fx), 'its webhook resolves');
 reset role;
-select is((select count(*)::int from engine_match_events(50)), 0, 'its waiting event is matched');
-select isnt((select processed_at from private.automation_events where id = (select event from fx)), null, 'and processed');
+select is((select count(*)::int from engine_match_events(50)), 0, 'its set-aside events stay set aside: the matcher starts nothing');
+select is((select count(*) from private.automation_events where client_id = (select a from fx) and processed_at is null), 0::bigint, 'none waits to be matched');
 set local role anon;
 select isnt(proposal_view((select token from fx), false), null, 'its proposal link opens again');
+reset role;
+-- the owner resumes a paused run from the run log (Retry)
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select is(enrollment_retry(array[(select run from fx)]), 1, 'the owner resumes A''s run from the run log');
+reset role;
+set local role service_role;
+select is((select array_agg(c.id) from engine_claim(25) c where c.client_id = (select a from fx)), (select array[run] from fx), 'and only that run is claimed');
 reset role;
 
 -- ---------------------------------------------------------------- the purge, 30 days after a delete
