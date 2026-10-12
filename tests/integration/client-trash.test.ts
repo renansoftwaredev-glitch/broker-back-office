@@ -9,6 +9,8 @@ import { POST } from "@/app/api/hooks/in/[publicId]/route";
 import { kickEngine } from "@/lib/automation/kick";
 import { signStandardWebhook } from "@/lib/automation/webhooks";
 import type { Json } from "@/lib/database.types";
+import { newLinkToken } from "@/lib/proposals/token";
+import { resolveDocumentLink } from "@/lib/vault/link";
 import { Fixture, localAdmin, type Member, ok } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 
@@ -103,4 +105,17 @@ test("an engine tick starts nothing for a client in Deleted; its waiting lead st
   await tick();
   expect(await runsOf(workflowId)).toEqual([{ status: "completed" }]);
   expect((await contactsOf(h.clientId))[0]!.tags).toEqual(["speed_to_lead"]);
+});
+
+test("a document link of a client in Deleted is a dead link until the client is restored", async () => {
+  const c = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: "Trash link" }).select("id").single(), "make a client");
+  const contact = ok(await admin.from("contacts").insert({ client_id: c.id, first_name: "Robin" }).select("id").single(), "make a contact");
+  const { token, hash } = newLinkToken();
+  const expires = new Date(Date.now() + 86_400_000).toISOString();
+  ok(await admin.from("document_links").insert({ client_id: c.id, contact_id: contact.id, token_hash: hash, expires_at: expires }).select("id").single(), "make the link");
+  expect(await resolveDocumentLink(admin, token)).toMatchObject({ clientId: c.id, business: "Trash link" });
+  await remove(c.id, "Trash link");
+  expect(await resolveDocumentLink(admin, token)).toBeNull();
+  await restore(c.id);
+  expect(await resolveDocumentLink(admin, token)).toMatchObject({ clientId: c.id });
 });
