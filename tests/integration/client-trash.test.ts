@@ -201,7 +201,7 @@ test("the unsubscribe and review links of a client in Deleted are dead links unt
     expect(await recorded()).toEqual(before);
     await restore(c.id);
     const [pageStatus, , postStatus, postText, reviewStatus, , location] = await answers();
-    expect([pageStatus, postStatus, postText.includes("You are unsubscribed."), reviewStatus, location]).toEqual([200, 200, true, 302, "https://g.page/r/trash-review"]);
+    expect([pageStatus, postStatus, String(postText).includes("You are unsubscribed."), reviewStatus, location]).toEqual([200, 200, true, 302, "https://g.page/r/trash-review"]);
   } finally {
     vi.unstubAllEnvs();
   }
