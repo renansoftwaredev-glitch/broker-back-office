@@ -140,3 +140,50 @@ all-clients calls keep `status = 'active'`; Funding HQ's one-client calls are se
 9. The authorizations guard spares only a whole demo agency's delete, so a demo client holding authorizations is kept by the purge
    with its reason ("Demo agencies follow the same rules").
 10. The e2e spec was written after the UI, so it has no RED run; the other layers have theirs.
+
+## Pre-review fix (EN101, EN102)
+
+Commits on feat/delete-client (not pushed): **7fed5d9** (database, tests, run-log words), **0fa0528** (the Restore sentence, its e2e, go-live).
+New migration `supabase/migrations/20261012191004_client_trash_runs.sql` (made with `npx supabase migration new`; 20261012170749 untouched).
+
+- **EN101**: `drop policy clients_delete`, `revoke delete on public.clients from authenticated, anon`. A client now leaves only through
+  `client_delete` (into Deleted) and the client-purge job (database owner). The service role keeps DELETE (the e2e and integration
+  helpers clean up with it; no app code deletes a client). pgTAP files that deleted clients as members now delete as the database owner,
+  as the purge does, each keeping its point: rls.test.sql (owner, staff and admin deletes are now 42501 refusals; `clients` moves to the
+  INSERT,SELECT,UPDATE policy-verb group), vault (a held document still stops the delete, now the purge's), tradelines, authorizations
+  (CR032 still refuses), audit_team (one client.deleted row), funding_money. schema.test.sql's grant matrix puts `clients` with
+  client_billing/agency_offer/proposals/offers (authenticated INSERT, SELECT, UPDATE). client_trash.test.sql adds: an owner and an admin
+  get 42501 on `delete from clients`, no DELETE policy on clients, and DELETE held by neither anon nor authenticated.
+- **EN102**, mirroring EN78 and the workflow switch-off:
+  - `client_delete` (re-created from 20261012170749): after the delete it sets aside the client's unprocessed automation events
+    (`processed_at`, `error_code = 'CLIENT_DELETED'`), takes its workflows FOR KEY SHARE (id order, as enrollments_act), and pauses its
+    active non-test runs exactly as `workflow_set_enabled` pauses on switch-off (status paused, `CLIENT_DELETED`, a `paused` history line
+    with the owner as actor). Events before runs: a matcher batch holding the client's events is waited for, and the runs it started are
+    paused by the next statement. The row lock is now FOR NO KEY UPDATE, so writes that only reference the client (FK KEY SHARE: a run or
+    event the matcher inserts) are not held up and cannot deadlock with it.
+  - `client_restore` (re-created): paused runs and set-aside events stay as they are; each enabled schedule of the client whose
+    `next_fire_at` passed while it was in Deleted moves to `workflow_next_fire(definition, client, now())`, its next occurrence (a
+    definition that no longer reads stops, as engine_fire_schedules stops it). Same FOR NO KEY UPDATE lock.
+  - `engine_match_events` (re-created from 20261012170749): the EN100 "wait unread" filter is replaced by setting aside an event of a
+    client in Deleted (`CLIENT_DELETED`), so one that slips in at the moment of the delete never starts a run after a restore.
+  - `engine_claim` (re-created from 20261012170749): a loop after the EN46 pause_pending loop pauses an active, unleased run of a client
+    in Deleted (`CLIENT_DELETED`, history line), for a run that slipped in; the claim filter stays.
+  - GHL sync jobs keep waiting and run after a restore (data only), as the ruling allows.
+  - Run-log words: `REASON_TEXT.CLIENT_DELETED = "the client was deleted"`, so the status and history read "Paused: the client was
+    deleted". Owners resume from the run log: Retry/Skip already take any paused run but a 500-step loop (`enrollments_act`).
+  - The Restore sentence now says "Restored <name>. Workflow runs it had under way stay paused: resume them from each workflow's runs.";
+    go-live §10 says the same.
+- **TDD**: client_trash.test.sql was rewritten to EN101/EN102 first and failed 24/99 (incl. the owner's hard delete of B succeeding and
+  every pause/set-aside/schedule assertion); after the migration 98/99, the last one my own fixture count (A has two contacts now),
+  then 99/99. describe.test.ts' new case and the code-words scan failed on CLIENT_DELETED until REASON_TEXT had it. Integration
+  (`tests/integration/client-trash.test.ts`, now 5 cases): "a lead queued just before the delete starts nothing, not even after the
+  restore", "a run waiting at the delete does not send after the restore; the owner resumes it from the run log" (a real send_email
+  step with the fake sender: nothing sent after Restore, the run paused CLIENT_DELETED, sent once the owner Skips), "a schedule that came
+  due while the client was in Deleted does not fire on the restore". RED: with the EN100 bodies of client_delete, client_restore,
+  engine_match_events and engine_claim put back on the local database, all three failed (a completed run, a sent email, a fired
+  schedule); the EN102 bodies re-applied, 5/5.
+- **Checks**: `npm run test:db` 61 files / 3598 tests PASS; `npm run gen:types` no diff; `npm test` 156 files / 4171 PASS;
+  client-trash integration 5/5; typecheck and `npm run lint` clean; `npm run build` OK; `npx playwright test tests/e2e/client-trash.spec.ts
+  tests/e2e/design.spec.ts` 44/44; `npm run demo:reset` done. The whole e2e and the whole test:int were not re-run for this fix (as
+  instructed: the touched files only).
+- Concerns: none new. A restore now needs the owner to resume runs by hand (the ruling's stated cost); the sentence and go-live say so.
