@@ -26,3 +26,16 @@ Branch `feat/delete-client` in `/home/user/release-e1` (from main 30ab6cc). Writ
   - No "alerts" path exists in this branch (`workflows.alerted_on` is a column nothing writes).
   - Existing hard delete: the `clients_delete` policy still lets an owner or admin delete a client row straight through the API (no UI
     uses it; many pgTAP files rely on it). Left as is; listed under concerns.
+- **Commit 6343813** `feat(db)`: migration `20261012170749_client_trash.sql` (the stopped builder's empty file, written from scratch),
+  `supabase/tests/client_trash.test.sql` (86 tests), `src/lib/database.types.ts` (gen:types).
+  - RED: the new file failed at its fixtures (`column "deleted_at" ... does not exist`), 0/86 run. GREEN: 86/86. Mutation check: the
+    same file run with the pre-migration bodies of the ten re-created functions swapped back in fails 27/86, every hidden-for-members
+    and every service-path assertion among them (temporary file, removed).
+  - Whole `npm run test:db` on the migrated database (before any db reset): 61 files, 3585 tests, all pass. Typecheck clean.
+  - The engine bodies were taken verbatim from the live definitions (`pg_get_functiondef`, i.e. the newest body applied) and each got its
+    one inserted condition by an exact-line edit that had to match once.
+- **Commit 0e65ec5** `test(clients)`: `tests/integration/client-trash.test.ts` (2 tests): the real webhook route answers a client in
+  Deleted with exactly the unknown-address 404 (no contact, no event, no last_status, no kick) and delivers after Restore; a real
+  `runEngine` tick starts nothing from a lead queued just before the delete, and completes the run after Restore. RED: with the old
+  bodies of `engine_match_events`, `engine_claim` and `webhook_endpoint_resolve` put back on the local database, both fail (200 instead
+  of 404; a completed run instead of none); new bodies re-applied, GREEN 2/2.
