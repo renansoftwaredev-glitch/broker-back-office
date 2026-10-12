@@ -65,9 +65,13 @@ test("a draft that only differs in shape (defaults left out, keys in another ord
 
 test("a client with Google connected and Gmail chosen is Ready for email (Task 21 built the Gmail sender)", async () => {
   fake.ok("messaging_settings.select", { email_provider: "gmail", sms_provider: "telnyx", a2p_status: "submitted" });
-  fake.ok("connections.select", [{ provider: "google", status: "connected" }]);
+  fake.ok("connections.select", [{ provider: "google", status: "connected", scopes: ["https://www.googleapis.com/auth/gmail.send"] }]);
   const [changed] = await loadWorkflows(7);
   expect(changed!.needs).toEqual([]);
+  // Task 22 review M2: Gmail's permission taken away (carry 8b) leaves the connection on, but email is not ready
+  fake.ok("connections.select", [{ provider: "google", status: "connected", scopes: ["https://www.googleapis.com/auth/calendar.events"] }]);
+  const [noGmail] = await loadWorkflows(7);
+  expect(noGmail!.needs).toEqual(["Connect Google to send email"]);
 });
 
 test("with no sending settings, email asks for a sender to be chosen and texts default to Twilio (EN55)", async () => {

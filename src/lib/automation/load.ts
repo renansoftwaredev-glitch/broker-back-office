@@ -63,7 +63,7 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
   const hooks: Endpoint[] = rows(endpoints, "load the webhooks");
   const status: Omit<NeedsStatus, "gaps"> = {
     // a sender is chosen, the engine has it, and its connection works (what a send step checks, Task 9; Task 20's M1 ruling)
-    email: emailReady(sending, live),
+    email: emailReady(sending, live, connectionRows.some((c) => c.provider === "google" && (c.scopes ?? []).includes(GOOGLE_SCOPES.gmail))),
     sms: live.has(connectionProviders(["sms_provider"], sending)[0]!),
     sending,
     a2p: settingsRow?.a2p_status ?? "not_started",

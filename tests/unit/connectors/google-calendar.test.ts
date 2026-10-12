@@ -6,7 +6,7 @@ import { expect, test, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import { PERMANENT_CODES } from "@/lib/automation/errors";
-import { calendarError, eventId, mapCalendarEvent, readCursor } from "@/lib/connectors/google/calendar";
+import { calendarError, eventId, mapCalendarEvent, readCursor, syncRows } from "@/lib/connectors/google/calendar";
 import { GOOGLE_SCOPES, notAllowedLine, SCOPE_FAILURES } from "@/lib/connectors/google/spec";
 
 const contacts = new Map([["ana@example.test", 41]]);
@@ -108,4 +108,21 @@ test("a connected Google card says what it is not allowed to do, and how to allo
   expect(notAllowedLine([GOOGLE_SCOPES.gmail, GOOGLE_SCOPES.calendar])).toBeNull();
   expect(notAllowedLine([GOOGLE_SCOPES.calendar])).toBe("Not allowed: send email from Gmail. Connect Google again to allow it.");
   expect(notAllowedLine([])).toBe("Not allowed: send email from Gmail, add events to Google Calendar. Connect Google again to allow them.");
+});
+
+// Review M3: a full sync reads the whole calendar, years back; a visit that is already over is not brought in as booked.
+test("a quiet full sync leaves out events that have already ended; a change after it does not", () => {
+  const now = Date.parse("2026-10-20T12:00:00Z");
+  const at = (iso: string) => ({ start: { dateTime: iso }, end: { dateTime: new Date(Date.parse(iso) + 3_600_000).toISOString() } });
+  const guest = { status: "confirmed", attendees: [{ email: "ana@example.test" }] };
+  const items = [
+    { id: "past00001", ...guest, ...at("2025-03-01T15:00:00Z") },
+    { id: "now000001", ...guest, ...at("2026-10-20T11:30:00Z") }, // still on (ends 12:30)
+    { id: "next00001", ...guest, ...at("2026-10-27T15:00:00Z") },
+    { id: "gone00001", status: "cancelled" },
+  ];
+  expect(syncRows(items, contacts, 7, true, now).map((row) => row.external_id)).toEqual(["now000001", "next00001", "gone00001"]);
+  expect(syncRows(items, contacts, 7, false, now).map((row) => row.external_id)).toEqual(["past00001", "now000001", "next00001", "gone00001"]);
+  // an event that says it is another client's is not this client's to change
+  expect(syncRows([{ id: eventId(8, 42), status: "cancelled" }], contacts, 7, false, now)).toEqual([]);
 });

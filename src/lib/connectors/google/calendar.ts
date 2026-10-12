@@ -140,6 +140,16 @@ function readPage(value: unknown): EventsPage {
   return { items: (page.items as unknown[] | undefined) ?? [], nextPageToken, nextSyncToken };
 }
 
+/** A page of Google's events as the client's appointment changes. An event that says it is another client's appointment is not ours to
+ *  change. A quiet full sync (review M3) leaves out events that have already ended: it reads the calendar years back, and an old visit
+ *  is not a booking. */
+export function syncRows(items: unknown[], contacts: ReadonlyMap<string, number>, clientId: number, quiet: boolean, now: number): AppointmentUpsert[] {
+  return items
+    .map((item) => mapCalendarEvent(item, contacts))
+    .filter((row): row is AppointmentUpsert => row !== null && (row.client_id === undefined || row.client_id === clientId))
+    .filter((row) => !quiet || row.cancelled || Date.parse(row.ends_at!) > now);
+}
+
 // One page of events into the client's appointments: the guests' contacts first, then the changes in one call.
 async function record(db: ScopedDb, clientId: number, items: unknown[], quiet: boolean) {
   const emails = [...new Set(items.flatMap((item) => (typeof item === "object" && item !== null ? guests(item as GoogleEvent) : [])))];
@@ -149,8 +159,7 @@ async function record(db: ScopedDb, clientId: number, items: unknown[], quiet: b
     if (error) throw new DbError("find the guests' contacts", error.code);
     for (const row of data ?? []) contacts.set(row.email, row.contact_id);
   }
-  // an event that says it is another client's appointment is not ours to change
-  const rows = items.map((item) => mapCalendarEvent(item, contacts)).filter((row): row is AppointmentUpsert => row !== null && (row.client_id === undefined || row.client_id === clientId));
+  const rows = syncRows(items, contacts, clientId, quiet, Date.now());
   if (rows.length === 0) return;
   const { error } = await db.rpc("engine_appointments_sync", { p_events: rows, p_quiet: quiet });
   if (error) throw new DbError("record the calendar's events", error.code);

@@ -80,9 +80,14 @@ export function emailSenderWait(sending: Sending, connected: ReadonlySet<string>
   return `Sending email through ${EMAIL_SENDER_WORDS[chosen] ?? chosen} arrives with a later update`;
 }
 
-/** Whether email can go: a sender is chosen, the engine has that sender, and its connection works (what a send step checks, Task 9). */
-export const emailReady = (sending: Sending, connected: ReadonlySet<string>): boolean =>
-  !!sending?.email_provider && EMAIL_SENDERS_BUILT.has(sending.email_provider) && connected.has(connectionProviders(["email_provider"], sending)[0]!);
+/** Whether email can go: a sender is chosen, the engine has that sender, and its connection works (what a send step checks, Task 9).
+ *  `gmailAllowed`: the Google connection still has Gmail's permission (Task 22 review M2: carry 8b takes it away and leaves the connection
+ *  on), read only when Gmail is the sender. */
+export const emailReady = (sending: Sending, connected: ReadonlySet<string>, gmailAllowed = true): boolean =>
+  !!sending?.email_provider &&
+  EMAIL_SENDERS_BUILT.has(sending.email_provider) &&
+  connected.has(connectionProviders(["email_provider"], sending)[0]!) &&
+  (sending.email_provider !== "gmail" || gmailAllowed);
 
 // The sentences the list shows under Needs; none means Ready. Email and texts name the provider the sending settings point at (EN55).
 export function workflowNeeds(def: Def, status: NeedsStatus): string[] {

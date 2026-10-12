@@ -38,6 +38,8 @@ test("with Google connected, Gmail sends (Task 21); a sender not built yet still
   const mail = def([email("Thanks for asking")]);
   expect(EMAIL_SENDERS_BUILT.has("gmail")).toBe(true);
   expect(emailReady(gmail, new Set(["google"]))).toBe(true);
+  // review M2: Gmail's permission taken away (carry 8b) leaves the connection on, but email cannot go
+  expect(emailReady(gmail, new Set(["google"]), false)).toBe(false);
   expect(emailSenderWait(gmail, new Set(["google"]))).toBeNull();
   const microsoftOn = { ...ready, email: false, sending: { email_provider: "microsoft", sms_provider: "twilio" }, connected: new Set(["microsoft"]) };
   expect(workflowNeeds(mail, microsoftOn)).toEqual(["Sending email through Microsoft arrives with a later update"]);

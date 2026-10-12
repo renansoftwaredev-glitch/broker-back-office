@@ -230,7 +230,7 @@ function testRunReads(draft: unknown, { demo = true }: { demo?: boolean } = {}) 
   fake.ok("clients.select", { name: "Acme Heating", timezone: "America/Chicago", booking_url: null, review_url: null, agencies: { is_demo: demo } });
   fake.ok("locations.select", null);
   fake.ok("messaging_settings.select", { email_provider: "gmail", sms_provider: "twilio", a2p_status: "approved" });
-  fake.ok("connections.select", [{ provider: "google", status: "connected" }]);
+  fake.ok("connections.select", [{ provider: "google", status: "connected", scopes: ["https://www.googleapis.com/auth/gmail.send"] }]);
   fake.ok("webhook_endpoints.select", []);
   fake.ok("rpc.send_gate_preview", { decision: "send", first_sms: false });
   fake.ok("rpc.workflow_test_log", 99);
