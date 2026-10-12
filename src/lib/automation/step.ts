@@ -17,7 +17,7 @@ import { stripSensitive } from "@/lib/funding/sensitive";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { addDays, DAY_MS, localDate, wallClockToIso } from "@/lib/time";
 import { actionSpec } from "./catalog";
-import { appointmentOpen, loadAppointment, loadFacts, matchesWhen } from "./conditions";
+import { loadAppointment, loadAppointmentById, loadFacts, matchesWhen, type RunAppointment } from "./conditions";
 import { clientCopyProblem, contentCheck } from "./content";
 import { findNode, nextNodeId, type WorkflowDefinition, type WorkflowNode } from "./definition";
 import { failureTitle } from "./describe";
@@ -75,7 +75,8 @@ type GateDecision = { go: false; decision: "hold" | "block"; reason?: string; un
 type Begun = { applied: false } | { existing: string } | GateDecision | { go: true; step_run_id: number; message_id: number | null; first_sms: boolean; to: Json };
 
 // The keys Task 4, Task 6 and this file keep in enrollments.wait.
-type RunWait = { node?: string; until?: string; event?: string; timeout_at?: string; conditions?: boolean; fired?: string; event_id?: number; stop?: string; skip?: boolean };
+// `appointment`: the appointment a record wait waits for (Task 22, re-review N1)
+type RunWait = { node?: string; until?: string; event?: string; timeout_at?: string; conditions?: boolean; fired?: string; event_id?: number; stop?: string; skip?: boolean; appointment?: number };
 
 // ---------------------------------------------------------------- errors
 
@@ -424,17 +425,23 @@ async function runWait(ctx: StepContext, node: WaitNode, wait: RunWait) {
 // move matched while the run was leased here): gone ends the run (NO_APPOINTMENT), cancelled or over ends it (APPOINTMENT_CLOSED), and
 // one moved later than the time the wait was set for waits for its new time. The stored time, not the app's clock, decides "moved
 // later" (the claim compared next_run_at with the database's clock, M7).
+// Re-review N1: the wait keeps the appointment it was set for (wait.appointment) and reads that one again by id, so a contact's later
+// booking never takes its place. A cancellation always ends it; a no-show or a completed visit ends only a wait before the visit (a
+// reminder): a wait after it ("2 hours after the appointment") is for exactly that visit.
 const CHANGED = "appointment.changed";
+const closed = (appointment: RunAppointment, offset: number) =>
+  appointment.status === "cancelled" || (offset < 0 && (appointment.status === "no_show" || appointment.status === "completed"));
 async function runRecordWait(ctx: StepContext, node: WaitNode, w: Extract<WaitNode["wait"], { kind: "record" }>, wait: RunWait) {
   const armed = wait.node === node.id && wait.event === CHANGED && typeof wait.timeout_at === "string" && wait.fired !== CHANGED;
-  const appointment = await loadAppointment(ctx.db, ctx.run, ctx.now);
+  const kept = wait.node === node.id && typeof wait.appointment === "number" ? wait.appointment : null;
+  const appointment = kept === null ? await loadAppointment(ctx.db, ctx.run, ctx.now) : await loadAppointmentById(ctx.db, ctx.run.client_id, kept);
   if (!appointment) return void (await stop(ctx, "exited", "NO_APPOINTMENT"));
-  if (!appointmentOpen(appointment)) return void (await stop(ctx, "exited", "APPOINTMENT_CLOSED"));
+  if (closed(appointment, w.offset_minutes)) return void (await stop(ctx, "exited", "APPOINTMENT_CLOSED"));
   const until = Date.parse(appointment.starts_at) + w.offset_minutes * MINUTE;
   const arm = (quiet: boolean) => {
     const time = iso(until);
     if (!quiet) line(ctx, "waiting", null, { until: time });
-    return apply(ctx, NONE, { node_id: node.id, next_run_at: time, wait: { node: node.id, event: CHANGED, timeout_at: time } });
+    return apply(ctx, NONE, { node_id: node.id, next_run_at: time, wait: { node: node.id, event: CHANGED, timeout_at: time, appointment: appointment.id } });
   };
   if (!armed) {
     if (until <= ctx.now) return passed(ctx, node);
@@ -447,7 +454,7 @@ async function runRecordWait(ctx: StepContext, node: WaitNode, w: Extract<WaitNo
   if (!early && until <= set) return void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) }));
   // moved later since the wait was set, or woken early: it waits for the time the appointment gives now
   if (until - ctx.now > node.max_days * DAY) return void (await stop(ctx, "exited", "WAIT_MAX"));
-  if (early && until <= ctx.now) return void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) }));
+  if (early && until <= ctx.now) return passed(ctx, node); // re-review N2: as on arrival
   await arm(until === set);
 }
 

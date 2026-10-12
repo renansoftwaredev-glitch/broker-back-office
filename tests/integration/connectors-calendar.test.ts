@@ -328,6 +328,18 @@ test("Create a calendar event leaves Google's own bookings alone and refuses a c
     error_code: "ALREADY_IN_CALENDAR",
   });
 
+  // re-review N3: only a booking that came from Google is "in the calendar already"; one from another booking tool still gets its event
+  const jobber = ok(
+    await admin
+      .from("appointments")
+      .insert({ client_id: c, contact_id: ana, title: "From Jobber", starts_at: iso(Date.now() + 3 * DAY), ends_at: iso(Date.now() + 3 * DAY + HOUR), source: "jobber", external_id: "job-1", status: "booked" })
+      .select("id")
+      .single(),
+    "book from Jobber",
+  ).id;
+  await tick();
+  expect(calendar.inserts.map((insert) => insert.body.id)).toEqual([`trc${c}a${jobber}`]);
+
   // a closed appointment: the step fails with its code and adds nothing
   const closed = await publishWorkflow(fx, { id: c }, { ...flow([step]), triggers: [{ id: "t_noshow01", kind: "appointment.no_show", params: {} }] });
   const id = ok(

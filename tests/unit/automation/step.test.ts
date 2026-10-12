@@ -438,7 +438,8 @@ describe("a time around the appointment", () => {
     const db = stub({}, null, null, appointment(NOW + 3 * DAY_MS));
     await runStep(context(db.db, [before(), after], forAppointment));
     const at = iso(NOW + 2 * DAY_MS);
-    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_wait0001", next_run_at: at, wait: { node: "n_wait0001", event: "appointment.changed", timeout_at: at } } });
+    // the appointment it waits for is kept by id (re-review N1), so at its time the same visit is read again
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_wait0001", next_run_at: at, wait: { node: "n_wait0001", event: "appointment.changed", timeout_at: at, appointment: 9 } } });
     expect(db.lines).toEqual([expect.objectContaining({ kind: "waiting", detail: { until: at } })]);
   });
 
@@ -497,6 +498,37 @@ describe("a time around the appointment", () => {
     const at = iso(NOW + 3 * DAY_MS);
     expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_wait0001", next_run_at: at, wait: { node: "n_wait0001", event: "appointment.changed", timeout_at: at } } });
     expect(db.lines).toEqual([expect.objectContaining({ kind: "waiting", detail: { until: at } })]);
+  });
+
+  // Re-review N1: a wait after the visit ("2 hours after the appointment", +120) still runs once the visit is marked done or a no-show; only
+  // a cancellation ends it. A wait before the visit (a reminder) ends for any of the three.
+  const after120 = (): WorkflowNode => ({ id: "n_wait0001", type: "wait", wait: { kind: "record", field: "appointment.starts_at", offset_minutes: 120 }, max_days: 30 });
+
+  test("a wait after the visit goes on at its time when the visit is completed or a no-show; a cancellation still ends it", async () => {
+    for (const status of ["completed", "no_show"]) {
+      const db = stub({}, null, null, appointment(NOW - 7_200_000, status));
+      await runStep(context(db.db, [after120(), after], atItsTime(iso(NOW))));
+      expect(db.call("engine_apply"), status).toMatchObject({ p_next: { node_id: "n_after001" } });
+    }
+    const db = stub({}, null, null, appointment(NOW - 7_200_000, "cancelled"));
+    await runStep(context(db.db, [after120(), after], atItsTime(iso(NOW))));
+    expect(db.call("engine_stop")).toMatchObject({ p_status: "exited", p_reason: "APPOINTMENT_CLOSED" });
+  });
+
+  test("a contact's wait after the visit keeps its own appointment when the contact books a later one", async () => {
+    const own = { id: 9, contact_id: 21, title: "Visit", starts_at: iso(NOW - 7_200_000), ends_at: iso(NOW - 3_600_000), status: "completed", source: "manual", external_id: null };
+    const next = { ...own, id: 12, starts_at: iso(NOW + 5 * DAY_MS), ends_at: iso(NOW + 5 * DAY_MS + 3_600_000), status: "booked" };
+    const db = stub({}, null, null, { appointments: (filters: Record<string, unknown>) => ({ data: filters.id === 9 ? own : filters.id === undefined ? next : null }) });
+    await runStep(context(db.db, [after120(), after], { next_run_at: iso(NOW), wait: { node: "n_wait0001", event: "appointment.changed", timeout_at: iso(NOW), appointment: 9 } }));
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
+  });
+
+  // Re-review N2: claimed early with its time already past (moved earlier), it follows if_passed like an arrival
+  test("claimed early with its time already past, it follows if_passed", async () => {
+    const db = stub({}, null, null, appointment(NOW + DAY_MS - 3_600_000));
+    const exitIfPassed: WorkflowNode = { ...before(), if_passed: "exit" } as WorkflowNode;
+    await runStep(context(db.db, [exitIfPassed, after], { ...forAppointment, next_run_at: iso(NOW - 60_000), wait: { node: "n_wait0001", event: "appointment.changed", timeout_at: iso(NOW + 3_600_000) } }));
+    expect(db.call("engine_stop")).toMatchObject({ p_status: "exited", p_reason: "WAIT_PASSED" });
   });
 
   test("at its time: an appointment unchanged (or moved earlier) goes on", async () => {

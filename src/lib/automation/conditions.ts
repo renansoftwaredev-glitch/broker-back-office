@@ -242,6 +242,7 @@ type Db = ScopedDb | SupabaseClient<Database>;
 const fromClient = (db: Db, clientId: number, table: "contacts" | "opportunities" | "appointments", columns: string): Query =>
   ("from" in db ? db.from(table).select(columns).eq("client_id", clientId) : db.select(table, columns)) as unknown as Query;
 
+const APPOINTMENT_COLUMNS = "id, contact_id, title, starts_at, ends_at, status, source, external_id";
 export type RunAppointment = { id: number; contact_id: number; title: string; starts_at: string; ends_at: string; status: string; source: string; external_id: string | null };
 /** Whether an appointment is still on: booked or confirmed (not cancelled, a no-show or completed). */
 export const appointmentOpen = (appointment: Pick<RunAppointment, "status">): boolean => appointment.status === "booked" || appointment.status === "confirmed";
@@ -254,7 +255,7 @@ export async function loadAppointment(
   run: { client_id: number; contact_id: number | null; subject_type: string; subject_id: number },
   now: number,
 ): Promise<RunAppointment | null> {
-  const columns = "id, contact_id, title, starts_at, ends_at, status, source, external_id";
+  const columns = APPOINTMENT_COLUMNS;
   const query =
     run.subject_type === "appointment"
       ? fromClient(db, run.client_id, "appointments", columns).eq("id", run.subject_id).maybeSingle()
@@ -270,6 +271,13 @@ export async function loadAppointment(
             .maybeSingle();
   if (!query) return null;
   const { data, error } = await query;
+  if (error) throw new DbError("read the appointment", error.code);
+  return (data as RunAppointment | null) ?? null;
+}
+
+/** One appointment of the client by its id (a record wait keeps the one it waits for, re-review N1), or null when it is gone. */
+export async function loadAppointmentById(db: Db, clientId: number, id: number): Promise<RunAppointment | null> {
+  const { data, error } = await fromClient(db, clientId, "appointments", APPOINTMENT_COLUMNS).eq("id", id).maybeSingle();
   if (error) throw new DbError("read the appointment", error.code);
   return (data as RunAppointment | null) ?? null;
 }

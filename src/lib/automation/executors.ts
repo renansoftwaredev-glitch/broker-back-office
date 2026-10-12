@@ -120,14 +120,14 @@ const internalNotice: Executor = async (ctx, node, key, step) => {
 // The run's appointment as an event in the client's calendar (Google Calendar: the one built), its contact as the guest with no invite
 // email (EN106). At most once: the event's id is made from the ids (EN105), so a person's retry after an unknown outcome finds the event
 // instead of adding a second. A failure names the Google connection, so a reconnect wakes a step held for it. Review I2: an appointment
-// that came from a calendar (source other than manual) is in that calendar already, so the step is done with nothing added and the run
-// log says so; a cancelled or finished one gets no event (APPOINTMENT_CLOSED, permanent).
+// that came from Google Calendar (re-review N3: that source only; a booking tool's still gets its event) is in that calendar already, so
+// the step is done with nothing added and the run log says so; a cancelled or finished one gets no event (APPOINTMENT_CLOSED, permanent).
 const createEvent: Executor = async (ctx, _node, _key, step) => {
   step.connection = "google";
   const appointment = await loadAppointment(ctx.db, ctx.run, ctx.now);
   if (!appointment) throw new ProviderError("NO_APPOINTMENT", 400, false, null);
   if (!appointmentOpen(appointment)) throw new ProviderError("APPOINTMENT_CLOSED", 400, false, null);
-  if (appointment.source !== "manual") return { status: "done", code: "ALREADY_IN_CALENDAR", ...(appointment.external_id && { providerRef: appointment.external_id }) };
+  if (appointment.source === "google") return { status: "done", code: "ALREADY_IN_CALENDAR", ...(appointment.external_id && { providerRef: appointment.external_id }) };
   const { data, error } = await ctx.db.select("contacts", "email").eq("id", appointment.contact_id).maybeSingle();
   if (error) throw new DbError("read the guest's address", error.code);
   const attendeeEmail = (data as { email: string | null } | null)?.email?.trim() || null;
