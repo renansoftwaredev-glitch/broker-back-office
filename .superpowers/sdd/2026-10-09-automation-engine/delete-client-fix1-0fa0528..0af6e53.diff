@@ -1,0 +1,723 @@
+0af6e53 fix(clients): client_trash covers all of a grant holder's money and a stale deal's run after a Restore (review C1, I1)
+a33501e fix(clients): grant holders, stale deals, refusal codes and legal holds of a client in Deleted (EN100 fix round 1)
+ docs/go-live.md                                    |   2 +-
+ src/components/client-list.tsx                     |   2 +-
+ src/lib/audit/labels.ts                            |   4 +-
+ .../20261012194253_client_trash_grants.sql         | 181 +++++++++++++++++++++
+ supabase/tests/client_trash.test.sql               | 125 +++++++++++++-
+ tests/e2e/client-trash.spec.ts                     |   4 +-
+ tests/unit/audit/labels.test.ts                    |   8 +-
+ 7 files changed, 313 insertions(+), 13 deletions(-)
+diff --git a/docs/go-live.md b/docs/go-live.md
+index b9706c1..d15854e 100644
+--- a/docs/go-live.md
++++ b/docs/go-live.md
+@@ -311,21 +311,21 @@ The commands are typed in Windows PowerShell. There, `curl` is typed `curl.exe`,
+        - Workflows, **Browse templates**: the Workflow templates page lists Speed to lead under "For every business", and the AI agency's checklist workflows under "AI agency".
+        - Create a new test client: its Workflows list shows Speed to lead, Off.
+        - Optional: post one test lead to its inbound webhook and switch Speed to lead on. With no email connection in E1, each email step becomes a task for the team ("Email not sent: …"); that is expected.
+     5. Optional: if the Vercel plan offers Firewall rate limiting, add the rule on `/api/hooks/*` from section 6 (the rules on `/u/*` and `/r/*` wait until those links exist).
+ 11. **The next day.**
+     - The nightly jobs: run the query of section 3, check 5. Expected: `engine-maintenance`, `workflow-purge` and `stale-deal-sweep` each `succeeded`. If `engine-maintenance` failed, read its `return_message` (section 3, check 5) and stop and ask.
+     - Vercel, Usage: the engine adds 2,880 calls a day to `/api/engine` (the sync worker makes 1,440 to `/api/worker`), each up to 60 seconds. Check that function calls and duration stay within the plan.
+ 
+ ## 10. Delete a client: the `client-purge` job (EN100)
+ 
+-An owner deletes a client from **All clients** (**Delete client**, then the client's name typed to confirm). The client leaves every list at once and waits under **All clients**, **Deleted**, for 30 days, where an owner can **Restore** it (the workflow runs the delete paused stay paused until the owner resumes them from each workflow's runs, and what was queued for it stays set aside, so no customer gets a late message); then the nightly job `client-purge` (03:41 UTC) removes it for good, with everything in it, through the same cascade and Vault-delete triggers as section 4. A client whose delete is refused (signed authorizations kept 5 years, a vault item under legal hold) stays in Deleted and says why, and is tried again each night.
++An owner deletes a client from **All clients** (**Delete client**, then the client's name typed to confirm). The client leaves every list at once and waits under **All clients**, **Deleted**, for 30 days, where an owner can **Restore** it (the workflow runs the delete paused stay paused until the owner resumes them from each workflow's runs; what was queued for it stays set aside, a bulk add's waiting batches included, and deals that went stale meanwhile start no "deal has not moved" workflow, so no customer gets a late message); then the nightly job `client-purge` (03:41 UTC) removes it for good, with everything in it, through the same cascade and Vault-delete triggers as section 4. A client whose delete is refused (signed authorizations kept 5 years, a vault item under legal hold) stays in Deleted and says why, and is tried again each night.
+ 
+ The job comes with migration `20261012170749_client_trash`, so it is part of the **next database push**; nothing is set by hand. After that push (SQL editor):
+ 
+ ```sql
+ select jobname, schedule, active from cron.job where jobname = 'client-purge';
+ ```
+ 
+ Expected: one row, `client-purge`, `41 3 * * *`, `true`. Then run the block of section 4 again: the purge deletes clients as `postgres`, as that block does. The day after the push, the job's last run succeeded:
+ 
+ ```sql
+diff --git a/src/components/client-list.tsx b/src/components/client-list.tsx
+index c4e0356..c7ea0bb 100644
+--- a/src/components/client-list.tsx
++++ b/src/components/client-list.tsx
+@@ -223,21 +223,21 @@ function DeletedTable({ rows, say }: { rows: DeletedClient[]; say: Say }) {
+   const router = useRouter();
+   const [busy, setBusy] = useState(false);
+   if (rows.length === 0) return <p className="meta">Nothing is in Deleted. A deleted client waits here for {CLIENT_PURGE_DAYS} days, then goes for good.</p>;
+ 
+   async function restore(row: DeletedClient) {
+     setBusy(true);
+     say("");
+     const result = await restoreClient({ id: row.id }).catch(unreachable);
+     setBusy(false);
+     if (!result.ok) return say(`${row.name} was not restored: ${result.error}`);
+-    say(`Restored ${row.name}. Workflow runs it had under way stay paused: resume them from each workflow's runs.`, false, true);
++    say(`Restored ${row.name}. Workflow runs it had under way stay paused: resume them from each workflow's runs. Bulk adds that were waiting do not continue.`, false, true);
+     router.refresh();
+   }
+ 
+   return (
+     <div className="card relative overflow-x-auto">
+       <table className="data-table">
+         <caption className="sr-only">Deleted clients</caption>
+         <thead>
+           <tr>
+             <th scope="col">Name</th>
+diff --git a/src/lib/audit/labels.ts b/src/lib/audit/labels.ts
+index c2c1982..b3c016f 100644
+--- a/src/lib/audit/labels.ts
++++ b/src/lib/audit/labels.ts
+@@ -18,21 +18,23 @@ const SETTINGS = {
+ } as const;
+ const VERBS = { insert: "Added", update: "Changed", delete: "Deleted" } as const;
+ 
+ export const AUDIT_LABELS: Record<string, string> = {
+   "member.invited": "Invited a member",
+   "member.role_changed": "Changed a role",
+   "member.assignments_changed": "Changed client access",
+   "member.removed": "Removed a member",
+   "client.created": "Created a client",
+   "client.updated": "Changed a client",
+-  "client.deleted": "Deleted a client",
++  "client.deleted": "Removed a client for good", // the client-purge job (EN100); no member deletes a client row (EN101)
++  "client.delete": "Moved a client to Deleted", // client_delete and client_restore (EN100)
++  "client.restore": "Restored a client from Deleted",
+   "ghl.connection_saved": "Saved the GHL connection",
+   "settings.agency_offer.insert": "Added plans and prices",
+   "settings.agency_offer.update": "Changed plans and prices",
+   "grant.added": "Gave access",
+   "grant.removed": "Removed access",
+   "vault.legal_hold": "Changed a legal hold",
+   "authorization_text.published": "Published an authorization text",
+   "authorization.granted": "Authorization given",
+   "authorization.revoked": "Authorization revoked",
+   "tradeline.removed": "Removed a tradeline",
+diff --git a/supabase/migrations/20261012194253_client_trash_grants.sql b/supabase/migrations/20261012194253_client_trash_grants.sql
+new file mode 100644
+index 0000000..e731602
+--- /dev/null
++++ b/supabase/migrations/20261012194253_client_trash_grants.sql
+@@ -0,0 +1,181 @@
++-- Delete a client, fix round 1 (review of 30ab6cc..0fa0528). 20261012170749_client_trash.sql and 20261012191004_client_trash_runs.sql stay
++-- as committed.
++--  * C1: private.money_client_ids and private.vault_client_ids (their only bodies, 20261009094940_client_grants.sql) add the clients where
++--    the caller holds a money or vault grant to admin_client_ids, and that branch had no deleted_at check: staff with a grant still read
++--    and wrote a deleted client's money and opened its vault values. The grant branch now leaves out a client in Deleted (the admin
++--    branch already does, through admin_client_ids). Grants restated. Every policy, money function, vault_open and client_powers follow.
++--  * I1 (EN102): client_restore (re-created from 20261012191004) records, set aside, the shared stale event of each deal that is already
++--    stale for one of the client's "deal has not moved" triggers, so the hourly stale-deal sweep fires only deals that go stale after the
++--    restore.
++--  * M1: private.require_client_owner (20261012170749) refuses someone outside the client's agency, and a client that does not exist,
++--    with 42501 (not found, the house rule of require_client_access); an admin or staff of the agency still gets CR007; then MFA (42501).
++--  * M2: public.vault_legal_hold_set (its only body, 20261009144235_vault.sql) treats an item of a client in Deleted as out of reach (42501).
++
++-- ---------------------------------------------------------------- C1: grant holders do not reach a client in Deleted
++
++-- As in 20261009094940_client_grants.sql, with the grant's client required to be outside Deleted.
++create or replace function private.money_client_ids() returns setof bigint
++language sql stable security definer set search_path = ''
++as $$
++  select id from private.admin_client_ids() as id
++  union
++  select g.client_id
++  from public.client_grants g
++  join public.clients c on c.id = g.client_id
++  where g.user_id = (select auth.uid()) and g.kind = 'money' and (select auth.jwt() ->> 'aal') = 'aal2' and c.deleted_at is null;
++$$;
++
++-- As in 20261009094940_client_grants.sql, with the grant's client required to be outside Deleted.
++create or replace function private.vault_client_ids() returns setof bigint
++language sql stable security definer set search_path = ''
++as $$
++  select id from private.admin_client_ids() as id
++  union
++  select g.client_id
++  from public.client_grants g
++  join public.clients c on c.id = g.client_id
++  where g.user_id = (select auth.uid()) and g.kind = 'vault' and (select auth.jwt() ->> 'aal') = 'aal2' and c.deleted_at is null;
++$$;
++
++revoke execute on function private.money_client_ids() from public, anon, authenticated;
++revoke execute on function private.vault_client_ids() from public, anon, authenticated;
++grant execute on function private.money_client_ids() to authenticated; -- policies run as the caller
++grant execute on function private.vault_client_ids() to authenticated;
++
++-- ---------------------------------------------------------------- M1: out of reach is 42501, not an owner is CR007
++
++-- As in 20261012170749_client_trash.sql, except the first check: not a member of the client's agency (or no such client) is 42501.
++create or replace function private.require_client_owner(p_client_id bigint) returns void
++language plpgsql stable security definer set search_path = ''
++as $$
++begin
++  if not exists (select 1 from public.clients c join public.agency_members m on m.agency_id = c.agency_id
++                 where c.id = p_client_id and m.user_id = (select auth.uid())) then
++    raise exception 'client not found' using errcode = '42501';
++  end if;
++  if not exists (select 1 from public.clients c join public.agency_members m on m.agency_id = c.agency_id
++                 where c.id = p_client_id and m.user_id = (select auth.uid()) and m.role = 'owner') then
++    raise exception 'Only an owner can delete or restore a client.' using errcode = 'CR007';
++  end if;
++  if (select auth.jwt() ->> 'aal') is distinct from 'aal2' then
++    raise exception 'MFA required' using errcode = '42501';
++  end if;
++end;
++$$;
++revoke execute on function private.require_client_owner(bigint) from public, anon, authenticated, service_role;
++
++-- ---------------------------------------------------------------- M2: no legal hold change on a client in Deleted
++
++-- As in 20261009144235_vault.sql, with the item's client read only outside Deleted.
++create or replace function public.vault_legal_hold_set(p_kind text, p_id bigint, p_on boolean) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_client_id bigint;
++  v_held boolean;
++  v_agency_id bigint;
++begin
++  if p_kind = 'document' then
++    select d.client_id, d.legal_hold into v_client_id, v_held from public.vault_documents d where d.id = p_id for update;
++  elsif p_kind = 'value' then
++    select v.client_id, v.legal_hold into v_client_id, v_held from public.vault_values v where v.id = p_id for update;
++  end if;
++  -- fix round 1 (M2): an item of a client in Deleted is out of reach, so its hold is neither set nor lifted until the client is restored
++  select c.agency_id into v_agency_id from public.clients c where c.id = v_client_id and c.deleted_at is null;
++  if v_agency_id is null or v_agency_id not in (select private.agency_ids_with_role(array['owner'])) then
++    raise exception 'Only owners can set a legal hold.' using errcode = '42501';
++  end if;
++  if p_on is null then
++    raise exception 'a legal hold is on or off' using errcode = '22023';
++  end if;
++  if v_held = p_on then
++    return;
++  end if;
++
++  if p_kind = 'document' then
++    update public.vault_documents d set legal_hold = p_on where d.id = p_id;
++  else
++    update public.vault_values v set legal_hold = p_on where v.id = p_id;
++  end if;
++  insert into public.vault_access_log (client_id, user_id, item_kind, item_id, action)
++  values (v_client_id, (select auth.uid()), p_kind, p_id, 'legal_hold');
++  perform private.audit(v_agency_id, v_client_id, 'vault.legal_hold', 'vault_' || p_kind, p_id::text,
++    jsonb_build_object('legal_hold', v_held), jsonb_build_object('legal_hold', p_on), (select auth.uid()));
++end;
++$$;
++revoke execute on function public.vault_legal_hold_set(text, bigint, boolean) from public, anon;
++grant execute on function public.vault_legal_hold_set(text, bigint, boolean) to authenticated;
++
++-- ---------------------------------------------------------------- I1: deals already stale at the restore start nothing
++
++-- As in 20261012191004_client_trash_runs.sql (the newest), plus the set-aside stale events after the schedules.
++create or replace function public.client_restore(p_client_id bigint) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_c public.clients;
++  w record;
++begin
++  perform private.require_client_owner(p_client_id);
++  select * into v_c from public.clients c where c.id = p_client_id for no key update;
++  if not found then
++    raise exception 'client not found' using errcode = '42501';  -- the purge took it while this waited for the lock
++  end if;
++  if v_c.deleted_at is null then
++    return;  -- not in Deleted
++  end if;
++  update public.clients c
++  set status = c.deleted_from_status, deleted_at = null, deleted_from_status = null, kept_reason = null
++  where c.id = p_client_id;
++
++  for w in
++    select wf.id, v.definition
++    from public.workflows wf
++    join public.workflow_versions v on v.id = wf.current_version_id
++    where wf.client_id = p_client_id and wf.enabled and wf.deleted_at is null and wf.next_fire_at <= now()
++      and wf.trigger_kinds @> array['schedule']
++    order by wf.id
++    for no key update of wf
++  loop
++    begin
++      update public.workflows wf set next_fire_at = private.workflow_next_fire(w.definition, p_client_id, now()) where wf.id = w.id;
++    exception when invalid_parameter_value then
++      update public.workflows wf set next_fire_at = null where wf.id = w.id;
++    end;
++  end loop;
++
++  -- fix round 1 (I1): a deal that went stale while the client was in Deleted starts no "deal has not moved" workflow after the restore. Its
++  -- shared stale event (the external id private.stale_deal_sweep gives it) is recorded now, set aside, so the hourly sweep skips it and only
++  -- deals that go stale from now on fire. Triggers and deals are read as the sweep reads them, for this client only; a catch-up for a
++  -- workflow switched on later still works, since this event is older than that switch-on.
++  insert into private.automation_events (client_id, kind, source, external_id, subject_type, subject_id, contact_id, payload, processed_at, error_code)
++  select distinct o.client_id, 'opportunity.stale', 'db', format('stale:%s:%s:%s', o.id, extract(epoch from o.stage_entered_at), t.days),
++         'opportunity', o.id, o.contact_id,
++         jsonb_build_object('match', jsonb_build_object('pipeline_key', p.key, 'stage_key', s.key, 'stage_kind', s.kind, 'days', t.days)),
++         now(), 'CLIENT_DELETED'
++  from (select distinct
++               case when tr.value #>> '{params,days}' ~ '^[0-9]{1,3}$' then (tr.value #>> '{params,days}')::int end as days,
++               tr.value #>> '{params,pipeline_key}' as pipeline_key,
++               tr.value #>> '{params,stage_key}' as stage_key
++        from public.workflows wf
++        join public.workflow_versions v on v.id = wf.current_version_id
++        join public.clients c on c.id = wf.client_id
++        cross join lateral jsonb_array_elements(v.definition -> 'triggers') tr (value)
++        where wf.client_id = p_client_id and wf.enabled and wf.deleted_at is null and wf.trigger_kinds @> array['opportunity.stale']
++          and tr.value ->> 'kind' = 'opportunity.stale'
++          and c.status = 'active'
++          and not exists (select 1 from public.messaging_settings m where m.client_id = wf.client_id and m.paused_reason is not null)) t
++  join public.opportunities o
++    on o.client_id = p_client_id and o.status = 'open' and o.stage_entered_at <= now() - make_interval(days => t.days)
++  join public.pipelines p on p.client_id = o.client_id and p.id = o.pipeline_id
++  join public.pipeline_stages s on s.pipeline_id = o.pipeline_id and s.id = o.stage_id
++  where t.days between 1 and 365
++    and (t.pipeline_key is null or p.key = t.pipeline_key)
++    and (t.stage_key is null or s.key = t.stage_key)
++  on conflict (client_id, source, external_id) do nothing;
++
++  perform private.audit(v_c.agency_id, v_c.id, 'client.restore', 'client', v_c.id::text, null, null, (select auth.uid()));
++end;
++$$;
++revoke execute on function public.client_restore(bigint) from public, anon;
++grant execute on function public.client_restore(bigint) to authenticated;
+diff --git a/supabase/tests/client_trash.test.sql b/supabase/tests/client_trash.test.sql
+index 2514173..b4eff3a 100644
+--- a/supabase/tests/client_trash.test.sql
++++ b/supabase/tests/client_trash.test.sql
+@@ -1,13 +1,13 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(99);
++select plan(121);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+ -- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
+ -- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
+ do $$ begin
+   if statement_timestamp() = transaction_timestamp() then
+     raise exception 'run inside the test file''s transaction';
+   end if;
+   delete from public.agencies;
+@@ -16,67 +16,121 @@ end $$;
+ -- Ruling EN100: an owner deletes a client by typing its name; it waits 30 days in Deleted (Restore puts it back as it was), then a nightly
+ -- purge removes it for good, except a client whose delete is refused (kept, with the reason in words). Fixtures (superuser; rolled back
+ -- at the end): O = owner of agency 1, D = admin of agency 1, S = staff of agency 1 assigned to A and B, O2 = owner of agency 2.
+ -- Agency 1: A "Acme Plumbing" (hvac, active) with one of everything a service-role path reads, B "Bayside" (archived), P1 (in Deleted 31
+ -- days, with a GHL token in Vault), P2 (in Deleted 29 days), K (31 days, a signed authorization), H (31 days, a document under legal
+ -- hold), F1 and F2 (deleted at fixed times, for the purge day). Agency 2: Z. Every client is back-dated one day.
+ insert into auth.users (id) values
+   ('11111111-1111-1111-1111-111111111111'),
+   ('22222222-2222-2222-2222-222222222222'),
+   ('44444444-4444-4444-4444-444444444444'),
+-  ('55555555-5555-5555-5555-555555555555');
++  ('55555555-5555-5555-5555-555555555555'),
++  ('66666666-6666-6666-6666-666666666666'),
++  ('77777777-7777-7777-7777-777777777777');
+ insert into agencies (name) values ('agency-1'), ('agency-2');
+ insert into agency_members (agency_id, user_id, role)
+   select a.id, v.u::uuid, v.r from agencies a
+   join (values ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'), ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'),
+-               ('agency-1', '55555555-5555-5555-5555-555555555555', 'admin'), ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r)
++               ('agency-1', '55555555-5555-5555-5555-555555555555', 'admin'), ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner'),
++               ('agency-1', '66666666-6666-6666-6666-666666666666', 'staff'), ('agency-1', '77777777-7777-7777-7777-777777777777', 'staff')) v (n, u, r)
+     on v.n = a.name;
+ insert into clients (agency_id, name, pack_key, pack_version, status, timezone, created_at)
+   select a.id, v.c, v.pack, case when v.pack is not null then 1 end, v.status, 'America/Chicago', now() - interval '1 day'
+   from agencies a
+   join (values ('agency-1', 'Acme Plumbing', 'hvac', 'active'), ('agency-1', 'Bayside', null, 'archived'), ('agency-1', 'P1', null, 'active'),
+                ('agency-1', 'P2', null, 'active'), ('agency-1', 'K', null, 'active'), ('agency-1', 'H', null, 'active'),
+                ('agency-1', 'F1', null, 'active'), ('agency-1', 'F2', null, 'active'), ('agency-2', 'Zeta', null, 'active')) v (n, c, pack, status)
+     on v.n = a.name;
+ insert into client_assignments (agency_id, client_id, user_id)
+   select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name in ('Acme Plumbing', 'Bayside');
++-- fix round 1 (C1): G holds the money grant on A, V the vault grant
++insert into client_assignments (agency_id, client_id, user_id)
++  select c.agency_id, c.id, u.u::uuid from clients c, (values ('66666666-6666-6666-6666-666666666666'), ('77777777-7777-7777-7777-777777777777')) u (u)
++  where c.name = 'Acme Plumbing';
++insert into client_grants (client_id, user_id, kind)
++  select c.id, g.u::uuid, g.k from clients c, (values ('66666666-6666-6666-6666-666666666666', 'money'), ('77777777-7777-7777-7777-777777777777', 'vault')) g (u, k)
++  where c.name = 'Acme Plumbing';
+ 
+ -- A's records: a contact, a deal, a proposal with a live link, a due run of an enabled workflow, a due daily schedule, a queued event,
+ -- a Google connection whose poll is due, a GHL connection with a queued sync job, and an inbound webhook.
+ set local engine.bulk = on;
+ insert into contacts (client_id, first_name) select id, n from clients, (values ('Ana'), ('Bea')) v (n) where name = 'Acme Plumbing';
+ set local engine.bulk = off;
+ insert into pipelines (client_id, key, name) select id, 'sales', 'Sales' from clients where name = 'Acme Plumbing';
+ insert into pipeline_stages (client_id, pipeline_id, key, name, position, kind) select client_id, id, 'new', 'New', 0, 'open' from pipelines;
+ insert into opportunities (client_id, pipeline_id, stage_id, name, contact_id)
+   select s.client_id, s.pipeline_id, s.id, 'Ana deal', (select id from contacts where first_name = 'Ana') from pipeline_stages s;
+ insert into proposals (client_id, opportunity_id, link_token_hash, link_expires_at)
+   select client_id, id, sha256(convert_to('Tok' || repeat('x', 40), 'UTF8')), now() + interval '7 days' from opportunities;
+ insert into proposal_versions (proposal_id, client_id, version, content, valid_until)
+   select id, client_id, 1, '{"v": 1}', current_date + 7 from proposals;
++-- fix round 1: a second deal (I1), a fee line on Ana's deal (C1), a stored value with its secret and a stored document (C1, M2)
++insert into opportunities (client_id, pipeline_id, stage_id, name, contact_id)
++  select s.client_id, s.pipeline_id, s.id, 'Bea deal', (select id from contacts where first_name = 'Bea') from pipeline_stages s;
++insert into deal_fees (client_id, opportunity_id, base_cents) select client_id, id, 100000 from opportunities where name = 'Ana deal';
++insert into vault_values (client_id, contact_id, kind, last4, received_on) select client_id, id, 'ssn', '6789', '2026-10-01' from contacts where first_name = 'Ana';
++insert into private.vault_secrets (client_id, value_id, wrapped_key, ciphertext, kek_version) select client_id, id, '\x00', '\x01', 'v1' from vault_values;
++insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, storage_path)
++  select client_id, 'tax_return', 'tax-return-1.pdf', 'application/pdf', 10, 'stored', 'staff', client_id || '/' || gen_random_uuid()
++  from contacts where first_name = 'Ana';
++-- fix round 1 (C1): the rest of A's money: the lender hub in its plan, a lender with an agreement and a commission rule, a commission on
++-- Ana's deal with one clawback line, and A's fee default
++insert into client_plans (client_id, internal) select id, true from clients where name = 'Acme Plumbing'
++  on conflict (client_id) do update set internal = true;
++insert into lenders (client_id, name, class, status) select id, 'Example Capital (Demo)', 'term', 'active' from clients where name = 'Acme Plumbing';
++insert into lender_agreements (client_id, lender_id) select client_id, id from lenders;
++insert into lender_commission_rules (client_id, agreement_id, rate_bp, basis) select client_id, id, 300, 'funded_amount' from lender_agreements;
++insert into commissions (client_id, opportunity_id, lender_id)
++  select o.client_id, o.id, l.id from opportunities o join lenders l on l.client_id = o.client_id where o.name = 'Ana deal';
++insert into commission_events (client_id, commission_id, kind, cents, on_date, reason)
++  select client_id, id, 'clawback', 100, '2026-10-01', 'Early payoff' from commissions;
++insert into client_fee_defaults (client_id, fee_bp) select id, 1000 from clients where name = 'Acme Plumbing';
+ 
+ create function pg_temp.wf(p_name text, p_triggers jsonb, p_subject text default 'contact') returns bigint
+ language plpgsql as $$
+ declare
+   v_client bigint := (select id from clients where name = 'Acme Plumbing');
+   v_def jsonb := jsonb_build_object('schema', 1, 'triggers', p_triggers, 'settings', jsonb_build_object('subject', p_subject), 'goals', '[]'::jsonb,
+                                     'nodes', '[{"id": "n_first1", "type": "exit"}]'::jsonb);
+   v_w bigint;
+   v_v bigint;
+ begin
+   insert into workflows (client_id, name, draft) values (v_client, p_name, v_def) returning id into v_w;
+   insert into workflow_versions (client_id, workflow_id, version, definition) values (v_client, v_w, 1, v_def) returning id into v_v;
+   update workflows set current_version_id = v_v, enabled = true, trigger_kinds = array(select t ->> 'kind' from jsonb_array_elements(p_triggers) t)
+   where id = v_w;
+   return v_w;
+ end $$;
+ create function pg_temp.state(p_run bigint) returns text language sql as $$ select status || ':' || coalesce(error_code, '') from enrollments where id = p_run $$;
++-- a member just past MFA (the vault opens only within 5 minutes of a TOTP check)
++create function pg_temp.as_fresh(p_user uuid) returns void language plpgsql as $$
++begin
++  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', 'aal2',
++    'amr', json_build_array(json_build_object('method', 'totp', 'timestamp', extract(epoch from now())::bigint)))::text, true);
++  perform set_config('role', 'authenticated', true);
++end $$;
++-- a deal's stage clock moved back (the keep-trigger holds it; off for this one statement, as Fixture.ageDeal does), starting nothing
++create function pg_temp.age(p_deal bigint, p_days int) returns void language plpgsql as $$
++begin
++  perform set_config('engine.bulk', 'on', true);
++  alter table public.opportunities disable trigger stage_entered_at;
++  update public.opportunities set stage_entered_at = now() - make_interval(days => p_days) where id = p_deal;
++  alter table public.opportunities enable trigger stage_entered_at;
++  perform set_config('engine.bulk', 'off', true);
++end $$;
++-- the caller's view of a client's money (fix round 1, C1): fee lines, commissions, commission lines, fee default, commission rules
++create function pg_temp.money(p_client bigint) returns text language sql as $$
++  select format('%s %s %s %s %s', (select count(*) from public.deal_fees where client_id = p_client),
++    (select count(*) from public.commissions where client_id = p_client), (select count(*) from public.commission_events where client_id = p_client),
++    (select count(*) from public.client_fee_defaults where client_id = p_client),
++    (select count(*) from public.lender_commission_rules where client_id = p_client))
++$$;
+ create function pg_temp.as(p_user uuid, p_aal text) returns void language plpgsql as $$
+ begin
+   perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', p_aal)::text, true);
+   perform set_config('role', 'authenticated', true);
+ end $$;
+ 
+ create temp table fx as
+ select
+   (select id from clients where name = 'Acme Plumbing') as a,
+   (select id from clients where name = 'Bayside') as b,
+@@ -84,20 +138,28 @@ select
+   (select id from clients where name = 'P2') as p2,
+   (select id from clients where name = 'K') as k,
+   (select id from clients where name = 'H') as h,
+   (select id from clients where name = 'F1') as f1,
+   (select id from clients where name = 'F2') as f2,
+   (select id from clients where name = 'Zeta') as z,
+   (select id from contacts where first_name = 'Ana') as ana,
+   (select id from contacts where first_name = 'Bea') as bea,
+   pg_temp.wf('Manual', '[{"id": "t_manual01", "kind": "manual", "params": {}}]') as wm,
+   pg_temp.wf('Daily', '[{"id": "t_daily01", "kind": "schedule", "params": {"daily_at": "07:00"}}]', 'client') as wd,
++  pg_temp.wf('Stale', '[{"id": "t_stale001", "kind": "opportunity.stale", "params": {"days": 7}}]', 'opportunity') as ws,
++  (select id from opportunities where name = 'Ana deal') as ana_deal,
++  (select id from opportunities where name = 'Bea deal') as bea_deal,
++  (select id from deal_fees) as fee,
++  (select id from commissions) as com,
++  (select id from lender_agreements) as agr,
++  (select id from vault_values) as val,
++  (select id from vault_documents where client_id = (select id from clients where name = 'Acme Plumbing')) as doc,
+   'Tok' || repeat('x', 40) as token,
+   'AcmeHook0123456789abcdef'::text as hook;
+ alter table fx add column run bigint, add column event bigint, add column job bigint, add column conn bigint, add column s_member bigint,
+   add column late bigint, add column late_event bigint;
+ insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, node_id, status, next_run_at)
+   select f.a, f.wm, w.current_version_id, f.ana, 'contact', f.ana, 'n_first1', 'active', now() - interval '1 minute'
+   from fx f join workflows w on w.id = f.wm;
+ update fx set run = (select id from enrollments where workflow_id = fx.wm);
+ update workflows set next_fire_at = now() - interval '1 minute' where id = (select wd from fx);
+ insert into private.automation_events (client_id, kind, source, external_id, payload)
+@@ -143,29 +205,38 @@ select is((select array_agg(has_function_privilege(r, f, 'execute') order by f,
+            from unnest(array['private.client_ids_of(uuid)', 'private.clients_trash_guard()', 'private.replace_assignments(bigint, uuid, bigint[])',
+                              'private.require_client_owner(bigint)']) f,
+                 unnest(array['anon', 'authenticated']) r),
+   array[false, false, false, false, false, false, false, false], 'the helpers are executable by neither anon nor authenticated');
+ select is((select array_agg(has_function_privilege(r, 'private.admin_client_ids()', 'execute') order by r) from unnest(array['anon', 'authenticated']) r),
+   array[false, true], 'admin_client_ids keeps its grants (policies run as the caller)');
+ select is((select schedule || ' ' || command from cron.job where jobname = 'client-purge'), '41 3 * * * select private.purge_deleted_clients()',
+   'the purge runs nightly at 03:41 UTC');
+ select is((select count(*) from cron.job where jobname = 'client-purge'), 1::bigint, 'and is scheduled once');
+ 
++-- ---------------------------------------------------------------- grant holders before the delete (fix round 1, C1)
++
++do $$ begin perform pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2'); end $$;
++select is(pg_temp.money((select a from fx)), '1 1 1 1 1', 'G, with the money grant, reads A''s fee line, commission, its line, fee default and rule');
++do $$ begin perform pg_temp.as_fresh('77777777-7777-7777-7777-777777777777'); end $$;
++select is((select vault_open('value', (select val from fx), 'review', null) ->> 'ok'), 'true', 'V, with the vault grant, opens A''s stored value');
++reset role;
++
+ -- ---------------------------------------------------------------- who may delete
+ 
+ do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+ select throws_ok($$select client_delete((select a from fx), 'Acme Plumbing')$$, 'CR007', null, 'staff cannot delete a client');
+ do $$ begin perform pg_temp.as('55555555-5555-5555-5555-555555555555', 'aal2'); end $$;
+ select throws_ok($$select client_delete((select a from fx), 'Acme Plumbing')$$, 'CR007', null, 'nor can an admin');
+ do $$ begin perform pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2'); end $$;
+-select throws_ok($$select client_delete((select a from fx), 'Acme Plumbing')$$, 'CR007', null, 'nor the owner of another agency');
+-select throws_ok($$select client_delete(999999999, 'Acme Plumbing')$$, 'CR007', null, 'a client that does not exist is refused alike');
++-- fix round 1 (M1): someone outside the client's agency, or a client that does not exist, gets the not-found refusal (42501)
++select throws_ok($$select client_delete((select a from fx), 'Acme Plumbing')$$, '42501', null, 'the owner of another agency is refused as for a client out of reach');
++select throws_ok($$select client_delete(999999999, 'Acme Plumbing')$$, '42501', null, 'a client that does not exist is refused alike');
+ do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal1'); end $$;
+ select throws_ok($$select client_delete((select a from fx), 'Acme Plumbing')$$, '42501', null, 'an owner without MFA cannot delete');
+ do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+ select throws_ok($$select client_delete((select a from fx), 'Acme')$$, 'CR036', null, 'the name must be typed in full');
+ select throws_ok($$select client_delete((select a from fx), 'acme plumbing')$$, 'CR036', null, 'with its capitals');
+ select throws_ok($$select client_delete((select a from fx), null)$$, 'CR036', null, 'and not left out');
+ -- a member never writes the trash columns directly: not an admin on an active client, not an owner on their own
+ do $$ begin perform pg_temp.as('55555555-5555-5555-5555-555555555555', 'aal2'); end $$;
+ select throws_ok($$update clients set deleted_at = now(), deleted_from_status = 'active' where id = (select b from fx)$$, '42501', null,
+   'an admin cannot put a client in Deleted by writing the row');
+@@ -205,20 +276,34 @@ reset role; -- the private helpers, with the owner's claims (as a policy runs th
+ select is((select private.has_client_access((select a from fx))), false, 'the access check refuses A');
+ select is((select (select a from fx) in (select private.admin_client_ids())), false, 'A is not among the clients the owner administers');
+ do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+ select throws_ok($$select client_closed_until((select a from fx), now())$$, '42501', null, 'a member definer refuses A as out of reach');
+ select is_empty($$update clients set name = 'renamed' where id = (select a from fx) returning id$$, 'nor can the owner edit A''s row');
+ do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+ select is((select array_agg(id order by id) from clients), (select array[b] from fx), 'staff see only B now');
+ select is((select count(*) from contacts), 0::bigint, 'and none of A''s contacts');
+ do $$ begin perform pg_temp.as('55555555-5555-5555-5555-555555555555', 'aal2'); end $$;
+ select is((select count(*) from clients where id = (select a from fx)), 0::bigint, 'the admin does not see A either');
++-- fix round 1 (C1): nor do the grant holders reach A's money or its vault
++do $$ begin perform pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2'); end $$;
++select is(pg_temp.money((select a from fx)), '0 0 0 0 0', 'G no longer reads any of A''s money rows');
++select throws_ok($$insert into lender_commission_rules (client_id, agreement_id, rate_bp, basis) select a, agr, 200, 'funded_amount' from fx$$,
++  '42501', null, 'nor adds a commission rule');
++select throws_ok($$select fee_update((select fee from fx), 1000, 'to_invoice', null, null, null, null)$$, '42501', null, 'nor changes the fee line');
++select throws_ok($$select commission_record((select com from fx), 150000, '2026-11-20')$$, '42501', null, 'nor records a commission received');
++select is((select row(admin, money, vault)::text from client_powers((select a from fx))), '(f,f,f)', 'and holds no power on A');
++do $$ begin perform pg_temp.as_fresh('77777777-7777-7777-7777-777777777777'); end $$;
++select is((select vault_open('value', (select val from fx), 'review', null) ->> 'code'), 'NO_ACCESS', 'V cannot open A''s stored value');
++-- fix round 1 (M2): nor can the owner change a legal hold on an item of a client in Deleted
++do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
++select throws_ok($$select vault_legal_hold_set('document', (select doc from fx), true)$$, '42501', null,
++  'the owner cannot set a legal hold on A''s document while A is in Deleted');
+ reset role;
+ select is((select count(*) from private.client_ids_of('44444444-4444-4444-4444-444444444444') x where x = (select a from fx)), 0::bigint,
+   'client_ids_of leaves A out for its assigned staff');
+ 
+ -- an owner's edit of staff assignments while A is in Deleted keeps A's assignment for the restore
+ do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+ select lives_ok($$select set_client_assignments((select s_member from fx), array[(select b from fx)])$$, 'the owner saves staff S''s clients (B only shows)');
+ select lives_ok($$select set_client_assignments((select s_member from fx), array[(select b from fx), (select p2 from fx)])$$,
+   'a client in Deleted named in the list is not assigned');
+ reset role;
+@@ -249,20 +334,22 @@ select is_empty($$select * from deleted_clients()$$, 'nor another agency''s owne
+ 
+ -- ---------------------------------------------------------------- at the delete (EN102): its runs pause, its queued events are set aside
+ reset role;
+ select is((select pg_temp.state(run) from fx), 'paused:CLIENT_DELETED', 'the delete pauses A''s waiting run, as switching a workflow off does');
+ select is((select kind || ':' || reason_code || ':' || actor_user_id from enrollment_events where enrollment_id = (select run from fx) order by id desc limit 1),
+   'paused:CLIENT_DELETED:11111111-1111-1111-1111-111111111111', 'its history says it paused because the client was deleted, and by whom');
+ select is((select processed_at is not null and error_code = 'CLIENT_DELETED' from private.automation_events where id = (select event from fx)), true,
+   'the event queued before the delete is set aside');
+ 
+ -- ---------------------------------------------------------------- service-role paths skip a client in Deleted
++-- fix round 1 (I1): Ana's deal goes stale while A is in Deleted (no event: the stage clock is moved by hand)
++select pg_temp.age((select ana_deal from fx), 10);
+ -- stragglers: a run and an event that reach A after its delete (written by something that committed as the delete did)
+ insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, node_id, status, next_run_at)
+   select f.a, f.wm, w.current_version_id, f.bea, 'contact', f.bea, 'n_first1', 'active', now() - interval '1 minute'
+   from fx f join workflows w on w.id = f.wm;
+ update fx set late = (select id from enrollments where contact_id = fx.bea);
+ insert into private.automation_events (client_id, kind, source, external_id, payload)
+   select a, 'contact.tag_added', 'test', 'tag-2', '{"match": {"tag": "vip"}}' from fx;
+ update fx set late_event = (select id from private.automation_events where external_id = 'tag-2');
+ set local role service_role;
+ select is_empty($$select 1 from engine_claim(25) c where c.client_id = (select a from fx)$$, 'the engine claims no run of a client in Deleted');
+@@ -288,21 +375,21 @@ select is((select row((select count(*) from enrollments x where x.workflow_id =
+            from fx f join workflows w on w.id = f.wd join proposals p on p.client_id = f.a),
+   '(0,t,0)', 'its schedule did not fire and its proposal was not opened');
+ 
+ -- ---------------------------------------------------------------- who may restore
+ 
+ do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+ select throws_ok($$select client_restore((select a from fx))$$, 'CR007', null, 'staff cannot restore');
+ do $$ begin perform pg_temp.as('55555555-5555-5555-5555-555555555555', 'aal2'); end $$;
+ select throws_ok($$select client_restore((select a from fx))$$, 'CR007', null, 'nor an admin');
+ do $$ begin perform pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2'); end $$;
+-select throws_ok($$select client_restore((select a from fx))$$, 'CR007', null, 'nor another agency''s owner');
++select throws_ok($$select client_restore((select a from fx))$$, '42501', null, 'nor another agency''s owner (refused as out of reach, M1)');
+ do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal1'); end $$;
+ select throws_ok($$select client_restore((select a from fx))$$, '42501', null, 'nor an owner without MFA');
+ do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+ select lives_ok($$select client_restore((select a from fx))$$, 'the owner restores A');
+ reset role;
+ select is((select row(deleted_at, status, deleted_from_status, kept_reason)::text from clients where id = (select a from fx)), '(,active,,)',
+   'A is back, active');
+ select is((select row(action, object_id, before, after, actor_user_id)::text from audit_log where action = 'client.restore'),
+   (select row('client.restore', a::text, null::jsonb, null::jsonb, '11111111-1111-1111-1111-111111111111'::uuid)::text from fx),
+   'the restore is audited with ids only');
+@@ -334,20 +421,46 @@ select is((select count(*) from private.automation_events where client_id = (sel
+ set local role anon;
+ select isnt(proposal_view((select token from fx), false), null, 'its proposal link opens again');
+ reset role;
+ -- the owner resumes a paused run from the run log (Retry)
+ do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+ select is(enrollment_retry(array[(select run from fx)]), 1, 'the owner resumes A''s run from the run log');
+ reset role;
+ set local role service_role;
+ select is((select array_agg(c.id) from engine_claim(25) c where c.client_id = (select a from fx)), (select array[run] from fx), 'and only that run is claimed');
+ reset role;
++-- fix round 1 (C1, M2): the grant holders reach A's money and vault again, and the owner its legal holds
++do $$ begin perform pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2'); end $$;
++select is(pg_temp.money((select a from fx)), '1 1 1 1 1', 'after the restore G reads all of A''s money rows again');
++select lives_ok($$insert into lender_commission_rules (client_id, agreement_id, rate_bp, basis) select a, agr, 200, 'funded_amount' from fx$$,
++  'adds a commission rule');
++select lives_ok($$select fee_update((select fee from fx), 1000, 'to_invoice', null, null, null, null)$$, 'changes the fee line');
++select lives_ok($$select commission_record((select com from fx), 150000, '2026-11-20')$$, 'and records a commission received');
++select is((select row(admin, money, vault)::text from client_powers((select a from fx))), '(f,t,f)', 'G holds the money power again');
++do $$ begin perform pg_temp.as_fresh('77777777-7777-7777-7777-777777777777'); end $$;
++select is((select vault_open('value', (select val from fx), 'review', null) ->> 'ok'), 'true', 'V opens A''s stored value again');
++do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
++select lives_ok($$select vault_legal_hold_set('document', (select doc from fx), true)$$, 'the owner sets a legal hold on A''s document again');
++select lives_ok($$select vault_legal_hold_set('document', (select doc from fx), false)$$, 'and lifts it');
++reset role;
++-- fix round 1 (I1): a deal that went stale while A was in Deleted starts nothing after the restore; one that goes stale afterwards does
++select is(private.stale_deal_sweep(), 0, 'the hourly sweep adds no event for the deal that went stale while A was in Deleted');
++select is((select processed_at is not null and error_code = 'CLIENT_DELETED' from private.automation_events
++           where client_id = (select a from fx) and external_id like 'stale:' || (select ana_deal from fx) || ':%'), true,
++  'the restore recorded its stale event as set aside');
++select pg_temp.age((select bea_deal from fx), 10);
++select is(private.stale_deal_sweep(), 1, 'a deal that goes stale after the restore fires');
++set local role service_role;
++select is((select count(*)::int from engine_match_events(50)), 1, 'the matcher starts one run on it');
++reset role;
++select is((select array_agg(r.subject_id) from enrollments r where r.workflow_id = (select ws from fx)), (select array[bea_deal] from fx),
++  'the "deal has not moved" workflow, for that deal only');
+ 
+ -- ---------------------------------------------------------------- the purge, 30 days after a delete
+ 
+ -- as the cron job runs it: the database owner, no member's claims
+ set local request.jwt.claims = '';
+ select is((select jsonb_object_agg(p.client_id, p.code) from private.purge_deleted_clients() p),
+   (select jsonb_build_object(p1, 'PURGED', k, 'CR032', h, '55000') from fx), 'the purge reports a code per client: P1 purged, K and H refused');
+ select is((select array_agg(name order by name) from clients where deleted_at is not null), array['F1', 'F2', 'H', 'K', 'P2'],
+   'P1 is gone; P2 (29 days) waits; K and H stay in Deleted');
+ select is((select count(*) from vault.secrets s join fx on s.name = 'ghl_token_' || fx.p1), 0::bigint, 'P1''s token left Vault with it');
+diff --git a/tests/e2e/client-trash.spec.ts b/tests/e2e/client-trash.spec.ts
+index c82a963..e5c1199 100644
+--- a/tests/e2e/client-trash.spec.ts
++++ b/tests/e2e/client-trash.spec.ts
+@@ -84,21 +84,21 @@ test.describe.serial("delete a client", () => {
+     // hidden everywhere: its own pages are not found
+     expect((await page.goto(`/clients/${clientId}`))?.status()).toBe(404);
+ 
+     await open(page, "/clients");
+     await page.getByRole("navigation", { name: "Client views" }).getByRole("link", { name: "Deleted", exact: true }).click();
+     await expect(page).toHaveURL(/\/clients\?status=deleted$/);
+     await expect(deletedRow(page).getByRole("cell").nth(1)).toHaveText(/^Deleted on [A-Z][a-z]{2} \d{1,2}, \d{4} · removed for good on [A-Z][a-z]{2} \d{1,2}, \d{4}$/);
+     await axe(page);
+ 
+     await deletedRow(page).getByRole("button", { name: `Restore ${CLIENT}` }).click(); // one click
+-    await expect(page.getByText(`Restored ${CLIENT}. Workflow runs it had under way stay paused: resume them from each workflow's runs.`, { exact: true })).toBeFocused();
++    await expect(page.getByText(`Restored ${CLIENT}. Workflow runs it had under way stay paused: resume them from each workflow's runs. Bulk adds that were waiting do not continue.`, { exact: true })).toBeFocused();
+     await expect(deletedRow(page)).toHaveCount(0);
+     await page.getByRole("navigation", { name: "Client views" }).getByRole("link", { name: "All", exact: true }).click();
+     await expect(clientRow(page)).toHaveCount(1);
+     expect(await inSwitcher(page)).toBe(true);
+     expect((await page.goto(`/clients/${clientId}`))?.status()).toBe(200);
+   });
+ 
+   test("a staff member sees no Delete and no Deleted view", async ({ page }) => {
+     await loginWithMfa(page, staff);
+     await open(page, "/clients");
+@@ -125,13 +125,13 @@ test.describe.serial("delete a client", () => {
+     expect(await noSidewaysScroll()).toBe(true);
+     await axe(page);
+     await dialog.getByRole("button", { name: "Cancel" }).click();
+ 
+     await deleteByName(page);
+     await open(page, "/clients?status=deleted");
+     await expect(deletedRow(page)).toHaveCount(1);
+     expect(await noSidewaysScroll()).toBe(true);
+     await axe(page);
+     await deletedRow(page).getByRole("button", { name: `Restore ${CLIENT}` }).click();
+-    await expect(page.getByText(`Restored ${CLIENT}. Workflow runs it had under way stay paused: resume them from each workflow's runs.`, { exact: true })).toBeFocused();
++    await expect(page.getByText(`Restored ${CLIENT}. Workflow runs it had under way stay paused: resume them from each workflow's runs. Bulk adds that were waiting do not continue.`, { exact: true })).toBeFocused();
+   });
+ });
+diff --git a/tests/unit/audit/labels.test.ts b/tests/unit/audit/labels.test.ts
+index 3dc0687..79a4db4 100644
+--- a/tests/unit/audit/labels.test.ts
++++ b/tests/unit/audit/labels.test.ts
+@@ -1,21 +1,21 @@
+ import { expect, test } from "vitest";
+ import { AUDIT_LABELS, auditLabel, SETTINGS_ACTION } from "@/lib/audit/labels";
+ 
+ // Every action code the database writes today: the team functions, ghl_connection_save, the settings trigger on its six tables, the
+ // agency_offer trigger (insert and update only), the client_grants trigger and vault_legal_hold_set, and later features' triggers and
+ // functions (authorizations, tradelines, incidents, lender status, the money audit trigger: money.*, and the engine workflow and run
+ // functions: workflow.*, runs.*), and plans and entitlements' client_plan_set (plan.assigned, plan.addon_added, plan.addon_removed,
+ // plan.ai_tier_set), client_internal_set (plan.internal_set) and the launch backfill (plan.assigned, written with no actor).
+ const CODES = [
+   "member.invited", "member.role_changed", "member.assignments_changed", "member.removed", "ghl.connection_saved",
+-  "client.created", "client.updated", "client.deleted",
++  "client.created", "client.updated", "client.deleted", "client.delete", "client.restore",
+   ...["field_definitions", "pipelines", "pipeline_stages", "locations", "client_billing", "client_closed_days", "messaging_settings"].flatMap((table) =>
+     ["insert", "update", "delete"].map((op) => `settings.${table}.${op}`),
+   ),
+   "settings.agency_offer.insert", "settings.agency_offer.update",
+   "grant.added", "grant.removed",
+   "vault.legal_hold",
+   "authorization_text.published", "authorization.granted", "authorization.revoked",
+   "tradeline.removed", "tradeline_report.removed",
+   "security_incident.created", "security_incident.updated", "security_incident.deleted",
+   "lender.status_changed",
+@@ -67,27 +67,31 @@ test("every action code the database writes has a label in words, and no label i
+   expect(auditLabel("runs.skipped")).toBe("Skipped a step of workflow runs");
+   expect(auditLabel("runs.removed")).toBe("Removed contacts from a workflow");
+   expect(auditLabel("runs.started")).toBe("Started a workflow by hand");
+   // engine Task 15: webhook endpoints (webhook_endpoint_create, _rotate, the edit and delete triggers) and the engine's settings tables
+   expect(auditLabel("webhook.created")).toBe("Added a webhook");
+   expect(auditLabel("webhook.updated")).toBe("Changed a webhook");
+   expect(auditLabel("webhook.rotated")).toBe("Made a new webhook secret");
+   expect(auditLabel("webhook.deleted")).toBe("Deleted a webhook");
+   expect(auditLabel("settings.client_closed_days.insert")).toBe("Added a closed day");
+   expect(auditLabel("settings.messaging_settings.update")).toBe("Changed the sending rules");
++  // Delete client (EN100): an owner moves a client to Deleted and back; the nightly purge (or no one else, EN101) removes one for good
++  expect(auditLabel("client.delete")).toBe("Moved a client to Deleted");
++  expect(auditLabel("client.restore")).toBe("Restored a client from Deleted");
++  expect(auditLabel("client.deleted")).toBe("Removed a client for good");
+ });
+ 
+ test("plan actions read in words", () => {
+   expect(auditLabel("plan.assigned")).toBe("Changed the plan");
+   expect(auditLabel("plan.addon_added")).toBe("Added an add-on");
+   expect(auditLabel("plan.addon_removed")).toBe("Removed an add-on");
+   expect(auditLabel("plan.ai_tier_set")).toBe("Changed the AI add-on");
+   expect(auditLabel("plan.internal_set")).toBe("Changed the own-account setting");
+ });
+ 
+ test("a code without a label shows as itself, and the Settings area is settings, client, ghl and connection", () => {
+   expect(auditLabel("grant.created")).toBe("grant.created");
+-  expect(CODES.filter((code) => SETTINGS_ACTION.test(code))).toHaveLength(28);
++  expect(CODES.filter((code) => SETTINGS_ACTION.test(code))).toHaveLength(30);
+   expect(SETTINGS_ACTION.test("connection.connected")).toBe(true); // engine Task 20: connecting Google (provider only)
+   expect(auditLabel("connection.connected")).toBe("Connected an outside account");
+   expect(SETTINGS_ACTION.test("member.removed")).toBe(false);
+ });

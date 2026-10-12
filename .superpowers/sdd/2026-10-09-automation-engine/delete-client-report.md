@@ -187,3 +187,62 @@ New migration `supabase/migrations/20261012191004_client_trash_runs.sql` (made w
   tests/e2e/design.spec.ts` 44/44; `npm run demo:reset` done. The whole e2e and the whole test:int were not re-run for this fix (as
   instructed: the touched files only).
 - Concerns: none new. A restore now needs the owner to resume runs by hand (the ruling's stated cost); the sentence and go-live say so.
+
+## Fix round 1 (review C1, I1, M1, M2, M4)
+
+Commits on feat/delete-client (not pushed): **a33501e** (previous fixer: migration, pgTAP, UI words, audit labels), **0af6e53** (this
+round: pgTAP coverage completed). New migration from a33501e: `supabase/migrations/20261012194253_client_trash_grants.sql`; no migration
+was added or edited in this round (the bodies in it were right; only test coverage was missing).
+
+Bodies and grants checked: `money_client_ids` / `vault_client_ids` have one earlier body only (20261009094940) and are re-created from it
+with only the `join public.clients c ... and c.deleted_at is null` added; `require_client_owner` from 20261012170749; `vault_legal_hold_set`
+from its only body (20261009144235_vault.sql); `client_restore` from the newest (20261012191004). Grants restated as in the originals.
+Live ACLs: money/vault helpers {postgres, authenticated}, `require_client_owner` {postgres}, `vault_legal_hold_set` and `client_restore`
+{postgres, authenticated}.
+
+How RED was proved: a copy of `client_trash.test.sql` with the old body of each function put back at the top of the file's own
+transaction (so it rolls back with the file), run with psql against the local DB (54322). The live DB keeps the new bodies.
+
+- **C1 (grant holders reach a client in Deleted).** a33501e: the grant branch of both helpers leaves out a client in Deleted; pgTAP had
+  staff G (money grant on A) and V (vault grant on A): G's deal_fees read, `fee_update` 42501, `client_powers(A)` (f,f,f), V's `vault_open`
+  NO_ACCESS, and all back after the Restore. Gaps against the review's Fix line: only `deal_fees` was checked, no insert into
+  `lender_commission_rules`, no `commission_record`. Added (0af6e53): A gets the lender hub in its plan, a lender, an agreement, a
+  commission rule, a commission on Ana's deal with one clawback line, and a fee default; `pg_temp.money(A)` counts the caller's rows in
+  `deal_fees`, `commissions`, `commission_events`, `client_fee_defaults`, `lender_commission_rules`. G before the delete: `1 1 1 1 1`;
+  after: `0 0 0 0 0`, insert into `lender_commission_rules` 42501, `fee_update` 42501, `commission_record` 42501, `client_powers` (f,f,f);
+  V: `vault_open` NO_ACCESS. After the Restore: `1 1 1 1 1`, the rule insert, `fee_update` and `commission_record` all succeed, G (f,t,f),
+  V opens the value. Old helper bodies: **5 fail / 116 pass** (have `1 0 0 1 0`, fee_update, commission_record, client_powers, vault_open).
+  Note: the `lender_commission_rules` insert (and commissions / commission_events reads) are also refused on the old body, because the
+  restrictive `*_module` policy (`module_client_ids('lender_hub')`, derived from `client_ids_of`) already hides A; the review's "these
+  helpers alone gate" holds for `deal_fees`, `client_fee_defaults`, the money RPCs, `vault_open` and `client_powers`.
+- **I1 (stale deals fire late after a Restore).** a33501e: `client_restore` inserts, set aside (`CLIENT_DELETED`), the shared
+  `stale:<deal>:<stage_entered_at>:<days>` event of each deal already stale for an enabled "deal has not moved" trigger, read as
+  `stale_deal_sweep` reads them. pgTAP: Ana's deal aged 10 days while A is in Deleted; after the Restore the sweep adds 0 and Ana's event is
+  set aside; Bea's deal aged after the Restore, the sweep adds 1. Added (0af6e53): the matcher then starts exactly 1 run, and the Stale
+  workflow's runs are for Bea's deal only. Old `client_restore` body (20261012191004): **4 fail / 117 pass** (sweep adds 1, no set-aside
+  event, matcher starts 2 runs, runs for {Ana's deal, Bea's deal}). A catch-up for a workflow switched on after the Restore still works
+  (the set-aside event is older than that switch-on), as EN83 intends.
+- **M1 (non-members get CR007).** a33501e: `require_client_owner` raises 42501 when the caller is no member of the client's agency or the
+  client does not exist, CR007 for its admins and staff, then MFA. pgTAP asserts adjusted. App: `deleteClient`/`restoreClient` map CR007 to
+  the owners-only words and anything else through `dbFailure` (unit test covers 42501). Old body: **3 fail / 118 pass** (tests 14, 15, 77).
+  Nothing added.
+- **M2 (legal hold on a client in Deleted).** a33501e: `vault_legal_hold_set` reads the client only when `deleted_at is null`, so 42501;
+  pgTAP: the owner is refused while A is in Deleted, sets and lifts the hold after the Restore. Old body: **1 fail / 120 pass** (test 48).
+  Nothing added.
+- **M4 (Restore words omit bulk adds).** a33501e: the Restore sentence ends "Bulk adds that were waiting do not continue." in
+  `client-list.tsx`, both asserts of `tests/e2e/client-trash.spec.ts`, and go-live §10. Nothing added; e2e green below.
+- Also in a33501e (not a review item): audit labels `client.delete` "Moved a client to Deleted", `client.restore` "Restored a client from
+  Deleted", `client.deleted` "Removed a client for good" (unit-tested in `tests/unit/audit/labels.test.ts`).
+
+**GREEN** (in `C:\Users\Renan\Desktop\AI CRM Platform Worktrees\delete-client`, on 0af6e53):
+- `client_trash.test.sql` alone (psql): 121/121.
+- `npm run test:db`: Files=61, Tests=3620, Result: PASS.
+- `npm test`: 156 files, 4171 tests passed.
+- `npm run typecheck`: rc 0. `npm run lint`: rc 0, no output.
+- `npm run gen:types`: no diff (file restored with `git checkout` anyway).
+- `npx vitest run --config vitest.integration.config.ts tests/integration/client-trash.test.ts`: 5/5.
+- `npx playwright test tests/e2e/client-trash.spec.ts`: 3 passed.
+- Whole `npm run test:int` not run: this round changed no SQL function (tests only).
+- `npm run demo:reset`: done (rc 0).
+
+Concerns: none new. M3 deferred, M5 run by the controller (delete-client-gate-a33501e.md), M6 a carry.
