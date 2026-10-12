@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(115);
+select plan(121);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -72,6 +72,18 @@ insert into private.vault_secrets (client_id, value_id, wrapped_key, ciphertext,
 insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, storage_path)
   select client_id, 'tax_return', 'tax-return-1.pdf', 'application/pdf', 10, 'stored', 'staff', client_id || '/' || gen_random_uuid()
   from contacts where first_name = 'Ana';
+-- fix round 1 (C1): the rest of A's money: the lender hub in its plan, a lender with an agreement and a commission rule, a commission on
+-- Ana's deal with one clawback line, and A's fee default
+insert into client_plans (client_id, internal) select id, true from clients where name = 'Acme Plumbing'
+  on conflict (client_id) do update set internal = true;
+insert into lenders (client_id, name, class, status) select id, 'Example Capital (Demo)', 'term', 'active' from clients where name = 'Acme Plumbing';
+insert into lender_agreements (client_id, lender_id) select client_id, id from lenders;
+insert into lender_commission_rules (client_id, agreement_id, rate_bp, basis) select client_id, id, 300, 'funded_amount' from lender_agreements;
+insert into commissions (client_id, opportunity_id, lender_id)
+  select o.client_id, o.id, l.id from opportunities o join lenders l on l.client_id = o.client_id where o.name = 'Ana deal';
+insert into commission_events (client_id, commission_id, kind, cents, on_date, reason)
+  select client_id, id, 'clawback', 100, '2026-10-01', 'Early payoff' from commissions;
+insert into client_fee_defaults (client_id, fee_bp) select id, 1000 from clients where name = 'Acme Plumbing';
 
 create function pg_temp.wf(p_name text, p_triggers jsonb, p_subject text default 'contact') returns bigint
 language plpgsql as $$
@@ -105,6 +117,13 @@ begin
   alter table public.opportunities enable trigger stage_entered_at;
   perform set_config('engine.bulk', 'off', true);
 end $$;
+-- the caller's view of a client's money (fix round 1, C1): fee lines, commissions, commission lines, fee default, commission rules
+create function pg_temp.money(p_client bigint) returns text language sql as $$
+  select format('%s %s %s %s %s', (select count(*) from public.deal_fees where client_id = p_client),
+    (select count(*) from public.commissions where client_id = p_client), (select count(*) from public.commission_events where client_id = p_client),
+    (select count(*) from public.client_fee_defaults where client_id = p_client),
+    (select count(*) from public.lender_commission_rules where client_id = p_client))
+$$;
 create function pg_temp.as(p_user uuid, p_aal text) returns void language plpgsql as $$
 begin
   perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', p_aal)::text, true);
@@ -130,6 +149,8 @@ select
   (select id from opportunities where name = 'Ana deal') as ana_deal,
   (select id from opportunities where name = 'Bea deal') as bea_deal,
   (select id from deal_fees) as fee,
+  (select id from commissions) as com,
+  (select id from lender_agreements) as agr,
   (select id from vault_values) as val,
   (select id from vault_documents where client_id = (select id from clients where name = 'Acme Plumbing')) as doc,
   'Tok' || repeat('x', 40) as token,
@@ -194,7 +215,7 @@ select is((select count(*) from cron.job where jobname = 'client-purge'), 1::big
 -- ---------------------------------------------------------------- grant holders before the delete (fix round 1, C1)
 
 do $$ begin perform pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2'); end $$;
-select is((select count(*) from deal_fees where client_id = (select a from fx)), 1::bigint, 'G, with the money grant, reads A''s fee line');
+select is(pg_temp.money((select a from fx)), '1 1 1 1 1', 'G, with the money grant, reads A''s fee line, commission, its line, fee default and rule');
 do $$ begin perform pg_temp.as_fresh('77777777-7777-7777-7777-777777777777'); end $$;
 select is((select vault_open('value', (select val from fx), 'review', null) ->> 'ok'), 'true', 'V, with the vault grant, opens A''s stored value');
 reset role;
@@ -264,8 +285,11 @@ do $$ begin perform pg_temp.as('55555555-5555-5555-5555-555555555555', 'aal2'); 
 select is((select count(*) from clients where id = (select a from fx)), 0::bigint, 'the admin does not see A either');
 -- fix round 1 (C1): nor do the grant holders reach A's money or its vault
 do $$ begin perform pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2'); end $$;
-select is((select count(*) from deal_fees where client_id = (select a from fx)), 0::bigint, 'G no longer reads A''s fee line');
-select throws_ok($$select fee_update((select fee from fx), 1000, 'to_invoice', null, null, null, null)$$, '42501', null, 'nor changes it');
+select is(pg_temp.money((select a from fx)), '0 0 0 0 0', 'G no longer reads any of A''s money rows');
+select throws_ok($$insert into lender_commission_rules (client_id, agreement_id, rate_bp, basis) select a, agr, 200, 'funded_amount' from fx$$,
+  '42501', null, 'nor adds a commission rule');
+select throws_ok($$select fee_update((select fee from fx), 1000, 'to_invoice', null, null, null, null)$$, '42501', null, 'nor changes the fee line');
+select throws_ok($$select commission_record((select com from fx), 150000, '2026-11-20')$$, '42501', null, 'nor records a commission received');
 select is((select row(admin, money, vault)::text from client_powers((select a from fx))), '(f,f,f)', 'and holds no power on A');
 do $$ begin perform pg_temp.as_fresh('77777777-7777-7777-7777-777777777777'); end $$;
 select is((select vault_open('value', (select val from fx), 'review', null) ->> 'code'), 'NO_ACCESS', 'V cannot open A''s stored value');
@@ -406,8 +430,11 @@ select is((select array_agg(c.id) from engine_claim(25) c where c.client_id = (s
 reset role;
 -- fix round 1 (C1, M2): the grant holders reach A's money and vault again, and the owner its legal holds
 do $$ begin perform pg_temp.as('66666666-6666-6666-6666-666666666666', 'aal2'); end $$;
-select is((select count(*) from deal_fees where client_id = (select a from fx)), 1::bigint, 'after the restore G reads A''s fee line again');
-select lives_ok($$select fee_update((select fee from fx), 1000, 'to_invoice', null, null, null, null)$$, 'and changes it');
+select is(pg_temp.money((select a from fx)), '1 1 1 1 1', 'after the restore G reads all of A''s money rows again');
+select lives_ok($$insert into lender_commission_rules (client_id, agreement_id, rate_bp, basis) select a, agr, 200, 'funded_amount' from fx$$,
+  'adds a commission rule');
+select lives_ok($$select fee_update((select fee from fx), 1000, 'to_invoice', null, null, null, null)$$, 'changes the fee line');
+select lives_ok($$select commission_record((select com from fx), 150000, '2026-11-20')$$, 'and records a commission received');
 select is((select row(admin, money, vault)::text from client_powers((select a from fx))), '(f,t,f)', 'G holds the money power again');
 do $$ begin perform pg_temp.as_fresh('77777777-7777-7777-7777-777777777777'); end $$;
 select is((select vault_open('value', (select val from fx), 'review', null) ->> 'ok'), 'true', 'V opens A''s stored value again');
@@ -422,6 +449,11 @@ select is((select processed_at is not null and error_code = 'CLIENT_DELETED' fro
   'the restore recorded its stale event as set aside');
 select pg_temp.age((select bea_deal from fx), 10);
 select is(private.stale_deal_sweep(), 1, 'a deal that goes stale after the restore fires');
+set local role service_role;
+select is((select count(*)::int from engine_match_events(50)), 1, 'the matcher starts one run on it');
+reset role;
+select is((select array_agg(r.subject_id) from enrollments r where r.workflow_id = (select ws from fx)), (select array[bea_deal] from fx),
+  'the "deal has not moved" workflow, for that deal only');
 
 -- ---------------------------------------------------------------- the purge, 30 days after a delete
 
