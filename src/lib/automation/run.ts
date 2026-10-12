@@ -1,7 +1,7 @@
 // The engine tick (spec 4.2): POST /api/engine (Task 10) and the kick call runEngine. Until its budget is used it matches queued events to
 // workflows, fires due schedules, runs the connections' due polls (polls.ts, Task 20), claims due runs (a 120 s lease each, one run per
-// contact) and walks each claimed run one step (step.ts). Each of those is its own short transaction: the claim never stays open across a step, and no step function stays open across
-// a provider call. A round that claims nothing and starts nothing ends the tick.
+// contact) and walks each claimed run one step (step.ts). Each of those is its own short transaction: the claim never stays open across
+// a step, and no step function stays open across a provider call. A round that claims, starts and polls nothing ends the tick.
 // Not "server-only": the route and the integration tests import it. Service-role access is through scopedDb, one per run's client, except
 // the cross-client claim functions (ruling 53) and the read of the client's own row by its id.
 import type { SupabaseClient } from "@supabase/supabase-js";
