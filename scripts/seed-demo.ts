@@ -840,7 +840,10 @@ async function seedWorkflows(db: Db, owner: DemoUser, plan: DemoClient, wf: Demo
   const names = wf.on.map((key) => workflow(key).name).join(", ");
   const failed = wf.runs.filter((run) => run.status === "failed").length;
   const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
-  return `${names} on; ${count(wf.runs.length, "sample run")} (${failed} failed), ${count(sends.length, "email")} recorded "Demo: not sent"`;
+  const steps = wf.runs.flatMap((run) => run.steps);
+  const deals = steps.filter((step) => step.did === "deal").length;
+  const tasks = steps.filter((step) => step.did === "task" || step.did === "blocked").length;
+  return `${names} on; ${count(wf.runs.length, "sample run")} (${failed} failed), which made ${count(deals, "deal")} and ${count(tasks, "task")}; ${count(sends.length, "email")} recorded "Demo: not sent"`;
 }
 
 // ---------------------------------------------------------------- main
