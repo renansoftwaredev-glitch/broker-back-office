@@ -616,3 +616,4 @@ Merge main 4: review (opus; merge-main-4-review.md) ✅ Approved — function bo
 Merge main 4: complete (commits 8f4b937..66dc0e2, review clean).
 Task 22: implementer dispatched (opus; brief, verify, carries 1–16 + 8b).
 Task 22: BASE 09bb4cf.
+Task 22: implementer DONE_WITH_CONCERNS f602ffb, 871c9de, d6e588a, e2d420e, 09d1646 (test:db 3736/64, unit 4224/160, int 217/26, typecheck/lint clean, gen:types none, build OK, whole e2e 260/260, demo:reset). Some tests (record-wait unit, actions unit, two e2e) written after their code. Deviations: calendar.create_event is a Google step; restore cursor reset is a trigger on clients.deleted_at; every full sync records without starting workflows. Concerns: record wait does not re-check status (Task 23 goal); a move during a mid-step run can lose the wake; Gmail scope failure leaves emailReady true; first full sync reads past events (40 pages/poll). Task review dispatched (opus, 09bb4cf..09d1646).
