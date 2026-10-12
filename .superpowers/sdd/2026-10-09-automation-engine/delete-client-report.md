@@ -70,6 +70,12 @@ Branch `feat/delete-client` in `/home/user/release-e1` (from main 30ab6cc). Writ
   files / 4170 tests PASS → `npm run test:int` 24 files / 196 tests PASS → `npm run gen:types` (no diff) → typecheck clean → `npm run
   lint` clean → `npm run build` OK. Whole e2e running next.
 
+- **Whole e2e, first run**: 236 passed, 1 failed, 20 did not run (the rest of design.spec.ts' serial block): `design pass › tables:
+  40 px header, 52 px rows` got 56 px. Measured inside that spec: emptying the Pack cell brought the row back to 52, i.e. the Delete
+  column narrowed the table and "hvac v2" wrapped to two lines.
+- **Commit c224e77** `fix(clients)`: the pack label stays on one line (`whitespace-nowrap`), and the row buttons sit in a flex box as
+  the workflow list's do. design.spec.ts + client-trash.spec.ts: 44/44 pass. Re-running build and the whole e2e on this commit.
+
 ### Service-role paths (EN100) and how each skips a client in Deleted
 
 | Path | Entry point | Covered by |
