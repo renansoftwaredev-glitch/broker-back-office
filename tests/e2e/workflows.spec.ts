@@ -1208,6 +1208,7 @@ test.describe.serial("workflows", () => {
     await find.getByLabel("Search by name").fill("lead");
     await find.getByLabel("Search by name").press("Enter");
     await expect(page).toHaveURL(new RegExp(`/clients/${galleryId}/workflows/templates\\?q=lead&category=$`));
+    await hydrated(page); // the search is a page load: the Add clicks below need React's handlers (Task 20's gate flake)
     await expect(page.getByRole("heading", { level: 3 })).toHaveText(["Speed to lead"]);
     const speed = templateCard(page, "Speed to lead");
     await expect(speed.getByText("Starts when a new lead arrives.", { exact: true })).toBeVisible();
