@@ -128,3 +128,19 @@ touches contacts, import_contacts or any function main re-created, so the local 
 5. The reason-code scan in tests/unit/automation/describe.test.ts (merge-2 concern 2) needed no deny-list change: main's three perf
    migrations sort in the engine's range but hold no quoted upper-case code literal (their errcodes are numeric), and the new
    20261012012223 holds none either.
+
+## Follow-up (ruling on concern 1): b63d251
+
+- src/components/ui/dropdown-menu.tsx: `DropdownMenuGroup`, `DropdownMenuLabel` and `DropdownMenuSeparator` restored with their
+  bodies from 0fc26c3 (Group and Label after Content, Separator after LinkItem, all three exported); the rest of the file is main's.
+- src/components/workflow-list.tsx imports them from "@/components/ui/dropdown-menu" again; the file is now byte-identical to the
+  engine side (`git diff 0fc26c3 -- src/components/workflow-list.tsx` is empty). No component outside src/components/ui/ imports
+  `@base-ui/react`.
+- typecheck clean, lint clean. No unit file covers the workflow list or the dropdown menu.
+- tests/e2e/workflows.spec.ts (browser path per cloud-context.md), run 1: 30 passed, 1 failed, 4 did not run. The failure is
+  workflows.spec.ts:1118 "an owner deletes an off workflow and restores it from Deleted" at its axe check (:1157): `document-title`,
+  right after the client-side move to `?status=deleted`. Every menu step before it passed (the "Actions" menu items, Escape back to
+  the button, Delete from the menu). The same test passed in the post-merge run before this change. Run 2, once: 35/35 passed (4.3 min).
+  A timing failure (the title not set yet when axe reads the page), like concern 2; not caused by the wrappers.
+- `npm run demo:reset` afterwards. Nothing of mine left running: ports 3100/4699 free, no Playwright, vitest, dev-server or tsx process.
+  The only next-server process (pid 1308, cwd /app/apps/studio) is Supabase Studio inside the local stack's Docker container, not mine.
