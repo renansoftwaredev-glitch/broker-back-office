@@ -74,6 +74,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   WF007: "This workflow is in Deleted. Restore it first.",
   // deleting a workflow (engine Task 78; WF009 by ruling EN77)
   WF009: "Turn the workflow off before deleting it.",
+  // connecting an outside account for a client of the demo agency (engine Task 20, oauth_state_create)
+  EN004: "A demo client never connects to an outside account.",
   // the send gate's block for a text to a contact with no phone number (engine Task 5)
   NO_PHONE: "This contact has no phone number, so no text can go to them.",
   // Plans and entitlements codes (its plan's Error codes table, spec §9.3)

@@ -45,7 +45,7 @@ const USER = "5f0b1c52-0000-4000-8000-000000000001";
 test("the registry holds the core actions and triggers, with the labels people read", () => {
   expect(Object.fromEntries(ACTIONS.map((spec) => [spec.kind, spec.label]))).toEqual({ ...CORE_ACTIONS, ...WEBHOOK_ACTIONS });
   expect(Object.fromEntries(TRIGGERS.map((spec) => [spec.kind, spec.label]))).toEqual({ ...CORE_TRIGGERS, ...WEBHOOK_TRIGGERS });
-  expect(CONNECTOR_KEYS).toEqual(["core", "webhooks"]);
+  expect(CONNECTOR_KEYS).toEqual(["core", "webhooks", "google"]);
 });
 
 test("action and trigger kinds are unique", () => {

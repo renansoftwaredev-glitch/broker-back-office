@@ -315,7 +315,8 @@ test("moving runs to v2 continues at the same node id", async () => {
 test("an invalid connection holds steps; reconnecting resumes them", async () => {
   const c = await client("Reconnect");
   await emailSettings(c.id);
-  ok(await admin.from("connections").insert({ client_id: c.id, provider: "gmail", status: "connected" }).select("id"), "connect gmail");
+  // Gmail sends through the client's Google connection (needs.ts connectionProviders): the hold names that connection (Task 20)
+  ok(await admin.from("connections").insert({ client_id: c.id, provider: "google", status: "connected" }).select("id"), "connect Google");
   const { workflowId } = await publishWorkflow(fx, c, flow([created], [email("n_mail01", "Thanks for your request.")]));
   await contact(c.id, { email: "ana@example.test" });
   const mail = fakeEmail();
@@ -324,13 +325,13 @@ test("an invalid connection holds steps; reconnecting resumes them", async () =>
 
   await tick({ providers: { email: sender } });
   const held = await runOf(workflowId);
-  expect([held.status, held.error_code, (held.wait as { provider?: string }).provider]).toEqual(["active", "CONNECTION_INVALID", "gmail"]);
+  expect([held.status, held.error_code, (held.wait as { provider?: string }).provider]).toEqual(["active", "CONNECTION_INVALID", "google"]);
   expect(ok(await admin.from("connections").select("status, last_error_code").eq("client_id", c.id).single(), "read the connection")).toEqual({ status: "invalid", last_error_code: "GMAIL_HTTP_401" });
   expect(mail.sent).toHaveLength(0);
 
   revoked = false;
   ok(await admin.from("connections").update({ status: "connected", last_error_code: null }).eq("client_id", c.id).select("id"), "reconnect");
-  expect(ok(await admin.rpc("engine_connection_restored", { p_client_id: c.id, p_provider: "gmail" }), "wake the held runs")).toBe(1);
+  expect(ok(await admin.rpc("engine_connection_restored", { p_client_id: c.id, p_provider: "google" }), "wake the held runs")).toBe(1);
   await tick({ providers: { email: sender } });
   expect(mail.sent).toHaveLength(1);
   expect((await runOf(workflowId)).status).toBe("completed");

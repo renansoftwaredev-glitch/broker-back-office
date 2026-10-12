@@ -63,7 +63,7 @@ const GAP_WORDS: Record<string, string> = {
 };
 
 // A connector's own setup, by key; each connector task adds its line.
-const CONNECTOR_WORDS: Record<Exclude<ConnectorKey, "core">, string> = { webhooks: "Add a webhook for this client first" };
+const CONNECTOR_WORDS: Record<Exclude<ConnectorKey, "core">, string> = { webhooks: "Add a webhook for this client first", google: "Connect Google for this client first" };
 
 // The sentences the list shows under Needs; none means Ready. Email and texts name the provider the sending settings point at (EN55).
 export function workflowNeeds(def: Def, status: NeedsStatus): string[] {

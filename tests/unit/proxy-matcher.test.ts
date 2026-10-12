@@ -32,6 +32,7 @@ test.each([
   "/users",
   "/reports",
   "/rx",
+  "/api/oauth/google/callback", // the OAuth callback needs the member's session: the state is bound to it (Task 20)
 ])("%s goes through the proxy", (path) => {
   expect(gated(path)).toBe(true);
 });

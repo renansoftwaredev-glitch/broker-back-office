@@ -2,7 +2,7 @@
 import type { z } from "zod";
 
 // Each connector task appends its key (its specs go in catalog.ts with one spread line).
-export const CONNECTOR_KEYS = ["core", "webhooks"] as const;
+export const CONNECTOR_KEYS = ["core", "webhooks", "google"] as const;
 export type ConnectorKey = (typeof CONNECTOR_KEYS)[number];
 
 // What happens when a step runs twice (spec 4.3): messages and calendar events are never re-sent, Stripe and payment creates carry an

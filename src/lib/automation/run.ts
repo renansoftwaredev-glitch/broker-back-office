@@ -1,6 +1,6 @@
 // The engine tick (spec 4.2): POST /api/engine (Task 10) and the kick call runEngine. Until its budget is used it matches queued events to
-// workflows, fires due schedules, claims due runs (a 120 s lease each, one run per contact) and walks each claimed run one step
-// (step.ts). Each of those is its own short transaction: the claim never stays open across a step, and no step function stays open across
+// workflows, fires due schedules, runs the connections' due polls (polls.ts, Task 20), claims due runs (a 120 s lease each, one run per
+// contact) and walks each claimed run one step (step.ts). Each of those is its own short transaction: the claim never stays open across a step, and no step function stays open across
 // a provider call. A round that claims nothing and starts nothing ends the tick.
 // Not "server-only": the route and the integration tests import it. Service-role access is through scopedDb, one per run's client, except
 // the cross-client claim functions (ruling 53) and the read of the client's own row by its id.
@@ -9,8 +9,9 @@ import type { Database, Tables } from "@/lib/database.types";
 import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
 import { isStatusOnly } from "./content";
 import { parseDefinition, type WorkflowDefinition } from "./definition";
-import { DbError } from "./errors";
+import { classify, DbError } from "./errors";
 import { type SafePost, safePost } from "./net";
+import { POLL_BATCH, POLL_MIN_BUDGET_MS, pollSpec } from "./polls";
 import { publishErrors, RUN_CHECKS } from "./publish-check";
 import { type ClientFacts, failRun, failureCode, runStep } from "./step";
 
@@ -113,12 +114,48 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
     }
   }
 
+  // One claimed poll (Task 20): its provider's spec runs for the connection's client, and only this lease saves the outcome. A failure
+  // keeps the cursor and stores its code; a provider's auth answer (a token it stopped) marks the connection invalid, so the card says so
+  // and polling stops until the owner connects again. Logged by code and ids only; one poll never fails the tick.
+  async function poll(connection: Tables<"connections">) {
+    const db = scopedDb(admin, connection.client_id);
+    const ids = { connectionId: connection.id, clientId: connection.client_id };
+    const spec = pollSpec(connection.provider); // none: a poll that was removed; the connection is not polled again
+    const lock = connection.poll_locked_until!;
+    let cursor = connection.poll_cursor;
+    let code: string | null = null;
+    try {
+      if (spec) cursor = (await spec.run({ db, connection, now: now(), providers })).cursor;
+    } catch (error) {
+      const failed = failureCode(error);
+      code = /^[A-Z0-9_]{1,64}$/.test(failed) ? failed : "UNEXPECTED";
+      log.error("engine: a poll failed", { code, ...ids });
+      if (classify(error, "idempotent_key") === "auth") {
+        const marked = await db.update("connections", { status: "invalid", last_error_code: code }).eq("id", connection.id).eq("poll_locked_until", lock);
+        if (marked.error) log.error("engine: a poll could not mark its connection", { code: `DB_${marked.error.code}`, ...ids });
+      }
+    }
+    // the generated types call every argument a string; the cursor, the code and the next time may be null
+    const done = await admin.rpc("engine_poll_done", {
+      p_client_id: connection.client_id,
+      p_connection_id: connection.id,
+      p_lock: lock,
+      p_next_poll_at: (spec ? new Date(now() + spec.everyMs).toISOString() : null) as string,
+      p_cursor: cursor as string,
+      p_error_code: code as string,
+    });
+    if (done.error) log.error("engine: a poll could not be recorded", { code: `DB_${done.error.code}`, ...ids });
+    else if (done.data === false) log.error("engine: a poll's lease ran out", { code: "STALE", ...ids });
+  }
+
   while (Date.now() < deadline) {
     const { data: round, error: matchError } = await admin.rpc("engine_match_round", { p_limit: EVENT_BATCH });
     if (matchError) throw dbError("match events", matchError);
     const { started: matched, read } = round as { started: number[]; read: number };
     const fired = await rows(admin.rpc("engine_fire_schedules", { p_limit: 10 }), "fire schedules");
-    // (due polls: engine_claim_polls, Task 20)
+    // due polls, while enough of the budget is left for one to finish (never in the kick's short budget)
+    const polled = deadline - Date.now() > POLL_MIN_BUDGET_MS ? await rows(admin.rpc("engine_claim_polls", { p_limit: POLL_BATCH }), "claim polls") : [];
+    await Promise.all(polled.map(poll));
     const claimed = await rows(admin.rpc("engine_claim", { p_limit: CLAIM_BATCH }), "claim runs");
     totals.events += matched.length;
     totals.started += matched.length + fired.length;
@@ -126,8 +163,8 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
     await Promise.all(claimed.map(step));
     // Runs just started may have been claimed by another tick, or be waiting on its claim lock: one more round, rather than leave them
     // to the next tick. A full batch of events that started nothing (common: EN39) may hide a lead behind it, so a round that read one
-    // goes on too (speed to lead, CW-2.2).
-    if (claimed.length === 0 && matched.length === 0 && fired.length === 0 && read < EVENT_BATCH) break;
+    // goes on too (speed to lead, CW-2.2). A poll may have queued events: one more round matches them.
+    if (claimed.length === 0 && matched.length === 0 && fired.length === 0 && polled.length === 0 && read < EVENT_BATCH) break;
   }
   return totals;
 }

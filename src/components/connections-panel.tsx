@@ -1,36 +1,50 @@
+import { GoogleConnect } from "@/components/google-connect";
 import { CONNECTOR_CARDS, type ConnectorCard } from "@/lib/automation/catalog";
+import { allowedLine, INVALID_WORDS } from "@/lib/connectors/google/spec";
 
 // The connection cards of a client's Connections page (engine Task 15), one per CONNECTOR_CARDS entry: its status in words, what it does,
-// and what must happen first. Every member sees them; what can be changed lives in the cards below them.
+// who bills for it, and what must happen first. Every member sees them; owners and admins also get a card's own connect button (Google,
+// Task 20). What can be changed for webhooks lives in the cards below them.
 
-type Facts = { connections: { provider: string; status: string }[]; endpoints: { direction: string; enabled: boolean }[] };
+type Connection = { provider: string; status: string; last_error_code?: string | null; scopes?: string[] };
+type Facts = { connections: Connection[]; endpoints: { direction: string; enabled: boolean }[] };
 
-// A webhook card counts as connected while the client has a switched-on webhook that way; any other card follows its connection row.
-function cardStatus(card: ConnectorCard, facts: Facts): "Connected" | "Needs reconnecting" | "Not connected" {
+// A webhook card counts as connected while the client has a switched-on webhook that way; any other card follows its connection row. A
+// connection the provider stopped says so plainly (INVALID_WORDS), never with its code.
+function cardStatus(card: ConnectorCard, facts: Facts): string {
   if (isWebhookCard(card)) {
     const direction = card.key === "webhooks_in" ? "in" : "out";
     return facts.endpoints.some((e) => e.direction === direction && e.enabled) ? "Connected" : "Not connected";
   }
-  const status = facts.connections.find((c) => c.provider === card.key)?.status;
-  return status === "connected" ? "Connected" : status === "invalid" ? "Needs reconnecting" : "Not connected";
+  const connection = connectionOf(card, facts);
+  if (connection?.status === "connected") return "Connected";
+  if (connection?.status !== "invalid") return "Not connected";
+  const code = connection.last_error_code ?? "";
+  return Object.hasOwn(INVALID_WORDS, code) ? INVALID_WORDS[code]! : "Needs reconnecting";
 }
+const connectionOf = (card: ConnectorCard, facts: Facts) => facts.connections.find((c) => c.provider === card.key);
 
 // What must happen first for a webhook card; any other card says it in its own outsideWait.
 const ADD_A_WEBHOOK = "First: add one under Webhooks below. Nothing outside this app needs to happen.";
 const isWebhookCard = (card: ConnectorCard) => card.key === "webhooks_in" || card.key === "webhooks_out";
 
-export function ConnectionsPanel({ facts }: { facts: Facts }) {
+export function ConnectionsPanel({ facts, clientId, admin }: { facts: Facts; clientId: number; admin: boolean }) {
   return (
     <ul aria-label="Connections" className="grid gap-4 sm:grid-cols-2">
       {CONNECTOR_CARDS.map((card) => {
         const status = cardStatus(card, facts);
         const first = card.outsideWait ?? (isWebhookCard(card) ? ADD_A_WEBHOOK : null);
+        const connection = connectionOf(card, facts);
+        const allowed = card.key === "google" && connection?.status === "connected" ? allowedLine(connection.scopes ?? []) : null;
         return (
           <li key={card.key} className="card flex min-w-0 flex-col gap-2 p-5">
             <h2 className="section-title">{card.label}</h2>
             <p className="text-sm font-medium">{status}</p>
             <p className="text-sm">{card.does}</p>
+            {allowed && <p className="text-sm">{allowed}</p>}
+            {card.billedBy && <p className="meta">{card.billedBy}</p>}
             {first && <p className="meta">{first}</p>}
+            {card.key === "google" && admin && <GoogleConnect clientId={clientId} again={!!connection} />}
           </li>
         );
       })}

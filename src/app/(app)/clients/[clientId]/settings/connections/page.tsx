@@ -5,13 +5,15 @@ import { appUrl } from "@/lib/app-url";
 import { isStatusOnly } from "@/lib/automation/content";
 import { deliveryWords } from "@/lib/automation/describe";
 import { type AuthMode, mappingSchema, PRESETS } from "@/lib/automation/webhooks";
+import { googleReturnNotice } from "@/lib/connectors/google/spec";
 import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Connection settings" };
 
 // A client's connections (engine Task 15): the connection cards, its webhooks, its sending rules, pausing its workflows, and the links its
-// messages carry. Every member who reaches the client reads all of it; owners and admins change it (EF21).
+// messages carry. Every member who reaches the client reads all of it; owners and admins change it (EF21). The Google sign-in comes back
+// here with ?connected=google or ?error=<kind> (Task 20): the words for it are shown at the top, and any other value shows nothing.
 
 // The defaults the gate reads when a client has no sending settings yet (messaging_settings' column defaults).
 const DEFAULT_RULES: SendingRules = { quiet_start: "09:00", quiet_end: "20:00", sunday_start: "12:00", marketing_sms_per_day: 3, sms_per_day: 5, hold_all: false, held_workflow_ids: [] };
@@ -25,14 +27,15 @@ const addressOf = (publicId: string) => {
   }
 };
 
-export default async function ConnectionsPage({ params }: PageProps<"/clients/[clientId]/settings/connections">) {
+export default async function ConnectionsPage({ params, searchParams }: PageProps<"/clients/[clientId]/settings/connections">) {
   const clientId = parseId((await params).clientId);
+  const returned = googleReturnNotice(await searchParams);
   const supabase = await createServerSupabase();
   const [client, powers, links, connections, endpoints, settings, workflows] = await Promise.all([
     getClient(clientId),
     getClientPowers(clientId),
     supabase.from("clients").select("booking_url, review_url").eq("id", clientId).maybeSingle(),
-    supabase.from("connections").select("provider, status").eq("client_id", clientId),
+    supabase.from("connections").select("provider, status, last_error_code, scopes").eq("client_id", clientId),
     supabase
       .from("webhook_endpoints")
       .select("id, name, direction, public_id, url_domain, enabled, last_delivery_at, last_status, lead_source, mapping, preset, auth_mode, header_name, payload_key_path, id_path, field_list")
@@ -94,7 +97,12 @@ export default async function ConnectionsPage({ params }: PageProps<"/clients/[c
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <ConnectionsPanel facts={{ connections: rows(connections, "load the connections"), endpoints: endpointRows }} />
+      {returned && (
+        <p role={returned.kind} className={`card max-w-3xl p-4 text-sm font-medium${returned.kind === "alert" ? " text-destructive" : ""}`}>
+          {returned.text}
+        </p>
+      )}
+      <ConnectionsPanel facts={{ connections: rows(connections, "load the connections"), endpoints: endpointRows }} clientId={clientId} admin={admin} />
 
       <section aria-labelledby="webhooks-title" className="card flex min-w-0 flex-col gap-3 p-5">
         <h2 id="webhooks-title" tabIndex={-1} className="section-title outline-none">Webhooks</h2>

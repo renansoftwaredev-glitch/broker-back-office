@@ -102,6 +102,15 @@ export const REASON_TEXT: Record<string, string> = {
   WEBHOOK_HTTP_401: "the receiving tool refused the webhook: it was not signed in",
   WEBHOOK_HTTP_403: "the receiving tool refused the webhook",
   MAPPING_INVALID: "the webhook's field mapping cannot be read",
+  // the Google connection (Task 20): what a step's access token, a poll or the connect flow can meet
+  GOOGLE_AUTH_REVOKED: "Google stopped the connection, so it must be connected again",
+  GOOGLE_NOT_CONNECTED: "Google is not connected for this client",
+  GOOGLE_NOT_SET_UP: "Google is not set up in this app yet",
+  GOOGLE_CLIENT_INVALID: "Google refused this app's sign-in settings",
+  GOOGLE_ANSWER_INVALID: "Google's answer could not be read",
+  GOOGLE_NO_REFRESH_TOKEN: "Google did not give lasting access, so it must be connected again",
+  GOOGLE_CODE_INVALID: "Google's sign-in answer had expired",
+  EN004: "a demo client never connects to an outside account",
   BAD_SIGNATURE: "the webhook's signature did not match",
   MISSING_HEADERS: "the webhook came without its signature",
   // publish checks (Task 2), should a version that breaks one ever run

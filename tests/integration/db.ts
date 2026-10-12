@@ -187,6 +187,19 @@ export class Fixture {
     return row!.n;
   }
 
+  /** How many OAuth states (engine Task 20; schema private, which no API role reads) the user has open, used or not yet expired alike. */
+  oauthStates(userId: string): number {
+    if (!/^[0-9a-f-]{36}$/.test(userId)) throw new Error("not a user id");
+    const [row] = superuserQuery(`select count(*)::int as n from private.oauth_states where user_id = '${userId}'`) as { n: number }[];
+    return row!.n;
+  }
+
+  /** Moves the user's open OAuth states past their 10 minutes, as if the person had stayed on Google's page too long. */
+  expireOauthStates(userId: string): void {
+    if (!/^[0-9a-f-]{36}$/.test(userId)) throw new Error("not a user id");
+    runLocal(`update private.oauth_states set expires_at = now() - interval '1 second' where user_id = '${userId}'`);
+  }
+
   /** How many automation events of any client wait to be matched now (the engine's matcher takes them in id order, 50 at a time). */
   pendingEvents(): number {
     const [row] = superuserQuery("select count(*)::int as n from private.automation_events where processed_at is null and (not_before is null or not_before <= now())") as { n: number }[];

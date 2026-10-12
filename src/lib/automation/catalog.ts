@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { CALC_OPS, CALC_TYPES, calcSentence } from "./calc";
 import { type ActionSpec, type ConnectorKey, defineAction, defineTrigger, type DescribeNames, type TriggerSpec } from "./registry";
+import { googleActions, googleCard, googleTriggers } from "@/lib/connectors/google/spec";
 import { webhookActions, webhookTriggers } from "@/lib/connectors/webhooks/spec";
 
 // A schema never changes a value (no trim). Free text is stored exactly as typed, so only a blank is refused; a body ending in a newline is normal (EN21).
@@ -446,9 +447,10 @@ const coreTriggers: TriggerSpec[] = [
   }),
 ];
 
-// One spread line per connector: ...webhookTriggers (Task 11), ...webhookActions (Task 12), and so on.
-export const ACTIONS: ActionSpec[] = [...coreActions, ...webhookActions];
-export const TRIGGERS: TriggerSpec[] = [...coreTriggers, ...webhookTriggers];
+// One spread line per connector: ...webhookTriggers (Task 11), ...webhookActions (Task 12), Google's (Task 20; Tasks 21, 22 and 31 fill
+// them), and so on.
+export const ACTIONS: ActionSpec[] = [...coreActions, ...webhookActions, ...googleActions];
+export const TRIGGERS: TriggerSpec[] = [...coreTriggers, ...webhookTriggers, ...googleTriggers];
 
 export const actionSpec = (kind: string): ActionSpec | undefined => ACTIONS.find((spec) => spec.kind === kind);
 export const triggerSpec = (kind: string): TriggerSpec | undefined => TRIGGERS.find((spec) => spec.kind === kind);
@@ -461,10 +463,12 @@ export const listActions = (connected?: Set<ConnectorKey>): (ActionSpec & { conn
 export const listTriggers = (): TriggerSpec[] => [...TRIGGERS];
 
 // The client's Connections page: one card per connection, in this order. `does` says in one sentence what it is for; `outsideWait` what
-// must happen outside this app first (a provider's approval, a code to enter), or null when nothing does. Each connector task adds its
-// card here, never in the page (Task 15).
-export type ConnectorCard = { key: ConnectorKey | "webhooks_in" | "webhooks_out"; label: string; does: string; outsideWait: string | null };
+// must happen outside this app first (a provider's approval, a code to enter), or null when nothing does; `billedBy` who bills the client
+// for it (PR1), from the provider's own pricing page, or nothing for a card that is not a provider. Each connector task adds its card here,
+// never in the page (Task 15).
+export type ConnectorCard = { key: ConnectorKey | "webhooks_in" | "webhooks_out"; label: string; does: string; outsideWait: string | null; billedBy?: string };
 export const CONNECTOR_CARDS: readonly ConnectorCard[] = [
   { key: "webhooks_in", label: "Webhooks in", does: "Receive leads from forms and other tools.", outsideWait: null },
   { key: "webhooks_out", label: "Webhooks out", does: "Send records to Zapier, Make, n8n or any tool.", outsideWait: null },
+  googleCard,
 ];

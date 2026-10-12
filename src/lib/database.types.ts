@@ -1895,6 +1895,29 @@ isOneToOne: false
         isOneToOne: false
         isSetofReturn: true
       } },
+"engine_claim_polls":
+{ Args: { "p_limit": number }; Returns: {
+              "account_ref": string | null,
+"client_id": number,
+"connected_by": string | null,
+"created_at": string,
+"id": number,
+"last_error_code": string | null,
+"next_poll_at": string | null,
+"poll_cursor": string | null,
+"poll_locked_until": string | null,
+"provider": string,
+"scopes": (string)[],
+"status": string,
+"updated_at": string,
+"vault_secret_name": string | null
+            }[]
+                          SetofOptions: {
+        from: "*"
+        to: "connections"
+        isOneToOne: false
+        isSetofReturn: true
+      } },
 "engine_closed_until":
 { Args: { "p_at": string,"p_client_id": number }; Returns: string
                            },
@@ -1927,6 +1950,9 @@ isOneToOne: false
                            },
 "engine_pick_owner":
 { Args: { "p_client_id": number,"p_rotation_key": string,"p_users": (string)[],"p_weights": (number)[] }; Returns: string
+                           },
+"engine_poll_done":
+{ Args: { "p_client_id": number,"p_connection_id": number,"p_cursor": string,"p_error_code": string,"p_lock": string,"p_next_poll_at": string }; Returns: boolean
                            },
 "engine_stop":
 { Args: { "p_client_id": number,"p_detail": Json,"p_enrollment_id": number,"p_lock": string,"p_reason": string,"p_status": string }; Returns: boolean
@@ -2033,6 +2059,14 @@ isOneToOne: false
                            },
 "move_opportunity":
 { Args: { "p_opportunity_id": number,"p_stage_id": number }; Returns: undefined
+                           },
+"oauth_state_consume":
+{ Args: { "p_state": string }; Returns: {
+              "client_id": number,"provider": string,"scopes": (string)[]
+            }[]
+                           },
+"oauth_state_create":
+{ Args: { "p_client_id": number,"p_provider": string,"p_scopes": (string)[] }; Returns: string
                            },
 "offer_publish":
 { Args: { "p_disclosure_document_id": number,"p_expires_at"?: string,"p_no_disclosure_reason": string,"p_offer_id": number,"p_token_hash"?: string }; Returns: boolean

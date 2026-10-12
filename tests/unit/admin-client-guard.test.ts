@@ -46,6 +46,15 @@ test("the webhooks-in route (Task 11, the first src/app/api/hooks/** file) is on
   expect(ALLOWED.some((g) => matchesGlob("src/app/api/hookshot/route.ts", g))).toBe(false);
 });
 
+test("the Google OAuth callback (Task 20, the first src/app/api/oauth/** file) is on the allow-list, and the connect action is not", () => {
+  const route = "src/app/api/oauth/google/callback/route.ts";
+  expect(existsSync(route)).toBe(true);
+  expect(ALLOWED.some((g) => matchesGlob(route, g))).toBe(true);
+  // startGoogleConnect makes the state with the member's own session; only the callback stores the token with the service role
+  expect(SERVICE_ROLE.test(readFileSync("src/lib/actions/connections.ts", "utf8"))).toBe(false);
+  expect(SERVICE_ROLE.test(readFileSync("src/lib/connectors/google/oauth.ts", "utf8"))).toBe(false);
+});
+
 test("the admin module stays server-only", () => {
   expect(readFileSync(ADMIN_MODULE, "utf8")).toMatch(/^import "server-only";$/m);
 });

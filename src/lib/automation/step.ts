@@ -20,6 +20,7 @@ import { failureTitle } from "./describe";
 import { buildEffect, type Effect, loadRecord } from "./effects";
 import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, ProviderError, retryDelayMs } from "./errors";
 import { type ActionNode, type Executor, executorFor } from "./executors";
+import { connectionProviders } from "./needs";
 import { type PlaceholderContext, renderText } from "./placeholders";
 import type { ActionSpec, SubjectType } from "./registry";
 import type { SafePost } from "./net";
@@ -645,6 +646,9 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   if (existing) return resumeStep(ctx, node, spec, existing);
 
   const provider = (channel === "email" ? ctx.client.settings?.email_provider : ctx.client.settings?.sms_provider) ?? null;
+  // the connection behind that sender (Gmail is the client's Google connection): an auth failure marks it invalid and holds the step
+  // for it, so connecting it again wakes the step (engine_connection_restored(client, 'google'), Task 20)
+  const connection = connectionProviders([channel === "email" ? "email_provider" : "sms_provider"], ctx.client.settings)[0]!;
   const email = ctx.providers.email;
   const sms = ctx.providers.sms;
   if (!ctx.demo && (!provider || (channel === "email" ? !email : !sms))) return fail(ctx, node, spec, "CONNECTION_MISSING", {}, { channel });
@@ -688,7 +692,7 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
     else if (channel === "email") providerId = (await email!.send({ clientId: ctx.run.client_id, to, subject: out.subject ?? "", body })).providerId;
     else providerId = (await sms!.send({ clientId: ctx.run.client_id, to, body, messageId: begun.message_id! })).providerId;
   } catch (error) {
-    return providerFailed(ctx, node, spec, begun.step_run_id, provider ?? "demo", error, channel);
+    return providerFailed(ctx, node, spec, begun.step_run_id, connection, error, channel);
   }
   await finish(ctx, begun.step_run_id, "done", providerId, null, { node_id: nextNodeId(ctx.def, node.id) });
 }

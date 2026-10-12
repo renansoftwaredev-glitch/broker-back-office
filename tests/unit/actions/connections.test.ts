@@ -1,16 +1,24 @@
-import { beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/supabase/server", async () => {
   const { fake } = await import("./fake-supabase");
   return { createServerSupabase: async () => fake.client() };
 });
+// redirect() ends a server action by throwing; the test sees where it was sent
+const navigation = vi.hoisted(() => ({ to: null as string | null }));
+vi.mock("next/navigation", () => ({
+  redirect: (url: string) => {
+    navigation.to = url;
+    throw new Error("NEXT_REDIRECT");
+  },
+}));
 
 import {
   createWebhookEndpoint, deleteClosedDay, deleteWebhookEndpoint, rotateWebhookSecret, saveClosedDay, saveContactTimezone, saveMessageLinks, saveSendingRules,
-  saveWebhookMapping, setClientPause, updateWebhookEndpoint,
+  saveWebhookMapping, setClientPause, startGoogleConnect, updateWebhookEndpoint,
 } from "@/lib/actions/connections";
-import { ADMIN_ONLY } from "@/lib/actions/common";
+import { ADMIN_ONLY, CODE_MESSAGES } from "@/lib/actions/common";
 import { fake } from "./fake-supabase";
 
 // The Connections and Closed days settings (engine Task 15). The fake answers every role check with an owner unless a test says
@@ -282,4 +290,70 @@ test("an invalid time zone for a contact is refused", async () => {
   expect(await saveContactTimezone({ contact_id: 3, timezone: "America/Chicago" })).toEqual({ ok: false, error: "Choose a time zone from the list." });
   fake.ok("contacts.update", []);
   expect(await saveContactTimezone({ contact_id: 3, timezone: "America/Chicago" })).toEqual({ ok: false, error: "Contact not found." });
+});
+
+// ---------------------------------------------------------------- Connect Google (engine Task 20)
+
+const STATE = `${"A".repeat(20)}_-${"b".repeat(21)}`;
+const connectGoogle = () => startGoogleConnect({ client_id: 7, scopes: ["gmail", "calendar"] });
+
+describe("startGoogleConnect", () => {
+  beforeEach(() => {
+    navigation.to = null;
+    vi.stubEnv("GOOGLE_CLIENT_ID", "unit-google-client");
+    vi.stubEnv("GOOGLE_CLIENT_SECRET", "unit-google-secret");
+    vi.stubEnv("GOOGLE_BASE_URL", "");
+  });
+
+  test("makes a state for the client and sends the owner to Google's own page", async () => {
+    fake.ok("rpc.oauth_state_create", STATE);
+    await expect(connectGoogle()).rejects.toThrow("NEXT_REDIRECT");
+    expect(fake.one("rpc.oauth_state_create").payload).toEqual({ p_client_id: 7, p_provider: "google", p_scopes: ["gmail", "calendar"] });
+    const url = new URL(navigation.to!);
+    expect(url.origin + url.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+    expect(url.searchParams.get("state")).toBe(`7.${STATE}`);
+    expect(url.searchParams.get("scope")).toBe("https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events");
+    expect(url.searchParams.get("redirect_uri")).toBe("http://localhost:3100/api/oauth/google/callback");
+    expect(url.searchParams.get("client_id")).toBe("unit-google-client");
+  });
+
+  test("fails closed in plain words when Google is not set up: no state, no redirect (EN88)", async () => {
+    for (const [name, value] of [["GOOGLE_CLIENT_ID", ""], ["GOOGLE_CLIENT_SECRET", " "]] as const) {
+      fake.calls = [];
+      vi.stubEnv("GOOGLE_CLIENT_ID", "unit-google-client");
+      vi.stubEnv("GOOGLE_CLIENT_SECRET", "unit-google-secret");
+      vi.stubEnv(name, value);
+      expect(await connectGoogle(), name).toEqual({ ok: false, error: "Google is not set up yet, so it cannot be connected. Ask whoever runs the app." });
+      expect(writes(), name).toEqual([]);
+      expect(navigation.to, name).toBeNull();
+    }
+  });
+
+  test("with no APP_URL nothing is started (EF14)", async () => {
+    vi.stubEnv("APP_URL", "");
+    expect(await connectGoogle()).toEqual({ ok: false, error: "This app's web address is not set up yet, so Google cannot be connected. Ask whoever runs the app." });
+    expect(writes()).toEqual([]);
+    expect(navigation.to).toBeNull();
+  });
+
+  test("staff cannot connect Google, and a refusal by the database is said in words", async () => {
+    asStaff();
+    expect(await connectGoogle()).toEqual({ ok: false, error: ADMIN_ONLY });
+    expect(writes()).toEqual([]);
+
+    fake.ok("agency_members.select", { role: "owner" });
+    fake.fail("rpc.oauth_state_create", { code: "EN004", message: "A demo client never connects to an outside account." });
+    expect(await connectGoogle()).toEqual({ ok: false, error: CODE_MESSAGES.EN004 });
+    expect(CODE_MESSAGES.EN004).toBe("A demo client never connects to an outside account.");
+    fake.fail("rpc.oauth_state_create", { code: "CR007", message: "Only owners and admins can do this." });
+    expect(await connectGoogle()).toEqual({ ok: false, error: ADMIN_ONLY });
+    expect(navigation.to).toBeNull();
+  });
+
+  test("asks only for the scopes it knows, at least one", async () => {
+    for (const scopes of [[], ["drive"]] as unknown as ("gmail" | "calendar" | "gbp")[][]) {
+      expect(await startGoogleConnect({ client_id: 7, scopes })).toMatchObject({ ok: false, fieldErrors: expect.any(Object) });
+    }
+    expect(writes()).toEqual([]);
+  });
 });

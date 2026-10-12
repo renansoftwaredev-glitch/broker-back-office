@@ -1,8 +1,11 @@
 "use server";
 
+import { redirect } from "next/navigation";
 import { z } from "zod";
 import { appUrl } from "@/lib/app-url";
 import { mappingSchema, PRESETS } from "@/lib/automation/webhooks";
+import { googleAuthUrl, googleConfigured, googleRedirectUri, stateParam } from "@/lib/connectors/google/oauth";
+import { GOOGLE_SCOPE_KEYS, GOOGLE_SCOPES, type GoogleScopeKey } from "@/lib/connectors/google/spec";
 import { WEBHOOK_FIELDS } from "@/lib/connectors/webhooks/spec";
 import type { Json, TablesInsert } from "@/lib/database.types";
 import { CONTACT_ZONES } from "@/lib/time";
@@ -224,6 +227,46 @@ export async function deleteWebhookEndpoint(input: { id: number }): Promise<Acti
     const { data: rows, error } = await supabase.from("webhook_endpoints").delete().eq("id", data.id).select("id");
     return writtenId(rows, error, "delete the webhook", ENDPOINT_NOT_FOUND);
   });
+}
+
+// ---------------------------------------------------------------- Connect Google (engine Task 20)
+
+const GOOGLE_NOT_SET_UP = "Google is not set up yet, so it cannot be connected. Ask whoever runs the app.";
+const GOOGLE_NO_APP_URL = "This app's web address is not set up yet, so Google cannot be connected. Ask whoever runs the app.";
+
+const googleConnectSchema = z.object({
+  client_id: clientId,
+  scopes: z
+    .array(z.enum(GOOGLE_SCOPE_KEYS as [GoogleScopeKey, ...GoogleScopeKey[]], "Choose what Google is used for from the list"))
+    .min(1, "Choose what Google is used for")
+    .max(GOOGLE_SCOPE_KEYS.length)
+    .transform((keys) => [...new Set(keys)]),
+});
+
+/**
+ * The first of the two clicks: a single-use state bound to this owner or admin and the client (10 minutes; oauth_state_create refuses
+ * staff, a demo client and a session without MFA), then Google's own sign-in page, where the second click is Google's Allow. Google sends
+ * the person back to GET /api/oauth/google/callback. Answers only when it refuses, in words; with no Google OAuth client or no APP_URL it
+ * fails closed before anything is made (EN88, EF14).
+ */
+export async function startGoogleConnect(input: { client_id: number; scopes: GoogleScopeKey[] }): Promise<ActionResult<never>> {
+  const started = await attempt<{ url: string }>(async () => {
+    const { data, supabase, userId } = await begin(googleConnectSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    if (!googleConfigured()) throw fail(GOOGLE_NOT_SET_UP);
+    try {
+      googleRedirectUri();
+    } catch {
+      throw fail(GOOGLE_NO_APP_URL);
+    }
+    const { data: state, error } = await supabase.rpc("oauth_state_create", { p_client_id: data.client_id, p_provider: "google", p_scopes: data.scopes });
+    if (error) throw dbFailure(error, "start the Google connection");
+    if (!state) throw fail("Could not start the Google connection. Please try again.");
+    return { ok: true, data: { url: googleAuthUrl(stateParam(data.client_id, state), data.scopes.map((key) => GOOGLE_SCOPES[key])) } };
+  });
+  if (!started.ok) return started;
+  // outside the try (Next's redirect throws): the browser leaves for Google's page
+  redirect(started.data.url);
 }
 
 // ---------------------------------------------------------------- sending rules and the pause
