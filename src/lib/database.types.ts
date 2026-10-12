@@ -1858,7 +1858,7 @@ isOneToOne: false
 { Args: { "p_reason": string,"p_request_id": number,"p_status": string }; Returns: undefined
                            },
 "engine_alert_sent":
-{ Args: { "p_client_id": number,"p_workflow_id": number }; Returns: undefined
+{ Args: { "p_client_id": number,"p_workflow_id": number }; Returns: boolean
                            },
 "engine_apply":
 { Args: { "p_client_id": number,"p_effect": Json,"p_enrollment_id": number,"p_lock": string,"p_next": Json,"p_node_id": string,"p_visit_no": number }; Returns: Json

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(45);
+select plan(49);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -92,6 +92,8 @@ select is((select array_agg(array[action, object_type, coalesce(before ->> 'aler
   'each choice is audited with ids only, the owner as actor');
 update agencies set alert_client_id = (select c from fx) where name = 'agency-2';
 update agencies set alert_client_id = (select z from fx) where name = 'agency-3';
+-- the alert clients send through Gmail (fix round 1, I2: an alert client with no email sender gives no rows)
+insert into messaging_settings (client_id, email_provider) select id, 'gmail' from clients where name in ('A', 'C', 'Z');
 
 -- ---------------------------------------------------------------- engine_due_alerts and engine_alert_sent (service role)
 
@@ -99,18 +101,26 @@ set local role service_role;
 select is((select array_agg(array[client_id::text, workflow_name, problems::text, alert_client_id::text] order by workflow_name) from engine_due_alerts()),
   array[array[(select a from fx)::text, 'Broken A', '2', (select a from fx)::text], array[(select c from fx)::text, 'Broken C', '1', (select c from fx)::text]],
   'each failing workflow of an agency with an alert client, with its problem count; never a healthy one, one in the trash or a demo agency''s');
-select lives_ok($$select engine_alert_sent((select a from fx), (select wa from fx))$$, 'an alert is recorded as sent');
+select is(engine_alert_sent((select a from fx), (select wa from fx)), true, 'the first mark of the day claims the alert');
+select is(engine_alert_sent((select a from fx), (select wa from fx)), false,
+  'a second mark the same day claims nothing (fix round 1, I1: two overlapping ticks send it once)');
 select is((select array_agg(workflow_name) from engine_due_alerts()), array['Broken C'], 'a workflow alerted today is not due again today');
 reset role;
 select is((select alerted_on from workflows where name = 'Broken A'), (now() at time zone 'America/New_York')::date, 'alerted_on is the client''s own date');
 set local role service_role;
-select engine_alert_sent((select a from fx), (select wc from fx));
+select is(engine_alert_sent((select a from fx), (select wc from fx)), false, 'another client''s workflow cannot be claimed through this id');
 reset role;
 select is((select alerted_on from workflows where name = 'Broken C'), null::date, 'a workflow of another client is not changed through this one''s id');
 update workflows set alerted_on = alerted_on - 1 where name = 'Broken A';
 set local role service_role;
 select is((select array_agg(workflow_name order by workflow_name) from engine_due_alerts()), array['Broken A', 'Broken C'], 'yesterday''s alert makes it due again today');
 reset role;
+update messaging_settings set email_provider = null where client_id = (select c from fx);
+set local role service_role;
+select is((select array_agg(workflow_name) from engine_due_alerts()), array['Broken A'],
+  'an alert client with no email sender gives no rows (fix round 1, I2: they never fill the window)');
+reset role;
+update messaging_settings set email_provider = 'gmail' where client_id = (select c from fx);
 update agencies set alert_client_id = null where name = 'agency-2';
 set local role service_role;
 select is((select array_agg(workflow_name) from engine_due_alerts()), array['Broken A'], 'an agency with no alert client gets none');
@@ -206,6 +216,9 @@ select lives_ok($$insert into consents (client_id, contact_id, channel, purpose,
 select lives_ok($$insert into consents (client_id, contact_id, channel, purpose, status, source)
                   values ((select a from fx), (select ka from fx), 'email', 'marketing', 'granted', 'manual')$$,
   'and may grant again: the contact''s own sign-up came after the link unsubscribe');
+select throws_ok($$insert into consents (client_id, contact_id, channel, purpose, status, source)
+                   values ((select a from fx), (select ka from fx), 'email', 'marketing', 'revoked', 'unsubscribe_link')$$, '42501', null,
+  'a member cannot record a link unsubscribe: only the link records it (fix round 1, M7)');
 reset role;
 select is((select count(*) from consents where source = 'unsubscribe_link'), 1::bigint, 'the link unsubscribe row stays');
 select is(has_function_privilege('authenticated', 'private.consents_unsubscribe_guard()', 'execute'), false, 'the guard is no API role''s to call');

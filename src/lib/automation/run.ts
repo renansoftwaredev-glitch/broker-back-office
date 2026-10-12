@@ -178,8 +178,10 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
 
   // The daily "Workflow failing" alert (Task 21, spec section 9): one email a day [A] per workflow with a problem to the agency's owners
   // and admins, through the email sender of the client the agency chose (agencies.alert_client_id). It names the workflow and the client
-  // and links to the run log; no contact data. Recorded as sent before it goes, so a failure loses that day's alert rather than repeating
-  // it (the HQ flag still shows). No sender for the alert client: skipped. One alert never fails the tick; logs are codes and ids.
+  // and links to the run log; no contact data. Claimed before it goes (engine_alert_sent is true for one caller a day), so two
+  // overlapping ticks send it once and a failure loses that day's alert rather than repeating it (the HQ flag still shows). No sender
+  // for the alert client, or no address to send to: claimed and skipped, so the row never stays due. No new alert starts once the
+  // tick's budget is spent. One alert never fails the tick; logs are codes and ids.
   async function alerts(emailsOf: (userIds: string[]) => Promise<string[]>) {
     let due: { client_id: number; workflow_id: number; workflow_name: string; problems: number; alert_client_id: number }[];
     try {
@@ -188,21 +190,24 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
       return log.error("engine: alerts could not be read", { code: failureCode(error) });
     }
     for (const alert of due) {
+      if (Date.now() >= deadline) break; // the next tick takes the rest
       const ids = { workflowId: alert.workflow_id, clientId: alert.client_id, alertClientId: alert.alert_client_id };
       try {
         const sending = scopedDb(admin, alert.alert_client_id);
         const from = await once(clients, alert.alert_client_id, () => readClient(admin, sending, alert.alert_client_id));
-        const sender = providers.email ?? emailSenderFor(sending, from.settings);
-        if (!sender || from.demo) continue;
-        const team = await sending.rpc("engine_owners_and_admins", {});
-        if (team.error) throw dbError("read the owners and admins", team.error);
-        const addresses = await emailsOf((team.data as string[] | null) ?? []);
-        if (addresses.length === 0) continue;
+        const sender = from.demo ? null : (providers.email ?? emailSenderFor(sending, from.settings));
+        let addresses: string[] = [];
+        if (sender) {
+          const team = await sending.rpc("engine_owners_and_admins", {});
+          if (team.error) throw dbError("read the owners and admins", team.error);
+          addresses = await emailsOf((team.data as string[] | null) ?? []);
+        }
         const db = scopedDb(admin, alert.client_id);
-        const client = await once(clients, alert.client_id, () => readClient(admin, db, alert.client_id));
-        const link = appUrl(`/clients/${alert.client_id}/workflows/${alert.workflow_id}/runs`);
         const marked = await db.rpc("engine_alert_sent", { p_workflow_id: alert.workflow_id });
         if (marked.error) throw dbError("record the alert", marked.error);
+        if (marked.data !== true || !sender || addresses.length === 0) continue; // another tick has it, or skipped (marked all the same)
+        const client = await once(clients, alert.client_id, () => readClient(admin, db, alert.client_id));
+        const link = appUrl(`/clients/${alert.client_id}/workflows/${alert.workflow_id}/runs`);
         const problems = alert.problems === 1 ? "1 problem" : `${alert.problems} problems`;
         const subject = `Workflow failing: "${alert.workflow_name}" for ${client.name}`;
         const body = `The workflow "${alert.workflow_name}" for ${client.name} has ${problems} that need a person.\n\nSee its run log: ${link}\n`;
