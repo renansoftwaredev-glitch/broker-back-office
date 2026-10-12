@@ -168,3 +168,64 @@ Commits (staged by path, one trailer, not pushed; the controller's ledger commit
 | `npm run demo:reset` | 0 (after the e2e) |
 
 No database reset was needed (the migration was applied with `npx supabase migration up --local`). Nothing left running.
+
+## Fix round 1 (review I1, I2, M3, M4, M7)
+
+Status: DONE. Kept the previous fixer's uncommitted RED tests (all fit the rulings); one changed (M3 stream, below).
+Commits (staged by path, not pushed):
+- 7174e61 fix(email): /u/ reads at most 4096 bytes of a POST body, chunked or not (review M3) — also carries the round's integration tests (M4, I1), red until their fixes landed
+- 00c6643 fix(email): the review link's dedupe key is the token's sha256, never the token (review M4)
+- ef1cb5c fix(email): the daily alert is a once-a-day claim, keeps to the tick budget, and skipped rows never block the window (review I1, I2, M7) — one commit: the three share the new migration and the pgTAP file
+
+### Memory runaway (cause of the earlier sessions' crashes)
+The previous fixer's M3 test posted an endless `ReadableStream` (64 KB per pull, forever). Against the unfixed route, `request.text()` read it
+forever: one vitest worker reached 48 GB. Fix: the test stream now closes after 64 chunks (4 MB), so the old unbounded read finishes and
+fails the assertion (`expected 65 to be less than or equal to 2`) instead of eating memory. Every integration run in this round used
+`NODE_OPTIONS=--max-old-space-size=4096`. The killed/crashed runs left four "Integration …" agencies behind (no afterAll), which broke the
+e2e global setup ("More than one agency exists"); `npx supabase db reset` then `npm run demo:seed` cleared them.
+
+### Per finding
+- **I1** — new migration `20261012214944_email_alerts_fixes.sql`: `engine_alert_sent(p_client_id, p_workflow_id)` dropped and re-created
+  `returns boolean` (`with claimed as (update … where … and (alerted_on is null or alerted_on < client's local today) returning 1) select
+  exists(…)`), grants restated (service_role only). `run.ts` `alerts()`: claims before sending and sends only when the claim is `true`;
+  `if (Date.now() >= deadline) break` before each alert. Types regenerated (`Returns: boolean`).
+  Tests: pgTAP "the first mark of the day claims the alert" / "a second mark the same day claims nothing" / "another client's workflow
+  cannot be claimed through this id"; integration "a failing workflow sends its owners one alert a day" (two overlapping engine-route
+  ticks via Promise.all send 2 emails, not 4) and "the alert phase starts no new alert once the tick's budget is spent".
+- **I2** — `engine_due_alerts` re-created from its newest body with `join messaging_settings s on s.client_id = a.alert_client_id and
+  s.email_provider is not null`; grants restated. `alerts()` claims (marks) a row it skips for no sender, a demo alert client or no
+  owner/admin address, then moves on. Test: pgTAP "an alert client with no email sender gives no rows". The no-address mark has no
+  dedicated test.
+- **M3** — `/u/` POST: `head(request, 4096)` reads the body through its reader until 4096 bytes or the end, then cancels the rest; the
+  Content-Length shortcut is gone (one path). The evidence words (one-click vs page) stay. Test: integration one-click test, a 4 MB
+  chunked POST with no Content-Length answers 200 "You are unsubscribed." with at most 2 pulls.
+- **M4** — `/r/` external id = `sha256hex(token) + ":" + local date` (ruling overrides the brief's format). Test: integration review-link
+  test asserts the stored `["link", "<sha256>:<date>"]` and that the raw token appears nowhere in `private.automation_events` rows
+  (new `Fixture.automationEventRows` in tests/integration/db.ts).
+- **M7** — `private.consents_unsubscribe_guard()` re-created from its newest body: first check, `current_user = 'authenticated' and
+  new.source = 'unsubscribe_link'` → 42501 "Only the unsubscribe link in an email can record this."; grants restated. Test: pgTAP "a
+  member cannot record a link unsubscribe: only the link records it" (as authenticated).
+- **Recorded, no code:** Gmail 5xx stays `unknown` and is never re-sent — controller ruling, overrides carry 17.
+
+### RED
+- `npx supabase test db supabase/tests/email_and_alerts.test.sql`: aborted at line 104 `function is(void, boolean, unknown) does not
+  exist` (12 of 49 ran). A temporary copy with the I1 checks neutralised (deleted after) reached the rest: failed "an alert client with no
+  email sender gives no rows" (I2) and "a member cannot record a link unsubscribe" + "the link unsubscribe row stays" (M7).
+- `NODE_OPTIONS=--max-old-space-size=4096 npx vitest run --config vitest.integration.config.ts tests/integration/connectors-gmail.test.ts`:
+  4 failed / 7 passed — one-click (`expected 65 to be less than or equal to 2`), review link (external id was the raw token), one alert a
+  day (4 sends, expected 2), budget (2 alerts started, expected 1).
+
+### GREEN and gate (after ef1cb5c)
+| Step | Result |
+|---|---|
+| pgTAP email_and_alerts | 49/49 |
+| connectors-gmail.test.ts (capped) | 11/11 |
+| `npm run test:db` | 61 files, 3548 tests, PASS |
+| `npm test` (capped) | 157 files, 4186 passed |
+| `npm run typecheck` / `npm run lint` | clean / clean |
+| `npm run gen:types` | no diff after ef1cb5c |
+| `npm run test:int` (capped) | 24 files, 205 passed |
+| `npx playwright test tests/e2e/public-links.spec.ts` | 1 passed (after db reset + demo:seed) |
+| `npm run demo:reset` | 0 |
+
+Database reset once (leftover fixture agencies, above); `npm run demo:seed` run after it.
