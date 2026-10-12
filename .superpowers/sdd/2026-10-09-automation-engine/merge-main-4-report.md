@@ -128,3 +128,19 @@ client-list, clients page, actions and tests have no clients<->agencies embed.
    and the workflow is still claimed (marked alerted that day), as Task 21's "skipped" rule does; a milliseconds window, no email sent.
 5. 62f1634 is a separate fix commit for a type error in 7ba64ad's new integration case (my typecheck before that commit was masked by a
    pipe); not amended, per the no-rewrite rule.
+
+## Fix (EN109)
+
+Commit 66dc0e2 `fix(email): the unsubscribe link works for a client in Deleted (EN109)`. Ruling EN109 overrides the brief's step 5 for
+`/u/` (and resolves concern 2 above): an opt-out is always honoured.
+- `src/app/(public)/u/[token]/route.ts`: the `.is("deleted_at", null)` filter on the client lookup removed; GET shows the page and POST
+  records the revoked email marketing consent (source `unsubscribe_link`) for a client in Deleted exactly as for any client. Header
+  comment says so. `/r/` unchanged: a client in Deleted still gets "This link is no longer active." and no click.
+- No SQL change: the /u/ path reads `clients`/`contacts`/`consents` and inserts the consent through the service role; it calls none of
+  the functions in 20261012220525 (that migration is untouched).
+- `tests/integration/client-trash.test.ts`: the case now asserts, with the client in Deleted, /r/ 404 with the words and no click
+  recorded; /u/ GET 200 with "Stop marketing email from Trash mail?" and no consent; /u/ POST 200 "You are unsubscribed." and exactly one
+  revoked email marketing consent from `unsubscribe_link`; after the Restore /r/ 302 to the review page and the opt-out stays.
+- RED with the 7ba64ad route: 1 failed / 5 passed (`[404, false]` instead of `[200, true]` on the /u/ page). GREEN after: 6/6.
+- Checks: `merge_main_4_alerts.test.sql` 20/20 PASS; `npx playwright test tests/e2e/public-links.spec.ts` 1 passed;
+  `npm run test:db` Files=63, Tests=3689, PASS; typecheck (next typegen + tsc --noEmit) rc 0; `npm run lint` rc 0; `npm run demo:reset` done.

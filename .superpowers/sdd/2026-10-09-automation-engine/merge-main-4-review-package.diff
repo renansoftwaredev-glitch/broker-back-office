@@ -1,0 +1,559 @@
+### Commits
+66dc0e2 fix(email): the unsubscribe link works for a client in Deleted (EN109)
+62f1634 test(clients): the links case types its answer text (typecheck)
+7ba64ad feat(engine): Task 21's alerts and links skip a client in Deleted (merge of main 4)
+73f25a3 Merge origin/main (f292978, Delete client) into feat/automation-engine
+0af6e53 fix(clients): client_trash covers all of a grant holder's money and a stale deal's run after a Restore (review C1, I1)
+a33501e fix(clients): grant holders, stale deals, refusal codes and legal holds of a client in Deleted (EN100 fix round 1)
+0fa0528 fix(clients): Restore says the paused workflow runs stay paused until resumed (EN102)
+7fed5d9 fix(clients): no member hard-deletes a client; a delete pauses runs and sets aside events (EN101, EN102)
+c224e77 fix(clients): All clients rows keep their 52 px with the Delete column (EN100)
+38f4723 test(db): client_trash compares by name, not by the fixture ids' order (EN100)
+cc94c28 test(clients): a document link of a client in Deleted is a dead link (EN100)
+e9c6044 test(clients): e2e for deleting and restoring a client; go-live notes the client-purge job (EN100)
+446ac90 feat(clients): Delete client on All clients for owners, the Deleted view with Restore (EN100)
+0e65ec5 test(clients): a webhook delivery and an engine tick skip a client in Deleted (EN100)
+6343813 feat(db): delete a client — owners only, 30 days in Deleted with Restore, then the client-purge cron (EN100)
+bf2fd7e Revert "chore(local): engine worktree ports"
+
+### A. Merge commit 73f25a3: remerge-diff (how conflicts were resolved vs an automatic merge)
+diff --git a/src/lib/data/load.ts b/src/lib/data/load.ts
+remerge CONFLICT (content): Merge conflict in src/lib/data/load.ts
+index 7ffa11c..ee79812 100644
+--- a/src/lib/data/load.ts
++++ b/src/lib/data/load.ts
+@@ -82,17 +82,13 @@ export const getClientPowers = cache(async (clientId: number): Promise<{ admin:
+ // without a query of its own; see toSidebarClients and showDemoBadge in src/lib/shell.ts.
+ export const getClients = cache(async () => {
+   const supabase = await createServerSupabase();
+-<<<<<<< 8f4b937 (chore(sdd): Task 21 complete (drop before merge))
+-  return supabase.from("clients").select("id, name, timezone, pack_key, pack_version, status, agencies!clients_agency_id_fkey(is_demo)").order("name");
+-=======
+-  return supabase.from("clients").select("id, agency_id, name, timezone, pack_key, pack_version, status, agencies(is_demo)").order("name");
++  return supabase.from("clients").select("id, agency_id, name, timezone, pack_key, pack_version, status, agencies!clients_agency_id_fkey(is_demo)").order("name");
+ });
+ 
+ // The Deleted list of All clients (ruling EN100): the clients in Deleted of the agencies the user owns, newest first; none for anyone else.
+ export const getDeletedClients = cache(async () => {
+   const supabase = await createServerSupabase();
+   return supabase.rpc("deleted_clients");
+->>>>>>> f292978 (Merge remote-tracking branch 'origin/feat/delete-client' into HEAD)
+ });
+ 
+ // Pack names for the sidebar, newest version first (so the first name seen for a key is the current one).
+diff --git a/supabase/config.toml b/supabase/config.toml
+index 14d4a95..96a5da8 100644
+--- a/supabase/config.toml
++++ b/supabase/config.toml
+@@ -2,12 +2,12 @@
+ # https://supabase.com/docs/guides/local-development/cli/config
+ # A string used to distinguish different Supabase projects on the same host. Defaults to the
+ # working directory name when running `supabase init`.
+-project_id = "AI_CRM_Platform"
++project_id = "AI_CRM_Platform_Engine"
+ 
+ [api]
+ enabled = true
+ # Port to use for the API URL.
+-port = 54321
++port = 55321
+ # Schemas to expose in your API. Tables, views and stored procedures in this schema will get API
+ # endpoints. `public` and `graphql_public` schemas are included by default.
+ schemas = ["public", "graphql_public"]
+@@ -31,9 +31,9 @@ enabled = false
+ 
+ [db]
+ # Port to use for the local database URL.
+-port = 54322
++port = 55322
+ # Port used by db diff command to initialize the shadow database.
+-shadow_port = 54320
++shadow_port = 55320
+ # Maximum amount of time to wait for health check when starting the local database.
+ health_timeout = "2m"
+ # The database major version to use. This has to be the same as your remote database's. Run `SHOW
+@@ -45,7 +45,7 @@ orioledb_version = ""
+ [db.pooler]
+ enabled = false
+ # Port to use for the local connection pooler.
+-port = 54329
++port = 55329
+ # Specifies when a server connection can be reused by other clients.
+ # Configure one of the supported pooler modes: `transaction`, `session`.
+ pool_mode = "transaction"
+@@ -95,7 +95,7 @@ enabled = true
+ [studio]
+ enabled = true
+ # Port to use for Supabase Studio.
+-port = 54323
++port = 55323
+ # External URL of the API server that frontend connects to.
+ api_url = "http://127.0.0.1"
+ # OpenAI API Key to use for Supabase AI in the Supabase Studio.
+@@ -106,7 +106,7 @@ openai_api_key = "env(OPENAI_API_KEY)"
+ [local_smtp]
+ enabled = true
+ # Port to use for the email testing server web interface.
+-port = 54324
++port = 55324
+ # Uncomment to expose additional ports for testing user applications that send emails.
+ # smtp_port = 54325
+ # pop3_port = 54326
+@@ -159,11 +159,11 @@ enabled = true
+ # in emails.
+ # Local only: the dev server and the e2e tests use http://localhost:3000, and the invite and recovery emails link to
+ # <site_url>/auth/confirm (supabase/templates). Hosted projects set their own Site URL (docs/go-live.md).
+-site_url = "http://localhost:3000"
++site_url = "http://localhost:3100"
+ # The public URL that Auth serves on. Defaults to the API external URL with `/auth/v1` appended.
+ # external_url = ""
+ # A list of *exact* URLs that auth providers are permitted to redirect to post authentication.
+-additional_redirect_urls = ["https://127.0.0.1:3000", "http://127.0.0.1:3000/**", "http://localhost:3000/**"]
++additional_redirect_urls = ["https://127.0.0.1:3100", "http://127.0.0.1:3100/**", "http://localhost:3100/**"]
+ # How long tokens are valid for, in seconds. Defaults to 3600 (1 hour), maximum 604,800 (1 week).
+ jwt_expiry = 3600
+ # JWT issuer URL. If not set, defaults to auth.external_url.
+@@ -387,7 +387,7 @@ enabled = true
+ # `oneshot` — fallback mode if hot reload causes issues (e.g. in large repos or with symlinks).
+ policy = "per_worker"
+ # Port to attach the Chrome inspector for debugging edge functions.
+-inspector_port = 8083
++inspector_port = 8183
+ # The Deno major version to use.
+ deno_version = 2
+ 
+@@ -396,7 +396,7 @@ deno_version = 2
+ 
+ [analytics]
+ enabled = true
+-port = 54327
++port = 55327
+ # Configure one of the supported backends: `postgres`, `bigquery`.
+ backend = "postgres"
+ 
+diff --git a/tests/unit/automation/describe.test.ts b/tests/unit/automation/describe.test.ts
+index 346dec7..616a29a 100644
+--- a/tests/unit/automation/describe.test.ts
++++ b/tests/unit/automation/describe.test.ts
+@@ -37,12 +37,11 @@ const NOT_REASONS: Record<string, string> = {
+   SENTENCE_EMPTY: "a describe-it refusal: its message is shown as it is, and no run ever logs it",
+   SENTENCE_TOO_LONG: "as above",
+   DESCRIBE_UNAVAILABLE: "as above",
+-  CR007: "a member's refusal, worded by CODE_MESSAGES (agency_set_alert_client, Task 21); no run meets it",
++  CR007: "a member's refusal, worded by CODE_MESSAGES (agency_set_alert_client, Task 21; client_delete and client_restore refuse anyone but an owner, EN100); no run meets it",
+   EN005: "a member's refusal, worded by CODE_MESSAGES (a consent after a link unsubscribe, Task 21); the engine writes no member consent",
+   TEMPLATE_REFUSED: "a log code: the template gallery left out a stored template today's checks refuse (Task 80); never shown, never stored",
+   // the client trash (ruling EN100), whose migration re-creates the engine's claim functions: refusals and results of deleting a client,
+   // never a run's reason
+-  CR007: "client_delete and client_restore refuse anyone but an owner; the action says it in words",
+   CR036: "client_delete's typed name does not match; a CODE_MESSAGES code",
+   CR032: "the client purge's code for a client it keeps (authorizations); kept_reason holds the words",
+   PURGED: "the client purge's code for a client it removed; returned to the cron job, never stored",
+diff --git a/tests/unit/scripts/demo-safety.test.ts b/tests/unit/scripts/demo-safety.test.ts
+index 637ed41..ce8ced3 100644
+--- a/tests/unit/scripts/demo-safety.test.ts
++++ b/tests/unit/scripts/demo-safety.test.ts
+@@ -39,7 +39,7 @@ test.each([
+ });
+ 
+ test("the API port is read from the [api] section of supabase/config.toml, and only from there", () => {
+-  expect(apiPortOf(readFileSync("supabase/config.toml", "utf8"))).toBe(54321);
++  expect(apiPortOf(readFileSync("supabase/config.toml", "utf8"))).toBe(55321);
+   expect(apiPortOf("[db]\nport = 54322\n\n[api]\nenabled = true\nport = 60000 # comment\n\n[studio]\nport = 54323\n")).toBe(60000);
+   expect(apiPortOf("[db]\r\nport = 54322\r\n[api]\r\nport = 61000\r\n")).toBe(61000);
+   expect(apiPortOf("[db]\nport = 54322\n")).toBeNull();
+@@ -71,7 +71,7 @@ test.each([
+   ["https://abcdefgh.supabase.co", "abcdefgh.supabase.co", []],
+   ["https://abcdefgh.supabase.co", "abcdefgh.supabase.co", ["reset"]],
+   ["http://127.0.0.1:54322", "127.0.0.1:54322", []], // a local host on the wrong port
+-  ["https://127.0.0.1:54321", "127.0.0.1:54321", ["reset"]], // the right port over https
++  ["https://127.0.0.1:55321", "127.0.0.1:55321", ["reset"]], // the right port over https
+ ])("demo script refuses %s, says so, and does not echo the key", (url, host, args) => {
+   const result = run(url, ...args);
+   expect(result.status).toBe(1);
+@@ -83,7 +83,7 @@ test.each([
+ 
+ // The right local address with a key that is not the running stack's key (or no stack at all): refused either way, with the same advice.
+ test("demo script refuses a key that does not belong to the local stack, and does not echo it", () => {
+-  const result = run("http://127.0.0.1:54321", "reset");
++  const result = run("http://127.0.0.1:55321", "reset");
+   expect(result.status).toBe(1);
+   expect(result.stderr).toContain("Refusing to run");
+   expect(result.stderr).toContain("npx supabase start");
+
+### B. Merge commit 73f25a3 vs origin/main (f292978): what feat adds on top of main, stat only
+ tests/unit/connectors/google-oauth.test.ts         |  31 +-
+ tests/unit/scripts/demo-safety.test.ts             |   6 +-
+ 61 files changed, 2767 insertions(+), 123 deletions(-)
+
+### C. Post-merge commits 73f25a3..66dc0e2
+ src/app/(public)/r/[token]/route.ts                |   3 +-
+ src/app/(public)/u/[token]/route.ts                |   2 +
+ .../20261012220525_merge_main_4_bodies.sql         |  81 ++++++++++++++
+ supabase/tests/merge_main_4_alerts.test.sql        | 118 +++++++++++++++++++++
+ tests/integration/client-trash.test.ts             |  40 +++++++
+ 5 files changed, 243 insertions(+), 1 deletion(-)
+diff --git a/src/app/(public)/r/[token]/route.ts b/src/app/(public)/r/[token]/route.ts
+index 14af897..8a4db87 100644
+--- a/src/app/(public)/r/[token]/route.ts
++++ b/src/app/(public)/r/[token]/route.ts
+@@ -11,21 +11,22 @@ import { localDate } from "@/lib/time";
+ // goes on to the page. Every answer is no-store and noindex; logs carry a code only.
+ 
+ const HEADERS = { "Cache-Control": "no-store", "X-Robots-Tag": "noindex" };
+ const gone = () => new Response("This link is no longer active.", { status: 404, headers: { ...HEADERS, "Content-Type": "text/plain; charset=utf-8" } });
+ 
+ export async function GET(_request: Request, { params }: RouteContext<"/r/[token]">) {
+   const { token } = await params;
+   const ids = readLinkToken(token, "r");
+   if (!ids) return gone();
+   const admin = createAdminSupabase();
+-  const client = await admin.from("clients").select("review_url, timezone").eq("id", ids.c).maybeSingle();
++  // a client in Deleted (EN100) answers as an unknown link: no review_url, so the same 404 words, and no click recorded
++  const client = await admin.from("clients").select("review_url, timezone").eq("id", ids.c).is("deleted_at", null).maybeSingle();
+   if (client.error) console.error("review link: client", { code: client.error.code ?? "UNEXPECTED" });
+   const review = client.data?.review_url ?? "";
+   if (!/^https:\/\/\S+$/.test(review) || !URL.canParse(review)) return gone();
+ 
+   const db = scopedDb(admin, ids.c);
+   const contact = await db.select("contacts", "id").eq("id", ids.k).maybeSingle();
+   if (contact.error) console.error("review link: contact", { code: contact.error.code ?? "UNEXPECTED" });
+   if (contact.data) {
+     const day = localDate(new Date(), client.data!.timezone);
+     const added = await db.rpc("engine_event_add", {
+diff --git a/src/app/(public)/u/[token]/route.ts b/src/app/(public)/u/[token]/route.ts
+index fbe9f5c..f69085c 100644
+--- a/src/app/(public)/u/[token]/route.ts
++++ b/src/app/(public)/u/[token]/route.ts
+@@ -4,20 +4,21 @@ import { scopedDb } from "@/lib/sync/scoped-db";
+ 
+ // /u/<token> (engine Task 21): the unsubscribe link of a marketing email, and its List-Unsubscribe address (RFC 8058). Outside the proxy
+ // (Task 10): no sign-in, no cookies; the signed token (links.ts: the client and the contact, ids only) is the only check. The address
+ // holds nothing but the token, and the page names nothing but the business.
+ //   GET   one sentence and one button, as plain HTML that works without JavaScript. A GET never unsubscribes: mail scanners fetch the
+ //         header's address on their own (RFC 8058 section 1).
+ //   POST  the button, and the mailbox provider's one-click POST (body List-Unsubscribe=One-Click, form-urlencoded or multipart; the token
+ //         alone decides, so either body works): a revoked email marketing consent for that client (source 'unsubscribe_link'), the
+ //         contact's own act (carry 4: a member cannot undo it). Repeating it adds nothing. 200 with the words, never a redirect.
+ // Any token that does not read (wrong, for another kind of link, its contact gone, LINK_TOKEN_SECRET missing) gets the same 404 words.
++// A client in Deleted is no exception: its contacts can still unsubscribe (EN109).
+ // Every answer is no-store and noindex; logs carry a code only.
+ 
+ const HEADERS = { "Cache-Control": "no-store", "X-Robots-Tag": "noindex" };
+ const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+ 
+ const page = (status: number, title: string, main: string) =>
+   new Response(
+     `<!doctype html>
+ <html lang="en">
+ <head>
+@@ -76,20 +77,21 @@ class LookupError extends Error {
+   constructor(readonly code: string | undefined) {
+     super("lookup");
+   }
+ }
+ 
+ // The client's name and its contact for this token, or null when the token or its contact is no more.
+ async function recipient(token: string) {
+   const ids = readLinkToken(token, "u");
+   if (!ids) return null;
+   const admin = createAdminSupabase();
++  // a client in Deleted too (EN109): an opt-out is always honoured, so the page and the consent work as for any client
+   const client = await admin.from("clients").select("name").eq("id", ids.c).maybeSingle();
+   if (client.error) throw new LookupError(client.error.code);
+   if (!client.data) return null;
+   const db = scopedDb(admin, ids.c);
+   const contact = await db.select("contacts", "id").eq("id", ids.k).maybeSingle();
+   if (contact.error) throw new LookupError(contact.error.code);
+   return contact.data ? { db, contactId: ids.k, business: client.data.name } : null;
+ }
+ 
+ export async function GET(_request: Request, { params }: RouteContext<"/u/[token]">) {
+diff --git a/supabase/migrations/20261012220525_merge_main_4_bodies.sql b/supabase/migrations/20261012220525_merge_main_4_bodies.sql
+new file mode 100644
+index 0000000..c8c2398
+--- /dev/null
++++ b/supabase/migrations/20261012220525_merge_main_4_bodies.sql
+@@ -0,0 +1,81 @@
++-- Merge of main 4 (Delete client, EN100–EN102, into the engine, EN103): engine Task 21's alert functions skip a client in Deleted.
++-- No function was re-created on both sides (Delete client's three migrations and Task 21's two re-create disjoint sets), so no body is
++-- merged here; these are Task 21's new service-role paths, each re-created from its newest body with only the deleted_at condition added,
++-- grants restated.
++--  * engine_due_alerts (20261012214944_email_alerts_fixes.sql): no alert about a workflow of a client in Deleted, and none through an
++--    alert client in Deleted (its agency's alerts wait; the choice stays, so a Restore brings them back).
++--  * engine_alert_sent (20261012214944_email_alerts_fixes.sql): a workflow of a client in Deleted cannot be claimed (false), so a client
++--    moved to Deleted between the read and the claim gets nothing sent.
++--  * engine_owners_and_admins (20261012201958_email_and_alerts.sql): nobody for a client in Deleted, so neither a "Notify the team" email
++--    nor an alert goes through it.
++-- agency_set_alert_client needs no change: its require_client_access (client_ids_of) already refuses a client in Deleted with 42501.
++
++create or replace function public.engine_due_alerts() returns table (client_id bigint, workflow_id bigint, workflow_name text, problems int, alert_client_id bigint)
++language sql stable security definer set search_path = ''
++as $$
++  with targets as (
++    select c.id, c.timezone, a.alert_client_id
++    from public.clients c
++    join public.agencies a on a.id = c.agency_id
++    join public.messaging_settings s on s.client_id = a.alert_client_id and s.email_provider is not null
++    join public.clients ac on ac.id = a.alert_client_id and ac.deleted_at is null
++    where a.alert_client_id is not null and not a.is_demo and c.deleted_at is null
++  ),
++  problems as (
++    select e.client_id, e.workflow_id, count(*)::int as n
++    from public.enrollments e
++    where e.client_id in (select t.id from targets t)
++      and (e.status = 'failed' or (e.status = 'paused' and e.error_code in ('SELF_TRIGGER', 'LOOP_NODE_VISITS'))) and not e.test
++    group by e.client_id, e.workflow_id
++    union all
++    select h.client_id, h.workflow_id, count(*)::int
++    from public.enrollment_events h
++    where h.client_id in (select t.id from targets t) and h.enrollment_id is null and h.kind = 'blocked' and h.reason_code = 'RUNS_PER_DAY'
++      and not h.test and h.created_at >= now() - interval '24 hours'
++    group by h.client_id, h.workflow_id
++    union all
++    select w.client_id, w.id, 1
++    from public.workflows w
++    where w.client_id in (select t.id from targets t) and w.enabled and w.next_fire_at is null and w.trigger_kinds @> array['schedule']
++    union all
++    select p.client_id, p.workflow_id, p.problems from private.engine_problems() p where p.client_id in (select t.id from targets t)
++  )
++  select w.client_id, w.id, w.name, sum(p.n)::int, t.alert_client_id
++  from problems p
++  join public.workflows w on w.client_id = p.client_id and w.id = p.workflow_id
++  join targets t on t.id = w.client_id
++  where w.deleted_at is null and (w.alerted_on is null or w.alerted_on < (now() at time zone t.timezone)::date)
++  group by w.client_id, w.id, w.name, t.alert_client_id
++  order by w.client_id, w.id
++  limit 100;
++$$;
++revoke execute on function public.engine_due_alerts() from public, anon, authenticated;
++grant execute on function public.engine_due_alerts() to service_role;
++
++create or replace function public.engine_alert_sent(p_client_id bigint, p_workflow_id bigint) returns boolean
++language sql security definer set search_path = ''
++as $$
++  with claimed as (
++    update public.workflows w
++    set alerted_on = (now() at time zone c.timezone)::date
++    from public.clients c
++    where c.id = w.client_id and w.client_id = p_client_id and w.id = p_workflow_id and c.deleted_at is null
++      and (w.alerted_on is null or w.alerted_on < (now() at time zone c.timezone)::date)
++    returning 1
++  )
++  select exists (select 1 from claimed);
++$$;
++revoke execute on function public.engine_alert_sent(bigint, bigint) from public, anon, authenticated;
++grant execute on function public.engine_alert_sent(bigint, bigint) to service_role;
++
++create or replace function public.engine_owners_and_admins(p_client_id bigint) returns setof uuid
++language sql stable security definer set search_path = ''
++as $$
++  select m.user_id
++  from public.agency_members m
++  join public.clients c on c.agency_id = m.agency_id
++  where c.id = p_client_id and c.deleted_at is null and m.role in ('owner', 'admin')
++  order by m.user_id;
++$$;
++revoke execute on function public.engine_owners_and_admins(bigint) from public, anon, authenticated;
++grant execute on function public.engine_owners_and_admins(bigint) to service_role;
+diff --git a/supabase/tests/merge_main_4_alerts.test.sql b/supabase/tests/merge_main_4_alerts.test.sql
+new file mode 100644
+index 0000000..d045a7c
+--- /dev/null
++++ b/supabase/tests/merge_main_4_alerts.test.sql
+@@ -0,0 +1,118 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(20);
++
++-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
++-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
++-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
++-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Engine Task 21's alerts against Delete client (merge of main 4, EN100 / EN103): a client in Deleted gets no alert about its
++-- workflows, an alert client in Deleted sends none, agency_set_alert_client refuses it, and engine_owners_and_admins answers nothing for
++-- it. Fixtures (superuser; rolled back at the end): M = owner of agency 1, D = admin of agency 1, M2 = owner of agency 2.
++-- Clients A (agency 1's alert client) and B (agency 1), C (agency 2, its own alert client); back-dated one day (EF10).
++insert into auth.users (id, email) values
++  ('11111111-1111-1111-1111-111111111111', 'm@example.test'),
++  ('22222222-2222-2222-2222-222222222222', 'm2@example.test'),
++  ('55555555-5555-5555-5555-555555555555', 'd@example.test');
++insert into agencies (name, is_demo) values ('agency-1', false), ('agency-2', false);
++insert into agency_members (agency_id, user_id, role)
++  select a.id, v.u::uuid, v.r
++  from agencies a
++  join (values
++    ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'),
++    ('agency-1', '55555555-5555-5555-5555-555555555555', 'admin'),
++    ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r) on v.n = a.name;
++insert into clients (agency_id, name, timezone, created_at)
++  select a.id, v.c, 'America/New_York', now() - interval '1 day'
++  from agencies a join (values ('agency-1', 'A'), ('agency-1', 'B'), ('agency-2', 'C')) v (n, c) on v.n = a.name;
++-- one workflow with a failed run in each client
++insert into workflows (client_id, name, draft, enabled)
++  select c.id, 'Broken ' || c.name, '{}', true from clients c;
++insert into workflow_versions (client_id, workflow_id, version, definition) select client_id, id, 1, '{}' from workflows;
++update workflows w set current_version_id = (select v.id from workflow_versions v where v.workflow_id = w.id);
++insert into enrollments (client_id, workflow_id, version_id, subject_type, subject_id, status, error_code)
++  select w.client_id, w.id, w.current_version_id, 'client', w.client_id, 'failed', 'NOT_BUILT' from workflows w;
++update agencies a set alert_client_id = (select id from clients where name = 'A') where a.name = 'agency-1';
++update agencies a set alert_client_id = (select id from clients where name = 'C') where a.name = 'agency-2';
++insert into messaging_settings (client_id, email_provider) select id, 'gmail' from clients where name in ('A', 'C');
++
++create temp table fx as
++select (select id from clients where name = 'A') as a, (select id from clients where name = 'B') as b, (select id from clients where name = 'C') as c,
++       (select id from workflows where name = 'Broken B') as wb;
++grant select on fx to authenticated, service_role;
++
++set local role service_role;
++select is((select array_agg(workflow_name order by workflow_name) from engine_due_alerts()), array['Broken A', 'Broken B', 'Broken C'],
++  'control: every failing workflow is due');
++reset role;
++
++-- ---------------------------------------------------------------- a client in Deleted: no alert about its workflows
++
++set local role authenticated;
++set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
++select lives_ok($$select client_delete((select b from fx), 'B')$$, 'the owner moves B to Deleted');
++select throws_ok($$select agency_set_alert_client((select b from fx))$$, '42501', null, 'agency_set_alert_client refuses a client in Deleted');
++reset role;
++select is((select alert_client_id from agencies where name = 'agency-1'), (select a from fx), 'the choice stays A');
++set local role service_role;
++select is((select array_agg(workflow_name order by workflow_name) from engine_due_alerts()), array['Broken A', 'Broken C'],
++  'no alert is due about a workflow of a client in Deleted');
++select is(engine_alert_sent((select b from fx), (select wb from fx)), false, 'its alert cannot be claimed either');
++select is((select count(*) from engine_owners_and_admins((select b from fx))), 0::bigint, 'nobody is notified for a client in Deleted');
++reset role;
++select is((select alerted_on from workflows where id = (select wb from fx)), null::date, 'its workflow is not marked');
++
++set local role authenticated;
++set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
++select lives_ok($$select client_restore((select b from fx))$$, 'the owner restores B');
++reset role;
++set local role service_role;
++select is((select array_agg(workflow_name order by workflow_name) from engine_due_alerts()), array['Broken A', 'Broken B', 'Broken C'],
++  'after the Restore its alert is due again');
++reset role;
++
++-- ---------------------------------------------------------------- the alert client in Deleted: its agency's alerts send nothing
++
++set local role authenticated;
++set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
++select lives_ok($$select client_delete((select a from fx), 'A')$$, 'the owner moves the alert client A to Deleted');
++reset role;
++set local role service_role;
++select is((select array_agg(workflow_name order by workflow_name) from engine_due_alerts()), array['Broken C'],
++  'agency 1 gets no alert while its alert client is in Deleted (B''s too); agency 2 still does');
++select is((select count(*) from engine_owners_and_admins((select a from fx))), 0::bigint, 'the alert client in Deleted has no one to send to');
++reset role;
++set local role authenticated;
++set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
++select throws_ok($$select agency_set_alert_client((select a from fx))$$, '42501', null, 'nor can it be chosen again while in Deleted');
++select lives_ok($$select agency_set_alert_client((select b from fx))$$, 'the owner may choose B, a client not in Deleted');
++reset role;
++-- B has no email sender: nothing due for agency 1 until it has one
++insert into messaging_settings (client_id, email_provider) values ((select b from fx), 'gmail');
++set local role service_role;
++select is((select array_agg(array[workflow_name, alert_client_id::text] order by workflow_name) from engine_due_alerts()),
++  array[array['Broken B', (select b from fx)::text], array['Broken C', (select c from fx)::text]],
++  'through B, agency 1''s alerts go again, never about A in Deleted');
++reset role;
++
++set local role authenticated;
++set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
++select lives_ok($$select client_restore((select a from fx))$$, 'the owner restores A');
++select lives_ok($$select agency_set_alert_client((select a from fx))$$, 'and chooses A again');
++reset role;
++set local role service_role;
++select is((select array_agg(workflow_name order by workflow_name) from engine_due_alerts()), array['Broken A', 'Broken B', 'Broken C'],
++  'after the Restore every alert is due again');
++select is((select array_agg(u::text order by u) from engine_owners_and_admins((select a from fx)) u),
++  array['11111111-1111-1111-1111-111111111111', '55555555-5555-5555-5555-555555555555'], 'and the owners and admins are answered again');
++reset role;
++
++select * from finish();
++rollback;
+diff --git a/tests/integration/client-trash.test.ts b/tests/integration/client-trash.test.ts
+index fa06628..f2f1b4e 100644
+--- a/tests/integration/client-trash.test.ts
++++ b/tests/integration/client-trash.test.ts
+@@ -1,21 +1,24 @@
+ import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+ 
+ // Ruling EN100 against the local database: a client in Deleted is out of reach of the service-role paths too. The riskiest run here end to
+ // end: a webhook delivery (the route answers the same 404 as for an unknown address and saves nothing) and engine ticks. EN102: nothing
+ // that waited reaches a customer late after a Restore: a lead queued before the delete starts nothing, a run waiting at the delete stays
+ // paused until the owner resumes it, and a schedule that came due meanwhile does not fire at once. The kick is mocked (it needs a Next.js
+ // request scope).
+ vi.mock("@/lib/automation/kick", () => ({ kickEngine: vi.fn() }));
+ 
++import { GET as reviewGet } from "@/app/(public)/r/[token]/route";
++import { GET as unsubscribeGet, POST as unsubscribePost } from "@/app/(public)/u/[token]/route";
+ import { POST } from "@/app/api/hooks/in/[publicId]/route";
+ import { kickEngine } from "@/lib/automation/kick";
++import { linkToken } from "@/lib/automation/links";
+ import { signStandardWebhook } from "@/lib/automation/webhooks";
+ import type { Json } from "@/lib/database.types";
+ import { newLinkToken } from "@/lib/proposals/token";
+ import { resolveDocumentLink } from "@/lib/vault/link";
+ import { Fixture, localAdmin, type Member, ok } from "./db";
+ import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
+ 
+ const admin = localAdmin();
+ let fx: Fixture;
+ let owner: Member;
+@@ -163,10 +166,47 @@ test("a document link of a client in Deleted is a dead link until the client is
+   const contact = ok(await admin.from("contacts").insert({ client_id: c.id, first_name: "Robin" }).select("id").single(), "make a contact");
+   const { token, hash } = newLinkToken();
+   const expires = new Date(Date.now() + 86_400_000).toISOString();
+   ok(await admin.from("document_links").insert({ client_id: c.id, contact_id: contact.id, token_hash: hash, expires_at: expires }).select("id").single(), "make the link");
+   expect(await resolveDocumentLink(admin, token)).toMatchObject({ clientId: c.id, business: "Trash link" });
+   await remove(c.id, "Trash link");
+   expect(await resolveDocumentLink(admin, token)).toBeNull();
+   await restore(c.id);
+   expect(await resolveDocumentLink(admin, token)).toMatchObject({ clientId: c.id });
+ });
++
++// Merge of main 4 (engine Task 21's links against EN100) and ruling EN109: the review link of a client in Deleted answers as an unknown
++// link (the same 404 words) and records no click; the unsubscribe link keeps working (an opt-out is always honoured): its page shows and
++// its POST records the revoked email marketing consent exactly as for any client. After the Restore the review link works again.
++test("a client in Deleted: the review link is dead until the Restore, the unsubscribe link still records the opt-out (EN109)", async () => {
++  vi.stubEnv("LINK_TOKEN_SECRET", "integration-client-trash-link-secret-0123");
++  try {
++    const c = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: "Trash mail", review_url: "https://g.page/r/trash-review" }).select("id").single(), "make a client");
++    const contact = ok(await admin.from("contacts").insert({ client_id: c.id, first_name: "Robin" }).select("id").single(), "make a contact");
++    const u = linkToken("u", { c: c.id, k: contact.id });
++    const r = linkToken("r", { c: c.id, k: contact.id });
++    const args = (token: string) => ({ params: Promise.resolve({ token }) });
++    const review = async () => {
++      const answer = await reviewGet(new Request(`http://localhost/r/${r}`), args(r));
++      return [answer.status, await answer.text(), answer.headers.get("location")];
++    };
++    const consents = async () =>
++      ok(await admin.from("consents").select("channel, purpose, status, source").eq("contact_id", contact.id), "read consents");
++    await remove(c.id, "Trash mail"); // sets aside the contact's queued contact.created, so the count is taken after it
++    const clicks = fx.pendingEvents();
++    expect(await review()).toEqual([404, "This link is no longer active.", null]);
++    expect(fx.pendingEvents()).toBe(clicks); // no click recorded
++
++    const page = await unsubscribeGet(new Request(`http://localhost/u/${u}`), args(u));
++    expect([page.status, (await page.text()).includes("Stop marketing email from Trash mail?")]).toEqual([200, true]);
++    expect(await consents()).toEqual([]); // a GET changes nothing
++    const post = await unsubscribePost(new Request(`http://localhost/u/${u}`, { method: "POST" }), args(u));
++    expect([post.status, (await post.text()).includes("You are unsubscribed.")]).toEqual([200, true]);
++    expect(await consents()).toEqual([{ channel: "email", purpose: "marketing", status: "revoked", source: "unsubscribe_link" }]);
++
++    await restore(c.id);
++    expect(await review()).toEqual([302, "", "https://g.page/r/trash-review"]);
++    expect(await consents()).toHaveLength(1); // the opt-out stays after the Restore
++  } finally {
++    vi.unstubAllEnvs();
++  }
++});
