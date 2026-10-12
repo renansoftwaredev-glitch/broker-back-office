@@ -213,7 +213,7 @@ select lives_ok($$select set_client_assignments((select s_member from fx), array
   'a client in Deleted named in the list is not assigned');
 reset role;
 select is((select array_agg(client_id order by client_id) from client_assignments where user_id = '44444444-4444-4444-4444-444444444444'),
-  (select array[a, b] from fx), 'S keeps A''s assignment and gets none to P2');
+  (select array_agg(x order by x) from fx, unnest(array[a, b]) x), 'S keeps A''s assignment and gets none to P2');
 
 -- ---------------------------------------------------------------- the Deleted list (owners of the agency)
 
@@ -224,7 +224,7 @@ select is((select purge_on from deleted_clients() where id = (select a from fx))
   (select case when ((now() at time zone 'UTC') + interval '30 days')::time <= time '03:41' then ((now() at time zone 'UTC') + interval '30 days')::date
                else ((now() at time zone 'UTC') + interval '30 days')::date + 1 end),
   'and the day the nightly purge removes it');
-select is((select array_agg(purge_on::text order by id) from deleted_clients() where id in ((select f1 from fx), (select f2 from fx))),
+select is((select array_agg(purge_on::text order by name) from deleted_clients() where id in ((select f1 from fx), (select f2 from fx))),
   array['2099-03-31', '2099-04-01'], 'the purge day is the first 03:41 UTC run after 30 days');
 select is((select array_agg(name order by name) from deleted_clients()), array['Acme Plumbing', 'F1', 'F2', 'H', 'K', 'P1', 'P2'],
   'the owner''s Deleted list holds the agency''s deleted clients only');
