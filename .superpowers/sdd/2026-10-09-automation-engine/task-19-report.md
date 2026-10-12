@@ -389,3 +389,107 @@ No shared app code changed (scripts and their test only), so the full gate was n
   stopped, failed.
 - Closing note: each run is what the engine records for a demo client in that situation.
 - "NO_CONSENT", "no email consent" and "nothing is connected" no longer appear.
+
+## Fix round 1
+
+Commit: 3e56ae6 `fix(demo): demo leads arrive through a lead webhook; quiet demo tests`. Five files, staged by path, not pushed:
+scripts/demo-data.ts, scripts/seed-demo.ts, tests/unit/scripts/demo-data.test.ts, tests/integration/demo.test.ts, docs/demo.md.
+Rulings applied: EN91, plus review minors M2–M6. M1 is deferred by ruling.
+
+### I1 / EN91: Speed to lead's leads come through a lead webhook
+
+**What a real delivery writes.** I captured it in a rolled-back transaction: `webhook_delivery` on an inbound lead-source endpoint, with
+the generic preset's row `{first_name, last_name, email, phone, source}`.
+- The contact: the form's `source`, `imported_at` null, no owner, no location, tags `{}`, created_at = now, no consents (the generic
+  mapping names none).
+- One `lead.received` event: source `hook:<endpoint id>`, the external id, subject contact, payload
+  `{"match":{"source":"webhook","created":true,"endpoint_id":<id>}}`.
+- No contact.created event: the import runs with engine.bulk, then the import mark is cleared.
+
+**demo-data.ts.**
+- `DemoContact.delivered` and `Spec.webLeads` replace `phoneOnlyLead`.
+- `webLead()` adds each web lead after every random draw:
+  - a first and a last name the client does not use yet, and the first free 555-01xx number of the office's area code;
+  - an email address or none;
+  - source `WEB_LEAD_SOURCE` = "Website form", `hoursAgo` before now.
+- Northside's web leads: 76 h (with email), 50 h (phone only), 12 h (with email). Clearflow's: 30 h (phone only).
+- `DemoWorkflowPlan.webhook` is "Website form" where Speed to lead is on, otherwise null.
+- `webLeadRuns()`: each Speed to lead run belongs to a delivered web lead. With an email address its emails are recorded "Demo: not sent";
+  with only a phone number they are blocked with NO_EMAIL.
+- The old `leads()` pick of hand-made contacts is gone.
+- Counts: Northside 28 → 31 contacts; Clearflow stays 25 (its phone-only lead is now delivered).
+
+**seed-demo.ts.**
+- `seedClient` inserts only the hand-made contacts. It throws if a web lead is not last, or if any deal, task, note or consent points at
+  one.
+- `seedWorkflows` stage 0b runs before any effect or switch-on:
+  1. the demo owner (aal2) calls `webhook_endpoint_create(client, 'in', 'Website form', null, null, p_lead_source true, null)`; the
+     secret is dropped;
+  2. each web lead is delivered with `webhook_delivery`, through the service role, as the route calls it after checking the sender
+     (precedent: the funding link's route-side definers);
+  3. the contact is dated when the lead came in;
+  4. the endpoint's last delivery and status are set (200), as the route records them.
+- The lead's `lead.received` event is queued before the switch-on (EN39), so it starts nothing now. The run records it as
+  `caused_by_event_id`.
+- At the end, beside the HQ check, as the owner, for every client with workflows on: webhooks are read, along with the live versions of
+  the workflows that are on. It applies `workflowNeeds(def, status)` with "webhooks" set up iff the client has a webhook (load.ts
+  clientFacts' own rule), and throws if any line mentions a webhook.
+
+**Database after the reset.**
+
+| Check | Result |
+|---|---|
+| Endpoints | Northside and Clearflow each have "Website form": in, lead source, enabled, last_status 200, a Vault secret name; one `webhook.created` audit row each |
+| Delivered contacts | source "Website form", imported_at null, no owner, tags `{web_lead}` (from the run) |
+| Their events | `lead.received`, `hook:<id>`, match `{source: webhook, created: true, endpoint_id}`, unprocessed |
+| Runs | each run's `caused_by_event_id` = its lead's event; Northside 3 completed, Clearflow 1 failed |
+
+### M2–M6
+
+- **M2 (docs/demo.md).** "Locally nothing runs it on a schedule: it runs when `/api/engine` is called, or right after a webhook delivers a
+  lead (a hosted app runs it every 30 seconds, `docs/go-live.md`)." A new paragraph explains the lead webhook, the delivery, Connections
+  showing the last delivery, and the seed's no-hint check. Counts: "24 to 31 contacts"; Northside 31 contacts.
+- **M3 (demo.test.ts).** Every tick gets a capturing logger (`engineTick`). After each test every captured line must be `engine: …` with
+  only code/runId/nodeId/clientId keys, and no address, number or text. The blocked-text test asserts the captured
+  `["engine: a step failed", {code: "NO_CONSENT", runId, nodeId, clientId}]`.
+- **M4.** The zone comment now says neighbours are at most 4 hours apart (São Paulo to London in British summer time), so one always falls
+  in a 7-hour span.
+- **M5.** The Clearflow flag check feeds `runs.filter(failed).length`.
+- **M6.** `viaWorkflow` is computed once, for both checklist branches.
+
+### RED / GREEN
+
+**RED.** The updated unit file against db100ed's demo-data.ts (with only the `WEB_LEAD_SOURCE` export added so it imports): 4 failed /
+92 passed. The four are the webhook row of "only Northside, Clearflow and Trifecta…", the new EN91 test, the Northside test (leads not
+delivered) and the Clearflow test (lead not delivered).
+
+The EN91 unit test is meaningful both ways: it shows `workflowNeeds` asks for a webhook without one, and does not with one.
+
+**GREEN.**
+
+| Command | Output |
+|---|---|
+| `npx vitest run tests/unit/scripts/demo-data.test.ts` | 96 passed (96) |
+| `npm test` | 153 files, 4116 passed |
+| `npm run test:int -- tests/integration/demo.test.ts` | 1 file, 8 passed, 18.8 s; nothing else printed |
+| `npm run typecheck` | ✓ Types generated successfully, tsc clean |
+| `npm run lint` | clean |
+| `npm run demo:reset` ×2 | identical; lines below |
+
+The full `test:int` output: the vitest header, `Test Files 1 passed (1)`, `Tests 8 passed (8)`, and the timing. No log line, no warning.
+
+Each `demo:reset` printed:
+- `Northside Heating & Air (Demo): 31 contacts, …` / `Workflows: Website form lead webhook made by the owner, 3 leads delivered to it;
+  Speed to lead on; 3 sample runs (0 failed), which made 3 deals and 5 tasks; 4 emails recorded "Demo: not sent"`
+- `Clearflow Plumbing (Demo): 25 contacts, …` / `Workflows: Speed to lead version 2 published by the owner; Website form lead webhook made
+  by the owner, 1 lead delivered to it; Speed to lead on; 1 sample run (1 failed), …`
+- `Agency HQ: "Workflow failing" on Clearflow Plumbing (Demo)`
+- `Workflows list: no workflow that is on asks for a webhook (Northside Heating & Air (Demo), Clearflow Plumbing (Demo), Trifecta (Demo))`
+
+No e2e spec reads the seeded demo (unchanged from the rulings round). Only scripts, their tests and docs changed, so the full gate was not
+re-run.
+
+### Note
+
+The delivered leads' `lead.received` events stay queued until something drains the queue. EN39 then skips them, as it does the seed's
+other events, so they never start a run. Their `created_at` is the seed time; only the contact is dated back.
