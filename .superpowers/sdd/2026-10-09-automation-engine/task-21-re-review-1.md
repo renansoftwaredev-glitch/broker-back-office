@@ -1,0 +1,23 @@
+### Finding Verdicts
+
+- **I1 — ADDRESSED.** `engine_alert_sent` is now a claim: dropped and re-created `returns boolean`, `update ... where client_id/id match and (alerted_on is null or alerted_on < client-local today) returning 1`, then `select exists(...)` (migration 20261012214944_email_alerts_fixes.sql:56-69), grants restated service_role-only (:70-71). Single-statement UPDATE, so two overlapping callers cannot both get true (the second waits on the row lock, re-evaluates the predicate, and matches nothing). `run.ts:190-192` claims, then `continue`s unless `marked.data === true`, and sends only after. `run.ts:169` `if (Date.now() >= deadline) break` stops starting alerts at the budget. `database.types.ts` shows `Returns: boolean`. pgTAP: first call true, second same-day call false, another client's workflow false (email_and_alerts.test.sql, plan 45 to 49 matches the 4 added assertions). Integration: two overlapping engine-route ticks send 2 emails, not 4; budget test starts only one alert.
+- **I2 — ADDRESSED.** `engine_due_alerts` re-created from its newest body (identical to 20261012201958_email_and_alerts.sql:96-131) plus `join public.messaging_settings s on s.client_id = a.alert_client_id and s.email_provider is not null` (migration :16-18). `messaging_settings.client_id` is the primary key, so the join cannot duplicate rows. Grants restated (:49-50). `run.ts:192` marks a row skipped for no sender (or demo) or for no addresses before skipping it, so it leaves the window. Rows whose provider is set but not gmail ('microsoft', 'resend': `emailSenderFor` returns null) are also marked and skipped. pgTAP "an alert client with no email sender gives no rows" (test.sql, the new block before "an agency with no alert client gets none"). The no-address mark has no dedicated test (the report says so); the code path is plain.
+- **M3 — ADDRESSED.** `u/[token]/route.ts` new `head(request, 4096)` reads through the reader until 4096 bytes or the end, `subarray(0, max)`, then cancels the rest in `finally`; the Content-Length shortcut is removed, so there is one path. `POST` uses it at the former `request.text()` site. No other body read exists in that route. Test: a chunked 4 MB stream, with a hard close after 64 pulls, answers 200 "You are unsubscribed." with `pulled <= 2`. The stream is bounded, so an unbounded read ends at 65 pulls and fails the assertion instead of exhausting memory (the 48 GB runaway cause is removed).
+- **M4 — ADDRESSED.** `r/[token]/route.ts` external id is `sha256hex(token) + ":" + localDate` via `node:crypto` `createHash`, as ruled. The payload is `{}`, so the raw token appears nowhere in the event. Test asserts the stored `["link", "<sha256>:<day>"]` and that the serialized `private.automation_events` rows do not contain the token (new `Fixture.automationEventRows`).
+- **M7 — ADDRESSED.** `private.consents_unsubscribe_guard` re-created from its newest body (matches 20261012201958:187-204, EN005 branch unchanged) with a first check `current_user = 'authenticated' and new.source = 'unsubscribe_link'` raising 42501 (migration :88-90). It is still security invoker, and the revoke from public/anon/authenticated/service_role is restated (:101). The existing trigger binding is kept by `create or replace`. pgTAP `throws_ok(..., '42501', ...)` as authenticated with a revoked row, which would otherwise pass RLS and the check constraints (the same member inserts revoked/manual fine just above), so the 42501 comes from the guard. The service-role write by `/u/` is untouched (current_user is not authenticated).
+
+Check items: the migration re-creates `engine_due_alerts` and `consents_unsubscribe_guard` from their newest (and only) prior bodies with grants restated; `engine_alert_sent` is correctly dropped and re-created because the return type changed, with grants restated. No other migration defines any of the three. The M3 test is memory-safe: the stream is capped at 4 MB and the route reads at most 4096 bytes.
+
+### New Breakage in the Fix Diff
+
+None Critical or Important. Minor:
+- Minor, `tests/integration/connectors-gmail.test.ts` budget test: it assumes the tick reaches the alert phase with more than 0 ms of its 2000 ms budget left. A very slow main loop on a shared DB would start no alert (`asked` length 0) and fail the test. Timing-sensitive, not a product defect.
+- Minor, `run.ts:190-194`: `readClient` and `appUrl` for the client now run after the claim, so a failure there loses that day's alert (it is logged by the catch). This is consistent with the documented "a failure loses that day's alert rather than repeating it".
+
+### Out-of-Scope Observations
+
+None.
+
+### Verdict
+
+**Fix round:** All findings addressed, no new Critical/Important breakage
