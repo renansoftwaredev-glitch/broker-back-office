@@ -615,3 +615,4 @@ Merge main 4: EN109 fix DONE 66dc0e2 (/u/ works for a Deleted client and records
 Merge main 4: review (opus; merge-main-4-review.md) ✅ Approved — function bodies: no overlap, all 14 Delete client deleted_at checks live (checked on 55322); EN98 diff empty; embeds named; no EN13 re-stamp. Minors (no action): 7ba64ad alone does not typecheck (62f1634 fixes; no rewrite); alerts held while the alert client is in Deleted are sent after a Restore (one per workflow, as ruled).
 Merge main 4: complete (commits 8f4b937..66dc0e2, review clean).
 Task 22: implementer dispatched (opus; brief, verify, carries 1–16 + 8b).
+Task 22: BASE 09bb4cf.
