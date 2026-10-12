@@ -1,6 +1,5 @@
 "use client";
 
-import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { CirclePause, Copy, EllipsisVertical, TriangleAlert, Workflow } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -9,7 +8,7 @@ import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
 import { FormError, TextField } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useSubmit } from "@/components/use-submit";
 import { createWorkflow, deleteWorkflow, duplicateWorkflow, moveToFolder, restoreWorkflow, setWorkflowEnabled } from "@/lib/actions/workflows";
 import type { WorkflowRow } from "@/lib/automation/load";
@@ -333,9 +332,8 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
               <EllipsisVertical aria-hidden="true" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-60 max-w-(--available-width)">
-              {/* Base UI's own group, label and separator, with the classes the shared wrappers had (refactor 1735a67 dropped those from ui/dropdown-menu) */}
-              <MenuPrimitive.Group>
-                <MenuPrimitive.GroupLabel className="px-1.5 py-1 text-xs font-medium text-muted-foreground">Move to folder</MenuPrimitive.GroupLabel>
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Move to folder</DropdownMenuLabel>
                 {folders.filter((folder) => folder !== row.folder).map((folder) => (
                   <DropdownMenuItem key={folder} disabled={busy} className="[overflow-wrap:anywhere]" onClick={() => void move(row, folder)}>
                     {folder}
@@ -349,10 +347,10 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
                 <DropdownMenuItem disabled={busy} onClick={() => ask(folderDialog, row)}>
                   New folder…
                 </DropdownMenuItem>
-              </MenuPrimitive.Group>
+              </DropdownMenuGroup>
               {canManage && !isOn(row) && (
                 <>
-                  <MenuPrimitive.Separator className="-mx-1 my-1 h-px bg-border" />
+                  <DropdownMenuSeparator />
                   <DropdownMenuItem variant="destructive" disabled={busy} onClick={() => ask(deleteDialog, row)}>
                     Delete
                   </DropdownMenuItem>
