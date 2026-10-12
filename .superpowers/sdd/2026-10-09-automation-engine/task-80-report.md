@@ -221,3 +221,63 @@ A visual check, not committed: a temporary copy of the spec took screenshots of 
 4. **Integration environment.** `tests/integration/invite.test.ts` needs `MAILPIT_URL=http://127.0.0.1:55324` in this container. The controller may want it in the run instructions or in the container environment. I did not read `.env.local`.
 5. **Templates whose version is installed at publish.** The gallery adds a template as a never-published draft. The list shows "Draft only" until an owner or admin publishes it. That is intended (off, for review), but it differs from Task 17's install as version 1.
 6. **EN13.** No migration was added, so nothing to re-stamp for this task.
+
+## Cleanup round 1
+
+Commit: `844cc45 fix(workflows): gallery bounds the template key, reads triggers and step counts plainly, logs refused templates`.
+- 8 files, staged by path, with the cloud trailer. Not pushed.
+- The earlier commit `902a779` is untouched.
+- M1 is ruled: the Needs sentences stay.
+
+### Changes
+| Item | Where | Change |
+|---|---|---|
+| M2 | `src/lib/actions/workflows.ts` (`addTemplate`) | Right after `begin`, a key that does not match `WORKFLOW_KEY` (`/^[a-z][a-z0-9_]{0,39}$/`, the `workflows_key_check` pattern, now exported from gallery.ts) gets the same plain words: "That template is not available. Reload the page to see the templates there are.". This happens before any client, pack or workflow read. |
+| M3 | `gallery.ts` `stepCountWords(def)`; the card shows it | The count says how many steps share another step's line in the preview. Examples: "6 steps, 1 of them inside a wait" (Speed to lead); "1 step"; "8 steps, 5 of them inside a step's failure path, a wait and an if/else"; "5 steps, 3 of them inside 2 waits". A step nested two levels deep counts under its top-level step. I chose "say it" over "count the lines" because a line-count would make an if/else with one step read as several steps. |
+| M4 | `gallery.ts` `startsWords(sentences)`; the card shows it | "Starts when …" leads only when every trigger sentence is a clause (it starts with A, An, Any, The or One): "Starts when a new lead arrives.", and several are joined with ", or ". Any other sentence gets a neutral lead: "Trigger: No stage change for 3 days in any pipeline.", "Trigger: You start it from a contact.", "Trigger: Every day at 7:00 AM.". Several sentences that are not all clauses read "Triggers, any one of them: A. B." A trigger whose settings fail its schema falls back to its label, which is never a clause, so it reads "Trigger: Deal has not moved." |
+| M5 | `gallery.ts` | A stored template refused by the strict schema or `publishErrors` logs `console.error("gallery", { code: "TEMPLATE_REFUSED", ids: [packKey, key] })` (codes and ids only) and is dropped. So is a key that `workflows_key_check` would refuse. A client's own version that is refused and falls back to the shared one logs too. `tests/unit/automation/describe.test.ts` lists `TEMPLATE_REFUSED` among NOT_REASONS: it is a log code, never shown and never stored. |
+
+### Tests (written first: RED, then GREEN)
+- `tests/unit/automation/gallery.test.ts` (9 → 12 tests):
+  - **M5, "a template the checks refuse is left out and logged with a code and ids only".**
+    - `console.error` is spied with `mockImplementation`, so the test output stays clean.
+    - The shipped packs log nothing.
+    - Three refusals are logged, each with exactly `["gallery", {code, ids}]` and no other keys: a strict-schema failure, a publish-check failure (`{{owner.name}}`) and a bad key ("Bad-Key").
+    - The broken fixtures moved here from the "passes the checks" test.
+    - The own-version fallback test also spies and asserts its log.
+  - **M3, "the step count says how many steps sit inside other steps".**
+  - **M4, "the card reads every registered trigger's sentence plainly".**
+    - One sample per registered trigger, with its exact line. The test first asserts that the samples cover `listTriggers()` exactly, so a trigger that a later task registers fails here until it is given a sample.
+    - Each trigger's label fallback reads "Trigger: <label>.".
+    - Also the joins for several triggers, and the empty case.
+- `tests/unit/actions/workflows.test.ts` (+1 test), **M2, "addTemplate refuses a template key that is not one before reading anything".**
+  - Tried with a 10,000-character key, "Speed to lead", "DROP TABLE", "speed-to-lead", "" and a 41-character key.
+  - Each gets the plain words, and `fake.calls` is `[]`: no read and no insert.
+  - The older refusal test keeps "teleport", a key of the right shape that no pack has.
+- `tests/e2e/workflows.spec.ts`: the card now asserts "6 steps, 1 of them inside a wait". "Starts when a new lead arrives." is unchanged.
+
+RED:
+- gallery: 4 failed (`stepCountWords is not a function`, `startsWords is not a function`, and no `console.error` call in two tests);
+- workflows: 1 failed (the M2 test);
+- describe.test then flagged `TEMPLATE_REFUSED (src/lib/automation/gallery.ts)` until it was listed.
+
+GREEN: gallery 12/12, workflows 43/43, describe passing, with no stray log output (`grep` for `stderr`, `TEMPLATE_REFUSED` and `gallery {` in the run finds 0).
+
+### Commands and outputs (after the restart; stack on 553xx)
+| Command | Output |
+|---|---|
+| `npx vitest run tests/unit/actions/workflows.test.ts tests/unit/automation/gallery.test.ts tests/unit/automation/describe.test.ts` | 3 files, 78 passed |
+| `npm test` | 151 files, 4091 passed (4087 + 4) |
+| `npm run typecheck` / `npm run lint` | exit 0 / exit 0 |
+| `PLAYWRIGHT_BROWSERS_PATH=…/scratchpad/pw npx playwright test tests/e2e/workflows.spec.ts` | 35 passed (4.3 min), on the second attempt; see below |
+| `npm run demo:reset` | done. No server left on 3100 or 4699 |
+
+**E2E setup was blocked by my own leftover, now removed.**
+- The first e2e attempt stopped in global setup with "More than one agency exists".
+- The two extra agencies were "Integration 1791754012241" and "Integration 1791754012270" (ids 315 and 316), created 2026-10-11 21:26:52 UTC.
+- My first `npm run test:int` in the original round left them:
+  - `invite.test.ts`'s `afterAll` threw on its Mailpit fetch (port 54324) before `Fixture.cleanup()` ran;
+  - the re-run with `MAILPIT_URL` passed but did not remove the earlier pair.
+- Each had one client, no members, no authorizations and no vault documents, and no invite users remained.
+- I deleted exactly those two agencies (by id, name and creation minute; the clients cascade), as `Fixture.cleanup()` does. Then the spec passed 35/35.
+- Now that `.env.local` carries `MAILPIT_URL`, the invite test should no longer strand its fixtures this way. A failed `afterAll` fetch still would, which is a robustness note for that test, not for Task 80.
