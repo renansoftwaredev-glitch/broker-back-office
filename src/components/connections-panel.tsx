@@ -31,7 +31,7 @@ const isWebhookCard = (card: ConnectorCard) => card.key === "webhooks_in" || car
 // `alerts` (Task 21): whether this client sends the agency's daily "Workflow failing" emails, and whether the member is the agency's owner
 // (the only one who can choose it). Nothing shows to anyone else while another client sends them.
 type Alerts = { chosen: boolean; owner: boolean };
-const ALERTS_WORDS = "Every day a workflow needs a person, its owners and admins get one email about it.";
+const ALERTS_WORDS = "When a workflow needs a person, the agency's owners and admins get one email a day about it.";
 
 export function ConnectionsPanel({ facts, clientId, admin, alerts }: { facts: Facts; clientId: number; admin: boolean; alerts?: Alerts }) {
   return (
