@@ -18,7 +18,8 @@ export async function GET(_request: Request, { params }: RouteContext<"/r/[token
   const ids = readLinkToken(token, "r");
   if (!ids) return gone();
   const admin = createAdminSupabase();
-  const client = await admin.from("clients").select("review_url, timezone").eq("id", ids.c).maybeSingle();
+  // a client in Deleted (EN100) answers as an unknown link: no review_url, so the same 404 words, and no click recorded
+  const client = await admin.from("clients").select("review_url, timezone").eq("id", ids.c).is("deleted_at", null).maybeSingle();
   if (client.error) console.error("review link: client", { code: client.error.code ?? "UNEXPECTED" });
   const review = client.data?.review_url ?? "";
   if (!/^https:\/\/\S+$/.test(review) || !URL.canParse(review)) return gone();

@@ -7,8 +7,11 @@ import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 // request scope).
 vi.mock("@/lib/automation/kick", () => ({ kickEngine: vi.fn() }));
 
+import { GET as reviewGet } from "@/app/(public)/r/[token]/route";
+import { GET as unsubscribeGet, POST as unsubscribePost } from "@/app/(public)/u/[token]/route";
 import { POST } from "@/app/api/hooks/in/[publicId]/route";
 import { kickEngine } from "@/lib/automation/kick";
+import { linkToken } from "@/lib/automation/links";
 import { signStandardWebhook } from "@/lib/automation/webhooks";
 import type { Json } from "@/lib/database.types";
 import { newLinkToken } from "@/lib/proposals/token";
@@ -169,4 +172,37 @@ test("a document link of a client in Deleted is a dead link until the client is 
   expect(await resolveDocumentLink(admin, token)).toBeNull();
   await restore(c.id);
   expect(await resolveDocumentLink(admin, token)).toMatchObject({ clientId: c.id });
+});
+
+// Merge of main 4 (engine Task 21's links against EN100): the unsubscribe and review links of a client in Deleted answer as an unknown
+// link (the same 404 words) and record nothing; after the Restore they work again.
+test("the unsubscribe and review links of a client in Deleted are dead links until the client is restored", async () => {
+  vi.stubEnv("LINK_TOKEN_SECRET", "integration-client-trash-link-secret-0123");
+  try {
+    const c = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: "Trash mail", review_url: "https://g.page/r/trash-review" }).select("id").single(), "make a client");
+    const contact = ok(await admin.from("contacts").insert({ client_id: c.id, first_name: "Robin" }).select("id").single(), "make a contact");
+    const u = linkToken("u", { c: c.id, k: contact.id });
+    const r = linkToken("r", { c: c.id, k: contact.id });
+    const args = (token: string) => ({ params: Promise.resolve({ token }) });
+    const answers = async () => {
+      const page = await unsubscribeGet(new Request(`http://localhost/u/${u}`), args(u));
+      const post = await unsubscribePost(new Request(`http://localhost/u/${u}`, { method: "POST" }), args(u));
+      const review = await reviewGet(new Request(`http://localhost/r/${r}`), args(r));
+      return [page.status, await page.text(), post.status, await post.text(), review.status, await review.text(), review.headers.get("location")];
+    };
+    const recorded = async () => ({
+      consents: ok(await admin.from("consents").select("id").eq("contact_id", contact.id), "read consents").length,
+      clicks: fx.pendingEvents(),
+    });
+    await remove(c.id, "Trash mail"); // sets aside the contact's queued contact.created, so the count is taken after it
+    const before = await recorded();
+    const dead = "This link is no longer active.";
+    expect(await answers()).toEqual([404, dead, 404, dead, 404, dead, null]);
+    expect(await recorded()).toEqual(before);
+    await restore(c.id);
+    const [pageStatus, , postStatus, postText, reviewStatus, , location] = await answers();
+    expect([pageStatus, postStatus, postText.includes("You are unsubscribed."), reviewStatus, location]).toEqual([200, 200, true, 302, "https://g.page/r/trash-review"]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

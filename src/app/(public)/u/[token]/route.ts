@@ -10,7 +10,8 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 //   POST  the button, and the mailbox provider's one-click POST (body List-Unsubscribe=One-Click, form-urlencoded or multipart; the token
 //         alone decides, so either body works): a revoked email marketing consent for that client (source 'unsubscribe_link'), the
 //         contact's own act (carry 4: a member cannot undo it). Repeating it adds nothing. 200 with the words, never a redirect.
-// Any token that does not read (wrong, for another kind of link, its contact gone, LINK_TOKEN_SECRET missing) gets the same 404 words.
+// Any token that does not read (wrong, for another kind of link, its contact gone, its client in Deleted, LINK_TOKEN_SECRET missing) gets
+// the same 404 words.
 // Every answer is no-store and noindex; logs carry a code only.
 
 const HEADERS = { "Cache-Control": "no-store", "X-Robots-Tag": "noindex" };
@@ -83,7 +84,7 @@ async function recipient(token: string) {
   const ids = readLinkToken(token, "u");
   if (!ids) return null;
   const admin = createAdminSupabase();
-  const client = await admin.from("clients").select("name").eq("id", ids.c).maybeSingle();
+  const client = await admin.from("clients").select("name").eq("id", ids.c).is("deleted_at", null).maybeSingle(); // a client in Deleted (EN100): as unknown
   if (client.error) throw new LookupError(client.error.code);
   if (!client.data) return null;
   const db = scopedDb(admin, ids.c);
