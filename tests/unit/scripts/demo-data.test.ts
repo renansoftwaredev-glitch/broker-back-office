@@ -1,4 +1,7 @@
 import { describe, expect, test } from "vitest";
+import { clientCopyProblem } from "@/lib/automation/content";
+import { parseDefinition, type WorkflowDefinition, type WorkflowNode } from "@/lib/automation/definition";
+import { checklistTasks } from "@/lib/checklists";
 import { normalizePhone } from "@/lib/contacts/phone";
 import { type FieldDefinition, validateCustom } from "@/lib/fields/validate";
 import { claimProblems } from "@/lib/funding/claims";
@@ -7,14 +10,25 @@ import { feeCents, noFeeReason } from "@/lib/funding/money";
 import { readinessInputsSchema } from "@/lib/funding/readiness-schema";
 import { CARD_PRODUCTS } from "@/lib/funding/submissions";
 import { DEFAULT_FEE_BP } from "@/lib/funding/thresholds";
-import { clientFlags, type FlagInput } from "@/lib/hq/flags";
+import { clientFlags, FLAG_LABELS, type FlagInput } from "@/lib/hq/flags";
 import { loadAllPacks } from "@/lib/packs/load";
 import { clientCap, offerSetup, usageNotice, usageState } from "@/lib/plans/setup";
 import { DEFAULT_OFFER } from "@/lib/proposals/offer";
 import { addDays, daysBetween, localDate, localPeriod } from "@/lib/time";
 import { generateDataKey, unseal } from "@/lib/vault/crypto";
 import { documentContext, sniffType } from "@/lib/vault/files";
-import { DEMO_SOURCE, DEMO_STAFF, type DemoClient, demoKek, generateDemo, placeholderPdf, sealPlaceholder } from "../../../scripts/demo-data";
+import {
+  DEMO_SOURCE,
+  DEMO_STAFF,
+  type DemoClient,
+  type DemoRunStep,
+  type DemoRunTask,
+  demoKek,
+  demoWorkflows,
+  generateDemo,
+  placeholderPdf,
+  sealPlaceholder,
+} from "../../../scripts/demo-data";
 
 const packs = loadAllPacks();
 const DAY = 86_400_000;
@@ -34,6 +48,30 @@ const NOWS = [
 const plan = (now: Date, seed = 2026): DemoClient[] => generateDemo({ seed, now, packs });
 const client = (clients: DemoClient[], key: string) => clients.find((c) => c.key === key)!;
 const ms = (iso: string) => Date.parse(iso);
+const KEYS = ["northside", "clearflow", "summit", "hartley", "trifecta", "funding"];
+
+// A pack's workflow template as the strict parser reads it (apply_pack installs exactly this as version 1).
+function template(c: DemoClient, key: string): WorkflowDefinition {
+  const parsed = parseDefinition(packs.find((p) => p.key === c.packKey)!.workflows![key]!.definition, "strict");
+  if (!parsed.ok) throw new Error(`${c.packKey}: ${key} does not read`);
+  return parsed.def;
+}
+// Every step id of a definition, nested lists included, in order.
+function nodeIds(nodes: WorkflowNode[]): string[] {
+  return nodes.flatMap((node) => {
+    const nested =
+      node.type === "if_else"
+        ? [...node.branches.flatMap((b) => b.nodes), ...node.else]
+        : node.type === "split"
+          ? node.paths.flatMap((p) => p.nodes)
+          : node.type === "wait" && "on_timeout" in node.wait
+            ? node.wait.on_timeout
+            : [];
+    return [node.id, ...nodeIds(nested)];
+  });
+}
+// The tasks a client's sample runs made (the checklist ones are the client's own tasks).
+const runTasks = (steps: DemoRunStep[]): DemoRunTask[] => steps.flatMap((s) => (s.did === "task" || s.did === "blocked" ? [s.task] : []));
 
 describe("the plan", () => {
   const clients = plan(NOWS[0]!);
@@ -313,6 +351,140 @@ describe("the plan", () => {
   });
 });
 
+describe("workflows", () => {
+  const now = NOWS[0]!;
+  const clients = plan(now);
+  const plans = new Map(clients.map((c) => [c.key, demoWorkflows(c, now, packs)]));
+  const wf = (key: string) => plans.get(key)!;
+
+  test("demo runs only use templates of the client's pack, and no demo message is ever 'sent'", () => {
+    let messages = 0;
+    for (const c of clients) {
+      const { on, runs } = wf(c.key);
+      const installed = Object.keys(packs.find((p) => p.key === c.packKey)!.workflows ?? {});
+      for (const key of on) expect(installed, `${c.key}: ${key}`).toContain(key);
+      for (const run of runs) {
+        expect(on, `${c.key}: a run of a workflow that is off`).toContain(run.workflow);
+        const def = template(c, run.workflow);
+        expect(def.triggers.map((t) => t.id)).toContain(run.trigger);
+        expect(run.subject).toBe(def.settings.subject);
+        const ids = nodeIds(def.nodes);
+        for (const step of run.steps) expect(ids, `${c.key}: ${run.workflow} step ${step.node}`).toContain(step.node);
+        for (const step of run.steps) {
+          if (step.did !== "message") continue;
+          messages++;
+          expect(step.status).toBe("demo");
+          expect(step.body).not.toContain("{{");
+          expect(step.subject).not.toContain("{{");
+        }
+      }
+      expect(JSON.stringify(runs)).not.toMatch(/"status":"sent"/);
+    }
+    expect(messages).toBeGreaterThan(0);
+  });
+
+  test("only Northside, Clearflow and Trifecta (Demo) switch workflows on; the funding client never does (EN86)", () => {
+    expect(KEYS.map((key) => [key, wf(key).on])).toEqual([
+      ["northside", ["speed_to_lead"]],
+      ["clearflow", ["speed_to_lead"]],
+      ["summit", []],
+      ["hartley", []],
+      ["trifecta", ["agency_sales_checklists", "agency_onboarding_checklists"]],
+      ["funding", []],
+    ]);
+    for (const key of ["summit", "hartley", "funding"]) expect(wf(key).runs).toEqual([]);
+  });
+
+  test("Northside: three completed Speed to lead runs, two whose emails are recorded Demo: not sent, one the gate blocked with its task", () => {
+    const { runs } = wf("northside");
+    const northside = client(clients, "northside");
+    expect(runs.map((run) => run.status)).toEqual(["completed", "completed", "completed"]);
+    expect(new Set(runs.map((run) => run.contact)).size).toBe(3);
+    const kinds = runs.map((run) => run.steps.map((step) => step.did));
+    expect(kinds.filter((k) => k.join() === "deal,tag,message,wait,timeout,message,task")).toHaveLength(2);
+    expect(kinds.filter((k) => k.join() === "deal,tag,blocked,wait,timeout,blocked,task")).toHaveLength(1);
+    // the template's own steps, in order: deal, tag, reply, the 15-minute wait set and given up, the follow-up, the call task
+    for (const run of runs) expect(run.steps.map((s) => s.node)).toEqual(["n_deal01", "n_tag001", "n_reply01", "n_wait01", "n_wait01", "n_nudge01", "n_call01"]);
+    const sent = runs.flatMap((run) => run.steps.flatMap((step) => (step.did === "message" ? [{ run, step }] : [])));
+    expect(sent.map(({ step }) => step.subject)).toEqual(["We got your request", "Following up on your request", "We got your request", "Following up on your request"]);
+    for (const { run, step } of sent) {
+      expect(step.body).toContain(`Hi ${northside.contacts[run.contact]!.firstName},`);
+      expect(step.body).toContain(northside.location.phone);
+    }
+    expect(sent[0]!.step.body).toContain("thanks for contacting Northside Heating & Air (Demo).");
+    const blocked = runs.flatMap((run) => run.steps.flatMap((step) => (step.did === "blocked" ? [step] : [])));
+    expect(blocked.map((step) => [step.reason, step.task.title])).toEqual([
+      ["NO_CONSENT", "Email not sent: no email consent. Contact them another way."],
+      ["NO_CONSENT", "Email not sent: no email consent. Contact them another way."],
+    ]);
+    for (const run of runs) {
+      const name = northside.contacts[run.contact]!.firstName;
+      expect(run.steps[0]).toMatchObject({ did: "deal", name: `${name} web lead`, pipeline: "sales", stage: "new_lead" });
+      expect(run.steps[1]).toMatchObject({ did: "tag", tag: "web_lead" });
+      expect(run.steps.at(-1)).toMatchObject({ did: "task", task: { title: `Call ${name} about their request` } });
+    }
+  });
+
+  test("Clearflow has one failed run, so HQ lists Workflow failing for it", () => {
+    const { runs } = wf("clearflow");
+    expect(runs).toHaveLength(1);
+    const [run] = runs;
+    expect(run!.status).toBe("failed");
+    expect(run!.steps.map((s) => [s.node, s.did])).toEqual([
+      ["n_deal01", "deal"],
+      ["n_tag001", "tag"],
+      ["n_reply01", "stop"],
+    ]);
+    expect(run!.steps.at(-1)).toMatchObject({ reason: "CONNECTION_MISSING" });
+    expect(clients.filter((c) => wf(c.key).runs.some((r) => r.status === "failed")).map((c) => c.key)).toEqual(["clearflow"]);
+    const flags = clientFlags(
+      { client_since: "2026-01-01", last_lead_on: "2026-10-07", oldest_overdue_on: null, last_sync_status: null, funding_stuck: 0, workflow_problems: runs.length, billing_status: null, term_ends_on: null, started_on: null, went_live_on: null },
+      "2026-10-07",
+    );
+    expect(flags.map((flag) => FLAG_LABELS[flag])).toEqual(["Workflow failing"]);
+  });
+
+  test("Trifecta (Demo): both stage-checklist workflows on, one completed run per checklist they added", () => {
+    const trifecta = client(clients, "trifecta");
+    const { runs } = wf("trifecta");
+    expect(runs.map((run) => [run.workflow, trifecta.deals[run.deal!]!.pipeline, trifecta.deals[run.deal!]!.stage, run.status])).toEqual([
+      ["agency_sales_checklists", "sales", "discovery_held", "completed"],
+      ["agency_sales_checklists", "sales", "proposal_sent", "completed"],
+      ["agency_sales_checklists", "sales", "contract_out", "completed"],
+      ["agency_onboarding_checklists", "delivery", "build", "completed"],
+    ]);
+    const listed = trifecta.tasks.flatMap((task, i) => (task.checklist ? [i] : []));
+    expect(runs.flatMap((run) => run.steps.flatMap((step) => (step.did === "checklist" ? step.tasks : []))).sort((a, b) => a - b)).toEqual(listed);
+    for (const run of runs) {
+      expect(run.subject).toBe("opportunity");
+      expect(run.contact).toBe(trifecta.deals[run.deal!]!.contact);
+      expect(run.steps).toHaveLength(1);
+      const [step] = run.steps;
+      if (step!.did !== "checklist") throw new Error("not a checklist step");
+      for (const i of step!.tasks) {
+        const task = trifecta.tasks[i]!;
+        expect(task.deal).toBe(run.deal);
+        expect(task.createdAt).toBe(step!.at);
+        expect(task.unassigned === true).toBe(!trifecta.deals[run.deal!]!.mine); // the deal's owner gets them, as checklist_add assigns
+      }
+    }
+  });
+
+  test("no workflow text names a tool or makes a claim the check refuses", () => {
+    for (const c of clients) {
+      for (const run of wf(c.key).runs) {
+        for (const step of run.steps) {
+          const texts = step.did === "message" ? [step.subject, step.body] : step.did === "task" || step.did === "blocked" ? [step.task.title] : [];
+          for (const text of texts) {
+            expect(clientCopyProblem(text), text).toBeNull();
+            expect(claimProblems(text), text).toEqual([]);
+          }
+        }
+      }
+    }
+  });
+});
+
 describe("the vault's placeholder documents", () => {
   test("a placeholder is a one-page PDF that reads Demo placeholder, with a cross-reference table that points at each object", () => {
     const pdf = placeholderPdf();
@@ -361,7 +533,7 @@ describe.each(NOWS.map((now) => [now.toISOString(), now] as const))("dates, rela
         ...c.deals.flatMap((d) => [d.createdAt, d.updatedAt, d.closedAt, ...d.moves.map((m) => m.at)]),
         ...c.notes.map((n) => n.at),
         ...c.consents.map((x) => x.capturedAt),
-        ...c.tasks.map((x) => x.doneAt),
+        ...c.tasks.flatMap((x) => [x.doneAt, x.createdAt]),
       ];
       for (const time of times) if (time) expect(ms(time), `${c.key}: ${time}`).toBeLessThanOrEqual(t);
       for (const d of c.deals) {
@@ -427,6 +599,35 @@ describe.each(NOWS.map((now) => [now.toISOString(), now] as const))("dates, rela
     }
   });
 
+  test("sample runs start after their lead arrived or their deal entered its stage, end by now, and leave no work overdue by days", () => {
+    for (const c of clients) {
+      const { runs } = demoWorkflows(c, now, packs);
+      for (const run of runs) {
+        const started = ms(run.startedAt);
+        const deal = run.deal === null ? null : c.deals[run.deal]!;
+        expect(started).toBeGreaterThan(ms(deal ? (deal.moves.at(-1)?.at ?? deal.createdAt) : c.contacts[run.contact]!.createdAt));
+        let last = started;
+        for (const step of run.steps) {
+          expect(ms(step.at), `${c.key}: ${step.node}`).toBeGreaterThan(last);
+          last = ms(step.at);
+          if (step.did === "wait") expect(ms(step.until)).toBeLessThan(ms(run.steps[run.steps.indexOf(step) + 1]!.at));
+        }
+        expect(last, `${c.key}: ${run.workflow} ends by now`).toBeLessThanOrEqual(t);
+        for (const task of runTasks(run.steps)) {
+          expect(ms(task.createdAt)).toBeLessThanOrEqual(t);
+          if (task.doneAt !== null) expect(ms(task.doneAt)).toBeLessThanOrEqual(t);
+          else expect(daysBetween(localDate(new Date(task.dueAt), c.timezone), localDate(now, c.timezone)), task.title).toBeLessThanOrEqual(1);
+        }
+      }
+      // a checklist a workflow added is due from that moment, and a task due before now has since been done
+      for (const task of c.tasks.filter((x) => x.createdAt !== undefined)) {
+        expect(ms(task.createdAt!)).toBeLessThanOrEqual(t);
+        expect(task.doneAt !== null).toBe(ms(task.dueAt) < t);
+        if (task.doneAt !== null) expect(ms(task.doneAt)).toBeGreaterThanOrEqual(ms(task.createdAt!));
+      }
+    }
+  });
+
   // What stuckReasons (src/lib/funding/hq.ts) says of the plan's open funding deals, as funding_files() reads them: the stage entered at the
   // newest stage change, else when the deal was made. The seed adds links and submissions to the funded deal only, which leaves Matching.
   const stuckTexts = (c: DemoClient): string[][] => {
@@ -456,14 +657,17 @@ describe.each(NOWS.map((now) => [now.toISOString(), now] as const))("dates, rela
     const today = localDate(now, c.timezone);
     const local = (iso: string) => localDate(new Date(iso), c.timezone);
     const leads = c.contacts.filter((x) => x.importedAt === null && ms(x.createdAt) <= t && ms(x.createdAt) >= t - 61 * DAY).map((x) => local(x.createdAt)).sort();
-    const overdue = c.tasks.filter((x) => x.doneAt === null && ms(x.dueAt) < t).map((x) => local(x.dueAt)).sort();
+    const { runs } = demoWorkflows(c, now, packs);
+    const open = [...c.tasks, ...runs.flatMap((run) => runTasks(run.steps))].filter((x) => x.doneAt === null);
+    const overdue = open.filter((x) => ms(x.dueAt) < t).map((x) => local(x.dueAt)).sort();
     const input: FlagInput = {
       client_since: today, // the client is created when the seed runs
       last_lead_on: leads.at(-1) ?? null,
       oldest_overdue_on: overdue[0] ?? null,
       last_sync_status: null,
       funding_stuck: stuckTexts(c).length,
-      workflow_problems: 0, // the demo seeds no workflows, runs or connections
+      // what agency_hq_summary counts of the seeded workflows: their failed runs (no guard pause, refusal, connection or schedule is seeded)
+      workflow_problems: runs.filter((run) => run.status === "failed").length,
       billing_status: c.billing?.status ?? null,
       term_ends_on: c.billing?.termEndsOn ?? null,
       started_on: c.billing?.startedOn ?? null,
@@ -472,10 +676,10 @@ describe.each(NOWS.map((now) => [now.toISOString(), now] as const))("dates, rela
     return clientFlags(input, today);
   };
 
-  test("the billing rows and the stuck funding file make the HQ flags show: past due, renewal in 20 days, onboarding slow, funding files stuck", () => {
-    const [northside, clearflow, summit, hartley, trifecta, funding] = ["northside", "clearflow", "summit", "hartley", "trifecta", "funding"].map((key) => client(clients, key));
+  test("the billing rows, the stuck funding file and the failed run make the HQ flags show: past due, renewal in 20 days, onboarding slow, funding files stuck, workflow failing", () => {
+    const [northside, clearflow, summit, hartley, trifecta, funding] = KEYS.map((key) => client(clients, key));
     expect(flagsOf(northside!)).toEqual([]);
-    expect(flagsOf(clearflow!)).toEqual(["overdue_work", "payment_problem"]);
+    expect(flagsOf(clearflow!)).toEqual(["overdue_work", "workflow_failing", "payment_problem"]);
     expect(flagsOf(summit!)).toEqual(["renewal_due"]);
     expect(flagsOf(hartley!)).toEqual(["onboarding_slow"]);
     expect(flagsOf(trifecta!)).toEqual([]);
@@ -519,7 +723,7 @@ describe.each(NOWS.map((now) => [now.toISOString(), now] as const))("dates, rela
 });
 
 describe("stage checklists", () => {
-  test("Trifecta's first open deal at a stage with a checklist gets that checklist's tasks", () => {
+  test("the deals Trifecta's checklist workflows ran for get their stage's checklist tasks, once each, from the moment they entered it", () => {
     const trifecta = client(plan(NOWS[0]!), "trifecta");
     const items = trifecta.tasks.filter((x) => x.checklist);
     expect(items.length).toBeGreaterThan(5);
@@ -529,5 +733,13 @@ describe("stage checklists", () => {
       expect(x.deal).not.toBeNull();
     }
     expect(new Set(items.map((x) => `${x.deal}/${x.checklist!.item}`)).size).toBe(items.length); // one task per deal and item
+    for (const x of items) {
+      const list = pack.checklists![x.checklist!.pipeline]![x.checklist!.stage]!;
+      expect(x.dueAt).toBe(checklistTasks(list, new Date(x.createdAt!), trifecta.timezone)[x.checklist!.item]!.due_at);
+    }
+    // the funding client has no checklist workflow: its first open deals at three checklist stages get theirs now, as the button does
+    const funding = client(plan(NOWS[0]!), "funding");
+    expect(funding.tasks.filter((x) => x.checklist).length).toBeGreaterThan(0);
+    for (const x of funding.tasks.filter((x) => x.checklist)) expect([x.createdAt, x.unassigned]).toEqual([undefined, undefined]);
   });
 });

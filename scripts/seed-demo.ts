@@ -11,6 +11,9 @@
 // service role where the document link's routes act for the client.
 // The agency saves the launch offer (DEFAULT_OFFER, the FR72 prices), and each client is put on its plan, or marked as an own account, through the
 // Plan tab's functions (putOnPlan); the client near its AI cap has its use counted through the meter (docs/demo.md "Plans").
+// Workflows (seedWorkflows): the templates each client's pack installed are switched on by the demo owner as the Workflows page does, and
+// their sample runs (demoWorkflows) are written with the service role, every message as "Demo: not sent". Last, the seed reads Agency HQ as
+// the demo owner and stops unless "Workflow failing" is on exactly the client with the failed sample run.
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -18,9 +21,12 @@ import { resolve } from "node:path";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { Secret, TOTP } from "otpauth";
 import { addLenderDirectory } from "@/lib/data/lenders";
+import { parseDefinition, type WorkflowNode } from "@/lib/automation/definition";
 import type { Database, Json } from "@/lib/database.types";
 import { type FieldDefinition, validateCustom } from "@/lib/fields/validate";
 import { STATE_RULES } from "@/lib/funding/rules";
+import { clientFlags, FLAG_LABELS } from "@/lib/hq/flags";
+import { type RawHqRow, toHqRows } from "@/lib/hq/summary";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
 import { loadAllPacks } from "@/lib/packs/load";
 import { DEFAULT_OFFER } from "@/lib/proposals/offer";
@@ -28,7 +34,18 @@ import { newLinkToken } from "@/lib/proposals/token";
 import { localDate } from "@/lib/time";
 import { generateDataKey, wrapKey } from "@/lib/vault/crypto";
 import type { VaultClass } from "@/lib/vault/files";
-import { DEMO_SOURCE, DEMO_STAFF, type DemoClient, demoKek, generateDemo, placeholderPdf, sealPlaceholder } from "./demo-data";
+import {
+  DEMO_SOURCE,
+  DEMO_STAFF,
+  type DemoClient,
+  type DemoRunStep,
+  type DemoWorkflowPlan,
+  demoKek,
+  demoWorkflows,
+  generateDemo,
+  placeholderPdf,
+  sealPlaceholder,
+} from "./demo-data";
 import { findUserByEmail, localServiceClient, parseAppUrl, portOf } from "./shared";
 
 const OWNER_EMAIL = "demo-owner@trifecta.test";
@@ -149,7 +166,7 @@ async function putOnPlan(db: Db, owner: DemoUser, clientId: number, plan: DemoCl
 
 type Counts = Record<"contacts" | "deals" | "tasks" | "notes" | "stageChanges" | "consents", number>;
 
-async function seedClient(db: Db, owner: DemoUser, agencyId: number, plan: DemoClient, kek: Uint8Array): Promise<Counts & { clientId: number }> {
+async function seedClient(db: Db, owner: DemoUser, agencyId: number, plan: DemoClient, kek: Uint8Array): Promise<Counts & { ids: Seeded }> {
   // The client, its first location and its pack: the call the new-client form makes.
   const clientId = must(
     await owner.session.rpc("create_client_with_pack", {
@@ -280,24 +297,31 @@ async function seedClient(db: Db, owner: DemoUser, agencyId: number, plan: DemoC
   }));
   must(await db.from("activities").insert([...notes, ...moves]).select("id"), "add the timeline");
 
-  must(
-    await db
-      .from("tasks")
-      .insert(
-        plan.tasks.map((t) => ({
-          client_id: clientId,
-          contact_id: t.contact === null ? null : contactIds[t.contact]!,
-          opportunity_id: t.deal === null ? null : dealIds[t.deal]!,
-          title: t.title,
-          due_at: t.dueAt,
-          done_at: t.doneAt,
-          assignee_user_id: owner.userId,
-          checklist_stage_id: t.checklist ? stage(t.checklist.pipeline, t.checklist.stage) : null,
-          checklist_item: t.checklist ? t.checklist.item : null,
-        })),
-      )
-      .select("id"),
-    "add the tasks",
+  // A stage checklist a workflow added is dated when it did, and goes to the deal's owner as the engine assigns it; the rest are the owner's.
+  const madeNow = new Date().toISOString();
+  const taskIds = inOrder(
+    must(
+      await db
+        .from("tasks")
+        .insert(
+          plan.tasks.map((t) => ({
+            client_id: clientId,
+            contact_id: t.contact === null ? null : contactIds[t.contact]!,
+            opportunity_id: t.deal === null ? null : dealIds[t.deal]!,
+            title: t.title,
+            due_at: t.dueAt,
+            done_at: t.doneAt,
+            assignee_user_id: t.unassigned ? null : owner.userId,
+            checklist_stage_id: t.checklist ? stage(t.checklist.pipeline, t.checklist.stage) : null,
+            checklist_item: t.checklist ? t.checklist.item : null,
+            created_at: t.createdAt ?? madeNow,
+          })),
+        )
+        .select("id"),
+      "add the tasks",
+    ),
+    plan.tasks.length,
+    "tasks",
   );
 
   must(
@@ -341,9 +365,10 @@ async function seedClient(db: Db, owner: DemoUser, agencyId: number, plan: DemoC
     );
   }
 
-  if (plan.funding) await seedFunding(db, owner, agencyId, plan, { clientId, contactIds, dealIds, stage }, kek);
+  const ids: Seeded = { clientId, contactIds, dealIds, taskIds, stage };
+  if (plan.funding) await seedFunding(db, owner, agencyId, plan, ids, kek);
 
-  return { clientId, contacts: plan.contacts.length, deals: plan.deals.length, tasks: plan.tasks.length, notes: notes.length, stageChanges: moves.length, consents: plan.consents.length };
+  return { ids, contacts: plan.contacts.length, deals: plan.deals.length, tasks: plan.tasks.length, notes: notes.length, stageChanges: moves.length, consents: plan.consents.length };
 }
 
 // ---------------------------------------------------------------- the funding demo (Funding Task 35)
@@ -385,7 +410,7 @@ async function storeDocument(db: Db, owner: DemoUser, kek: Uint8Array, to: { cli
   return row.id;
 }
 
-type Seeded = { clientId: number; contactIds: number[]; dealIds: number[]; stage: (pipeline: string, key: string) => number };
+type Seeded = { clientId: number; contactIds: number[]; dealIds: number[]; taskIds: number[]; stage: (pipeline: string, key: string) => number };
 
 // The funding client's records (docs/demo.md "Trifecta Funding (Demo)"), in the order of Dave's path in tests/e2e/funding-hq.spec.ts.
 // Lenders and their criteria are written with the service role, as tests/e2e/users.ts seedFundingLenders does (a lender's status is
@@ -599,6 +624,225 @@ async function seedFunding(db: Db, owner: DemoUser, agencyId: number, plan: Demo
   );
 }
 
+// ---------------------------------------------------------------- workflows (engine Task 19)
+
+// Every step id of a definition, nested lists included.
+const stepIds = (nodes: WorkflowNode[]): string[] =>
+  nodes.flatMap((node) => [
+    node.id,
+    ...stepIds(
+      node.type === "if_else"
+        ? [...node.branches.flatMap((b) => b.nodes), ...node.else]
+        : node.type === "split"
+          ? node.paths.flatMap((p) => p.nodes)
+          : node.type === "wait" && "on_timeout" in node.wait
+            ? node.wait.on_timeout
+            : [],
+    ),
+  ]);
+
+const later = (at: string, ms: number) => new Date(Date.parse(at) + ms).toISOString();
+const LEASE_MS = 120_000; // engine_claim's lease, which a send's step run keeps (step_runs.lease_until)
+
+// The client's workflows (docs/demo.md): the templates its pack installed are switched on, and their sample runs written as the engine
+// writes a run (tests/integration/demo.test.ts runs the real engine for a demo agency; this mirrors what it records): the run, one step run
+// per step, its history in the run log's order, each message with status demo (shown as "Demo: not sent", never "sent") and its timeline
+// entry, and what the steps did to the records (the deal, the tag, the tasks). In three stages:
+//   1. what the steps did, before any workflow is on: a contact, deal or task write queues an automation event, and a workflow fires only
+//      for events from after it was switched on (EN39), so none of these starts a run (nor does any event the seed queued earlier);
+//   2. the workflows switched on as the owner does on the Workflows page (workflow_set_enabled: enabled_at, the audit row);
+//   3. the runs, step runs, messages, timeline entries and history, which no automation event watches.
+async function seedWorkflows(db: Db, owner: DemoUser, plan: DemoClient, wf: DemoWorkflowPlan, ids: Seeded): Promise<string> {
+  if (wf.on.length === 0) return "no workflow on";
+  const { clientId, contactIds, dealIds, taskIds } = ids;
+  const installed = must(await db.from("workflows").select("id, key, name, current_version_id").eq("client_id", clientId), "read the workflows");
+  const workflow = (key: string) => installed.find((w) => w.key === key) ?? missing(`the workflow ${key}`);
+  const versions = must(
+    await db
+      .from("workflow_versions")
+      .select("id, version, definition")
+      .in("id", wf.on.map((key) => workflow(key).current_version_id ?? missing(`a published version of ${key}`))),
+    "read the workflow versions",
+  );
+  const live = (key: string) => {
+    const v = versions.find((x) => x.id === workflow(key).current_version_id)!;
+    const parsed = parseDefinition(v.definition, "strict");
+    if (!parsed.ok) throw new Error(`The installed ${key} does not read`);
+    return { id: v.id, version: v.version, steps: stepIds(parsed.def.nodes) };
+  };
+  for (const run of wf.runs) {
+    const { steps } = live(run.workflow);
+    for (const step of run.steps) if (!steps.includes(step.node)) missing(`the step ${step.node} in ${run.workflow}`);
+  }
+  // create_deal with no keys uses the client's first pipeline (lowest position) and its first open stage
+  const first = must(await db.from("pipelines").select("id, key").eq("client_id", clientId).order("position").order("id").limit(1).single(), "read the first pipeline");
+  const contactOf = (run: DemoWorkflowPlan["runs"][number]) => contactIds[run.contact]!;
+  const dealOf = (run: DemoWorkflowPlan["runs"][number]) => (run.deal === null ? null : dealIds[run.deal]!);
+
+  // 1. what the steps did, keyed by run and step
+  const made = new Map<DemoRunStep, number>(); // a deal or task step: the id it made
+  for (const run of wf.runs) {
+    for (const step of run.steps) {
+      if (step.did === "deal") {
+        if (step.pipeline !== first.key) throw new Error(`A sample run's deal goes to ${step.pipeline}, not ${plan.name}'s first pipeline`);
+        const { id } = must(
+          await db
+            .from("opportunities")
+            .insert({ client_id: clientId, pipeline_id: first.id, stage_id: ids.stage(step.pipeline, step.stage), contact_id: contactOf(run), name: step.name, value_cents: 0, status: "open", created_at: step.at, updated_at: step.at })
+            .select("id")
+            .single(),
+          "add a sample run's deal",
+        );
+        made.set(step, id);
+      } else if (step.did === "task" || step.did === "blocked") {
+        const t = step.task;
+        const { id } = must(
+          await db
+            .from("tasks")
+            .insert({ client_id: clientId, contact_id: contactOf(run), opportunity_id: dealOf(run), title: t.title, due_at: t.dueAt, done_at: t.doneAt, created_at: t.createdAt })
+            .select("id")
+            .single(),
+          "add a sample run's task",
+        );
+        made.set(step, id);
+      }
+    }
+  }
+  const tagged = new Map<number, string[]>(); // contact -> its tags, as the runs leave them
+  for (const run of wf.runs) {
+    for (const step of run.steps) {
+      if (step.did !== "tag") continue;
+      const tags = tagged.get(run.contact) ?? [...plan.contacts[run.contact]!.tags];
+      if (!tags.includes(step.tag)) tags.push(step.tag);
+      tagged.set(run.contact, tags);
+    }
+  }
+  for (const [contact, tags] of tagged) must(await db.from("contacts").update({ tags }).eq("id", contactIds[contact]!).select("id"), "tag a sample run's contact");
+
+  // 2. on, as the owner switches them on
+  for (const key of wf.on) done(await owner.session.rpc("workflow_set_enabled", { p_workflow_id: workflow(key).id, p_enabled: true }), `switch on ${workflow(key).name}`);
+
+  // 3. the runs
+  const runIds = inOrder(
+    must(
+      await db
+        .from("enrollments")
+        .insert(
+          wf.runs.map((run) => {
+            const last = run.steps.at(-1)!;
+            return {
+              client_id: clientId,
+              workflow_id: workflow(run.workflow).id,
+              version_id: live(run.workflow).id,
+              contact_id: contactOf(run),
+              subject_type: run.subject,
+              subject_id: run.subject === "contact" ? contactOf(run) : dealOf(run)!,
+              status: run.status,
+              node_id: last.node,
+              visit_no: run.steps.length, // one visit per step
+              next_run_at: run.steps.at(-2)?.at ?? run.startedAt, // the last move on to a step
+              error_code: last.did === "stop" ? last.reason : null,
+              trigger_id: run.trigger,
+              started_at: run.startedAt,
+              ended_at: run.status === "completed" ? last.at : null, // a failed run waits for a person: Retry, Skip or Remove
+              created_at: run.startedAt,
+              updated_at: last.at,
+            };
+          }),
+        )
+        .select("id"),
+      "add the sample runs",
+    ),
+    wf.runs.length,
+    "sample runs",
+  );
+
+  // one step run per step (a step that stopped the run made none), then each message with its step run, then the step runs' message ids
+  const stepRows = wf.runs.flatMap((run, r) =>
+    run.steps.flatMap((step, i) =>
+      step.did === "stop"
+        ? []
+        : [{ step, row: { client_id: clientId, enrollment_id: runIds[r]!, node_id: step.node, visit_no: i + 1, status: "done", attempt: 0, provider: step.did === "message" ? "demo" : null, provider_ref: step.did === "message" ? "demo" : null, lease_until: step.did === "message" ? later(step.at, LEASE_MS) : null, created_at: step.at, updated_at: step.at } }],
+    ),
+  );
+  const stepRunIds = inOrder(must(await db.from("step_runs").insert(stepRows.map((x) => x.row)).select("id"), "add the sample runs' steps"), stepRows.length, "steps");
+  const stepRun = new Map(stepRows.map((x, i) => [x.step, stepRunIds[i]!]));
+  const sends = wf.runs.flatMap((run, r) => run.steps.flatMap((step) => (step.did === "message" ? [{ run, r, step }] : [])));
+  const messageIds = sends.length
+    ? inOrder(
+        must(
+          await db
+            .from("messages")
+            .insert(
+              sends.map(({ run, r, step }) => ({
+                client_id: clientId,
+                contact_id: contactOf(run),
+                enrollment_id: runIds[r]!,
+                step_run_id: stepRun.get(step)!,
+                channel: step.channel,
+                direction: "out",
+                purpose: step.purpose,
+                status: step.status, // "demo": a demo agency's sends are recorded, never sent
+                provider: "demo",
+                subject: step.subject,
+                body: step.body,
+                sent_at: step.at,
+                created_at: step.at,
+                updated_at: step.at,
+              })),
+            )
+            .select("id"),
+          "record the sample runs' messages",
+        ),
+        sends.length,
+        "messages",
+      )
+    : [];
+  const message = new Map(sends.map((x, i) => [x.step, messageIds[i]!]));
+  for (const { step } of sends) must(await db.from("step_runs").update({ message_id: message.get(step)! }).eq("id", stepRun.get(step)!).select("id"), "link a message to its step");
+  if (sends.length) {
+    must(
+      await db
+        .from("activities")
+        .insert(sends.map(({ run, step }) => ({ client_id: clientId, contact_id: contactOf(run), opportunity_id: dealOf(run), type: step.channel, body: { message_id: message.get(step)! }, created_at: step.at, updated_at: step.at })))
+        .select("id"),
+      "add the messages to the timeline",
+    );
+  }
+
+  // the history, as the engine writes it (a step's own line, then the line the executor holds for it)
+  const lines = wf.runs.flatMap((run, r) => {
+    const base = { client_id: clientId, enrollment_id: runIds[r]!, workflow_id: workflow(run.workflow).id, version: live(run.workflow).version, actor_user_id: null, test: false };
+    const line = (node: string, at: string, kind: string, reason: string | null, detail: NonNullable<Json>) => ({ ...base, node_id: node, kind, reason_code: reason, detail, created_at: at, updated_at: at });
+    const out = [line(run.steps[0]!.node, run.startedAt, "started", null, {})];
+    for (const step of run.steps) {
+      const { node, at } = step;
+      const then = later(at, 5);
+      if (step.did === "deal") out.push(line(node, at, "step_done", null, { kind: "deal_create", opportunity_id: made.get(step)! }));
+      else if (step.did === "tag") out.push(line(node, at, "step_done", null, { kind: "tag_add", contact_id: contactOf(run) }));
+      else if (step.did === "message") out.push(line(node, at, "step_done", null, { message_id: message.get(step)!, step_run_id: stepRun.get(step)! }));
+      else if (step.did === "blocked") out.push(line(node, at, "step_done", null, { kind: "task_create", task_id: made.get(step)! }), line(node, then, "blocked", step.reason, { channel: step.channel, then: "task" }));
+      else if (step.did === "wait") out.push(line(node, at, "step_done", null, { kind: "none" }), line(node, then, "waiting", null, { until: step.until }));
+      else if (step.did === "timeout") out.push(line(node, at, "step_done", null, { kind: "none" }), line(node, then, "resumed", "WAIT_TIMEOUT", {}));
+      else if (step.did === "task") out.push(line(node, at, "step_done", null, { kind: "task_create", task_id: made.get(step)! }));
+      else if (step.did === "checklist") {
+        const deal = plan.deals[run.deal!]!;
+        out.push(line(node, at, "step_done", null, { kind: "checklist_add", opportunity_id: dealOf(run)!, stage_id: ids.stage(deal.pipeline, deal.stage), added: step.tasks.length }));
+        for (const i of step.tasks) if (!taskIds[i]) missing(`the checklist task ${i}`);
+      } else out.push(line(node, at, "failed", step.reason, {}));
+    }
+    const last = run.steps.at(-1)!;
+    if (run.status === "completed") out.push(line(last.node, last.at, "completed", null, {}));
+    return out;
+  });
+  must(await db.from("enrollment_events").insert(lines).select("id"), "write the sample runs' history");
+
+  const names = wf.on.map((key) => workflow(key).name).join(", ");
+  const failed = wf.runs.filter((run) => run.status === "failed").length;
+  const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+  return `${names} on; ${count(wf.runs.length, "sample run")} (${failed} failed), ${count(sends.length, "email")} recorded "Demo: not sent"`;
+}
+
 // ---------------------------------------------------------------- main
 
 async function main() {
@@ -659,14 +903,18 @@ async function main() {
     "save the demo agency's plans and prices",
   );
 
-  const plans = generateDemo({ seed: 2026, now: new Date(), packs: loadAllPacks() });
+  const now = new Date();
+  const packs = loadAllPacks();
+  const plans = generateDemo({ seed: 2026, now, packs });
+  const workflows = new Map(plans.map((plan) => [plan.key, demoWorkflows(plan, now, packs)]));
   const total: Counts = { contacts: 0, deals: 0, tasks: 0, notes: 0, stageChanges: 0, consents: 0 };
   const clientIds = new Map<string, number>();
   for (const plan of plans) {
     const counts = await seedClient(db, owner, agency.id, plan, kek);
-    clientIds.set(plan.key, counts.clientId);
+    clientIds.set(plan.key, counts.ids.clientId);
     for (const key of Object.keys(total) as (keyof Counts)[]) total[key] += counts[key];
     console.log(`${plan.name}: ${counts.contacts} contacts, ${counts.deals} deals, ${counts.tasks} tasks, ${counts.notes} notes, ${counts.stageChanges} stage changes, ${counts.consents} consents, ${plan.plan === "own" ? "own account" : `${plan.plan} plan`}`);
+    console.log(`  Workflows: ${await seedWorkflows(db, owner, plan, workflows.get(plan.key)!, counts.ids)}`);
   }
   console.log(`Demo workspace "${AGENCY_NAME}": ${plans.length} clients, ${total.contacts} contacts, ${total.deals} deals, ${total.tasks} tasks, ${total.notes} notes, ${total.stageChanges} stage changes, ${total.consents} consents`);
 
@@ -678,6 +926,14 @@ async function main() {
     "add the demo staff member",
   );
   console.log(`Demo staff member ${DEMO_STAFF.email}: ${DEMO_STAFF.clientKeys.length} clients`);
+
+  // Agency HQ as the demo owner reads it (agency_hq_summary and the page's own flag rule): "Workflow failing" must be on exactly the
+  // clients with a failed sample run (Clearflow), or the seed stops here (docs/demo.md promises it).
+  const hq = toHqRows(must(await owner.session.rpc("agency_hq_summary"), "read Agency HQ") as unknown as RawHqRow[]);
+  const failing = hq.filter((row) => clientFlags(row, row.today).includes("workflow_failing")).map((row) => row.name).sort();
+  const expected = plans.filter((plan) => workflows.get(plan.key)!.runs.some((run) => run.status === "failed")).map((plan) => plan.name).sort();
+  if (failing.join() !== expected.join()) throw new Error(`Agency HQ shows "${FLAG_LABELS.workflow_failing}" for ${failing.join(", ") || "no client"}; the demo expects ${expected.join(", ") || "none"}`);
+  console.log(`Agency HQ: "${FLAG_LABELS.workflow_failing}" on ${failing.join(", ")}`);
   console.log(`Sign-in details: ${writeLogin(owner, staff, appUrl)}`);
 }
 

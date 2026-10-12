@@ -7,6 +7,12 @@
 // Prices and values are labelled where they are chosen. Every date is computed from `now` in the client's own time zone, so a reset
 // always looks fresh: new leads this week, deals won this month, tasks due today, tasks overdue by days, billing dates around today.
 // The funding demo's lenders end in "(Demo)" and are fictional; every one of their figures is demo data.
+// The workflow runs (demoWorkflows) are sample runs too: what the engine would have written for the switched-on templates, with every
+// message recorded "Demo: not sent", as a demo agency's sends always are.
+import { actionSpec } from "@/lib/automation/catalog";
+import { parseDefinition, type WorkflowDefinition, type WorkflowNode } from "@/lib/automation/definition";
+import { failureTitle } from "@/lib/automation/describe";
+import { type PlaceholderContext, renderText } from "@/lib/automation/placeholders";
 import { checklistTasks } from "@/lib/checklists";
 import type { TablesInsert } from "@/lib/database.types";
 import type { ReadinessInputs } from "@/lib/funding/readiness";
@@ -54,6 +60,8 @@ export type DemoTask = {
   contact: number | null;
   deal: number | null; // index into deals
   checklist: { pipeline: string; stage: string; item: number } | null;
+  createdAt?: string; // when a workflow made it (a stage checklist); otherwise the seed's own time
+  unassigned?: boolean; // a workflow's checklist task goes to the deal's owner, and this deal has none
 };
 
 export type DemoNote = { text: string; at: string; contact: number; deal: number | null };
@@ -196,6 +204,16 @@ const DAY = 86_400_000;
 const iso = (ms: number) => new Date(ms).toISOString();
 // A time between a and b (milliseconds), `f` of the way from a to b, to the second and never outside [a, b].
 const lerp = (a: number, b: number, f: number) => Math.min(b, Math.max(a, Math.round((a + (b - a) * f) / 1000) * 1000));
+
+// A sample workflow run's timing, as the engine keeps it: a run starts within a minute of the event that starts it (the kick after an
+// intake, or the 30-second cron tick), each step takes a moment, and a wait that ran out is taken up at the next tick.
+const RUN_START_MS = 20_000;
+const STEP_MS = 2_000;
+const TICK_MS = 25_000;
+// When a stage-checklist workflow's step added a deal's checklist: just after the deal entered its stage (its newest stage change, or
+// when it was made in its pipeline's first stage), never after now.
+const checklistMadeAt = (deal: Pick<DemoDeal, "moves" | "createdAt">, now: number) =>
+  Math.min(now, Date.parse(deal.moves.at(-1)?.at ?? deal.createdAt) + RUN_START_MS + STEP_MS);
 
 type Clock = {
   timeZone: string;
@@ -604,14 +622,15 @@ const FLAVORS: Record<string, Flavor> = {
 // ---------------------------------------------------------------- the clients
 
 // pipeline, stage, value in dollars, label, and optionally `who` (deals with the same `who` share one contact), `lastMonth` (a won deal
-// closed before this month), `stuckDays` (an open deal that entered its stage at noon that many days ago) and `custom` (fields that replace
-// the flavor's). Every value is SAMPLE data, picked near the pack's own ROI inputs (average ticket, replacement system, plan price).
+// closed before this month), `stuckDays` (an open deal that entered its stage at noon that many days ago), `custom` (fields that replace
+// the flavor's) and `checklist` (the pack's stage-checklist workflow added this deal's checklist when it entered its stage: demoWorkflows).
+// Every value is SAMPLE data, picked near the pack's own ROI inputs (average ticket, replacement system, plan price).
 type Row = readonly [
   pipeline: string,
   stage: string,
   dollars: number,
   label: string,
-  opts?: { who?: string; lastMonth?: boolean; stuckDays?: number; custom?: Record<string, unknown> },
+  opts?: { who?: string; lastMonth?: boolean; stuckDays?: number; custom?: Record<string, unknown>; checklist?: true },
 ];
 
 type Spec = {
@@ -969,13 +988,14 @@ const SPECS: Spec[] = [
       ["sales", "sourced", STARTER, "Bayfield Heating & Cooling (Demo): Starter plan", { who: "bayfield" }], ["sales", "sourced", STARTER, "Ironwood Plumbing (Demo): Starter plan", { who: "ironwood" }],
       ["sales", "contacted", GROWTH, "Summerlin Roofing (Demo): Growth plan", { who: "summerlin" }], ["sales", "contacted", GROWTH, "Larkspur Family Law (Demo): Growth plan", { who: "larkspur" }],
       ["sales", "replied", GROWTH, "Redcliff Mechanical (Demo): Growth plan", { who: "redcliff" }], ["sales", "demo_done", STARTER, "Tideway Plumbing & Drain (Demo): Starter plan", { who: "tideway" }],
-      ["sales", "discovery_held", GROWTH, "Prairie Gate Roofing (Demo): Growth plan", { who: "prairie" }], ["sales", "breakdown_delivered", GROWTH, "Kestrel Air Systems (Demo): Growth plan", { who: "kestrel" }],
-      ["sales", "proposal_sent", COMPLETE, "Halvorsen & Pike Injury Law (Demo): Complete plan", { who: "halvorsen" }], ["sales", "contract_out", GROWTH, "Copperline Plumbing (Demo): Growth plan", { who: "copperline" }],
+      ["sales", "discovery_held", GROWTH, "Prairie Gate Roofing (Demo): Growth plan", { who: "prairie", checklist: true }], ["sales", "breakdown_delivered", GROWTH, "Kestrel Air Systems (Demo): Growth plan", { who: "kestrel" }],
+      ["sales", "proposal_sent", COMPLETE, "Halvorsen & Pike Injury Law (Demo): Complete plan", { who: "halvorsen", checklist: true }],
+      ["sales", "contract_out", GROWTH, "Copperline Plumbing (Demo): Growth plan", { who: "copperline", checklist: true }],
       ["sales", "won", GROWTH, "Lone Pine Air & Heat (Demo): Growth plan", { who: "lonepine" }], ["sales", "won", STARTER, "Westbrook Roofing (Demo): Starter plan", { who: "westbrook" }],
       ["sales", "lost", GROWTH, "Hollis Estate Law (Demo): Growth plan", { who: "hollis" }],
       ["delivery", "paid", GROWTH, "Lone Pine Air & Heat (Demo): onboarding", { who: "lonepine" }], ["delivery", "intake_sent", STARTER, "Westbrook Roofing (Demo): onboarding", { who: "westbrook" }],
       ["delivery", "intake_complete", STARTER, "Ashgrove Plumbing (Demo): onboarding", { who: "ashgrove" }], ["delivery", "compliance_submitted", GROWTH, "Fairview Climate Control (Demo): onboarding", { who: "fairview" }],
-      ["delivery", "build", GROWTH, "Hartley & Cole Law (Demo): onboarding", { who: "hartley" }], ["delivery", "internal_test", GROWTH, "Marlow Heating & Air (Demo): onboarding", { who: "marlow" }],
+      ["delivery", "build", GROWTH, "Hartley & Cole Law (Demo): onboarding", { who: "hartley", checklist: true }], ["delivery", "internal_test", GROWTH, "Marlow Heating & Air (Demo): onboarding", { who: "marlow" }],
       ["delivery", "client_test", STARTER, "Dunmore Roofing (Demo): onboarding", { who: "dunmore" }], ["delivery", "soft_launch", STARTER, "Pinecrest Plumbing (Demo): onboarding", { who: "pinecrest" }],
       ["delivery", "live", STARTER, "Northside Heating & Air (Demo): onboarding", { who: "northside", lastMonth: true }],
       ["delivery", "live", STARTER, "Clearflow Plumbing (Demo): onboarding", { who: "clearflow", lastMonth: true }],
@@ -1175,12 +1195,36 @@ function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, pac
     const dueMs = clock.at(clock.ago(int(r, 1, 10)), pick(r, times));
     task(dueMs, Math.min(now, dueMs + int(r, 1, 20) * HOUR));
   }
-  // stage checklists (the stages that have one in the pack): the first open deal at each of the first three such stages gets its checklist
-  // tasks, as the "add checklist" button does
+  // stage checklists (the stages that have one in the pack). Where the pack's stage-checklist workflows run in the demo (Trifecta (Demo):
+  // demoWorkflows), the deals marked `checklist` got theirs from that workflow's run when they entered the stage, as the engine adds them
+  // (checklist_add): due from that moment, assigned to the deal's owner, and a task due before now has since been done. Elsewhere the
+  // first open deal at each of the first three such stages gets its checklist tasks now, as the "add checklist" button does.
+  if (spec.deals.some((row) => row[4]?.checklist)) {
+    deals.forEach((deal, dealIndex) => {
+      if (!spec.deals[dealIndex]![4]?.checklist) return;
+      const items = pack.checklists?.[deal.pipeline]?.[deal.stage];
+      if (!items || deal.status !== "open") fail(`${spec.key}: ${deal.name} is marked for a checklist its stage does not have`);
+      const madeMs = checklistMadeAt(deal, now);
+      for (const t of checklistTasks(items!, new Date(madeMs), spec.timeZone)) {
+        const dueMs = Date.parse(t.due_at);
+        tasks.push({
+          title: t.title,
+          dueAt: t.due_at,
+          doneAt: dueMs < now ? iso(lerp(madeMs, Math.min(dueMs, now), 0.5)) : null,
+          contact: deal.contact,
+          deal: dealIndex,
+          checklist: { pipeline: deal.pipeline, stage: deal.stage, item: t.checklist_item },
+          createdAt: iso(madeMs),
+          ...(!deal.mine && { unassigned: true }),
+        });
+      }
+    });
+  }
   const listed = new Set<string>();
   deals.forEach((deal, dealIndex) => {
     const key = `${deal.pipeline}/${deal.stage}`;
     const items = pack.checklists?.[deal.pipeline]?.[deal.stage];
+    if (spec.deals.some((row) => row[4]?.checklist)) return;
     if (!items || deal.status !== "open" || listed.has(key) || listed.size >= 3) return;
     listed.add(key);
     for (const t of checklistTasks(items, nowDate, spec.timeZone)) {
@@ -1238,6 +1282,193 @@ export const DEMO_STAFF = { email: "demo-staff@trifecta.test", clientKeys: ["nor
 /** The demo workspace's clients with all their sample records. `packs` are the merged packs (loadAllPacks()); `now` fixes every date. */
 export function generateDemo({ seed, now, packs }: { seed: number; now: Date; packs: PackDefinition[] }): DemoClient[] {
   return SPECS.map((spec, index) => buildClient(spec, index, seed, now, packs));
+}
+
+// ---------------------------------------------------------------- workflows (engine Task 19)
+
+/** A task a sample run made (create_task, or a blocked send's on_fail task). */
+export type DemoRunTask = { title: string; createdAt: string; dueAt: string; doneAt: string | null };
+
+/** One step of a sample run, at its node, as the engine records it: one step run per step (a wait has two, setting it and waking). */
+export type DemoRunStep = { node: string; at: string } & (
+  | { did: "deal"; name: string; pipeline: string; stage: string } // create_deal: a deal in the client's first pipeline, first open stage
+  | { did: "tag"; tag: string } // add_tag
+  | { did: "message"; channel: "email"; purpose: "transactional" | "marketing"; subject: string; body: string; status: "demo" } // "Demo: not sent"
+  | { did: "blocked"; channel: "email"; reason: string; task: DemoRunTask } // the send gate said no: the step's on_fail task
+  | { did: "wait"; until: string } // an event wait set, with the time it gives up
+  | { did: "timeout" } // that time ran out: its on_timeout steps
+  | { did: "task"; task: DemoRunTask } // create_task
+  | { did: "checklist"; tasks: number[] } // add_stage_checklist: the client's checklist tasks it added (indexes into tasks)
+  | { did: "stop"; reason: string } // the step failed and stopped the run: the run is failed here
+);
+
+/** A sample run of a switched-on template: completed after its last step, or failed at a `stop` step. */
+export type DemoRun = {
+  workflow: string; // the template's key, as apply_pack installs it
+  trigger: string; // the id of the template's trigger that started it
+  subject: "contact" | "opportunity";
+  contact: number; // index into contacts
+  deal: number | null; // index into deals: the run's own deal (an opportunity subject)
+  startedAt: string;
+  status: "completed" | "failed";
+  steps: DemoRunStep[];
+};
+
+/** Which of a client's templates the demo switches on, and the sample runs they have had. */
+export type DemoWorkflowPlan = { on: string[]; runs: DemoRun[] };
+
+const MINUTE = 60_000;
+const LEAD_TEMPLATE = "speed_to_lead";
+type Outcome = { sent: true } | { blocked: string } | { stop: string };
+
+function templateOf(pack: PackDefinition, key: string): WorkflowDefinition {
+  const template = pack.workflows?.[key] ?? fail(`The ${pack.key} pack has no workflow template ${key}`);
+  const parsed = parseDefinition(template.definition, "strict");
+  return parsed.ok ? parsed.def : fail(`The ${pack.key} pack's template ${key} does not read`);
+}
+
+// A task a run made: done 40 minutes later once it was due more than a day before now (someone did it), else still open, so no sample
+// run leaves work overdue by days (HQ's "Overdue work").
+function runTask(title: string, createdMs: number, dueMs: number, now: number): DemoRunTask {
+  return { title, createdAt: iso(createdMs), dueAt: iso(dueMs), doneAt: dueMs < now - DAY ? iso(Math.min(now, createdMs + 40 * MINUTE)) : null };
+}
+
+// One run of the lead template for a lead that arrived as `contact` (the run starts just after its contact is made) and did not reply, so
+// its wait gives up and the follow-up goes too. Each of its sends is recorded "Demo: not sent", blocked by the gate (`blocked`: the step's
+// on_fail task), or fails and stops the run (`stop`). The steps are the template's own, read from the pack, with its texts rendered as
+// the engine renders them; a step kind this walk does not know stops the seed rather than invent a result.
+function leadRun(client: DemoClient, pack: PackDefinition, contact: number, outcome: Outcome, now: number): DemoRun {
+  const def = templateOf(pack, LEAD_TEMPLATE);
+  const trigger = def.triggers.find((t) => t.kind === "lead.received") ?? fail(`${LEAD_TEMPLATE} has no lead trigger`);
+  const person = client.contacts[contact] ?? fail(`${client.key}: no contact ${contact}`);
+  const pipeline = pack.pipelines[0] ?? fail(`${pack.key}: no pipeline`);
+  const stage = pipeline.stages.find((s) => s.kind === "open") ?? fail(`${pack.key}: no open stage in ${pipeline.key}`);
+  const placeholders: PlaceholderContext = {
+    client: { name: client.name, timezone: client.timezone, booking_url: null, review_url: null },
+    location: { phone: client.location.phone, address: client.location.address },
+    contact: { first_name: person.firstName },
+    appointment: null,
+    invoice: null,
+    owner: null,
+    drafts: {},
+    event: {},
+    vars: {},
+  };
+  const render = (text: unknown): string => {
+    const out = renderText(String(text), placeholders);
+    return out.ok ? out.text : fail(`${client.key}: ${LEAD_TEMPLATE} cannot fill ${out.key}`);
+  };
+  const start = Date.parse(person.createdAt) + RUN_START_MS;
+  let at = start;
+  const next = () => (at += STEP_MS);
+  const steps: DemoRunStep[] = [];
+  let stopped = false;
+  const walk = (nodes: WorkflowNode[]) => {
+    for (const node of nodes) {
+      if (stopped) return;
+      if (node.type === "wait" && node.wait.kind === "event") {
+        const until = next() + (node.wait.timeout_minutes ?? node.max_days * 1_440) * MINUTE;
+        steps.push({ node: node.id, at: iso(at), did: "wait", until: iso(until) });
+        at = until + TICK_MS;
+        steps.push({ node: node.id, at: iso(at), did: "timeout" });
+        walk(node.wait.on_timeout);
+        continue;
+      }
+      if (node.type !== "action") return void fail(`The demo's sample runs do not walk a ${node.type} step`);
+      const params = node.params as Record<string, unknown>;
+      const when = next();
+      if (node.kind === "create_deal") steps.push({ node: node.id, at: iso(when), did: "deal", name: render(params.name), pipeline: pipeline.key, stage: stage.key });
+      else if (node.kind === "add_tag") steps.push({ node: node.id, at: iso(when), did: "tag", tag: String(params.tag) });
+      else if (node.kind === "create_task") {
+        const due = when + Number(params.due_in_hours ?? 0) * HOUR;
+        steps.push({ node: node.id, at: iso(when), did: "task", task: runTask(render(params.title), when, due, now) });
+      } else if (node.kind === "send_email") {
+        if ("stop" in outcome) {
+          steps.push({ node: node.id, at: iso(when), did: "stop", reason: outcome.stop });
+          stopped = true;
+        } else if ("blocked" in outcome) {
+          const title = failureTitle(actionSpec(node.kind)!, outcome.blocked, {}, "email");
+          steps.push({ node: node.id, at: iso(when), did: "blocked", channel: "email", reason: outcome.blocked, task: runTask(title, when, when, now) });
+        } else {
+          const purpose = node.purpose ?? fail(`${LEAD_TEMPLATE}: ${node.id} has no purpose`);
+          steps.push({ node: node.id, at: iso(when), did: "message", channel: "email", purpose, subject: render(params.subject), body: render(params.body), status: "demo" });
+        }
+      } else fail(`The demo's sample runs do not walk a ${node.kind} step`);
+    }
+  };
+  walk(def.nodes);
+  return { workflow: LEAD_TEMPLATE, trigger: trigger.id, subject: "contact", contact, deal: null, startedAt: iso(start), status: stopped ? "failed" : "completed", steps };
+}
+
+// The leads a sample lead run can belong to: contacts made by hand (an import starts no runs) at least an hour before now (so the run has
+// finished), with an email address, those with no deal first (the run makes their deal), then the newest.
+function leads(client: DemoClient, now: number): number[] {
+  const hasDeal = (i: number) => client.deals.some((d) => d.contact === i);
+  return client.contacts
+    .flatMap((c, i) => (c.importedAt === null && c.email !== null && Date.parse(c.createdAt) <= now - HOUR ? [i] : []))
+    .sort((a, b) => Number(hasDeal(a)) - Number(hasDeal(b)) || Date.parse(client.contacts[b]!.createdAt) - Date.parse(client.contacts[a]!.createdAt) || a - b);
+}
+
+// The stage-checklist workflows' runs: one for each deal whose checklist a workflow added (buildClient, rows marked `checklist`), by the
+// template whose trigger watches that deal's pipeline, started just after the deal entered its stage.
+function checklistRuns(client: DemoClient, pack: PackDefinition): { on: string[]; runs: DemoRun[] } {
+  const templates = Object.keys(pack.workflows ?? {}).flatMap((key) => {
+    const def = templateOf(pack, key);
+    const trigger = def.triggers.find((t) => t.kind === "opportunity.stage_entered");
+    const node = def.nodes[0];
+    return trigger && node?.type === "action" && node.kind === "add_stage_checklist" ? [{ key, trigger, node: node.id }] : [];
+  });
+  const byDeal = new Map<number, number[]>();
+  client.tasks.forEach((t, i) => {
+    if (t.checklist && t.createdAt !== undefined && t.deal !== null) byDeal.set(t.deal, [...(byDeal.get(t.deal) ?? []), i]);
+  });
+  const runs = [...byDeal].map(([deal, tasks]): DemoRun => {
+    const d = client.deals[deal]!;
+    const template = templates.find((t) => (t.trigger.params as { pipeline_key?: string }).pipeline_key === d.pipeline) ?? fail(`${client.key}: no checklist workflow for ${d.pipeline}`);
+    const madeAt = client.tasks[tasks[0]!]!.createdAt!;
+    return {
+      workflow: template.key,
+      trigger: template.trigger.id,
+      subject: "opportunity",
+      contact: d.contact,
+      deal,
+      startedAt: iso(Date.parse(madeAt) - STEP_MS),
+      status: "completed",
+      steps: [{ node: template.node, at: madeAt, did: "checklist", tasks }],
+    };
+  });
+  return { on: templates.map((t) => t.key).filter((key) => runs.some((run) => run.workflow === key)), runs };
+}
+
+/**
+ * The client's switched-on workflows and their sample runs (docs/demo.md "What each client shows today"): templates its pack installed,
+ * keyed as apply_pack installs them. Northside Heating & Air: Speed to lead on, three completed runs (two whose emails are recorded
+ * "Demo: not sent", one whose sends the gate blocked with NO_CONSENT, each with its task). Clearflow Plumbing: Speed to lead on, one run
+ * failed with CONNECTION_MISSING, so Agency HQ shows "Workflow failing". Trifecta (Demo): both stage-checklist workflows on, one completed
+ * run per checklist they added. Nothing else is switched on; the funding client's never are (EN86: funding texts are status-only, and the
+ * funding offer policy keeps funding talk out of marketing automations).
+ */
+export function demoWorkflows(client: DemoClient, now: Date, packs: PackDefinition[]): DemoWorkflowPlan {
+  const pack = packs.find((p) => p.key === client.packKey) ?? fail(`No pack ${client.packKey}`);
+  const t = now.getTime();
+  const lead = (index: number) => leads(client, t)[index] ?? fail(`${client.key}: not enough leads for the sample runs`);
+  switch (client.key) {
+    case "northside":
+      return {
+        on: [LEAD_TEMPLATE],
+        runs: [
+          leadRun(client, pack, lead(2), { sent: true }, t),
+          leadRun(client, pack, lead(1), { blocked: "NO_CONSENT" }, t),
+          leadRun(client, pack, lead(0), { sent: true }, t),
+        ].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt)),
+      };
+    case "clearflow":
+      return { on: [LEAD_TEMPLATE], runs: [leadRun(client, pack, lead(0), { stop: "CONNECTION_MISSING" }, t)] };
+    case "trifecta":
+      return checklistRuns(client, pack);
+    default:
+      return { on: [], runs: [] };
+  }
 }
 
 // ---------------------------------------------------------------- the vault's placeholder documents (Funding Tasks 6 to 8)
