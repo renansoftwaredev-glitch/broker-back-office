@@ -99,23 +99,27 @@ function ClientTable({ rows, say }: { rows: ClientRow[]; say: Say }) {
                   <AppLink href={`/clients/${client.id}`} className="font-medium [overflow-wrap:anywhere]">{client.name}</AppLink>
                 </th>
                 <td>{client.timezone}</td>
-                <td>{client.pack}</td>
+                {/* "hvac v2" stays on one line (the Delete column narrows the table; the long name wraps instead) */}
+                <td className="whitespace-nowrap">{client.pack}</td>
                 <td><StatusBadge status={client.status} /></td>
                 {deletes && (
                   <td>
+                    {/* a flex box, so the button does not sit on the text baseline and the row keeps its 52 px */}
                     {client.deletable && (
-                      <Button
-                        ref={(el: HTMLElement | null) => {
-                          if (el) buttons.current.set(client.id, el);
-                          else buttons.current.delete(client.id);
-                        }}
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => ask(client)}
-                      >
-                        Delete client<span className="sr-only"> {client.name}</span>
-                      </Button>
+                      <div className="flex">
+                        <Button
+                          ref={(el: HTMLElement | null) => {
+                            if (el) buttons.current.set(client.id, el);
+                            else buttons.current.delete(client.id);
+                          }}
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => ask(client)}
+                        >
+                          Delete client<span className="sr-only"> {client.name}</span>
+                        </Button>
+                      </div>
                     )}
                   </td>
                 )}
@@ -248,12 +252,14 @@ function DeletedTable({ rows, say }: { rows: DeletedClient[]; say: Say }) {
           {rows.map((row) => (
             <tr key={row.id}>
               <th scope="row" className="min-w-40 font-medium [overflow-wrap:anywhere]">{row.name}</th>
-              <td>{row.pack ?? "None"}</td>
+              <td className="whitespace-nowrap">{row.pack ?? "None"}</td>
               <td className="min-w-56">{deletedWords(row)}</td>
               <td>
-                <Button type="button" variant="outline" size="sm" focusableWhenDisabled disabled={busy} onClick={() => void restore(row)}>
-                  Restore<span className="sr-only"> {row.name}</span>
-                </Button>
+                <div className="flex">
+                  <Button type="button" variant="outline" size="sm" focusableWhenDisabled disabled={busy} onClick={() => void restore(row)}>
+                    Restore<span className="sr-only"> {row.name}</span>
+                  </Button>
+                </div>
               </td>
             </tr>
           ))}
