@@ -1186,3 +1186,28 @@ export async function seedStepResults(workflowId: number, contactId: number): Pr
   );
   return email.id;
 }
+
+// Task 22: one contact with two deals (in the client's first stage) and an appointment on each, plus an upcoming appointment of the
+// contact's own, all booked by hand. Removed with the client.
+export async function seedAppointments(clientId: number): Promise<{ contactId: number; deals: [number, number] }> {
+  const admin = adminClient();
+  const contact = must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Nora", last_name: "Appointments" }).select("id").single(), "add the contact");
+  const stage = must(await admin.from("pipeline_stages").select("id, pipeline_id").eq("client_id", clientId).order("position").order("id").limit(1).single(), "find a stage");
+  const deal = (name: string) => ({ client_id: clientId, pipeline_id: stage.pipeline_id, stage_id: stage.id, contact_id: contact.id, name });
+  const [first, second] = must(await admin.from("opportunities").insert([deal("Furnace repair"), deal("AC install")]).select("id").order("id"), "make the deals");
+  const at = (days: number, hours = 0) => new Date(Date.now() + days * 86_400_000 + hours * 3_600_000).toISOString();
+  const visit = (title: string, days: number, opportunityId: number | null) => ({
+    client_id: clientId,
+    contact_id: contact.id,
+    opportunity_id: opportunityId,
+    title,
+    starts_at: at(days),
+    ends_at: at(days, 1),
+    status: "booked",
+  });
+  must(
+    await admin.from("appointments").insert([visit("Tune-up visit", 2, null), visit("Furnace repair visit", 3, first!.id), visit("AC install visit", 4, second!.id)]).select("id"),
+    "book the appointments",
+  );
+  return { contactId: contact.id, deals: [first!.id, second!.id] };
+}

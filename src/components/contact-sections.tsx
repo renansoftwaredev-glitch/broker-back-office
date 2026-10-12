@@ -58,6 +58,13 @@ export { Collapsible } from "@/components/collapsible";
 
 type TaskRow = { id: number; title: string; due_at: string | null; done_at: string | null };
 
+/** The rows "Appointments" shows (engine Task 22), from rows read in start order: upcoming ones (not ended yet) soonest first, then past
+ *  ones latest first, each with its time in the client's zone. */
+export function appointmentRows(rows: { id: number; title: string; starts_at: string; ends_at: string; status: string }[], timeZone: string, now = Date.now()) {
+  const shown = rows.map((a) => ({ id: a.id, title: a.title, status: a.status, when: formatDateTime(a.starts_at, timeZone), upcoming: Date.parse(a.ends_at) > now }));
+  return [...shown.filter((a) => a.upcoming), ...shown.filter((a) => !a.upcoming).reverse()];
+}
+
 // Open tasks first, then the done ones. Due times are shown in the client's time zone.
 export function TaskList({ tasks, timeZone, empty }: { tasks: TaskRow[]; timeZone: string; empty: string }) {
   if (tasks.length === 0) return <p className="meta">{empty}</p>;

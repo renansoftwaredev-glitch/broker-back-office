@@ -1,8 +1,9 @@
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { ChecklistButton } from "@/components/checklist-button";
+import { ContactAppointments } from "@/components/contact-appointments";
 import { TaskForm } from "@/components/contact-forms";
-import { Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
+import { appointmentRows, Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { LenderMatchPanel } from "@/components/funding/lender-match-panel";
 import { LinkPanel } from "@/components/funding/link-panel";
 import { MarkFundedForm } from "@/components/funding/mark-funded-form";
@@ -91,7 +92,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const mine = { client_id: clientId };
 
   // Independent queries, one round trip's worth; row-level security limits all of them to this agency's clients.
-  const [client, userId, roles, dealResult, stageRows, defs, taskRows, history, proposalResult, vaultDocs] = await Promise.all([
+  const [client, userId, roles, dealResult, stageRows, defs, taskRows, history, proposalResult, vaultDocs, appointments] = await Promise.all([
     getClient(clientId),
     getUserId(),
     getMemberRoles(),
@@ -109,6 +110,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     // Owners and admins only: row-level security gives anyone else no row (spec §3).
     supabase.from("proposals").select("id, link_expires_at, link_revoked_at, visit_count, proposal_versions(version, sent_at, valid_until, option_a:content->options->a->>key)").match({ ...mine, opportunity_id: id }).maybeSingle(),
     supabase.from("vault_documents").select("id, class, file_name, status, received_on, uploaded_by, retain_until").match({ ...mine, opportunity_id: id }).order("id"),
+    // this deal's own appointments only, so two jobs for one customer stay apart (GHL row B21)
+    supabase.from("appointments").select("id, title, starts_at, ends_at, status").match({ ...mine, opportunity_id: id }).order("starts_at").order("id"),
   ]);
   const deal = row(dealResult, "load the opportunity") ?? notFound();
   const historyRows = rows(history, "load the history");
@@ -408,6 +411,16 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
             <Collapsible flat title="New task">
               <TaskForm clientId={clientId} contactId={deal.contact_id} opportunityId={id} timeZone={client.timezone} userId={userId} />
             </Collapsible>
+          </Section>
+
+          <Section id="appointments" title="Appointments">
+            <ContactAppointments
+              clientId={clientId}
+              contactId={deal.contact_id}
+              opportunityId={id}
+              timeZone={client.timezone}
+              appointments={appointmentRows(rows(appointments, "load the appointments"), client.timezone)}
+            />
           </Section>
 
           <Section id="history" title="History">

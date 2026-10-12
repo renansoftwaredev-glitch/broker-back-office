@@ -1,8 +1,9 @@
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
+import { ContactAppointments } from "@/components/contact-appointments";
 import { ContactAutomations } from "@/components/contact-automations";
 import { ConsentForm, NoteForm, TaskForm, TimezoneForm } from "@/components/contact-forms";
-import { Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
+import { appointmentRows, Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { DeleteContactButton } from "@/components/delete-contact-button";
 import { EditContact } from "@/components/edit-contact";
 import { AuthorizationsGiven } from "@/components/funding/link-panel";
@@ -54,7 +55,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   );
 
   // One round trip's worth of independent queries; row-level security limits all of them to this agency's clients.
-  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart] = await Promise.all([
+  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments] = await Promise.all([
     getClient(clientId),
     getUserId(),
     contactRead,
@@ -70,6 +71,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     supabase.from("vault_values").select("id, kind, last4, received_on, retain_until, disposed_at").match({ ...mine, contact_id: contactId }).order("id"),
     loadContactRuns(clientId, contactId),
     vaultRead,
+    supabase.from("appointments").select("id, title, starts_at, ends_at, status").match({ ...mine, contact_id: contactId }).order("starts_at").order("id"),
   ]);
   const contact = row(contactResult, "load the contact") ?? notFound();
   const vault = isFundingPack(client.pack_key);
@@ -234,6 +236,16 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
             <Collapsible flat title="New task">
               <TaskForm clientId={clientId} contactId={contactId} timeZone={client.timezone} userId={userId} />
             </Collapsible>
+          </Section>
+
+          <Section id="appointments" title="Appointments">
+            <ContactAppointments
+              clientId={clientId}
+              contactId={contactId}
+              opportunityId={null}
+              timeZone={client.timezone}
+              appointments={appointmentRows(rows(appointments, "load the appointments"), client.timezone)}
+            />
           </Section>
 
           <Section id="opportunities" title="Opportunities">

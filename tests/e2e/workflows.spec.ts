@@ -3,7 +3,7 @@ import { expect, type Page, type Request, type Route, test } from "@playwright/t
 import { splitPath, splitSeed } from "../../src/lib/automation/split";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
 import {
-  addContact, countBulkAdds, createClientAsAdmin, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, matchEvents, seedBulkList, seedFailedRuns, seedLiveRun, seedPublishedWorkflow,
+  addContact, countBulkAdds, createClientAsAdmin, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, matchEvents, seedAppointments, seedBulkList, seedFailedRuns, seedLiveRun, seedPublishedWorkflow,
   seedSplitLines, seedStepResults, seedWorkflowRuns, tagContact,
 } from "./users";
 
@@ -1324,6 +1324,40 @@ test.describe.serial("workflows", () => {
     // and the list's two starts fit too
     await open(page, `/clients/${galleryId}/workflows`);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await axe(page);
+  });
+
+  // Task 22: appointments on the contact and deal pages. One contact with two deals, an appointment on each and one of its own.
+  let appointments: { contactId: number; deals: [number, number] } | null = null;
+  const seededAppointments = async () => (appointments ??= await seedAppointments(clientId));
+
+  test("staff mark a no-show from the contact page", async ({ page }) => {
+    const { contactId } = await seededAppointments();
+    await loginWithMfa(page, staff);
+    await open(page, `/clients/${clientId}/contacts/${contactId}`);
+    const section = page.getByRole("region", { name: "Appointments" });
+    await expect(section.getByRole("list", { name: "Upcoming appointments" }).getByRole("listitem")).toHaveCount(3);
+    // one click
+    await section.getByRole("button", { name: /^Mark no-show: Tune-up visit/ }).click();
+    await expect(section.getByText("Tune-up visit: marked no-show.")).toBeVisible();
+    // the timeline shows it at once
+    await expect(page.getByRole("region", { name: "Notes and timeline" })).toContainText('Appointment "Tune-up visit" marked no-show');
+    // and the appointment says how it went, with nothing left to mark
+    const visit = section.getByRole("listitem").filter({ hasText: "Tune-up visit" });
+    await expect(visit).toContainText("No-show");
+    await expect(visit.getByRole("button")).toHaveCount(0);
+    await axe(page);
+  });
+
+  test("a deal page lists only that deal's appointments", async ({ page }) => {
+    const { deals } = await seededAppointments();
+    await loginWithMfa(page, owner);
+    for (const [dealId, title] of [[deals[0], "Furnace repair visit"], [deals[1], "AC install visit"]] as const) {
+      await open(page, `/clients/${clientId}/opportunities/${dealId}`);
+      const items = page.getByRole("region", { name: "Appointments" }).getByRole("listitem");
+      await expect(items).toHaveCount(1);
+      await expect(items).toContainText(title);
+    }
     await axe(page);
   });
 });
