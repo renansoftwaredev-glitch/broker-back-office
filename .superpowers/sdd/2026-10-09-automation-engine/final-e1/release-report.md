@@ -61,3 +61,73 @@ That is `CREATE TABLE public.contacts`. The column `timezone` moved from just be
 
 ## Part 2 — release/engine-e1: NOT STARTED
 It needs Part 1's commit (`git worktree add … <feat HEAD after Part 1>`). No worktree, no branch, no 543xx stack was created. The release env file was not copied.
+
+## Part 1 — resumed under Ruling EN94
+EN94 (progress.md:528) accepts the contacts.timezone column-position change (the 62-byte schema diff above) as the one exception to the empty-diff rule. Functions (0-byte diff), cron (0-byte diff), grants, owners and policies are byte-identical. The controller committed 950d919 and a09b872 (ledger only) on feat in the meantime.
+- Re-staged by path: `git add -- supabase/migrations tests/unit/automation/describe.test.ts supabase/tests/import_contacts_bulk.test.sql`. That gives 22 × R100 plus 2 M (3 insertions and 3 deletions in total).
+- Gate on feat (engine stack, re-stamped DB from the reset above):
+  - `npm run seed:packs`: Seeded 0 new pack(s); 13 already up to date. The 13 were seeded right after the reset.
+  - `npm run demo:seed`: the demo workspace already exists, seeded right after the reset.
+  - `npm run test:db`: Files=60, Tests=3499, PASS.
+  - `npm test`: 155 files, 4159/4159.
+  - `npm run test:int`: 23 files, 193/193.
+  - `npm run gen:types`: no change to src/lib/database.types.ts.
+  - typecheck: exit 0. lint: exit 0.
+  - Whole e2e (`npx playwright test`, Chromium 156, app on 3100): 254 passed (27.4m), first run, no retries, no flaky tests. The log shows the known "destination stream errored" dev-server line 4 times (pre-existing since Task 13, progress.md:510).
+  - `npm run demo:reset`: done.
+- **Commit 3de20da** `chore(db): re-stamp the 22 engine migrations after main's newest (EN13)`, staged by path: 22 × R100 plus 2 M (3 insertions and 3 deletions in total). The map was applied exactly as in the brief. **Part 1: DONE.**
+
+## Part 2 — release/engine-e1 (worktree /home/user/release-e1)
+1. `git worktree add /home/user/release-e1 -b release/engine-e1 3de20da`. 3de20da is feat HEAD after Part 1 and includes the controller's ledger commits 950d919 and a09b872.
+2. `git revert --no-edit dca4a38`: clean, with no conflict. I checked beforehand that no commit after dca4a38 touches either file and that 1bebacf equals dca4a38^ there. I amended only the message to add the cloud-context trailer and a checklist line, giving **bf2fd7e** `Revert "chore(local): engine worktree ports"`. `git diff 1bebacf -- supabase/config.toml tests/unit/scripts/demo-safety.test.ts | wc -c`: **0** (merge checklist 1). config.toml is now project `AI_CRM_Platform`, API 54321, DB 54322.
+3. `git rm -r -q .superpowers .claude/skills/subagent-driven-development` removed 152 files (17,748 deletions), none outside those two paths. That is **9184fbb** `chore(release): drop the build ledger and the SDD skill from the release`. `git diff origin/main --stat -- .superpowers .claude | wc -c`: **0**.
+4. Environment:
+   - `ln -s /home/user/trifecta-crm/node_modules …/release-e1/node_modules` was done as the brief says.
+   - `cp …/scratchpad/release.env.local /home/user/release-e1/.env.local` (not read or printed). `git check-ignore` confirms that `.env.local` and `node_modules` are both ignored.
+   - `npx supabase start` from /home/user/release-e1 started the stack: project AI_CRM_Platform, 12 containers, API 54321, DB 54322, Mailpit 54324. The engine stack's 11 containers were not touched.
+   - **Deviation: the symlink breaks the dev server.** The first e2e attempt never started the app. Turbopack in Next 16 panicked: `Symlink node_modules could not be resolved: the symlink target leaves the filesystem root`. Playwright then reported `Process from config.webServer was not able to start. Exit code: 1`, and no test ran.
+   - Fix: I replaced the symlink with a full independent copy, `cp -a /home/user/trifecta-crm/node_modules /home/user/release-e1/node_modules` (876 MB). It is a real copy, not hard links, so the release run cannot write into feat's tree. It holds no absolute symlinks, matches feat's tree at depth 2, and is still git-ignored. No tracked file changed.
+   - I re-ran the fast checks on the real copy (below).
+5. Gate on the release stack (from /home/user/release-e1):
+   - `npx supabase db reset`: 149 migrations, newest 20261012061651.
+   - `npm run seed:packs`: Seeded 13 new pack(s); 0 already up to date.
+   - `npm run demo:seed`: 6 clients, 162 contacts, 159 deals, 155 tasks, 100 notes, 326 stage changes, 180 consents, all in the release DB (checked on 54322: 6 "(Demo)" clients, 13 packs).
+   - `npm run test:db`: Files=60, Tests=3499, PASS.
+   - `npm test`: 155 files, 4159/4159 (symlink), then 4159/4159 again (real copy).
+   - `npm run test:int`: 23 files, 193/193 (symlink). On the real copy it went 192/193 once, then 193/193 twice in full runs, and hooks.test.ts alone passed 20/20.
+     - The one failure was `tests/integration/hooks.test.ts` "an old timestamp is refused, and so is an unsigned delivery". I did not capture which assertion failed.
+     - The test signs one delivery `floor(now)+301` s ahead, and `verifyStandardWebhook` refuses only `Math.abs(nowSec - ts) > 300` (`src/lib/automation/webhooks.ts:41`). So if the server's second is 2 or more past the test's, the "ahead" delivery is accepted.
+     - That is a timing margin of about 1 s in a test file identical on feat. It is unrelated to the release (concern below).
+   - `npm run gen:types`: no change.
+   - typecheck: exit 0 (twice). lint: exit 0 (twice).
+6. `npx supabase migration list --local` (JSON output, parsed): 149 listed, local equals remote for all of them. 98 are origin/main's versions, newest `20261011050730`. **51 engine migrations**, all sorting after it (first `20261011050731`, last `20261012061651`), and every main version is listed before every engine one. `git diff --name-only --diff-filter=A origin/main -- supabase/migrations`: 51. **go-live §9's "51" is correct, so no doc commit was needed on either branch.**
+5. (cont.) The whole e2e (`npx playwright test` in /home/user/release-e1, Chromium 156, app on 3000, GHL mock on 4599) passed 254/254 in 29.9 min on its first run that started, with no retries and no flaky tests. The known "destination stream errored" dev-server line appears 3 times. `npm run demo:reset` was run in the release worktree afterwards.
+7. `npx supabase stop` from /home/user/release-e1 stopped project AI_CRM_Platform only: 0 release containers are left, and its volumes are kept, which is the CLI default. The engine stack still has its 11 containers running.
+
+**Part 2: DONE.** release/engine-e1 = 3de20da + bf2fd7e (revert dca4a38) + 9184fbb (drop ledger and skill). Compared with 3de20da, it changes only `supabase/config.toml` and `tests/unit/scripts/demo-safety.test.ts` (the revert) and removes `.superpowers/` and `.claude/skills/subagent-driven-development/` (154 files: 14 insertions, 17,762 deletions). Nothing is pushed.
+
+## Summary
+- **Commits on feat/automation-engine:**
+  - 9a05185 `docs(go-live): E1 release section corrections (…)` (Part 0).
+  - 3de20da `chore(db): re-stamp the 22 engine migrations after main's newest (EN13)` (Part 1).
+  - The controller's ledger commits 950d919 and a09b872 sit between them.
+- **Commits on release/engine-e1** (on top of 3de20da):
+  - bf2fd7e `Revert "chore(local): engine worktree ports"`.
+  - 9184fbb `chore(release): drop the build ledger and the SDD skill from the release`.
+- **Gate on feat** (engine stack, 553xx): pgTAP 3499/60, unit 4159/155, int 193/23, gen:types no change, typecheck and lint clean, e2e 254/254, then demo:reset.
+- **Gate on release** (own stack, 543xx): pgTAP 3499/60, unit 4159/155, int 193/23 (one flaky 192/193 in four full runs, see concern 2), gen:types no change, typecheck and lint clean, e2e 254/254, then demo:reset. The stack is now stopped.
+- **The two empty diffs:**
+  - `git diff 1bebacf -- supabase/config.toml tests/unit/scripts/demo-safety.test.ts`: 0 bytes.
+  - `git diff origin/main --stat -- .superpowers .claude`: 0 bytes.
+- **Engine migrations:** 51, all after `20261011050730`. go-live §9's 51 is correct, so no count commit was needed.
+
+## Concerns
+1. **Turbopack refuses a `node_modules` symlink that points outside the project** (Next 16 dev). The brief's `ln -s` step cannot serve the e2e. I used a real `cp -a` copy (876 MB, git-ignored) in /home/user/release-e1. Any later release worktree needs a copy or `npm ci`, not a symlink.
+2. **`tests/integration/hooks.test.ts` "an old timestamp is refused, and so is an unsigned delivery" has a timing margin of about 1 s.**
+   - It signs `floor(now)+301` against a `> 300` check, so a 2-second step between the test's clock and the server's lets the "ahead" delivery through.
+   - It failed once in 5 full int runs (4 release, 1 feat), and the file is identical on both branches.
+   - Fix when the file is next touched: use ±360, or pass a fixed `nowSec` into the check.
+3. **EN94:** on the hosted database, `contacts.timezone` comes after `email_key`, as it now does locally. This is the one accepted difference from the pre-re-stamp schema. Nothing reads contacts by column position, and the gate confirms it on both branches.
+4. **Old engine stamps in migration comments:** about 60 comments inside migrations still name old engine stamps (for example "As in 20261010205103_engine_steps.sql"). Migration content is frozen, so they stay. 3de20da's 22 renames are the map from old names to new ones.
+5. **The revert's commit message:** `git revert --no-edit` wrote the default message, and I amended only the message to add the cloud-context trailer and a checklist line. Its tree is exactly the revert.
+6. **The release worktree is still in place:** /home/user/release-e1 has its ignored `.env.local`, `.demo/` and `node_modules`. The release stack's Docker volumes are kept, because `supabase stop` keeps them by default. Remove them after the push if they are not needed.
