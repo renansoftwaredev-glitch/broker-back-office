@@ -98,7 +98,13 @@ const coreActions: ActionSpec[] = [
     textFields: ["subject", "body"],
     fields: [
       { key: "subject", label: "Subject", input: "text", help: placeholders },
-      { key: "body", label: "Message", input: "textarea", help: placeholders },
+      // carry 18 (Task 21): "Sent" is the sender accepting it; with Gmail, the app cannot read bounces
+      {
+        key: "body",
+        label: "Message",
+        input: "textarea",
+        help: `${placeholders} Marketing email gets an unsubscribe line at the end. "Sent" means the email service accepted it; an email that bounces comes back to the connected inbox, not to this app.`,
+      },
     ],
     describe: ({ subject }) => `Send the email "${clip(subject)}"`,
   }),

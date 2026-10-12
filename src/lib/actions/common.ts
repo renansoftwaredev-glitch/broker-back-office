@@ -76,6 +76,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   WF009: "Turn the workflow off before deleting it.",
   // connecting an outside account for a client of the demo agency (engine Task 20, oauth_state_create)
   EN004: "A demo client never connects to an outside account.",
+  // a member recording email marketing consent after the contact unsubscribed by link (Task 21, carry 4)
+  EN005: "This contact unsubscribed with the link in an email. Only they can sign up again, for example through a form.",
   // the send gate's block for a text to a contact with no phone number (engine Task 5)
   NO_PHONE: "This contact has no phone number, so no text can go to them.",
   // Plans and entitlements codes (its plan's Error codes table, spec §9.3)

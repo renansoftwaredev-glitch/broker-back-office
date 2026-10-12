@@ -90,10 +90,14 @@ test("the check and the globs catch what they must", () => {
 // a step, an alias) is listed, and fails the test until it gets its own reviewed line.
 const ENGINE_FILES = ["src/lib/automation/**", "src/app/api/engine/**", "src/app/api/hooks/**", "src/app/api/oauth/**"];
 const ENGINE_DIRECT_CALLS = [
+  // the owners' and admins' addresses for the daily alert, by user id, through the auth admin API in the engine route only (Task 21)
+  "src/app/api/engine/route.ts: auth (not a literal name)",
+  "src/app/api/engine/route.ts: getUserById (not a literal name)",
   "src/app/api/hooks/in/[publicId]/route.ts: rpc webhook_endpoint_resolve", // the endpoint and its client, by public id
   "src/lib/automation/run.ts: from clients", // the run's client's own row, by its id
   "src/lib/automation/run.ts: rpc engine_claim",
   "src/lib/automation/run.ts: rpc engine_claim_polls",
+  "src/lib/automation/run.ts: rpc engine_due_alerts", // the daily alert's workflows across clients (Task 21)
   "src/lib/automation/run.ts: rpc engine_fire_schedules",
   "src/lib/automation/run.ts: rpc engine_match_round",
 ];

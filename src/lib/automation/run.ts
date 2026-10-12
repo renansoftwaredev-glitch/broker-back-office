@@ -7,10 +7,13 @@
 // engine_claim) and the read of the run's client's own row by its id (tests/unit/admin-client-guard.test.ts pins this list).
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Tables } from "@/lib/database.types";
+import type { EmailSender } from "@/lib/connectors/email";
 import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
 import { isStatusOnly } from "./content";
 import { parseDefinition, type WorkflowDefinition } from "./definition";
 import { classify, DbError } from "./errors";
+import { appUrl } from "@/lib/app-url";
+import { emailSenderFor } from "@/lib/connectors/email";
 import { type SafePost, safePost } from "./net";
 import { POLL_BATCH, POLL_MIN_BUDGET_MS, pollSpec } from "./polls";
 import { publishErrors, RUN_CHECKS } from "./publish-check";
@@ -23,9 +26,9 @@ export const KICK_BUDGET_MS = 8_000;
 export const CLAIM_BATCH = 25;
 export const EVENT_BATCH = 50;
 
-// The senders. Each connector task defines the interface it first needs; Task 21 moves EmailSender to src/lib/connectors/email.ts and
-// Task 27 SmsSender to its connector, unchanged. A sender that is absent fails the step with CONNECTION_MISSING.
-export type EmailSender = { send(input: { clientId: number; to: string; subject: string; body: string; headers?: Record<string, string> }): Promise<{ providerId: string }> };
+// The senders. Each connector task defines the interface it first needs: EmailSender lives in src/lib/connectors/email.ts (Task 21), and
+// Task 27 moves SmsSender to its connector, unchanged. Email given here (tests) replaces the client's own sender; a text sender that is
+// absent fails the step with CONNECTION_MISSING.
 export type SmsSender = { send(input: { clientId: number; to: string; body: string; messageId: number }): Promise<{ providerId: string }> };
 // payments, calendar and esign join with Tasks 24, 22 and 52
 export type Providers = { email?: EmailSender; sms?: SmsSender };
@@ -38,6 +41,9 @@ export type EngineDeps = {
   providers?: Providers;
   post?: SafePost; // outbound webhooks: safePost (the SSRF guard, net.ts) unless a test passes its own
   log?: Pick<Console, "error">;
+  // The daily "Workflow failing" alert (Task 21): the addresses of these members, read with the auth admin API in the engine route only
+  // (ruling 53; never logged). Without it (the kick) no alert is sent in that tick.
+  alertEmails?: (userIds: string[]) => Promise<string[]>;
 };
 
 type Version = { def: WorkflowDefinition; number: number };
@@ -92,7 +98,7 @@ const once = <K, V>(cache: Map<K, Promise<V>>, key: K, load: () => Promise<V>): 
 // `stalled`: steps that went up, so their run waits for its lease to run out (EN43: a database error that stalls on purpose, or a send
 // whose outcome is not recorded yet, EN45b). Each is logged with its code; the route logs the count.
 export async function runEngine(deps: EngineDeps): Promise<{ events: number; started: number; steps: number; stalled: number }> {
-  const { admin, now = Date.now, random = Math.random, budgetMs = ENGINE_BUDGET_MS, providers = {}, post = safePost, log = console } = deps;
+  const { admin, now = Date.now, random = Math.random, budgetMs = ENGINE_BUDGET_MS, providers = {}, post = safePost, log = console, alertEmails } = deps;
   const deadline = Date.now() + budgetMs; // wall time, whatever `now` says
   const clients = new Map<number, Promise<ClientFacts & { demo: boolean }>>(); // read once per client per tick
   const versions = new Map<number, Promise<Version | null>>(); // parsed once per version per tick
@@ -167,5 +173,43 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
     // goes on too (speed to lead, CW-2.2). A poll may have queued events: one more round matches them.
     if (claimed.length === 0 && matched.length === 0 && fired.length === 0 && polled.length === 0 && read < EVENT_BATCH) break;
   }
+  if (alertEmails) await alerts(alertEmails);
   return totals;
+
+  // The daily "Workflow failing" alert (Task 21, spec section 9): one email a day [A] per workflow with a problem to the agency's owners
+  // and admins, through the email sender of the client the agency chose (agencies.alert_client_id). It names the workflow and the client
+  // and links to the run log; no contact data. Recorded as sent before it goes, so a failure loses that day's alert rather than repeating
+  // it (the HQ flag still shows). No sender for the alert client: skipped. One alert never fails the tick; logs are codes and ids.
+  async function alerts(emailsOf: (userIds: string[]) => Promise<string[]>) {
+    let due: { client_id: number; workflow_id: number; workflow_name: string; problems: number; alert_client_id: number }[];
+    try {
+      due = await rows(admin.rpc("engine_due_alerts"), "read the due alerts");
+    } catch (error) {
+      return log.error("engine: alerts could not be read", { code: failureCode(error) });
+    }
+    for (const alert of due) {
+      const ids = { workflowId: alert.workflow_id, clientId: alert.client_id, alertClientId: alert.alert_client_id };
+      try {
+        const sending = scopedDb(admin, alert.alert_client_id);
+        const from = await once(clients, alert.alert_client_id, () => readClient(admin, sending, alert.alert_client_id));
+        const sender = providers.email ?? emailSenderFor(sending, from.settings);
+        if (!sender || from.demo) continue;
+        const team = await sending.rpc("engine_owners_and_admins", {});
+        if (team.error) throw dbError("read the owners and admins", team.error);
+        const addresses = await emailsOf((team.data as string[] | null) ?? []);
+        if (addresses.length === 0) continue;
+        const db = scopedDb(admin, alert.client_id);
+        const client = await once(clients, alert.client_id, () => readClient(admin, db, alert.client_id));
+        const link = appUrl(`/clients/${alert.client_id}/workflows/${alert.workflow_id}/runs`);
+        const marked = await db.rpc("engine_alert_sent", { p_workflow_id: alert.workflow_id });
+        if (marked.error) throw dbError("record the alert", marked.error);
+        const problems = alert.problems === 1 ? "1 problem" : `${alert.problems} problems`;
+        const subject = `Workflow failing: "${alert.workflow_name}" for ${client.name}`;
+        const body = `The workflow "${alert.workflow_name}" for ${client.name} has ${problems} that need a person.\n\nSee its run log: ${link}\n`;
+        for (const to of addresses) await sender.send({ clientId: alert.alert_client_id, to, subject, body });
+      } catch (error) {
+        log.error("engine: an alert was not sent", { code: failureCode(error), ...ids });
+      }
+    }
+  }
 }

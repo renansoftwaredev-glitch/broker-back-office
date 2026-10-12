@@ -269,6 +269,25 @@ export async function startGoogleConnect(input: { client_id: number; scopes: Goo
   redirect(started.data.url);
 }
 
+// ---------------------------------------------------------------- agency alerts (Task 21)
+
+const ALERTS_OWNER_ONLY = "Only the agency owner can choose where agency alerts come from.";
+const alertSchema = z.object({ client_id: clientId });
+
+/**
+ * The agency's daily "Workflow failing" emails go out through this client's own email sender (agency_set_alert_client: the agency's
+ * owner only, after MFA, audited). The member's own session: the database checks it all.
+ */
+export async function chooseAlertClient(input: { client_id: number }): Promise<ActionResult<{ client_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(alertSchema, input);
+    const { error } = await supabase.rpc("agency_set_alert_client", { p_client_id: data.client_id });
+    if (error?.code === "CR007") throw fail(ALERTS_OWNER_ONLY);
+    if (error) throw dbFailure(error, "choose the client for agency alerts");
+    return { ok: true, data: { client_id: data.client_id } };
+  });
+}
+
 // ---------------------------------------------------------------- sending rules and the pause
 
 // A time as a type="time" box sends it ("13:00"), or as the database reads it back ("13:00:00").

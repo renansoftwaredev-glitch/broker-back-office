@@ -12,7 +12,7 @@ import { OpportunityForm, type StageGroup } from "@/components/opportunity-form"
 import { StatusBadge } from "@/components/status-badge";
 import { loadContactRuns } from "@/lib/automation/load";
 import { consentsInForce } from "@/lib/consents";
-import { getClient, getClientPowers, getUserId, parseId, row, rows } from "@/lib/data/load";
+import { getClient, getClientPowers, getUserId, parseId, row, rows, timelineMessages } from "@/lib/data/load";
 import { givenGrants, isFundingPack } from "@/lib/funding/authorizations";
 import { READINESS_WORDS } from "@/lib/funding/readiness";
 import { loadReadiness } from "@/lib/data/readiness";
@@ -81,6 +81,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   const consentRows = rows(consents, "load the consents");
   const inForce = consentsInForce(consentRows);
   const timeline = rows(activities, "load the timeline");
+  const sentMessages = await timelineMessages(supabase, timeline); // the engine's texts and emails on it (EF20)
   const fieldDefs = toFieldDefs(rows(defs, "load the custom fields"));
   const opportunityRows = rows(opportunities, "load the opportunities");
   const stages = rows(stageRows, "load the stages");
@@ -222,7 +223,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
             <Collapsible flat title="Add note">
               <NoteForm clientId={clientId} contactId={contactId} />
             </Collapsible>
-            <Timeline activities={timeline} timeZone={client.timezone} stageNames={stageNames} dealNames={new Map(opportunityRows.map((o) => [o.id, o.name]))} />
+            <Timeline activities={timeline} timeZone={client.timezone} stageNames={stageNames} dealNames={new Map(opportunityRows.map((o) => [o.id, o.name]))} messages={sentMessages} />
             {timeline.length === TIMELINE_LIMIT && <p className="meta">Showing the latest {TIMELINE_LIMIT} entries.</p>}
           </Section>
         </div>

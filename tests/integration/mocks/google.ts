@@ -10,7 +10,7 @@
 // Integration tests: startGoogleMock() listens on port 0 and points GOOGLE_BASE_URL at itself. E2E: the spec passes the port that
 // playwright.config.ts gave the app (GOOGLE_MOCK_PORT), and the app was started with GOOGLE_BASE_URL already set.
 import { randomBytes } from "node:crypto";
-import { createServer, type IncomingMessage, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
 export type GoogleMock = {
@@ -23,6 +23,8 @@ export type GoogleMock = {
   refreshTokens: string[];
   /** The access tokens handed out, oldest first. */
   accessTokens: string[];
+  /** The signed-in Google account's address: the ID token of a code exchange that asked for openid email carries it (EN96). */
+  accountEmail: string;
   /** What the person does on the sign-in page. */
   consent: "allow" | "deny" | "page";
   /** The scopes the person leaves ticked; null: all that were asked for. */
@@ -36,7 +38,8 @@ export type GoogleMock = {
   close(): Promise<void>;
 };
 
-type Options = { port?: number; clientId: string; clientSecret: string };
+// `route`: another Google API on this same host (Gmail, mocks/gmail.ts): true when it answered the request.
+type Options = { port?: number; clientId: string; clientSecret: string; route?: (request: IncomingMessage, response: ServerResponse, path: string) => Promise<boolean> };
 
 const token = (prefix: string) => `${prefix}${randomBytes(24).toString("base64url")}`;
 
@@ -48,7 +51,7 @@ async function readForm(request: IncomingMessage): Promise<Record<string, string
 
 const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export async function startGoogleMock({ port = 0, clientId, clientSecret }: Options): Promise<GoogleMock> {
+export async function startGoogleMock({ port = 0, clientId, clientSecret, route }: Options): Promise<GoogleMock> {
   const codes = new Map<string, { redirectUri: string; scopes: string[] }>();
   const refreshes = new Map<string, { scopes: string[]; revoked: boolean }>();
   const granted = new Set<string>(); // what the signed-in Google account allowed this app so far (include_granted_scopes)
@@ -59,6 +62,7 @@ export async function startGoogleMock({ port = 0, clientId, clientSecret }: Opti
     tokenRequests: [],
     refreshTokens: [],
     accessTokens: [],
+    accountEmail: "owner@client.example.test",
     consent: "allow",
     grant: null,
     omitRefreshToken: false,
@@ -79,6 +83,7 @@ export async function startGoogleMock({ port = 0, clientId, clientSecret }: Opti
     };
     try {
       const url = new URL(request.url ?? "/", "http://mock.invalid");
+      if (route && (await route(request, response, url.pathname))) return;
       if (request.method === "GET" && url.pathname === "/o/oauth2/v2/auth") {
         const query = Object.fromEntries(url.searchParams);
         mock.authorizations.push(query);
@@ -126,6 +131,11 @@ export async function startGoogleMock({ port = 0, clientId, clientSecret }: Opti
           codes.delete(form.code!);
           mock.accessTokens.push(access);
           const answer: Record<string, unknown> = { access_token: access, expires_in: 3599, scope: issued.scopes.join(" "), token_type: "Bearer" };
+          // OpenID Connect: with openid and email asked for, Google adds an ID token whose claims name the account (unsigned here)
+          if (issued.scopes.includes("openid") && issued.scopes.includes("email")) {
+            const claims = { iss: "https://accounts.google.com", sub: "1000", email: mock.accountEmail, email_verified: true, aud: clientId };
+            answer.id_token = ["e30", Buffer.from(JSON.stringify(claims)).toString("base64url"), "c2lnbmF0dXJl"].join(".");
+          }
           if (!mock.omitRefreshToken) {
             const refresh = token("1//");
             refreshes.set(refresh, { scopes: issued.scopes, revoked: false });

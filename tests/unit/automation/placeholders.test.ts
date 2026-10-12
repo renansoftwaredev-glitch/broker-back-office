@@ -12,6 +12,7 @@ const ctx = (): PlaceholderContext => ({
   drafts: {},
   event: {},
   vars: {},
+  links: { review: "https://app.example/r/eyJjIjoxLCJrIjoyfQ.tag", unsubscribe: "https://app.example/u/eyJjIjoxLCJrIjoyfQ.tag" },
 });
 const render = (text: string, over: Partial<PlaceholderContext> = {}) => renderText(text, { ...ctx(), ...over });
 const when = (starts_at: string, timezone: string) => render("{{appointment.when}}", { appointment: { starts_at }, client: { ...ctx().client, timezone } });
@@ -29,6 +30,8 @@ describe("PLACEHOLDERS", () => {
         "business.timezone",
         "contact.first_name",
         "invoice.pay_link",
+        "review.link", // Task 21
+        "unsubscribe.link", // Task 21
       ].sort(),
     ));
 
@@ -53,6 +56,8 @@ describe("PLACEHOLDERS", () => {
       "contact.first_name": "Ana",
       "appointment.when": "Tue, Oct 13 at 9:00 AM",
       "invoice.pay_link": "https://invoice.example/i/123",
+      "review.link": "https://app.example/r/eyJjIjoxLCJrIjoyfQ.tag",
+      "unsubscribe.link": "https://app.example/u/eyJjIjoxLCJrIjoyfQ.tag",
     };
     for (const key of Object.keys(PLACEHOLDERS)) expect(render(`{{${key}}}`), key).toEqual({ ok: true, text: expected[key] });
   });
@@ -223,5 +228,13 @@ describe("placeholderFamily", () => {
 
   test("is null for anything else", () => {
     for (const key of ["business.name", "draft", "draft.", "drafts.x", "Draft.x", ""]) expect(placeholderFamily(key), key).toBeNull();
+  });
+});
+
+describe("the links of Task 21", () => {
+  test("review.link needs the client's review link; neither link is made outside the engine", () => {
+    expect(render("{{review.link}}", { client: { ...ctx().client, review_url: null } })).toEqual({ ok: false, code: "MISSING_VALUE", key: "review.link" });
+    expect(render("{{review.link}} {{unsubscribe.link}}", { links: undefined })).toEqual({ ok: false, code: "MISSING_VALUE", key: "review.link" });
+    expect(render("{{unsubscribe.link}}", { links: undefined })).toEqual({ ok: false, code: "MISSING_VALUE", key: "unsubscribe.link" });
   });
 });

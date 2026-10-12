@@ -435,7 +435,8 @@ export async function runWorkflowTest(input: { id: number; contact_id: number })
         if (closedError) throw dbFailure(closedError, "read the closed days");
         return until ? new Date(until) : null;
       },
-      context: { ...facts.context, contact: { first_name: contact.first_name?.trim() || null } },
+      // the links a real send makes per contact (Task 21) read as words here: a test run mints no live link
+      context: { ...facts.context, contact: { first_name: contact.first_name?.trim() || null }, links: { review: "[review link]", unsubscribe: "[unsubscribe link]" } },
       zone: contact.timezone ?? facts.context.client.timezone,
       now,
       canSend: facts.demo ? { email: true, sms: true } : { email: facts.status.email, sms: facts.status.sms },

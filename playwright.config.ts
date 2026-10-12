@@ -8,6 +8,8 @@ import { GHL_MOCK_URL } from "./tests/e2e/mock-ghl";
 process.env.WORKER_SECRET ??= randomBytes(24).toString("hex");
 // The vault's key-encryption key for this run (FC7), the same way: no test reads it from .env.local.
 process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64");
+// The key that signs the unsubscribe and review links for this run (engine Task 21), the same way: public-links.spec.ts signs its own.
+process.env.LINK_TOKEN_SECRET ??= randomBytes(32).toString("base64url");
 
 export default defineConfig({
   testDir: "tests/e2e",
@@ -35,6 +37,7 @@ export default defineConfig({
       GOOGLE_CLIENT_SECRET: GOOGLE_TEST_CLIENT.secret,
       WORKER_SECRET: process.env.WORKER_SECRET,
       VAULT_KEK_V1: process.env.VAULT_KEK_V1,
+      LINK_TOKEN_SECRET: process.env.LINK_TOKEN_SECRET,
     },
     timeout: 120_000,
   },

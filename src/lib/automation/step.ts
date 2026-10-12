@@ -9,9 +9,12 @@
 //   5. A failure follows the step's on_fail.
 // Logs carry codes and ids only, never a message, an address or a provider's words. History lines the executor writes itself hold codes,
 // ids, times and placeholder keys (the step functions mask what they are given).
+import { appUrl } from "@/lib/app-url";
+import { emailSenderFor } from "@/lib/connectors/email";
 import type { Json, Tables } from "@/lib/database.types";
 import { stripSensitive } from "@/lib/funding/sensitive";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
+import { addDays, DAY_MS, localDate, wallClockToIso } from "@/lib/time";
 import { actionSpec } from "./catalog";
 import { loadFacts, matchesWhen } from "./conditions";
 import { clientCopyProblem, contentCheck } from "./content";
@@ -19,10 +22,11 @@ import { findNode, nextNodeId, type WorkflowDefinition, type WorkflowNode } from
 import { failureTitle } from "./describe";
 import { buildEffect, type Effect, loadRecord } from "./effects";
 import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, ProviderError, retryDelayMs } from "./errors";
-import { type ActionNode, type Executor, executorFor } from "./executors";
+import { type ActionNode, type Executor, EXECUTOR_SENDS, type ExecutorStep, executorFor } from "./executors";
+import { linkToken } from "./links";
 import { connectionProviders } from "./needs";
-import { type PlaceholderContext, renderText } from "./placeholders";
-import type { ActionSpec, SubjectType } from "./registry";
+import { type PlaceholderContext, placeholderKeys, renderText } from "./placeholders";
+import type { ActionSpec, Delivery, SubjectType } from "./registry";
 import type { SafePost } from "./net";
 import type { Providers } from "./run";
 import { splitPath, splitSeed } from "./split";
@@ -101,6 +105,16 @@ function verdict(state: string): "transient" | "stall" | "permanent" {
 // ---------------------------------------------------------------- helpers
 
 const iso = (ms: number) => new Date(ms).toISOString();
+// The start of the next day in `timeZone` (a day from now when the zone does not read).
+function nextLocalDay(now: number, timeZone: string): number {
+  try {
+    const at = wallClockToIso(`${addDays(localDate(new Date(now), timeZone), 1)}T00:00`, timeZone);
+    if (at) return Date.parse(at);
+  } catch {
+    // a zone the runtime does not know
+  }
+  return now + DAY_MS;
+}
 const ms = (at: string | null) => (at === null ? null : Date.parse(at));
 const num = (value: unknown) => (typeof value === "number" ? value : null);
 const objectOf = (value: Json): Record<string, Json | undefined> => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
@@ -480,7 +494,16 @@ function emailTexts(value: unknown): Texts | null {
   return v && typeof v.subject === "string" && typeof v.body === "string" ? { subject: v.subject, body: v.body } : null;
 }
 
-async function placeholderContext(ctx: StepContext): Promise<PlaceholderContext> {
+// The run's contact's own public link (Task 21): /u/ unsubscribes them from marketing email, /r/ counts their click on the review link.
+// A signed token of ids only (links.ts) on the app's address (EF14). Throws APP_URL_MISSING or LINK_SECRET_MISSING (fail closed).
+function contactLink(ctx: StepContext, kind: "u" | "r"): string {
+  return appUrl(`/${kind}/${linkToken(kind, { c: ctx.run.client_id, k: ctx.run.contact_id! })}`);
+}
+const LINK_CODES = new Set(["APP_URL_MISSING", "LINK_SECRET_MISSING"]);
+const linkFailure = (error: unknown): string | null => (error instanceof Error && LINK_CODES.has(error.message) ? error.message : null);
+
+// `keys`: the placeholders the texts use; a link is made only when asked for (and the review link only when the client has one).
+async function placeholderContext(ctx: StepContext, keys: string[] = []): Promise<PlaceholderContext> {
   const { run, client } = ctx;
   let contact: PlaceholderContext["contact"] = null;
   if (run.contact_id !== null) {
@@ -501,11 +524,22 @@ async function placeholderContext(ctx: StepContext): Promise<PlaceholderContext>
     drafts: {}, // Task 33
     event: vars,
     vars,
+    links: {
+      review: run.contact_id !== null && client.reviewUrl && keys.includes("review.link") ? contactLink(ctx, "r") : null,
+      unsubscribe: run.contact_id !== null && keys.includes("unsubscribe.link") ? contactLink(ctx, "u") : null,
+    },
   };
 }
 
 async function render(ctx: StepContext, texts: Record<string, string>): Promise<{ ok: true; values: Record<string, string> } | { ok: false; code: string; key: string }> {
-  const placeholders = await placeholderContext(ctx);
+  let placeholders: PlaceholderContext;
+  try {
+    placeholders = await placeholderContext(ctx, Object.values(texts).flatMap(placeholderKeys));
+  } catch (error) {
+    const code = linkFailure(error);
+    if (!code) throw error;
+    return { ok: false, code, key: "" };
+  }
   const values: Record<string, string> = {};
   for (const [field, text] of Object.entries(texts)) {
     const rendered = renderText(text, placeholders);
@@ -553,25 +587,34 @@ async function resumeStep(ctx: StepContext, node: ActionNode, spec: ActionSpec, 
   await apply(ctx, NONE, { node_id: next });
 }
 
+// An outside step. One that also emails (a staff notice, Task 21) gives engine_begin its message first (EXECUTOR_SENDS): engine_begin
+// records it and answers the addresses it checked, which the executor sends to. A failure of that email names its connection.
 async function runOutside(ctx: StepContext, node: ActionNode, spec: ActionSpec) {
   const executor = executorFor(node.kind);
   if (!executor) return void (await stop(ctx, "failed", "NOT_BUILT"));
-  const go = (stepRunId: number) => runExecutor(ctx, node, spec, executor, stepRunId);
+  const step: ExecutorStep = { send: null, to: null, sent: false };
+  const go = (stepRunId: number) => runExecutor(ctx, node, spec, executor, stepRunId, step);
   const existing = await stepAt(ctx);
   if (existing) return resumeStep(ctx, node, spec, existing, go);
-  const begun = await begin(ctx, node, spec, spec.connector, null);
+  const prepared = (await EXECUTOR_SENDS[node.kind]?.(ctx, node)) ?? { send: null };
+  if ("code" in prepared) return fail(ctx, node, spec, prepared.code);
+  if (prepared.send) Object.assign(step, { send: prepared.send, connection: prepared.connection });
+  const begun = await begin(ctx, node, spec, prepared.send ? prepared.provider : spec.connector, prepared.send);
   if (!begun) return;
   if ("existing" in begun) return resumeStep(ctx, node, spec, (await stepAt(ctx))!, go);
-  if ("go" in begun && begun.go) return go(begun.step_run_id);
-  // stale lease or the visit limit (a step with no message never meets the gate)
+  if ("go" in begun && begun.go) {
+    step.to = begun.to;
+    return go(begun.step_run_id);
+  }
+  // stale lease or the visit limit (a staff notice and a step with no message never meet the gate)
 }
 
-async function runExecutor(ctx: StepContext, node: ActionNode, spec: ActionSpec, executor: Executor, stepRunId: number) {
+async function runExecutor(ctx: StepContext, node: ActionNode, spec: ActionSpec, executor: Executor, stepRunId: number, step: ExecutorStep) {
   let out: Awaited<ReturnType<Executor>>;
   try {
-    out = ctx.demo ? { status: "done", providerRef: "demo" } : await executor(ctx, node, stepKey(ctx.run));
+    out = ctx.demo ? { status: "done", providerRef: "demo" } : await executor(ctx, node, stepKey(ctx.run), step);
   } catch (error) {
-    return providerFailed(ctx, node, spec, stepRunId, spec.connector, executorFailure(error));
+    return providerFailed(ctx, node, spec, stepRunId, step.connection ?? spec.connector, executorFailure(error, spec.delivery, step.sent));
   }
   // EN10: a status-only client's run keeps no values from an outside step (amounts and pay links stay out of run vars)
   const vars = out.vars && !ctx.statusOnly ? { vars: out.vars } : {};
@@ -581,8 +624,14 @@ async function runExecutor(ctx: StepContext, node: ActionNode, spec: ActionSpec,
 // An executor's own database read (an endpoint, a secret, a record) that failed follows EN43 like a step function's: a broken schema or
 // function stalls loudly (up: the step stays begun, the lease runs out, nothing is marked); contention and resources retry on the ladder;
 // anything else is the database refusing the step, a permanent failure. The code is DB_<SQLSTATE>, so the history and logs show it. An
-// executor reads before it sends (send.ts records its status without throwing), so nothing was reached.
-function executorFailure(error: unknown): unknown {
+// executor reads before it sends (send.ts records its status without throwing), so nothing was reached. Carry 2 (Task 21): once an
+// at-most-once executor said something left (`sent`, a staff notice's first email), any failure after it, a database error included,
+// is reached: unknown, never sent again.
+function executorFailure(error: unknown, delivery: Delivery, sent: boolean): unknown {
+  if (sent && delivery === "at_most_once") {
+    const code = failureCode(error);
+    return new ProviderError(isCode(code) ? code : "UNEXPECTED", null, true, null);
+  }
   if (!(error instanceof DbError)) return error;
   const state = sqlState(error);
   if (!state) return new ProviderError(failureCode(error), null, false, null);
@@ -619,8 +668,10 @@ async function providerFailed(ctx: StepContext, node: ActionNode, spec: ActionSp
         if (await finish(ctx, stepRunId, "failed", null, code, null)) await stop(ctx, "failed", "RATE_LIMIT", { code });
         return;
       }
-      const wait = Math.max((error as ProviderError).retryAfterMs ?? 0, delay, RATE_LIMIT_FLOOR_MS);
-      await hold(ctx, iso(ctx.now + wait), "RATE_LIMIT", { attempt: run.attempt + 1, detail: { code } });
+      // Gmail's daily sending limit (Task 21, carry 17): it waits for the next day in the client's zone, on the same bounded ladder
+      const daily = code === "GMAIL_DAILY_LIMIT";
+      const wait = Math.max((error as ProviderError).retryAfterMs ?? 0, delay, RATE_LIMIT_FLOOR_MS, daily ? nextLocalDay(ctx.now, ctx.client.timezone) - ctx.now : 0);
+      await hold(ctx, iso(ctx.now + wait), daily ? code : "RATE_LIMIT", { attempt: run.attempt + 1, detail: { code } });
       return;
     }
     case "transient": {
@@ -656,19 +707,35 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   // the connection behind that sender (Gmail is the client's Google connection): an auth failure marks it invalid and holds the step
   // for it, so connecting it again wakes the step (engine_connection_restored(client, 'google'), Task 20)
   const connection = connectionProviders([channel === "email" ? "email_provider" : "sms_provider"], ctx.client.settings)[0]!;
-  const email = ctx.providers.email;
+  // the sender handed in (tests), else the one the client's sending settings name (connectors/email.ts: Gmail, Task 21)
+  const email = channel === "email" ? (ctx.providers.email ?? emailSenderFor(ctx.db, ctx.client.settings)) : null;
   const sms = ctx.providers.sms;
   if (!ctx.demo && (!provider || (channel === "email" ? !email : !sms))) return fail(ctx, node, spec, "CONNECTION_MISSING", {}, { channel });
   if (ctx.statusOnly && Object.values(texts).some((text) => clientCopyProblem(text))) return fail(ctx, node, spec, "CLIENT_COPY_CLAIM", {}, { task: true, channel });
   const rendered = await render(ctx, texts);
   if (!rendered.ok) return fail(ctx, node, spec, rendered.code, keyDetail(rendered.key), { channel });
-  const out = rendered.values as Texts;
+  const out = { ...(rendered.values as Texts) };
   const gate = { channel, purpose, firstSms: false, businessName: ctx.client.name };
   for (const text of Object.values(out)) {
     const check = contentCheck(text, gate);
     if (!check.ok) return fail(ctx, node, spec, check.code, {}, { task: true, channel });
   }
   if (channel === "sms" && out.body.length > SMS_MAX) return fail(ctx, node, spec, "TEXT_TOO_LONG", {}, { channel });
+  // Marketing email (Task 21, CH section 6): the footer line and the one-click unsubscribe pair (RFC 8058) on every one, our own rule; the
+  // stored copy reads [unsubscribe link] (EN95). Transactional email carries neither.
+  let headers: Record<string, string> | undefined;
+  if (channel === "email" && purpose === "marketing") {
+    let link: string;
+    try {
+      link = contactLink(ctx, "u");
+    } catch (error) {
+      const code = linkFailure(error);
+      if (!code) throw error;
+      return fail(ctx, node, spec, code, {}, { channel });
+    }
+    out.body = `${out.body}\n\nUnsubscribe: ${link}`;
+    headers = { "List-Unsubscribe": `<${link}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" };
+  }
 
   const send = { channel, purpose, content_class: node.content_class, send_anyway: node.send_anyway ?? false, subject: out.subject, body: out.body };
   const begun = await begin(ctx, node, spec, provider ?? "demo", send, channel);
@@ -696,7 +763,7 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   let providerId: string;
   try {
     if (ctx.demo) providerId = "demo";
-    else if (channel === "email") providerId = (await email!.send({ clientId: ctx.run.client_id, to, subject: out.subject ?? "", body })).providerId;
+    else if (channel === "email") providerId = (await email!.send({ clientId: ctx.run.client_id, to, subject: out.subject ?? "", body, ...(headers && { headers }) })).providerId;
     else providerId = (await sms!.send({ clientId: ctx.run.client_id, to, body, messageId: begun.message_id! })).providerId;
   } catch (error) {
     return providerFailed(ctx, node, spec, begun.step_run_id, connection, error, channel);

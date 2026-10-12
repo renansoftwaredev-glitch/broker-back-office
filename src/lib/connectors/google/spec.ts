@@ -34,12 +34,13 @@ export function allowedLine(scopes: readonly string[]): string | null {
 
 // Google charges nothing for standard use of these APIs: "All standard use of the Gmail API is available at no additional cost" and the
 // same for the Calendar API (developers.google.com/workspace/gmail/api/reference/quota and .../calendar/api/guides/quota, read 2026-10-12).
-// The client is never billed for it (PR1: nothing is metered or resold). The card says only what works today (Task 20's M1 ruling): the
-// connection itself; Task 21 (Gmail) and Task 22 (Calendar) change the second sentence when they ship.
+// The client is never billed for it (PR1: nothing is metered or resold). The card says only what works today (Task 20's M1 ruling): Gmail
+// sending (Task 21) with Google's own daily limits as Google states them (task-21-verify.md rows 8-10) and where bounces go (row 33: with
+// gmail.send the app cannot read them); Task 22 (Calendar) changes the last sentence when it ships.
 export const googleCard: ConnectorCard = {
   key: "google",
   label: "Google",
-  does: "Connects the client's own Google account. Sending workflow emails through Gmail and adding appointments to Google Calendar arrive with a later update.",
+  does: "Sends workflow emails from the client's own Gmail. Google lets a personal Gmail account send 500 emails a day and a Google Workspace user 2,000, counted together with their own email. An email that bounces comes back to that inbox, not to this app. Adding appointments to Google Calendar arrives with a later update.",
   outsideWait: null,
   billedBy: "Google does not charge for this.",
 };
@@ -50,6 +51,10 @@ export const INVALID_WORDS: Readonly<Record<string, string>> = {
   GOOGLE_NOT_CONNECTED: "Google stopped this connection. Connect again.",
   // a Google Workspace admin restricted the app's scopes (verify row 5a: admin_policy_enforced)
   GOOGLE_ADMIN_BLOCKED: "The client's Google Workspace admin blocked this app. Ask them to allow it, then connect again.",
+  // Gmail (Task 21, carry 8 and EN96): Gmail refused the access token; connected without "send email"; no account address saved
+  GMAIL_HTTP_401: "Google stopped this connection. Connect again.",
+  GMAIL_SCOPE_MISSING: "Connect Google again and allow sending email.",
+  GOOGLE_EMAIL_MISSING: "Connect Google again.",
 };
 
 // Google adds no steps or triggers in this task; Tasks 21, 22 and 31 add theirs here (one spread line each in catalog.ts already).

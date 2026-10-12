@@ -10,6 +10,14 @@ export const maxDuration = 60;
 
 const reply = (error: string, status: number) => Response.json({ error }, { status });
 
+// The owners' and admins' addresses for the daily "Workflow failing" alert (Task 21), read with the auth admin API here only (ruling 53,
+// carry 9). Never logged: a member without one, or one that cannot be read, is left out.
+async function memberEmails(userIds: string[]): Promise<string[]> {
+  const admin = createAdminSupabase();
+  const found = await Promise.all(userIds.map((id) => admin.auth.admin.getUserById(id)));
+  return found.flatMap(({ data }) => (data.user?.email ? [data.user.email] : []));
+}
+
 export async function POST(request: Request) {
   // Trimmed as the cron job trims its Vault copy: a trailing newline in the environment variable must not lock the cron out.
   const secret = process.env.WORKER_SECRET?.trim();
@@ -17,7 +25,7 @@ export async function POST(request: Request) {
   if (!bearerMatches(request.headers.get("authorization"), secret)) return reply("Unauthorized", 401);
 
   try {
-    const { events, started, steps, stalled } = await runEngine({ admin: createAdminSupabase(), providers: liveProviders() });
+    const { events, started, steps, stalled } = await runEngine({ admin: createAdminSupabase(), providers: liveProviders(), alertEmails: memberEmails });
     // EN43: steps that went up (a database error that stalls on purpose, or a lost outcome left for the next claim); each is logged
     // by run with its code, this is the tick's count
     if (stalled > 0) console.error("engine steps stalled", { count: stalled });

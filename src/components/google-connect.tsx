@@ -1,10 +1,11 @@
 "use client";
 
-import { unstable_rethrow } from "next/navigation";
+import { unstable_rethrow, useRouter } from "next/navigation";
 import { type FormEvent, useId, useState, useTransition } from "react";
 import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
-import { startGoogleConnect } from "@/lib/actions/connections";
+import { useSubmit } from "@/components/use-submit";
+import { chooseAlertClient, startGoogleConnect } from "@/lib/actions/connections";
 import { GOOGLE_CONNECT_SCOPES } from "@/lib/connectors/google/spec";
 
 // "Connect Google" on the Google card (engine Task 20), for owners and admins: the first of two clicks. The action sends the browser to
@@ -37,6 +38,32 @@ export function GoogleConnect({ clientId, again }: { clientId: number; again: bo
         </Button>
       </div>
       <FormError id={errorId} message={error} />
+    </form>
+  );
+}
+
+// "Use this client's email for agency alerts" (Task 21), for the agency's owner: the daily "Workflow failing" emails to the owners and
+// admins go out through this client's own email sender. A refusal shows in words; done, the page shows the choice.
+export function AlertClientForm({ clientId }: { clientId: number }) {
+  const router = useRouter();
+  const { formRef, busy, error, submit } = useSubmit();
+  const [status, setStatus] = useState("");
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setStatus("");
+    if (!(await submit(() => chooseAlertClient({ client_id: clientId })))) return;
+    setStatus("Agency alerts now go out from this client's email.");
+    router.refresh();
+  }
+
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-2">
+      <div>
+        <Button type="submit" variant="outline" disabled={busy}>Use this client&apos;s email for agency alerts</Button>
+      </div>
+      <FormError id="alert-client-error" message={error} />
+      <p role="status" className="min-h-5 text-sm">{status}</p>
     </form>
   );
 }

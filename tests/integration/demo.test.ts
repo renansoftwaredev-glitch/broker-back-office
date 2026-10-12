@@ -183,7 +183,35 @@ const EXECUTOR_SAMPLES: Record<string, (clientId: number) => Promise<Record<stri
     );
     return { endpoint_id: endpoint!.id, fields: ["contact.email"] };
   },
+  internal_notice: async () => ({ to: "owners_and_admins" }), // Task 21: its task and its email to the team
 };
+
+// Task 21 (EN85): a demo client set up to send through Gmail (a Google connection with the Gmail permission and an account, Gmail chosen as
+// its sender) never reaches Google: no token exchange, no send. The step is "Demo: not sent", as for any sender.
+test("a demo agency's email through Gmail never reaches Google", async () => {
+  const c = await client(demo, "Demo Gmail");
+  ok(await admin.from("messaging_settings").insert({ client_id: c.id, email_provider: "gmail" }).select("client_id"), "send email through Gmail");
+  ok(
+    await admin
+      .from("connections")
+      .insert({ client_id: c.id, provider: "google", status: "connected", scopes: ["https://www.googleapis.com/auth/gmail.send"], account_ref: "demo@example.test" })
+      .select("id"),
+    "a Google connection",
+  );
+  const { workflowId } = await publishWorkflow(demo, c, flow([email("n_mail01", "Thanks for your request, {{contact.first_name}}.")]));
+  await contact(c.id, { email: "ana@example.test" });
+  const calls: string[] = [];
+  const realFetch = globalThis.fetch;
+  vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    calls.push(String(input instanceof Request ? input.url : input));
+    return realFetch(input, init);
+  });
+  await engineTick(); // no sender handed in: the client's own (Gmail) would be used
+  expect(calls.filter((url) => /googleapis|\/gmail\/|\/token$|127\.0\.0\.1:9/.test(url))).toEqual([]);
+  expect(await steps(c.id)).toEqual([{ node_id: "n_mail01", status: "done", provider_ref: "demo" }]);
+  expect((await messages(c.id))[0]).toMatchObject({ status: "demo", provider_id: null });
+  expect((await runOf(workflowId)).status).toBe("completed");
+});
 
 test("no connector executor runs for a demo agency's client", async () => {
   expect(Object.keys(EXECUTOR_SAMPLES).sort()).toEqual(Object.keys(EXECUTORS).sort());

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { DoneButton } from "@/components/contact-forms";
+import type { TimelineMessage } from "@/lib/data/load";
 import { EmptyFields } from "@/components/empty-fields";
 import { formatCustomValue } from "@/lib/contacts/phone";
 import { formatDateTime, stageChangeText } from "@/lib/format";
@@ -93,15 +94,53 @@ const ACTIVITY_LABEL: Record<string, string> = {
 export type Activity = { id: number; type: string; body: unknown; created_at: string; opportunity_id?: number | null };
 
 const NO_NAMES: ReadonlyMap<number, string> = new Map();
+const NO_MESSAGES: ReadonlyMap<number, TimelineMessage> = new Map();
 
-// stageNames and dealNames (by id) turn a stage change into "Furnace replacement: Moved from New Lead to Sold".
-export function Timeline({ activities, timeZone, stageNames = NO_NAMES, dealNames = NO_NAMES }: { activities: Activity[]; timeZone: string; stageNames?: ReadonlyMap<number, string>; dealNames?: ReadonlyMap<number, string> }) {
+// A workflow's message in words (engine Task 21, EF20): "Sent" means the sender accepted it (with Gmail, bounces come back to the inbox).
+const MESSAGE_STATUS: Record<string, string> = {
+  sending: "Sending",
+  sent: "Sent",
+  delivered: "Delivered",
+  failed: "Not sent",
+  unknown: "Not known whether it was sent",
+  blocked: "Blocked",
+  demo: "Demo: not sent",
+  received: "Received",
+};
+
+// A text or email activity that points at a message ({"message_id": n}): the email's subject or the text's first 80 characters, and its
+// status; one retention removed (or the member cannot read) says so.
+function messageText(body: Record<string, unknown>, messages: ReadonlyMap<number, TimelineMessage>): string | null {
+  if (typeof body.message_id !== "number") return null;
+  const message = messages.get(body.message_id);
+  if (!message) return "Message older than 13 months";
+  const words = message.channel === "email" ? (message.subject ?? "") : (message.body ?? "").slice(0, 80);
+  return `${words}${words ? " · " : ""}${MESSAGE_STATUS[message.status] ?? message.status}`;
+}
+
+// stageNames and dealNames (by id) turn a stage change into "Furnace replacement: Moved from New Lead to Sold"; messages (by id) are the
+// engine's texts and emails the timeline points at (timelineMessages in src/lib/data/load.ts).
+export function Timeline({
+  activities,
+  timeZone,
+  stageNames = NO_NAMES,
+  dealNames = NO_NAMES,
+  messages = NO_MESSAGES,
+}: {
+  activities: Activity[];
+  timeZone: string;
+  stageNames?: ReadonlyMap<number, string>;
+  dealNames?: ReadonlyMap<number, string>;
+  messages?: ReadonlyMap<number, TimelineMessage>;
+}) {
   if (activities.length === 0) return <p className="meta">Nothing yet. Notes and changes will appear here.</p>;
   return (
     <ol className="flex flex-col gap-3">
       {activities.map((activity) => {
         const body = isRecord(activity.body) ? activity.body : {};
-        const text = "text" in body && typeof body.text === "string" ? body.text : activity.type === "stage_change" ? stageChangeText(body, stageNames, dealNames.get(activity.opportunity_id ?? 0)) : "";
+        const sent = activity.type === "sms" || activity.type === "email" ? messageText(body, messages) : null;
+        const text =
+          sent ?? ("text" in body && typeof body.text === "string" ? body.text : activity.type === "stage_change" ? stageChangeText(body, stageNames, dealNames.get(activity.opportunity_id ?? 0)) : "");
         return (
           <li key={activity.id} className="min-w-0 rounded-md border p-3">
             <p className="meta">

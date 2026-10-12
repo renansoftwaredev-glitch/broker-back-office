@@ -28,7 +28,7 @@ import { READINESS_WORDS, readinessLanes } from "@/lib/funding/readiness";
 import { CARD_PRODUCTS, chosenLender, matchRows, nextLenders, packageAnswers, packageDocuments, requiredDocuments } from "@/lib/funding/submissions";
 import { BUSINESS_CREDIT, type Bureau, TIER2_STAGE, tier2Lock, type TradelineType, verifiedCount } from "@/lib/funding/tradelines";
 import { loadDealLenders } from "@/lib/data/lenders";
-import { canManageBilling, getClient, getClientPowers, getMemberRoles, getUserId, one, parseId, row, rows } from "@/lib/data/load";
+import { canManageBilling, getClient, getClientPowers, getMemberRoles, getUserId, one, parseId, row, rows, timelineMessages } from "@/lib/data/load";
 import { loadReadiness } from "@/lib/data/readiness";
 import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
@@ -111,6 +111,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     supabase.from("vault_documents").select("id, class, file_name, status, received_on, uploaded_by, retain_until").match({ ...mine, opportunity_id: id }).order("id"),
   ]);
   const deal = row(dealResult, "load the opportunity") ?? notFound();
+  const historyRows = rows(history, "load the history");
+  const sentMessages = await timelineMessages(supabase, historyRows); // the engine's texts and emails of the deal's runs (EF20)
   // The vault belongs to the funding and credit-repair packs; see the contact page.
   const vault = isFundingPack(client.pack_key);
   // Tradelines live on the funding pack's business credit deals (Task 14)
@@ -409,7 +411,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
           </Section>
 
           <Section id="history" title="History">
-            <Timeline activities={rows(history, "load the history")} timeZone={client.timezone} stageNames={stageNames} />
+            <Timeline activities={historyRows} timeZone={client.timezone} stageNames={stageNames} messages={sentMessages} />
           </Section>
         </div>
       </div>

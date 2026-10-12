@@ -6,7 +6,7 @@ import { isStatusOnly } from "@/lib/automation/content";
 import { deliveryWords } from "@/lib/automation/describe";
 import { type AuthMode, mappingSchema, PRESETS } from "@/lib/automation/webhooks";
 import { googleReturnNotice } from "@/lib/connectors/google/spec";
-import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
+import { getClient, getClientPowers, getUserId, one, parseId, row, rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Connection settings" };
@@ -31,10 +31,12 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
   const clientId = parseId((await params).clientId);
   const returned = googleReturnNotice(await searchParams);
   const supabase = await createServerSupabase();
-  const [client, powers, links, connections, endpoints, settings, workflows] = await Promise.all([
+  const [client, powers, userId, links, connections, endpoints, settings, workflows] = await Promise.all([
     getClient(clientId),
     getClientPowers(clientId),
-    supabase.from("clients").select("booking_url, review_url").eq("id", clientId).maybeSingle(),
+    getUserId(),
+    // the agency's alert client (Task 21): its foreign key names the embed, alert_client_id being a second link between the two tables
+    supabase.from("clients").select("booking_url, review_url, agency_id, agencies!clients_agency_id_fkey(alert_client_id)").eq("id", clientId).maybeSingle(),
     supabase.from("connections").select("provider, status, last_error_code, scopes").eq("client_id", clientId),
     supabase
       .from("webhook_endpoints")
@@ -98,6 +100,11 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
     };
   });
   const business = row(links, "load the message links");
+  // the agency's owner chooses the client whose email sends the agency's daily "Workflow failing" alerts (Task 21)
+  const role = business
+    ? row(await supabase.from("agency_members").select("role").eq("agency_id", business.agency_id).eq("user_id", userId).maybeSingle(), "load your role")
+    : null;
+  const alerts = { chosen: one(business?.agencies)?.alert_client_id === clientId, owner: role?.role === "owner" };
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -106,7 +113,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
           {returned.text}
         </p>
       )}
-      <ConnectionsPanel facts={{ connections: rows(connections, "load the connections"), endpoints: endpointRows }} clientId={clientId} admin={admin} />
+      <ConnectionsPanel facts={{ connections: rows(connections, "load the connections"), endpoints: endpointRows }} clientId={clientId} admin={admin} alerts={alerts} />
 
       <section aria-labelledby="webhooks-title" className="card flex min-w-0 flex-col gap-3 p-5">
         <h2 id="webhooks-title" tabIndex={-1} className="section-title outline-none">Webhooks</h2>

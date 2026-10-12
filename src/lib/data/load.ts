@@ -90,3 +90,20 @@ export const getPackNames = cache(async () => {
   const supabase = await createServerSupabase();
   return supabase.from("packs").select("key, name").order("version", { ascending: false });
 });
+
+// The engine's messages the timeline's text and email activities point at ({"message_id": n}, engine Task 21, EF20), read with the
+// member's own row-level security: by id, for the timeline to show the subject or the first words and the status. A message retention
+// removed is simply not in the map (the timeline says so).
+export type TimelineMessage = { channel: string; subject: string | null; body: string | null; status: string };
+export async function timelineMessages(
+  supabase: Awaited<ReturnType<typeof createServerSupabase>>,
+  activities: { type: string; body: unknown }[],
+): Promise<Map<number, TimelineMessage>> {
+  const ids = activities.flatMap(({ type, body }) => {
+    const id = (type === "sms" || type === "email") && typeof body === "object" && body !== null ? (body as { message_id?: unknown }).message_id : undefined;
+    return typeof id === "number" ? [id] : [];
+  });
+  if (ids.length === 0) return new Map();
+  const found = rows(await supabase.from("messages").select("id, channel, subject, body, status").in("id", ids), "load the timeline's messages");
+  return new Map(found.map(({ id, ...message }) => [id, message]));
+}

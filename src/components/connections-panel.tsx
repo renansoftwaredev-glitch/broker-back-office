@@ -1,4 +1,4 @@
-import { GoogleConnect } from "@/components/google-connect";
+import { AlertClientForm, GoogleConnect } from "@/components/google-connect";
 import { CONNECTOR_CARDS, type ConnectorCard } from "@/lib/automation/catalog";
 import { allowedLine, INVALID_WORDS } from "@/lib/connectors/google/spec";
 
@@ -28,7 +28,28 @@ const connectionOf = (card: ConnectorCard, facts: Facts) => facts.connections.fi
 const ADD_A_WEBHOOK = "First: add one under Webhooks below. Nothing outside this app needs to happen.";
 const isWebhookCard = (card: ConnectorCard) => card.key === "webhooks_in" || card.key === "webhooks_out";
 
-export function ConnectionsPanel({ facts, clientId, admin }: { facts: Facts; clientId: number; admin: boolean }) {
+// `alerts` (Task 21): whether this client sends the agency's daily "Workflow failing" emails, and whether the member is the agency's owner
+// (the only one who can choose it). Nothing shows to anyone else while another client sends them.
+type Alerts = { chosen: boolean; owner: boolean };
+const ALERTS_WORDS = "Every day a workflow needs a person, its owners and admins get one email about it.";
+
+export function ConnectionsPanel({ facts, clientId, admin, alerts }: { facts: Facts; clientId: number; admin: boolean; alerts?: Alerts }) {
+  return (
+    <>
+      <ConnectionCards facts={facts} clientId={clientId} admin={admin} />
+      {alerts && (alerts.chosen || alerts.owner) && (
+        <section aria-labelledby="alerts-title" className="card flex min-w-0 flex-col gap-2 p-5">
+          <h2 id="alerts-title" className="section-title">Agency alerts</h2>
+          <p className="text-sm">{alerts.chosen ? "The agency's alert emails go out from this client's email." : ALERTS_WORDS}</p>
+          {alerts.chosen && <p className="meta">{ALERTS_WORDS}</p>}
+          {!alerts.chosen && <AlertClientForm clientId={clientId} />}
+        </section>
+      )}
+    </>
+  );
+}
+
+function ConnectionCards({ facts, clientId, admin }: { facts: Facts; clientId: number; admin: boolean }) {
   return (
     <ul aria-label="Connections" className="grid gap-4 sm:grid-cols-2">
       {CONNECTOR_CARDS.map((card) => {

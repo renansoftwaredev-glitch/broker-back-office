@@ -11,6 +11,8 @@ export type PlaceholderContext = {
   drafts: Record<string, string>; // an earlier ai_draft's output, by name
   event: Record<string, string>; // the values the trigger's event carried, copied into the run at start
   vars: Record<string, string>; // values earlier steps wrote (invoice.pay_link reads vars.pay_link)
+  // the run's contact's own public links (Task 21), made by the engine only when a text asks for them; the builder has none
+  links?: { review: string | null; unsubscribe: string | null };
 };
 
 export type Placeholder = { label: string; resolve(ctx: PlaceholderContext): string | null };
@@ -41,6 +43,9 @@ export const PLACEHOLDERS: Record<string, Placeholder> = {
   "contact.first_name": { label: "Contact first name", resolve: (ctx) => ctx.contact?.first_name ?? null },
   "appointment.when": { label: "Appointment date and time", resolve: (ctx) => (ctx.appointment ? when(ctx.appointment.starts_at, ctx.client.timezone) : null) },
   "invoice.pay_link": { label: "Invoice payment link", resolve: (ctx) => ctx.vars.pay_link ?? ctx.invoice?.hosted_url ?? null },
+  // Task 21: the review link that counts the click (a "Leave a review" goal), then goes on to the client's review page; it needs that page
+  "review.link": { label: "Tracked review link", resolve: (ctx) => (ctx.client.review_url ? (ctx.links?.review ?? null) : null) },
+  "unsubscribe.link": { label: "Unsubscribe link", resolve: (ctx) => ctx.links?.unsubscribe ?? null },
 };
 
 // Rendered but not offered to authors (EN42): members have no display names yet, so {{owner.name}} would always be empty. Publishing

@@ -2,7 +2,8 @@
 // database, and fake senders that record what they would have sent. Never import from app code.
 import { randomUUID } from "node:crypto";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
-import { type EmailSender, type EngineDeps, runEngine, type SmsSender } from "@/lib/automation/run";
+import { type EngineDeps, runEngine, type SmsSender } from "@/lib/automation/run";
+import type { EmailSender } from "@/lib/connectors/email";
 import type { Json } from "@/lib/database.types";
 import { type Fixture, localAdmin, ok } from "./db";
 

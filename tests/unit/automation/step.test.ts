@@ -1,6 +1,6 @@
 // runStep against a stub database: the paths the integration tests cannot reach without switching a guard off (a gate error twice,
 // a deadlock, the ladder's end), and the order of the calls a step makes.
-import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
 
 vi.mock("server-only", () => ({}));
@@ -958,5 +958,163 @@ describe("other workflows and calculations", () => {
     expect(db.call("engine_apply")).toMatchObject({ p_effect: { kind: "field_set", object: "contact", key: "balance", value: 17_500, expect: 12_500 } });
     expect(db.names()).toEqual(["engine_apply", "engine_hold"]);
     expect(db.call("engine_hold")).toMatchObject({ p_reason: "TRANSIENT", p_attempt: 1 });
+  });
+});
+
+// ---------------------------------------------------------------- email through the client's sender, links and staff notices (Task 21)
+
+describe("email, links and staff notices (Task 21)", () => {
+  const SECRET = "unit-step-link-secret-0123456789-abcdef";
+  const APP = "https://app.example.test";
+  const marketing = (id: string, body = "Spring offer: 20% off."): WorkflowNode => ({ id, type: "action", kind: "send_email", params: { subject: "Spring", body }, purpose: "marketing" });
+  const notice = (to: unknown = "owners_and_admins"): WorkflowNode => ({ id: "n_note0001", type: "action", kind: "internal_notice", params: { to } });
+  const sent = () => email.send.mock.calls.map((c) => (c as unknown as [Record<string, unknown>])[0]);
+  const withUpsert = (db: ReturnType<typeof stub>, answer: () => { error: { code: string } | null }) => {
+    const upserts: { table: string; row: Record<string, unknown> }[] = [];
+    (db.db as unknown as { upsert: unknown }).upsert = async (table: string, row: Record<string, unknown>) => {
+      upserts.push({ table, row });
+      return answer();
+    };
+    return upserts;
+  };
+  const reset = () => {
+    email.send.mockReset();
+    email.send.mockImplementation(async () => ({ providerId: "p-1" }));
+  };
+
+  beforeEach(() => {
+    vi.stubEnv("LINK_TOKEN_SECRET", SECRET);
+    vi.stubEnv("APP_URL", APP);
+    reset();
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  test("a marketing email carries the one-click unsubscribe headers and the footer line; a transactional one neither", async () => {
+    const db = stub();
+    await runStep(context(db.db, [marketing("n_mail0001"), after]));
+    const [out] = sent();
+    const link = /Unsubscribe: (\S+)$/.exec(String(out!.body))![1]!;
+    expect(link).toMatch(new RegExp(`^${APP}/u/[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{43}$`));
+    expect(out).toMatchObject({ clientId: 3, to: "ana@example.test", subject: "Spring", body: `Spring offer: 20% off.\n\nUnsubscribe: ${link}` });
+    expect(out!.headers).toEqual({ "List-Unsubscribe": `<${link}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" });
+    // the text engine_begin stores (its trigger keeps [unsubscribe link], EN95) is the one sent
+    expect(db.call("engine_begin")).toMatchObject({ p_send: { purpose: "marketing", body: `Spring offer: 20% off.\n\nUnsubscribe: ${link}` } });
+
+    reset();
+    await runStep(context(stub().db, [mail("n_mail0001"), after]));
+    expect(sent()[0]!.headers).toBeUndefined();
+    expect(sent()[0]!.body).toBe("Thanks, Ana.");
+  });
+
+  test("{{review.link}} is the tracked /r/ link (it needs the client's review link) and {{unsubscribe.link}} the /u/ one", async () => {
+    const db = stub();
+    const ctx = context(db.db, [mail("n_mail0001", "Review us: {{review.link}} or stop: {{unsubscribe.link}}"), after]);
+    await runStep({ ...ctx, client: { ...ctx.client, reviewUrl: "https://g.page/r/example" } });
+    expect(String(sent()[0]!.body)).toMatch(new RegExp(`^Review us: ${APP}/r/[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{43} or stop: ${APP}/u/[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{43}$`));
+
+    reset();
+    const none = stub();
+    await runStep(context(none.db, [mail("n_mail0001", "Review us: {{review.link}}"), after]));
+    expect(sent()).toEqual([]);
+    expect(none.lines.map((l) => [l.reason_code, l.detail])).toEqual([["MISSING_VALUE", { key: "review.link" }]]);
+  });
+
+  test("without APP_URL or the link secret, a link fails the step closed: APP_URL_MISSING, LINK_SECRET_MISSING", async () => {
+    for (const [name, code] of [["APP_URL", "APP_URL_MISSING"], ["LINK_TOKEN_SECRET", "LINK_SECRET_MISSING"]] as const) {
+      reset();
+      vi.stubEnv(name, "");
+      const db = stub();
+      await runStep(context(db.db, [marketing("n_mail0001"), after]));
+      expect(sent(), code).toEqual([]);
+      expect(db.names(), code).not.toContain("engine_begin");
+      expect(db.lines.map((l) => l.reason_code), code).toEqual([code]);
+      vi.stubEnv("APP_URL", APP);
+      vi.stubEnv("LINK_TOKEN_SECRET", SECRET);
+    }
+  });
+
+  test("with no sender handed in, the client's settings choose it: Gmail reads the client's Google connection, another sender is missing", async () => {
+    const gmail = stub();
+    await runStep({ ...context(gmail.db, [mail("n_mail0001"), after]), providers: {} });
+    // no Google connection row: Gmail waits for the owner (auth), held for the Google connection
+    expect(gmail.call("engine_hold")).toMatchObject({ p_reason: "CONNECTION_INVALID", p_detail: { provider: "google", code: "GOOGLE_NOT_CONNECTED" } });
+
+    const other = stub();
+    const ctx = context(other.db, [mail("n_mail0001"), after]);
+    await runStep({ ...ctx, providers: {}, client: { ...ctx.client, settings: { ...settings, email_provider: "microsoft" } } });
+    expect(other.names()).not.toContain("engine_begin");
+    expect(other.lines.map((l) => l.reason_code)).toEqual(["CONNECTION_MISSING"]);
+  });
+
+  test("Gmail's daily limit holds the step until the next day in the client's zone, on the bounded ladder", async () => {
+    email.send.mockImplementation(() => Promise.reject(new ProviderError("GMAIL_DAILY_LIMIT", 429, true, null)));
+    const db = stub();
+    await runStep(context(db.db, [mail("n_mail0001"), after])); // 15:00 UTC is 10:00 in Chicago: the next day starts at 05:00 UTC
+    expect(db.call("engine_hold")).toMatchObject({ p_reason: "GMAIL_DAILY_LIMIT", p_attempt: 1, p_until: "2026-10-13T05:00:00.000Z", p_detail: { code: "GMAIL_DAILY_LIMIT" } });
+    const last = stub();
+    await runStep(context(last.db, [mail("n_mail0001"), after], { attempt: 6 }));
+    expect(last.call("engine_stop")).toMatchObject({ p_status: "failed", p_reason: "RATE_LIMIT", p_detail: { code: "GMAIL_DAILY_LIMIT" } });
+  });
+
+  test("a staff notice makes its task, then emails the members engine_begin checked, with no gate", async () => {
+    const db = stub(
+      {
+        engine_owners_and_admins: () => ({ data: ["11111111-1111-1111-1111-111111111111", "55555555-5555-5555-5555-555555555555"] }),
+        engine_begin: () => ({ data: { go: true, step_run_id: 7, message_id: 70, first_sms: false, to: ["d@example.test", "m@example.test"] } }),
+      },
+      null,
+      null,
+      { workflows: () => ({ data: { name: "New leads" } }) },
+    );
+    const upserts = withUpsert(db, () => ({ error: null }));
+    await runStep(context(db.db, [notice(), after]));
+    const begun = db.call("engine_begin")!.p_send as Record<string, unknown>;
+    expect(begun).toMatchObject({ channel: "email", purpose: "internal", to_user_ids: ["11111111-1111-1111-1111-111111111111", "55555555-5555-5555-5555-555555555555"] });
+    expect(begun.subject).toBe('Notice from the workflow "New leads"');
+    expect(begun.body).toBe(`The workflow "New leads" for Northside asks the team to follow up. A task was added for it.\n\nOpen it: ${APP}/clients/3/contacts/21\n`);
+    expect(upserts).toEqual([
+      { table: "tasks", row: { contact_id: 21, opportunity_id: null, title: 'Follow up: the workflow "New leads" asked the team', due_at: iso(NOW), assignee_user_id: null, engine_key: "notice:11:n_note0001:4" } },
+    ]);
+    expect(sent()).toEqual([
+      { clientId: 3, to: "d@example.test", subject: begun.subject, body: begun.body },
+      { clientId: 3, to: "m@example.test", subject: begun.subject, body: begun.body },
+    ]);
+    expect(db.call("engine_finish")).toMatchObject({ p_status: "done", p_provider_ref: "p-1", p_next: { node_id: "n_after001" } });
+    expect(db.names()).not.toContain("engine_hold");
+  });
+
+  test("a notice to one person assigns the task to them; with no email sender it is the task alone", async () => {
+    const db = stub({}, null, null, { workflows: () => ({ data: { name: "New leads" } }) });
+    const upserts = withUpsert(db, () => ({ error: null }));
+    const ctx = context(db.db, [notice({ user_id: "55555555-5555-5555-5555-555555555555" }), after]);
+    await runStep({ ...ctx, providers: {}, client: { ...ctx.client, settings: { ...settings, email_provider: null } } });
+    expect(db.call("engine_begin")).toMatchObject({ p_send: null });
+    expect(upserts[0]!.row).toMatchObject({ assignee_user_id: "55555555-5555-5555-5555-555555555555" });
+    expect(sent()).toEqual([]);
+    expect(db.call("engine_finish")).toMatchObject({ p_status: "done" });
+  });
+
+  test("at most once (carry 2): a database error before any email left retries; one after an email left is unknown, never sent again", async () => {
+    const answers = {
+      engine_owners_and_admins: () => ({ data: ["11111111-1111-1111-1111-111111111111"] }),
+      engine_begin: () => ({ data: { go: true, step_run_id: 7, message_id: 70, first_sms: false, to: ["d@example.test", "m@example.test"] } }),
+    };
+    const records = { workflows: () => ({ data: { name: "New leads" } }) };
+    const before = stub(answers, null, null, records);
+    withUpsert(before, () => ({ error: { code: "40001" } }));
+    await runStep(context(before.db, [notice(), after]));
+    expect(sent()).toEqual([]);
+    expect(before.call("engine_hold")).toMatchObject({ p_reason: "TRANSIENT", p_attempt: 1, p_detail: { code: "DB_40001" }, p_release: true });
+
+    for (const failure of [new DbError("record the second email", "40001"), new ProviderError("GMAIL_UNREACHABLE", null, false, null)]) {
+      reset();
+      email.send.mockImplementationOnce(async () => ({ providerId: "p-1" })).mockImplementationOnce(() => Promise.reject(failure));
+      const afterSend = stub(answers, null, null, records);
+      withUpsert(afterSend, () => ({ error: null }));
+      await runStep(context(afterSend.db, [notice(), after]));
+      expect(sent()).toHaveLength(2);
+      expect(afterSend.call("engine_finish")).toMatchObject({ p_status: "unknown", p_next: { node_id: "n_after001" } });
+      expect(afterSend.names()).not.toContain("engine_hold");
+    }
   });
 });

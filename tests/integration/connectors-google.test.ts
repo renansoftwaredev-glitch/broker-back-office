@@ -148,8 +148,11 @@ test("the callback stores the refresh token in Vault and marks the connection co
   expect(await vaultOf(c)).toBe(google.refreshTokens.at(-1));
   expect(fx.oauthStates(owner.id)).toBe(0); // the state is spent
   expect(google.tokenRequests.at(-1)).toMatchObject({ grant_type: "authorization_code", redirect_uri: `${APP}/api/oauth/google/callback`, client_id: CLIENT_ID, client_secret: "<secret>" });
-  const audit = ok(await admin.from("audit_log").select("action, after, actor_user_id").eq("client_id", c).order("id", { ascending: false }).limit(1).single(), "read the audit");
-  expect(audit).toEqual({ action: "connection.connected", after: { provider: "google" }, actor_user_id: owner.id });
+  const audit = ok(await admin.from("audit_log").select("action, after, actor_user_id").eq("client_id", c).order("id"), "read the audit");
+  // Task 21: with Gmail allowed and no email sender chosen, Gmail became the client's sender (a settings row the system wrote)
+  expect(audit.map((a) => [a.action, a.actor_user_id])).toEqual([["client.created", null], ["connection.connected", owner.id], ["settings.messaging_settings.insert", null]]);
+  expect(audit.find((a) => a.action === "connection.connected")).toEqual({ action: "connection.connected", after: { provider: "google" }, actor_user_id: owner.id });
+  expect(audit.find((a) => a.action === "settings.messaging_settings.insert")!.after).toMatchObject({ email_provider: "gmail" });
 
   // a step's access token comes from that refresh token, exchanged with Google's token endpoint
   expect(await googleAccessToken(scopedDb(admin, c))).toBe(google.accessTokens.at(-1));

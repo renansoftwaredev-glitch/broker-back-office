@@ -167,6 +167,22 @@ export async function seedImportedContact(clientId: number): Promise<number> {
   return row.contact_id;
 }
 
+// A contact with an email address and marketing email consent, for the unsubscribe link (engine Task 21). Returns its id.
+export async function seedEmailContact(clientId: number): Promise<number> {
+  const admin = adminClient();
+  const contact = must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Lin", email: "lin.public-links@example.com" }).select("id").single(), "make a contact");
+  must(
+    await admin.from("consents").insert({ client_id: clientId, contact_id: contact.id, channel: "email", purpose: "marketing", status: "granted", source: "form", captured_at: new Date(Date.now() - 60_000).toISOString() }).select("id"),
+    "record consent",
+  );
+  return contact.id;
+}
+
+// The contact's revoked email marketing consents, oldest first.
+export async function emailMarketingRevokes(contactId: number): Promise<{ status: string; source: string | null }[]> {
+  return must(await adminClient().from("consents").select("status, source").eq("contact_id", contactId).eq("channel", "email").eq("purpose", "marketing").eq("status", "revoked").order("id"), "read the consents");
+}
+
 // One contact made by an import (so the dashboard does not count it as a new lead) with a long unbroken email and source, to see whether the
 // contacts table copes with text that has no place to wrap. Returns its id.
 export async function seedLongContact(clientId: number, email: string, source: string): Promise<number> {

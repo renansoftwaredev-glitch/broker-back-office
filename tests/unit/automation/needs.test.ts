@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "@/lib/automation/definition";
-import { connectionProviders, EMAIL_SENDERS_BUILT, emailSenderWait, neededConnectors, type NeedsStatus, placeholderGaps, senderName, workflowNeeds } from "@/lib/automation/needs";
+import { connectionProviders, EMAIL_SENDERS_BUILT, emailReady, emailSenderWait, neededConnectors, type NeedsStatus, placeholderGaps, senderName, workflowNeeds } from "@/lib/automation/needs";
 import type { PlaceholderContext } from "@/lib/automation/placeholders";
 
 const manual: WorkflowTrigger = { id: "t_manual01", kind: "manual", params: {} };
@@ -34,15 +34,16 @@ test("a workflow with an email step and no email provider needs Google", () => {
   expect(workflowNeeds(def([email("Thanks for asking")]), { ...ready, email: false })).toEqual(["Connect Google to send email"]);
 });
 
-test("with Google connected but no Gmail sender built yet, an email step is not Ready and the list says so plainly (M1 ruling)", () => {
+test("with Google connected, Gmail sends (Task 21); a sender not built yet still says so plainly (M1 ruling)", () => {
   const mail = def([email("Thanks for asking")]);
-  const googleOn = { ...ready, email: false, sending: gmail, connected: new Set(["google"]) };
-  expect(workflowNeeds(mail, googleOn)).toEqual(["Sending email through Gmail arrives with a later update"]);
-  expect(emailSenderWait(gmail, new Set(["google"]))).toBe("Sending email through Gmail arrives with a later update");
+  expect(EMAIL_SENDERS_BUILT.has("gmail")).toBe(true);
+  expect(emailReady(gmail, new Set(["google"]))).toBe(true);
+  expect(emailSenderWait(gmail, new Set(["google"]))).toBeNull();
+  const microsoftOn = { ...ready, email: false, sending: { email_provider: "microsoft", sms_provider: "twilio" }, connected: new Set(["microsoft"]) };
+  expect(workflowNeeds(mail, microsoftOn)).toEqual(["Sending email through Microsoft arrives with a later update"]);
   // not connected: connecting comes first, as before (EN55)
-  expect(workflowNeeds(mail, { ...googleOn, connected: new Set() })).toEqual(["Connect Google to send email"]);
+  expect(workflowNeeds(mail, { ...ready, email: false, sending: gmail, connected: new Set() })).toEqual(["Connect Google to send email"]);
   expect(emailSenderWait(gmail, new Set())).toBeNull();
-  expect(EMAIL_SENDERS_BUILT.has("gmail")).toBe(false); // Task 21 adds it with the sender
 });
 
 test("needs name the provider the sending settings point at (EN55)", () => {
@@ -110,4 +111,9 @@ test("the providers an installed template's version records are the ones apply_p
   expect(connectionProviders(["webhooks", "email_provider"], { email_provider: "microsoft", sms_provider: "telnyx" })).toEqual(["microsoft"]);
   expect(connectionProviders(["sms_provider", "email_provider"], { email_provider: "microsoft", sms_provider: "telnyx" })).toEqual(["microsoft", "telnyx"]);
   expect(connectionProviders(["payment_provider", "calendar_provider", "esign_provider", "core"], null)).toEqual([]);
+});
+
+test("the tracked review link (Task 21) needs the client's review link", () => {
+  expect(placeholderGaps(def([email("Tell us: {{review.link}}")]), { ...ctx, client: { ...ctx.client, review_url: null } })).toEqual(["business.review_link"]);
+  expect(placeholderGaps(def([email("Tell us: {{review.link}}")]), { ...ctx, client: { ...ctx.client, review_url: "https://g.page/r/x" } })).toEqual([]);
 });

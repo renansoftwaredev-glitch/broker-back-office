@@ -287,11 +287,11 @@ test("a test run of a draft that does not read strictly says what to fix and cal
   expect(await runWorkflowTest({ id: 5, contact_id: 999 })).toEqual({ ok: false, error: "Contact not found." });
 });
 
-test("with Google connected and Gmail chosen, a test run's email stops where the engine's would: no sender is built yet (M1 ruling)", async () => {
+test("with Google connected and Gmail chosen, a test run's email goes on to the gate, as the engine's does (Task 21 built the Gmail sender)", async () => {
   testRunReads(draftOf([email("transactional")]), { demo: false });
   const result = await runWorkflowTest({ id: 5, contact_id: 31 });
-  expect(result.ok && result.data.steps[0]).toMatchObject({ kind: "step_failed", reason: "CONNECTION_MISSING" });
-  expect(fake.all("rpc.send_gate_preview")).toEqual([]);
+  expect(result.ok && result.data.steps[0]).not.toMatchObject({ reason: "CONNECTION_MISSING" });
+  expect(fake.all("rpc.send_gate_preview")).toHaveLength(1);
 });
 
 test("an email to a contact with no address is blocked in the test, as engine_begin blocks it", async () => {

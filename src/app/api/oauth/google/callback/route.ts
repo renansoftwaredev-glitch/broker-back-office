@@ -16,8 +16,9 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 //   4. at least one scope that was asked for, granted (Google lets the person untick them) → else ?error=scopes;
 //   5. with the service role, for that client only (scopedDb; ruling 53: the OAuth callbacks): the connection row first, holding the
 //      secret's name (a new row is 'pending'), so a secret is never stored without a row whose delete removes it (fix round 1, M2); then
-//      the refresh token into Vault as conn_google_<client id>; then the row marked connected with the scopes granted and the member; then
-//      the runs held for Google woken (engine_connection_restored);
+//      the refresh token into Vault as conn_google_<client id>; then the row marked connected with the scopes granted, the member and the
+//      Google account's address (account_ref: the From of every Gmail send, EN96; never logged); with Gmail allowed and no email sender
+//      chosen yet, Gmail becomes the client's email sender (Task 21); then the runs held for Google woken (engine_connection_restored);
 //   6. back to the client's Connections page with ?connected=google ("Google connected").
 // Every answer is a 303 to the app's own page with no-store. No token, code or secret reaches a log, an error or an address (carry 4):
 // logs carry a code and the client id.
@@ -56,7 +57,7 @@ export async function GET(request: NextRequest) {
   if (!code) return back(request, clientId, "error=google");
 
   // 3. the refresh token
-  let exchanged: { refreshToken: string; scopes: string[] };
+  let exchanged: { refreshToken: string; scopes: string[]; email: string | null };
   try {
     exchanged = await exchangeGoogleCode(code, googleRedirectUri());
   } catch (error) {
@@ -83,12 +84,19 @@ export async function GET(request: NextRequest) {
     .update("connections", {
       status: "connected",
       scopes,
+      account_ref: exchanged.email,
       last_error_code: null,
       connected_by: auth.user.id, // the audit trigger's actor (connection.connected)
       next_poll_at: firstPollAt(PROVIDER, Date.now()),
     })
     .eq("provider", PROVIDER);
   if (saved.error) return failed(request, clientId, saved.error.code);
+  if (scopes.includes(GOOGLE_SCOPES.gmail)) {
+    // a new settings row, or the email sender of one that has none; an owner's own choice is never changed
+    const chosen = await db.upsert("messaging_settings", { email_provider: "gmail" }, { onConflict: "client_id", ignoreDuplicates: true });
+    const unset = chosen.error ? chosen : await db.update("messaging_settings", { email_provider: "gmail" }).is("email_provider", null);
+    if (unset.error) console.error("google callback: email sender not chosen", { code: `DB_${unset.error.code}`, clientId }); // the owner can choose it
+  }
   const woken = await db.rpc("engine_connection_restored", { p_provider: PROVIDER });
   if (woken.error) console.error("google callback: held runs not woken", { code: `DB_${woken.error.code}`, clientId }); // they go on when their hold ends
 
