@@ -174,9 +174,10 @@ test("a document link of a client in Deleted is a dead link until the client is 
   expect(await resolveDocumentLink(admin, token)).toMatchObject({ clientId: c.id });
 });
 
-// Merge of main 4 (engine Task 21's links against EN100): the unsubscribe and review links of a client in Deleted answer as an unknown
-// link (the same 404 words) and record nothing; after the Restore they work again.
-test("the unsubscribe and review links of a client in Deleted are dead links until the client is restored", async () => {
+// Merge of main 4 (engine Task 21's links against EN100) and ruling EN109: the review link of a client in Deleted answers as an unknown
+// link (the same 404 words) and records no click; the unsubscribe link keeps working (an opt-out is always honoured): its page shows and
+// its POST records the revoked email marketing consent exactly as for any client. After the Restore the review link works again.
+test("a client in Deleted: the review link is dead until the Restore, the unsubscribe link still records the opt-out (EN109)", async () => {
   vi.stubEnv("LINK_TOKEN_SECRET", "integration-client-trash-link-secret-0123");
   try {
     const c = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: "Trash mail", review_url: "https://g.page/r/trash-review" }).select("id").single(), "make a client");
@@ -184,24 +185,27 @@ test("the unsubscribe and review links of a client in Deleted are dead links unt
     const u = linkToken("u", { c: c.id, k: contact.id });
     const r = linkToken("r", { c: c.id, k: contact.id });
     const args = (token: string) => ({ params: Promise.resolve({ token }) });
-    const answers = async () => {
-      const page = await unsubscribeGet(new Request(`http://localhost/u/${u}`), args(u));
-      const post = await unsubscribePost(new Request(`http://localhost/u/${u}`, { method: "POST" }), args(u));
-      const review = await reviewGet(new Request(`http://localhost/r/${r}`), args(r));
-      return [page.status, await page.text(), post.status, await post.text(), review.status, await review.text(), review.headers.get("location")];
+    const review = async () => {
+      const answer = await reviewGet(new Request(`http://localhost/r/${r}`), args(r));
+      return [answer.status, await answer.text(), answer.headers.get("location")];
     };
-    const recorded = async () => ({
-      consents: ok(await admin.from("consents").select("id").eq("contact_id", contact.id), "read consents").length,
-      clicks: fx.pendingEvents(),
-    });
+    const consents = async () =>
+      ok(await admin.from("consents").select("channel, purpose, status, source").eq("contact_id", contact.id), "read consents");
     await remove(c.id, "Trash mail"); // sets aside the contact's queued contact.created, so the count is taken after it
-    const before = await recorded();
-    const dead = "This link is no longer active.";
-    expect(await answers()).toEqual([404, dead, 404, dead, 404, dead, null]);
-    expect(await recorded()).toEqual(before);
+    const clicks = fx.pendingEvents();
+    expect(await review()).toEqual([404, "This link is no longer active.", null]);
+    expect(fx.pendingEvents()).toBe(clicks); // no click recorded
+
+    const page = await unsubscribeGet(new Request(`http://localhost/u/${u}`), args(u));
+    expect([page.status, (await page.text()).includes("Stop marketing email from Trash mail?")]).toEqual([200, true]);
+    expect(await consents()).toEqual([]); // a GET changes nothing
+    const post = await unsubscribePost(new Request(`http://localhost/u/${u}`, { method: "POST" }), args(u));
+    expect([post.status, (await post.text()).includes("You are unsubscribed.")]).toEqual([200, true]);
+    expect(await consents()).toEqual([{ channel: "email", purpose: "marketing", status: "revoked", source: "unsubscribe_link" }]);
+
     await restore(c.id);
-    const [pageStatus, , postStatus, postText, reviewStatus, , location] = await answers();
-    expect([pageStatus, postStatus, String(postText).includes("You are unsubscribed."), reviewStatus, location]).toEqual([200, 200, true, 302, "https://g.page/r/trash-review"]);
+    expect(await review()).toEqual([302, "", "https://g.page/r/trash-review"]);
+    expect(await consents()).toHaveLength(1); // the opt-out stays after the Restore
   } finally {
     vi.unstubAllEnvs();
   }
