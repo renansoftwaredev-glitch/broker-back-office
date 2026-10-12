@@ -52,6 +52,7 @@ test("resolveDocumentLink returns null for a malformed, wrong, expired or turned
   const { filters } = fake.one("document_links.select");
   expect(filters).toContainEqual(["eq", "token_hash", tokenHash(TOKEN)]);
   expect(filters).toContainEqual(["is", "revoked_at", null]);
+  expect(filters).toContainEqual(["is", "clients.deleted_at", null]); // EN100: a link of a client in Deleted is a dead link
   const expiry = filters.find(([name, column]) => name === "gt" && column === "expires_at");
   expect(Date.parse(String(expiry?.[2]))).toBeGreaterThanOrEqual(before - 1000);
   expect(JSON.stringify(filters)).not.toContain(TOKEN); // only the hash is sent

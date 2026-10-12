@@ -82,7 +82,13 @@ export const getClientPowers = cache(async (clientId: number): Promise<{ admin: 
 // without a query of its own; see toSidebarClients and showDemoBadge in src/lib/shell.ts.
 export const getClients = cache(async () => {
   const supabase = await createServerSupabase();
-  return supabase.from("clients").select("id, name, timezone, pack_key, pack_version, status, agencies!clients_agency_id_fkey(is_demo)").order("name");
+  return supabase.from("clients").select("id, agency_id, name, timezone, pack_key, pack_version, status, agencies!clients_agency_id_fkey(is_demo)").order("name");
+});
+
+// The Deleted list of All clients (ruling EN100): the clients in Deleted of the agencies the user owns, newest first; none for anyone else.
+export const getDeletedClients = cache(async () => {
+  const supabase = await createServerSupabase();
+  return supabase.rpc("deleted_clients");
 });
 
 // Pack names for the sidebar, newest version first (so the first name seen for a key is the current one).

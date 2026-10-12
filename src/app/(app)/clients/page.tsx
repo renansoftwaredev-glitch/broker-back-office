@@ -1,18 +1,27 @@
-import { Building2 } from "lucide-react";
 import Link from "next/link";
 import { AppLink } from "@/components/app-link";
-import { EmptyState } from "@/components/empty-state";
-import { StatusBadge } from "@/components/status-badge";
+import { ClientList } from "@/components/client-list";
 import { buttonVariants } from "@/components/ui/button";
-import { canManageBilling, getClients, getMemberRoles, rows } from "@/lib/data/load";
+import type { DeletedClient } from "@/lib/clients/trash";
+import { canManageBilling, getClients, getDeletedClients, getMemberRoles, param, rows } from "@/lib/data/load";
 
 export const metadata = { title: "Clients" };
 
-export default async function ClientsPage() {
-  const [result, roles] = await Promise.all([getClients(), getMemberRoles()]);
+// Every client the user reaches. Owners and admins create clients; staff see only the clients assigned to them (spec §8.1).
+// Ruling EN100: owners delete a client of their agency from its row, and see a Deleted view (?status=deleted) with Restore. Admins and
+// staff see neither; the address alone shows them the list.
+export default async function ClientsPage({ searchParams }: PageProps<"/clients">) {
+  const [result, roles, asked] = await Promise.all([getClients(), getMemberRoles(), searchParams]);
   const clients = rows(result, "load the clients");
-  // Staff (owner or admin of no agency) cannot create clients, and see only the clients assigned to them (spec §8.1).
   const admin = canManageBilling(roles);
+  const owned = new Set(roles.filter((member) => member.role === "owner").map((member) => member.agency_id));
+  const deletedView = owned.size > 0 && param(asked.status) === "deleted";
+  // The generated type calls every column non-null; pack and kept_reason are null where they do not apply (DeletedClient).
+  const deleted = deletedView ? (rows(await getDeletedClients(), "load the deleted clients") as DeletedClient[]) : [];
+  const views: [string, string, boolean][] = [
+    ["/clients", "All", !deletedView],
+    ["/clients?status=deleted", "Deleted", deletedView],
+  ];
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -23,41 +32,28 @@ export default async function ClientsPage() {
           </Link>
         )}
       </div>
-      {clients.length === 0 ? (
-        admin ? (
-          <EmptyState icon={Building2} title="No clients yet">Create the first one to start adding contacts and deals.</EmptyState>
-        ) : (
-          <EmptyState icon={Building2} title="No clients are assigned to you yet">Ask an owner or admin.</EmptyState>
-        )
-      ) : (
-        // A short list that scrolls inside its card when a narrow window is too small for the columns.
-        <div className="card overflow-x-auto">
-          <table className="data-table">
-            <caption className="sr-only">Clients</caption>
-            <thead>
-              <tr>
-                {["Name", "Time zone", "Pack", "Status"].map((heading) => (
-                  <th key={heading} scope="col">
-                    {heading}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {clients.map((client) => (
-                <tr key={client.id}>
-                  <th scope="row">
-                    <AppLink href={`/clients/${client.id}`} className="font-medium">{client.name}</AppLink>
-                  </th>
-                  <td>{client.timezone}</td>
-                  <td>{client.pack_key ? `${client.pack_key} v${client.pack_version}` : "None"}</td>
-                  <td><StatusBadge status={client.status} /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {owned.size > 0 && (
+        <nav aria-label="Client views" className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
+          {views.map(([href, words, current]) => (
+            <AppLink key={words} href={href} aria-current={current ? "page" : undefined} className={current ? "font-semibold no-underline" : ""}>
+              {words}
+            </AppLink>
+          ))}
+        </nav>
       )}
+      <ClientList
+        view={deletedView ? "deleted" : "all"}
+        admin={admin}
+        clients={clients.map((client) => ({
+          id: client.id,
+          name: client.name,
+          timezone: client.timezone,
+          pack: client.pack_key ? `${client.pack_key} v${client.pack_version}` : "None",
+          status: client.status,
+          deletable: owned.has(client.agency_id),
+        }))}
+        deleted={deleted}
+      />
     </div>
   );
 }

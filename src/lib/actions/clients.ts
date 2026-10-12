@@ -5,7 +5,7 @@ import { z } from "zod";
 import { HELD_PACKS, isInternalPack } from "@/lib/packs/schema";
 import { PLAN_KEYS, type PlanKey } from "@/lib/proposals/offer";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { planSetArgs, type Supabase, timeZone } from "./common";
+import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, planSetArgs, recordId, type Supabase, timeZone } from "./common";
 import type { ActionResult } from "./result";
 
 const createClientSchema = z.object({
@@ -99,4 +99,41 @@ export async function createClientWithPack(
   // The sidebar's client list is read in the (app) layout, which a client-side navigation does not render again.
   revalidatePath("/", "layout");
   return { ok: true, data: { clientId, planSet, outcome: internal ? "own" : "plan" } };
+}
+
+// ---------------------------------------------------------------- delete and restore (ruling EN100)
+
+const OWNER_ONLY = "Only an owner can delete or restore a client.";
+const clientIdField = recordId("Choose a client");
+
+// CR007 here means "not an owner of the client's agency" (client_delete and client_restore are for owners only), not the shared
+// "owners and admins" sentence; CR036 is the typed name, said on its field.
+function trashFailure(error: { code?: string; message?: string }, what: string) {
+  if (error.code === "CR007") return fail(OWNER_ONLY);
+  if (error.code === "CR036") return invalid({ name: CODE_MESSAGES.CR036! });
+  return dbFailure(error, what);
+}
+
+// An owner of the client's agency deletes it by typing its name (the database checks both, then MFA). It leaves every list at once and
+// waits in Deleted for 30 days, then the nightly purge removes it for good.
+export async function deleteClient(input: { id: number; name: string }): Promise<ActionResult<null>> {
+  return attempt(async () => {
+    const schema = z.object({ id: clientIdField, name: z.string().trim().min(1, "Type the client's name").max(200, "Type the client's name") });
+    const { data, supabase } = await begin(schema, input);
+    const { error } = await supabase.rpc("client_delete", { p_client_id: data.id, p_name: data.name });
+    if (error) throw trashFailure(error, "delete the client");
+    revalidatePath("/", "layout"); // the sidebar's client list
+    return { ok: true, data: null };
+  });
+}
+
+// An owner brings a client back from Deleted, with the status it had and everything in it.
+export async function restoreClient(input: { id: number }): Promise<ActionResult<null>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(z.object({ id: clientIdField }), input);
+    const { error } = await supabase.rpc("client_restore", { p_client_id: data.id });
+    if (error) throw trashFailure(error, "restore the client");
+    revalidatePath("/", "layout");
+    return { ok: true, data: null };
+  });
 }

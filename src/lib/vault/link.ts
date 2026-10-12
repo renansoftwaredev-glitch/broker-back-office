@@ -32,6 +32,7 @@ export async function resolveDocumentLink(admin: SupabaseClient<Database>, token
     .select("id, client_id, contact_id, opportunity_id, clients!inner(name, timezone)")
     .eq("token_hash", tokenHash(token))
     .is("revoked_at", null)
+    .is("clients.deleted_at", null) // EN100: a link of a client in Deleted is as dead as an unknown one (the inner join drops the row)
     .gt("expires_at", new Date().toISOString())
     .maybeSingle();
   if (error) throw failure("read a document link", error.code);

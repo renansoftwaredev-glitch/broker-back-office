@@ -8,7 +8,7 @@ import { AUDIT_LABELS, auditLabel, SETTINGS_ACTION } from "@/lib/audit/labels";
 // plan.ai_tier_set), client_internal_set (plan.internal_set) and the launch backfill (plan.assigned, written with no actor).
 const CODES = [
   "member.invited", "member.role_changed", "member.assignments_changed", "member.removed", "ghl.connection_saved",
-  "client.created", "client.updated", "client.deleted",
+  "client.created", "client.updated", "client.deleted", "client.delete", "client.restore",
   ...["field_definitions", "pipelines", "pipeline_stages", "locations", "client_billing", "client_closed_days", "messaging_settings"].flatMap((table) =>
     ["insert", "update", "delete"].map((op) => `settings.${table}.${op}`),
   ),
@@ -74,6 +74,10 @@ test("every action code the database writes has a label in words, and no label i
   expect(auditLabel("webhook.deleted")).toBe("Deleted a webhook");
   expect(auditLabel("settings.client_closed_days.insert")).toBe("Added a closed day");
   expect(auditLabel("settings.messaging_settings.update")).toBe("Changed the sending rules");
+  // Delete client (EN100): an owner moves a client to Deleted and back; the nightly purge (or no one else, EN101) removes one for good
+  expect(auditLabel("client.delete")).toBe("Moved a client to Deleted");
+  expect(auditLabel("client.restore")).toBe("Restored a client from Deleted");
+  expect(auditLabel("client.deleted")).toBe("Removed a client for good");
 });
 
 test("plan actions read in words", () => {
@@ -86,7 +90,7 @@ test("plan actions read in words", () => {
 
 test("a code without a label shows as itself, and the Settings area is settings, client, ghl and connection", () => {
   expect(auditLabel("grant.created")).toBe("grant.created");
-  expect(CODES.filter((code) => SETTINGS_ACTION.test(code))).toHaveLength(28);
+  expect(CODES.filter((code) => SETTINGS_ACTION.test(code))).toHaveLength(30);
   expect(SETTINGS_ACTION.test("connection.connected")).toBe(true); // engine Task 20: connecting Google (provider only)
   expect(auditLabel("connection.connected")).toBe("Connected an outside account");
   expect(SETTINGS_ACTION.test("member.removed")).toBe(false);

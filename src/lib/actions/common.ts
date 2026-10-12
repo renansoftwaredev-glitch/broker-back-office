@@ -59,6 +59,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   CR032: "This client has authorizations that must be kept for 5 years.",
   // a client on the funding or credit repair pack keeps that pack (private.pack_key_freeze, Task 36, FR60)
   CR035: "This client's pack cannot change once it is the funding or credit repair pack.",
+  // deleting a client: the name typed to confirm is not the client's (client_delete, ruling EN100)
+  CR036: "Type the client's name exactly as it is shown.",
   // a vault item under legal hold blocks its change or delete, and the delete of its contact, client or agency (Task 7, FR22)
   "55000": "This item is under legal hold.",
   // the automation engine's workflow functions (engine Tasks 4 and 13); WF001 is also use-auto-save.ts's CONFLICT_MESSAGE
