@@ -36,6 +36,9 @@ export type DemoContact = {
   createdAt: string;
   importedAt: string | null; // set when an import "created" the contact, so it is not a new lead
   mine: boolean; // owned by the demo owner
+  // a lead that came in through the client's lead webhook ("Website form", demoWorkflows): the seed delivers it with webhook_delivery as the
+  // inbound route does, which makes the contact (no owner, no import mark) and queues its "New lead" event
+  delivered?: true;
 };
 
 export type DemoDeal = {
@@ -650,7 +653,9 @@ type Spec = {
   mainPipeline?: string; // whose first two open stages take this week's new leads; the pack's first pipeline when not set
   openWithinDays?: number; // open deals were made at most this many days ago (default 30), stuck ones aside
   funding?: (clock: Clock, deals: DemoDeal[]) => DemoFunding;
-  phoneOnlyLead?: true; // a web lead that left only a phone number, 30 hours ago (Speed to lead's failed sample run: demoWorkflows)
+  // leads that came in through the client's lead webhook, this many hours ago, with an email address or with only a phone number: each
+  // starts a Speed to lead sample run (demoWorkflows)
+  webLeads?: { hoursAgo: number; email: boolean }[];
 };
 
 // SAMPLE fees, not real contracts: what the plan costs in the offer the demo agency saves (DEFAULT_OFFER, the FR72 launch prices: Starter
@@ -866,6 +871,12 @@ const SPECS: Spec[] = [
     // month, so the notice shows (staff see it: DEMO_STAFF).
     plan: "starter",
     aiShare: 0.85,
+    // three web leads for Speed to lead's sample runs: two with an email address, one with only a phone number
+    webLeads: [
+      { hoursAgo: 76, email: true },
+      { hoursAgo: 50, email: false },
+      { hoursAgo: 12, email: true },
+    ],
     billing: (today) => billing("starter", "active", addDays(today, -200), addDays(today, -188), addDays(today, 165)),
     deals: [
       ["sales", "new_lead", 350, "AC not cooling"], ["sales", "new_lead", 350, "No heat call"],
@@ -893,9 +904,9 @@ const SPECS: Spec[] = [
     areas: ["773", "312", "630"],
     counts: { fresh: 5, recent: 8, old: 11, imported: 5 },
     maxOverdue: 6,
-    // Past due: live for 125 days, card declined, a task 6 days overdue as well. Every contact the plan draws has an email address, so the
-    // lead whose Speed to lead run failed (no email address to send to) is added.
-    phoneOnlyLead: true,
+    // Past due: live for 125 days, card declined, a task 6 days overdue as well. A web lead that left only a phone number (its Speed to
+    // lead run fails: the owner set the first email to stop the run when it cannot go out).
+    webLeads: [{ hoursAgo: 30, email: false }],
     plan: "starter",
     billing: (today) => billing("starter", "past_due", addDays(today, -140), addDays(today, -125), addDays(today, 225), "Card declined twice; retry scheduled. (Sample note.)"),
     deals: [
@@ -1054,17 +1065,22 @@ function messageCap(spec: Spec): number {
 
 type Stage = { key: string; kind: "open" | "won" | "lost" };
 
-// A lead that came in through the website form 30 hours ago and left only a phone number: the first made-up name and the first number of
-// the office's area code (555-0100 to 555-0199) that the client does not use yet. It is made after every random draw, so the rest of the
-// plan is the same with or without it.
-function phoneOnlyLead(contacts: DemoContact[], officePhone: string, area: string, now: number): DemoContact {
+/** The source a web lead's form sends, and the name of the client's lead webhook it posts to (demoWorkflows). */
+export const WEB_LEAD_SOURCE = "Website form";
+
+// A lead that came in through the client's lead webhook `hoursAgo` hours before now, as the website form sends one: a made-up name (a first
+// and a last name the client does not use yet, where there is one), the first free number of the office's area code (555-0100 to 555-0199), an email address or none,
+// and the form's source. It is made after every random draw, so the rest of the plan is the same with or without it.
+function webLead(contacts: DemoContact[], officePhone: string, area: string, now: number, lead: { hoursAgo: number; email: boolean }): DemoContact {
   const names = new Set(contacts.map((c) => `${c.firstName} ${c.lastName}`));
-  const first = FIRST.find((f) => LAST.some((l) => !names.has(`${f} ${l}`))) ?? fail("no made-up name left");
-  const last = LAST.find((l) => !names.has(`${first} ${l}`))!;
+  const free = (list: string[], used: Set<string>) => list.find((n) => !used.has(n));
+  const first = free(FIRST, new Set(contacts.map((c) => c.firstName))) ?? FIRST.find((f) => LAST.some((l) => !names.has(`${f} ${l}`))) ?? fail("no made-up name left");
+  const last = free(LAST.filter((l) => !names.has(`${first} ${l}`)), new Set(contacts.map((c) => c.lastName))) ?? LAST.find((l) => !names.has(`${first} ${l}`)) ?? fail("no made-up name left");
   const phones = new Set([officePhone, ...contacts.map((c) => c.phone)]);
   const phone = Array.from({ length: 100 }, (_, i) => `+1${area}5550${100 + i}`).find((p) => !phones.has(p)) ?? fail(`no free 555-01xx number in ${area}`);
-  const createdAt = iso(Math.round((now - 30 * HOUR) / 1000) * 1000);
-  return { firstName: first, lastName: last, email: null, phone, source: "Website form", tags: [], custom: {}, createdAt, importedAt: null, mine: false };
+  const createdAt = iso(Math.round((now - lead.hoursAgo * HOUR) / 1000) * 1000);
+  const email = lead.email ? `${first}.${last}@example.com`.toLowerCase() : null;
+  return { firstName: first, lastName: last, email, phone, source: WEB_LEAD_SOURCE, tags: [], custom: {}, createdAt, importedAt: null, mine: false, delivered: true };
 }
 
 function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, packs: PackDefinition[]): DemoClient {
@@ -1215,7 +1231,8 @@ function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, pac
   // demoWorkflows), the deals marked `checklist` got theirs from that workflow's run when they entered the stage, as the engine adds them
   // (checklist_add): due from that moment, assigned to the deal's owner, and a task due before now has since been done. Elsewhere the
   // first open deal at each of the first three such stages gets its checklist tasks now, as the "add checklist" button does.
-  if (spec.deals.some((row) => row[4]?.checklist)) {
+  const viaWorkflow = spec.deals.some((row) => row[4]?.checklist);
+  if (viaWorkflow) {
     deals.forEach((deal, dealIndex) => {
       if (!spec.deals[dealIndex]![4]?.checklist) return;
       const items = pack.checklists?.[deal.pipeline]?.[deal.stage];
@@ -1240,8 +1257,7 @@ function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, pac
   deals.forEach((deal, dealIndex) => {
     const key = `${deal.pipeline}/${deal.stage}`;
     const items = pack.checklists?.[deal.pipeline]?.[deal.stage];
-    if (spec.deals.some((row) => row[4]?.checklist)) return;
-    if (!items || deal.status !== "open" || listed.has(key) || listed.size >= 3) return;
+    if (viaWorkflow || !items || deal.status !== "open" || listed.has(key) || listed.size >= 3) return;
     listed.add(key);
     for (const t of checklistTasks(items, nowDate, spec.timeZone)) {
       task(Date.parse(t.due_at), null, { pipeline: deal.pipeline, stage: deal.stage, item: t.checklist_item }, t.title, { contact: deal.contact, deal: dealIndex });
@@ -1272,7 +1288,7 @@ function buildClient(spec: Spec, index: number, seed: number, nowDate: Date, pac
   }
 
   const location = { name: spec.office.name, address: spec.office.address, phone: phoneIn(r, spec.office.area) };
-  if (spec.phoneOnlyLead) contacts.push(phoneOnlyLead(contacts, location.phone, spec.office.area, now));
+  for (const lead of spec.webLeads ?? []) contacts.push(webLead(contacts, location.phone, spec.office.area, now, lead));
 
   return {
     key: spec.key,
@@ -1337,8 +1353,9 @@ export type DemoRun = {
 /** A change the owner made to an installed template and published as its next version, as the builder does: a step's "if it fails". */
 export type DemoChange = { workflow: string; node: string; onFail: { mode: "stop" } };
 
-/** Which of a client's templates the demo switches on, the changes the owner published first, and the sample runs they have had. */
-export type DemoWorkflowPlan = { on: string[]; changes: DemoChange[]; runs: DemoRun[] };
+/** Which of a client's templates the demo switches on, its lead webhook (the inbound endpoint the owner makes for the leads that start
+ *  Speed to lead, or null), the changes the owner published first, and the sample runs they have had. */
+export type DemoWorkflowPlan = { on: string[]; webhook: string | null; changes: DemoChange[]; runs: DemoRun[] };
 
 const MINUTE = 60_000;
 const LEAD_TEMPLATE = "speed_to_lead";
@@ -1439,15 +1456,19 @@ function leadRun(client: DemoClient, pack: PackDefinition, contact: number, outc
   return { workflow: LEAD_TEMPLATE, trigger: trigger.id, subject: "contact", contact, deal: null, startedAt: iso(start), status: stopped ? "failed" : "completed", steps };
 }
 
-// The leads a sample lead run can belong to: contacts made by hand (an import starts no runs) at least an hour before now (so the run has
-// finished), with an email address (or, `phoneOnly`, with a phone and no email), those with no deal first (the run makes their deal),
-// then the newest.
-function leads(client: DemoClient, now: number, phoneOnly = false): number[] {
-  const hasDeal = (i: number) => client.deals.some((d) => d.contact === i);
-  const fits = (c: DemoContact) => (phoneOnly ? c.email === null && c.phone !== null : c.email !== null);
+// Speed to lead starts from "New lead" (lead.received), which only a delivery to a lead webhook queues (EN91). So its sample runs belong to
+// the client's web leads (buildClient's `webLeads`, delivered by the seed), oldest first, each at least an hour old so its run has finished:
+// a lead with an email address gets both emails recorded "Demo: not sent"; one with only a phone number has them blocked with NO_EMAIL
+// (engine_begin), as a demo client's are.
+function webLeadRuns(client: DemoClient, pack: PackDefinition, now: number, changes: DemoChange[]): DemoRun[] {
   return client.contacts
-    .flatMap((c, i) => (c.importedAt === null && fits(c) && Date.parse(c.createdAt) <= now - HOUR ? [i] : []))
-    .sort((a, b) => Number(hasDeal(a)) - Number(hasDeal(b)) || Date.parse(client.contacts[b]!.createdAt) - Date.parse(client.contacts[a]!.createdAt) || a - b);
+    .flatMap((c, i) => (c.delivered ? [i] : []))
+    .map((i) => {
+      const lead = client.contacts[i]!;
+      if (Date.parse(lead.createdAt) > now - HOUR) fail(`${client.key}: a web lead under an hour old has not finished its run`);
+      return leadRun(client, pack, i, lead.email === null ? { blocked: "NO_EMAIL" } : { sent: true }, now, changes);
+    })
+    .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
 }
 
 // The stage-checklist workflows' runs: one for each deal whose checklist a workflow added (buildClient, rows marked `checklist`), by the
@@ -1478,12 +1499,13 @@ function checklistRuns(client: DemoClient, pack: PackDefinition): DemoWorkflowPl
       steps: [{ node: template.node, at: madeAt, did: "checklist", tasks }],
     };
   });
-  return { on: templates.map((t) => t.key).filter((key) => runs.some((run) => run.workflow === key)), changes: [], runs };
+  return { on: templates.map((t) => t.key).filter((key) => runs.some((run) => run.workflow === key)), webhook: null, changes: [], runs };
 }
 
 /**
  * The client's switched-on workflows and their sample runs (docs/demo.md "Workflows"): templates its pack installed, keyed as apply_pack
- * installs them, and only what the real engine does for a demo client (EN89, EN90).
+ * installs them, and only what the real engine does for a demo client (EN89, EN90, EN91). Where Speed to lead is on, the owner first makes
+ * the client's lead webhook ("Website form"), and each sample run belongs to a lead delivered to it.
  * - Northside Heating & Air: Speed to lead on, three completed runs. Two leads' emails are recorded "Demo: not sent". The third lead left
  *   no email address, so both emails are blocked with NO_EMAIL (engine_begin), each with the step's task.
  * - Clearflow Plumbing: Speed to lead on, after the owner changed its first email to stop the workflow when the email cannot go out
@@ -1496,26 +1518,17 @@ function checklistRuns(client: DemoClient, pack: PackDefinition): DemoWorkflowPl
 export function demoWorkflows(client: DemoClient, now: Date, packs: PackDefinition[]): DemoWorkflowPlan {
   const pack = packs.find((p) => p.key === client.packKey) ?? fail(`No pack ${client.packKey}`);
   const t = now.getTime();
-  const lead = (index: number, phoneOnly = false) => leads(client, t, phoneOnly)[index] ?? fail(`${client.key}: not enough leads for the sample runs`);
   switch (client.key) {
     case "northside":
-      return {
-        on: [LEAD_TEMPLATE],
-        changes: [],
-        runs: [
-          leadRun(client, pack, lead(1), { sent: true }, t),
-          leadRun(client, pack, lead(0, true), { blocked: "NO_EMAIL" }, t),
-          leadRun(client, pack, lead(0), { sent: true }, t),
-        ].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt)),
-      };
+      return { on: [LEAD_TEMPLATE], webhook: WEB_LEAD_SOURCE, changes: [], runs: webLeadRuns(client, pack, t, []) };
     case "clearflow": {
       const changes: DemoChange[] = [{ workflow: LEAD_TEMPLATE, node: "n_reply01", onFail: { mode: "stop" } }];
-      return { on: [LEAD_TEMPLATE], changes, runs: [leadRun(client, pack, lead(0, true), { blocked: "NO_EMAIL" }, t, changes)] };
+      return { on: [LEAD_TEMPLATE], webhook: WEB_LEAD_SOURCE, changes, runs: webLeadRuns(client, pack, t, changes) };
     }
     case "trifecta":
       return checklistRuns(client, pack);
     default:
-      return { on: [], changes: [], runs: [] };
+      return { on: [], webhook: null, changes: [], runs: [] };
   }
 }
 

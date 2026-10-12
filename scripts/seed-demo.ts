@@ -22,7 +22,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { Secret, TOTP } from "otpauth";
 import { addLenderDirectory } from "@/lib/data/lenders";
 import { parseDefinition, type WorkflowNode } from "@/lib/automation/definition";
-import { connectionProviders, neededConnectors } from "@/lib/automation/needs";
+import { connectionProviders, neededConnectors, type NeedsStatus, workflowNeeds } from "@/lib/automation/needs";
 import { publishErrors } from "@/lib/automation/publish-check";
 import type { Database, Json } from "@/lib/database.types";
 import { type FieldDefinition, validateCustom } from "@/lib/fields/validate";
@@ -219,12 +219,20 @@ async function seedClient(db: Db, owner: DemoUser, agencyId: number, plan: DemoC
   const defs = (object: string): FieldDefinition[] => defRows.filter((d) => d.object === object);
   const { id: locationId } = must(await db.from("locations").select("id").eq("client_id", clientId).order("id").limit(1).single(), "read the location");
 
+  // The web leads come last in the plan and are delivered through the client's lead webhook later (seedWorkflows), so nothing here may
+  // point at them: they get their ids when they are delivered.
+  const handMade = plan.contacts.filter((c) => !c.delivered);
+  const lead = (i: number | null) => i !== null && i >= handMade.length;
+  if (plan.contacts.slice(handMade.length).some((c) => !c.delivered)) throw new Error(`${plan.name}: the web leads must come last in the plan`);
+  if ([...plan.deals.map((d) => d.contact), ...plan.tasks.map((t) => t.contact), ...plan.notes.map((n) => n.contact), ...plan.consents.map((c) => c.contact)].some(lead)) {
+    throw new Error(`${plan.name}: a record of the plan points at a web lead before it is delivered`);
+  }
   const contactIds = inOrder(
     must(
       await db
         .from("contacts")
         .insert(
-          plan.contacts.map((c) => ({
+          handMade.map((c) => ({
             client_id: clientId,
             location_id: locationId,
             first_name: c.firstName,
@@ -243,7 +251,7 @@ async function seedClient(db: Db, owner: DemoUser, agencyId: number, plan: DemoC
         .select("id"),
       "add the contacts",
     ),
-    plan.contacts.length,
+    handMade.length,
     "contacts",
   );
 
@@ -681,6 +689,44 @@ async function seedWorkflows(db: Db, owner: DemoUser, plan: DemoClient, wf: Demo
     );
     published.push(`${row.name} version ${version} published by the owner`);
   }
+
+  // 0b. the client's lead webhook, made by the owner as the Webhooks page does (an inbound endpoint whose deliveries are leads), and each
+  //     web lead delivered to it as the inbound route delivers one after checking the sender: webhook_delivery saves the contact (no
+  //     owner, no import mark, the form's source) and queues its "New lead" event (lead.received), the event that starts Speed to lead
+  //     (EN91). It is queued before the workflow is switched on, so it starts nothing now (EN39); the sample run records it as its cause.
+  //     The contact is dated when the lead came in, and the endpoint shows its last delivery as the route records it.
+  const leadEvent = new Map<number, number>(); // contact (plan index) -> its lead.received event
+  if (wf.webhook) {
+    const [endpoint] = must(
+      await owner.session.rpc("webhook_endpoint_create", {
+        p_client_id: clientId,
+        p_direction: "in",
+        p_name: wf.webhook,
+        p_url: null as unknown as string,
+        p_preset: null as unknown as string,
+        p_lead_source: true,
+        p_field_list: null as unknown as string[],
+      }),
+      `make the ${wf.webhook} webhook`,
+    ); // its secret is the one time it leaves the database; it is not kept
+    if (!endpoint) throw new Error(`Could not make the ${wf.webhook} webhook: no row`);
+    let last: string | null = null;
+    for (const [i, c] of plan.contacts.entries()) {
+      if (!c.delivered) continue;
+      const row = { first_name: c.firstName, last_name: c.lastName, ...(c.email && { email: c.email }), ...(c.phone && { phone: c.phone }), ...(c.source && { source: c.source }), missing_required: [] };
+      const [delivered] = must(
+        await db.rpc("webhook_delivery", { p_client_id: clientId, p_endpoint_id: endpoint.id, p_external_id: `msg_${randomBytes(12).toString("hex")}`, p_row: row, p_consents: [] }),
+        `deliver a lead to ${wf.webhook}`,
+      );
+      if (!delivered?.contact_id || !delivered.event_id || delivered.duplicate) throw new Error(`The ${wf.webhook} webhook did not save a new lead`);
+      contactIds[i] = delivered.contact_id;
+      leadEvent.set(i, delivered.event_id);
+      must(await db.from("contacts").update({ created_at: c.createdAt }).eq("id", delivered.contact_id).select("id"), "date the web lead");
+      last = c.createdAt;
+    }
+    if (last) must(await db.from("webhook_endpoints").update({ last_delivery_at: last, last_status: 200 }).eq("id", endpoint.id).select("id"), "record the last delivery");
+    published.push(`${wf.webhook} lead webhook made by the owner, ${leadEvent.size} lead${leadEvent.size === 1 ? "" : "s"} delivered to it`);
+  }
   const installed = must(await db.from("workflows").select("id, key, name, current_version_id").eq("client_id", clientId), "read the workflows");
   const workflow = (key: string) => installed.find((w) => w.key === key) ?? missing(`the workflow ${key}`);
   const versions = must(
@@ -769,6 +815,7 @@ async function seedWorkflows(db: Db, owner: DemoUser, plan: DemoClient, wf: Demo
               next_run_at: run.steps.at(-2)?.at ?? run.startedAt, // the last move on to a step
               error_code: last.did === "blocked" && last.then === "stop" ? last.reason : null,
               trigger_id: run.trigger,
+              caused_by_event_id: leadEvent.get(run.contact) ?? null,
               started_at: run.startedAt,
               ended_at: run.status === "completed" ? last.at : null, // a failed run waits for a person: Retry, Skip or Remove
               created_at: run.startedAt,
@@ -965,6 +1012,27 @@ async function main() {
   const expected = plans.filter((plan) => workflows.get(plan.key)!.runs.some((run) => run.status === "failed")).map((plan) => plan.name).sort();
   if (failing.join() !== expected.join()) throw new Error(`Agency HQ shows "${FLAG_LABELS.workflow_failing}" for ${failing.join(", ") || "no client"}; the demo expects ${expected.join(", ") || "none"}`);
   console.log(`Agency HQ: "${FLAG_LABELS.workflow_failing}" on ${failing.join(", ")}`);
+
+  // The Workflows list's Needs for every workflow the demo switched on, by the list's own rule (needs.ts workflowNeeds, with a webhook
+  // connector set up once the client has a webhook, as load.ts clientFacts reads it), read as the owner: none may ask for a webhook (EN91:
+  // the leads that start Speed to lead come through the client's lead webhook).
+  const checked: string[] = [];
+  for (const plan of plans) {
+    if (workflows.get(plan.key)!.on.length === 0) continue;
+    const clientId = clientIds.get(plan.key)!;
+    const hooks = must(await owner.session.from("webhook_endpoints").select("id").eq("client_id", clientId), "read the webhooks");
+    const on = must(await owner.session.from("workflows").select("name, current_version_id").eq("client_id", clientId).eq("enabled", true), "read the workflows that are on");
+    const live = must(await owner.session.from("workflow_versions").select("id, definition").in("id", on.map((w) => w.current_version_id!)), "read their versions");
+    const status: NeedsStatus = { email: false, sms: false, sending: null, a2p: "not_started", payments: false, calendar: false, esign: false, connected: new Set(hooks.length ? ["webhooks"] : []), gaps: [] };
+    for (const w of on) {
+      const parsed = parseDefinition(live.find((v) => v.id === w.current_version_id)?.definition, "strict");
+      if (!parsed.ok) throw new Error(`${plan.name}: ${w.name} does not read`);
+      const hint = workflowNeeds(parsed.def, status).find((line) => /webhook/i.test(line));
+      if (hint) throw new Error(`${plan.name}: the Workflows list says "${hint}" for ${w.name}, which is on`);
+    }
+    checked.push(plan.name);
+  }
+  console.log(`Workflows list: no workflow that is on asks for a webhook (${checked.join(", ")})`);
   console.log(`Sign-in details: ${writeLogin(owner, staff, appUrl)}`);
 }
 

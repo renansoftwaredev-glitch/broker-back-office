@@ -63,7 +63,8 @@ function words(line: { kind: string; reason_code: string | null; detail: Json; n
   return describeEvent({ kind: line.kind, reason_code: line.reason_code, detail, node_id: line.node_id, created_at: new Date().toISOString(), test: false }, { stepLabel: () => "the step", zone: "America/Chicago" });
 }
 
-// A zone where the hour now is h (00–23), from a list whose neighbours are at most 3 hours apart, so one always fits a 7-hour span.
+// A zone where the hour now is between `from` and `to` (a 7-hour span), from a list whose neighbours are at most 4 hours apart (São Paulo
+// to London in British summer time; every other pair is 3 or less), so one of them is always in such a span.
 const ZONES = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
 const hourIn = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
 function zoneWhere(from: number, to: number): string {
@@ -73,6 +74,11 @@ function zoneWhere(from: number, to: number): string {
 }
 const openZone = () => zoneWhere(12, 18); // the quiet window (09:00–20:00, Sundays from 12:00) is open
 const nightZone = () => zoneWhere(0, 6); // texts are held until morning
+
+// The engine's log lines during a test, captured instead of printed (the run stays quiet); each must hold codes and ids only, never a
+// message, an address or a number (step.ts logs { code, runId, nodeId, clientId }).
+let logged: unknown[][] = [];
+const engineTick = (deps: Parameters<typeof tick>[0] = {}) => tick({ ...deps, log: { error: (...line: unknown[]) => void logged.push(line) } });
 
 beforeAll(async () => {
   demo = await Fixture.create(admin);
@@ -87,6 +93,13 @@ beforeAll(async () => {
 });
 
 afterEach(async () => {
+  for (const line of logged) {
+    const [where, fields] = line as [string, Record<string, unknown>];
+    expect(where).toMatch(/^engine: /);
+    expect(Object.keys(fields).every((key) => ["code", "runId", "nodeId", "clientId"].includes(key))).toBe(true);
+    expect(JSON.stringify(fields)).not.toMatch(/@|\+1\d{10}|visit|request/i);
+  }
+  logged = [];
   vi.restoreAllMocks();
   await demo.resetClients();
   await real.resetClients();
@@ -104,7 +117,7 @@ test("a demo agency's send calls no provider and records Demo: not sent", async 
   const contactId = await contact(c.id, { email: "ana@example.test" });
   await consent(c.id, contactId, "email");
   const mail = fakeEmail();
-  await tick({ providers: { email: mail.sender } });
+  await engineTick({ providers: { email: mail.sender } });
 
   expect(mail.sent).toHaveLength(0);
   const [message] = await messages(c.id);
@@ -125,7 +138,7 @@ test("a demo agency's text calls no provider and records Demo: not sent, with it
   const contactId = await contact(c.id, { phone: "+12125550166", timezone: openZone() });
   await consent(c.id, contactId, "sms");
   const sms = fakeSms();
-  await tick({ providers: { sms: sms.sender } });
+  await engineTick({ providers: { sms: sms.sender } });
 
   expect(sms.sent).toHaveLength(0);
   const [message] = await messages(c.id);
@@ -148,7 +161,7 @@ test("a demo agency's outbound webhook posts nothing", async () => {
     posted.push(url);
     return { status: 200 };
   };
-  await tick({ post });
+  await engineTick({ post });
 
   expect(posted).toEqual([]);
   expect(await steps(c.id)).toEqual([
@@ -180,7 +193,7 @@ test("no connector executor runs for a demo agency's client", async () => {
   const nodes = await Promise.all(kinds.map(async (kind, i): Promise<WorkflowNode> => ({ id: `n_exec${String(i).padStart(4, "0")}`, type: "action", kind, params: await EXECUTOR_SAMPLES[kind]!(c.id) })));
   const { workflowId } = await publishWorkflow(demo, c, flow(nodes));
   await contact(c.id, { email: "ana@example.test" });
-  for (let i = 0; i < kinds.length + 1; i++) await tick();
+  for (let i = 0; i < kinds.length + 1; i++) await engineTick();
 
   for (const spy of spies) expect(spy).not.toHaveBeenCalled();
   expect(await steps(c.id)).toEqual(nodes.map((node) => ({ node_id: node.id, status: "done", provider_ref: "demo" })));
@@ -193,7 +206,7 @@ test("the send gate still runs for a demo agency: a text without consent is bloc
   const { workflowId } = await publishWorkflow(demo, c, flow([text("n_text0001", "Your visit is set.")]));
   await contact(c.id, { phone: "+12125550167", timezone: openZone() }); // no text consent
   const sms = fakeSms();
-  await tick({ providers: { sms: sms.sender } });
+  await engineTick({ providers: { sms: sms.sender } });
 
   expect(sms.sent).toHaveLength(0);
   expect(await messages(c.id)).toEqual([]);
@@ -202,6 +215,8 @@ test("the send gate still runs for a demo agency: a text without consent is bloc
   expect(run.status).toBe("completed");
   const blocked = (await history(run.id)).find((line) => line.kind === "blocked")!;
   expect(words(blocked)).toBe("Blocked: no SMS consent → task created");
+  // the engine logged the failed step by its code and ids (captured, not printed)
+  expect(logged).toContainEqual(["engine: a step failed", { code: "NO_CONSENT", runId: run.id, nodeId: "n_text0001", clientId: c.id }]);
 });
 
 test("the send gate still runs for a demo agency: a text at night waits for the morning, and nothing is sent", async () => {
@@ -211,7 +226,7 @@ test("the send gate still runs for a demo agency: a text at night waits for the 
   const contactId = await contact(c.id, { phone: "+12125550168", timezone: nightZone() });
   await consent(c.id, contactId, "sms");
   const sms = fakeSms();
-  await tick({ providers: { sms: sms.sender } });
+  await engineTick({ providers: { sms: sms.sender } });
 
   expect(sms.sent).toHaveLength(0);
   expect(await messages(c.id)).toEqual([]);
@@ -236,7 +251,7 @@ test("a demo agency's blocked text takes its email fallback, recorded Demo: not 
     await consent(c.id, contactId, "email");
     const mail = fakeEmail();
     const sms = fakeSms();
-    await tick({ providers: { email: mail.sender, sms: sms.sender } });
+    await engineTick({ providers: { email: mail.sender, sms: sms.sender } });
 
     expect(sms.sent).toHaveLength(0);
     expect(mail.sent).toHaveLength(0);
@@ -259,7 +274,7 @@ test("in one tick a demo client's email is recorded and a real client's goes to 
     await contact(c.id, { email: `ana.${c.id}@example.test` });
   }
   const mail = fakeEmail();
-  await tick({ providers: { email: mail.sender } });
+  await engineTick({ providers: { email: mail.sender } });
 
   expect(mail.sent).toEqual([{ to: `ana.${realClient.id}@example.test`, subject: "Your request", body: "Thanks for your request." }]);
   expect((await messages(demoClient.id)).map((m) => m.status)).toEqual(["demo"]);

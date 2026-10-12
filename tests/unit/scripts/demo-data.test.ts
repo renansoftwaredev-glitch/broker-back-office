@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { clientCopyProblem } from "@/lib/automation/content";
 import { parseDefinition, type WorkflowDefinition, type WorkflowNode } from "@/lib/automation/definition";
+import { type NeedsStatus, workflowNeeds } from "@/lib/automation/needs";
 import { publishErrors } from "@/lib/automation/publish-check";
 import { checklistTasks } from "@/lib/checklists";
 import { normalizePhone } from "@/lib/contacts/phone";
@@ -29,6 +30,7 @@ import {
   generateDemo,
   placeholderPdf,
   sealPlaceholder,
+  WEB_LEAD_SOURCE,
   withChanges,
 } from "../../../scripts/demo-data";
 
@@ -397,6 +399,43 @@ describe("workflows", () => {
     for (const key of ["summit", "hartley", "funding"]) expect(wf(key).runs).toEqual([]);
     // the only change the owner publishes is Clearflow's (EN90)
     expect(KEYS.filter((key) => wf(key).changes.length > 0)).toEqual(["clearflow"]);
+    // a lead webhook where Speed to lead is on, and nowhere else (EN91)
+    expect(KEYS.map((key) => [key, wf(key).webhook])).toEqual([
+      ["northside", "Website form"],
+      ["clearflow", "Website form"],
+      ["summit", null],
+      ["hartley", null],
+      ["trifecta", null],
+      ["funding", null],
+    ]);
+  });
+
+  test("every Speed to lead run belongs to a lead delivered to the client's lead webhook, so the Workflows list asks for no webhook (EN91)", () => {
+    const status = (webhook: boolean): NeedsStatus => ({ email: false, sms: false, sending: null, a2p: "not_started", payments: false, calendar: false, esign: false, connected: new Set(webhook ? ["webhooks"] : []), gaps: [] });
+    const asksForWebhook = (def: WorkflowDefinition, webhook: boolean) => workflowNeeds(def, status(webhook)).some((line) => /webhook/i.test(line));
+    for (const c of clients) {
+      const { on, webhook, runs } = wf(c.key);
+      const delivered = c.contacts.flatMap((x, i) => (x.delivered ? [i] : []));
+      if (!on.includes("speed_to_lead")) {
+        expect(delivered, `${c.key}: web leads with nothing to start`).toEqual([]);
+        continue;
+      }
+      const def = template(c, "speed_to_lead");
+      expect(def.triggers.map((t) => t.kind)).toEqual(["lead.received"]); // "New lead": only a lead webhook's delivery queues it
+      expect(asksForWebhook(def, false)).toBe(true); // what the list said before the client had a webhook
+      expect(webhook).toBe(WEB_LEAD_SOURCE);
+      expect(asksForWebhook(def, true)).toBe(false);
+      expect(runs.filter((run) => run.workflow === "speed_to_lead").map((run) => run.contact)).toEqual(delivered);
+      for (const i of delivered) {
+        const lead = c.contacts[i]!;
+        // as webhook_delivery makes a delivered lead: the form's source, no import mark, no owner, no tags of its own
+        expect([lead.source, lead.importedAt, lead.mine, lead.tags]).toEqual([WEB_LEAD_SOURCE, null, false, []]);
+      }
+      // the seed delivers them after the other records, so none of those may point at them
+      const pointers = [...c.deals.map((d) => d.contact), ...c.tasks.map((t) => t.contact), ...c.notes.map((n) => n.contact), ...c.consents.map((x) => x.contact)];
+      expect(pointers.filter((i) => i !== null && delivered.includes(i))).toEqual([]);
+      expect(delivered).toEqual(c.contacts.map((_, i) => i).slice(c.contacts.length - delivered.length)); // the web leads come last
+    }
   });
 
   test("Northside: three completed Speed to lead runs, two whose emails are recorded Demo: not sent, one lead with no email address whose sends are blocked with their tasks (EN89)", () => {
@@ -423,7 +462,7 @@ describe("workflows", () => {
       ["NO_EMAIL", "Email not sent: they have no email address. Contact them another way."],
       ["NO_EMAIL", "Email not sent: they have no email address. Contact them another way."],
     ]);
-    for (const { run } of blocked) expect([northside.contacts[run.contact]!.email, northside.contacts[run.contact]!.phone !== null]).toEqual([null, true]);
+    for (const { run } of blocked) expect([northside.contacts[run.contact]!.email, northside.contacts[run.contact]!.phone !== null, northside.contacts[run.contact]!.delivered]).toEqual([null, true, true]);
     for (const { run } of sent) expect(northside.contacts[run.contact]!.email).not.toBeNull();
     for (const run of runs) {
       const name = northside.contacts[run.contact]!.firstName;
@@ -454,10 +493,10 @@ describe("workflows", () => {
     ]);
     // a lead that left only a phone number: the first email is blocked with NO_EMAIL, and that step now stops the run
     expect(run!.steps.at(-1)).toMatchObject({ reason: "NO_EMAIL", then: "stop" });
-    expect([clearflow.contacts[run!.contact]!.email, clearflow.contacts[run!.contact]!.source]).toEqual([null, "Website form"]);
+    expect([clearflow.contacts[run!.contact]!.email, clearflow.contacts[run!.contact]!.source, clearflow.contacts[run!.contact]!.delivered]).toEqual([null, "Website form", true]);
     expect(clients.filter((c) => wf(c.key).runs.some((r) => r.status === "failed")).map((c) => c.key)).toEqual(["clearflow"]);
     const flags = clientFlags(
-      { client_since: "2026-01-01", last_lead_on: "2026-10-07", oldest_overdue_on: null, last_sync_status: null, funding_stuck: 0, workflow_problems: runs.length, billing_status: null, term_ends_on: null, started_on: null, went_live_on: null },
+      { client_since: "2026-01-01", last_lead_on: "2026-10-07", oldest_overdue_on: null, last_sync_status: null, funding_stuck: 0, workflow_problems: runs.filter((r) => r.status === "failed").length, billing_status: null, term_ends_on: null, started_on: null, went_live_on: null },
       "2026-10-07",
     );
     expect(flags.map((flag) => FLAG_LABELS[flag])).toEqual(["Workflow failing"]);
