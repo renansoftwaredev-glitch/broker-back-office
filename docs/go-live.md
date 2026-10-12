@@ -6,7 +6,7 @@ What has to be set by hand before the first production deployment. `supabase/con
 
 > **Never run `supabase test db --linked` or `supabase test db --db-url ...` against production.** Every file in `supabase/tests/` starts by deleting **all agencies**, and with them every client's data (the delete cascades). **The guard in those files does not stop such a run**: it only refuses the delete outside the file's own transaction (autocommit, or a file pasted into the SQL editor), and `--linked` and `--db-url` execute the files inside that transaction, so the guard lets the delete through. The files roll it back at the end, but a failed connection, a changed file or a wrong connection string must never be able to touch real data, and **this warning is the only protection**. Run `npm run test:db` only against the local stack (`supabase start`). Test on a hosted project only if it is a throwaway one that holds no real data.
 
-Work through the sections in order. Each step says how to check it.
+Work through the sections in order. Each step says how to check it. To release the automation engine to a project and deployment that already run the app (staging), follow section 9 in its own order instead: the database goes first there.
 
 ## 1. Supabase project
 
@@ -93,17 +93,28 @@ The automation engine (job `engine-tick`) calls `POST /api/engine` with the same
 select vault.create_secret('https://<app>/api/engine', 'engine_url');
 ```
 
-While `engine_url` is missing the job does nothing (no automation runs). Check, a few minutes after the deployment in section 6:
+While `engine_url` is missing the 30-second tick does nothing and no error shows anywhere. The engine then runs only for a few seconds after each webhook delivery (the kick), so runs, waits and schedules move only when a webhook arrives. Changes to contacts, deals and tasks queue as automation events meanwhile, which is harmless: an event older than a workflow's switch-on starts nothing in it. Check, a few minutes after the deployment in section 6:
 
-1. Versions (EN44): in Supabase, Database, Extensions, read the pg_cron version (or `select extversion from pg_extension where extname = 'pg_cron';`), and read the Postgres version the dashboard shows for the project (15.1.1.61 or later; section 1 already asks for PostgreSQL 16). `select schedule from cron.job where jobname = 'engine-tick';` must say `30 seconds` (pg_cron 1.5 and later run jobs every few seconds). If it says `* * * * *`, the project's pg_cron was older than 1.5 when the migration ran: upgrade the extension, then run `select cron.schedule('engine-tick', '30 seconds', 'select private.call_engine_tick()');` once.
+1. Versions (EN44): in Supabase, Database, Extensions, read the pg_cron version (or `select extversion from pg_extension where extname = 'pg_cron';`), and read the Postgres version the dashboard shows for the project (15.1.1.61 or later; section 1 already asks for PostgreSQL 16). The engine schedules four jobs; `select jobname, schedule from cron.job order by jobname;` must list each of them once (a job is scheduled by name, so a re-run replaces it): `engine-maintenance` `17 3 * * *`, `engine-tick` `30 seconds` (pg_cron 1.5 and later run jobs every few seconds), `stale-deal-sweep` `35 * * * *` and `workflow-purge` `27 3 * * *`, besides `sync-worker` and `vault-dispose`. If `engine-tick` says `* * * * *`, the project's pg_cron was older than 1.5 when the migration ran: upgrade the extension, then run `select cron.schedule('engine-tick', '30 seconds', 'select private.call_engine_tick()');` once.
 2. The tick runs every 30 seconds: `select status, start_time from cron.job_run_details where jobid = (select jobid from cron.job where jobname = 'engine-tick') order by start_time desc limit 4;` shows `succeeded` about 30 seconds apart, and Vercel's logs show `POST /api/engine` answered `200` (`401` means `worker_secret` and `WORKER_SECRET` differ, `500` "Engine not configured" means `WORKER_SECRET` is not set).
-3. Nightly maintenance (job `engine-maintenance`, 03:17 UTC) keeps run history and messages 13 months (a funding or credit-repair client's messages 5 years) and pg_cron's own run history 7 days. Automation events that were matched or set aside are deleted 7 days after they were processed; an event still waiting to be matched keeps only its match keys once it is 7 days old. Old monthly run-history partitions are dropped last, and only if the table can be locked within 5 seconds; on a busy night they wait for the next one (a `WARNING` in the database log) and the rest of the work is kept. The day after go-live, `select status from cron.job_run_details where jobid = (select jobid from cron.job where jobname = 'engine-maintenance') order by start_time desc limit 1;` shows `succeeded`.
+3. Nightly maintenance (job `engine-maintenance`, 03:17 UTC) keeps run history and messages 13 months (a funding or credit-repair client's messages 5 years) and pg_cron's own run history 7 days. Automation events that were matched or set aside are deleted 7 days after they were processed; an event still waiting to be matched keeps only its match keys once it is 7 days old. Old monthly run-history partitions are dropped last, and only if the table can be locked within 5 seconds; on a busy night they wait for the next one (a `WARNING` in the database log) and the rest of the work is kept.
+4. The other two jobs: `workflow-purge` (03:27 UTC) deletes workflows that have been in Deleted for more than 90 days, with their versions and runs (their history lines stay until their own 13 months pass); `stale-deal-sweep` (hourly at :35) starts the "Deal has not moved" workflows. If either fails, nothing else shows it: trashed workflows are never purged, or that trigger never fires.
+5. The day after go-live, the last run of each job succeeded:
+
+   ```sql
+   select distinct on (j.jobname) j.jobname, d.status, d.start_time, d.return_message
+   from cron.job j join cron.job_run_details d on d.jobid = j.jobid
+   where j.jobname in ('engine-maintenance', 'workflow-purge', 'stale-deal-sweep')
+   order by j.jobname, d.start_time desc;
+   ```
+
+   Expected: three rows, each `succeeded`; `engine-maintenance` and `workflow-purge` started that night (03:17 and 03:27 UTC), `stale-deal-sweep` within the last hour. If `engine-maintenance` failed, read its `return_message`: it also deletes pg_cron's run history older than 7 days, and a `permission denied` there undoes that night's partition and retention work.
 
 Backups: a disposed item's key and value stay in Supabase's database backups until those age out on Supabase's schedule (verified 2026-10-09 at https://supabase.com/docs/guides/platform/backups): daily backups are kept 7 days on Pro, 14 days on Team and up to 30 days on Enterprise; with point-in-time recovery the window chosen (7, 14 or 28 days) applies instead. Storage files are not in database backups ("Database backups do not include objects you store via the Storage API"), so a removed file is gone at once. Restoring a backup older than a disposal brings the key back without its file.
 
-## 4. Deleting a client deletes its GHL token (hosted check)
+## 4. Deleting a client deletes its secrets (hosted check)
 
-When a client is deleted, a trigger (`private.delete_ghl_secret`, migration `sync_infra`) deletes its token from `vault.secrets`. Locally the database owner is a superuser; on a hosted project `postgres` is not, so check once that the trigger is allowed to delete from Vault. Run the whole block in the SQL editor; it changes nothing (it ends with `rollback`):
+When a client is deleted, triggers delete its secrets from `vault.secrets`: its GHL token (`private.delete_ghl_secret`, migration `sync_infra`), and, since the automation engine, each connection's secret (`private.delete_connection_secret`) and each webhook's signing secret (`private.webhook_endpoint_deleted`). Locally the database owner is a superuser; on a hosted project `postgres` is not, so check once that these triggers are allowed to delete from Vault, and again after a release that adds such a trigger (section 9). Run the whole block in the SQL editor; it changes nothing (it ends with `rollback`):
 
 ```sql
 begin;
@@ -111,23 +122,31 @@ do $$
 declare
   v_agency bigint;
   v_client bigint;
+  v_endpoint bigint;
+  v_names text[];
 begin
   insert into public.agencies (name) values ('go-live vault check') returning id into v_agency;
   insert into public.clients (agency_id, name) values (v_agency, 'go-live vault check') returning id into v_client;
   perform public.ghl_connection_save(v_client, 'go-live-vault-check', 'not-a-real-token');
-  if not exists (select 1 from vault.secrets where name = 'ghl_token_' || v_client) then
-    raise exception 'FAILED: the token was not stored';
+  insert into public.connections (client_id, provider, status) values (v_client, 'google', 'connected');
+  perform vault.create_secret('not-a-real-token', 'conn_google_' || v_client);
+  insert into public.webhook_endpoints (client_id, direction, name, url)
+    values (v_client, 'out', 'go-live vault check', 'https://example.com/go-live-vault-check') returning id into v_endpoint;
+  perform vault.create_secret('not-a-real-secret', 'conn_hook_' || v_endpoint);
+  v_names := array['ghl_token_' || v_client, 'conn_google_' || v_client, 'conn_hook_' || v_endpoint];
+  if (select count(*) from vault.secrets where name = any (v_names)) <> 3 then
+    raise exception 'FAILED: the secrets were not stored';
   end if;
   delete from public.clients where id = v_client;
-  if exists (select 1 from vault.secrets where name = 'ghl_token_' || v_client) then
-    raise exception 'FAILED: the token outlived its client';
+  if exists (select 1 from vault.secrets where name = any (v_names)) then
+    raise exception 'FAILED: a secret outlived its client';
   end if;
-  raise notice 'OK: deleting a client deletes its GHL token';
+  raise notice 'OK: deleting a client deletes its GHL token, its connection secrets and its webhook secrets';
 end $$;
 rollback;
 ```
 
-Expected: the notice `OK: deleting a client deletes its GHL token`. A `permission denied for table secrets` error means a deleted client would leave its token in Vault, and every client delete would fail: stop and fix the grant before go-live.
+Expected: the notice `OK: deleting a client deletes its GHL token, its connection secrets and its webhook secrets`. A `permission denied for table secrets` error means a deleted client would leave its secrets in Vault, and every client delete would fail: stop and fix the grant before go-live. On a database the engine's migrations have not reached yet (no `webhook_endpoints` table), the block stops with `relation "public.webhook_endpoints" does not exist`: run it after `db push`.
 
 ## 5. Agency, first owner and packs
 
@@ -139,7 +158,7 @@ $env:SUPABASE_SERVICE_ROLE_KEY = "<service role key from the dashboard>"
 ```
 
 1. **Agency and first owner.** The app has one agency. Create it in the SQL editor: `insert into public.agencies (name) values ('Trifecta');`. Then `npm run add-member -- <your email> owner`. The invite email leads to `/set-password`, then to the authenticator set-up.
-2. **Industry packs.** Seed only from a checkout of `main` that includes the Proposal Generator, so every industry pack carries its `roi` block (the proposal editor lists only packs that have one). Check the checkout first: `git branch --show-current` prints `main`, `git pull` says it is up to date, and `node -e "process.exit(require('./packs/overlays/hvac.json').roi ? 0 : 1)"` exits with 0 (`echo $LASTEXITCODE` in PowerShell). Then `npm run seed:packs`. Without it the new-client form has no pack to choose. Published pack versions are immutable: re-running is safe and changes nothing.
+2. **Industry packs.** Seed only from a checkout of `main` that includes the Proposal Generator, so every industry pack carries its `roi` block (the proposal editor lists only packs that have one). Check the checkout first: `git branch --show-current` prints `main`, `git pull` says it is up to date, and `node -e "process.exit(require('./packs/overlays/hvac.json').roi ? 0 : 1)"` exits with 0 (`echo $LASTEXITCODE` in PowerShell). Then `npm run seed:packs`. Without it the new-client form has no pack to choose. Published pack versions are immutable: re-running is safe, adds only the versions the database lacks and never changes a stored one. A release that ships packs as a new version (the automation engine: every pack is version 2) needs this step again from the released `main` (section 9, step 7).
 
    **A database that already holds version 1 packs without `roi`** (seeded from an older `main`): the seed stops with `Pack <key> v1 changed; bump its version` and inserts nothing. Never edit the stored rows. Ship these packs as version 2 instead (ruling 17 keeps them at version 1 only while no hosted database holds them): in a pull request, set `"version": 2` in each file under `packs/` that the error names, merge it, then seed again. To see what a database holds (SQL editor): `select key, version, definition ? 'roi' as has_roi from public.packs order by key, version;`
 3. Close that terminal so the production key does not stay in its environment.
@@ -164,7 +183,7 @@ On the funding client, once the app is deployed (section 6):
 
 ## 6. Vercel
 
-Environment variables (Production), from `.env.example`:
+Environment variables (Production), from `.env.example`, plus the optional Google pair:
 
 | Variable | Value |
 | --- | --- |
@@ -174,11 +193,13 @@ Environment variables (Production), from `.env.example`:
 | `WORKER_SECRET` | A long random value (for example `openssl rand -hex 32`); the same value as the Vault secret `worker_secret` |
 | `GHL_BASE_URL` | **Not set.** Empty means GoHighLevel itself; the tests point it at a mock |
 | `APP_URL` | `https://<app>` (no trailing slash): every link the app sends or registers (unsubscribe and review links, webhook and OAuth addresses) is built from it (EF14); a step that needs it fails while it is missing |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional: an OAuth client (Web) of the Google Cloud project, with the redirect `https://<app>/api/oauth/google/callback`. Without them the Google card's **Connect Google** says "Google is not set up yet, so it cannot be connected." and nothing else changes. Server only; never a `NEXT_PUBLIC_` variable |
+| `GOOGLE_BASE_URL` | **Not set.** Empty means Google itself; the tests point it at a mock |
 | `VAULT_KEK_V1` | Vercel → Settings → Environment Variables: `VAULT_KEK_V1`, 32 random bytes in base64 (for example `openssl rand -base64 32`), Production only; keep a copy offline; losing it loses every vault item. Never a `NEXT_PUBLIC_` variable |
 
 `/api/worker` declares `maxDuration = 60`; the Vercel plan must allow a 60-second function. Check: `curl -X POST https://<app>/api/worker -H "Authorization: Bearer <WORKER_SECRET>"` answers `{"processed":0}` (no jobs yet), and without the header it answers 401.
 
-`/api/engine` declares `maxDuration = 60` too. Check: `curl -X POST https://<app>/api/engine -H "Authorization: Bearer <WORKER_SECRET>"` answers `{"events":0,"started":0,"steps":0}` while no workflow is on, and without the header it answers 401.
+`/api/engine` declares `maxDuration = 60` too. Check: `curl -X POST https://<app>/api/engine -H "Authorization: Bearer <WORKER_SECRET>"` answers `200` with `"started":0` and `"steps":0` while no workflow is on (`{"events":0,"started":0,"steps":0}` on a new database; on one with data, `events` can be above 0 the first times: changes made since `db push`, set aside), and without the header it answers 401.
 
 Webhooks in and the public links of the automation engine (spec §11, abuse): if the Vercel plan offers Firewall rate limiting, add a rule on each of `/api/hooks/*` (webhooks from forms and providers), `/u/*` (unsubscribe links) and `/r/*` (review links), for example 60 requests a minute per IP. These paths skip the session check (`src/proxy.ts`); each checks its own signature, secret or signed token.
 
@@ -219,3 +240,76 @@ On a database that already holds clients, the migration marks the own accounts a
 2. **Mark Trifecta AI Agency as Trifecta's own account (PL6).** Open Trifecta AI Agency's Plan tab and mark it as Trifecta's own account. Check its Billing tab: an own account has no monthly fee. If it has one, remove it. Check: the query above now also lists Trifecta AI Agency, so the own accounts are exactly the `funding` and `credit-repair` clients plus Trifecta AI Agency.
 3. **Move each client to its real plan.** Every other client is on Complete with its fee kept. Move each client to its real plan on its Plan tab; for a client with more than one location, keep its fee and record the added-location price by hand (FR81 decision 20).
 4. **Later clients.** A client an owner creates later on one of these packs becomes an own account at once; one an admin creates stays unmarked until an owner marks it on its Plan tab.
+
+## 9. Release the automation engine (E1)
+
+For a Supabase project and a Vercel deployment that already run `main` (staging, at `https://trifecta-crm.vercel.app`). The order matters: the database goes first, then `main`, then the switch that starts the engine (`engine_url`). Do each step after the one before it, and do its check before moving on. E1 sends no real email or text yet: a send step without a connection becomes a task for the team. Type every secret where a step says; none goes into this document, a commit or a chat.
+
+1. **Vercel, before anything is pushed.** In Vercel, the project, Settings, Environment Variables, Production:
+   - `APP_URL` = `https://trifecta-crm.vercel.app` (no trailing slash). Webhook addresses and the Google sign-in's return address are built from it. Without it the Connections page shows "Not available: this app's web address is not set up yet." for every inbound webhook, and a new inbound webhook is refused.
+   - `WORKER_SECRET`: already there for the sync worker. The engine uses the same value, which must equal the Vault secret `worker_secret` (section 3).
+   - `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`: already there; confirm they are the staging project's. The engine, the webhook route and the short run after each webhook use them; without them `/api/engine` answers `500` "Engine failed".
+   - Optional, Google: `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` of an OAuth client (Web) in the Google Cloud project, with the redirect `https://trifecta-crm.vercel.app/api/oauth/google/callback`. The project needs the Gmail API and the Google Calendar API turned on and its OAuth consent screen filled in (the live domain, the privacy policy and terms, the scopes `gmail.send` and `calendar.events`); while the app is in Testing, only its listed test users (at most 100) can connect. Without the two variables nothing breaks: Google stays "not set up yet", and the card's **Connect Google** says "Google is not set up yet, so it cannot be connected." Leave `GOOGLE_BASE_URL` unset.
+   - A variable reaches only deployments made after it is saved. The release deploys in step 5, so saving now is enough; a variable added later needs a redeploy.
+
+   Two settings of the Vercel project itself:
+   - **Deployment Protection must not cover the production domain**: pg_cron calls the app from the database and cannot pass Vercel's sign-in. Check: `curl -i -X POST https://trifecta-crm.vercel.app/api/worker` (no header) answers `401` with `{"error":"Unauthorized"}`, the app's own answer. A Vercel sign-in page instead means the production domain is protected: change it under Settings, Deployment Protection.
+   - **The plan allows 60-second functions**: `/api/engine` and `/api/worker` declare `maxDuration = 60`, and a webhook's answer is followed by a short run of the engine (`after()`).
+
+   Check: the Production list shows `APP_URL`, `WORKER_SECRET`, `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` (and the Google pair if you added it).
+2. **pg_cron 1.5 or later, before the database step.** In the staging project's SQL editor: `select extversion from pg_extension where extname = 'pg_cron';` must show 1.5 or later. The engine's migration schedules `engine-tick` every 30 seconds only on 1.5 or later; an older pg_cron gets once a minute. If it is older, upgrade it under Database, Extensions first.
+3. **The database, from the Staging worktree, before `main` is pushed.** The Staging worktree is the checkout linked to the staging project. Check it out, detached, at the release commit that was pushed (its branch name comes with the release):
+
+   ```powershell
+   git fetch origin
+   git checkout --detach origin/<release branch>
+   git log -1 --oneline
+   ```
+
+   `git log` shows the release commit. Then, in that worktree:
+   1. `npx supabase migration list`. Every migration of `main` shows as applied (a time under Remote). The pending ones (Remote empty) are exactly the engine's: the files `git diff --name-only --diff-filter=A origin/main -- supabase/migrations` lists (51 at this release), and every one sorts after `20261011050730`, the newest migration of `main`, which staging already has. A pending migration listed above an applied one means the release is missing its migration re-stamp: stop and ask.
+   2. `npx supabase db push --dry-run`. It lists the same engine migrations and nothing of `main`, and changes nothing. If it stops and suggests `--include-all`, stop and ask.
+   3. `npx supabase db push`. Check: `npx supabase migration list` shows every migration applied, and in the SQL editor `select to_regprocedure('private.backfill_stage_entered_at()') is null;` returns `true` (a one-time helper the migrations drop again).
+
+   Why before `main`: the app staging runs today keeps working on the new schema (the functions it calls keep their names and arguments), while the new app on the old schema would break the Workflows and Connections pages until the push. Never run `supabase config push` (top of this document).
+4. **The cron jobs, right after the push.** SQL editor: `select jobname, schedule, active from cron.job order by jobname;` must show each job once, all `true`:
+
+   | Job | Schedule | What it does |
+   | --- | --- | --- |
+   | `engine-maintenance` | `17 3 * * *` | Nightly upkeep at 03:17 UTC (section 3) |
+   | `engine-tick` | `30 seconds` | Runs the engine every 30 seconds |
+   | `stale-deal-sweep` | `35 * * * *` | Starts the "Deal has not moved" workflows, hourly at :35 |
+   | `sync-worker` | `* * * * *` | Already there (GHL sync) |
+   | `vault-dispose` | `23 4 * * *` | Already there (vault disposal) |
+   | `workflow-purge` | `27 3 * * *` | Empties Deleted after 90 days, at 03:27 UTC |
+
+   If `engine-tick` says `* * * * *`, pg_cron was older than 1.5 when the migration ran: upgrade it, then run `select cron.schedule('engine-tick', '30 seconds', 'select private.call_engine_tick()');` once (a job scheduled by its name is replaced, never doubled).
+5. **Push `main`** (Renan's approval). Vercel deploys it. Check: Vercel, Deployments shows the release commit as the Production deployment, Ready, and `curl -i -X POST https://trifecta-crm.vercel.app/api/engine` (no header) answers `401` with `{"error":"Unauthorized"}`, the engine's own answer (anything else, such as a redirect to the sign-in page, means the release is not live yet).
+6. **Start the engine: the Vault secret `engine_url`.** SQL editor, once:
+
+   ```sql
+   select vault.create_secret('https://trifecta-crm.vercel.app/api/engine', 'engine_url');
+   ```
+
+   Use the production address, never a per-deployment one. Without this secret the 30-second tick does nothing and no error shows anywhere (section 3). `worker_secret` is already there from the sync worker. Check, a minute later: `select count(*) from private.automation_events where processed_at is null;` falls to near 0 and stays there: the changes queued since the push are read, and set aside (an event older than a workflow's switch-on starts nothing).
+7. **Seed the version 2 packs.** Every pack is version 2 in this release: it adds the Speed to lead template for every business, the AI agency's checklist workflows and the `web_lead` tag. Without this step a new client gets no workflow and every client's Workflow templates page is empty.
+   1. Before (SQL editor): `select key, version, definition ? 'workflows' as has_templates from public.packs order by key, version;` Expected: version 1 rows only. If any key already has a version 2, stop and ask: the seed would stop with `Pack <key> v2 changed; bump its version` and insert nothing, and the packs must then ship as version 3.
+   2. In a checkout of the released `main`: `git switch main`, `git pull` says it is up to date, and `node -e "process.exit(require('./packs/base/b2b.json').version === 2 ? 0 : 1)"` exits with 0 (`echo $LASTEXITCODE` in PowerShell). Point that terminal at staging with the two lines of section 5 (the staging project's address and service role key), then run `npm run seed:packs`. Expected: `Seeded 13 new pack(s); 0 already up to date`. It adds the versions the database lacks and never changes a stored one: the version 1 rows stay as they are. Close the terminal.
+   3. Check: the same select now shows, for each of the 13 keys, its version 1 row as before and a version 2 row with `has_templates` `true`.
+
+   Existing clients keep what they have: nothing is installed in them, and their Workflow templates page now offers the templates. A client created from now on is made on version 2, with Speed to lead installed and switched off.
+8. **The vault-delete check again.** A client delete now also deletes its connections' and its webhooks' secrets in Vault, through two more triggers that delete from `vault.secrets` as `postgres`. Run the block of section 4 again, even if it passed before. Expected: the notice `OK: deleting a client deletes its GHL token, its connection secrets and its webhook secrets`. A `permission denied for table secrets` means every delete of a client that has a connection or a webhook would fail: stop and fix the grant.
+9. **Each client's time zone.** `select id, name, timezone from public.clients order by name;` A client made without one is on `UTC`, the default. Closed days, schedules and "days ago" filters read the client's zone, so set the real one before switching any workflow on. No screen changes it yet; in the SQL editor: `update public.clients set timezone = 'America/Chicago' where id = <client id>;` with the client's real zone (a name PostgreSQL does not know is refused). Check: the select shows no `UTC` for a client that works in another zone.
+10. **Checks, a few minutes after step 6.**
+    1. `curl -X POST https://trifecta-crm.vercel.app/api/engine -H "Authorization: Bearer <WORKER_SECRET>"` (type the value in the terminal) answers `200` with `"started":0` and `"steps":0` while no workflow is on. `"events"` can be above 0 the first times: changes made since the push, set aside. Without the header it answers `401`.
+    2. The tick history: `select status, start_time from cron.job_run_details where jobid = (select jobid from cron.job where jobname = 'engine-tick') order by start_time desc limit 4;` shows `succeeded` about 30 seconds apart, and Vercel's logs show `POST /api/engine` answered `200` every 30 seconds. `401` means `worker_secret` and `WORKER_SECRET` differ; `500` "Engine not configured" means `WORKER_SECRET` is not set.
+    3. `curl -i -X POST https://trifecta-crm.vercel.app/api/hooks/in/aaaaaaaaaaaaaaaaaaaaaaaa` answers `404` with `Cache-Control: no-store` (no such webhook).
+    4. On a test client, never a real one:
+       - Settings, Connections: an inbound webhook's address starts with `https://trifecta-crm.vercel.app/api/hooks/in/` (add one with **Add inbound webhook** if there is none), not "Not available".
+       - Workflows, **Browse templates**: the Workflow templates page lists Speed to lead under "For every business", and the AI agency's checklist workflows under "AI agency".
+       - Create a new test client: its Workflows list shows Speed to lead, Off.
+       - Optional: post one test lead to its inbound webhook and switch Speed to lead on. With no email connection in E1, each email step becomes a task for the team ("Email not sent: …"); that is expected.
+    5. Optional: if the Vercel plan offers Firewall rate limiting, add the rule on `/api/hooks/*` from section 6 (the rules on `/u/*` and `/r/*` wait until those links exist).
+11. **The next day.**
+    - The nightly jobs: run the query of section 3, check 5. Expected: `engine-maintenance`, `workflow-purge` and `stale-deal-sweep` each `succeeded`. If `engine-maintenance` failed, read its `return_message` (section 3, check 5) and stop and ask.
+    - Vercel, Usage: the engine adds 2,880 calls a day to `/api/engine` (the sync worker makes 1,440 to `/api/worker`), each up to 60 seconds. Check that function calls and duration stay within the plan.
