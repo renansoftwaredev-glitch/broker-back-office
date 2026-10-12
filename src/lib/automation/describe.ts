@@ -110,6 +110,7 @@ export const REASON_TEXT: Record<string, string> = {
   GOOGLE_ANSWER_INVALID: "Google's answer could not be read",
   GOOGLE_NO_REFRESH_TOKEN: "Google did not give lasting access, so it must be connected again",
   GOOGLE_CODE_INVALID: "Google's sign-in answer had expired",
+  GOOGLE_ADMIN_BLOCKED: "the client's Google Workspace admin blocked this app",
   EN004: "a demo client never connects to an outside account",
   BAD_SIGNATURE: "the webhook's signature did not match",
   MISSING_HEADERS: "the webhook came without its signature",

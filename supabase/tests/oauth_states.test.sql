@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(54);
+select plan(56);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -215,7 +215,18 @@ select is(engine_poll_done((select a from fx), (select c1 from fx), (select lock
   'a failed poll is recorded');
 select is((select array[poll_cursor, last_error_code, (next_poll_at = now() + interval '5 minutes')::text] from connections where id = (select c1 from fx)),
   array['c-1', 'GOOGLE_HTTP_500', 'true'], 'a failed poll keeps its cursor and stores a code, never a provider''s text');
+-- a poll that ends after a send found the connection stopped (status invalid with its code, fix round 1 M5)
 reset role;
+update connections set poll_locked_until = now() + interval '1 minute', status = 'invalid', last_error_code = 'GOOGLE_AUTH_REVOKED'
+where id = (select c1 from fx);
+update fx set lock1 = now() + interval '1 minute';
+set local role service_role;
+select is(engine_poll_done((select a from fx), (select c1 from fx), (select lock1 from fx), now() + interval '5 minutes', 'c-2', null), true,
+  'a poll that ends after the connection was stopped still frees its lease');
+select is((select array[status, last_error_code, poll_cursor] from connections where id = (select c1 from fx)),
+  array['invalid', 'GOOGLE_AUTH_REVOKED', 'c-2'], 'and keeps the code that stopped the connection, so the card still says why');
+reset role;
+update connections set status = 'connected', last_error_code = null where id = (select c1 from fx);
 update connections set poll_locked_until = now() + interval '1 minute' where id = (select c1 from fx);
 set local role service_role;
 select throws_ok($$select engine_poll_done((select a from fx), (select c1 from fx), now() + interval '1 minute', null, null, 'Google said: bad')$$, '22023', null,

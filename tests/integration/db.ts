@@ -200,6 +200,26 @@ export class Fixture {
     runLocal(`update private.oauth_states set expires_at = now() - interval '1 second' where user_id = '${userId}'`);
   }
 
+  /**
+   * Until the returned function is called, the database refuses to write this client's connection as connected (a test-only trigger, in
+   * schema private, which no API role reaches), as a database outage would refuse the Google callback's last write. Call the returned
+   * function in a `finally`.
+   */
+  refuseConnected(clientId: number): () => void {
+    const n = Number(clientId);
+    if (!Number.isSafeInteger(n) || n < 1) throw new Error("not a client id");
+    runLocal(`create function private.zz_test_refuse_connected_${n}() returns trigger language plpgsql set search_path = '' as $$
+      begin
+        if new.client_id = ${n} and new.status = 'connected' then
+          raise exception 'refused for the test' using errcode = 'P0001';
+        end if;
+        return new;
+      end $$`);
+    runLocal(`create trigger zz_test_refuse_connected_${n} before insert or update on public.connections
+      for each row execute function private.zz_test_refuse_connected_${n}()`);
+    return () => void runLocal(`drop function private.zz_test_refuse_connected_${n}() cascade`);
+  }
+
   /** How many automation events of any client wait to be matched now (the engine's matcher takes them in id order, 50 at a time). */
   pendingEvents(): number {
     const [row] = superuserQuery("select count(*)::int as n from private.automation_events where processed_at is null and (not_before is null or not_before <= now())") as { n: number }[];

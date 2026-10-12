@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "@/lib/automation/definition";
-import { connectionProviders, neededConnectors, type NeedsStatus, placeholderGaps, senderName, workflowNeeds } from "@/lib/automation/needs";
+import { connectionProviders, EMAIL_SENDERS_BUILT, emailSenderWait, neededConnectors, type NeedsStatus, placeholderGaps, senderName, workflowNeeds } from "@/lib/automation/needs";
 import type { PlaceholderContext } from "@/lib/automation/placeholders";
 
 const manual: WorkflowTrigger = { id: "t_manual01", kind: "manual", params: {} };
@@ -32,6 +32,17 @@ const ctx: PlaceholderContext = {
 
 test("a workflow with an email step and no email provider needs Google", () => {
   expect(workflowNeeds(def([email("Thanks for asking")]), { ...ready, email: false })).toEqual(["Connect Google to send email"]);
+});
+
+test("with Google connected but no Gmail sender built yet, an email step is not Ready and the list says so plainly (M1 ruling)", () => {
+  const mail = def([email("Thanks for asking")]);
+  const googleOn = { ...ready, email: false, sending: gmail, connected: new Set(["google"]) };
+  expect(workflowNeeds(mail, googleOn)).toEqual(["Sending email through Gmail arrives with a later update"]);
+  expect(emailSenderWait(gmail, new Set(["google"]))).toBe("Sending email through Gmail arrives with a later update");
+  // not connected: connecting comes first, as before (EN55)
+  expect(workflowNeeds(mail, { ...googleOn, connected: new Set() })).toEqual(["Connect Google to send email"]);
+  expect(emailSenderWait(gmail, new Set())).toBeNull();
+  expect(EMAIL_SENDERS_BUILT.has("gmail")).toBe(false); // Task 21 adds it with the sender
 });
 
 test("needs name the provider the sending settings point at (EN55)", () => {

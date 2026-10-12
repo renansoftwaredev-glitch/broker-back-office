@@ -7,6 +7,7 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => ({}) }));
 
 import { ConnectionsPanel } from "@/components/connections-panel";
+import { REASON_TEXT } from "@/lib/automation/describe";
 import { classify, ProviderError } from "@/lib/automation/errors";
 import { exchangeGoogleCode, googleAccessToken, googleAuthUrl, googleConfigured, parseStateParam, stateParam } from "@/lib/connectors/google/oauth";
 import { GOOGLE_SCOPES, googleReturnNotice } from "@/lib/connectors/google/spec";
@@ -132,6 +133,16 @@ test("a token endpoint failure during a step is never 'reached': nothing of the 
   expect([error.code, error.reached, classify(error, "at_most_once")]).toEqual(["GOOGLE_HTTP_500", false, "transient"]);
 });
 
+test("a Workspace admin's block (admin_policy_enforced) is GOOGLE_ADMIN_BLOCKED (auth), in words, never GOOGLE_HTTP_400", async () => {
+  tokenEndpoint(400, { error: "admin_policy_enforced", error_description: "Access blocked by the admin." });
+  const error = (await googleAccessToken(clientDb(connected).db).catch((e: unknown) => e)) as ProviderError;
+  expect([error.code, error.status, error.reached, classify(error, "at_most_once")]).toEqual(["GOOGLE_ADMIN_BLOCKED", 403, false, "auth"]);
+  expect(REASON_TEXT.GOOGLE_ADMIN_BLOCKED).toBe("the client's Google Workspace admin blocked this app");
+  // at the connect step too: the owner is told why, and nothing is saved
+  tokenEndpoint(400, { error: "admin_policy_enforced" });
+  await expect(exchangeGoogleCode("4/code", "https://app.example.test/api/oauth/google/callback")).rejects.toMatchObject({ code: "GOOGLE_ADMIN_BLOCKED" });
+});
+
 test("invalid_client is the app's own setup, not the client's connection: it waits on the ladder and marks nothing", async () => {
   tokenEndpoint(401, { error: "invalid_client", error_description: "The OAuth client was not found." });
   const error = (await googleAccessToken(clientDb(connected).db).catch((e: unknown) => e)) as ProviderError;
@@ -229,7 +240,7 @@ test("the state Google carries back names the client, so a refused one still ret
 
 test("the page says plainly how a Google sign-in ended, and nothing for anything else", () => {
   expect(googleReturnNotice({ connected: "google" })).toEqual({ kind: "status", text: "Google connected." });
-  for (const error of ["state", "denied", "no_refresh_token", "scopes", "google"]) {
+  for (const error of ["state", "denied", "no_refresh_token", "scopes", "admin", "google"]) {
     const notice = googleReturnNotice({ error });
     expect(notice?.kind, error).toBe("alert");
     expect(notice?.text, error).toMatch(/nothing was saved/i);
@@ -252,10 +263,14 @@ describe("the Google card", () => {
     return start < 0 ? "" : html.slice(start, html.indexOf("</li>", start));
   };
 
-  test("says what Google will be used for, that Google does not charge, and offers Connect Google to owners and admins", () => {
+  test("says what Google will be used for, only what works today, that Google does not charge, and offers Connect Google to owners and admins", () => {
     const html = card(panel([]));
     expect(html).toContain("Not connected");
-    expect(html).toContain("Sends workflow emails from the client&#x27;s Gmail and adds appointments to its Google Calendar.");
+    // M1 ruling: no Gmail sender or Calendar step is built yet, so the card says so plainly, with no date
+    expect(html).toContain(
+      "Connects the client&#x27;s own Google account. Sending workflow emails through Gmail and adding appointments to Google Calendar arrive with a later update.",
+    );
+    expect(html).not.toMatch(/\bSends\b/);
     expect(html).toContain("Google does not charge for this.");
     expect(html).toMatch(/<form[^>]*method="post"/);
     expect(html).toMatch(/<button[^>]*>Connect Google<\/button>/);
@@ -274,5 +289,8 @@ describe("the Google card", () => {
     expect(html).toContain("Google stopped this connection. Connect again.");
     expect(html).not.toContain("GOOGLE_AUTH_REVOKED");
     expect(card(panel([{ provider: "google", status: "invalid", last_error_code: "GOOGLE_HTTP_403", scopes: [] }]))).toContain("Needs reconnecting");
+    expect(card(panel([{ provider: "google", status: "invalid", last_error_code: "GOOGLE_ADMIN_BLOCKED", scopes: [] }]))).toContain(
+      "The client&#x27;s Google Workspace admin blocked this app. Ask them to allow it, then connect again.",
+    );
   });
 });

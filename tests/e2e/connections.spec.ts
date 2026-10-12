@@ -198,7 +198,9 @@ test.describe.serial("connections", () => {
       await open(page, connections());
       const card = page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Google", exact: true }) });
       await expect(card).toContainText("Not connected");
-      await expect(card).toContainText("Sends workflow emails from the client's Gmail and adds appointments to its Google Calendar.");
+      await expect(card).toContainText(
+        "Connects the client's own Google account. Sending workflow emails through Gmail and adding appointments to Google Calendar arrive with a later update.",
+      );
       await expect(card).toContainText("Google does not charge for this.");
 
       await card.getByRole("button", { name: "Connect Google", exact: true }).click(); // click 1

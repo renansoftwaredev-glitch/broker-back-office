@@ -2,8 +2,9 @@
 // workflows, fires due schedules, runs the connections' due polls (polls.ts, Task 20), claims due runs (a 120 s lease each, one run per
 // contact) and walks each claimed run one step (step.ts). Each of those is its own short transaction: the claim never stays open across
 // a step, and no step function stays open across a provider call. A round that claims, starts and polls nothing ends the tick.
-// Not "server-only": the route and the integration tests import it. Service-role access is through scopedDb, one per run's client, except
-// the cross-client claim functions (ruling 53) and the read of the client's own row by its id.
+// Not "server-only": the route and the integration tests import it. Service-role access is through scopedDb, one per run's or polled
+// connection's client, except the cross-client claim functions (ruling 53: engine_match_round, engine_fire_schedules, engine_claim_polls,
+// engine_claim) and the read of the run's client's own row by its id (polls.test.ts pins this list).
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Tables } from "@/lib/database.types";
 import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
@@ -135,9 +136,9 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
         if (marked.error) log.error("engine: a poll could not mark its connection", { code: `DB_${marked.error.code}`, ...ids });
       }
     }
-    // the generated types call every argument a string; the cursor, the code and the next time may be null
-    const done = await admin.rpc("engine_poll_done", {
-      p_client_id: connection.client_id,
+    // through the connection's client (scopedDb adds p_client_id); the generated types call every argument a string, and the cursor, the
+    // code and the next time may be null
+    const done = await db.rpc("engine_poll_done", {
       p_connection_id: connection.id,
       p_lock: lock,
       p_next_poll_at: (spec ? new Date(now() + spec.everyMs).toISOString() : null) as string,

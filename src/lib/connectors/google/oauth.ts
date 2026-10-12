@@ -76,6 +76,8 @@ const tokenErrorCode = (invalidGrant: string) => (_status: number, body: unknown
   const error = typeof body === "object" && body !== null ? (body as { error?: unknown }).error : null;
   if (error === "invalid_grant") return invalidGrant;
   if (error === "invalid_client" || error === "unauthorized_client") return "GOOGLE_CLIENT_INVALID";
+  // a Google Workspace admin restricted a service the app's scopes use (verify row 5a)
+  if (error === "admin_policy_enforced") return "GOOGLE_ADMIN_BLOCKED";
   return null;
 };
 
@@ -111,7 +113,8 @@ const tokens = new WeakMap<ScopedDb, Promise<string>>();
  * An access token for the client of `db`: its Google connection's refresh token, read from Vault for this one call, exchanged with Google.
  * A refresh token Google no longer takes (revoked, unused for 6 months, a Testing app's 7 days: verify rows 5a, 5b) is
  * GOOGLE_AUTH_REVOKED with status 401, so the step holds with CONNECTION_INVALID until the owner connects Google again. No connection is
- * GOOGLE_NOT_CONNECTED, the same way. Nothing of the step was sent yet, so every failure here is "not reached".
+ * GOOGLE_NOT_CONNECTED, the same way, and a Workspace admin's block is GOOGLE_ADMIN_BLOCKED (403). Nothing of the step was sent yet, so
+ * every failure here is "not reached".
  */
 export function googleAccessToken(db: ScopedDb): Promise<string> {
   let token = tokens.get(db);
@@ -136,6 +139,8 @@ async function refreshAccess(db: ScopedDb): Promise<string> {
   } catch (failure) {
     if (!(failure instanceof ProviderError)) throw failure;
     if (failure.code === "GOOGLE_AUTH_REVOKED") throw new ProviderError("GOOGLE_AUTH_REVOKED", 401, false, null);
+    // the client's admin blocked the app: auth, so the step waits for the owner (the card says what to ask for) and a reconnect
+    if (failure.code === "GOOGLE_ADMIN_BLOCKED") throw new ProviderError("GOOGLE_ADMIN_BLOCKED", 403, false, null);
     // the app's own OAuth client refused: Renan's setup, not the client's connection, so it waits on the ladder and marks nothing
     if (failure.code === "GOOGLE_CLIENT_INVALID") throw new ProviderError("GOOGLE_CLIENT_INVALID", null, false, null);
     throw new ProviderError(failure.code, failure.status, false, failure.retryAfterMs);

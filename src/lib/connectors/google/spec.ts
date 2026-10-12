@@ -34,11 +34,12 @@ export function allowedLine(scopes: readonly string[]): string | null {
 
 // Google charges nothing for standard use of these APIs: "All standard use of the Gmail API is available at no additional cost" and the
 // same for the Calendar API (developers.google.com/workspace/gmail/api/reference/quota and .../calendar/api/guides/quota, read 2026-10-12).
-// The client is never billed for it (PR1: nothing is metered or resold).
+// The client is never billed for it (PR1: nothing is metered or resold). The card says only what works today (Task 20's M1 ruling): the
+// connection itself; Task 21 (Gmail) and Task 22 (Calendar) change the second sentence when they ship.
 export const googleCard: ConnectorCard = {
   key: "google",
   label: "Google",
-  does: "Sends workflow emails from the client's Gmail and adds appointments to its Google Calendar.",
+  does: "Connects the client's own Google account. Sending workflow emails through Gmail and adding appointments to Google Calendar arrive with a later update.",
   outsideWait: null,
   billedBy: "Google does not charge for this.",
 };
@@ -47,6 +48,8 @@ export const googleCard: ConnectorCard = {
 export const INVALID_WORDS: Readonly<Record<string, string>> = {
   GOOGLE_AUTH_REVOKED: "Google stopped this connection. Connect again.",
   GOOGLE_NOT_CONNECTED: "Google stopped this connection. Connect again.",
+  // a Google Workspace admin restricted the app's scopes (verify row 5a: admin_policy_enforced)
+  GOOGLE_ADMIN_BLOCKED: "The client's Google Workspace admin blocked this app. Ask them to allow it, then connect again.",
 };
 
 // Google adds no steps or triggers in this task; Tasks 21, 22 and 31 add theirs here (one spread line each in catalog.ts already).
@@ -60,6 +63,7 @@ const RETURN_ERRORS: Record<string, string> = {
   denied: "Google was not connected: access was not allowed on Google's page, so nothing was saved. Select Connect Google to try again.",
   no_refresh_token: "Google did not give lasting access, so nothing was saved. Select Connect Google again and allow access.",
   scopes: "Google was not connected: no permission was left ticked on Google's page, so nothing was saved. Select Connect Google again and leave them ticked.",
+  admin: "Google was not connected: the client's Google Workspace admin does not allow this app, so nothing was saved. Ask them to allow it, then select Connect Google again.",
   google: "Google did not finish connecting, so nothing was saved. Select Connect Google to try again.",
 };
 export type GoogleReturnError = keyof typeof RETURN_ERRORS;

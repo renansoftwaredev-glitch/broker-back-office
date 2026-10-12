@@ -65,13 +65,30 @@ const GAP_WORDS: Record<string, string> = {
 // A connector's own setup, by key; each connector task adds its line.
 const CONNECTOR_WORDS: Record<Exclude<ConnectorKey, "core">, string> = { webhooks: "Add a webhook for this client first", google: "Connect Google for this client first" };
 
+// The email senders the engine can send through today (each one registered in liveProviders()): none yet. Task 21 adds "gmail" with its
+// sender, Task 53 "microsoft", Task 58 "resend". Until a sender is here, its connection does not count as a way to send email (the M1
+// ruling of Task 20: the Workflows list and the test run say only what works).
+export const EMAIL_SENDERS_BUILT: ReadonlySet<string> = new Set<string>();
+const EMAIL_SENDER_WORDS: Record<string, string> = { gmail: "Gmail", microsoft: "Microsoft", resend: "Resend" };
+
+/** The plain sentence for a chosen email sender whose connection works but whose sending is not built yet; null otherwise. */
+export function emailSenderWait(sending: Sending, connected: ReadonlySet<string>): string | null {
+  const chosen = sending?.email_provider;
+  if (!chosen || EMAIL_SENDERS_BUILT.has(chosen) || !connected.has(connectionProviders(["email_provider"], sending)[0]!)) return null;
+  return `Sending email through ${EMAIL_SENDER_WORDS[chosen] ?? chosen} arrives with a later update`;
+}
+
+/** Whether email can go: a sender is chosen, the engine has that sender, and its connection works (what a send step checks, Task 9). */
+export const emailReady = (sending: Sending, connected: ReadonlySet<string>): boolean =>
+  !!sending?.email_provider && EMAIL_SENDERS_BUILT.has(sending.email_provider) && connected.has(connectionProviders(["email_provider"], sending)[0]!);
+
 // The sentences the list shows under Needs; none means Ready. Email and texts name the provider the sending settings point at (EN55).
 export function workflowNeeds(def: Def, status: NeedsStatus): string[] {
   const needs = new Set(neededConnectors(def));
   const out: string[] = [];
   if (needs.has("email_provider") && !status.email) {
     const sender = senderName("email_provider", status.sending);
-    out.push(sender ? `Connect ${sender} to send email` : "Choose an email sender in the sending settings");
+    out.push(emailSenderWait(status.sending, status.connected) ?? (sender ? `Connect ${sender} to send email` : "Choose an email sender in the sending settings"));
   }
   if (needs.has("sms_provider")) {
     if (!status.sms) out.push(`Connect ${senderName("sms_provider", status.sending)} to send texts`);

@@ -289,6 +289,29 @@ test("a poll runs on its interval and saves its cursor under a lease", async () 
   }
 });
 
+test("a connection that cannot be saved leaves no secret behind (fix round 1, M2)", async () => {
+  const c = await client("Not saved");
+  const allow = fx.refuseConnected(c);
+  let back: string;
+  try {
+    back = await connect(owner, c);
+  } finally {
+    allow();
+  }
+  expect(back).toBe(page(c, "error=google"));
+  expect(logged).toContainEqual(["google callback: not saved", { code: "DB_P0001", clientId: c }]);
+  // the token is in Vault only under a row of its own (not connected, so never used), whose delete removes it: Disconnect and a client
+  // delete find it
+  const row = (await connectionOf(c))!;
+  expect(row).toMatchObject({ status: "pending", vault_secret_name: `conn_google_${c}`, connected_by: null });
+  expect(await vaultOf(c)).toBe(google.refreshTokens.at(-1));
+  ok(await admin.from("connections").delete().eq("id", row.id).select("id"), "delete the row");
+  expect(await vaultOf(c)).toBeNull();
+  // the next try connects
+  expect(await connect(owner, c)).toBe(page(c, "connected=google"));
+  expect(await vaultOf(c)).toBe(google.refreshTokens.at(-1));
+});
+
 test("a token answer without a refresh token stores nothing and asks the owner to connect again (EN87)", async () => {
   const c = await client("No refresh token");
   google.omitRefreshToken = true;

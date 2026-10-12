@@ -63,6 +63,13 @@ test("a draft that only differs in shape (defaults left out, keys in another ord
   expect(same).toMatchObject({ version: 1, unpublished: false });
 });
 
+test("a client with Google connected and Gmail chosen is not Ready for email until the Gmail sender is built (M1 ruling)", async () => {
+  fake.ok("messaging_settings.select", { email_provider: "gmail", sms_provider: "telnyx", a2p_status: "submitted" });
+  fake.ok("connections.select", [{ provider: "google", status: "connected" }]);
+  const [changed] = await loadWorkflows(7);
+  expect(changed!.needs).toEqual(["Sending email through Gmail arrives with a later update"]);
+});
+
 test("with no sending settings, email asks for a sender to be chosen and texts default to Twilio (EN55)", async () => {
   fake.ok("messaging_settings.select", null);
   const [, draftOnly] = await loadWorkflows(7);

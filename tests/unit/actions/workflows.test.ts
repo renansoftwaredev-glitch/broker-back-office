@@ -220,13 +220,14 @@ test("switching, restoring and moving runs send the workflow and hand back the n
 
 // ---- Task 14: the test run, bulk actions, manual starts and finding a contact's runs
 
-// What runWorkflowTest reads: the workflow, the contact, then the client's facts (clientFacts in load.ts).
-function testRunReads(draft: unknown) {
+// What runWorkflowTest reads: the workflow, the contact, then the client's facts (clientFacts in load.ts). The client's agency is the demo's
+// unless `demo: false`: no email sender is built until Task 21, so only a demo agency's emails reach the gate in a test (Task 20's M1 ruling).
+function testRunReads(draft: unknown, { demo = true }: { demo?: boolean } = {}) {
   fake.okOnce("workflows.select", { id: 5, client_id: 7, draft, updated_at: BASE, clients: { pack_key: "hvac" } });
   fake.ok("workflows.select", [{ id: 5, key: null, name: "Lead follow-up" }, { id: 9, key: "nurture", name: "Nurture" }]); // the names a sentence uses (Task 76)
   fake.ok("field_definitions.select", [{ object: "contact", key: "balance", label: "Balance", type: "money" }]);
   fake.ok("contacts.select", { id: 31, first_name: " Wendy ", email: "wendy@example.test", timezone: "America/Chicago" });
-  fake.ok("clients.select", { name: "Acme Heating", timezone: "America/Chicago", booking_url: null, review_url: null, agencies: { is_demo: false } });
+  fake.ok("clients.select", { name: "Acme Heating", timezone: "America/Chicago", booking_url: null, review_url: null, agencies: { is_demo: demo } });
   fake.ok("locations.select", null);
   fake.ok("messaging_settings.select", { email_provider: "gmail", sms_provider: "twilio", a2p_status: "approved" });
   fake.ok("connections.select", [{ provider: "google", status: "connected" }]);
@@ -284,6 +285,13 @@ test("a test run of a draft that does not read strictly says what to fix and cal
   testRunReads(draftOf([task("Call")]));
   fake.ok("contacts.select", null);
   expect(await runWorkflowTest({ id: 5, contact_id: 999 })).toEqual({ ok: false, error: "Contact not found." });
+});
+
+test("with Google connected and Gmail chosen, a test run's email stops where the engine's would: no sender is built yet (M1 ruling)", async () => {
+  testRunReads(draftOf([email("transactional")]), { demo: false });
+  const result = await runWorkflowTest({ id: 5, contact_id: 31 });
+  expect(result.ok && result.data.steps[0]).toMatchObject({ kind: "step_failed", reason: "CONNECTION_MISSING" });
+  expect(fake.all("rpc.send_gate_preview")).toEqual([]);
 });
 
 test("an email to a contact with no address is blocked in the test, as engine_begin blocks it", async () => {

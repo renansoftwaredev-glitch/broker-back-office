@@ -12,7 +12,7 @@ import {
 import { GOAL_EVENTS, newNodeId, newPathId, type OnFail, TIME_OF_DAY, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
 import { duration, recurringWords, stepLabel, triggerSummary, WEEKDAYS } from "@/lib/automation/describe";
 import type { BuilderOptions, StepCounts } from "@/lib/automation/load";
-import { senderName } from "@/lib/automation/needs";
+import { emailSenderWait, senderName } from "@/lib/automation/needs";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
 import { type ActionSpec, type ConnectorKey, describeNames, OPTION_WORDS, type ParamField } from "@/lib/automation/registry";
 import { equalShares, SPLIT_PATHS, SPLIT_TOTAL_WORDS, splitNoun } from "@/lib/automation/split";
@@ -891,8 +891,10 @@ function AddStep({ list, index, where }: { list: ListRef; index: number; where: 
   const connected = new Set(options.connected) as Set<ConnectorKey>;
   // the provider the client's sending settings point at (EN55)
   const sender = (need: "email_provider" | "sms_provider") => senderName(need, options.sending);
+  const waits = emailSenderWait(options.sending, connected); // its connection works, its sending is not built yet (Task 20, M1)
   const missing = (spec: ActionSpec & { connected: boolean }) =>
-    spec.needs === "email_provider" && !options.email ? (sender("email_provider") ? ` (connect ${sender("email_provider")} first)` : " (choose an email sender first)")
+    spec.needs === "email_provider" && !options.email
+      ? waits ? ` (${waits.charAt(0).toLowerCase()}${waits.slice(1)})` : sender("email_provider") ? ` (connect ${sender("email_provider")} first)` : " (choose an email sender first)"
     : spec.needs === "sms_provider" && !options.sms ? ` (connect ${sender("sms_provider")} first)`
     : !spec.connected && spec.connector !== "core" ? ` ${CONNECTOR_SUFFIX[spec.connector]}`
     : "";

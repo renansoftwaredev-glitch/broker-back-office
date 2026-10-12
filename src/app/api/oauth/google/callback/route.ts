@@ -14,9 +14,10 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 //   2. Google's own answer: Cancel (?error=access_denied, or any error) goes back with ?error=denied;
 //   3. the code for a refresh token (exchangeGoogleCode); none given (EN87) → ?error=no_refresh_token; a failure → ?error=google;
 //   4. at least one scope that was asked for, granted (Google lets the person untick them) → else ?error=scopes;
-//   5. with the service role, for that client only (scopedDb; ruling 53: the OAuth callbacks): the refresh token into Vault as
-//      conn_google_<client id>, the connection upserted as connected with the scopes granted, and the runs held for Google woken
-//      (engine_connection_restored);
+//   5. with the service role, for that client only (scopedDb; ruling 53: the OAuth callbacks): the connection row first, holding the
+//      secret's name (a new row is 'pending'), so a secret is never stored without a row whose delete removes it (fix round 1, M2); then
+//      the refresh token into Vault as conn_google_<client id>; then the row marked connected with the scopes granted and the member; then
+//      the runs held for Google woken (engine_connection_restored);
 //   6. back to the client's Connections page with ?connected=google ("Google connected").
 // Every answer is a 303 to the app's own page with no-store. No token, code or secret reaches a log, an error or an address (carry 4):
 // logs carry a code and the client id.
@@ -62,7 +63,7 @@ export async function GET(request: NextRequest) {
     // a code only: a ProviderError's message is its code; anything else (APP_URL_MISSING included) is named by its known code or none
     const why = error instanceof ProviderError ? error.code : error instanceof Error && error.message === "APP_URL_MISSING" ? error.message : "UNEXPECTED";
     console.error("google callback: no connection", { code: why, clientId });
-    return back(request, clientId, why === "GOOGLE_NO_REFRESH_TOKEN" ? "error=no_refresh_token" : "error=google");
+    return back(request, clientId, why === "GOOGLE_NO_REFRESH_TOKEN" ? "error=no_refresh_token" : why === "GOOGLE_ADMIN_BLOCKED" ? "error=admin" : "error=google");
   }
 
   // 4. what Google granted of what was asked for
@@ -70,24 +71,23 @@ export async function GET(request: NextRequest) {
   const wanted = asked.scopes.flatMap((key) => (Object.hasOwn(GOOGLE_SCOPES, key) ? [GOOGLE_SCOPES[key as keyof typeof GOOGLE_SCOPES]] : []));
   if (!wanted.some((scope) => scopes.includes(scope))) return back(request, clientId, "error=scopes");
 
-  // 5. the token into Vault and the connection, for this client only
+  // 5. the row (with the secret's name), the token into Vault, then the row connected; for this client only. An existing row keeps its
+  // status until the last write; a new one starts 'pending' (never used by a step, and its delete removes the secret).
   const db = scopedDb(createAdminSupabase(), clientId);
   const secretName = `conn_${PROVIDER}_${clientId}`;
+  const named = await db.upsert("connections", { provider: PROVIDER, vault_secret_name: secretName }, { onConflict: "client_id,provider" });
+  if (named.error) return failed(request, clientId, named.error.code);
   const stored = await db.rpc("connection_secret_store", { p_name: secretName, p_secret: exchanged.refreshToken });
   if (stored.error) return failed(request, clientId, stored.error.code);
-  const saved = await db.upsert(
-    "connections",
-    {
-      provider: PROVIDER,
+  const saved = await db
+    .update("connections", {
       status: "connected",
       scopes,
-      vault_secret_name: secretName,
       last_error_code: null,
-      connected_by: auth.user.id,
+      connected_by: auth.user.id, // the audit trigger's actor (connection.connected)
       next_poll_at: firstPollAt(PROVIDER, Date.now()),
-    },
-    { onConflict: "client_id,provider" },
-  );
+    })
+    .eq("provider", PROVIDER);
   if (saved.error) return failed(request, clientId, saved.error.code);
   const woken = await db.rpc("engine_connection_restored", { p_provider: PROVIDER });
   if (woken.error) console.error("google callback: held runs not woken", { code: `DB_${woken.error.code}`, clientId }); // they go on when their hold ends

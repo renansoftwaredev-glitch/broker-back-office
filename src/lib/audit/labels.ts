@@ -4,8 +4,8 @@
 // (authorization_text.*, authorization.*), the tradeline removal trigger (tradeline.*, tradeline_report.*), the incident register's trigger
 // (security_incident.*, read by owners only), lender_set_status (lender.*) and the money audit trigger on fees, commissions, commission
 // events, commission rules and the default client fee (money.*), client_plan_set, client_internal_set and the launch backfill (plan.*), the
-// engine's workflow and run functions (workflow.*, runs.*), its webhook endpoints (webhook.*) and its settings tables (closed days, sending
-// rules). A code without a label (a later feature's) shows as the code itself.
+// engine's workflow and run functions (workflow.*, runs.*), its webhook endpoints (webhook.*), its connections (connection.*) and its
+// settings tables (closed days, sending rules). A code without a label (a later feature's) shows as the code itself.
 const SETTINGS = {
   field_definitions: "a custom field",
   pipelines: "a pipeline",
@@ -71,6 +71,8 @@ export const AUDIT_LABELS: Record<string, string> = {
   "webhook.updated": "Changed a webhook",
   "webhook.rotated": "Made a new webhook secret",
   "webhook.deleted": "Deleted a webhook",
+  // connecting an outside account for a client (engine Task 20's trigger on connections: the provider only)
+  "connection.connected": "Connected an outside account",
   "plan.assigned": "Changed the plan",
   "plan.addon_added": "Added an add-on",
   "plan.addon_removed": "Removed an add-on",
@@ -84,6 +86,6 @@ export const AUDIT_LABELS: Record<string, string> = {
 export const auditLabel = (action: string): string => AUDIT_LABELS[action] ?? action;
 
 // The actions of the Settings area (A27), and the ones whose changes the page can list field by field.
-export const SETTINGS_ACTION = /^(settings|client|ghl)\./;
+export const SETTINGS_ACTION = /^(settings|client|ghl|connection)\./;
 // The actions of the Team area: membership changes and money or vault grants.
 export const TEAM_ACTION = /^(member|grant)\./;

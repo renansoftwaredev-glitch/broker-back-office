@@ -10,7 +10,7 @@ import { triggerSpec } from "./catalog";
 import { isStatusOnly } from "./content";
 import { parseDefinition, type WorkflowDefinition, walkNodes } from "./definition";
 import { bulkState, describeEvent, FORMER_MEMBER, reasonText, runStatus, startReason, stepLabel, stepName, triggerSummary } from "./describe";
-import { connectionProviders, type NeedsStatus, placeholderGaps, type Sending, workflowNeeds } from "./needs";
+import { connectionProviders, emailReady, type NeedsStatus, placeholderGaps, type Sending, workflowNeeds } from "./needs";
 import type { PlaceholderContext } from "./placeholders";
 
 // What the Workflows list and the builder read, through row-level security: a member sees the workflows of the clients they reach.
@@ -60,8 +60,8 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
   const live = new Set(rows(connections, "load the connections").filter((c) => c.status === "connected").map((c) => c.provider));
   const hooks: Endpoint[] = rows(endpoints, "load the webhooks");
   const status: Omit<NeedsStatus, "gaps"> = {
-    // a sender is chosen and its connection works (what a send step checks, Task 9)
-    email: !!sending?.email_provider && live.has(connectionProviders(["email_provider"], sending)[0]!),
+    // a sender is chosen, the engine has it, and its connection works (what a send step checks, Task 9; Task 20's M1 ruling)
+    email: emailReady(sending, live),
     sms: live.has(connectionProviders(["sms_provider"], sending)[0]!),
     sending,
     a2p: settingsRow?.a2p_status ?? "not_started",
