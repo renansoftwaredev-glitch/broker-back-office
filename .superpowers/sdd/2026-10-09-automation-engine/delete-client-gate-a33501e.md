@@ -1,0 +1,2 @@
+# Controller gate on feat/delete-client a33501e (PC, 2026-10-12)
+typecheck rc=0; lint rc=0; unit 4171/4171 (156 files); pgTAP 61 files / 3614 PASS; gen:types: no diff (line endings only, restored); test:int 24 files / 198/198; npm run build OK; whole e2e: 251 passed, 1 failed (workflows.spec.ts:1051 'New folder…' menuitem click timeout), 5 did not run (same serial file); re-run of tests/e2e/workflows.spec.ts alone: 35/35 passed (flaky on first run); demo:reset done.
