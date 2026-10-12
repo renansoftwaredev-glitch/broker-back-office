@@ -15,7 +15,7 @@ end $$;
 
 -- import_contacts after merging main's refactor pass (merge-main-3): one body holds both sides' changes. main's
 -- 20261011050729_perf_contacts_email_key.sql matches a row's email on the stored, indexed contacts.email_key; the engine's
--- 20261010194535_engine_events.sql turns engine.bulk on first, so an import (a CSV of up to 500 rows, or a GoHighLevel import of
+-- 20261011050739_engine_events.sql turns engine.bulk on first, so an import (a CSV of up to 500 rows, or a GoHighLevel import of
 -- thousands, GHL row A18) starts no runs. Fixtures (superuser; rolled back at the end): U = owner of agency 1; client A (back-dated
 -- one day) with three published, enabled workflows, wc (contact.created), wt (tag vip) and wv (tag csv, the tag the CSV import adds);
 -- 2,500 contacts with mixed-case emails, made with engine.bulk on so they start nothing.
