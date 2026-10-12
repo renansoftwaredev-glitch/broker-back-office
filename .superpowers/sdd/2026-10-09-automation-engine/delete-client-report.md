@@ -74,7 +74,15 @@ Branch `feat/delete-client` in `/home/user/release-e1` (from main 30ab6cc). Writ
   40 px header, 52 px rows` got 56 px. Measured inside that spec: emptying the Pack cell brought the row back to 52, i.e. the Delete
   column narrowed the table and "hvac v2" wrapped to two lines.
 - **Commit c224e77** `fix(clients)`: the pack label stays on one line (`whitespace-nowrap`), and the row buttons sit in a flex box as
-  the workflow list's do. design.spec.ts + client-trash.spec.ts: 44/44 pass. Re-running build and the whole e2e on this commit.
+  the workflow list's do. design.spec.ts + client-trash.spec.ts: 44/44 pass.
+- **Final gate on c224e77**: typecheck clean, lint clean, `npm run build` OK, **whole e2e `npx playwright test`: 257 passed (27.6 min)**,
+  then `npm run demo:reset` done. Earlier in the same gate (after `db reset`, seed:packs, demo:seed): test:db 61 files / 3585 tests,
+  npm test 156 files / 4170 tests, test:int 24 files / 196 tests, gen:types no diff (the changes after it were UI-only).
+- Commits on feat/delete-client (not pushed): 6343813, 0e65ec5, 446ac90, e9c6044, cc94c28, 38f4723, c224e77. None carries the brief's
+  exact subject "feat(clients): delete a client — owners only, 30 days in Deleted with Restore, then removed for good": the work was
+  committed part by part as it went green; squash under that subject if one commit is wanted.
+
+## Status: DONE_WITH_CONCERNS (concerns 1–3 above need Renan's word; nothing blocks the release of what was built)
 
 ### Service-role paths (EN100) and how each skips a client in Deleted
 
