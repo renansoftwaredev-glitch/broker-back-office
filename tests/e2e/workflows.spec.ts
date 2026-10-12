@@ -1211,7 +1211,8 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("heading", { level: 3 })).toHaveText(["Speed to lead"]);
     const speed = templateCard(page, "Speed to lead");
     await expect(speed.getByText("Starts when a new lead arrives.", { exact: true })).toBeVisible();
-    await expect(speed.getByText("6 steps", { exact: true })).toBeVisible();
+    // the count says the step that shares the wait's line in the preview
+    await expect(speed.getByText("6 steps, 1 of them inside a wait", { exact: true })).toBeVisible();
     // what it needs before it can work for this client: no email sender, no webhook, no location phone, no pipeline for its deal
     await expect(speed.getByRole("list", { name: "Needs for this client" }).getByRole("listitem")).toHaveText([
       "Choose an email sender in the sending settings",

@@ -664,19 +664,28 @@ test("addTemplate refuses an unknown template and the funding and credit repair 
   templateReads("hvac", [], regulated);
   expect(await addTemplate({ client_id: 7, template_key: "dispute_check" })).toEqual({ ok: false, error: "This template is only for clients on the Credit repair pack." });
 
-  // a key no pack has, one far too long, and one that is not a key at all: plain words, nothing written
-  for (const template_key of ["teleport", "x".repeat(200), "DROP TABLE"]) {
-    fake.reset();
-    templateReads("hvac");
-    expect(await addTemplate({ client_id: 7, template_key })).toEqual({ ok: false, error: "That template is not available. Reload the page to see the templates there are." });
-    expect(fake.all("workflows.insert")).toEqual([]);
-  }
+  // a key no pack has: plain words, nothing written
+  fake.reset();
+  templateReads("hvac");
+  expect(await addTemplate({ client_id: 7, template_key: "teleport" })).toEqual({ ok: false, error: "That template is not available. Reload the page to see the templates there are." });
+  expect(fake.all("workflows.insert")).toEqual([]);
   // a client the member does not reach
   fake.reset();
   fake.ok("clients.select", null);
   expect(await addTemplate({ client_id: 7, template_key: "speed_to_lead" })).toEqual({ ok: false, error: "Client not found." });
   expect(await addTemplate({ client_id: 0, template_key: "speed_to_lead" })).toMatchObject({ ok: false, fieldErrors: { client_id: "Choose a client" } });
   expect(fake.all("workflows.insert")).toEqual([]);
+});
+
+// Cleanup round 1 (M2): a key that cannot be a template's (workflows_key_check's pattern) is refused at once, before the client or any pack
+// is read, in the same plain words.
+test("addTemplate refuses a template key that is not one before reading anything", async () => {
+  for (const template_key of ["x".repeat(10_000), "Speed to lead", "DROP TABLE", "speed-to-lead", "", "a".repeat(41)]) {
+    fake.reset();
+    templateReads("hvac");
+    expect(await addTemplate({ client_id: 7, template_key })).toEqual({ ok: false, error: "That template is not available. Reload the page to see the templates there are." });
+    expect(fake.calls).toEqual([]); // no client, pack or workflow read, no insert
+  }
 });
 
 test("Duplicate and describe-it drafts stay for owners and admins and take no key, now that the insert path is open to members", async () => {

@@ -2,16 +2,13 @@ import { AppLink } from "@/components/app-link";
 import { type CardState, type GalleryCard, TemplateGallery } from "@/components/template-gallery";
 import { SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
-import { walkNodes } from "@/lib/automation/definition";
-import { filterGallery, galleryCategories, galleryFor, latestPacks, parseGalleryParams, recordNeeds } from "@/lib/automation/gallery";
+import { filterGallery, galleryCategories, galleryFor, latestPacks, parseGalleryParams, recordNeeds, startsWords, stepCountWords } from "@/lib/automation/gallery";
 import { clientFacts } from "@/lib/automation/load";
 import { placeholderGaps, workflowNeeds } from "@/lib/automation/needs";
 import { getClient, parseId, rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Workflow templates" };
-
-const lowerFirst = (text: string) => (/^[A-Z](?![A-Z])/.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text);
 
 // The template gallery (engine Task 80): every pack's workflow templates from the newest version of each pack (the funding and credit
 // repair packs' only for their own clients, EN82), by category, with a search by name and a category select in the address (template names
@@ -52,9 +49,9 @@ export default async function WorkflowTemplatesPage({ params, searchParams }: Pa
       key: t.key,
       name: t.name,
       category: t.category,
-      starts: t.triggers.map(lowerFirst).join(", or "),
+      starts: startsWords(t.triggers),
       steps: t.steps,
-      count: walkNodes(t.definition).length,
+      size: stepCountWords(t.definition),
       needs: [...workflowNeeds(t.definition, { ...facts.status, gaps: placeholderGaps(t.definition, facts.context) }), ...recordNeeds(t, records)],
       state: stateOf(t.key),
     }),

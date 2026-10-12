@@ -7,7 +7,7 @@ import { isStatusOnly } from "@/lib/automation/content";
 import { DEFINITION_MAX_BYTES, newTriggerId, parseDefinition, type PublishError, type WorkflowDefinition, walkNodes } from "@/lib/automation/definition";
 import { runStatus } from "@/lib/automation/describe";
 import { DbError } from "@/lib/automation/errors";
-import { galleryFor, galleryFrom, latestPacks } from "@/lib/automation/gallery";
+import { galleryFor, galleryFrom, latestPacks, WORKFLOW_KEY } from "@/lib/automation/gallery";
 import { clientFacts } from "@/lib/automation/load";
 import { connectionProviders, neededConnectors } from "@/lib/automation/needs";
 import { publishErrors } from "@/lib/automation/publish-check";
@@ -177,6 +177,8 @@ const UNKNOWN_TEMPLATE = "That template is not available. Reload the page to see
 export async function addTemplate(input: { client_id: number; template_key: string }): Promise<ActionResult<{ id: number; name: string }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(z.object({ client_id: recordId("Choose a client"), template_key: z.string(UNKNOWN_TEMPLATE) }), input);
+    // a key no template can have is refused before anything is read (cleanup round 1, M2)
+    if (!WORKFLOW_KEY.test(data.template_key)) throw fail(UNKNOWN_TEMPLATE);
     const { data: client, error } = await supabase.from("clients").select("pack_key").eq("id", data.client_id).maybeSingle();
     if (error) throw dbFailure(error, "load the client");
     if (!client) throw fail("Client not found.");

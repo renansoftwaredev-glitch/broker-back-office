@@ -6,7 +6,7 @@ import { z } from "zod";
 import { actionSpec, triggerSpec } from "./catalog";
 import { type BranchWhen, CONDITION_FIELDS, describeWhen } from "./conditions";
 import { isStatusOnly } from "./content";
-import { parseDefinition, type WorkflowDefinition, type WorkflowNode, walkNodes } from "./definition";
+import { childLists, parseDefinition, type WorkflowDefinition, type WorkflowNode, walkNodes } from "./definition";
 import { duration, recurringWords, stepLabel } from "./describe";
 import { neededConnectors } from "./needs";
 import { PLACEHOLDERS, placeholderFamily } from "./placeholders";
@@ -50,7 +50,8 @@ type ReadPack = { key: string; name: string } & z.output<typeof storedPack>;
 const readPack = (pack: GalleryPack): ReadPack => ({ key: pack.key, name: pack.name, ...(storedPack.safeParse(pack.definition ?? {}).data ?? storedPack.parse({})) });
 const hasTemplate = (pack: ReadPack, key: string) => Object.hasOwn(pack.workflows, key) && pack.workflows[key] !== null;
 const isBase = (pack: ReadPack) => pack.archetype === pack.key;
-const WORKFLOW_KEY = /^[a-z][a-z0-9_]{0,39}$/;
+/** The keys the workflows table takes (workflows_key_check): what a template key looks like. */
+export const WORKFLOW_KEY = /^[a-z][a-z0-9_]{0,39}$/;
 const byName = (a: { name: string; key: string }, b: { name: string; key: string }) => a.name.localeCompare(b.name, "en") || a.key.localeCompare(b.key, "en");
 
 /** Each pack's newest version, from the packs table's rows (packs can have several versions, EN64). */
@@ -75,12 +76,19 @@ function packNames(pack: ReadPack): GalleryNames {
   };
 }
 
+// A stored template the gallery leaves out, in the log: a code and ids only (cleanup round 1, M5). A publish check tightened later, or a
+// database holding a pack version the files no longer match, would otherwise make a template vanish without a trace.
+const refused = (packKey: string, key: string) => console.error("gallery", { code: "TEMPLATE_REFUSED", ids: [packKey, key] });
+
 // One entry from the template in `pack` (null when today's strict schema or publish checks refuse it: it could not be added as it is).
 function entry(key: string, pack: ReadPack, category: string, packKeys: string[]): GalleryTemplate | null {
   const template = pack.workflows[key];
   if (!template) return null;
   const parsed = parseDefinition(template.definition, "strict");
-  if (!parsed.ok || publishErrors(parsed.def).length) return null;
+  if (!parsed.ok || publishErrors(parsed.def).length) {
+    refused(pack.key, key);
+    return null;
+  }
   const { triggers, steps } = describeDefinition(parsed.def, packNames(pack));
   return { key, name: template.name, category, packKeys, triggers, steps, needs: neededConnectors(parsed.def), definition: parsed.def, records: recordsOf(parsed.def, pack) };
 }
@@ -90,14 +98,18 @@ function build(packs: GalleryPack[], prefer: string | null): GalleryTemplate[] {
   const read = packs.map(readPack);
   const bases = read.filter(isBase);
   const everyOf = bases.length ? bases : read;
-  // a key the workflows table takes (workflows_key_check); the pack files' schema allows no other
-  const keys = [...new Set(read.flatMap((pack) => Object.keys(pack.workflows).filter((key) => hasTemplate(pack, key) && WORKFLOW_KEY.test(key))))];
+  const keys = [...new Set(read.flatMap((pack) => Object.keys(pack.workflows).filter((key) => hasTemplate(pack, key))))];
   const out: GalleryTemplate[] = [];
   for (const key of keys) {
     const holders = read.filter((pack) => hasTemplate(pack, key));
     // A base's template is the base's (the overlays built on it inherit it); an overlay's own is the overlay's. Never a funding or credit
     // repair pack's version while another pack has the key too, so another client never gets theirs (EN82).
     const source = [...holders].sort((a, b) => Number(isBase(b)) - Number(isBase(a)) || Number(isStatusOnly(a.key)) - Number(isStatusOnly(b.key)) || byName(a, b))[0]!;
+    // a key the workflows table takes (workflows_key_check); the pack files' schema allows no other
+    if (!WORKFLOW_KEY.test(key)) {
+      refused(source.key, key);
+      continue;
+    }
     const category = everyOf.every((pack) => hasTemplate(pack, key)) ? EVERY_BUSINESS : source.name;
     const packKeys = holders.map((pack) => pack.key).sort();
     const own = holders.find((pack) => pack.key === prefer);
@@ -276,6 +288,57 @@ export function describeDefinition(def: WorkflowDefinition, names: GalleryNames 
     triggers: def.triggers.map((trigger) => triggerSpec(trigger.kind)?.describe(trigger.params, names) ?? "A trigger that is not available"),
     steps: lines(def.nodes),
   };
+}
+
+// ---------------------------------------------------------------- the card's words (cleanup round 1)
+
+// A trigger's sentence that is a clause starts with its subject: "A new lead arrives", "The tag "vip" is added to a contact", "Any webhook
+// receives a delivery", "One chosen webhook …". Others are not: "No stage change for 3 days in any pipeline", "Every day at 7:00 AM", "You
+// start it from a contact", or a trigger's label when its settings do not read ("Deal has not moved").
+const CLAUSE = /^(?:A|An|Any|The|One)\s/;
+const bare = (sentence: string) => sentence.trim().replace(/\.+$/, "");
+
+/** What starts the template, as the card says it: "Starts when a new lead arrives." when every trigger's sentence is a clause (several are
+ *  joined by ", or ": any one of them starts it), else a neutral lead: "Trigger: No stage change for 3 days in any pipeline." or "Triggers,
+ *  any one of them: … ." So a trigger a later task registers reads right as it is. */
+export function startsWords(sentences: string[]): string {
+  const said = sentences.map(bare).filter(Boolean);
+  if (!said.length) return "No trigger.";
+  if (said.every((sentence) => CLAUSE.test(sentence))) return `Starts when ${said.map(lowerFirst).join(", or ")}.`;
+  if (said.length === 1) return `Trigger: ${said[0]}.`;
+  return `Triggers, any one of them: ${said.map((sentence) => `${sentence}.`).join(" ")}`;
+}
+
+// The steps that hold steps of their own, as the step count names them (one, then many).
+const HOLDERS: Partial<Record<WorkflowNode["type"], [string, string]>> = {
+  action: ["a step's failure path", "steps' failure paths"],
+  wait: ["a wait", "waits"],
+  if_else: ["an if/else", "if/else steps"],
+  split: ["a split", "splits"],
+  approval: ["an approval", "approvals"],
+};
+
+/** Every step, as the builder numbers them, and how many of them sit inside another step, which the preview says within that step's line:
+ *  "6 steps, 1 of them inside a wait", "8 steps, 5 of them inside a step's failure path, a wait and an if/else", "1 step". A step inside a
+ *  wait inside an if/else is counted inside the if/else. */
+export function stepCountWords(def: Pick<WorkflowDefinition, "nodes">): string {
+  const total = walkNodes(def).length;
+  if (!total) return "No steps";
+  const all = `${total} ${total === 1 ? "step" : "steps"}`;
+  let inside = 0;
+  const holders = new Map<WorkflowNode["type"], number>(); // in the order the workflow first uses each
+  for (const node of def.nodes) {
+    const held = childLists(node).reduce((sum, [, list]) => sum + walkNodes({ nodes: list }).length, 0);
+    if (!held) continue;
+    inside += held;
+    holders.set(node.type, (holders.get(node.type) ?? 0) + 1);
+  }
+  if (!inside) return all;
+  const where = [...holders].map(([type, n]) => {
+    const [one, many] = HOLDERS[type] ?? ["another step", "other steps"];
+    return n === 1 ? one : `${n} ${many}`;
+  });
+  return `${all}, ${inside} of them inside ${where.length > 1 ? `${where.slice(0, -1).join(", ")} and ${where.at(-1)}` : where[0]}`;
 }
 
 // ---------------------------------------------------------------- what the client lacks

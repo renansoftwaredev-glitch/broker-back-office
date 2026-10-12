@@ -21,9 +21,9 @@ export type CardState = { kind: "new" } | { kind: "added"; id: number } | { kind
 export type GalleryCard = {
   key: string;
   name: string;
-  starts: string; // "a new lead arrives", or several joined by ", or "
+  starts: string; // "Starts when a new lead arrives.", or "Trigger: …" for a sentence that is not a clause (startsWords)
   steps: string[]; // the preview, one sentence each
-  count: number; // every step, those inside branches and timeout paths too
+  size: string; // "6 steps, 1 of them inside a wait": every step, and how many share another step's line in the preview (stepCountWords)
   needs: string[]; // for this client: connections, business values, pipelines and fields it lacks
   state: CardState;
 };
@@ -61,16 +61,14 @@ function Category({ clientId, category, cards }: { clientId: number; category: s
   );
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
 function TemplateCard({ clientId, card }: { clientId: number; card: GalleryCard }) {
   const needsId = useId();
   return (
     <li className="card flex min-w-0 flex-col gap-3 p-5">
       <h3 className="section-title [overflow-wrap:anywhere]">{card.name}</h3>
       <div className="flex flex-col gap-1">
-        <p className="text-sm [overflow-wrap:anywhere]">Starts when {card.starts}.</p>
-        <p className="meta">{plural(card.count, "step", "steps")}</p>
+        <p className="text-sm [overflow-wrap:anywhere]">{card.starts}</p>
+        <p className="meta">{card.size}</p>
       </div>
       <div className="flex flex-col gap-1 text-sm">
         <p id={needsId} className="font-medium">Needs for this client</p>

@@ -1,7 +1,8 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+import { listTriggers, triggerSpec } from "@/lib/automation/catalog";
 import { parseDefinition, walkNodes } from "@/lib/automation/definition";
 import {
-  describeDefinition, EVERY_BUSINESS, filterGallery, galleryCategories, galleryFor, galleryFrom, type GalleryPack, latestPacks, parseGalleryParams, recordNeeds,
+  describeDefinition, EVERY_BUSINESS, filterGallery, galleryCategories, galleryFor, galleryFrom, type GalleryPack, latestPacks, parseGalleryParams, recordNeeds, startsWords, stepCountWords,
 } from "@/lib/automation/gallery";
 import { publishErrors } from "@/lib/automation/publish-check";
 import { TOOL_WORDS } from "@/lib/funding/claims";
@@ -79,15 +80,87 @@ test("every gallery template passes the strict schema and publish checks", () =>
     const parsed = parseDefinition(template.definition, "strict");
     expect(parsed.ok, template.key).toBe(true);
     if (parsed.ok) expect(publishErrors(parsed.def), template.key).toEqual([]);
-    // the step count the card shows is every step, in branches and timeout lists too
     expect(template.steps.length).toBeGreaterThan(0);
   }
-  // a template today's checks refuse cannot be added, so the gallery leaves it out
-  const broken = { ...checkTemplate("Broken", "x"), definition: { ...checkTemplate("Broken", "x").definition, nodes: [{ id: "n_task0001", type: "action", kind: "create_task", params: {} }] } };
-  expect(galleryFrom(withTemplate(packs, "hvac", "broken_one", broken)).map((t) => t.key)).not.toContain("broken_one");
-  const unpublishable = checkTemplate("Unpublishable", "x");
-  unpublishable.definition.nodes = [{ id: "n_task0001", type: "action", kind: "create_task", params: { title: "Hi {{owner.name}}" } }];
-  expect(galleryFrom(withTemplate(packs, "hvac", "owner_name", unpublishable)).map((t) => t.key)).not.toContain("owner_name");
+});
+
+// Cleanup round 1 (M5): a stored template today's checks refuse cannot be added, so the gallery leaves it out, and says so in the log with
+// a code and ids only (a newer publish check, or a database holding a pack the files no longer match, would otherwise hide it silently).
+test("a template the checks refuse is left out and logged with a code and ids only", () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const packs = filePacks();
+    galleryFrom(packs);
+    expect(log).not.toHaveBeenCalled(); // the shipped packs: nothing refused
+    const broken = { ...checkTemplate("Broken", "x"), definition: { ...checkTemplate("Broken", "x").definition, nodes: [{ id: "n_task0001", type: "action", kind: "create_task", params: {} }] } };
+    expect(galleryFrom(withTemplate(packs, "hvac", "broken_one", broken)).map((t) => t.key)).not.toContain("broken_one");
+    expect(log).toHaveBeenLastCalledWith("gallery", { code: "TEMPLATE_REFUSED", ids: ["hvac", "broken_one"] });
+    const unpublishable = checkTemplate("Unpublishable", "x");
+    unpublishable.definition.nodes = [{ id: "n_task0001", type: "action", kind: "create_task", params: { title: "Hi {{owner.name}}" } }];
+    expect(galleryFrom(withTemplate(packs, "hvac", "owner_name", unpublishable)).map((t) => t.key)).not.toContain("owner_name");
+    expect(log).toHaveBeenLastCalledWith("gallery", { code: "TEMPLATE_REFUSED", ids: ["hvac", "owner_name"] });
+    // a key the workflows table would refuse
+    expect(galleryFrom(withTemplate(packs, "hvac", "Bad-Key", checkTemplate("Bad key", "x"))).map((t) => t.key)).not.toContain("Bad-Key");
+    expect(log).toHaveBeenLastCalledWith("gallery", { code: "TEMPLATE_REFUSED", ids: ["hvac", "Bad-Key"] });
+    expect(log).toHaveBeenCalledTimes(3);
+    // nothing but the code and the ids: no template text, no definition
+    for (const [where, detail] of log.mock.calls) expect([where, Object.keys(detail as object).sort()]).toEqual(["gallery", ["code", "ids"]]);
+  } finally {
+    log.mockRestore();
+  }
+});
+
+// Cleanup round 1 (M3): the card's count says what its preview cannot show as lines of their own (a step inside a wait shares the wait's line)
+test("the step count says how many steps sit inside other steps", () => {
+  const gallery = galleryFrom(filePacks());
+  expect(stepCountWords(gallery.find((t) => t.key === "speed_to_lead")!.definition)).toBe("6 steps, 1 of them inside a wait");
+  expect(stepCountWords(gallery.find((t) => t.key === "agency_sales_checklists")!.definition)).toBe("1 step");
+  const def = (nodes: unknown[]) => {
+    const parsed = parseDefinition({ schema: 1, triggers: [{ id: "t_man00001", kind: "manual", params: {} }], nodes }, "draft");
+    if (!parsed.ok) throw new Error("fixture");
+    return parsed.def;
+  };
+  const note = (id: string) => ({ id, type: "action", kind: "add_note", params: { text: "x" } });
+  const replyWait = (id: string, inside: unknown[]) => ({ id, type: "wait", wait: { kind: "event", event: "message.replied", timeout_minutes: 60, on_timeout: inside } });
+  expect(stepCountWords(def([note("n_note0001"), note("n_note0002")]))).toBe("2 steps");
+  expect(stepCountWords(def([replyWait("n_wait0001", [note("n_note0001")]), replyWait("n_wait0002", [note("n_note0002"), note("n_note0003")])]))).toBe("5 steps, 3 of them inside 2 waits");
+  const branch = { id: "n_if000001", type: "if_else", branches: [{ label: "A", when: { any: [{ all: [] }] }, nodes: [note("n_note0004")] }], else: [replyWait("n_wait0003", [note("n_note0005")])] };
+  const split = { id: "n_split001", type: "split", paths: [{ label: "A", percent: 50, nodes: [note("n_note0006")] }, { label: "B", percent: 50, nodes: [] }] };
+  // a step inside a wait inside an if/else is inside the if/else
+  expect(stepCountWords(def([branch, split]))).toBe("6 steps, 4 of them inside an if/else and a split");
+  const failing = { id: "n_task0001", type: "action", kind: "create_task", params: { title: "x" }, on_fail: { mode: "path", nodes: [note("n_note0007")] } };
+  expect(stepCountWords(def([failing, replyWait("n_wait0004", [note("n_note0008")]), branch]))).toBe("8 steps, 5 of them inside a step's failure path, a wait and an if/else");
+  expect(stepCountWords(def([]))).toBe("No steps");
+});
+
+// Cleanup round 1 (M4): "Starts when" leads only a sentence that is a clause; any other ("No stage change for 3 days…", "Every day at…",
+// "You start it from a contact", or a trigger's label when its settings do not read) gets a neutral lead. One sample of every registered
+// trigger, so a trigger a later task registers is read here too: add its sample, and its line shows how its templates will read.
+const TRIGGER_SAMPLES: Record<string, { params: unknown; reads: string }> = {
+  "contact.created": { params: {}, reads: "Starts when a contact is created." },
+  "contact.tag_added": { params: { tag: "vip" }, reads: 'Starts when the tag "vip" is added to a contact.' },
+  "contact.tag_removed": { params: {}, reads: "Starts when any tag is removed from a contact." },
+  "opportunity.stage_entered": { params: { stage_kind: "won" }, reads: "Starts when a deal is won in any pipeline." },
+  "opportunity.stale": { params: { days: 3 }, reads: "Trigger: No stage change for 3 days in any pipeline." },
+  "task.completed": { params: {}, reads: "Starts when a task is marked done." },
+  schedule: { params: { daily_at: "07:00" }, reads: "Trigger: Every day at 7:00 AM." },
+  manual: { params: {}, reads: "Trigger: You start it from a contact." },
+  "lead.received": { params: {}, reads: "Starts when a new lead arrives." },
+  "webhook.received": { params: { endpoint_id: 4 }, reads: "Starts when one chosen webhook receives a delivery." },
+};
+
+test("the card reads every registered trigger's sentence plainly", () => {
+  expect(listTriggers().map((spec) => spec.kind).sort()).toEqual(Object.keys(TRIGGER_SAMPLES).sort());
+  for (const [kind, { params, reads }] of Object.entries(TRIGGER_SAMPLES)) {
+    const spec = triggerSpec(kind)!;
+    expect(startsWords([spec.describe(params)]), kind).toBe(reads);
+    // a trigger whose settings do not read falls back to its label, which is never a clause
+    expect(startsWords([spec.describe({ not: "valid" })]), kind).toBe(`Trigger: ${spec.label}.`);
+  }
+  // several triggers: any one of them starts it
+  expect(startsWords(["A contact is created", "A new lead arrives"])).toBe("Starts when a contact is created, or a new lead arrives.");
+  expect(startsWords(["A contact is created", "You start it from a contact"])).toBe("Triggers, any one of them: A contact is created. You start it from a contact.");
+  expect(startsWords([])).toBe("No trigger.");
 });
 
 test("describeDefinition reads triggers and steps as sentences with no codes", () => {
@@ -197,9 +270,15 @@ test("a client whose own pack has its own version of a template adds that versio
     expect(check.definition.triggers[0]?.params).toEqual({ tag: "hvac_tag" });
   }
   expect(galleryFor(shared, "funding").find((t) => t.key === "lead_check")!.definition.triggers[0]?.params).toEqual({ tag: "funding_tag" });
-  // the client's own version, when today's checks refuse it, gives way to the one every other client gets
-  const broken = withTemplate(shared, "funding", "lead_check", { name: "Lead check", definition: { schema: 1, triggers: [], nodes: [] } });
-  expect(galleryFor(broken, "funding").find((t) => t.key === "lead_check")!.definition.triggers[0]?.params).toEqual({ tag: "hvac_tag" });
+  // the client's own version, when today's checks refuse it, gives way to the one every other client gets (and the refusal is logged)
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const broken = withTemplate(shared, "funding", "lead_check", { name: "Lead check", definition: { schema: 1, triggers: [], nodes: [] } });
+    expect(galleryFor(broken, "funding").find((t) => t.key === "lead_check")!.definition.triggers[0]?.params).toEqual({ tag: "hvac_tag" });
+    expect(log).toHaveBeenCalledWith("gallery", { code: "TEMPLATE_REFUSED", ids: ["funding", "lead_check"] });
+  } finally {
+    log.mockRestore();
+  }
 });
 
 test("Needs for this client name a pipeline, stage or field it lacks by the pack's names", () => {
