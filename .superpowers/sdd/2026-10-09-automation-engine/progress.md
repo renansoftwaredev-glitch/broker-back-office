@@ -478,3 +478,4 @@ Ruling EN90 (plan defect, Clearflow): no client can fail Speed to lead with CONN
 Task 19: minor (deferred): sample runs are dated before their workflow's switch-on (seed time) — visible only in the Audit log's order.
 GLOBAL CARRY (connector tasks 20–66, 70): add the connector's executor to EXECUTOR_SAMPLES in tests/integration/demo.test.ts (it fails until they do), proving the demo path covers it.
 Task 19: rulings applied db100ed (EN89 NO_EMAIL lead; EN90 owner-published v2 with stop on failure, phone-only lead, Clearflow 24 → 25 contacts; demo-data unit 95/95, unit 4115, demo int 8/8, typecheck/lint clean, demo:reset ×2 with the HQ line; no e2e reads seeded demo data). Task reviewer dispatched (opus, dae100e..db100ed) → task-19-review.md.
+Task 20 carries written (task-20-carries.md: EN87, EN88, cap wording, 7-day tokens, state rules, callback behind the proxy, Vault, polls, card words, demo, mock, rules). Dispatch after Task 19 completes.
