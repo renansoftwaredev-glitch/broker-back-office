@@ -2,7 +2,8 @@
 // account. No server imports: the Connections card and the page read this file. Tasks 21 (Gmail), 22 (Calendar) and 31 (Business
 // Profile) add their actions, triggers and polls; this task adds the connection only.
 import type { ConnectorCard } from "@/lib/automation/catalog";
-import type { ActionSpec, TriggerSpec } from "@/lib/automation/registry";
+import { z } from "zod";
+import { type ActionSpec, defineAction, type TriggerSpec } from "@/lib/automation/registry";
 
 // Google's own scope addresses (Gmail: Sensitive, verify row 1; calendar.events and business.manage: their class is read in the Cloud
 // Console's Data access picker, verify rows 2 and 3a). The app asks for them by key.
@@ -32,15 +33,23 @@ export function allowedLine(scopes: readonly string[]): string | null {
   return uses.length ? `Allowed: ${uses.join(", ")}.` : null;
 }
 
+/** For a connected Google: what "Connect Google" asks for that the connection is not allowed (Google may grant fewer, and carry 8b takes a
+ *  failed one away), as "Not allowed: send email from Gmail. Connect Google again to allow it."; null when all are allowed. */
+export function notAllowedLine(scopes: readonly string[]): string | null {
+  const missing = GOOGLE_CONNECT_SCOPES.map((key) => GOOGLE_SCOPES[key]).filter((scope) => !scopes.includes(scope));
+  return missing.length ? `Not allowed: ${missing.map((scope) => USES[scope]!).join(", ")}. Connect Google again to allow ${missing.length === 1 ? "it" : "them"}.` : null;
+}
+
 // Google charges nothing for standard use of these APIs: "All standard use of the Gmail API is available at no additional cost" and the
 // same for the Calendar API (developers.google.com/workspace/gmail/api/reference/quota and .../calendar/api/guides/quota, read 2026-10-12).
 // The client is never billed for it (PR1: nothing is metered or resold). The card says only what works today (Task 20's M1 ruling): Gmail
 // sending (Task 21) with Google's own daily limits as Google states them (task-21-verify.md rows 8-10) and where bounces go (row 33: with
-// gmail.send the app cannot read them); Task 22 (Calendar) changes the last sentence when it ships.
+// gmail.send the app cannot read them); and Calendar (Task 22): bookings come in every 5 minutes [A] when a guest is a contact, personal
+// events are never copied, and an event this app adds sends the guest no Google invite (EN106).
 export const googleCard: ConnectorCard = {
   key: "google",
   label: "Google",
-  does: "Sends workflow emails from the client's own Gmail. Google lets a personal Gmail account send 500 emails a day and a Google Workspace user 2,000, counted together with their own email. An email that bounces comes back to that inbox, not to this app. Adding appointments to Google Calendar arrives with a later update.",
+  does: "Sends workflow emails from the client's own Gmail. Google lets a personal Gmail account send 500 emails a day and a Google Workspace user 2,000, counted together with their own email. An email that bounces comes back to that inbox, not to this app. Bookings in the client's Google Calendar come in as appointments within about 5 minutes when a guest is one of the client's contacts; other events stay private. Events a workflow adds to the calendar send the guest no Google invite.",
   outsideWait: null,
   billedBy: "Google does not charge for this.",
 };
@@ -55,10 +64,41 @@ export const INVALID_WORDS: Readonly<Record<string, string>> = {
   GMAIL_HTTP_401: "Google stopped this connection. Connect again.",
   GMAIL_SCOPE_MISSING: "Connect Google again and allow sending email.",
   GOOGLE_EMAIL_MISSING: "Connect Google again.",
+  // Calendar (Task 22): Calendar refused the access token; connected without "add events"
+  CALENDAR_HTTP_401: "Connect Google again and allow adding events to Google Calendar.",
+  CALENDAR_SCOPE_MISSING: "Connect Google again and allow adding events to Google Calendar.",
 };
 
-// Google adds no steps or triggers in this task; Tasks 21, 22 and 31 add theirs here (one spread line each in catalog.ts already).
-export const googleActions: ActionSpec[] = [];
+// Carry 8b (Task 21 review M5): a failure that takes away one permission (Gmail's or Calendar's) is that permission's, not the connection's.
+// The engine removes that permission from the connection and leaves it on, so the other part keeps working; connecting again gives it back.
+// Any other auth failure (a refresh token Google stopped, an admin's block) stops the whole connection.
+export const SCOPE_FAILURES: Readonly<Record<string, string>> = {
+  GMAIL_SCOPE_MISSING: GOOGLE_SCOPES.gmail,
+  GMAIL_HTTP_401: GOOGLE_SCOPES.gmail,
+  GOOGLE_EMAIL_MISSING: GOOGLE_SCOPES.gmail,
+  CALENDAR_SCOPE_MISSING: GOOGLE_SCOPES.calendar,
+  CALENDAR_HTTP_401: GOOGLE_SCOPES.calendar,
+};
+
+// Google's own steps (Task 31 adds the Business Profile's). Gmail sends through the core "Send email" step; the appointment triggers are core
+// (an appointment booked by hand starts them too).
+export const googleActions: ActionSpec[] = [
+  // Task 22: the run's appointment into the client's Google Calendar, its contact as the guest with no invite email (EN106). At most once:
+  // a lost answer is "not known" and never added again automatically (spec 4.3); the event's id comes from the ids (EN105), so a person's
+  // retry finds it instead of adding a second.
+  defineAction({
+    kind: "calendar.create_event",
+    connector: "google",
+    group: "Calendar",
+    label: "Create a calendar event",
+    params: z.strictObject({}),
+    delivery: "at_most_once",
+    needs: "calendar_provider",
+    defaultOnFail: "stop",
+    fields: [],
+    describe: () => "Add the appointment to Google Calendar",
+  }),
+];
 export const googleTriggers: TriggerSpec[] = [];
 
 // How a Google sign-in ended, from the callback's redirect (?connected=google or ?error=<kind>), in words for the Connections page. A

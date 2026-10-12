@@ -4,11 +4,13 @@
 import "server-only";
 import { appUrl } from "@/lib/app-url";
 import { emailSenderFor } from "@/lib/connectors/email";
+import { googleCalendar } from "@/lib/connectors/google/calendar";
 import { sendWebhook } from "@/lib/connectors/webhooks/send";
 import type { Json } from "@/lib/database.types";
 import { stripSensitive } from "@/lib/funding/sensitive";
+import { loadAppointment } from "./conditions";
 import type { WorkflowNode } from "./definition";
-import { DbError } from "./errors";
+import { DbError, ProviderError } from "./errors";
 import { connectionProviders } from "./needs";
 import type { StepContext } from "./step";
 
@@ -112,12 +114,37 @@ const internalNotice: Executor = async (ctx, node, key, step) => {
   return { status: "done", ...(first && { providerRef: first }) };
 };
 
+// ---------------------------------------------------------------- "Create a calendar event" (Task 22)
+
+// The run's appointment as an event in the client's calendar (Google Calendar: the one built), its contact as the guest with no invite
+// email (EN106). At most once: the event's id is made from the ids (EN105), so a person's retry after an unknown outcome finds the event
+// instead of adding a second. A failure names the Google connection, so a reconnect wakes a step held for it.
+const createEvent: Executor = async (ctx, _node, _key, step) => {
+  step.connection = "google";
+  const appointment = await loadAppointment(ctx.db, ctx.run, ctx.now);
+  if (!appointment) throw new ProviderError("NO_APPOINTMENT", 400, false, null);
+  const { data, error } = await ctx.db.select("contacts", "email").eq("id", appointment.contact_id).maybeSingle();
+  if (error) throw new DbError("read the guest's address", error.code);
+  const attendeeEmail = (data as { email: string | null } | null)?.email?.trim() || null;
+  const calendar = ctx.providers.calendar ?? googleCalendar(ctx.db);
+  const { providerId } = await calendar.createEvent({
+    clientId: ctx.run.client_id,
+    appointmentId: appointment.id,
+    title: appointment.title,
+    startsAt: appointment.starts_at,
+    endsAt: appointment.ends_at,
+    attendeeEmail,
+  });
+  return { status: "done", providerRef: providerId };
+};
+
 // ---------------------------------------------------------------- the registry
 
 // One line per connector task.
 export const EXECUTORS: Record<string, Executor> = {
   "webhook.send": sendWebhook, // Task 12
   internal_notice: internalNotice, // Task 21
+  "calendar.create_event": createEvent, // Task 22
 };
 
 // The email an outside step gives engine_begin, by action kind (a staff notice's).

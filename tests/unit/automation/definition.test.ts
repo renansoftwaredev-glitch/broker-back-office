@@ -403,7 +403,7 @@ describe("parseDefinition", () => {
   });
 
   test("a goal or event wait may name the goal events", () => {
-    expect(GOAL_EVENTS).toEqual(["message.replied", "payment.received", "appointment.booked", "link.clicked", "review.received", "opportunity.stage_entered"]);
+    expect(GOAL_EVENTS).toEqual(["message.replied", "payment.received", "appointment.booked", "link.clicked", "review.received", "opportunity.stage_entered", "appointment.confirmed", "appointment.cancelled"]);
   });
 
   test("unknown keys, a wrong schema number and non-objects are refused", () => {

@@ -64,6 +64,8 @@ const NO_EVENT: Record<string, string> = {
   "link.clicked": "No click",
   "review.received": "No review",
   "opportunity.stage_entered": "The deal did not move",
+  "appointment.confirmed": "Not confirmed",
+  "appointment.cancelled": "Not cancelled",
 };
 const EVENT_WORDS: Record<string, string> = {
   "message.replied": "a reply",
@@ -72,6 +74,8 @@ const EVENT_WORDS: Record<string, string> = {
   "link.clicked": "a click",
   "review.received": "a review",
   "opportunity.stage_entered": "the deal to move",
+  "appointment.confirmed": "a confirmation",
+  "appointment.cancelled": "a cancellation",
 };
 
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);

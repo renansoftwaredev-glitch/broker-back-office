@@ -1,0 +1,163 @@
+// A stand-in for Google Calendar's events API (engine Task 22), on the Google mock's own server: the app reads GOOGLE_BASE_URL at call time
+// and puts Google's own paths after it, so one server answers the sign-in page, the token endpoint and Calendar. Paths, parameters and
+// bodies are Google's, as https://developers.google.com/workspace/calendar/api/guides/sync and .../v3/reference/events/{list,insert,get}
+// document them (task-22-verify.md):
+//   GET  /calendar/v3/calendars/primary/events        a full sync pages through every event (deleted ones too, as showDeleted=true asks)
+//                                                     and ends with nextSyncToken; with syncToken only what changed since; an expired token
+//                                                     is 410 fullSyncRequired; a syncToken with timeMin, q, privateExtendedProperty and the
+//                                                     other forbidden parameters is 400 (rows 4-6)
+//   POST /calendar/v3/calendars/primary/events        insert, with the client's own id; an id already used is 409 (row 29)
+//   GET  /calendar/v3/calendars/primary/events/{id}   one event, else 404
+// A deleted event keeps only its id and status "cancelled" (row 3b). An access token the token endpoint never gave is 401. Anything else is
+// the Google mock's 404. Port 0, GOOGLE_BASE_URL set until closed.
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { type GoogleMock, startGoogleMock } from "./google";
+
+type Event = Record<string, unknown> & { id: string };
+const FORBIDDEN_WITH_SYNC = ["iCalUID", "orderBy", "privateExtendedProperty", "q", "sharedExtendedProperty", "timeMin", "timeMax", "updatedMin"];
+const PATH = "/calendar/v3/calendars/primary/events";
+
+export type CalendarMock = GoogleMock & {
+  /** The calendar's events by id, as Google holds them now. */
+  events: Map<string, Event>;
+  /** Every list request's query, in order. */
+  lists: Record<string, string>[];
+  /** Every insert's query and body, accepted or not. */
+  inserts: { query: Record<string, string>; body: Record<string, unknown> }[];
+  /** Events per page (Google's maxResults; default 250). */
+  pageSize: number;
+  /** Milliseconds each list answer waits. */
+  listDelayMs: number;
+  /** The next insert is stored, then the connection drops before Google answers (a lost outcome). */
+  loseNextInsert: boolean;
+  /** The next answers to a list or an insert, instead of the real one (status and Google's error body), in order. */
+  failNext: { status: number; body: unknown }[];
+  /** An event someone adds or changes in Google Calendar (a new booking, a move). */
+  put(event: Event): void;
+  /** Someone deletes an event in Google Calendar: only its id and status remain. */
+  remove(id: string): void;
+  /** Every sync token stops working (Google's "token expiration or changes in related ACLs"). */
+  expireSyncTokens(): void;
+};
+
+const error = (code: number, reason: string, message: string) => ({ error: { code, message, errors: [{ domain: "global", reason, message }] } });
+
+export async function startCalendarMock(options: { clientId: string; clientSecret: string }): Promise<CalendarMock> {
+  const holder: { mock?: CalendarMock } = {};
+  let version = 0; // every change gets the next number; a sync token remembers the number it was given at
+  const changedAt = new Map<string, number>();
+  const tokens = new Map<string, number>();
+  const pages = new Map<string, { ids: string[]; offset: number; sync: number }>();
+  let serial = 0;
+
+  const route = async (request: IncomingMessage, response: ServerResponse, path: string): Promise<boolean> => {
+    if (!path.startsWith(PATH)) return false;
+    const mock = holder.mock!;
+    const json = (status: number, body: unknown) => {
+      response.writeHead(status, { "content-type": "application/json; charset=UTF-8" });
+      response.end(JSON.stringify(body));
+    };
+    const answer = (status: number, body: unknown) => {
+      json(status, body);
+      return true;
+    };
+    const token = /^Bearer (\S+)$/.exec(request.headers.authorization ?? "")?.[1] ?? "";
+    if (!mock.accessTokens.includes(token)) {
+      json(401, error(401, "authError", "Request had invalid authentication credentials."));
+      return true;
+    }
+    const url = new URL(request.url ?? "/", "http://mock.invalid");
+    const query = Object.fromEntries(url.searchParams);
+
+    if (request.method === "GET" && path === PATH) {
+      mock.lists.push(query);
+      if (mock.listDelayMs) await new Promise((resolve) => setTimeout(resolve, mock.listDelayMs));
+      const fail = mock.failNext.shift();
+      if (fail) return answer(fail.status, fail.body);
+      if (query.syncToken !== undefined && FORBIDDEN_WITH_SYNC.some((name) => name in query)) {
+        return answer(400, error(400, "invalid", "Invalid sync token value."));
+      }
+      let page: { ids: string[]; offset: number; sync: number };
+      if (query.pageToken !== undefined) {
+        const known = pages.get(query.pageToken);
+        if (!known) return answer(400, error(400, "invalid", "Invalid page token value."));
+        page = known;
+      } else {
+        let since = -1;
+        if (query.syncToken !== undefined) {
+          const at = tokens.get(query.syncToken);
+          if (at === undefined) return answer(410, error(410, "fullSyncRequired", "Sync token is no longer valid, a full sync is required."));
+          since = at;
+        }
+        const ids = [...mock.events.keys()].filter((id) => (changedAt.get(id) ?? 0) > since);
+        page = { ids, offset: 0, sync: version };
+      }
+      const size = Math.min(Number(query.maxResults ?? 250) || 250, mock.pageSize);
+      const items = page.ids.slice(page.offset, page.offset + size).map((id) => mock.events.get(id)!);
+      const body: Record<string, unknown> = { kind: "calendar#events", items };
+      if (page.offset + size < page.ids.length) {
+        const next = `page-${++serial}`;
+        pages.set(next, { ...page, offset: page.offset + size });
+        body.nextPageToken = next;
+      } else {
+        const sync = `sync-${++serial}`;
+        tokens.set(sync, page.sync);
+        body.nextSyncToken = sync;
+      }
+      json(200, body);
+      return true;
+    }
+
+    if (request.method === "POST" && path === PATH) {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk as Buffer);
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+      mock.inserts.push({ query, body });
+      const fail = mock.failNext.shift();
+      if (fail) return answer(fail.status, fail.body);
+      const id = typeof body.id === "string" ? body.id : `ev${++serial}`;
+      if (!/^[a-v0-9]{5,1024}$/.test(id)) return answer(400, error(400, "invalid", "Invalid resource id value."));
+      if (mock.events.has(id)) return answer(409, error(409, "duplicate", "The requested identifier already exists."));
+      const event: Event = { kind: "calendar#event", status: "confirmed", ...body, id };
+      mock.put(event);
+      if (mock.loseNextInsert) {
+        mock.loseNextInsert = false;
+        request.socket.destroy(); // stored, but the answer never arrives
+        return true;
+      }
+      json(200, event);
+      return true;
+    }
+
+    const one = /^\/calendar\/v3\/calendars\/primary\/events\/([^/]+)$/.exec(path);
+    if (request.method === "GET" && one) {
+      const event = mock.events.get(decodeURIComponent(one[1]!));
+      if (!event) return answer(404, error(404, "notFound", "Not Found"));
+      json(200, event);
+      return true;
+    }
+    return false;
+  };
+
+  const google = await startGoogleMock({ ...options, route });
+  holder.mock = Object.assign(google, {
+    events: new Map<string, Event>(),
+    lists: [] as Record<string, string>[],
+    inserts: [] as { query: Record<string, string>; body: Record<string, unknown> }[],
+    pageSize: 250,
+    listDelayMs: 0,
+    loseNextInsert: false,
+    failNext: [] as { status: number; body: unknown }[],
+    put(event: Event) {
+      holder.mock!.events.set(event.id, event);
+      changedAt.set(event.id, ++version);
+    },
+    remove(id: string) {
+      holder.mock!.put({ id, status: "cancelled" });
+    },
+    expireSyncTokens() {
+      tokens.clear();
+    },
+  });
+  return holder.mock;
+}

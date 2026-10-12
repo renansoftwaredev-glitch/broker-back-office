@@ -222,6 +222,8 @@ const EVENT_WORDS: Record<string, string> = {
   "link.clicked": "a click on a link",
   "review.received": "a review",
   "opportunity.stage_entered": "the deal to move",
+  "appointment.confirmed": "the appointment to be confirmed",
+  "appointment.cancelled": "the appointment to be cancelled",
 };
 
 /** A definition in sentences: each trigger's own sentence, and one line per step in order. A step with steps of its own says them in its

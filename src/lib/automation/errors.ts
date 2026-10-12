@@ -41,6 +41,9 @@ export const PERMANENT_CODES = new Set([
   "GMAIL_BAD_MESSAGE",
   "GMAIL_HTTP_403",
   "MESSAGE_TOO_LARGE",
+  // Calendar (Task 22): the abuse limit is never retried (verify row 20), and any other 403 is a permission the owner must fix
+  "CALENDAR_QUOTA_EXCEEDED",
+  "CALENDAR_HTTP_403",
 ]);
 
 // [A] spec 4.5 and 5. Full jitter below each rung; the whole ladder stays inside RETRY_TOTAL_MS.

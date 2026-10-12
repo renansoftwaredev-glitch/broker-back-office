@@ -327,6 +327,10 @@ const coreActions: ActionSpec[] = [
   }),
 ];
 
+// Task 22: the appointment's own events. A workflow for appointments runs once per appointment; one for contacts runs for its contact.
+const appointmentTrigger = (kind: string, label: string, sentence: string) =>
+  defineTrigger({ kind, connector: "core", label, subjects: ["appointment", "contact"], params: z.strictObject({}), fields: [], describe: () => sentence });
+
 const coreTriggers: TriggerSpec[] = [
   defineTrigger({
     kind: "contact.created",
@@ -429,6 +433,10 @@ const coreTriggers: TriggerSpec[] = [
     fields: [],
     describe: () => "A task is marked done",
   }),
+  appointmentTrigger("appointment.booked", "Appointment booked", "An appointment is booked"),
+  appointmentTrigger("appointment.changed", "Appointment changed", "An appointment's time changes"),
+  appointmentTrigger("appointment.no_show", "Appointment no-show", "An appointment is marked no-show"),
+  appointmentTrigger("appointment.completed", "Appointment completed", "An appointment is marked completed"),
   defineTrigger({
     kind: "schedule",
     connector: "core",

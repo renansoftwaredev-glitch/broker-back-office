@@ -96,6 +96,8 @@ const EVENT_WORDS: Record<string, string> = {
   "link.clicked": "They click a link",
   "review.received": "They leave a review",
   "opportunity.stage_entered": "Their deal moves to a stage",
+  "appointment.confirmed": "Their appointment is confirmed",
+  "appointment.cancelled": "Their appointment is cancelled",
 };
 const ON_FAIL_WORDS: Record<OnFail["mode"], string> = { stop: "Stop the run", continue: "Go on to the next step", task: "Create a task", path: "Run these steps" };
 const CONTENT_WORDS = { status: "Status update", document: "Document request", stip: "Stipulation request", appointment: "Appointment" } as const;

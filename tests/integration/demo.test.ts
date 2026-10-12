@@ -184,6 +184,7 @@ const EXECUTOR_SAMPLES: Record<string, (clientId: number) => Promise<Record<stri
     return { endpoint_id: endpoint!.id, fields: ["contact.email"] };
   },
   internal_notice: async () => ({ to: "owners_and_admins" }), // Task 21: its task and its email to the team
+  "calendar.create_event": async () => ({}), // Task 22: the run's appointment into Google Calendar
 };
 
 // Task 21 (EN85): a demo client set up to send through Gmail (a Google connection with the Gmail permission and an account, Gmail chosen as

@@ -11,12 +11,13 @@
 // ids, times and placeholder keys (the step functions mask what they are given).
 import { appUrl } from "@/lib/app-url";
 import { emailSenderFor } from "@/lib/connectors/email";
-import type { Json, Tables } from "@/lib/database.types";
+import { SCOPE_FAILURES } from "@/lib/connectors/google/spec";
+import type { Json, Tables, TablesUpdate } from "@/lib/database.types";
 import { stripSensitive } from "@/lib/funding/sensitive";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { addDays, DAY_MS, localDate, wallClockToIso } from "@/lib/time";
 import { actionSpec } from "./catalog";
-import { loadFacts, matchesWhen } from "./conditions";
+import { loadAppointment, loadFacts, matchesWhen } from "./conditions";
 import { clientCopyProblem, contentCheck } from "./content";
 import { findNode, nextNodeId, type WorkflowDefinition, type WorkflowNode } from "./definition";
 import { failureTitle } from "./describe";
@@ -90,6 +91,27 @@ export function failureCode(error: unknown): string {
   if (error instanceof DbError) return `DB_${error.code ?? "unknown"}`;
   const database = error instanceof Error ? /\(database error (\w+)\)/.exec(error.message)?.[1] : undefined;
   return database ? `DB_${database}` : "UNEXPECTED";
+}
+
+/**
+ * A provider's auth failure on the client's connection `provider`. Carry 8b (Task 21 review M5): a failure that takes one permission away
+ * (Gmail's or Calendar's, SCOPE_FAILURES) removes that permission from the connection and leaves it connected, so the other part goes on
+ * working; any other marks the connection invalid. `only`: the poll's own lease (Task 20), so a stale poll changes nothing.
+ */
+export async function connectionFailed(db: ScopedDb, provider: string, code: string, only?: { id: number; lock: string }): Promise<{ error: { code?: string } | null }> {
+  const scope = Object.hasOwn(SCOPE_FAILURES, code) ? SCOPE_FAILURES[code] : undefined;
+  let update;
+  if (scope) {
+    const { data, error } = await db.select("connections", "scopes").eq("provider", provider).maybeSingle();
+    if (error) return { error };
+    const change: TablesUpdate<"connections"> = { scopes: ((data as { scopes: string[] | null } | null)?.scopes ?? []).filter((granted) => granted !== scope), last_error_code: code };
+    update = db.update("connections", change).eq("provider", provider);
+  } else {
+    // a connection already stopped keeps the code that stopped it (a poll's revoked token, then a step's "not connected")
+    update = db.update("connections", { status: "invalid", last_error_code: code }).eq("provider", provider).neq("status", "invalid");
+  }
+  const { error } = only ? await update.eq("id", only.id).eq("poll_locked_until", only.lock) : await update;
+  return { error };
 }
 
 // EN43: what a SQLSTATE from a step function means for the step. Contention, resources and the server going away pass (the ladder); a
@@ -355,7 +377,8 @@ async function runWait(ctx: StepContext, node: WaitNode, wait: RunWait) {
   const { def } = ctx;
   const w = node.wait;
   const next = nextNodeId(def, node.id);
-  if (w.kind === "record") return void (await stop(ctx, "failed", "NOT_BUILT")); // Tasks 22 and 24 add the readers (EF18)
+  // EF18: the appointment's start from Task 22; an invoice's due date waits for Task 24's reader
+  if (w.kind === "record") return w.field === "appointment.starts_at" ? runRecordWait(ctx, node, w, wait) : void (await stop(ctx, "failed", "NOT_BUILT"));
   if (w.kind === "conditions") return runConditions(ctx, node, w, wait);
 
   const armed = wait.node === node.id && (w.kind === "event" ? wait.event === w.event && typeof wait.timeout_at === "string" : typeof wait.until === "string");
@@ -391,6 +414,32 @@ async function runWait(ctx: StepContext, node: WaitNode, wait: RunWait) {
     return void (await apply(ctx, NONE, { node_id: w.on_timeout[0]?.id ?? next }));
   }
   await apply(ctx, NONE, { node_id: next });
+}
+
+// A time around the run's appointment (Task 22, EF18): its start plus the offset (-1440 is a day before), the appointment read as the
+// branches read it (the run's own, else the contact's next booked or confirmed one). The run waits for that time and for
+// appointment.changed (the matcher wakes a run waiting for an event of its contact or subject): a change comes back here as a new visit and
+// works the time out again from the new start, so a moved appointment moves its reminders. One already past follows if_passed; no
+// appointment to wait for ends the run (NO_APPOINTMENT).
+const CHANGED = "appointment.changed";
+async function runRecordWait(ctx: StepContext, node: WaitNode, w: Extract<WaitNode["wait"], { kind: "record" }>, wait: RunWait) {
+  const armed = wait.node === node.id && wait.event === CHANGED && typeof wait.timeout_at === "string" && wait.fired !== CHANGED;
+  if (!armed) {
+    const appointment = await loadAppointment(ctx.db, ctx.run, ctx.now);
+    if (!appointment) return void (await stop(ctx, "exited", "NO_APPOINTMENT"));
+    const until = Date.parse(appointment.starts_at) + w.offset_minutes * MINUTE;
+    if (until <= ctx.now) return passed(ctx, node);
+    if (until - ctx.now > node.max_days * DAY) return void (await stop(ctx, "exited", "WAIT_MAX"));
+    const time = iso(until);
+    line(ctx, "waiting", null, { until: time });
+    return void (await apply(ctx, NONE, { node_id: node.id, next_run_at: time, wait: { node: node.id, event: CHANGED, timeout_at: time } }));
+  }
+  const until = Date.parse(wait.timeout_at!);
+  // woken early (a retry): it waits on (the claim compared next_run_at with the database's clock, M7)
+  if ((ms(ctx.run.next_run_at) ?? Number.POSITIVE_INFINITY) < until) {
+    return void (await apply(ctx, NONE, { node_id: node.id, next_run_at: iso(until), wait: { node: node.id, event: CHANGED, timeout_at: wait.timeout_at } }));
+  }
+  await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) });
 }
 
 // The recurring wait's next day and time after now, in the workflow's zone (settings.timezone): the contact's, else the client's (null:
@@ -518,7 +567,8 @@ async function placeholderContext(ctx: StepContext, keys: string[] = []): Promis
     client: { name: client.name, timezone: client.timezone, booking_url: client.bookingUrl, review_url: client.reviewUrl },
     location: client.location,
     contact,
-    appointment: null, // Task 22
+    // the run's appointment (Task 22), read only when a text names one of its values ({{appointment.when}})
+    appointment: keys.some((key) => key.startsWith("appointment.")) ? await loadAppointment(ctx.db, run, ctx.now) : null,
     invoice: null, // Task 24
     owner: null, // no member names are stored yet: {{owner.name}} is a missing value (EN42)
     drafts: {}, // Task 33
@@ -651,8 +701,9 @@ async function providerFailed(ctx: StepContext, node: ActionNode, spec: ActionSp
       if (await finish(ctx, stepRunId, "failed", null, code, null)) await fail(ctx, node, spec, code, {}, { noted: true, channel });
       return;
     case "auth": {
-      // the connection needs the owner: it shows as invalid, and the step waits up to 72 h for a reconnect (engine_connection_restored)
-      const { error: updateError } = await ctx.db.update("connections", { status: "invalid", last_error_code: code }).eq("provider", provider);
+      // the connection needs the owner: it shows as invalid (or loses the one permission that failed, carry 8b), and the step waits up to
+      // 72 h for a reconnect (engine_connection_restored)
+      const { error: updateError } = await connectionFailed(ctx.db, provider, code);
       if (updateError) throw new DbError("mark the connection invalid", updateError.code);
       const deadline = (ms(run.first_failed_at) ?? ctx.now) + AUTH_WAIT_MS;
       if (ctx.now < deadline) return void (await hold(ctx, iso(deadline), "CONNECTION_INVALID", { detail: { provider, code } }));

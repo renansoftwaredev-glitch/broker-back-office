@@ -58,6 +58,10 @@ function stub(
       },
       order: () => chain,
       limit: () => chain,
+      gte: (column: string, value: unknown) => {
+        filters[`${column}>=`] = value;
+        return chain;
+      },
       in: (column: string, value: unknown) => {
         filters[column] = value;
         return chain;
@@ -89,7 +93,10 @@ function stub(
       lines.push(...([inserted].flat() as (typeof lines)[number][]));
       return { error: null };
     },
-    update: () => ({ eq: async () => ({ error: null }) }),
+    update: () => {
+      const chain = { eq: () => chain, neq: () => chain, then: (resolve: (result: { error: null }) => unknown) => Promise.resolve(resolve({ error: null })) };
+      return chain;
+    },
     upsert: async () => ({ error: null }),
   };
   const call = (name: string) => rpcs.find((r) => r.name === name)?.args;
@@ -410,6 +417,52 @@ describe("history lines and waits", () => {
     const db = stub();
     await runStep({ ...context(db.db, [pause, after], waiting(NOW + 600_000, NOW)), now: NOW + 3_600_000 });
     expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_wait0001", next_run_at: iso(NOW + 600_000) } });
+  });
+});
+
+// Task 22 (EF18): a time around the run's appointment, worked out again when the appointment moves.
+describe("a time around the appointment", () => {
+  const DAY_MS = 86_400_000;
+  const before = (field: "appointment.starts_at" | "invoice.due_on" = "appointment.starts_at"): WorkflowNode => ({ id: "n_wait0001", type: "wait", wait: { kind: "record", field, offset_minutes: -1440 }, max_days: 30 });
+  const appointment = (startsAt: number | null) => ({
+    appointments: (filters: Record<string, unknown>) => ({
+      data: startsAt === null || filters.id !== 9 ? null : { id: 9, contact_id: 4, title: "Visit", starts_at: iso(startsAt), ends_at: iso(startsAt + 3_600_000), status: "booked" },
+    }),
+  });
+  const forAppointment = { subject_type: "appointment", subject_id: 9 } as const;
+
+  test("it waits for the start plus the offset, listening for a move", async () => {
+    const db = stub({}, null, null, appointment(NOW + 3 * DAY_MS));
+    await runStep(context(db.db, [before(), after], forAppointment));
+    const at = iso(NOW + 2 * DAY_MS);
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_wait0001", next_run_at: at, wait: { node: "n_wait0001", event: "appointment.changed", timeout_at: at } } });
+    expect(db.lines).toEqual([expect.objectContaining({ kind: "waiting", detail: { until: at } })]);
+  });
+
+  test("a move wakes it, and the time is worked out again from the new start", async () => {
+    const db = stub({}, null, null, appointment(NOW + 5 * DAY_MS));
+    const old = iso(NOW + 2 * DAY_MS);
+    await runStep(context(db.db, [before(), after], { ...forAppointment, next_run_at: iso(NOW), wait: { node: "n_wait0001", event: "appointment.changed", timeout_at: old, fired: "appointment.changed", event_id: 3 } }));
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_wait0001", next_run_at: iso(NOW + 4 * DAY_MS) } });
+  });
+
+  test("its time goes on to the next step; moved into the past it follows if_passed", async () => {
+    const at = iso(NOW);
+    let db = stub({}, null, null, appointment(NOW + DAY_MS));
+    await runStep(context(db.db, [before(), after], { ...forAppointment, next_run_at: at, wait: { node: "n_wait0001", event: "appointment.changed", timeout_at: at } }));
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
+    db = stub({}, null, null, appointment(NOW + 3_600_000));
+    await runStep(context(db.db, [before(), after], { ...forAppointment, wait: { node: "n_wait0001", event: "appointment.changed", timeout_at: at, fired: "appointment.changed" } }));
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
+  });
+
+  test("no appointment to wait for ends the run; an invoice's due date waits for its reader (Task 24)", async () => {
+    let db = stub({}, null, null, appointment(null));
+    await runStep(context(db.db, [before(), after], forAppointment));
+    expect(db.call("engine_stop")).toMatchObject({ p_status: "exited", p_reason: "NO_APPOINTMENT" });
+    db = stub({}, null, null, appointment(NOW + 3 * DAY_MS));
+    await runStep(context(db.db, [before("invoice.due_on"), after], forAppointment));
+    expect(db.call("engine_stop")).toMatchObject({ p_status: "failed", p_reason: "NOT_BUILT" });
   });
 });
 

@@ -143,7 +143,7 @@ test("the callback stores the refresh token in Vault and marks the connection co
     vault_secret_name: `conn_google_${c}`,
     connected_by: owner.id,
     last_error_code: null,
-    next_poll_at: null, // no poll is registered for Google yet
+    next_poll_at: expect.any(String), // the calendar poll (Task 22) starts at once
   });
   expect(await vaultOf(c)).toBe(google.refreshTokens.at(-1));
   expect(fx.oauthStates(owner.id)).toBe(0); // the state is spent

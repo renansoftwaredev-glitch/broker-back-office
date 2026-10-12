@@ -76,6 +76,10 @@ function fakeAdmin() {
             write.filters.push(filter);
             return chain;
           },
+          neq: (column: string, value: unknown) => {
+            write.filters.push([`${column}<>`, value]);
+            return chain;
+          },
           then: (resolve: (value: unknown) => void) => resolve({ data: null, error: null }),
         };
         return chain;
@@ -121,7 +125,7 @@ test("a poll Google stopped marks its connection invalid under its lease, throug
   await runEngine({ admin, now: () => Date.parse("2026-10-12T06:00:00Z"), log: { error: (...args: unknown[]) => void logged.push(args) } });
   expect(scoped.calls).toEqual(["7:update:connections", "7:rpc:engine_poll_done"]);
   expect(writes).toEqual([
-    { table: "connections", values: { status: "invalid", last_error_code: "GOOGLE_AUTH_REVOKED" }, filters: [["client_id", 7], ["id", 41], ["poll_locked_until", LOCK]] },
+    { table: "connections", values: { status: "invalid", last_error_code: "GOOGLE_AUTH_REVOKED" }, filters: [["client_id", 7], ["provider", "google"], ["status<>", "invalid"], ["id", 41], ["poll_locked_until", LOCK]] },
   ]);
   expect(rpcs.find((r) => r.name === "engine_poll_done")!.args).toMatchObject({ p_client_id: 7, p_cursor: "c-0", p_error_code: "GOOGLE_AUTH_REVOKED" });
   expect(logged).toEqual([["engine: a poll failed", { code: "GOOGLE_AUTH_REVOKED", connectionId: 41, clientId: 7 }]]);

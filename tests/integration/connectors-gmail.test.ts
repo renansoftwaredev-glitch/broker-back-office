@@ -380,24 +380,26 @@ test("a revoked Google token marks the connection invalid and holds the step", a
   const card = renderToStaticMarkup(ConnectionsPanel({ facts: { connections: [{ provider: "google", status: "invalid", last_error_code: "GOOGLE_AUTH_REVOKED", scopes: [] }], endpoints: [] }, clientId: c, admin: false }));
   expect(card).toContain("Google stopped this connection. Connect again.");
 
-  // Gmail itself refuses the access token (401): the same hold, and the card's same words
+  // Gmail itself refuses the access token (401): the same hold, but only Gmail's permission goes; the connection, and with it Calendar,
+  // stays on (carry 8b, Task 22)
   expect(await connectGoogle(c)).toBe(`/clients/${c}/settings/connections?connected=google`);
   gmail.failNext.push({ status: 401, body: { error: { code: 401, message: "Request had invalid authentication credentials.", errors: [{ reason: "authError" }] } } });
   ok(await admin.from("enrollments").update({ next_run_at: new Date(Date.now() - 1_000).toISOString() }).eq("id", run.id).select("id"), "wake the run");
   await tick();
-  expect(await connectionOf(c)).toMatchObject({ status: "invalid", last_error_code: "GMAIL_HTTP_401" });
+  expect(await connectionOf(c)).toMatchObject({ status: "connected", last_error_code: "GMAIL_HTTP_401", scopes: ["https://www.googleapis.com/auth/calendar.events"] });
   expect((await runOf(workflowId)).error_code).toBe("CONNECTION_INVALID");
   expect(gmail.sent).toEqual([]);
 
-  // connected without the Gmail permission: held too, and the card asks for it
+  // connected without the Gmail permission: held too, the connection stays on, and the card asks for it
   gmail.grant = ["https://www.googleapis.com/auth/calendar.events", "openid", "email"];
   gmail.newAccount();
   expect(await connectGoogle(c)).toBe(`/clients/${c}/settings/connections?connected=google`);
   ok(await admin.from("enrollments").update({ next_run_at: new Date(Date.now() - 1_000).toISOString() }).eq("id", run.id).select("id"), "wake the run");
   await tick();
-  expect(await connectionOf(c)).toMatchObject({ status: "invalid", last_error_code: "GMAIL_SCOPE_MISSING" });
-  const scopeCard = renderToStaticMarkup(ConnectionsPanel({ facts: { connections: [{ provider: "google", status: "invalid", last_error_code: "GMAIL_SCOPE_MISSING", scopes: [] }], endpoints: [] }, clientId: c, admin: false }));
-  expect(scopeCard).toContain("Connect Google again and allow sending email.");
+  expect(await connectionOf(c)).toMatchObject({ status: "connected", last_error_code: "GMAIL_SCOPE_MISSING" });
+  expect((await runOf(workflowId)).error_code).toBe("CONNECTION_INVALID");
+  const scopeCard = renderToStaticMarkup(ConnectionsPanel({ facts: { connections: [{ provider: "google", status: "connected", scopes: ["https://www.googleapis.com/auth/calendar.events"] }], endpoints: [] }, clientId: c, admin: false }));
+  expect(scopeCard).toContain("Not allowed: send email from Gmail. Connect Google again to allow it.");
   expect(gmail.sent).toEqual([]);
 });
 

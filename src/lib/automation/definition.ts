@@ -16,7 +16,16 @@ export const LIMITS = { steps: 100, branches: 10, depth: 5, goals: 5, triggers: 
 export const DEFINITION_MAX_BYTES = 512 * 1024;
 
 // The events a goal or an event wait may name. Each task that adds an event appends it here.
-export const GOAL_EVENTS: readonly string[] = ["message.replied", "payment.received", "appointment.booked", "link.clicked", "review.received", "opportunity.stage_entered"];
+export const GOAL_EVENTS: readonly string[] = [
+  "message.replied",
+  "payment.received",
+  "appointment.booked",
+  "link.clicked",
+  "review.received",
+  "opportunity.stage_entered",
+  "appointment.confirmed", // Task 22
+  "appointment.cancelled", // Task 22: the reminders template's goal (Task 23)
+];
 
 export type OnFail = { mode: "stop" } | { mode: "continue" } | { mode: "task"; title?: string } | { mode: "path"; nodes: WorkflowNode[] };
 

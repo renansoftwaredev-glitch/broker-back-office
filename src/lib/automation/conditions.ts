@@ -36,11 +36,26 @@ export const CONDITION_FIELDS: ConditionField[] = [
   { key: "deal.status", label: "Deal status", record: "deal", type: "choice", options: ["open", "won", "lost"] },
   { key: "deal.value_cents", label: "Deal value", record: "deal", type: "money" },
   { key: "deal.created_at", label: "Deal created", record: "deal", type: "date" },
+  // Task 22: the run's appointment (its subject), else the contact's next booked or confirmed one [A]
+  { key: "appointment.status", label: "Appointment status", record: "appointment", type: "choice", options: ["booked", "confirmed", "cancelled", "no_show", "completed"] },
+  { key: "appointment.starts_at", label: "Appointment start", record: "appointment", type: "date" },
+  { key: "appointment.title", label: "Appointment title", record: "appointment", type: "text" },
   { key: "run.trigger", label: "Workflow trigger", record: "run", type: "choice" },
 ];
 
 // The words a choice is shown by (a pipeline, a stage or a trigger by the words the builder gives it).
-export const CHOICE_WORDS: Record<string, string> = { open: "Open", won: "Won", lost: "Lost", true: "Yes", false: "No" };
+export const CHOICE_WORDS: Record<string, string> = {
+  open: "Open",
+  won: "Won",
+  lost: "Lost",
+  true: "Yes",
+  false: "No",
+  booked: "Booked",
+  confirmed: "Confirmed",
+  cancelled: "Cancelled",
+  no_show: "No-show",
+  completed: "Completed",
+};
 
 export type Condition = { field: string; op: ConditionOp; value?: string | number | boolean };
 export type BranchWhen = { any: { all: Condition[] }[] };
@@ -210,6 +225,8 @@ export const matchesWhen = (when: BranchWhen, facts: ConditionFacts): boolean =>
 type Row = Record<string, unknown>;
 type Query = PromiseLike<{ data: unknown; error: { code?: string } | null }> & {
   eq(column: string, value: unknown): Query;
+  in(column: string, values: unknown[]): Query;
+  gte(column: string, value: unknown): Query;
   order(column: string, options: { ascending: boolean }): Query;
   limit(count: number): Query;
   maybeSingle(): PromiseLike<{ data: unknown; error: { code?: string } | null }>;
@@ -220,18 +237,53 @@ const first = (value: unknown): Row | null => {
   return typeof one === "object" && one !== null ? (one as Row) : null;
 };
 
+type Db = ScopedDb | SupabaseClient<Database>;
+// Rows of the run's client: through scopedDb, or a member's client (the test run) filtered to the client, under row-level security.
+const fromClient = (db: Db, clientId: number, table: "contacts" | "opportunities" | "appointments", columns: string): Query =>
+  ("from" in db ? db.from(table).select(columns).eq("client_id", clientId) : db.select(table, columns)) as unknown as Query;
+
+export type RunAppointment = { id: number; contact_id: number; title: string; starts_at: string; ends_at: string; status: string };
+
+/** The run's appointment (Task 22): its subject when the run is an appointment's, else its contact's next booked or confirmed appointment
+ *  from `now` on [A] (the soonest; null when there is none). What a record wait, a branch, {{appointment.when}} and "Create a calendar
+ *  event" read. */
+export async function loadAppointment(
+  db: Db,
+  run: { client_id: number; contact_id: number | null; subject_type: string; subject_id: number },
+  now: number,
+): Promise<RunAppointment | null> {
+  const columns = "id, contact_id, title, starts_at, ends_at, status";
+  const query =
+    run.subject_type === "appointment"
+      ? fromClient(db, run.client_id, "appointments", columns).eq("id", run.subject_id).maybeSingle()
+      : run.contact_id === null
+        ? null
+        : fromClient(db, run.client_id, "appointments", columns)
+            .eq("contact_id", run.contact_id)
+            .in("status", ["booked", "confirmed"])
+            .gte("starts_at", new Date(now).toISOString())
+            .order("starts_at", { ascending: true })
+            .order("id", { ascending: true })
+            .limit(1)
+            .maybeSingle();
+  if (!query) return null;
+  const { data, error } = await query;
+  if (error) throw new DbError("read the appointment", error.code);
+  return (data as RunAppointment | null) ?? null;
+}
+
 /** The run's records, read once per visit: the contact; the deal = the run's own deal, else the contact's most recently updated deal of
  *  any status (EN71: so a contact workflow can wait until "the deal is won"), with its pipeline's and stage's keys and the stage's kind;
  *  the trigger that started the run. A member's client (the test run)
- *  reads only what row-level security lets that member read. Tasks 22, 24 and 71 add the appointment, the invoice and the score. */
+ *  reads only what row-level security lets that member read. The appointment is loadAppointment's (Task 22); Tasks 24 and 71 add the
+ *  invoice and the score. */
 export async function loadFacts(
-  db: ScopedDb | SupabaseClient<Database>,
+  db: Db,
   run: { client_id: number; contact_id: number | null; subject_type: SubjectType; subject_id: number; trigger_id: string | null },
   now: number,
   zone: string,
 ): Promise<ConditionFacts> {
-  const from = (table: "contacts" | "opportunities", columns: string): Query =>
-    ("from" in db ? db.from(table).select(columns).eq("client_id", run.client_id) : db.select(table, columns)) as unknown as Query;
+  const from = (table: "contacts" | "opportunities", columns: string): Query => fromClient(db, run.client_id, table, columns);
   const got = async (query: PromiseLike<{ data: unknown; error: { code?: string } | null }>, what: string): Promise<Row | null> => {
     const { data, error } = await query;
     if (error) throw new DbError(what, error.code);
@@ -258,7 +310,9 @@ export async function loadFacts(
     created_at: row.created_at,
     custom: row.custom,
   };
-  return { now, zone, contact, deal, appointment: null, invoice: null, run: { trigger: run.trigger_id } };
+  const booked = await loadAppointment(db, run, now);
+  const appointment = booked && { status: booked.status, starts_at: booked.starts_at, title: booked.title };
+  return { now, zone, contact, deal, appointment, invoice: null, run: { trigger: run.trigger_id } };
 }
 
 // ---------------------------------------------------------------- in words

@@ -19,6 +19,7 @@ test("every reason code has a sentence with no codes in it", () => {
 // that is not a reason the log can show is listed below with why.
 const NOT_REASONS: Record<string, string> = {
   POST: "an HTTP method",
+  GET: "an HTTP method",
   SMS: "the word in a task title (no SMS consent)",
   UTC: "a time zone",
   USD: "a currency code",

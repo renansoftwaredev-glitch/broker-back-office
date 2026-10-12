@@ -147,6 +147,10 @@ const TRIGGER_SAMPLES: Record<string, { params: unknown; reads: string }> = {
   manual: { params: {}, reads: "Trigger: You start it from a contact." },
   "lead.received": { params: {}, reads: "Starts when a new lead arrives." },
   "webhook.received": { params: { endpoint_id: 4 }, reads: "Starts when one chosen webhook receives a delivery." },
+  "appointment.booked": { params: {}, reads: "Starts when an appointment is booked." },
+  "appointment.changed": { params: {}, reads: "Starts when an appointment's time changes." },
+  "appointment.no_show": { params: {}, reads: "Starts when an appointment is marked no-show." },
+  "appointment.completed": { params: {}, reads: "Starts when an appointment is marked completed." },
 };
 
 test("the card reads every registered trigger's sentence plainly", () => {

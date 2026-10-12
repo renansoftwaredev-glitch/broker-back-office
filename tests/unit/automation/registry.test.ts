@@ -32,6 +32,11 @@ const CORE_TRIGGERS = {
   "task.completed": "Task completed",
   schedule: "On a schedule",
   manual: "Started from a contact",
+  // Task 22
+  "appointment.booked": "Appointment booked",
+  "appointment.changed": "Appointment changed",
+  "appointment.no_show": "Appointment no-show",
+  "appointment.completed": "Appointment completed",
 };
 // Task 11: webhooks in
 const WEBHOOK_TRIGGERS = {
@@ -40,10 +45,12 @@ const WEBHOOK_TRIGGERS = {
 };
 // Task 12: webhooks out (GHL row Q5: a connector brings its own steps)
 const WEBHOOK_ACTIONS = { "webhook.send": "Send a webhook" };
+// Task 22: Google Calendar
+const GOOGLE_ACTIONS = { "calendar.create_event": "Create a calendar event" };
 const USER = "5f0b1c52-0000-4000-8000-000000000001";
 
 test("the registry holds the core actions and triggers, with the labels people read", () => {
-  expect(Object.fromEntries(ACTIONS.map((spec) => [spec.kind, spec.label]))).toEqual({ ...CORE_ACTIONS, ...WEBHOOK_ACTIONS });
+  expect(Object.fromEntries(ACTIONS.map((spec) => [spec.kind, spec.label]))).toEqual({ ...CORE_ACTIONS, ...WEBHOOK_ACTIONS, ...GOOGLE_ACTIONS });
   expect(Object.fromEntries(TRIGGERS.map((spec) => [spec.kind, spec.label]))).toEqual({ ...CORE_TRIGGERS, ...WEBHOOK_TRIGGERS });
   expect(CONNECTOR_KEYS).toEqual(["core", "webhooks", "google"]);
 });
@@ -86,6 +93,8 @@ test("records change only our own data (internal delivery) and every spec names 
   // an outbound webhook goes again with its same webhook-id, so the receiver can drop a repeat
   expect(actionSpec("webhook.send")).toMatchObject({ connector: "webhooks", group: "Hand-off", delivery: "same_id_resend", defaultOnFail: "stop" });
   expect(actionSpec("webhook.send")?.sends).toBeUndefined();
+  // a calendar event is never added twice (spec 4.3), and it needs a calendar (Task 22)
+  expect(actionSpec("calendar.create_event")).toMatchObject({ connector: "google", group: "Calendar", delivery: "at_most_once", needs: "calendar_provider", defaultOnFail: "stop" });
   for (const spec of TRIGGERS) {
     expect(CONNECTOR_KEYS).toContain(spec.connector);
     expect(spec.subjects.length).toBeGreaterThan(0);
@@ -140,6 +149,7 @@ const ACTION_SAMPLES: [string, unknown][] = [
   ["send_email", { subject: "Hi", body: "Hello there" }],
   ["send_sms", { body: "Hello there" }],
   ["internal_notice", { to: "owners_and_admins" }],
+  ["calendar.create_event", {}],
   ["internal_notice", { to: { user_id: USER } }],
   ["create_task", { title: "Call", due_in_hours: 1 }],
   ["create_task", { title: "Call" }],
@@ -376,6 +386,10 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
   ["lead.received", { source: "webhook", endpoint_id: 12 }],
   ["webhook.received", {}],
   ["webhook.received", { endpoint_id: 12 }],
+  ["appointment.booked", {}],
+  ["appointment.changed", {}],
+  ["appointment.no_show", {}],
+  ["appointment.completed", {}],
 ];
 
 describe("params are never changed", () => {

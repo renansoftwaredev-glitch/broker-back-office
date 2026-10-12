@@ -1,6 +1,6 @@
 import { AlertClientForm, GoogleConnect } from "@/components/google-connect";
 import { CONNECTOR_CARDS, type ConnectorCard } from "@/lib/automation/catalog";
-import { allowedLine, INVALID_WORDS } from "@/lib/connectors/google/spec";
+import { allowedLine, INVALID_WORDS, notAllowedLine } from "@/lib/connectors/google/spec";
 
 // The connection cards of a client's Connections page (engine Task 15), one per CONNECTOR_CARDS entry: its status in words, what it does,
 // who bills for it, and what must happen first. Every member sees them; owners and admins also get a card's own connect button (Google,
@@ -56,13 +56,16 @@ function ConnectionCards({ facts, clientId, admin }: { facts: Facts; clientId: n
         const status = cardStatus(card, facts);
         const first = card.outsideWait ?? (isWebhookCard(card) ? ADD_A_WEBHOOK : null);
         const connection = connectionOf(card, facts);
-        const allowed = card.key === "google" && connection?.status === "connected" ? allowedLine(connection.scopes ?? []) : null;
+        const connected = card.key === "google" && connection?.status === "connected";
+        const allowed = connected ? allowedLine(connection.scopes ?? []) : null;
+        const notAllowed = connected ? notAllowedLine(connection.scopes ?? []) : null;
         return (
           <li key={card.key} className="card flex min-w-0 flex-col gap-2 p-5">
             <h2 className="section-title">{card.label}</h2>
             <p className="text-sm font-medium">{status}</p>
             <p className="text-sm">{card.does}</p>
             {allowed && <p className="text-sm">{allowed}</p>}
+            {notAllowed && <p className="text-sm">{notAllowed}</p>}
             {card.billedBy && <p className="meta">{card.billedBy}</p>}
             {first && <p className="meta">{first}</p>}
             {card.key === "google" && admin && <GoogleConnect clientId={clientId} again={!!connection} />}

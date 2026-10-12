@@ -287,7 +287,7 @@ describe("the Google card", () => {
     const html = card(panel([]));
     expect(html).toContain("Not connected");
     // M1 ruling: the card says only what works: Gmail sending (Task 21) with Google's limits and where bounces go; Calendar later, no date
-    expect(html).toContain("Sends workflow emails from the client&#x27;s own Gmail. Google lets a personal Gmail account send 500 emails a day and a Google Workspace user 2,000, counted together with their own email. An email that bounces comes back to that inbox, not to this app. Adding appointments to Google Calendar arrives with a later update.");
+    expect(html).toContain("Sends workflow emails from the client&#x27;s own Gmail. Google lets a personal Gmail account send 500 emails a day and a Google Workspace user 2,000, counted together with their own email. An email that bounces comes back to that inbox, not to this app. Bookings in the client&#x27;s Google Calendar come in as appointments within about 5 minutes when a guest is one of the client&#x27;s contacts; other events stay private. Events a workflow adds to the calendar send the guest no Google invite.");
     expect(html).toContain("Google does not charge for this.");
     expect(html).toMatch(/<form[^>]*method="post"/);
     expect(html).toMatch(/<button[^>]*>Connect Google<\/button>/);

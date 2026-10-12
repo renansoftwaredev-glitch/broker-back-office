@@ -262,3 +262,27 @@ test("contact conditions agree with contacts_in_segment across the client's midn
     [true, true, false, true],
   ]);
 });
+
+// Task 22: the run's appointment (its subject) is a record a branch reads, with the five statuses as its choices.
+test('a branch on "appointment status is confirmed" takes the confirmed path', async () => {
+  const c = await client("Appointment paths");
+  const confirmed: BranchWhen = { any: [{ all: [{ field: "appointment.status", op: "eq", value: "confirmed" }] }] };
+  await publishWorkflow(fx, c, flow([{ id: "t_booked01", kind: "appointment.booked", params: {} }], [ifElse(confirmed, "confirmed", "unconfirmed")], "appointment"));
+  const [sure, unsure] = [await contact(c.id, { first_name: "Sure" }), await contact(c.id, { first_name: "Unsure" })];
+  const start = new Date(Date.now() + 86_400_000).toISOString();
+  const end = new Date(Date.now() + 90_000_000).toISOString();
+  ok(
+    await admin.from("appointments").insert([
+      { client_id: c.id, contact_id: sure, title: "Visit", starts_at: start, ends_at: end, status: "confirmed" },
+      { client_id: c.id, contact_id: unsure, title: "Visit", starts_at: start, ends_at: end, status: "booked" },
+    ]).select("id"),
+    "book the appointments",
+  );
+  await tick();
+  expect(await tagsOf(sure)).toEqual(["confirmed"]);
+  expect(await tagsOf(unsure)).toEqual(["unconfirmed"]);
+  // a contact's run reads the contact's next booked or confirmed appointment [A]
+  const facts = await loadFacts(admin, { client_id: c.id, contact_id: sure, subject_type: "contact", subject_id: sure, trigger_id: null }, Date.now(), "America/Chicago");
+  expect(facts.appointment).toEqual({ status: "confirmed", starts_at: expect.any(String), title: "Visit" });
+  expect(matchesWhen(confirmed, facts)).toBe(true);
+});

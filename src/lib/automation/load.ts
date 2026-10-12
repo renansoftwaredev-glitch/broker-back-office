@@ -1,6 +1,7 @@
 import "server-only";
 import { notFound } from "next/navigation";
 import { contactName } from "@/lib/contacts/phone";
+import { GOOGLE_SCOPES } from "@/lib/connectors/google/spec";
 import { getClient, getClientPowers, one, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { formatDateTime } from "@/lib/format";
@@ -51,13 +52,14 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
     supabase.from("clients").select("name, timezone, booking_url, review_url, agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).maybeSingle(),
     supabase.from("locations").select("phone, address").eq("client_id", clientId).order("id").limit(1).maybeSingle(),
     supabase.from("messaging_settings").select("email_provider, sms_provider, a2p_status").eq("client_id", clientId).maybeSingle(),
-    supabase.from("connections").select("provider, status").eq("client_id", clientId),
+    supabase.from("connections").select("provider, status, scopes").eq("client_id", clientId),
     supabase.from("webhook_endpoints").select("id, name, direction, field_list").eq("client_id", clientId).order("name"),
   ]);
   const business = row(client, "load the client") ?? notFound();
   const settingsRow = row(settings, "load the sending settings");
   const sending: Sending = settingsRow ? { email_provider: settingsRow.email_provider, sms_provider: settingsRow.sms_provider } : null;
-  const live = new Set(rows(connections, "load the connections").filter((c) => c.status === "connected").map((c) => c.provider));
+  const connectionRows = rows(connections, "load the connections");
+  const live = new Set(connectionRows.filter((c) => c.status === "connected").map((c) => c.provider));
   const hooks: Endpoint[] = rows(endpoints, "load the webhooks");
   const status: Omit<NeedsStatus, "gaps"> = {
     // a sender is chosen, the engine has it, and its connection works (what a send step checks, Task 9; Task 20's M1 ruling)
@@ -66,7 +68,8 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
     sending,
     a2p: settingsRow?.a2p_status ?? "not_started",
     payments: false,
-    calendar: false,
+    // Google Calendar (Task 22): the Google connection works and allows adding events
+    calendar: connectionRows.some((c) => c.provider === "google" && c.status === "connected" && (c.scopes ?? []).includes(GOOGLE_SCOPES.calendar)),
     esign: false,
     // a connector is set up when its connection works; webhooks when the client has a webhook of its own
     connected: new Set([...live, ...(hooks.length ? ["webhooks"] : [])]),

@@ -7,6 +7,7 @@
 // engine_claim) and the read of the run's client's own row by its id (tests/unit/admin-client-guard.test.ts pins this list).
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Tables } from "@/lib/database.types";
+import type { CalendarProvider } from "@/lib/connectors/calendar";
 import type { EmailSender } from "@/lib/connectors/email";
 import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
 import { isStatusOnly } from "./content";
@@ -17,7 +18,7 @@ import { emailSenderFor } from "@/lib/connectors/email";
 import { type SafePost, safePost } from "./net";
 import { POLL_BATCH, POLL_MIN_BUDGET_MS, pollSpec } from "./polls";
 import { publishErrors, RUN_CHECKS } from "./publish-check";
-import { type ClientFacts, failRun, failureCode, runStep } from "./step";
+import { type ClientFacts, connectionFailed, failRun, failureCode, runStep } from "./step";
 
 // R46 budget, spec 4.2: the cron tick's budget, the kick's, runs claimed per round, events matched per round (the matcher's own cap,
 // Task 7: a round that reads this many may have left more behind).
@@ -30,8 +31,8 @@ export const EVENT_BATCH = 50;
 // Task 27 moves SmsSender to its connector, unchanged. Email given here (tests) replaces the client's own sender; a text sender that is
 // absent fails the step with CONNECTION_MISSING.
 export type SmsSender = { send(input: { clientId: number; to: string; body: string; messageId: number }): Promise<{ providerId: string }> };
-// payments, calendar and esign join with Tasks 24, 22 and 52
-export type Providers = { email?: EmailSender; sms?: SmsSender };
+// Calendar given here (tests) replaces the client's own (Google Calendar, Task 22); payments and esign join with Tasks 24 and 52
+export type Providers = { email?: EmailSender; sms?: SmsSender; calendar?: CalendarProvider };
 
 export type EngineDeps = {
   admin: SupabaseClient<Database>;
@@ -123,7 +124,8 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
 
   // One claimed poll (Task 20): its provider's spec runs for the connection's client, and only this lease saves the outcome. A failure
   // keeps the cursor and stores its code; a provider's auth answer (a token it stopped) marks the connection invalid, so the card says so
-  // and polling stops until the owner connects again. Logged by code and ids only; one poll never fails the tick.
+  // and polling stops until the owner connects again, unless it took away one permission only (carry 8b: that permission goes, the
+  // connection stays). The poll stops asking at the tick's deadline (carry 3). Logged by code and ids only; one poll never fails the tick.
   async function poll(connection: Tables<"connections">) {
     const db = scopedDb(admin, connection.client_id);
     const ids = { connectionId: connection.id, clientId: connection.client_id };
@@ -132,13 +134,13 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
     let cursor = connection.poll_cursor;
     let code: string | null = null;
     try {
-      if (spec) cursor = (await spec.run({ db, connection, now: now(), providers })).cursor;
+      if (spec) cursor = (await spec.run({ db, connection, now: now(), providers, deadline })).cursor;
     } catch (error) {
       const failed = failureCode(error);
       code = /^[A-Z0-9_]{1,64}$/.test(failed) ? failed : "UNEXPECTED";
       log.error("engine: a poll failed", { code, ...ids });
       if (classify(error, "idempotent_key") === "auth") {
-        const marked = await db.update("connections", { status: "invalid", last_error_code: code }).eq("id", connection.id).eq("poll_locked_until", lock);
+        const marked = await connectionFailed(db, connection.provider, code, { id: connection.id, lock });
         if (marked.error) log.error("engine: a poll could not mark its connection", { code: `DB_${marked.error.code}`, ...ids });
       }
     }
@@ -147,7 +149,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
     const done = await db.rpc("engine_poll_done", {
       p_connection_id: connection.id,
       p_lock: lock,
-      p_next_poll_at: (spec ? new Date(now() + spec.everyMs).toISOString() : null) as string,
+      p_next_poll_at: (spec ? new Date(now() + spec.everyMs + Math.floor(random() * (spec.jitterMs ?? 0))).toISOString() : null) as string,
       p_cursor: cursor as string,
       p_error_code: code as string,
     });
