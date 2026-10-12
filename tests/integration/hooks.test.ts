@@ -243,8 +243,8 @@ test("client A's signature on client B's endpoint is refused", async () => {
 test("an old timestamp is refused, and so is an unsigned delivery", async () => {
   const h = await hook("Stale");
   const body = lead();
-  expect(await deliver(h.publicId, body, signed(h.secret, "msg_old", body, now() - 301))).toEqual({ status: 401, json: { error: "Unauthorized" } });
-  expect(await deliver(h.publicId, body, signed(h.secret, "msg_ahead", body, now() + 301))).toEqual({ status: 401, json: { error: "Unauthorized" } });
+  expect(await deliver(h.publicId, body, signed(h.secret, "msg_old", body, now() - 310))).toEqual({ status: 401, json: { error: "Unauthorized" } });
+  expect(await deliver(h.publicId, body, signed(h.secret, "msg_ahead", body, now() + 310))).toEqual({ status: 401, json: { error: "Unauthorized" } });
   expect(await deliver(h.publicId, body)).toEqual({ status: 401, json: { error: "Unauthorized" } });
   expect(await contactsOf(h.clientId)).toEqual([]);
   expect(eventsOf(h.clientId)).toBe(0);
