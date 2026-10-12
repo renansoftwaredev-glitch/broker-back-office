@@ -307,9 +307,8 @@ select is((select refusal from vault_access_log order by id desc limit 1), 'DISP
 
 -- ---------------------------------------------------------------- a legal hold survives a client or document delete (I2)
 select lives_ok($$select vault_legal_hold_set('document', (select id from up), true)$$, 'an owner holds a document');
-do $$ begin perform pg_temp.as('55555555-5555-5555-5555-555555555555', 60); end $$;
-select throws_ok($$delete from clients where id = (select a from fx)$$, '55000', null, 'an admin cannot delete a client with a held document');
-reset role;
+reset role; -- EN101: no member deletes a client row; the client-purge job does, as the database owner, and a hold stops it too
+select throws_ok($$delete from clients where id = (select a from fx)$$, '55000', null, 'a client with a held document cannot be deleted, not even by the purge');
 select throws_ok($$delete from vault_documents where id = (select id from up)$$, '55000', null, 'nor can anyone delete the held document itself');
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 60); end $$;
 select lives_ok($$select vault_legal_hold_set('document', (select id from up), false)$$, 'the owner lifts the hold');

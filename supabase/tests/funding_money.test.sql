@@ -682,9 +682,9 @@ select is((select array[(rule_id is null)::text, rate_bp::text, basis] from comm
 -- ---------------------------------------------------------------- deletes are not blocked (carry 5)
 
 create temp table audit_before as select count(*) as n from audit_log where action like 'money.%';
-select pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2');
+-- as the client-purge job deletes a client: the database owner (EN101: no member deletes a client row)
 select isnt_empty($$delete from clients where id = (select a from fx) returning id$$,
-  'an owner deletes a client with funded deals, fee lines, commissions and rules');
+  'a client with funded deals, fee lines, commissions and rules is deleted');
 reset role;
 select is((select count(*) from audit_log where action like 'money.%'), (select n from audit_before), 'a client delete writes no money audit rows');
 select lives_ok($$delete from agencies$$, 'an agency delete is not blocked');

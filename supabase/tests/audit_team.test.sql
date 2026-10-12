@@ -351,7 +351,7 @@ select is(
   'admin,owner', 'D is an admin again, O is gone and M is still the owner');
 
 -- ---------------------------------------------------------------- deletes (after every test that uses B)
-do $$ begin perform pg_temp.as((select d from fx)); end $$;
+reset role; -- as the client-purge job deletes a client: the database owner (EN101: no member deletes a client row)
 
 select is(pg_temp.new_audit_rows($$delete from clients where id = (select b from fx)$$), 1, 'client delete writes one client.deleted, no cascaded rows');
 

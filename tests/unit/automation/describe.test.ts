@@ -38,6 +38,12 @@ const NOT_REASONS: Record<string, string> = {
   SENTENCE_TOO_LONG: "as above",
   DESCRIBE_UNAVAILABLE: "as above",
   TEMPLATE_REFUSED: "a log code: the template gallery left out a stored template today's checks refuse (Task 80); never shown, never stored",
+  // the client trash (ruling EN100), whose migration re-creates the engine's claim functions: refusals and results of deleting a client,
+  // never a run's reason
+  CR007: "client_delete and client_restore refuse anyone but an owner; the action says it in words",
+  CR036: "client_delete's typed name does not match; a CODE_MESSAGES code",
+  CR032: "the client purge's code for a client it keeps (authorizations); kept_reason holds the words",
+  PURGED: "the client purge's code for a client it removed; returned to the cron job, never stored",
 };
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
 
@@ -62,6 +68,13 @@ test("every code the engine's source can write has words", () => {
     }
   }
   expect([...new Set(missing)]).toEqual([]);
+});
+
+// EN102: deleting a client pauses its live runs and sets aside its queued events; the run log says why
+test("a run paused by a client's delete says so in its status and its history", () => {
+  expect(runStatus({ status: "paused", error_code: "CLIENT_DELETED", next_run_at: null }, Date.now())).toBe("Paused: the client was deleted");
+  expect(describeEvent(event({ kind: "paused", reason_code: "CLIENT_DELETED" }), ctx)).toBe("Paused: the client was deleted");
+  expect(reasonText("CLIENT_DELETED")).toBe("the client was deleted");
 });
 
 test("codes built from parts read as words too", () => {

@@ -261,6 +261,8 @@ select is((select count(*) from authorizations where (id = (select g3 from ax) a
   2::bigint, 'an authorization survives the delete of its contact and of its deal');
 
 -- ---------------------------------------------------------------- ruling FR26: authorizations are kept 5 years
+-- as the client-purge job deletes a client: the database owner (EN101: no member deletes a client row)
+reset role;
 select throws_ok($$delete from clients where id = (select a from fx)$$, 'CR032', 'This client has authorizations that must be kept for 5 years.',
   'a client with an authorization under 5 years old cannot be deleted');
 reset role;
@@ -272,7 +274,6 @@ select throws_ok($$delete from agencies where name = 'agency-2'$$, 'CR032', null
 update agencies set is_demo = true where name = 'agency-2';
 select lives_ok($$delete from agencies where name = 'agency-2'$$, 'a demo workspace goes with its authorizations (npm run demo:reset)');
 update authorizations set captured_at = now() - interval '5 years 1 day' where client_id = (select a from fx);
-do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
 select lives_ok($$delete from clients where id = (select a from fx)$$, 'once every authorization is over 5 years old, the client can be deleted');
 
 -- ---------------------------------------------------------------- catalog

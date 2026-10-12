@@ -315,3 +315,25 @@ The commands are typed in Windows PowerShell. There, `curl` is typed `curl.exe`,
 11. **The next day.**
     - The nightly jobs: run the query of section 3, check 5. Expected: `engine-maintenance`, `workflow-purge` and `stale-deal-sweep` each `succeeded`. If `engine-maintenance` failed, read its `return_message` (section 3, check 5) and stop and ask.
     - Vercel, Usage: the engine adds 2,880 calls a day to `/api/engine` (the sync worker makes 1,440 to `/api/worker`), each up to 60 seconds. Check that function calls and duration stay within the plan.
+
+## 10. Delete a client: the `client-purge` job (EN100)
+
+An owner deletes a client from **All clients** (**Delete client**, then the client's name typed to confirm). The client leaves every list at once and waits under **All clients**, **Deleted**, for 30 days, where an owner can **Restore** it (the workflow runs the delete paused stay paused until the owner resumes them from each workflow's runs; what was queued for it stays set aside, a bulk add's waiting batches included, and deals that went stale meanwhile start no "deal has not moved" workflow, so no customer gets a late message); then the nightly job `client-purge` (03:41 UTC) removes it for good, with everything in it, through the same cascade and Vault-delete triggers as section 4. A client whose delete is refused (signed authorizations kept 5 years, a vault item under legal hold) stays in Deleted and says why, and is tried again each night.
+
+The job comes with migration `20261012170749_client_trash`, so it is part of the **next database push**; nothing is set by hand. After that push (SQL editor):
+
+```sql
+select jobname, schedule, active from cron.job where jobname = 'client-purge';
+```
+
+Expected: one row, `client-purge`, `41 3 * * *`, `true`. Then run the block of section 4 again: the purge deletes clients as `postgres`, as that block does. The day after the push, the job's last run succeeded:
+
+```sql
+select d.status, d.start_time, d.return_message
+from cron.job j join cron.job_run_details d on d.jobid = j.jobid
+where j.jobname = 'client-purge'
+order by d.start_time desc
+limit 1;
+```
+
+Expected: `succeeded`, started that night at 03:41 UTC. Clients the purge keeps, and why: `select id, name, deleted_at, kept_reason from public.clients where kept_reason is not null;`

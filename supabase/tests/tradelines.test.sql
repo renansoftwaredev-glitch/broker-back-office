@@ -220,9 +220,8 @@ select is(
 
 -- a client's delete takes its document-linked reports with it, and writes no tradeline audit row
 insert into tradeline_reports (client_id, tradeline_id, bureau, seen_on, vault_document_id) select a, t, 'dnb', '2026-10-01', doc_a from fx;
-do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+-- as the client-purge job deletes a client: the database owner (EN101: no member deletes a client row)
 select lives_ok($$delete from clients where id = (select a from fx)$$, 'deleting a client that has a document-linked report succeeds');
-reset role;
 select is((select count(*) from audit_log where action like 'tradeline%'), 3::bigint, 'the client''s cascade writes no tradeline audit row');
 
 select * from finish();
