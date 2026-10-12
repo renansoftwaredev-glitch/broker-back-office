@@ -205,6 +205,39 @@ test("sending rules update the row, or make it the first time, with the holds; a
   expect(writes()).toEqual([]);
 });
 
+test("a hold on a workflow in Deleted survives a save of the sending rules, whatever the form sends (final review C-I1)", async () => {
+  // stored: 11 and 13 live, 12 in Deleted (restorable for 90 days), 14 gone for good (purged)
+  fake.ok("messaging_settings.select", { holds: { all: false, workflows: [11, 12, 13, 14] } });
+  fake.ok("workflows.select", [{ id: 11, deleted_at: null }, { id: 12, deleted_at: "2026-10-01T00:00:00Z" }, { id: 13, deleted_at: null }]);
+  fake.ok("messaging_settings.update", [{ client_id: 7 }]);
+  // the form shows only the live workflows: 11 ticked, 13 unticked, 12 never shown
+  expect(await saveSendingRules(rules)).toEqual({ ok: true, data: { client_id: 7 } });
+  expect(fake.one("messaging_settings.update").payload).toMatchObject({ holds: { all: false, workflows: [11, 12] } });
+  expect(fake.one("messaging_settings.select").filters).toContainEqual(["eq", "client_id", 7]);
+  // one read of this client's workflows covers the ticked ids and the stored ones
+  expect(fake.one("workflows.select").filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["in", "id", [11, 12, 13, 14]]]));
+
+  // no live workflow left, so the form draws no boxes at all: the hold on 12 still stays
+  fake.calls = [];
+  expect(await saveSendingRules({ ...rules, held_workflow_ids: [] })).toEqual({ ok: true, data: { client_id: 7 } });
+  expect(fake.one("messaging_settings.update").payload).toMatchObject({ holds: { workflows: [12] } });
+
+  // the first save of a client (no settings row yet) keeps nothing it does not have
+  fake.calls = [];
+  fake.ok("messaging_settings.select", null);
+  fake.ok("workflows.select", [{ id: 11, deleted_at: null }]);
+  expect(await saveSendingRules(rules)).toEqual({ ok: true, data: { client_id: 7 } });
+  expect(fake.one("messaging_settings.update").payload).toMatchObject({ holds: { workflows: [11] } });
+
+  // a stored hold that cannot be read writes nothing (a save must never drop a hold it could not see)
+  fake.calls = [];
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  fake.fail("messaging_settings.select", { code: "XX000", message: "raw database text" });
+  expect(await saveSendingRules(rules)).toEqual({ ok: false, error: "Could not save the sending rules. Please try again." });
+  expect(writes()).toEqual([]);
+  logged.mockRestore();
+});
+
 test("pausing needs a reason; resuming clears it", async () => {
   fake.ok("messaging_settings.update", [{ client_id: 7 }]);
   expect(await setClientPause({ client_id: 7, paused: true, reason: "  " })).toEqual({

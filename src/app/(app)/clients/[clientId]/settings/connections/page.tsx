@@ -47,7 +47,8 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
       .select("quiet_start, quiet_end, sunday_start, marketing_sms_per_day, sms_per_day, holds, paused_reason")
       .eq("client_id", clientId)
       .maybeSingle(),
-    supabase.from("workflows").select("id, name").eq("client_id", clientId).is("deleted_at", null).order("name").order("id"),
+    // live and in Deleted: a held workflow in Deleted keeps its hold (saveSendingRules), and the form says so (final review C-I1)
+    supabase.from("workflows").select("id, name, deleted_at").eq("client_id", clientId).order("name").order("id"),
   ]);
   const admin = powers.admin;
   const endpointRows = rows(endpoints, "load the webhooks");
@@ -69,6 +70,9 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
         held_workflow_ids: Array.isArray(holds.workflows) ? holds.workflows.filter((id): id is number => typeof id === "number") : [],
       }
     : DEFAULT_RULES;
+  const allWorkflows = rows(workflows, "load the workflows");
+  const live = allWorkflows.filter((w) => w.deleted_at === null).map(({ id, name }) => ({ id, name }));
+  const heldInDeleted = allWorkflows.filter((w) => w.deleted_at !== null && rules.held_workflow_ids.includes(w.id)).map(({ id, name }) => ({ id, name }));
   const shown: EndpointRow[] = endpointRows.map((e) => {
     const own = mappingSchema.safeParse(e.mapping);
     const preset = PRESETS[e.preset ?? "generic"] ?? PRESETS.generic!;
@@ -121,7 +125,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
 
       <section aria-labelledby="rules-title" className="card flex min-w-0 flex-col gap-3 p-5">
         <h2 id="rules-title" className="section-title">Sending rules</h2>
-        <SendingRulesForm clientId={clientId} rules={rules} workflows={rows(workflows, "load the workflows")} admin={admin} />
+        <SendingRulesForm clientId={clientId} rules={rules} workflows={live} heldInDeleted={heldInDeleted} admin={admin} />
       </section>
 
       <section aria-labelledby="pause-title" className="card flex min-w-0 flex-col gap-3 p-5">

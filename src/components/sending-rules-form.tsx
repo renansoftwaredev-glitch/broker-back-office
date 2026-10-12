@@ -41,11 +41,26 @@ function Facts({ items }: { items: [string, string][] }) {
   );
 }
 
-export function SendingRulesForm({ clientId, rules, workflows, admin }: { clientId: number; rules: SendingRules; workflows: { id: number; name: string }[]; admin: boolean }) {
+// `workflows`: the client's live workflows, each a box. `heldInDeleted`: held workflows that are in Deleted. They get no box: their hold
+// stays whatever is saved here (saveSendingRules, final review C-I1) until the workflow is restored, so the form only names them.
+export function SendingRulesForm({
+  clientId,
+  rules,
+  workflows,
+  heldInDeleted,
+  admin,
+}: {
+  clientId: number;
+  rules: SendingRules;
+  workflows: { id: number; name: string }[];
+  heldInDeleted: { id: number; name: string }[];
+  admin: boolean;
+}) {
   const router = useRouter();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [status, setStatus] = useState("");
-  const names = new Map(workflows.map((w) => [w.id, w.name]));
+  const names = new Map([...workflows.map((w) => [w.id, w.name] as const), ...heldInDeleted.map((w) => [w.id, `${w.name} (in Deleted)`] as const)]);
+  const alsoHeld = heldInDeleted.map((w) => `${w.name} (in Deleted)`).join(", ");
   const hours = `${clock(rules.quiet_start)} to ${clock(rules.quiet_end)}, from ${clock(rules.sunday_start)} on Sundays, in the contact's time zone`;
 
   if (!admin) {
@@ -106,7 +121,7 @@ export function SendingRulesForm({ clientId, rules, workflows, admin }: { client
           <span id="hold_all-hint" className="block text-muted-foreground">Every text and email waits until you clear this. Workflows keep running their other steps.</span>
         </span>
       </label>
-      {workflows.length > 0 && (
+      {(workflows.length > 0 || heldInDeleted.length > 0) && (
         <fieldset aria-describedby={fieldErrors.held_workflow_ids ? "held-error" : undefined} className="flex min-w-0 flex-col gap-1.5">
           <legend className="text-sm font-medium">Hold the messages of these workflows</legend>
           {workflows.map((w) => (
@@ -115,6 +130,11 @@ export function SendingRulesForm({ clientId, rules, workflows, admin }: { client
               <span className="[overflow-wrap:anywhere]">{w.name}</span>
             </label>
           ))}
+          {alsoHeld && (
+            <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+              Also held: {alsoHeld}. A workflow in Deleted keeps its hold; restore it to clear the hold.
+            </p>
+          )}
           <FormError id="held-error" message={fieldErrors.held_workflow_ids ?? null} />
         </fieldset>
       )}

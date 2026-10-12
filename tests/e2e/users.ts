@@ -1000,6 +1000,20 @@ export async function seedPublishedWorkflow(
   return workflow.id;
 }
 
+// Puts a workflow in Deleted, or takes it out again, as workflow_delete and workflow_restore leave its row (final review C-I1: a counsel
+// hold must outlive the trash). The workflow must be off.
+export async function setWorkflowDeleted(workflowId: number, deleted: boolean): Promise<void> {
+  must(await adminClient().from("workflows").update({ deleted_at: deleted ? new Date().toISOString() : null }).eq("id", workflowId).select("id"), "move the workflow");
+}
+
+// The workflow ids the client's counsel holds name, as the send gate reads them ([] before the first save).
+export async function heldWorkflowIds(clientId: number): Promise<number[]> {
+  const { data, error } = await adminClient().from("messaging_settings").select("holds").eq("client_id", clientId).maybeSingle();
+  if (error) throw new Error(`could not read the holds: ${error.code}`);
+  const workflows = (data?.holds as { workflows?: unknown } | undefined)?.workflows;
+  return Array.isArray(workflows) ? (workflows as number[]) : [];
+}
+
 // A saved list named `name` of `n` new contacts ("<name> 1" …) tagged for it, the first `agreed` of whom agreed to marketing texts (Task 77).
 // Returns their ids in order. Removed with the client.
 export async function seedBulkList(clientId: number, name: string, n: number, agreed = 0): Promise<number[]> {

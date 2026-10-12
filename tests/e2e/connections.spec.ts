@@ -4,7 +4,7 @@ import { signStandardWebhook } from "../../src/lib/automation/webhooks";
 import { startGoogleMock } from "../integration/mocks/google";
 import { APP_URL, GOOGLE_MOCK_PORT, GOOGLE_MOCK_URL, GOOGLE_TEST_CLIENT } from "./app-url";
 import { type Credentials, expand, hydrated, loginWithMfa } from "./helpers";
-import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
+import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, heldWorkflowIds, seedPublishedWorkflow, setWorkflowDeleted } from "./users";
 
 // A client's Connections and Closed days settings (engine Task 15). This spec's own owner and assigned staff member (each with a TOTP factor
 // of their own) join the suite's single agency, with an HVAC client. The owner adds an inbound webhook and a form posts a signed lead to it;
@@ -314,6 +314,37 @@ test.describe.serial("connections", () => {
     await hydrated(page);
     await expect(page.getByRole("region", { name: "Sending rules" }).getByLabel("Texts stop at")).toHaveValue("19:00");
     await expect(page.getByRole("region", { name: "Sending rules" }).getByLabel("Pause all messages for this client (counsel hold)")).toBeChecked();
+  });
+
+  // Final review C-I1: the form offers only live workflows, so a save must not drop the counsel hold on one that is in Deleted; restored
+  // (and later switched on), it is still held.
+  test("a counsel hold on a workflow stays while the workflow is in Deleted, and after it is restored", async ({ page }) => {
+    const promoId = await seedPublishedWorkflow(clientId, "Spring promo");
+    await loginWithMfa(page, owner);
+    await open(page, connections());
+    const rules = page.getByRole("region", { name: "Sending rules" });
+    const held = rules.getByRole("group", { name: "Hold the messages of these workflows" });
+    await held.getByLabel("Spring promo", { exact: true }).check();
+    await rules.getByRole("button", { name: "Save sending rules" }).click();
+    await expect(rules.getByRole("status")).toHaveText("Saved the sending rules.");
+    expect(await heldWorkflowIds(clientId)).toContain(promoId);
+
+    // in Deleted it has no box, and the form says it is still held
+    await setWorkflowDeleted(promoId, true);
+    await open(page, connections());
+    await expect(held.getByLabel("Spring promo", { exact: true })).toHaveCount(0);
+    await expect(held).toContainText("Also held: Spring promo (in Deleted). A workflow in Deleted keeps its hold; restore it to clear the hold.");
+    // saving anything else keeps the hold
+    await rules.getByLabel("Texts stop at").fill("18:30");
+    await rules.getByRole("button", { name: "Save sending rules" }).click();
+    await expect(rules.getByRole("status")).toHaveText("Saved the sending rules.");
+    expect(await heldWorkflowIds(clientId)).toContain(promoId);
+
+    // restored, it is still held: its box is ticked again
+    await setWorkflowDeleted(promoId, false);
+    await open(page, connections());
+    await expect(held.getByLabel("Spring promo", { exact: true })).toBeChecked();
+    await expect(held).not.toContainText("in Deleted");
   });
 
   test("settings pages work at 375 px and pass axe", async ({ page }) => {

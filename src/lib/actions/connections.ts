@@ -312,9 +312,20 @@ async function writeSettings(supabase: Supabase, client: number, values: Omit<Ta
   throw fail("Could not save the sending rules. Please try again.");
 }
 
+// The workflow ids the client's stored counsel holds name ([] before its first save). A hold that cannot be read stops the save: writing
+// without it could drop a hold.
+async function storedHolds(supabase: Supabase, client: number): Promise<number[]> {
+  const { data, error } = await supabase.from("messaging_settings").select("holds").eq("client_id", client).maybeSingle();
+  if (error) throw dbFailure(error, "save the sending rules");
+  const workflows = (data?.holds as { workflows?: unknown } | undefined)?.workflows;
+  return Array.isArray(workflows) ? workflows.filter((id): id is number => typeof id === "number") : [];
+}
+
 /**
  * The client's quiet window and daily text limits, which can only be made stricter than the law's, and its counsel holds: every message
- * of the client (texts and email, EN29) or of the workflows listed. Audited by the table's settings trigger.
+ * of the client (texts and email, EN29) or of the workflows listed. Audited by the table's settings trigger. A stored hold on a workflow
+ * that is in Deleted is kept whatever the form sends (final review C-I1): the form offers only live workflows, and a held workflow that
+ * is restored and switched on must still be held. Restore it to clear its hold. A hold on a workflow purged for good drops away.
  */
 export async function saveSendingRules(input: {
   client_id: number;
@@ -329,10 +340,15 @@ export async function saveSendingRules(input: {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(rulesSchema, input);
     await requireClientAdmin(supabase, userId, data.client_id);
-    if (data.held_workflow_ids.length > 0) {
-      const { data: found, error } = await supabase.from("workflows").select("id").eq("client_id", data.client_id).in("id", data.held_workflow_ids);
+    const stored = await storedHolds(supabase, data.client_id);
+    const ids = [...new Set([...data.held_workflow_ids, ...stored])];
+    let kept: number[] = [];
+    if (ids.length > 0) {
+      const { data: found, error } = await supabase.from("workflows").select("id, deleted_at").eq("client_id", data.client_id).in("id", ids);
       if (error) throw dbFailure(error, "check the workflows");
-      if ((found ?? []).length !== data.held_workflow_ids.length) throw invalid({ held_workflow_ids: "Choose workflows of this client" });
+      const rows = new Map((found ?? []).map((w) => [w.id, w]));
+      if (data.held_workflow_ids.some((id) => !rows.has(id))) throw invalid({ held_workflow_ids: "Choose workflows of this client" });
+      kept = stored.filter((id) => !data.held_workflow_ids.includes(id) && rows.get(id)?.deleted_at != null);
     }
     await writeSettings(supabase, data.client_id, {
       quiet_start: data.quiet_start,
@@ -340,7 +356,7 @@ export async function saveSendingRules(input: {
       sunday_start: data.sunday_start,
       marketing_sms_per_day: data.marketing_sms_per_day,
       sms_per_day: data.sms_per_day,
-      holds: { all: data.hold_all, workflows: data.held_workflow_ids },
+      holds: { all: data.hold_all, workflows: [...data.held_workflow_ids, ...kept] },
     });
     return { ok: true, data: { client_id: data.client_id } };
   });
