@@ -86,8 +86,10 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
     event: {},
     vars: {},
   };
-  // the address email goes out from (Task 81's "From name" shows it): the Google account saved at connect time when Gmail sends (EN96)
-  const fromAddress = sending?.email_provider === "gmail" ? (connectionRows.find((c) => c.provider === "google")?.account_ref ?? null) : null;
+  // the address email goes out from (Task 81's "From name" shows it): the Google account saved at connect time when Gmail sends (EN96),
+  // the From address on the client's verified domain when Resend sends (Task 58)
+  const fromConnection = ({ gmail: "google", resend: "resend" } as Record<string, string | undefined>)[sending?.email_provider ?? ""];
+  const fromAddress = fromConnection ? (connectionRows.find((c) => c.provider === fromConnection)?.account_ref ?? null) : null;
   return { status, context, endpoints: hooks, demo: one(business.agencies)?.is_demo === true, fromAddress };
 }
 

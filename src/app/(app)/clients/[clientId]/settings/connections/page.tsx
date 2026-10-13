@@ -6,6 +6,7 @@ import { isStatusOnly } from "@/lib/automation/content";
 import { deliveryWords } from "@/lib/automation/describe";
 import { type AuthMode, mappingSchema, PRESETS } from "@/lib/automation/webhooks";
 import { googleReturnNotice } from "@/lib/connectors/google/spec";
+import { EMAIL_PROVIDER_WORDS, emailSenderChoices } from "@/lib/connectors/resend/spec";
 import { A2P_STATUSES, type A2pStatus } from "@/lib/connectors/twilio/a2p-checks";
 import { getClient, getClientPowers, getUserId, one, parseId, row, rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -19,7 +20,7 @@ const isA2pStatus = (value: string): value is A2pStatus => (A2P_STATUSES as read
 // here with ?connected=google or ?error=<kind> (Task 20): the words for it are shown at the top, and any other value shows nothing.
 
 // The defaults the gate reads when a client has no sending settings yet (messaging_settings' column defaults).
-const DEFAULT_RULES: SendingRules = { quiet_start: "09:00", quiet_end: "20:00", sunday_start: "12:00", marketing_sms_per_day: 3, sms_per_day: 5, hold_all: false, held_workflow_ids: [], sms_provider: "twilio" };
+const DEFAULT_RULES: SendingRules = { quiet_start: "09:00", quiet_end: "20:00", sunday_start: "12:00", marketing_sms_per_day: 3, sms_per_day: 5, hold_all: false, held_workflow_ids: [], sms_provider: "twilio", email_provider: null };
 
 // The address senders post to, or null while APP_URL is not set (the card says so).
 const addressOf = (publicId: string) => {
@@ -40,7 +41,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
     getUserId(),
     // the agency's alert client (Task 21): its foreign key names the embed, alert_client_id being a second link between the two tables
     supabase.from("clients").select("booking_url, review_url, agency_id, agencies!clients_agency_id_fkey(alert_client_id)").eq("id", clientId).maybeSingle(),
-    supabase.from("connections").select("provider, status, last_error_code, scopes").eq("client_id", clientId),
+    supabase.from("connections").select("provider, status, last_error_code, scopes, account_ref").eq("client_id", clientId),
     supabase
       .from("webhook_endpoints")
       .select("id, name, direction, public_id, url_domain, enabled, last_delivery_at, last_status, lead_source, mapping, preset, auth_mode, header_name, payload_key_path, id_path, field_list")
@@ -49,7 +50,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
       .order("id"),
     supabase
       .from("messaging_settings")
-      .select("quiet_start, quiet_end, sunday_start, marketing_sms_per_day, sms_per_day, holds, paused_reason, a2p_status, a2p_provider, sms_provider")
+      .select("quiet_start, quiet_end, sunday_start, marketing_sms_per_day, sms_per_day, holds, paused_reason, a2p_status, a2p_provider, sms_provider, email_provider")
       .eq("client_id", clientId)
       .maybeSingle(),
     // live and in Deleted: a held workflow in Deleted keeps its hold (saveSendingRules), and the form says so (final review C-I1)
@@ -60,7 +61,9 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
     supabase.from("ghl_connections").select("status").eq("client_id", clientId).maybeSingle(),
   ]);
   const admin = powers.admin;
-  const endpointRows = rows(endpoints, "load the webhooks");
+  // a Resend endpoint (Task 58) is the Resend card's own: made and kept by Connect, never listed or changed as a webhook
+  const endpointRows = rows(endpoints, "load the webhooks").filter((e) => e.preset !== "resend");
+  const connectionRows = rows(connections, "load the connections");
   // EN59: an outbound URL is a credential; members read its host, owners and admins the whole address through a definer
   const urls = new Map<number, string>();
   if (admin && endpointRows.some((e) => e.direction === "out")) {
@@ -78,8 +81,14 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
         hold_all: holds.all === true,
         held_workflow_ids: Array.isArray(holds.workflows) ? holds.workflows.filter((id): id is number => typeof id === "number") : [],
         sms_provider: s.sms_provider,
+        email_provider: s.email_provider,
       }
     : DEFAULT_RULES;
+  // "Send email through" (Task 58): the accounts that can send now, each with its line; a stored sender that cannot send now is named too
+  const emailChoices = emailSenderChoices(connectionRows);
+  if (rules.email_provider && !emailChoices.some((c) => c.provider === rules.email_provider)) {
+    emailChoices.push({ provider: rules.email_provider, line: `${EMAIL_PROVIDER_WORDS[rules.email_provider] ?? rules.email_provider} (not connected)` });
+  }
   const allWorkflows = rows(workflows, "load the workflows");
   const live = allWorkflows.filter((w) => w.deleted_at === null).map(({ id, name }) => ({ id, name }));
   const heldInDeleted = allWorkflows.filter((w) => w.deleted_at !== null && rules.held_workflow_ids.includes(w.id)).map(({ id, name }) => ({ id, name }));
@@ -123,7 +132,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
       )}
       <ConnectionsPanel
         facts={{
-          connections: rows(connections, "load the connections"),
+          connections: connectionRows,
           endpoints: endpointRows,
           numbers: rows(numbers, "load the numbers").map((n) => n.e164),
           packKey: client.pack_key,
@@ -154,8 +163,17 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
 
       <section aria-labelledby="rules-title" className="card flex min-w-0 flex-col gap-3 p-5">
         <h2 id="rules-title" className="section-title">Sending rules</h2>
-        {/* keyed by the provider: turning GoHighLevel texting on changes it, and the select must show it (Task 70) */}
-        <SendingRulesForm key={rules.sms_provider} clientId={clientId} rules={rules} workflows={live} heldInDeleted={heldInDeleted} admin={admin} statusOnly={isStatusOnly(client.pack_key)} />
+        {/* keyed by the providers: turning GoHighLevel texting on or verifying Resend changes them, and the selects must show it (Tasks 70, 58) */}
+        <SendingRulesForm
+          key={`${rules.sms_provider} ${rules.email_provider}`}
+          clientId={clientId}
+          rules={rules}
+          emailChoices={emailChoices}
+          workflows={live}
+          heldInDeleted={heldInDeleted}
+          admin={admin}
+          statusOnly={isStatusOnly(client.pack_key)}
+        />
       </section>
 
       <section aria-labelledby="pause-title" className="card flex min-w-0 flex-col gap-3 p-5">

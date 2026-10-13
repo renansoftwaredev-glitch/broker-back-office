@@ -22,9 +22,10 @@ export function signStandardWebhook(secret: string, id: string, timestampSec: nu
 }
 
 /**
- * Checks webhook-id, webhook-timestamp and webhook-signature. The timestamp may be `toleranceSec` off either way (5 minutes [A], Stripe's
- * library default); any of the space-separated v1 signatures may match. Signatures are compared in constant time, on SHA-256 digests of
- * equal length.
+ * Checks webhook-id, webhook-timestamp and webhook-signature, or Svix's svix-id, svix-timestamp and svix-signature, the same values under
+ * Svix's names (Resend, Task 58: task-58-verify.md row 33). The timestamp may be `toleranceSec` off either way (5 minutes [A], Stripe's
+ * library default; no official number, row 38); `nowSec` is the caller's clock. Any of the space-separated v1 signatures may match.
+ * Signatures are compared in constant time, on SHA-256 digests of equal length.
  */
 export function verifyStandardWebhook(
   secret: string,
@@ -33,9 +34,9 @@ export function verifyStandardWebhook(
   nowSec: number,
   toleranceSec = 300,
 ): { ok: true; id: string } | { ok: false; code: "MISSING_HEADERS" | "STALE" | "BAD_SIGNATURE" } {
-  const id = headers.get("webhook-id");
-  const timestamp = headers.get("webhook-timestamp");
-  const signatures = headers.get("webhook-signature");
+  const id = headers.get("webhook-id") ?? headers.get("svix-id");
+  const timestamp = headers.get("webhook-timestamp") ?? headers.get("svix-timestamp");
+  const signatures = headers.get("webhook-signature") ?? headers.get("svix-signature");
   if (!id || !timestamp || !signatures || !/^\d{1,12}$/.test(timestamp)) return { ok: false, code: "MISSING_HEADERS" };
   const ts = Number(timestamp);
   if (Math.abs(nowSec - ts) > toleranceSec) return { ok: false, code: "STALE" };

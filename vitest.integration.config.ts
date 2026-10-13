@@ -21,10 +21,10 @@ export default defineConfig({
     environment: "node",
     include: ["tests/integration/**/*.test.ts"],
     fileParallelism: false, // the files share one database and its job queue
-    // No test may reach the real GHL, Google or Twilio: whatever .env.local says, their calls go to a port where nothing listens (or to a
-    // fake or mock the test starts: tests/integration/mocks/google.ts and mocks/twilio.ts point GOOGLE_BASE_URL and TWILIO_BASE_URL at
-    // themselves).
-    env: { GHL_BASE_URL: "http://127.0.0.1:9", GOOGLE_BASE_URL: "http://127.0.0.1:9", TWILIO_BASE_URL: "http://127.0.0.1:9" },
+    // No test may reach the real GHL, Google, Twilio or Resend: whatever .env.local says, their calls go to a port where nothing listens (or
+    // to a fake or mock the test starts: tests/integration/mocks/google.ts, mocks/twilio.ts and mocks/resend.ts point GOOGLE_BASE_URL,
+    // TWILIO_BASE_URL and RESEND_BASE_URL at themselves).
+    env: { GHL_BASE_URL: "http://127.0.0.1:9", GOOGLE_BASE_URL: "http://127.0.0.1:9", TWILIO_BASE_URL: "http://127.0.0.1:9", RESEND_BASE_URL: "http://127.0.0.1:9" },
     testTimeout: 30_000,
     hookTimeout: 30_000,
   },

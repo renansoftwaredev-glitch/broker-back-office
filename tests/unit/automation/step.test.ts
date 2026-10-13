@@ -289,7 +289,8 @@ describe("provider failures and lost outcomes", () => {
     call.next = () => Promise.reject(new ProviderError("TEST_HTTP_429", 429, true, 0));
     const db = stub();
     await runStep(context(db.db, [outside("n_call0001")], { attempt: 2, first_failed_at: iso(NOW - 60_000) }));
-    expect(db.call("engine_hold")).toMatchObject({ p_reason: "RATE_LIMIT", p_attempt: 3, p_until: iso(NOW + 30_000), p_release: false });
+    // released: the call was refused (engine_hold frees a RATE_LIMIT hold by itself too; a daily or monthly limit's hold only by this, Task 58)
+    expect(db.call("engine_hold")).toMatchObject({ p_reason: "RATE_LIMIT", p_attempt: 3, p_until: iso(NOW + 30_000), p_release: true });
   });
 
   test("a rate limit waits for the longer of its Retry-After and the rung", async () => {
@@ -1239,6 +1240,40 @@ describe("email, links and staff notices (Task 21)", () => {
     const last = stub();
     await runStep(context(last.db, [mail("n_mail0001"), after], { attempt: 6 }));
     expect(last.call("engine_stop")).toMatchObject({ p_status: "failed", p_reason: "RATE_LIMIT", p_detail: { code: "GMAIL_DAILY_LIMIT" } });
+  });
+
+  // Task 58 (carries 8, 11): Resend takes the step's idempotency key, so an unclear outcome is tried again under it within 24 hours (never
+  // unknown), and its quotas wait for midnight UTC or the next month, released (nothing was sent)
+  test("Resend: an unclear outcome is tried again under the step's key within 24 hours, and its quotas wait for their reset", async () => {
+    const resend = { ...settings, email_provider: "resend" } as Tables<"messaging_settings">;
+    const onResend = (db: ScopedDb, run: Partial<Tables<"enrollments">> = {}) => {
+      const ctx = context(db, [mail("n_mail0001"), after], run);
+      return { ...ctx, client: { ...ctx.client, settings: resend } };
+    };
+    email.send.mockImplementation(() => Promise.reject(new ProviderError("RESEND_HTTP_500", 500, true, null)));
+    const retried = stub();
+    await runStep(onResend(retried.db));
+    expect(email.send).toHaveBeenLastCalledWith(expect.objectContaining({ idempotencyKey: "trifecta-step-11-n_mail0001-4" }));
+    expect(retried.call("engine_hold")).toMatchObject({ p_reason: "TRANSIENT", p_release: true });
+    // past the key's 24 hours a try that may have gone is unknown, and the run goes on
+    const late = stub();
+    await runStep(onResend(late.db, { attempt: 4, first_failed_at: iso(NOW - 24 * 3_600_000 + 500) }));
+    expect(late.names()).not.toContain("engine_hold");
+    expect(late.call("engine_finish")).toMatchObject({ p_status: "unknown", p_error_code: "RESEND_HTTP_500", p_next: { node_id: "n_after001" } });
+    // Gmail has no key: the same failure is unknown at once
+    const gmail = stub();
+    await runStep(context(gmail.db, [mail("n_mail0001"), after]));
+    expect(gmail.call("engine_finish")).toMatchObject({ p_status: "unknown" });
+
+    email.send.mockImplementation(() => Promise.reject(new ProviderError("RESEND_DAILY_QUOTA", 429, true, null)));
+    const daily = stub();
+    await runStep(onResend(daily.db));
+    expect(daily.call("engine_hold")).toMatchObject({ p_reason: "RESEND_DAILY_QUOTA", p_until: "2026-10-13T00:00:00.000Z", p_release: true });
+    email.send.mockImplementation(() => Promise.reject(new ProviderError("RESEND_MONTHLY_QUOTA", 429, true, null)));
+    const monthly = stub();
+    await runStep(onResend(monthly.db));
+    expect(monthly.call("engine_hold")).toMatchObject({ p_reason: "RESEND_MONTHLY_QUOTA", p_until: "2026-11-01T00:00:00.000Z", p_release: true });
+    email.send.mockImplementation(async () => ({ providerId: "p-1" }));
   });
 
   test("a staff notice makes its task, then emails the members engine_begin checked, with no gate", async () => {

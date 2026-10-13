@@ -72,6 +72,14 @@ test("Twilio (Task 27): the status route and the connections actions are on the 
   for (const file of globSync("src/lib/connectors/twilio/*.ts")) expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
 });
 
+test("Resend (Task 58): the events route is on the allow-list, and the connector code never reaches the service role", () => {
+  const route = "src/app/api/hooks/resend/[publicId]/route.ts";
+  expect(existsSync(route)).toBe(true);
+  expect(ALLOWED.some((g) => matchesGlob(route, g))).toBe(true);
+  for (const file of globSync("src/lib/connectors/resend/*.ts")) expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
+  expect(SERVICE_ROLE.test(readFileSync("src/lib/connectors/dmarc.ts", "utf8"))).toBe(false);
+});
+
 test("GoHighLevel texting (Task 70) has no route of its own and its connector code never reaches the service role", () => {
   expect(existsSync("src/app/api/hooks/ghl")).toBe(false); // EN131: replies and STOP come by the poll
   for (const file of globSync("src/lib/connectors/ghl-sms/*.ts")) expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
@@ -113,6 +121,7 @@ const ENGINE_DIRECT_CALLS = [
   "src/app/api/engine/route.ts: auth (not a literal name)",
   "src/app/api/engine/route.ts: getUserById (not a literal name)",
   "src/app/api/hooks/in/[publicId]/route.ts: rpc webhook_endpoint_resolve", // the endpoint and its client, by public id
+  "src/app/api/hooks/resend/[publicId]/route.ts: from webhook_endpoints", // the Resend endpoint and its client, by public id (Task 58)
   "src/app/api/hooks/twilio/inbound/route.ts: from messaging_settings", // the client that owns the Messaging Service (Task 28)
   "src/app/api/hooks/twilio/status/route.ts: from messages", // the message's client, by our own message id (Task 27)
   "src/lib/automation/run.ts: from clients", // the run's client's own row, by its id

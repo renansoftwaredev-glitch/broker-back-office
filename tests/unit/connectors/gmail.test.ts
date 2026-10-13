@@ -252,10 +252,10 @@ test("the workflow's from-name and reply-to go into the message; a step's own va
   expect(() => buildMime({ ...base, headers: { "Reply-To": "x@example.test" } })).toThrow();
 });
 
-test("emailSenderFor gives the Gmail sender for gmail and nothing for a sender not built yet", () => {
+test("emailSenderFor gives the Gmail sender for gmail, Resend's for resend (Task 58), and nothing for a sender not built yet", () => {
   const settings = (email_provider: string | null) => ({ email_provider }) as Tables<"messaging_settings">;
   expect(emailSenderFor(clientDb(connected), settings("gmail"))).not.toBeNull();
   expect(emailSenderFor(clientDb(connected), settings("microsoft"))).toBeNull();
-  expect(emailSenderFor(clientDb(connected), settings("resend"))).toBeNull();
+  expect(emailSenderFor(clientDb(connected), settings("resend"))).not.toBeNull();
   expect(emailSenderFor(clientDb(connected), settings(null))).toBeNull();
 });

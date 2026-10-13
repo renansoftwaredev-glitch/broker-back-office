@@ -59,20 +59,30 @@ function fromHeader(address: string, name: string | undefined): string {
 const wrap = (text: string, width: number) => text.match(new RegExp(`.{1,${width}}`, "g"))?.join("\r\n") ?? "";
 
 /**
+ * The guards every sender applies to a message's parts (Task 21; Resend's sender too, Task 58): one address each in From, To and Reply-To,
+ * a from-name and a subject of one line, and only extra headers this app adds (printable ASCII, never one the sender writes itself).
+ * Throws on anything that could inject a header; answers the extra headers.
+ */
+export function checkEmailParts(input: { from: string; to: string; subject: string; headers?: Record<string, string>; fromName?: string; replyTo?: string }): [string, string][] {
+  const { from, to, subject, headers = {}, fromName, replyTo } = input;
+  if (!ADDRESS.test(from) || !ADDRESS.test(to) || (replyTo !== undefined && !ADDRESS.test(replyTo))) throw new Error("not one email address");
+  if (fromName !== undefined && (!FROM_NAME.test(fromName) || fromName.trim() === "")) throw new Error("a from name is one short line");
+  if (/[\r\n]/.test(subject)) throw new Error("a subject is one line");
+  return Object.entries(headers).map(([name, value]) => {
+    if (!HEADER_NAME.test(name) || OWN.has(name.toLowerCase()) || !HEADER_VALUE.test(value)) throw new Error("not a header this sender adds");
+    return [name, value];
+  });
+}
+
+/**
  * The RFC 2822 message Gmail's `raw` takes, base64url (no padding): From (the from-name, if any, before the account's address), Reply-To
  * when given, To, Subject, Date, Message-ID once each, a UTF-8 plain-text body in base64 (CRLF line ends, lines of 76), and the caller's
  * extra headers (List-Unsubscribe and List-Unsubscribe-Post on marketing mail). Throws on anything that could inject a header: a line
  * break, a second address, a header this function writes itself.
  */
 export function buildMime(input: { from: string; to: string; subject: string; body: string; headers?: Record<string, string>; fromName?: string; replyTo?: string }): string {
-  const { from, to, subject, body, headers = {}, fromName, replyTo } = input;
-  if (!ADDRESS.test(from) || !ADDRESS.test(to) || (replyTo !== undefined && !ADDRESS.test(replyTo))) throw new Error("not one email address");
-  if (fromName !== undefined && (!FROM_NAME.test(fromName) || fromName.trim() === "")) throw new Error("a from name is one short line");
-  if (/[\r\n]/.test(subject)) throw new Error("a subject is one line");
-  const extra = Object.entries(headers).map(([name, value]) => {
-    if (!HEADER_NAME.test(name) || OWN.has(name.toLowerCase()) || !HEADER_VALUE.test(value)) throw new Error("not a header this sender adds");
-    return `${name}: ${value}`;
-  });
+  const { from, to, subject, body, fromName, replyTo } = input;
+  const extra = checkEmailParts(input).map(([name, value]) => `${name}: ${value}`);
   const lines = [
     `From: ${fromHeader(from, fromName)}`,
     ...(replyTo === undefined ? [] : [`Reply-To: ${replyTo}`]),

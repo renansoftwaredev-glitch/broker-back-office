@@ -1,0 +1,95 @@
+// The client's own Resend account (engine Task 58): workflow and bulk email from the client's own domain, billed to the client by Resend
+// (EN28 8: Trifecta has no shared sender and no Resend account of its own). No server imports: the Connections card reads this file.
+// Facts from task-58-verify.md (checked 2026-10-13); rulings EN137 (a Full access key, its errors in words), EN138 (domain statuses in
+// words, no promised time).
+import type { ConnectorCard } from "@/lib/automation/catalog";
+import { GOOGLE_SCOPES } from "@/lib/connectors/google/spec";
+
+export const resendCard: ConnectorCard = {
+  key: "resend",
+  label: "Resend email",
+  does: "Sends workflow and bulk email from the client's own domain through its own Resend account, and shows bounces and spam reports.",
+  outsideWait: "First: a Resend account, an API key with Full access made there, and the DNS records shown here added at your domain host.",
+  billedBy: "Emails are billed by Resend to your Resend account.",
+  afterDisconnect: "Disconnected. We deleted the saved key. Delete it in Resend too.",
+};
+
+// The webhook events Trifecta asks Resend for (verify rows 26-30): what happened to each email it sent.
+export const RESEND_EVENTS = ["email.delivered", "email.delivery_delayed", "email.bounced", "email.complained", "email.failed", "email.suppressed"] as const;
+
+// EN137: adding a domain and the webhook needs a Full access key (rows 1, 3); a sending-only key answers 401 restricted_api_key, a key
+// turned off or suspended 403 (row 5). Resend's own message is never shown.
+export const KEY_HINT = "Make an API key with Full access in Resend and paste it here. It is kept in our vault and never shown again.";
+// `code`: the call's error code (client.ts resendError: RESEND_SEND_ONLY_KEY, RESEND_KEY_OFF, else RESEND_HTTP_<status>).
+export function keyWords(code: string, status: number | null): string | null {
+  if (code === "RESEND_SEND_ONLY_KEY") return "This key can only send. Make a Full access key.";
+  if (code === "RESEND_KEY_OFF") return "This key is turned off in Resend.";
+  if (status === 401) return "Resend did not accept this key.";
+  return null;
+}
+
+// A record exactly as Resend returns it (carry 6: never assumed TXT or MX; newer domains may get CNAME records, row 10).
+export type ResendRecord = { type: string; name: string; value: string; ttl: string; status: string; priority?: number };
+// What the card shows after Connect or Check again.
+export type DomainView = { domain: string; status: string; words: string; sendable: boolean; records: ResendRecord[]; dmarc: string | null };
+
+// EN138: a domain's status in plain words; only one that can send counts as connected. partially_verified sends only when its sending
+// capability is verified (row 15) [A: read as capabilities.sending = "verified"]. No verification time is promised (row 18).
+const WAITING = "Waiting for your DNS records";
+const NOT_FOUND = "Resend could not find the records; check them and press Check again";
+export function domainState(domain: { status: string; capabilities?: unknown }): { sendable: boolean; words: string } {
+  switch (domain.status) {
+    case "not_started":
+    case "pending":
+      return { sendable: false, words: WAITING };
+    case "verified":
+      return { sendable: true, words: "Verified" };
+    case "partially_verified": {
+      const sending = (domain.capabilities as { sending?: unknown } | undefined)?.sending;
+      return sending === "verified" ? { sendable: true, words: "Verified for sending" } : { sendable: false, words: "Almost there: some records are not found yet" };
+    }
+    case "failed":
+    case "partially_failed":
+      return { sendable: false, words: NOT_FOUND };
+    case "temporary_failure":
+      return { sendable: false, words: "Resend could not check right now; press Check again later" };
+    default:
+      return { sendable: false, words: `Resend says: ${domain.status.replace(/_/g, " ")}` };
+  }
+}
+// A record's own status: only not_started is documented (row 16); the others we know are mapped, any other word is shown as it is.
+export const RECORD_STATUS_WORDS: Readonly<Record<string, string>> = { not_started: "Not found yet", pending: "Checking", verified: "Found", failed: "Not found" };
+
+// A connection Resend stopped, in words for the card.
+export const RESEND_INVALID_WORDS: Readonly<Record<string, string>> = {
+  RESEND_HTTP_401: "Resend did not accept the saved key. Connect again with a Full access key.",
+  RESEND_HTTP_403: "Resend refused the saved key. Connect again with a Full access key.",
+  RESEND_SEND_ONLY_KEY: "The saved key can only send. Connect again with a Full access key.",
+  RESEND_KEY_OFF: "Resend turned the saved key off. Connect again with a new Full access key.",
+  RESEND_DOMAIN_NOT_VERIFIED: "Resend says this domain is not verified. Press Check again.",
+  RESEND_NOT_CONNECTED: "Connect Resend again.",
+};
+
+// The email senders the client can choose (setEmailProvider, the Sending rules select): Gmail when Google is connected with Gmail allowed
+// and its address known (EN96), Resend when its domain is verified (connected). Microsoft joins with Task 53.
+type ConnectionRow = { provider: string; status: string; scopes?: string[] | null; account_ref?: string | null };
+export function emailSenderChoices(connections: ConnectionRow[]): { provider: string; line: string }[] {
+  const live = (provider: string) => connections.find((c) => c.provider === provider && c.status === "connected");
+  const google = live("google");
+  const resend = live("resend");
+  return [
+    ...(google?.account_ref && google.scopes?.includes(GOOGLE_SCOPES.gmail) ? [{ provider: "gmail", line: emailProviderLine("gmail", google.account_ref) }] : []),
+    ...(resend?.account_ref ? [{ provider: "resend", line: emailProviderLine("resend", resend.account_ref) }] : []),
+  ];
+}
+
+// The "Send email through" select (Sending rules): each connected account and its daily limit, sourced and dated (carry 12).
+export const EMAIL_PROVIDER_WORDS: Readonly<Record<string, string>> = { gmail: "Gmail", microsoft: "Microsoft 365", resend: "Resend" };
+export function emailProviderLine(provider: string, from: string | null): string {
+  if (provider === "gmail")
+    return "Gmail: from your mailbox, up to about 2,000 emails a day (500 on a trial). Google's limit, checked 2026-10-13";
+  if (provider === "microsoft")
+    return "Microsoft 365: from your mailbox, up to about 10,000 recipients a day and 30 emails a minute. Microsoft's limit, checked 2026-10-13";
+  if (provider === "resend") return `Resend: from ${from ? from.slice(from.lastIndexOf("@") + 1) : "your domain"}, for workflows and bulk mail`;
+  return provider;
+}

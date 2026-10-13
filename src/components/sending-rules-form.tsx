@@ -20,7 +20,11 @@ export type SendingRules = {
   hold_all: boolean;
   held_workflow_ids: number[];
   sms_provider: string; // "Text through" (Task 70): twilio or ghl
+  email_provider: string | null; // "Send email through" (Task 58): gmail or resend, or none chosen yet
 };
+// An email sender the client can choose, with its line ("Resend: from mail.example.com, for workflows and bulk mail").
+export type EmailChoice = { provider: string; line: string };
+const NO_EMAIL = "No email account is connected yet. Connect Google or Resend above to send email.";
 
 // "Text through" (Task 70; Task 59 adds Telnyx). Funding and credit-repair clients text through GoHighLevel only (gate 2a).
 const TEXT_THROUGH: Record<string, string> = { twilio: "Twilio", ghl: "GoHighLevel" };
@@ -55,9 +59,11 @@ export function SendingRulesForm({
   heldInDeleted,
   admin,
   statusOnly = false,
+  emailChoices = [],
 }: {
   clientId: number;
   rules: SendingRules;
+  emailChoices?: EmailChoice[];
   workflows: { id: number; name: string }[];
   heldInDeleted: { id: number; name: string }[];
   admin: boolean;
@@ -69,11 +75,13 @@ export function SendingRulesForm({
   const names = new Map([...workflows.map((w) => [w.id, w.name] as const), ...heldInDeleted.map((w) => [w.id, `${w.name} (in Deleted)`] as const)]);
   const alsoHeld = heldInDeleted.map((w) => `${w.name} (in Deleted)`).join(", ");
   const hours = `${clock(rules.quiet_start)} to ${clock(rules.quiet_end)}, from ${clock(rules.sunday_start)} on Sundays, in the contact's time zone`;
+  const emailLine = emailChoices.find((c) => c.provider === rules.email_provider)?.line ?? (emailChoices.length ? "Not chosen" : NO_EMAIL);
 
   if (!admin) {
     return (
       <Facts
         items={[
+          ["Send email through", emailLine],
           ["Text through", TEXT_THROUGH[rules.sms_provider] ?? rules.sms_provider],
           ["Texts go out", hours],
           ["Daily limits per contact", `${rules.marketing_sms_per_day} marketing texts, ${rules.sms_per_day} texts in all`],
@@ -102,6 +110,8 @@ export function SendingRulesForm({
         hold_all: data.get("hold_all") === "on",
         held_workflow_ids: data.getAll("held").map(Number),
         sms_provider: text("sms_provider"),
+        // only a change: a stored sender that cannot send now is shown, and saving the other rules keeps it
+        ...(text("email_provider") && text("email_provider") !== rules.email_provider && { email_provider: text("email_provider") }),
       }),
     );
     if (!saved) return;
@@ -116,6 +126,18 @@ export function SendingRulesForm({
         The widest this app allows: texts from 9:00 AM to 8:00 PM, from 12:00 PM on Sundays, in the contact&apos;s time zone, and per contact at most 3
         marketing texts and 5 texts in all a day. You can make each one stricter, never wider.
       </p>
+      <div className="max-w-md">
+        {emailChoices.length > 0 ? (
+          <SelectField label="Send email through" {...field("email_provider")} defaultValue={rules.email_provider ?? ""}>
+            {rules.email_provider === null && <option value="">Choose an account</option>}
+            {emailChoices.map((c) => (
+              <option key={c.provider} value={c.provider}>{c.line}</option>
+            ))}
+          </SelectField>
+        ) : (
+          <p className="text-sm">{NO_EMAIL}</p>
+        )}
+      </div>
       <div className="max-w-xs">
         <SelectField label="Text through" {...field("sms_provider")} defaultValue={statusOnly ? "ghl" : rules.sms_provider} hint={statusOnly ? STATUS_ONLY_TEXT_WORDS : undefined}>
           {(statusOnly ? ["ghl"] : Object.keys(TEXT_THROUGH)).map((key) => (

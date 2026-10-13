@@ -57,6 +57,8 @@ export const RETRY_LADDER_MS = [60_000, 300_000, 1_800_000, 7_200_000, 28_800_00
 export const RETRY_TOTAL_MS = 72 * 3_600_000;
 export const AUTH_WAIT_MS = 72 * 3_600_000;
 export const GATE_ERROR_HOLD_MS = 15 * 60_000;
+// How long a provider keeps an idempotency key (Resend: 24 hours, task-58-verify.md rows 22-23): a send under one is repeated only within it.
+export const IDEMPOTENCY_KEY_MS = 24 * 3_600_000;
 
 // An outcome we cannot tell (a 5xx, a timeout, a thrown error) is `unknown` for a send (at_most_once): sending again could double it.
 // Every other delivery is safe to repeat, so it is `transient`: an outbound webhook (same_id_resend) goes again with its same webhook-id,

@@ -108,6 +108,7 @@ const MESSAGE_STATUS: Record<string, string> = {
   sending: "Sending",
   sent: "Sent",
   delivered: "Delivered",
+  undelivered: "Not delivered yet (bounced for now)",
   failed: "Not sent",
   unknown: "Not known whether it was sent",
   blocked: "Blocked",

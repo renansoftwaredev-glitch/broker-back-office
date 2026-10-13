@@ -1,9 +1,11 @@
 import { AlertClientForm, GoogleConnect } from "@/components/google-connect";
 import { CONNECTOR_CARDS, type ConnectorCard } from "@/lib/automation/catalog";
 import { GhlTextingControls } from "@/components/ghl-texting-card";
+import { ResendControls } from "@/components/resend-card";
 import { TwilioControls } from "@/components/twilio-card";
 import { GHL_INVALID_WORDS, ghlTextingMissing } from "@/lib/connectors/ghl-sms/spec";
 import { allowedLine, INVALID_WORDS as GOOGLE_INVALID_WORDS, notAllowedLine } from "@/lib/connectors/google/spec";
+import { RESEND_INVALID_WORDS } from "@/lib/connectors/resend/spec";
 import { A2P_STATUS_WORDS, type A2pStatus } from "@/lib/connectors/twilio/a2p-checks";
 import { TWILIO_INVALID_WORDS } from "@/lib/connectors/twilio/spec";
 
@@ -12,7 +14,7 @@ import { TWILIO_INVALID_WORDS } from "@/lib/connectors/twilio/spec";
 // Task 20; Twilio's fields and buttons, Task 27). What can be changed for webhooks lives in the cards below them. A card whose
 // hiddenForPacks holds the client's pack is not shown (Twilio for funding and credit repair, whose texts go through GoHighLevel only).
 
-type Connection = { provider: string; status: string; last_error_code?: string | null; scopes?: string[] };
+type Connection = { provider: string; status: string; last_error_code?: string | null; scopes?: string[]; account_ref?: string | null };
 // numbers: the client's Twilio numbers that text through Trifecta (phone_numbers), shown to every member; a2p: its A2P status through
 // Twilio (Task 29), in words for every member; ghl: the core GHL connection's status ("none" without one) and whether this client's own
 // GoHighLevel campaign is confirmed (Task 70)
@@ -24,7 +26,7 @@ type Facts = {
   a2p?: A2pStatus;
   ghl?: { sync: string; a2p: boolean };
 };
-const INVALID_WORDS: Readonly<Record<string, string>> = { ...GOOGLE_INVALID_WORDS, ...TWILIO_INVALID_WORDS, ...GHL_INVALID_WORDS };
+const INVALID_WORDS: Readonly<Record<string, string>> = { ...GOOGLE_INVALID_WORDS, ...TWILIO_INVALID_WORDS, ...GHL_INVALID_WORDS, ...RESEND_INVALID_WORDS };
 
 // A webhook card counts as connected while the client has a switched-on webhook that way; any other card follows its connection row. A
 // connection the provider stopped says so plainly (INVALID_WORDS), never with its code.
@@ -35,6 +37,8 @@ function cardStatus(card: ConnectorCard, facts: Facts): string {
   }
   const connection = connectionOf(card, facts);
   if (connection?.status === "connected") return "Connected";
+  // Resend (Task 58): the key is saved and the domain waits for its DNS records (EN138)
+  if (connection?.status === "pending" && card.key === "resend") return "Waiting for the domain to be verified";
   if (connection?.status !== "invalid") return "Not connected";
   const code = connection.last_error_code ?? "";
   return Object.hasOwn(INVALID_WORDS, code) ? INVALID_WORDS[code]! : "Needs reconnecting";
@@ -91,10 +95,12 @@ function ConnectionCards({ facts, clientId, admin }: { facts: Facts; clientId: n
             {card.key === "twilio" && facts.numbers && facts.numbers.length > 0 && <p className="text-sm">Numbers texting through Trifecta: {facts.numbers.join(", ")}</p>}
             {card.key === "twilio" && connection && <p className="text-sm">Texting registration (A2P): {A2P_STATUS_WORDS[facts.a2p ?? "not_started"]}</p>}
             {missing && <p className="text-sm">Still needed: {missing}</p>}
+            {card.key === "resend" && connection?.account_ref && <p className="text-sm [overflow-wrap:anywhere]">Sends from {connection.account_ref}</p>}
             {card.key === "google" && admin && <GoogleConnect clientId={clientId} again={!!connection} />}
             {card.key === "ghl" && admin && ghlFacts.ghl === "connected" && (
               <GhlTextingControls clientId={clientId} connection={connection ? (connection.status === "connected" ? "connected" : "invalid") : null} a2p={ghlFacts.a2p} />
             )}
+            {card.key === "resend" && admin && <ResendControls clientId={clientId} connection={(connection?.status as "connected" | "invalid" | "pending" | undefined) ?? null} />}
             {card.key === "twilio" && admin && <TwilioControls clientId={clientId} connection={(connection?.status as "connected" | "invalid" | "pending" | undefined) ?? null} />}
           </li>
         );

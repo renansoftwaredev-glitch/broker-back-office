@@ -45,7 +45,8 @@ export async function POST(request: Request, context: RouteContext<"/api/hooks/i
     const { data, error } = await admin.rpc("webhook_endpoint_resolve", { p_public_id: publicId });
     if (error) throw new DbError("find the endpoint", error.code);
     const endpoint = data?.[0];
-    if (!endpoint?.enabled) return reply(NOT_FOUND);
+    // a Resend endpoint (Task 58) takes only Resend's events, at /api/hooks/resend/<public id>; it never makes leads
+    if (!endpoint?.enabled || endpoint.preset === "resend") return reply(NOT_FOUND);
 
     const db = scopedDb(admin, endpoint.client_id);
     let answer = FAILED;

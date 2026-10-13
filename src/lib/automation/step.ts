@@ -24,7 +24,7 @@ import { clientCopyProblem, contentCheck } from "./content";
 import { findNode, nextNodeId, senderDetails, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
 import { failureTitle } from "./describe";
 import { buildEffect, type Effect, loadRecord } from "./effects";
-import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, ProviderError, retryDelayMs } from "./errors";
+import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, IDEMPOTENCY_KEY_MS, ProviderError, retryDelayMs } from "./errors";
 import { type ActionNode, type Executor, EXECUTOR_SENDS, type ExecutorStep, executorFor } from "./executors";
 import { linkToken } from "./links";
 import { connectionProviders } from "./needs";
@@ -140,6 +140,11 @@ function nextLocalDay(now: number, timeZone: string): number {
   }
   return now + DAY_MS;
 }
+// Resend's quotas (task-58-verify.md rows 42-43): the daily one resets at midnight UTC, the monthly one with the month (UTC [A]).
+const QUOTA_RESETS: Record<string, (now: number) => number> = {
+  RESEND_DAILY_QUOTA: (now) => Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate() + 1),
+  RESEND_MONTHLY_QUOTA: (now) => Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth() + 1, 1),
+};
 const ms = (at: string | null) => (at === null ? null : Date.parse(at));
 const num = (value: unknown) => (typeof value === "number" ? value : null);
 const objectOf = (value: Json): Record<string, Json | undefined> => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
@@ -777,10 +782,14 @@ async function providerFailed(ctx: StepContext, node: ActionNode, spec: ActionSp
         if (await finish(ctx, stepRunId, "failed", null, code, null)) await stop(ctx, "failed", "RATE_LIMIT", { code });
         return;
       }
-      // Gmail's daily sending limit (Task 21, carry 17): it waits for the next day in the client's zone, on the same bounded ladder
-      const daily = code === "GMAIL_DAILY_LIMIT";
-      const wait = Math.max((error as ProviderError).retryAfterMs ?? 0, delay, RATE_LIMIT_FLOOR_MS, daily ? nextLocalDay(ctx.now, ctx.client.timezone) - ctx.now : 0);
-      await hold(ctx, iso(ctx.now + wait), daily ? code : "RATE_LIMIT", { attempt: run.attempt + 1, detail: { code } });
+      // Gmail's daily sending limit (Task 21, carry 17): it waits for the next day in the client's zone, on the same bounded ladder; Resend's
+      // daily quota (Free plan) waits for midnight UTC and its monthly quota for the first of the next month (Task 58, carry 11: never a
+      // short retry)
+      const until = code === "GMAIL_DAILY_LIMIT" ? nextLocalDay(ctx.now, ctx.client.timezone) : code in QUOTA_RESETS ? QUOTA_RESETS[code]!(ctx.now) : null;
+      const wait = Math.max((error as ProviderError).retryAfterMs ?? 0, delay, RATE_LIMIT_FLOOR_MS, until === null ? 0 : until - ctx.now);
+      // released: the call was refused, nothing was sent, so the step begins again (engine_hold frees only RATE_LIMIT by itself; a daily or
+      // monthly hold left begun would read as interrupted and never be sent)
+      await hold(ctx, iso(ctx.now + wait), until === null ? "RATE_LIMIT" : code, { attempt: run.attempt + 1, detail: { code }, release: true });
       return;
     }
     case "transient": {
@@ -788,6 +797,13 @@ async function providerFailed(ctx: StepContext, node: ActionNode, spec: ActionSp
       const delay = retryDelayMs(run.attempt, ms(run.first_failed_at), ctx.now, ctx.random);
       if (delay === null) {
         if (await finish(ctx, stepRunId, "failed", null, code, null)) await stop(ctx, "failed", code);
+        return;
+      }
+      // a send that may have gone is repeated only under its idempotency key, which the provider keeps 24 hours (Resend, task-58-verify.md
+      // row 23): past that it is unknown and never sent again
+      const reached = !(error instanceof ProviderError) || error.reached;
+      if (spec.delivery === "idempotent_key" && reached && ctx.now + delay - (ms(run.first_failed_at) ?? ctx.now) > IDEMPOTENCY_KEY_MS) {
+        await finish(ctx, stepRunId, "unknown", null, code, { node_id: nextNodeId(ctx.def, node.id) });
         return;
       }
       await hold(ctx, iso(ctx.now + delay), "TRANSIENT", { attempt: run.attempt + 1, detail: { code }, release: true });
@@ -883,7 +899,11 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   let providerId: string;
   try {
     if (ctx.demo) providerId = "demo";
-    else if (channel === "email") providerId = (await email!.send({ clientId: ctx.run.client_id, to, subject: out.subject ?? "", body, ...(headers && { headers }), ...sender })).providerId;
+    else if (channel === "email") {
+      // one key for every try of this step (the message is made again after a refused try), so a sender that takes one sends it once
+      const idempotencyKey = `trifecta-step-${stepKey(ctx.run).replaceAll(":", "-")}`;
+      providerId = (await email!.send({ clientId: ctx.run.client_id, to, subject: out.subject ?? "", body, ...(headers && { headers }), ...sender, idempotencyKey })).providerId;
+    }
     else providerId = (await sms!.send({ clientId: ctx.run.client_id, to, body, messageId: begun.message_id! })).providerId;
   } catch (error) {
     // the recipient opted out of texts at the carrier (Twilio's 21610, carry 15): the number is suppressed (Task 28), so the gate blocks it
@@ -899,7 +919,9 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
     if (channel === "sms" && error instanceof ProviderError && error.code === "GHL_DND" && ctx.run.error_code !== "GHL_DND") {
       return void (await hold(ctx, iso(ctx.now), "GHL_DND", { release: true }));
     }
-    return providerFailed(ctx, node, spec, begun.step_run_id, connection, error, channel);
+    // Resend takes the step's idempotency key (Task 58, carry 8): an unclear outcome is tried again under it (within 24 hours), never unknown
+    const delivery: Delivery = channel === "email" && provider === "resend" ? "idempotent_key" : spec.delivery;
+    return providerFailed(ctx, node, { ...spec, delivery }, begun.step_run_id, connection, error, channel);
   }
   await finish(ctx, begun.step_run_id, "done", providerId, null, { node_id: nextNodeId(ctx.def, node.id) });
 }

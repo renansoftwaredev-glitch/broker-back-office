@@ -67,10 +67,10 @@ const GAP_WORDS: Record<string, string> = {
 // A connector's own setup, by key; each connector task adds its line.
 const CONNECTOR_WORDS: Record<Exclude<ConnectorKey, "core">, string> = { webhooks: "Add a webhook for this client first", google: "Connect Google for this client first" };
 
-// The email senders the engine can send through today (src/lib/connectors/email.ts emailSenderFor): Gmail (Task 21). Task 53 adds
-// "microsoft", Task 58 "resend". Until a sender is here, its connection does not count as a way to send email (the M1 ruling of Task 20:
-// the Workflows list and the test run say only what works).
-export const EMAIL_SENDERS_BUILT: ReadonlySet<string> = new Set<string>(["gmail"]);
+// The email senders the engine can send through today (src/lib/connectors/email.ts emailSenderFor): Gmail (Task 21) and Resend (Task 58).
+// Task 53 adds "microsoft". Until a sender is here, its connection does not count as a way to send email (the M1 ruling of Task 20: the
+// Workflows list and the test run say only what works).
+export const EMAIL_SENDERS_BUILT: ReadonlySet<string> = new Set<string>(["gmail", "resend"]);
 const EMAIL_SENDER_WORDS: Record<string, string> = { gmail: "Gmail", microsoft: "Microsoft", resend: "Resend" };
 
 /** The plain sentence for a chosen email sender whose connection works but whose sending is not built yet; null otherwise. */

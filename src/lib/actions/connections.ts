@@ -43,6 +43,10 @@ import { inactiveCode, type TwilioAuth, twilioCredentials } from "@/lib/connecto
 import { inboundUrl } from "@/lib/connectors/twilio/inbound";
 import { attachNumber, buyNumber, ensureService, findLocal, listNumbers, localPrice, readNumber, serviceNumbers } from "@/lib/connectors/twilio/numbers";
 import { ACCOUNT_SID, AUTH_TOKEN, INACTIVE_WORDS, twilioCard, type TwilioNumber } from "@/lib/connectors/twilio/spec";
+import { dmarcProblem, dmarcRecords, organizationalDomain } from "@/lib/connectors/dmarc";
+import { resendKey } from "@/lib/connectors/resend/client";
+import { domainIdOf, ensureWebhook, findOrAddDomain, readDomain, verifyDomain } from "@/lib/connectors/resend/domains";
+import { type DomainView, EMAIL_PROVIDER_WORDS, emailSenderChoices, keyWords } from "@/lib/connectors/resend/spec";
 import { WEBHOOK_FIELDS } from "@/lib/connectors/webhooks/spec";
 import type { Json, TablesInsert } from "@/lib/database.types";
 import { GhlAuthError } from "@/lib/ghl/types";
@@ -97,9 +101,10 @@ const messageLink = z
 
 // The endpoint and its client, through row-level security, then the caller's role on that client.
 async function adminEndpoint(supabase: Supabase, userId: string, id: number) {
-  const { data, error } = await supabase.from("webhook_endpoints").select("client_id, direction").eq("id", id).maybeSingle();
+  const { data, error } = await supabase.from("webhook_endpoints").select("client_id, direction, preset").eq("id", id).maybeSingle();
   if (error) throw dbFailure(error, "load the webhook");
-  if (!data) throw fail(ENDPOINT_NOT_FOUND);
+  // a Resend endpoint (Task 58) is the Resend card's own: a new secret or a change here would cut Resend's events off
+  if (!data || data.preset === "resend") throw fail(ENDPOINT_NOT_FOUND);
   await requireClientAdmin(supabase, userId, data.client_id);
   return data;
 }
@@ -1052,6 +1057,189 @@ export async function confirmGhlA2p(input: { client_id: number; approved: boolea
   });
 }
 
+// ---------------------------------------------------------------- the client's own Resend account (Task 58)
+
+const RESEND_NO_APP_URL = "This app's web address is not set up yet, so Resend cannot be connected. Ask whoever runs the app.";
+const RESEND_NO_ANSWER = "Resend did not answer. Try again in a minute.";
+const RESEND_NOT_CONNECTED = "Connect Resend for this client first.";
+const RESEND_DOMAIN_TAKEN = "This domain is already in another Resend account. Remove it there first, or use another domain.";
+const RESEND_DOMAIN_GONE = "Resend no longer has this domain. Connect again to add it.";
+const HOST = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+// EN137: the key's shape is only a hint (re_ in Resend's examples, verify row 6): any key Resend accepts is fine.
+const resendConnectSchema = z
+  .object({
+    client_id: clientId,
+    api_key: z.string("Paste the API key").trim().min(1, "Paste the API key").max(200, "Paste the API key from Resend"),
+    domain: z.string("Enter your domain").trim().toLowerCase().max(253, "Enter a domain like mail.yourbusiness.com").regex(HOST, "Enter a domain like mail.yourbusiness.com"),
+    from_email: z.string("Enter the From address").trim().pipe(z.email("Enter one email address").max(254, "Use 254 characters or fewer")),
+  })
+  .superRefine((r, ctx) => {
+    if (r.from_email.slice(r.from_email.lastIndexOf("@") + 1).toLowerCase() !== r.domain) {
+      ctx.addIssue({ code: "custom", path: ["from_email"], message: `Use an address on ${r.domain}` });
+    }
+  });
+const resendClient = z.object({ client_id: clientId });
+
+// A Resend call's failure in words (EN137 for the key); the code is logged with the client's id only, never the key or Resend's words.
+function resendFailed(error: unknown, client: number, what: string): never {
+  const code = error instanceof ProviderError ? error.code : "UNEXPECTED";
+  console.error(`resend: ${what}`, { code, clientId: client });
+  const words = error instanceof ProviderError ? keyWords(error.code, error.status) : null;
+  throw fail(words ?? RESEND_NO_ANSWER);
+}
+
+// The From domain's DMARC warning (dmarc.ts); no lookup when the From domain is the verified one's own (it always aligns).
+async function dmarcOf(from: string, domain: string): Promise<string | null> {
+  const fromDomain = from.slice(from.lastIndexOf("@") + 1).toLowerCase();
+  return organizationalDomain(fromDomain) === organizationalDomain(domain) ? null : dmarcProblem(fromDomain, domain, await dmarcRecords(fromDomain));
+}
+
+// The domain verified: connected, held email steps go on, and Resend sends the client's email when no sender was chosen yet (an owner's
+// own choice is never changed; the Gmail callback's rule).
+async function resendVerified(db: ScopedDb, client: number) {
+  const chosen = await db.upsert("messaging_settings", { email_provider: "resend" }, { onConflict: "client_id", ignoreDuplicates: true });
+  const unset = chosen.error ? chosen : await db.update("messaging_settings", { email_provider: "resend" }).is("email_provider", null);
+  if (unset.error) console.error("resend: email sender not chosen", { code: `DB_${unset.error.code}`, clientId: client }); // the owner can choose it
+  const woken = await db.rpc("engine_connection_restored", { p_provider: "resend" });
+  if (woken.error) console.error("resend: held runs not woken", { code: `DB_${woken.error.code}`, clientId: client }); // they go on when their hold ends
+}
+
+/**
+ * Connects the client's own Resend account (EN28 8, EN137): a Full access key, the domain the client sends from and the From address on
+ * it. Everything Resend must accept comes first: the key (one read of the account's domains), the domain (the one already there, else
+ * added), its records, and the webhook to the client's own address (made by API, EN140; the inbound endpoint is made first so the address
+ * exists, and removed again if Resend refuses). Then the webhook's signing secret and the key go to Vault, and the connection is saved:
+ * pending until the domain is verified (account_ref = the From address). The key is never returned or logged. The answer is the domain
+ * with each DNS record to add.
+ */
+export async function connectResend(input: { client_id: number; api_key: string; domain: string; from_email: string }): Promise<ActionResult<DomainView>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(resendConnectSchema, input);
+    const client = data.client_id;
+    await requireClientAdmin(supabase, userId, client);
+    const { data: row, error } = await supabase.from("clients").select("agencies!clients_agency_id_fkey(is_demo)").eq("id", client).maybeSingle();
+    if (error) throw dbFailure(error, "check the client");
+    if (row?.agencies?.is_demo) throw fail(CODE_MESSAGES.EN004!);
+    try {
+      appUrl("/");
+    } catch {
+      throw fail(RESEND_NO_APP_URL);
+    }
+    const db = clientDb(client);
+    const key = data.api_key;
+    let view: Omit<DomainView, "dmarc">;
+    try {
+      view = await readDomain(client, key, await findOrAddDomain(client, key, data.domain));
+    } catch (failure) {
+      // a domain another Resend team holds (row 17: 403 "registered already")
+      if (failure instanceof ProviderError && failure.code === "RESEND_DOMAIN_NOT_VERIFIED") throw fail(RESEND_DOMAIN_TAKEN);
+      return resendFailed(failure, client, "add the domain");
+    }
+
+    // the client's own address for Resend's events: its Resend endpoint, kept across reconnects so the webhook stays the same
+    const found = await db.select("webhook_endpoints", "id, public_id").eq("preset", "resend").eq("direction", "in").maybeSingle();
+    if (found.error) throw dbFailure(found.error, "connect Resend");
+    let endpoint = found.data as { id: number; public_id: string } | null;
+    const made = !endpoint;
+    if (!endpoint) {
+      const created = await supabase.rpc("webhook_endpoint_create", { p_client_id: client, p_direction: "in", p_name: "Resend events", p_preset: "resend", p_lead_source: false });
+      if (created.error) throw dbFailure(created.error, "connect Resend");
+      const first = created.data?.[0];
+      if (!first?.public_id) throw fail("Could not connect Resend. Please try again.");
+      endpoint = { id: first.id, public_id: first.public_id };
+    }
+    let signing: string;
+    try {
+      signing = await ensureWebhook(client, key, appUrl(`/api/hooks/resend/${endpoint.public_id}`));
+    } catch (failure) {
+      if (made) {
+        const removed = await db.delete("webhook_endpoints").eq("id", endpoint.id);
+        if (removed.error) console.error("resend: endpoint not removed", { code: `DB_${removed.error.code}`, clientId: client });
+      }
+      return resendFailed(failure, client, "make the webhook");
+    }
+
+    // then Vault and the connection (a new row stays 'pending' until the end, and its delete removes the key)
+    const hookSecret = await db.rpc("connection_secret_store", { p_name: `conn_hook_${endpoint.id}`, p_secret: signing });
+    if (hookSecret.error) throw dbFailure(hookSecret.error, "connect Resend");
+    const secretName = `conn_resend_${client}`;
+    const named = await db.upsert("connections", { provider: "resend", vault_secret_name: secretName }, { onConflict: "client_id,provider" });
+    if (named.error) throw dbFailure(named.error, "connect Resend");
+    const stored = await db.rpc("connection_secret_store", { p_name: secretName, p_secret: key });
+    if (stored.error) throw dbFailure(stored.error, "connect Resend");
+    const saved = await db
+      .update("connections", { status: view.sendable ? "connected" : "pending", account_ref: data.from_email, last_error_code: null, connected_by: userId })
+      .eq("provider", "resend");
+    if (saved.error) throw dbFailure(saved.error, "connect Resend");
+    if (view.sendable) await resendVerified(db, client);
+    return { ok: true, data: { ...view, dmarc: await dmarcOf(data.from_email, data.domain) } };
+  });
+}
+
+/**
+ * "Check again" (EN138): Resend's verify, then the domain read again (row 13: verify answers no statuses), each record with its status.
+ * A domain that can send makes the connection connected (held email steps go on); any other status keeps it pending, in words.
+ */
+export async function checkResendDomain(input: { client_id: number }): Promise<ActionResult<DomainView>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(resendClient, input);
+    const client = data.client_id;
+    await requireClientAdmin(supabase, userId, client);
+    const db = clientDb(client);
+    let saved: { key: string; from: string };
+    try {
+      saved = await resendKey(db, { connected: false });
+    } catch (failure) {
+      if (failure instanceof ProviderError && failure.code === "RESEND_NOT_CONNECTED") throw fail(RESEND_NOT_CONNECTED);
+      return resendFailed(failure, client, "read the connection");
+    }
+    const domain = saved.from.slice(saved.from.lastIndexOf("@") + 1).toLowerCase();
+    let view: Omit<DomainView, "dmarc">;
+    try {
+      const id = await domainIdOf(client, saved.key, domain);
+      if (!id) throw fail(RESEND_DOMAIN_GONE);
+      await verifyDomain(client, saved.key, id);
+      view = await readDomain(client, saved.key, id);
+    } catch (failure) {
+      if (!(failure instanceof ProviderError)) throw failure;
+      // the saved key no longer works: the card says so until the owner connects again
+      if (failure.status === 401 || failure.status === 403) {
+        const marked = await db.update("connections", { status: "invalid", last_error_code: failure.code }).eq("provider", "resend");
+        if (marked.error) throw dbFailure(marked.error, "check Resend");
+      }
+      return resendFailed(failure, client, "check the domain");
+    }
+    const updated = await db.update("connections", { status: view.sendable ? "connected" : "pending", last_error_code: null }).eq("provider", "resend");
+    if (updated.error) throw dbFailure(updated.error, "check Resend");
+    if (view.sendable) await resendVerified(db, client);
+    return { ok: true, data: { ...view, dmarc: await dmarcOf(saved.from, domain) } };
+  });
+}
+
+// "Send email through" (the Sending rules card): only an account that can send now (emailSenderChoices).
+const EMAIL_PROVIDERS = ["gmail", "resend"] as const;
+const emailProviderSchema = z.object({ client_id: clientId, provider: z.enum(EMAIL_PROVIDERS, "Choose how email goes out") });
+
+async function emailProviderProblem(supabase: Supabase, client: number, provider: string): Promise<string | null> {
+  const { data, error } = await supabase.from("connections").select("provider, status, scopes, account_ref").eq("client_id", client);
+  if (error) throw dbFailure(error, "check the connections");
+  if (emailSenderChoices(data ?? []).some((choice) => choice.provider === provider)) return null;
+  return `Connect ${EMAIL_PROVIDER_WORDS[provider] ?? provider} first, then choose it here.`;
+}
+
+/** Which connected account sends the client's engine email (messaging_settings.email_provider; Task 5's column and grant). */
+export async function setEmailProvider(input: { client_id: number; provider: string }): Promise<ActionResult<{ provider: string }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(emailProviderSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    const problem = await emailProviderProblem(supabase, data.client_id, data.provider);
+    if (problem) throw invalid({ provider: problem });
+    await writeSettings(supabase, data.client_id, { email_provider: data.provider });
+    return { ok: true, data: { provider: data.provider } };
+  });
+}
+
 // ---------------------------------------------------------------- agency alerts (Task 21)
 
 const ALERTS_OWNER_ONLY = "Only the agency owner can choose where agency alerts come from.";
@@ -1091,6 +1279,8 @@ const rulesSchema = z
     held_workflow_ids: z.array(recordId("Choose a workflow")).max(500).transform((ids) => [...new Set(ids)]),
     // "Text through" (Task 70); left out keeps the provider. Telnyx joins with Task 59.
     sms_provider: z.enum(["twilio", "ghl"], "Choose how texts go out").optional(),
+    // "Send email through" (Task 58); left out keeps the sender. Only an account that can send now (setEmailProvider's check).
+    email_provider: z.enum(EMAIL_PROVIDERS, "Choose how email goes out").optional(),
   })
   .superRefine((r, ctx) => {
     // Owners may narrow the window, never widen it (Decision 3): the law's 9 AM to 8 PM, from noon on Sundays, is the widest.
@@ -1141,6 +1331,7 @@ export async function saveSendingRules(input: {
   hold_all: boolean;
   held_workflow_ids: number[];
   sms_provider?: string;
+  email_provider?: string;
 }): Promise<ActionResult<{ client_id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(rulesSchema, input);
@@ -1151,6 +1342,8 @@ export async function saveSendingRules(input: {
       if (error) throw dbFailure(error, "check the client");
       if (isStatusOnly(row?.pack_key ?? null)) throw invalid({ sms_provider: "This client texts through GoHighLevel only." });
     }
+    const emailProblem = data.email_provider ? await emailProviderProblem(supabase, data.client_id, data.email_provider) : null;
+    if (emailProblem) throw invalid({ email_provider: emailProblem });
     const stored = await storedHolds(supabase, data.client_id);
     const ids = [...new Set([...data.held_workflow_ids, ...stored])];
     let kept: number[] = [];
@@ -1169,6 +1362,7 @@ export async function saveSendingRules(input: {
       sms_per_day: data.sms_per_day,
       holds: { all: data.hold_all, workflows: [...data.held_workflow_ids, ...kept] },
       ...(data.sms_provider ? { sms_provider: data.sms_provider } : {}),
+      ...(data.email_provider ? { email_provider: data.email_provider } : {}),
     });
     return { ok: true, data: { client_id: data.client_id } };
   });
