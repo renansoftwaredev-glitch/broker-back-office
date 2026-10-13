@@ -681,3 +681,8 @@ Task 23: complete (commits 580e702..5d0c276, review approved, 2 fix rounds). PHA
 Task 27: implementer dispatched (opus; brief, verify, carries 1–15, EN111–EN115).
 Task 27: BASE dad5b25.
 Task 28: brief extracted (task-28-brief.md); verify-first dispatched (sonnet: Twilio Advanced Opt-Out, inbound webhook, FCC TCPA revocation rule, CTIA → task-28-verify.md).
+Task 28: verify-first DONE (task-28-verify.md: 46 rows, VERIFIED 38, DIFFERS 3, NOT FOUND 5). Carries 1–10 written (task-28-carries.md). Carry sent to the running Task 27 implementer: 21610 arrives either as a 400 on send or async in a status callback — handle both.
+Ruling EN118: inbound classification — exact keyword → opt_out_keyword (Twilio replied); keyword + politeness words or a phrase (incl. "opt out") → opt_out_phrase (always one Trifecta confirmation); keywords inside ordinary sentences → reply; HELP/INFO → no event, no auto-reply; OptOutType trusted when present — cost: odd wordings read as replies.
+Ruling EN119: messaging_settings.stop_confirmation defaults to false (Twilio's free reply is the one confirmation for its eight keywords) — cost: none.
+Ruling EN120: START/YES/UNSTOP act only when an active suppression exists for that phone — cost: none.
+Ruling EN121: strict FCC revocation default (any reasonable means, both purposes, at once); the FCC's newer exclusive-method option and revoke-all timing go to the lawyer packet — cost: none now.
