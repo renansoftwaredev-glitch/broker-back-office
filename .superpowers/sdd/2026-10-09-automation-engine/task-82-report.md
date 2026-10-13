@@ -125,3 +125,45 @@ alert-phone form (`src/components/alert-phone-form.tsx` not created), no `agency
 | `npm run demo:reset` | 0 (after the e2e) |
 
 typecheck re-run after d6e4848: clean (a one-attribute change; lint ran on the file). Database reset once (the gate's), demo seeded after it.
+
+## Fix round 1 (review M1, M2, M3)
+
+Status: DONE. Commit 2e835ec fix(alerts): a repeated alert merges only for the same page, Mark all read keeps the focus, link tokens
+pinned (review M1, M2, M3). Not pushed.
+
+- **M1**: new migration `20261013094433_team_alerts_fixes.sql` (`npx supabase migration new team_alerts_fixes`). It re-creates
+  `public.notification_add` from its newest body (20261013085325) with one added match line, `and x.link is not distinct from p_link`.
+  Grants are restated (service_role only). Same words for another lead are now their own alert, with that lead's link.
+  - pgTAP (team_alerts.test.sql, now 45): "the same text with another link is another alert"; "the same text and link is one alert with a
+    count"; "... and no third row". The cap section was re-counted: M has 4 alerts before the loop, which now runs 48.
+  - Integration: the burst case now reads "three leads in a burst with the same words are three alerts, each opening its own lead". The
+    same-link merge is covered in pgTAP.
+- **M2**: `MarkAllRead` keeps its button rendered. It uses `aria-disabled` (dimmed, still focusable) while sending and when nothing is unread,
+  and is never `disabled`. onSubmit returns at once in those states, so the focus stays on the button.
+  - e2e: Mark all read is pressed by keyboard. The button then has aria-disabled="true" and is still focused. A second Enter sends nothing
+    and shows no error.
+- **M3**: no SQL change was needed. The newest `private.redact_text` (20261012201958_email_and_alerts.sql, lines 164–178) already masks
+  `/u/` and `/r/` tokens (`<ids>.<43-char tag>`, with or without scheme, and %2F). A local query confirmed it:
+  `a [unsubscribe link] b [review link] c [document link]`.
+  - pgTAP row added: "the stored text never holds an unsubscribe or a review link token" (through notification_add). The
+    email_and_alerts redact tests stay green.
+
+### RED
+- `npx supabase test db supabase/tests/team_alerts.test.sql`:
+  - test 17 have `/contacts/1×2`, want two rows; test 18 have NULL, want 2; test 19 have 1, want 2.
+  - Test 21 (the cap's summary count) failed as a knock-on effect.
+  - The new M3 row passed at once: it pins behaviour that already existed.
+- Integration engine-alerts: 1 failed / 4 passed (the burst case got one row ×3).
+- e2e alerts: 1 failed (`toHaveAttribute aria-disabled`: the button was gone).
+
+### GREEN and gate (after 2e835ec)
+| Step | Result |
+|---|---|
+| `npx supabase db reset && npm run seed:packs && npm run demo:seed` | 0 |
+| `npm run test:db` | 72 files, 4013 tests, PASS (team_alerts 45/45, email_and_alerts green) |
+| `npm test` (capped) | 167 files, 4450 passed |
+| `npm run test:int` (capped) | 34 files, 329 passed (engine-alerts 5/5) |
+| `npm run typecheck` / `npm run lint` | clean / clean |
+| `npm run gen:types` | no diff |
+| `npx playwright test tests/e2e/alerts.spec.ts` | 2 passed |
+| `npm run demo:reset` | 0 |
