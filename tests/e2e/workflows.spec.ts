@@ -669,8 +669,8 @@ test.describe.serial("workflows", () => {
     // both come back after a reload, in words, with no codes on the cards
     await page.reload();
     await hydrated(page);
-    await expect(page.getByRole("group", { name: "On these days" }).getByRole("checkbox", { name: "Tuesday", exact: true })).toBeChecked();
-    await expect(page.getByRole("group", { name: "On these days" }).getByRole("checkbox", { name: "Monday", exact: true })).not.toBeChecked();
+    await expect(page.getByRole("group", { name: "On these days", exact: true }).getByRole("checkbox", { name: "Tuesday", exact: true })).toBeChecked();
+    await expect(page.getByRole("group", { name: "On these days", exact: true }).getByRole("checkbox", { name: "Monday", exact: true })).not.toBeChecked();
     await expect(page.getByLabel("Days and hours follow")).toHaveValue("business");
     await expect(page.getByText("Waits until the next Tuesday or Thursday at 9:00 AM (business's time zone).", { exact: true })).toBeVisible();
     await expect(page.getByText("Waits until: Deal status is Won", { exact: true })).toBeVisible();
@@ -692,6 +692,49 @@ test.describe.serial("workflows", () => {
 
   // Task 79: "Deal has not moved" is a number of days and an optional pipeline and stage, read back as one sentence in the client's own
   // names. The workflow then runs for deals.
+  // Task 81: the workflow's sending hours are five ticks and two times; the default from-name and reply-to are two fields. Nothing names a
+  // provider.
+  test("an owner sets weekdays 9 to 5 and a from-name and the draft saves itself", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows`);
+    const form = page.getByRole("form", { name: "New workflow" });
+    await form.getByLabel("Name").fill("Weekday reviews");
+    await form.getByRole("button", { name: "Create workflow" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Weekday reviews");
+    await hydrated(page);
+
+    const settings = page.getByRole("region", { name: "Settings" });
+    const hours = settings.getByRole("group", { name: "Send only on these days and hours" });
+    await expect(hours.getByRole("checkbox")).toHaveCount(7);
+    await expect(settings.getByText("Sends on any day and at any hour quiet hours allow.", { exact: true })).toBeVisible();
+    for (const day of ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]) await hours.getByRole("checkbox", { name: day, exact: true }).check();
+    await hours.getByLabel("Start time", { exact: true }).fill("09:00");
+    await hours.getByLabel("End time", { exact: true }).fill("17:00");
+    await expect(settings.getByText("Sends Mon–Fri 9:00 AM–5:00 PM", { exact: true })).toBeVisible();
+    // an end before the start is said, and the draft keeps the last good hours
+    await hours.getByLabel("End time", { exact: true }).fill("08:00");
+    await expect(hours.getByText("Choose an end time after the start time.", { exact: true })).toBeVisible();
+    await hours.getByLabel("End time", { exact: true }).fill("17:00");
+    await settings.getByLabel("From name", { exact: true }).fill("Ana at Northside");
+    await expect(settings.getByText(/^Sends from the connected email address/)).toBeVisible();
+    await settings.getByLabel("Replies go to", { exact: true }).fill("office@northside.example");
+    await saved(page);
+
+    await page.reload();
+    await hydrated(page);
+    const again = page.getByRole("region", { name: "Settings" });
+    const reloaded = again.getByRole("group", { name: "Send only on these days and hours" });
+    for (const day of ["Monday", "Friday"]) await expect(reloaded.getByRole("checkbox", { name: day, exact: true })).toBeChecked();
+    for (const day of ["Saturday", "Sunday"]) await expect(reloaded.getByRole("checkbox", { name: day, exact: true })).not.toBeChecked();
+    await expect(again.getByText("Sends Mon–Fri 9:00 AM–5:00 PM", { exact: true })).toBeVisible();
+    await expect(again.getByLabel("From name", { exact: true })).toHaveValue("Ana at Northside");
+    await expect(again.getByLabel("Replies go to", { exact: true })).toHaveValue("office@northside.example");
+    expect(await again.innerText()).not.toMatch(/gmail|google|microsoft|outlook|resend|twilio/i);
+    await page.setViewportSize({ width: 375, height: 812 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await axe(page);
+  });
+
   test("an owner picks Deal has not moved for 14 days in a stage and the card reads it back", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/workflows`);

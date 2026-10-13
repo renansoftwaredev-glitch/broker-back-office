@@ -52,7 +52,7 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
     supabase.from("clients").select("name, timezone, booking_url, review_url, agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).maybeSingle(),
     supabase.from("locations").select("phone, address").eq("client_id", clientId).order("id").limit(1).maybeSingle(),
     supabase.from("messaging_settings").select("email_provider, sms_provider, a2p_status").eq("client_id", clientId).maybeSingle(),
-    supabase.from("connections").select("provider, status, scopes").eq("client_id", clientId),
+    supabase.from("connections").select("provider, status, scopes, account_ref").eq("client_id", clientId),
     supabase.from("webhook_endpoints").select("id, name, direction, field_list").eq("client_id", clientId).order("name"),
   ]);
   const business = row(client, "load the client") ?? notFound();
@@ -85,7 +85,9 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
     event: {},
     vars: {},
   };
-  return { status, context, endpoints: hooks, demo: one(business.agencies)?.is_demo === true };
+  // the address email goes out from (Task 81's "From name" shows it): the Google account saved at connect time when Gmail sends (EN96)
+  const fromAddress = sending?.email_provider === "gmail" ? (connectionRows.find((c) => c.provider === "google")?.account_ref ?? null) : null;
+  return { status, context, endpoints: hooks, demo: one(business.agencies)?.is_demo === true, fromAddress };
 }
 
 // A draft or a version as the list reads it; one that does not read (written outside the app) describes nothing.
@@ -158,6 +160,7 @@ export type BuilderOptions = {
   email: boolean;
   sms: boolean;
   sending: Sending;
+  fromAddress: string | null; // the address email goes out from, when the client's sender has one (Task 81)
   // the client's other workflows not in the trash (Task 76): "Add to another workflow" can choose one that is on with a "Started from a
   // contact" trigger (`manual`, from its live version), "Remove from a workflow" any of them
   workflows: { id: number; key: string | null; name: string; enabled: boolean; manual: boolean }[];
@@ -212,6 +215,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
     email: facts.status.email,
     sms: facts.status.sms,
     sending: facts.status.sending,
+    fromAddress: facts.fromAddress,
     workflows: rows(workflowRows, "load the workflows").map((w) => ({ id: w.id, key: w.key, name: w.name, enabled: w.enabled, manual: w.trigger_kinds.includes("manual") })),
   };
   return {

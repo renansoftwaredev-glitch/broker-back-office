@@ -13,9 +13,9 @@ import { Button } from "@/components/ui/button";
 import { useAutoSave } from "@/components/use-auto-save";
 import { ConfirmDialog } from "@/components/workflow-list";
 import { moveRunsToCurrent, publishWorkflow, restoreWorkflowVersion, saveWorkflowDraft } from "@/lib/actions/workflows";
-import { listTriggers, triggerSpec } from "@/lib/automation/catalog";
-import { fitSubject, newTriggerId, parseDefinition, type WorkflowDefinition, type WorkflowNode, type WorkflowTrigger, walkNodes } from "@/lib/automation/definition";
-import { stepLabel } from "@/lib/automation/describe";
+import { FROM_NAME, listTriggers, REPLY_TO, triggerSpec } from "@/lib/automation/catalog";
+import { fitSubject, newTriggerId, parseDefinition, TIME_OF_DAY, type WorkflowDefinition, type WorkflowNode, type WorkflowTrigger, walkNodes } from "@/lib/automation/definition";
+import { stepLabel, WEEKDAYS, windowWords } from "@/lib/automation/describe";
 import type { loadWorkflow } from "@/lib/automation/load";
 import { type DescribeNames, describeNames, SUBJECT_TYPES } from "@/lib/automation/registry";
 
@@ -245,13 +245,26 @@ function Editor({ clientId, data, initial }: { clientId: number; data: Data; ini
           <SelectField
             id="settings-timezone"
             label="Days and hours follow"
-            hint="For waits until a day of the week or month."
+            hint="For waits until a day of the week or month, and the sending hours."
             value={def.settings.timezone ?? "contact"}
             onChange={(event) => setSettings({ timezone: event.target.value as NonNullable<WorkflowDefinition["settings"]["timezone"]> })}
           >
             <option value="contact">The contact&apos;s time zone (the business&apos;s when unknown)</option>
             <option value="business">The business&apos;s time zone</option>
           </SelectField>
+          <SendingFields
+            key={revision}
+            settings={def.settings}
+            fromAddress={options.fromAddress}
+            onChange={(patch) =>
+              setDef((current) => {
+                // a setting set to undefined is left out of the draft
+                const next: Record<string, unknown> = { ...current.settings, ...patch };
+                for (const key of Object.keys(patch)) if (next[key] === undefined) delete next[key];
+                return { ...current, settings: next as WorkflowDefinition["settings"] };
+              })
+            }
+          />
           <label className="flex min-h-6 items-center gap-2 text-sm">
             <input type="checkbox" className="size-4" checked={def.settings.stop_on_reply} onChange={(event) => setSettings({ stop_on_reply: event.target.checked })} />
             Stop when they reply
@@ -386,6 +399,93 @@ const withFilter = (trigger: WorkflowTrigger, filter: WorkflowTrigger["filter"])
   else delete next.filter;
   return next;
 };
+
+// The workflow's sending hours and email's default sender (Task 81). Weekdays 9 to 5 is five ticks and two times; no day ticked is no
+// window. What is typed stays on screen, and only a whole window (a day, an end after its start) or a valid name and address reach the
+// draft, so an edit in progress never fails a save. The days run Monday to Sunday on screen; Sunday is 0 in the draft.
+const WEEK = [1, 2, 3, 4, 5, 6, 0];
+type Settings = WorkflowDefinition["settings"];
+function SendingFields({ settings, fromAddress, onChange }: { settings: Settings; fromAddress: string | null; onChange: (patch: Partial<Settings>) => void }) {
+  const [days, setDays] = useState(settings.send_window?.weekdays ?? []);
+  const [start, setStart] = useState(settings.send_window?.start ?? "09:00");
+  const [end, setEnd] = useState(settings.send_window?.end ?? "17:00");
+  const [fromName, setFromName] = useState(settings.sender?.from_name ?? "");
+  const [replyTo, setReplyTo] = useState(settings.sender?.reply_to ?? "");
+  const [replyLeft, setReplyLeft] = useState(false); // the address is checked once the field is left, not while it is typed
+  const times = TIME_OF_DAY.test(start) && TIME_OF_DAY.test(end);
+  const timeError = !times ? "Choose a start and an end time." : end <= start ? "Choose an end time after the start time." : null;
+  const applyWindow = (next: { days?: number[]; start?: string; end?: string }) => {
+    const w = { weekdays: next.days ?? days, start: next.start ?? start, end: next.end ?? end };
+    if (!w.weekdays.length) return onChange({ send_window: undefined });
+    if (TIME_OF_DAY.test(w.start) && TIME_OF_DAY.test(w.end) && w.end > w.start) onChange({ send_window: { ...w, weekdays: [...w.weekdays].sort((a, b) => a - b) } });
+  };
+  const nameCheck = FROM_NAME.safeParse(fromName);
+  const nameError = fromName === "" || nameCheck.success ? null : (nameCheck.error.issues[0]?.message ?? null);
+  const replyError = replyTo === "" || REPLY_TO.safeParse(replyTo).success ? null : "Enter one email address.";
+  const sender = (next: { name?: string; reply?: string }) => {
+    const name = next.name ?? fromName;
+    const reply = next.reply ?? replyTo;
+    const out: NonNullable<Settings["sender"]> = {};
+    // a value that does not read yet keeps the one saved before
+    if (name !== "") out.from_name = FROM_NAME.safeParse(name).success ? name : settings.sender?.from_name;
+    if (reply !== "") out.reply_to = REPLY_TO.safeParse(reply).success ? reply : settings.sender?.reply_to;
+    if (out.from_name === undefined) delete out.from_name;
+    if (out.reply_to === undefined) delete out.reply_to;
+    onChange({ sender: Object.keys(out).length ? out : undefined });
+  };
+  const saved = settings.send_window;
+  return (
+    <>
+      <fieldset className="flex min-w-0 flex-col gap-3">
+        <legend className="text-sm font-medium">Send only on these days and hours</legend>
+        <p className="text-sm text-muted-foreground">Texts and emails wait for these hours. Quiet hours still apply. Other steps run at any time.</p>
+        <div className="grid grid-cols-2 gap-1 sm:grid-cols-4">
+          {WEEK.map((day) => (
+            <label key={day} className="flex min-h-6 items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="size-4"
+                checked={days.includes(day)}
+                onChange={(event) => {
+                  const next = event.target.checked ? [...days, day] : days.filter((d) => d !== day);
+                  setDays(next);
+                  applyWindow({ days: next });
+                }}
+              />
+              {WEEKDAYS[day]}
+            </label>
+          ))}
+        </div>
+        <div className="flex flex-wrap gap-4">
+          <TextField id="settings-window-start" label="Start time" type="time" value={start} onChange={(event) => (setStart(event.target.value), applyWindow({ start: event.target.value }))} />
+          <TextField id="settings-window-end" label="End time" type="time" value={end} error={timeError} onChange={(event) => (setEnd(event.target.value), applyWindow({ end: event.target.value }))} />
+        </div>
+        <p className="text-sm break-words">{saved ? `Sends ${windowWords(saved)}` : "Sends on any day and at any hour quiet hours allow."}</p>
+      </fieldset>
+      <TextField
+        id="settings-from-name"
+        label="From name"
+        autoComplete="off"
+        maxLength={60}
+        hint={fromAddress ? `Sends from ${fromAddress}. Leave it empty to show the address alone.` : "Sends from the connected email address. Leave it empty to show the address alone."}
+        value={fromName}
+        error={nameError}
+        onChange={(event) => (setFromName(event.target.value), sender({ name: event.target.value }))}
+      />
+      <TextField
+        id="settings-reply-to"
+        label="Replies go to"
+        type="email"
+        autoComplete="off"
+        hint="Leave it empty for replies to come back to the sending address."
+        value={replyTo}
+        error={replyLeft ? replyError : null}
+        onBlur={() => setReplyLeft(true)}
+        onChange={(event) => (setReplyTo(event.target.value), sender({ reply: event.target.value }))}
+      />
+    </>
+  );
+}
 
 // A schedule repeats every day at a time, or every month on a day (1 to 28) at a time: the two shapes its params allow, never both.
 function ScheduleFields({ id, params, onChange }: { id: string; params: Record<string, unknown>; onChange: (params: Record<string, unknown>) => void }) {
