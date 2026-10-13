@@ -130,3 +130,30 @@ Each was run once, after `npx supabase db reset && npm run seed:packs && npm run
 ### Notes
 - M4 is covered by a unit test only. The panel shows the sentence through the same `ghlTextingMissing`.
 - The 4-minute window [A] also applies to Twilio's route. There `receivedAt` is the moment of the request, so its behaviour is unchanged.
+
+## Fix round 2 (poll overlap)
+
+Commit: acb94e5 fix(ghl): a reply poll whose 2-minute overlap fills its bound drops the overlap once instead of failing for good; the card shows the campaign step and the replies sentence together (staged by path, not pushed). No SQL change.
+
+### Changes
+- **The overlap regression** (`ghl-sms/inbound.ts`). Fix round 1's M3 check also fired on a plain cursor. After a burst of 1,000 or more texts within 2 minutes, every later poll's overlap re-read the same 1,000 and threw, so replies and STOP stopped for good. Now:
+  - A plain cursor that fills the bound without moving returns `{"at": <its time>, "more": true}`. This drops the overlap once, and the next poll reads from that time exactly.
+  - `GHL_ANSWER_INVALID` is thrown only when the read began at a "more" cursor and still did not move. That means a full bound of texts at one instant, with no overlap involved.
+- **The card** (`ghl-sms/spec.ts` `ghlTextingMissing`). The replies sentence no longer hides the campaign step. When both apply, both show, the campaign sentence first: "Confirm below that this client's own GoHighLevel account shows an approved texting campaign. GoHighLevel did not return this client's replies; texts still go out."
+
+### TDD evidence
+- **Integration.** The test "the poll reads every page up to its bound and goes on from where it stopped" now runs four polls:
+  - poll 3 is the overlap re-read; it must keep no error and leave a "more" cursor at the burst's last time;
+  - poll 4 must store one text newer than the burst (1,006 stored).
+
+  RED on 9ce3b49: poll 3 left `last_error_code: "GHL_ANSWER_INVALID"` and the plain cursor. GREEN: `connectors-ghl-sms` 19/19 (NODE_OPTIONS=--max-old-space-size=4096).
+- **Unit.** A new `ghl-sms.test.ts` assertion covers both sentences together. RED: it got the replies sentence only. GREEN: tests/unit/connectors 244/244.
+
+### Counts
+| Check | Result |
+|---|---|
+| `npm test` | 167 files, 4445 passed |
+| `tests/integration/connectors-ghl-sms.test.ts` | 19 passed |
+| `npm run typecheck` / `npm run lint` | exit 0 / exit 0 |
+
+The coordinator asked for no db reset, no full test:int and no e2e this round.

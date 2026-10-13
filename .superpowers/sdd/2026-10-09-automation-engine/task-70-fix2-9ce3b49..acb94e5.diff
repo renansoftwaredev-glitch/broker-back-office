@@ -1,0 +1,112 @@
+acb94e5 fix(ghl): a reply poll whose 2-minute overlap fills its bound drops the overlap once instead of failing for good; the card shows the campaign step and the replies sentence together
+diff --git a/src/lib/connectors/ghl-sms/inbound.ts b/src/lib/connectors/ghl-sms/inbound.ts
+index 378068b..474a1cf 100644
+--- a/src/lib/connectors/ghl-sms/inbound.ts
++++ b/src/lib/connectors/ghl-sms/inbound.ts
+@@ -74,15 +74,19 @@ export const ghlSmsInboundPoll: PollSpec = {
+           if (Number.isFinite(at) && at > latest) latest = at; // oldest first, so this is how far the poll got
+         }
+         if (messages.length > 0 && !timed) throw unreadable();
+         if (!nextCursor) break;
+         cursor = nextCursor;
+       }
+     } finally {
+       await countGhlRequests(db, count());
+     }
+     if (pages === 0) return { cursor: connection.poll_cursor }; // no time to read anything: the cursor stays as it was
+-    if (more && latest === since.at) throw unreadable(); // a full bound of texts at one instant: going on would read them again forever
++    if (more && latest === since.at) {
++      // a plain cursor's 2-minute overlap filled the bound with texts already read: drop the overlap once, read from the time itself next
++      if (!since.more) return { cursor: JSON.stringify({ at: new Date(since.at).toISOString(), more: true }) };
++      throw unreadable(); // a full bound of texts at one instant even without the overlap: going on would read them again forever
++    }
+     const at = new Date(latest).toISOString();
+     return { cursor: more ? JSON.stringify({ at, more }) : at };
+   },
+ };
+diff --git a/src/lib/connectors/ghl-sms/spec.ts b/src/lib/connectors/ghl-sms/spec.ts
+index 2e90367..68905c8 100644
+--- a/src/lib/connectors/ghl-sms/spec.ts
++++ b/src/lib/connectors/ghl-sms/spec.ts
+@@ -43,15 +43,18 @@ export type GhlTextingFacts = {
+   texting: { status: string; code: string | null } | null;
+   /** Whether this client's own GoHighLevel campaign is confirmed (a2p approved through 'ghl'). */
+   a2p: boolean;
+ };
+ 
+ /** What is still missing before texts can go through GoHighLevel, in one sentence; null when nothing is. */
+ export function ghlTextingMissing({ ghl, texting, a2p }: GhlTextingFacts): string | null {
+   if (ghl !== "connected") return CONNECT_GHL_FIRST;
+   if (!texting) return `${PERMISSIONS}, then turn texting on.`;
+   if (texting.status !== "connected") return GHL_INVALID_WORDS[texting.code ?? ""] ?? "Turn GoHighLevel texting on again.";
+-  // a connected switch keeps the last reply poll's code (engine_poll_done): sends do not depend on it (review M4)
+-  if (texting.code) return "GoHighLevel did not return this client's replies; texts still go out.";
+-  if (!a2p) return "Confirm below that this client's own GoHighLevel account shows an approved texting campaign.";
+-  return null;
++  // a connected switch keeps the last reply poll's code (engine_poll_done): sends do not depend on it (review M4). Neither sentence hides
++  // the other: the campaign step first.
++  const missing = [
++    ...(a2p ? [] : ["Confirm below that this client's own GoHighLevel account shows an approved texting campaign."]),
++    ...(texting.code ? ["GoHighLevel did not return this client's replies; texts still go out."] : []),
++  ];
++  return missing.length ? missing.join(" ") : null;
+ }
+diff --git a/tests/integration/connectors-ghl-sms.test.ts b/tests/integration/connectors-ghl-sms.test.ts
+index a48cecc..586cc75 100644
+--- a/tests/integration/connectors-ghl-sms.test.ts
++++ b/tests/integration/connectors-ghl-sms.test.ts
+@@ -305,21 +305,32 @@ test("the poll reads every page up to its bound and goes on from where it stoppe
+   for (let i = 0; i < 1_005; i++) {
+     ghl.texts.push({ id: `p-${i}`, contactId: "x", body: `note ${i}`, direction: "inbound", dateAdded: new Date(start + i).toISOString(), from: PHONE, to: "+13125550100" });
+   }
+   await pollNow(c.id);
+   await tick();
+   const stored = async () => (await admin.from("messages").select("id", { count: "exact", head: true }).eq("client_id", c.id)).count;
+   expect(await stored()).toBe(1_000); // 10 pages of 100
+   await pollNow(c.id);
+   await tick();
+   expect(await stored()).toBe(1_005);
+-}, 120_000);
++  // fix round 2: the next poll's 2-minute overlap re-reads the burst's first 1,000 and cannot move; it drops the overlap once (a "more"
++  // cursor at the same time), never fails, and the poll after it reads the text newer than the burst
++  const last = new Date(start + 1_004).toISOString();
++  inbound("a reply after the burst", "after-burst", new Date(start + 5_000));
++  await pollNow(c.id);
++  await tick();
++  expect(await textingOf(c.id)).toMatchObject({ last_error_code: null, poll_cursor: JSON.stringify({ at: last, more: true }) });
++  await pollNow(c.id);
++  await tick();
++  expect(await stored()).toBe(1_006);
++  expect((await textingOf(c.id))?.last_error_code).toBeNull();
++}, 180_000);
+ 
+ test("a key that may not read messages is refused and nothing is written", async () => {
+   const c = await ghlClient("GHL refused");
+   ghl.fail.push({ match: /^GET \/conversations\/messages\/export$/, status: 401, body: { message: "scope" } });
+   expect(await as(owner, () => enableGhlTexting({ client_id: c.id }))).toEqual({
+     ok: false,
+     error: "GoHighLevel did not let this key read messages. Add the Conversations permissions (send and read) to the GoHighLevel key, then press Turn on again.",
+   });
+   expect(await textingOf(c.id)).toBeNull();
+   expect(await settingsOf(c.id)).toBeNull();
+diff --git a/tests/unit/connectors/ghl-sms.test.ts b/tests/unit/connectors/ghl-sms.test.ts
+index e71b0fe..7968ba8 100644
+--- a/tests/unit/connectors/ghl-sms.test.ts
++++ b/tests/unit/connectors/ghl-sms.test.ts
+@@ -110,12 +110,16 @@ test("the GoHighLevel texting card says what it does, who bills it, and one sent
+   expect(ghlTextingMissing({ ghl: "connected", texting: null, a2p: false })).toBe("Add the Conversations permissions (send and read) to the GoHighLevel key, then turn texting on.");
+   expect(ghlTextingMissing({ ghl: "connected", texting: { status: "connected", code: null }, a2p: false })).toBe(
+     "Confirm below that this client's own GoHighLevel account shows an approved texting campaign.",
+   );
+   expect(ghlTextingMissing({ ghl: "connected", texting: { status: "invalid", code: "GHL_HTTP_401" }, a2p: true })).toBe(GHL_INVALID_WORDS.GHL_HTTP_401);
+   expect(ghlTextingMissing({ ghl: "connected", texting: { status: "connected", code: null }, a2p: true })).toBeNull();
+   // review M4: the reply poll failed while sending still works
+   expect(ghlTextingMissing({ ghl: "connected", texting: { status: "connected", code: "GHL_ANSWER_INVALID" }, a2p: true })).toBe(
+     "GoHighLevel did not return this client's replies; texts still go out.",
+   );
++  // fix round 2: the replies sentence never hides the campaign step; both show, the campaign first
++  expect(ghlTextingMissing({ ghl: "connected", texting: { status: "connected", code: "GHL_ANSWER_INVALID" }, a2p: false })).toBe(
++    "Confirm below that this client's own GoHighLevel account shows an approved texting campaign. GoHighLevel did not return this client's replies; texts still go out.",
++  );
+   expect(Object.values(GHL_INVALID_WORDS).join(" ")).not.toMatch(/[A-Z]{3,}_/); // words, never codes
+ });
