@@ -48,14 +48,20 @@ test.describe.serial("payments", () => {
     const [number] = seeded.numbers;
     await expect(invoices).toContainText(`${number} · Furnace repair`);
     await expect(invoices).toContainText("Open · $1,250.00 · paid $0.00");
-    await invoices.getByRole("button", { name: `Record a payment on ${number}` }).click(); // 1
+    const record = invoices.getByRole("button", { name: `Record a payment on ${number}` });
     const amount = invoices.getByLabel("Amount paid", { exact: true });
+    // the form opens on the amount, and Cancel gives focus back to the button (WCAG 2.4.3)
+    await record.click();
+    await expect(amount).toBeFocused();
+    await invoices.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(record).toBeFocused();
+    await record.click(); // 1
     await expect(amount).toHaveValue("1250.00"); // the amount due is there already
     await amount.fill("1250");
     await expect(invoices.getByLabel("Paid by")).toHaveValue("cash");
     await axe(page);
     await invoices.getByRole("button", { name: "Save", exact: true }).click(); // 2
-    await expect(invoices.getByText(`${number}: $1,250.00 recorded.`)).toBeVisible();
+    await expect(invoices.getByText(`${number}: $1,250.00 recorded.`)).toBeFocused(); // the button is gone: focus is on what happened
     await expect(invoices).toContainText("Paid · $1,250.00 · paid $1,250.00");
     await expect(invoices).toContainText("$1,250.00 by cash");
     // the deal is won, and its history has the payment, without a reload

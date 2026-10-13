@@ -43,7 +43,7 @@ export const CONDITION_FIELDS: ConditionField[] = [
   { key: "appointment.status", label: "Appointment status", record: "appointment", type: "choice", options: ["booked", "confirmed", "cancelled", "no_show", "completed"] },
   { key: "appointment.starts_at", label: "Appointment start", record: "appointment", type: "date" },
   { key: "appointment.title", label: "Appointment title", record: "appointment", type: "text" },
-  // Task 24: the run's invoice (its subject), else the contact's most recent open invoice [A]
+  // Task 24: the run's invoice (its subject), else the contact's most recent open or partly paid invoice [A]
   { key: "invoice.status", label: "Invoice status", record: "invoice", type: "choice", options: [...INVOICE_STATUSES] },
   { key: "invoice.kind", label: "Invoice type", record: "invoice", type: "choice", options: ["invoice", "payment_link", "estimate"] },
   { key: "invoice.total_cents", label: "Invoice total", record: "invoice", type: "money" },
@@ -325,7 +325,8 @@ export type RunInvoice = {
 /** Whether an invoice still waits for money: a draft, open or partly paid. */
 export const invoiceOpen = (invoice: Pick<RunInvoice, "status">): boolean => invoice.status === "draft" || invoice.status === "open" || invoice.status === "partially_paid";
 
-/** The run's invoice (Task 24): its subject when the run is an invoice's, else its contact's most recent open invoice [A] (null when there
+/** The run's invoice (Task 24): its subject when the run is an invoice's, else its contact's most recent open or partly paid invoice [A]
+ *  (fix round 1, M4; null when there
  *  is none). What a record wait, a branch, {{invoice.pay_link}} and the payment steps read. A member's client (the test run) reads it under
  *  row-level security, so a funding client's invoice stays hidden from staff without the money grant (EN10). */
 export async function loadInvoice(db: Db, run: { client_id: number; contact_id: number | null; subject_type: string; subject_id: number }): Promise<RunInvoice | null> {
@@ -334,7 +335,12 @@ export async function loadInvoice(db: Db, run: { client_id: number; contact_id: 
       ? fromClient(db, run.client_id, "invoices", INVOICE_COLUMNS).eq("id", run.subject_id).maybeSingle()
       : run.contact_id === null
         ? null
-        : fromClient(db, run.client_id, "invoices", INVOICE_COLUMNS).eq("contact_id", run.contact_id).eq("status", "open").order("id", { ascending: false }).limit(1).maybeSingle();
+        : fromClient(db, run.client_id, "invoices", INVOICE_COLUMNS)
+            .eq("contact_id", run.contact_id)
+            .in("status", ["open", "partially_paid"])
+            .order("id", { ascending: false })
+            .limit(1)
+            .maybeSingle();
   if (!query) return null;
   const { data, error } = await query;
   if (error) throw new DbError("read the invoice", error.code);

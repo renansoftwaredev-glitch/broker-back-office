@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(50);
+select plan(62);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -49,6 +49,7 @@ set local engine.bulk = on;
 insert into contacts (client_id, first_name) select id, 'k' || lower(name) from clients;
 insert into pipelines (client_id, key, name) select id, 'sales', 'Sales' from clients where name = 'A';
 insert into pipelines (client_id, key, name) select id, 'business_funding', 'Business funding' from clients where name = 'FD';
+insert into pipelines (client_id, key, name) select id, 'renewals', 'Renewals' from clients where name = 'FD'; -- a funding client's other pipeline
 insert into pipeline_stages (client_id, pipeline_id, key, name, kind, position)
   select p.client_id, p.id, v.k, v.n, v.kind, v.pos from pipelines p
   cross join (values ('new', 'New', 'open', 1), ('won', 'Won', 'won', 2)) v (k, n, kind, pos);
@@ -58,18 +59,22 @@ insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, v
 set local engine.bulk = off;
 insert into payment_settings (client_id) select id from clients;
 insert into invoices (client_id, contact_id, opportunity_id, provider, status, total_cents, description)
-  select c.id, (select k.id from contacts k where k.client_id = c.id), (select o.id from opportunities o where o.client_id = c.id), 'manual', 'open', 50000, 'Job'
-  from clients c where c.name in ('A', 'C', 'FD');
+  select o.client_id, o.contact_id, o.id, 'manual', 'open', 50000, 'Job'
+  from opportunities o join clients c on c.id = o.client_id where c.name in ('A', 'FD') order by o.id;
+insert into invoices (client_id, contact_id, provider, status, total_cents, description)
+  select c.id, k.id, 'manual', 'open', 50000, 'Job' from clients c join contacts k on k.client_id = c.id where c.name = 'C';
 
 create temp table fx as
 select (select id from clients where name = 'A') as a, (select id from clients where name = 'CR') as cr, (select id from clients where name = 'FD') as fd,
        (select id from clients where name = 'C') as c,
        (select i.id from invoices i join clients c on c.id = i.client_id where c.name = 'A') as inv,
        (select i.id from invoices i join clients c on c.id = i.client_id where c.name = 'C') as inv_c,
-       (select i.id from invoices i join clients c on c.id = i.client_id where c.name = 'FD') as inv_f,
+       (select i.id from invoices i join opportunities o on o.id = i.opportunity_id join pipelines p on p.id = o.pipeline_id where p.key = 'business_funding') as inv_f,
+       (select i.id from invoices i join opportunities o on o.id = i.opportunity_id join pipelines p on p.id = o.pipeline_id where p.key = 'renewals') as inv_r,
+       (select o.id from opportunities o join pipelines p on p.id = o.pipeline_id where p.key = 'renewals') as fd_renewal,
        (select o.id from opportunities o join clients c on c.id = o.client_id where c.name = 'A') as d,
-       (select o.id from opportunities o join clients c on c.id = o.client_id where c.name = 'FD') as fd_deal,
-       (select row(o.stage_id, o.value_cents)::text from opportunities o join clients c on c.id = o.client_id where c.name = 'FD') as fd_before,
+       (select o.id from opportunities o join pipelines p on p.id = o.pipeline_id where p.key = 'business_funding') as fd_deal,
+       (select row(o.stage_id, o.value_cents)::text from opportunities o join pipelines p on p.id = o.pipeline_id where p.key = 'business_funding') as fd_before,
        jsonb_build_object('provider', 'stripe', 'type', 'failed', 'providerPaymentId', 'pi_1', 'amountCents', 1200, 'method', 'card',
                           'failureCode', 'card_declined', 'occurredAt', now()) as ev;
 grant select on fx to authenticated, service_role;
@@ -85,7 +90,8 @@ select throws_ok($$select payment_record_manual((select inv from fx), 100, 'cash
 reset role;
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
-select is((select array_agg(number order by id) from invoices where client_id = (select a from fx)), array['INV-' || (select inv from fx)], 'a manual invoice is numbered INV-<id>');
+select is((select array_agg(number order by c.name, i.id) from invoices i join clients c on c.id = i.client_id where c.name in ('A', 'FD')), array['INV-0001', 'INV-0001', 'INV-0002'],
+  'invoice numbers count per client from INV-0001 (EN158)');
 select throws_ok($$select payment_record_manual((select inv from fx), 50001, 'cash', null)$$, '22023', null, 'no more than the amount due');
 select throws_ok($$select payment_record_manual((select inv from fx), 100, 'card', null)$$, '22023', null, 'a manual payment is cash, a check or other');
 select lives_ok($$select payment_record_manual((select inv from fx), 50000, 'check', null)$$, 'staff record a check');
@@ -138,11 +144,17 @@ select is((select count(*) from audit_log where action = 'settings.payment_setti
 set local role service_role;
 select throws_ok($$insert into invoices (client_id, provider, status, total_cents) select cr, 'manual', 'open', 9900 from fx$$, 'PY002', null, 'a credit-repair client''s invoice is refused (PY002)');   -- EN7: the payable-charge tests return with credit repair
 reset role;
+select is((select count(*) from private.invoice_counters where client_id = (select cr from fx)), 0::bigint, 'a refused credit-repair invoice took no number');
 set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 set local role authenticated;
 select lives_ok($$select payment_record_manual((select inv_f from fx), 50000, 'check', null)$$, 'a payment on a funding deal is recorded');
 select is((select row(stage_id, value_cents)::text from opportunities where id = (select fd_deal from fx)), (select fd_before from fx), 'a payment on a funding deal records the payment and leaves the deal''s stage and value alone');   -- EF5
 select is((select status from invoices where id = (select inv_f from fx)), 'paid', 'the funding deal''s invoice is paid');
+select lives_ok($$select payment_record_manual((select inv_r from fx), 50000, 'cash', null)$$, 'a payment on a funding client''s deal in another pipeline');
+select is((select row(status, value_cents)::text from opportunities where id = (select fd_renewal from fx)), '(won,1000)',
+  'that deal is won and keeps its value: the paid amount is never written to a funding client''s deal (EN159)');
+select is((select body ->> 'text' from activities where opportunity_id = (select fd_renewal from fx) and type = 'system'), 'Payment received (Manual)',
+  'a funding client''s timeline line names no amount (EN10)');
 
 -- ---------------------------------------------------------------- staff without the money grant (EN10)
 reset role;
@@ -151,6 +163,9 @@ set local role authenticated;
 select is((select count(*) from invoices where client_id = (select fd from fx)), 0::bigint, 'staff without the money grant read no invoice of a funding client');   -- EN10
 select is((select collected_month_cents from agency_hq_summary() where name = 'FD'), null::bigint, 'nor its collections on HQ');
 select is((select count(*) from invoices where client_id = (select a from fx)), 1::bigint, 'staff read the invoices of a client of theirs on another pack');
+select is((select count(*) from activities where client_id = (select fd from fx) and body::text like '%$%'), 0::bigint,
+  'staff without the money grant read no amount in a funding client''s activities (EN10)');
+select is((select count(*) from activities where client_id = (select fd from fx) and body ->> 'text' = 'Payment received (Manual)'), 2::bigint, 'they read that payments came in');
 select throws_ok($$select payment_record_manual((select inv_f from fx), 1, 'cash', null)$$, '42501', null, 'nor record a payment on a funding client''s invoice');
 select throws_ok($$select payment_void_manual((select id from payments where invoice_id = (select inv from fx)))$$, 'CR007', null, 'staff cannot void a payment');   -- S, assigned to A
 
@@ -158,7 +173,7 @@ select throws_ok($$select payment_void_manual((select id from payments where inv
 reset role;
 set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
 set local role authenticated;
-select is((select count(*) from payments where client_id = (select fd from fx)), 1::bigint, 'staff with the money grant read a funding client''s payments');
+select is((select count(*) from payments where client_id = (select fd from fx)), 2::bigint, 'staff with the money grant read a funding client''s payments');
 
 -- ---------------------------------------------------------------- a payment recorded by mistake (owner M)
 reset role;
@@ -168,6 +183,17 @@ select lives_ok($$select payment_void_manual((select id from payments where invo
 select is((select row(status, amount_paid_cents, paid_at)::text from invoices where id = (select inv from fx)), '(open,0,)', 'its invoice is open again');
 select is((select body ->> 'text' from activities where opportunity_id = (select d from fx) order by id desc limit 1), 'Payment removed: $500.00 (Manual), recorded by mistake',
   'the timeline says it was removed');
+select lives_ok($$select payment_void_manual((select id from payments where invoice_id = (select inv_r from fx)))$$, 'an owner removes a funding client''s manual payment');
+select is((select body ->> 'text' from activities where opportunity_id = (select fd_renewal from fx) order by id desc limit 1), 'Payment removed (Manual), recorded by mistake',
+  'its line names no amount either');
+
+-- ---------------------------------------------------------------- numbers (server code, EN158)
+reset role;
+set local role service_role;
+select throws_ok($$insert into invoices (client_id, provider, status, total_cents) select a, 'manual', 'open', -1 from fx$$, '23514', null, 'a refused invoice');
+select lives_ok($$insert into invoices (client_id, provider, status, total_cents) select a, 'manual', 'open', 100 from fx$$, 'the next invoice');
+select is((select number from invoices where client_id = (select a from fx) order by id desc limit 1), 'INV-0002', 'a refused insert uses no number: the next one follows on');
+select is((select number from invoices where id = (select inv_c from fx)), 'INV-0001', 'another agency''s client starts at INV-0001 too');
 
 select * from finish();
 rollback;

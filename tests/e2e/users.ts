@@ -1406,7 +1406,7 @@ export async function seedVoicemail(clientId: number, recordingSid: string, seco
 // ---- payments (engine Task 24)
 
 // One contact with two deals in the client's first pipeline (its first stage), and one open manual invoice on each deal, made as server
-// code makes them (the service role). Returns the ids and the invoices' numbers (INV-<id>).
+// code makes them (the service role). Returns the ids and the invoices' numbers (INV-0001 and INV-0002: numbered per client, EN158).
 export async function seedInvoicedDeals(clientId: number): Promise<{ contactId: number; deals: [number, number]; numbers: [string, string] }> {
   const admin = adminClient();
   const contact = must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Pia", last_name: "Payments" }).select("id").single(), "add the contact");

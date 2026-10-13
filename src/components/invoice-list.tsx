@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Collapsible, useCloseCollapsible } from "@/components/collapsible";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
@@ -50,6 +50,17 @@ export function InvoiceList(props: {
   const { busy, error, submit } = useSubmit();
   const [notice, setNotice] = useState("");
   const [paying, setPaying] = useState<number | null>(null);
+  // M1 (WCAG 2.4.3): where focus goes when the payment form closes: the invoice's "Record a payment" button while it still shows (Cancel,
+  // or a part payment), else the notice that says what was recorded
+  const refocus = useRef<number | "notice" | null>(null);
+  const buttons = useRef(new Map<number, HTMLButtonElement>());
+  const noticeRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    const target = refocus.current;
+    if (target === null) return;
+    refocus.current = null;
+    (target === "notice" ? noticeRef.current : buttons.current.get(target))?.focus();
+  });
   const paidOn = (iso: string) => new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric", year: "numeric" }).format(new Date(iso));
 
   if (!props.canSee)
@@ -110,7 +121,10 @@ export function InvoiceList(props: {
                 )}
                 {OPEN.has(invoice.status) && providerActions(invoice.provider).includes("record") && paying !== invoice.id && (
                   <span>
-                    <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Record a payment on ${name}`} onClick={() => (setNotice(""), setPaying(invoice.id))}>
+                    <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Record a payment on ${name}`}
+                      ref={(element: HTMLButtonElement | null) => void (element ? buttons.current.set(invoice.id, element) : buttons.current.delete(invoice.id))}
+                      onClick={() => (setNotice(""), setPaying(invoice.id))}
+                    >
                       Record a payment
                     </Button>
                   </span>
@@ -121,10 +135,14 @@ export function InvoiceList(props: {
                     due={due}
                     onDone={(cents) => {
                       setPaying(null);
+                      refocus.current = cents < due ? invoice.id : "notice";
                       setNotice(`${name}: ${formatMoney(cents)} recorded.`);
                       router.refresh();
                     }}
-                    onCancel={() => setPaying(null)}
+                    onCancel={() => {
+                      setPaying(null);
+                      refocus.current = invoice.id;
+                    }}
                   />
                 )}
               </li>
@@ -133,7 +151,7 @@ export function InvoiceList(props: {
         </ul>
       )}
       <FormError id="invoice-list-error" message={error} />
-      <p aria-live="polite" className="text-sm empty:hidden">
+      <p ref={noticeRef} tabIndex={-1} aria-live="polite" className="text-sm empty:hidden">
         {notice}
       </p>
       {props.billingHold ? (
@@ -153,6 +171,8 @@ export function InvoiceList(props: {
 function PaymentForm({ invoice, due, onDone, onCancel }: { invoice: InvoiceRecord; due: number; onDone: (cents: number) => void; onCancel: () => void }) {
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const p = `pay-${invoice.id}-`;
+  const amountRef = useRef<HTMLInputElement>(null);
+  useEffect(() => amountRef.current?.focus(), []); // M1: the form opens on the amount
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -164,7 +184,7 @@ function PaymentForm({ invoice, due, onDone, onCancel }: { invoice: InvoiceRecor
   }
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3 rounded-md border p-3">
-      <TextField label="Amount paid" id={`${p}amount`} name={`${p}amount`} inputMode="decimal" autoComplete="off" defaultValue={due > 0 ? dollarsText(due) : ""} error={fieldErrors.amount} />
+      <TextField ref={amountRef} label="Amount paid" id={`${p}amount`} name={`${p}amount`} inputMode="decimal" autoComplete="off" defaultValue={due > 0 ? dollarsText(due) : ""} error={fieldErrors.amount} />
       <SelectField label="Paid by" id={`${p}method`} name={`${p}method`} defaultValue="cash" error={fieldErrors.method}>
         <option value="cash">Cash</option>
         <option value="check">Check</option>

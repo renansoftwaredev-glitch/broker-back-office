@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { type BranchWhen, branchWhenSchema, type Condition, type ConditionFacts, conditionLabel, describeWhen, matchesWhen, opWords, readsLatestDeal } from "@/lib/automation/conditions";
+import { type BranchWhen, branchWhenSchema, type Condition, type ConditionFacts, conditionLabel, describeWhen, loadInvoice, matchesWhen, opWords, readsLatestDeal } from "@/lib/automation/conditions";
 
 // Sunday 2026-10-11 15:00 UTC (10:00 AM in Chicago)
 const NOW = Date.parse("2026-10-11T15:00:00Z");
@@ -235,4 +235,21 @@ test("a date compared with now reads the moment of the check", () => {
   expect(matchesWhen(ahead, facts({ appointment: { starts_at: new Date(NOW + 3_600_000).toISOString() } }))).toBe(true);
   expect(matchesWhen(ahead, facts({ appointment: { starts_at: new Date(NOW - 3_600_000).toISOString() } }))).toBe(false);
   expect(describeWhen(ahead, (f) => conditionLabel(f, []))).toBe("Appointment start is on or after now");
+});
+
+// Task 24 fix round 1 (M4): a contact's run takes the contact's most recent invoice that still waits for money, open or partly paid (as
+// invoiceOpen and the due-date wait read it); an invoice's run reads its own invoice.
+test("loadInvoice: a contact's most recent open or partly paid invoice, else the run's own", async () => {
+  const calls: unknown[][] = [];
+  const query: Record<string, unknown> = {};
+  for (const name of ["eq", "in", "order", "limit"]) query[name] = (...args: unknown[]) => (calls.push([name, ...args]), query);
+  query.maybeSingle = async () => ({ data: { id: 31, status: "partially_paid" }, error: null });
+  const db = { select: (table: string, columns: string) => (calls.push(["select", table, columns.includes("due_on")]), query) };
+  expect(await loadInvoice(db as never, { client_id: 7, contact_id: 4, subject_type: "contact", subject_id: 4 })).toMatchObject({ id: 31 });
+  expect(calls).toContainEqual(["in", "status", ["open", "partially_paid"]]);
+  expect(calls).toContainEqual(["eq", "contact_id", 4]);
+  calls.length = 0;
+  await loadInvoice(db as never, { client_id: 7, contact_id: 4, subject_type: "invoice", subject_id: 31 });
+  expect(calls).toContainEqual(["eq", "id", 31]);
+  expect(calls.some(([name]) => name === "in")).toBe(false);
 });
