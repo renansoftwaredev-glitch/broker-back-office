@@ -114,3 +114,110 @@ GREEN:
    - For an offer or a stip, the item is already on that link. Later asks reuse the deal's newest open link, which is that dead link, until staff turn it off.
    - This is rare and fails safe (no one gets in). A later task could show "turn the link off and ask again" on the deal.
 3. **No "send again" path exists for document links.** Turning a link off and making a new one is the existing way to get a new token, so nothing else needed changing.
+
+## Fix round 1 (EN154: proposals, dead links; M1)
+
+**Status:** DONE_WITH_CONCERNS (one deviation, explained below)
+
+### Commits
+- 3925bd5 fix(links): proposal links get server-issued tokens, a failed issue leaves no reusable dead link (EN154, M1)
+- 94c126a test(engine): PR001 and PR002 from the re-created proposal_send are owner refusals, never a run's reason (Task 84c fix round 1)
+
+### Migration `supabase/migrations/20261013182135_link_tokens_2.sql` (made with `npx supabase migration new link_tokens_2`)
+Every function body was copied from its newest version.
+
+| Function | Old | New |
+|---|---|---|
+| `public.proposal_send` | `(p_proposal_id bigint, p_content jsonb, p_valid_until date, p_new_token_hash bytea) returns jsonb`, invoker (20261009031131:9) | `(p_proposal_id bigint, p_content jsonb, p_valid_until date) returns jsonb`, invoker. The old signature is dropped and grants are restated. The PR003 check ("the first send needs a link") is gone, because no caller can fail it now. The first link stores a hash nobody holds. |
+| `public.proposal_issue_token` | did not exist | `(p_client_id bigint, p_proposal_id bigint, p_token_hash bytea) returns void`, definer, `search_path=''`, service_role only. It checks a 32-byte hash, that the proposal is the client's, that it was sent (a hash exists), that it is not turned off, and `link_expires_at > now()`. It sets the hash under the marker `trifecta.proposal_token`. |
+| `private.proposals_guard_token()` and a new trigger `proposals_guard_token`, before insert or update on `proposals` | did not exist | Security definer, revoked from every API role. Any hash a member writes becomes a hash nobody holds: an insert that names one, the send's first link, or "New link". A null stays null on insert. Any other change of the hash needs the issue marker and a caller outside a member's session, otherwise 42501. |
+| `public.document_link_issue_token` | as in link_tokens.sql | Same signature, `create or replace`. M1: the update also requires `expires_at > now()`. It sets `issued_at = now()`. |
+| `private.document_links_guard_update()` | as in link_tokens.sql | A member's insert gets `issued_at = null`. `issued_at` changes only together with the hash, under the issue marker and outside a member's session. |
+| `public.offer_publish`, `public.stip_ask_client` | as in link_tokens.sql | Same signatures, `create or replace`, grants restated. The deal's open link must now be issued, or made in the last minute (see the deviation). |
+| `document_links.issued_at timestamptz` | new column | Backfilled to `created_at` with `set_updated_at` disabled for the backfill, so `updated_at` is unchanged. The default is `now()`: a link the service role writes itself, naming its own hash, counts as issued. |
+
+**Deviation: the one-minute grace.** EN154 says every open-link lookup "requires issued_at is not null". I applied that strictly first. It broke the existing Task 25 M3 integration tests:
+- 6 concurrent `offer_publish` or `stip_ask_client` calls on a deal with no open link made 6 links instead of 1.
+- The reason: the second caller waits on the deal lock and then sees the first caller's link before its issue step has run.
+
+The lookups therefore accept an issued link, or one made in the last minute: `l.issued_at is not null or l.created_at > now() - interval '1 minute'`. Members cannot change `created_at`, because the guard sets it on insert and freezes it.
+- A link whose issue step failed is turned off by the app, so the lookup skips it at once.
+- A link whose issue never came (a crash, or a failed turn-off) stops being reused after one minute.
+- The residual risk: if the issue fails and the turn-off also fails, a later offer or stip in that minute can land on the dead link.
+
+### TypeScript
+- `src/lib/vault/link.ts`: `issueDocumentLink` now returns `string | null`. When the issue RPC fails, it logs the code only and turns the link off through scopedDb (`revoked_at`, only if still null), then returns null. It throws only if the turn-off also fails.
+- `src/lib/actions/links.ts`: when the issue fails, the member sees "The link could not be made, so it was turned off. Try again."
+- `src/lib/actions/offers.ts`: `newLinkPath(..., off)` throws `fail(off)`. No message task is queued for a link the client cannot open. The words are new keys in `OFFER_WORDS` (`src/lib/funding/offers.ts`):
+  - `offerLinkOff`: "The offer is published, but the client's new link could not be made, so it was turned off. Make a document link for this deal: the client sees the offer on it." Any live link on the deal shows its published offers (`linkOffers`).
+  - `stipLinkOff`: "The condition is asked, but the client's new link could not be made, so it was turned off. Set the condition back to Requested, then ask again."
+- `src/lib/actions/proposals.ts`: `issueProposalLink(clientId, proposalId, off)` issues the token through scopedDb with `proposal_issue_token`. On failure it turns the link off (`link_revoked_at`) and refuses with `off`.
+  - `sendProposal` no longer sends a hash. When `new_link` is true it issues the token. On failure the owner sees "Version N is sent, but its link could not be made, so the link is off. Use New link to make one."
+  - `newProposalLink`: the owner's step is `update({ link_token_hash: null, link_revoked_at: null })`. The guard stores a hash nobody holds, which kills the old token and turns the link on. The server then issues the new token. On failure the owner sees "The new link could not be made, so the link is off. Try New link again."
+  - The select now also reads `client_id`.
+- `tests/unit/admin-client-guard.test.ts`: `src/lib/actions/proposals.ts` added to the allow-list, with a reason.
+- `src/lib/database.types.ts`: regenerated.
+- `tests/e2e/users.ts`:
+  - `seedSentProposal` writes the link with the proposal row.
+  - `setProposalLink({ replaced })` uses `proposal_issue_token`, because a raw service-role hash update is now refused.
+  - Only `proposals.spec.ts` and `plans.spec.ts` use these two helpers, and both were run.
+- `tests/integration/db.ts`: gained `superuserExec`, for a DO block that returns no rows.
+
+### Tests changed
+- `supabase/tests/link_tokens.test.sql`: now 57 tests (was 29).
+  - The argument check is widened to any name like `%token_hash%`.
+  - New coverage:
+    - `proposal_send` has one signature; `proposal_issue_token`'s grants and definer setting are checked.
+    - A link the server writes counts as issued.
+    - Member-made links are not issued, and a member cannot set `issued_at`.
+    - An unissued link older than a minute is never reused; within the minute it is shared (M3); an issued aged link is reused.
+    - M1: an expired link is refused.
+    - Proposals:
+      - an owner's insert or update of a hash stores one nobody holds;
+      - the first send makes the link;
+      - an owner cannot issue a token;
+      - the service role issues;
+      - the issue function refuses a short hash, another client's proposal, an unsent proposal, a turned-off link and an expired link;
+      - a raw service-role update of the hash is refused;
+      - "New link" kills the old token and turns the link on.
+- `supabase/tests/proposal_functions.test.sql` (44 tests):
+  - A helper `pg_temp.send` runs the owner's send, then the server's issue.
+  - The PR003 test became "proposal_send takes no hash".
+  - The superuser hash swap now goes through `proposal_issue_token`.
+  - The signature strings are updated.
+- `supabase/tests/proposals.test.sql`: 55 → 56 tests. An owner's write of a 1-byte hash is now accepted, and a 32-byte hash nobody holds is stored instead of raising 23514.
+- Unit tests:
+  - `links.test.ts`: one new test (issue fails → link off, words).
+  - `offers.test.ts`: two new tests (stip and offer: issue fails → link off, words, no message task).
+  - `proposals.test.ts`:
+    - Send: there is no `p_new_token_hash`, and the issue payload is checked.
+    - New link: the owner's write sends nulls, then the issue runs.
+    - Two new failure tests.
+    - The "never logs the token" test no longer reads a hash from the send payload, because none is sent now.
+  - `describe.test.ts`: PR001 and PR002 were added to NOT_REASONS, because the re-created `proposal_send` is in the engine's migration range.
+- `tests/integration/offers.test.ts`: two new tests.
+  - An unissued (aged) link is not reused. A failed issue (a past expiry) returns null and turns the link off with `issued_at` null. After the issue, the next stip lands on the offer's link.
+  - A proposal: the owner's own hash is refused by the issue RPC (42501), and `proposal_view` (anon) returns null for it. The server-issued token resolves.
+
+### RED (before the migration and the code)
+- **pgTAP** `link_tokens.test.sql`: planned 56, ran 6, 3 failed. Test 4: `proposal_send` still takes a hash. Test 5: `proposal_issue_token` missing. Test 6: `proposal_send(bigint,jsonb,date,bytea)` takes `%token_hash%`. The run then died on the missing `proposal_issue_token`.
+- **Unit** (links, offers, proposals): 8 failed, 121 passed.
+- **Integration** `offers.test.ts`: 2 failed, 5 passed. The unissued link was reused (`asked.data` was null), and `proposal_send` had the new arguments (PGRST202).
+- **The strict issued_at lookup** then failed the 2 M3 concurrency tests (6 links instead of 1). That failure led to the grace minute.
+
+### GREEN and the gate
+- `npx supabase db reset && npm run seed:packs && npm run demo:seed`: OK. seed:packs seeded 13 packs. The demo's document link was issued.
+- `npm run test:db`: 79 files, 4267 tests, PASS. link_tokens 57, proposal_functions 44, proposals 56.
+- `npm test`: 175 files, 4553 tests passed. The first run had 1 failure, the describe.test PR001/PR002 scan, fixed in 94c126a.
+- `npm run test:int` (NODE_OPTIONS=--max-old-space-size=4096): 39 files, 391 tests passed.
+- typecheck: clean. lint: clean.
+- gen:types: no diff (line endings only).
+- build: OK.
+- E2E: 83 passed (5.6 min) across proposals, plans, document-link, submissions (offers and stips), funding-hq, funding-money, lenders and public-links.
+  - The shared `users.ts` changed only in two proposal helpers, whose two specs were run, so the whole e2e suite was not run.
+- `npm run demo:reset`: done.
+
+### Concerns
+1. **The one-minute grace** (the deviation above). A link whose issue failed and whose turn-off also failed can receive offers or stips for up to one minute. After that minute it is never reused.
+2. **Stale reminder task.** A document link turned off after a failed issue keeps its "Documents still missing" reminder task. Nothing new closes that task when a link is turned off; that behaviour is unchanged from before.
+3. **Proposals sent before this migration.** They keep their stored hashes, including any an owner chose. The reviewer's optional note applies: the controller may revoke document and proposal links made on staging before the deploy.
