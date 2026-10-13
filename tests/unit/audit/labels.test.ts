@@ -26,7 +26,7 @@ const CODES = [
   "workflow.bulk_started", "workflow.bulk_cancelled",
   "runs.retried", "runs.skipped", "runs.removed", "runs.started",
   "webhook.created", "webhook.updated", "webhook.rotated", "webhook.deleted",
-  "connection.connected",
+  "connection.connected", "connection.disconnected", "messaging.number_bought",
   "plan.assigned", "plan.addon_added", "plan.addon_removed", "plan.ai_tier_set", "plan.internal_set",
 ];
 
@@ -90,7 +90,7 @@ test("plan actions read in words", () => {
 
 test("a code without a label shows as itself, and the Settings area is settings, client, ghl and connection", () => {
   expect(auditLabel("grant.created")).toBe("grant.created");
-  expect(CODES.filter((code) => SETTINGS_ACTION.test(code))).toHaveLength(30);
+  expect(CODES.filter((code) => SETTINGS_ACTION.test(code))).toHaveLength(31);
   expect(SETTINGS_ACTION.test("connection.connected")).toBe(true); // engine Task 20: connecting Google (provider only)
   expect(auditLabel("connection.connected")).toBe("Connected an outside account");
   expect(SETTINGS_ACTION.test("member.removed")).toBe(false);

@@ -25,6 +25,9 @@ const ALLOWED = [
   "src/app/api/oauth/**",
   "src/app/(public)/u/**",
   "src/app/(public)/r/**",
+  // Task 27 (EF13): the Twilio actions write the client's connection, its Auth Token in Vault and the account columns no member may
+  // write, through scopedDb after requireClientAdmin
+  "src/lib/actions/connections.ts",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 
@@ -49,13 +52,24 @@ test("the webhooks-in route (Task 11, the first src/app/api/hooks/** file) is on
   expect(ALLOWED.some((g) => matchesGlob("src/app/api/hookshot/route.ts", g))).toBe(false);
 });
 
-test("the Google OAuth callback (Task 20, the first src/app/api/oauth/** file) is on the allow-list, and the connect action is not", () => {
+test("the Google OAuth callback (Task 20, the first src/app/api/oauth/** file) is on the allow-list, and the Google code is not", () => {
   const route = "src/app/api/oauth/google/callback/route.ts";
   expect(existsSync(route)).toBe(true);
   expect(ALLOWED.some((g) => matchesGlob(route, g))).toBe(true);
   // startGoogleConnect makes the state with the member's own session; only the callback stores the token with the service role
-  expect(SERVICE_ROLE.test(readFileSync("src/lib/actions/connections.ts", "utf8"))).toBe(false);
   expect(SERVICE_ROLE.test(readFileSync("src/lib/connectors/google/oauth.ts", "utf8"))).toBe(false);
+});
+
+test("Twilio (Task 27): the status route and the connections actions are on the allow-list, and the connector code is not", () => {
+  const route = "src/app/api/hooks/twilio/status/route.ts";
+  expect(existsSync(route)).toBe(true);
+  expect(ALLOWED.some((g) => matchesGlob(route, g))).toBe(true);
+  expect(ALLOWED).toContain("src/lib/actions/connections.ts");
+  // the actions reach the service role only after requireClientAdmin, and only through scopedDb
+  const actions = readFileSync("src/lib/actions/connections.ts", "utf8");
+  expect(actions.match(/createAdminSupabase\(\)/g)).toHaveLength(1);
+  expect(actions).toMatch(/scopedDb\(createAdminSupabase\(\), client\)/);
+  for (const file of globSync("src/lib/connectors/twilio/*.ts")) expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
 });
 
 test("the admin module stays server-only", () => {
@@ -94,6 +108,7 @@ const ENGINE_DIRECT_CALLS = [
   "src/app/api/engine/route.ts: auth (not a literal name)",
   "src/app/api/engine/route.ts: getUserById (not a literal name)",
   "src/app/api/hooks/in/[publicId]/route.ts: rpc webhook_endpoint_resolve", // the endpoint and its client, by public id
+  "src/app/api/hooks/twilio/status/route.ts: from messages", // the message's client, by our own message id (Task 27)
   "src/lib/automation/run.ts: from clients", // the run's client's own row, by its id
   "src/lib/automation/run.ts: rpc engine_claim",
   "src/lib/automation/run.ts: rpc engine_claim_polls",

@@ -42,6 +42,17 @@ export const REASON_TEXT: Record<string, string> = {
   CONNECTION_MISSING: "nothing is connected to send this",
   CONNECTION_INVALID: "the connection needs to be renewed",
   TWILIO_21610: "they unsubscribed from texts",
+  // the client's own texting account (Task 27): the words name no provider (the run log is read by staff in client terms)
+  TWILIO_21211: "the phone number is not a valid number",
+  TWILIO_21614: "the phone number cannot get texts (it may be a landline)",
+  TWILIO_21608: "the texting account can text only verified numbers until its business profile is approved",
+  TWILIO_ACCOUNT_INACTIVE: "the texting account was stopped: fix it there, then press Check again on the Connections page",
+  TWILIO_HTTP_401: "the texting account did not accept the saved token",
+  TWILIO_20003: "the texting account did not accept the saved token",
+  TWILIO_20005: "the texting account is not active",
+  TWILIO_30002: "the texting account was suspended",
+  TWILIO_NOT_CONNECTED: "texting is not connected for this client",
+  TWILIO_ANSWER_INVALID: "the texting service's answer could not be read",
   // records (Tasks 7, 9) and the database refusing a change (EF6)
   FIELD_UNKNOWN: "that field does not exist for this client",
   FIELD_INVALID: "the value does not fit the field",

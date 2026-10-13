@@ -1,0 +1,45 @@
+// The Twilio connector (engine Task 27): each client connects its own upgraded Twilio account (FR66, EN28) with its Account SID and Auth
+// Token, and pays Twilio directly; Trifecta holds no parent account and meters nothing. No server imports: the Connections card reads this
+// file. "Send text" is the core step (catalog.ts send_sms); this connector is its sender for clients whose sending settings name Twilio.
+import type { ConnectorCard } from "@/lib/automation/catalog";
+
+// Twilio's own shapes (task-27-verify.md rows 15-16): an Account SID is AC and 32 hex characters, an Auth Token 32 hex characters.
+export const ACCOUNT_SID = /^AC[0-9a-f]{32}$/;
+export const AUTH_TOKEN = /^[0-9a-f]{32}$/;
+
+// The card (CONNECTOR_CARDS). Funding and credit-repair clients text through GoHighLevel only (gate 2a), so they never see it. Twilio bills
+// the client's own account for texts and numbers (PR1: nothing is resold). A client who changes the Auth Token in Twilio must connect
+// again: Twilio signs delivery updates with the account's current token (rows 12-13).
+export const twilioCard: ConnectorCard = {
+  key: "twilio",
+  label: "Twilio texting",
+  does: "Sends workflow texts from the client's own Twilio account and numbers, and shows when each text is delivered. If you change the Auth Token in Twilio, connect again with the new one.",
+  outsideWait: "First: an upgraded Twilio account (trial accounts cannot register for business texting), and the business registered for texting before texts can go out.",
+  billedBy: "Texts and numbers are billed by Twilio to your Twilio account.",
+  hiddenForPacks: ["funding", "credit-repair"],
+  afterDisconnect: "Disconnected. We deleted the saved Auth Token. Change it in your Twilio Console too.",
+};
+
+// A connection Twilio stopped, in words for the card. One neutral message for every "not active" answer (EN111: a wrong or changed
+// token, an account suspended or closed, error 20005 whatever its cause); 21608 is the business profile (EN112).
+export const INACTIVE_WORDS = "Twilio stopped this account. Fix it in your Twilio Console, then press Check again.";
+export const TWILIO_INVALID_WORDS: Readonly<Record<string, string>> = {
+  TWILIO_ACCOUNT_INACTIVE: INACTIVE_WORDS,
+  TWILIO_NOT_CONNECTED: "Connect Twilio again.",
+  TWILIO_21608:
+    "Twilio lets this account text only verified numbers until its business profile is approved. Finish it in your Twilio Console, then press Check again.",
+};
+
+// What happens to a number when it is added to the client's Messaging Service (EN28 5), said before "Use these numbers".
+export const NUMBER_WARNING =
+  "Texts to these numbers will come to Trifecta. Whatever they were set up for before (another app, an old GoHighLevel setup) stops getting them.";
+
+/** "Buy this number for $1.15 a month, billed by Twilio to your Twilio account" (the second, explicit click). */
+export const buyLabel = (price: string) => `Buy this number for $${price} a month, billed by Twilio to your Twilio account`;
+
+export type TwilioNumber = { provider_ref: string; e164: string; name: string; state: "ours" | "elsewhere" | "free" };
+export const NUMBER_STATE_WORDS: Record<TwilioNumber["state"], string> = {
+  ours: "texting through Trifecta",
+  elsewhere: "used elsewhere",
+  free: "not in use",
+};

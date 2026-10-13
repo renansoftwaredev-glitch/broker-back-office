@@ -9,6 +9,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Tables } from "@/lib/database.types";
 import type { CalendarProvider } from "@/lib/connectors/calendar";
 import type { EmailSender } from "@/lib/connectors/email";
+import type { SmsSender } from "@/lib/connectors/sms";
 import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
 import { isStatusOnly } from "./content";
 import { parseDefinition, type WorkflowDefinition } from "./definition";
@@ -27,10 +28,9 @@ export const KICK_BUDGET_MS = 8_000;
 export const CLAIM_BATCH = 25;
 export const EVENT_BATCH = 50;
 
-// The senders. Each connector task defines the interface it first needs: EmailSender lives in src/lib/connectors/email.ts (Task 21), and
-// Task 27 moves SmsSender to its connector, unchanged. Email given here (tests) replaces the client's own sender; a text sender that is
-// absent fails the step with CONNECTION_MISSING.
-export type SmsSender = { send(input: { clientId: number; to: string; body: string; messageId: number }): Promise<{ providerId: string }> };
+// The senders. Each connector task defines the interface it first needs: EmailSender lives in src/lib/connectors/email.ts (Task 21),
+// SmsSender in src/lib/connectors/sms.ts (Task 27). A sender given here (tests) replaces the client's own.
+export type { SmsSender } from "@/lib/connectors/sms";
 // Calendar given here (tests) replaces the client's own (Google Calendar, Task 22); payments and esign join with Tasks 24 and 52
 export type Providers = { email?: EmailSender; sms?: SmsSender; calendar?: CalendarProvider };
 

@@ -75,6 +75,10 @@ export const AUDIT_LABELS: Record<string, string> = {
   "webhook.deleted": "Deleted a webhook",
   // connecting an outside account for a client (engine Task 20's trigger on connections: the provider only)
   "connection.connected": "Connected an outside account",
+  // Disconnect on a connection card (connection_disconnect, built by Task 27 to Task 26's interface: the provider only)
+  "connection.disconnected": "Disconnected an outside account",
+  // a phone number bought in the app in the client's own Twilio account (Task 27: ids only)
+  "messaging.number_bought": "Bought a phone number",
   "plan.assigned": "Changed the plan",
   "plan.addon_added": "Added an add-on",
   "plan.addon_removed": "Removed an add-on",

@@ -31,7 +31,10 @@ export type FailureClass = "permanent" | "auth" | "rate_limit" | "transient" | "
 // Codes that never succeed on a retry, whatever the status. Tasks add theirs. A webhook's 401 or 403 is the receiver refusing it: there is
 // no connection of ours to renew, so it takes the step's on_fail at once (Task 12).
 export const PERMANENT_CODES = new Set([
+  // Twilio (Task 27): the recipient opted out at the carrier, the To number is not a valid number, or it cannot get texts (a landline)
   "TWILIO_21610",
+  "TWILIO_21211",
+  "TWILIO_21614",
   "WEBHOOK_HTTP_401",
   "WEBHOOK_HTTP_403",
   // Gmail (Task 21): an admin turned Gmail apps off, a refused address, a message we would not build or that is over our cap, and any

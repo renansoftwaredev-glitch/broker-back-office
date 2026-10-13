@@ -1,0 +1,88 @@
+import { DbError } from "@/lib/automation/errors";
+import { twilioSignatureMatches } from "@/lib/connectors/twilio/signature";
+import { applyTwilioStatus, statusCallbackUrl } from "@/lib/connectors/twilio/sms";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { failureCode } from "@/lib/sync/worker";
+
+// Twilio's status callback for a text (engine Task 27): POST /api/hooks/twilio/status?m=<our message id>, form-encoded (task-27-verify.md
+// row 11). The message names its client; that client's own Twilio account must be the form's AccountSid (else 403, nothing written), and
+// X-Twilio-Signature must be the HMAC of the address we gave Twilio and every field, under that client's own Auth Token (rows 1-7, 14;
+// else 403). Only then is the message moved forward, and only when MessageSid is the id Twilio gave us for it (a forged id changes
+// nothing). Callbacks come out of order and are retried at most once (EN115): anything stale, unknown, for a Deleted client (EN100) or
+// without an AccountSid answers 200 and writes nothing. Outside the proxy's session check (src/proxy.ts): the signature guards it. The
+// body and the token are never logged; logs hold codes and ids only.
+export const maxDuration = 20;
+
+const MAX_BODY = 16_384; // a status callback is a few hundred bytes
+const ID = /^[1-9][0-9]{0,17}$/;
+const ok = () => new Response(null, { status: 200, headers: { "Cache-Control": "no-store" } });
+const refused = () => new Response(null, { status: 403, headers: { "Cache-Control": "no-store" } });
+
+export async function POST(request: Request) {
+  let clientId: number | undefined;
+  try {
+    const raw = await readCapped(request);
+    const m = new URL(request.url).searchParams.get("m") ?? "";
+    if (raw === null || !ID.test(m)) return ok();
+    const messageId = Number(m);
+    const params = Object.fromEntries(new URLSearchParams(raw));
+
+    const admin = createAdminSupabase();
+    // the one cross-client lookup (ruling 53): the message's client, by our own message id; everything after it is that client's only
+    const { data: found, error } = await admin.from("messages").select("client_id, clients(deleted_at)").eq("id", messageId).maybeSingle();
+    if (error) throw new DbError("find the message", error.code);
+    if (!found || found.clients?.deleted_at != null || !params.AccountSid) return ok();
+    clientId = found.client_id;
+    const db = scopedDb(admin, found.client_id);
+
+    const [settings, connection] = await Promise.all([
+      db.select("messaging_settings", "twilio_account_sid").maybeSingle(),
+      db.select("connections", "vault_secret_name").eq("provider", "twilio").maybeSingle(),
+    ]);
+    for (const result of [settings, connection]) if (result.error) throw new DbError("read the Twilio account", result.error.code);
+    const account = (settings.data as { twilio_account_sid: string | null } | null)?.twilio_account_sid;
+    const secretName = (connection.data as { vault_secret_name: string | null } | null)?.vault_secret_name;
+    if (!account || account !== params.AccountSid || !secretName) return refused();
+    const secret = await db.rpc("connection_secret_read", { p_name: secretName });
+    if (secret.error) throw new DbError("read the Twilio token", secret.error.code);
+    if (!twilioSignatureMatches(secret.data ?? "", statusCallbackUrl(messageId), params, request.headers.get("x-twilio-signature"))) return refused();
+
+    const message = await db.select("messages", "id, status, contact_id, provider_id").eq("id", messageId).maybeSingle();
+    if (message.error) throw new DbError("read the message", message.error.code);
+    const row = message.data as { id: number; status: string; contact_id: number | null; provider_id: string | null } | null;
+    if (!row?.provider_id || row.provider_id !== params.MessageSid) return ok();
+    await applyTwilioStatus(db, row, params.MessageStatus ?? "", params.ErrorCode ?? null);
+    // 30002: Twilio suspended the account after it queued the text (EN111): the connection waits for the owner like any "not active"
+    if (params.ErrorCode === "30002") {
+      const marked = await db.update("connections", { status: "invalid", last_error_code: "TWILIO_ACCOUNT_INACTIVE" }).eq("provider", "twilio").neq("status", "invalid");
+      if (marked.error) throw new DbError("mark the connection", marked.error.code);
+    }
+    return ok();
+  } catch (error) {
+    console.error("twilio status failed", { code: failureCode(error), clientId });
+    return new Response(null, { status: 500, headers: { "Cache-Control": "no-store" } });
+  }
+}
+
+export function GET() {
+  return new Response(null, { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } });
+}
+
+// The raw body, cut off past MAX_BODY bytes (a sender that sends no length cannot make it read more); null when it is longer.
+async function readCapped(request: Request): Promise<string | null> {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return new TextDecoder().decode(Buffer.concat(chunks));
+    size += value.byteLength;
+    if (size > MAX_BODY) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+}

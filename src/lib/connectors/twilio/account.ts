@@ -1,0 +1,63 @@
+// The client's Twilio account (engine Task 27): its status and type (task-27-verify.md rows 15-21), read at Connect, at Check again and
+// once a day by the poll seam. The daily poll also re-reads texts still at "sent" a day after they went (EN115: a status callback can be
+// lost, and Twilio retries one only on a connection failure, row 57).
+import "server-only";
+import type { PollSpec } from "@/lib/automation/polls";
+import { ProviderError } from "@/lib/automation/errors";
+import type { ScopedDb } from "@/lib/sync/scoped-db";
+import { asHold, type TwilioAuth, twilioCall, twilioCredentials } from "./client";
+import { applyTwilioStatus } from "./sms";
+
+export type TwilioAccount = { status: string; type: string };
+
+/** The account these two values open. Throws ProviderError: a 401 is a SID and token Twilio did not accept. */
+export async function readAccount(auth: TwilioAuth): Promise<TwilioAccount> {
+  const answer = await twilioCall<{ status?: unknown; type?: unknown }>(auth, "api", `/2010-04-01/Accounts/${auth.accountSid}.json`);
+  return { status: String(answer.status ?? ""), type: String(answer.type ?? "") };
+}
+
+/** A Full account that is active; otherwise the hold code (EN111: suspended, closed, or anything not active is one "not active"). */
+export const accountProblem = (account: TwilioAccount): string | null => (account.status === "active" ? null : "TWILIO_ACCOUNT_INACTIVE");
+
+// [A] how stale a "sent" text is before the poll asks Twilio for it, how far back it looks, and how many it reads per poll
+const STUCK_AFTER_MS = 24 * 3_600_000;
+const STUCK_UNTIL_MS = 72 * 3_600_000;
+const STUCK_BATCH = 50;
+
+/** Texts of this client at "sent" for a day or more (up to 3 days), asked of Twilio one by one until the deadline. */
+async function recheckStuck(db: ScopedDb, auth: TwilioAuth, now: number, deadline: number): Promise<void> {
+  const { data, error } = await db
+    .select("messages", "id, status, contact_id, provider_id")
+    .eq("provider", "twilio")
+    .eq("status", "sent")
+    .lt("sent_at", new Date(now - STUCK_AFTER_MS).toISOString())
+    .gt("sent_at", new Date(now - STUCK_UNTIL_MS).toISOString())
+    .order("id")
+    .limit(STUCK_BATCH);
+  if (error) throw new ProviderError(`DB_${error.code ?? "unknown"}`.slice(0, 64), null, false, null);
+  for (const message of (data ?? []) as { id: number; status: string; contact_id: number | null; provider_id: string | null }[]) {
+    if (Date.now() >= deadline - 1_000) break; // the next day's poll goes on
+    if (!message.provider_id || !/^(SM|MM)[0-9a-f]{32}$/.test(message.provider_id)) continue;
+    const answer = await twilioCall<{ status?: unknown; error_code?: unknown }>(auth, "api", `/2010-04-01/Accounts/${auth.accountSid}/Messages/${message.provider_id}.json`, { deadline });
+    const code = typeof answer.error_code === "number" || typeof answer.error_code === "string" ? String(answer.error_code) : null;
+    await applyTwilioStatus(db, message, String(answer.status ?? ""), code);
+  }
+}
+
+// The daily check (everyMs 24 h): an account Twilio stopped marks the connection invalid with TWILIO_ACCOUNT_INACTIVE (auth, so run.ts
+// marks it and the card says what to fix); Check again brings it back. Polls skip Deleted clients and demo agencies (engine_claim_polls).
+export const twilioAccountPoll: PollSpec = {
+  provider: "twilio",
+  everyMs: 24 * 3_600_000,
+  jitterMs: 3_600_000,
+  async run({ db, now, deadline }) {
+    const { auth } = await twilioCredentials(db);
+    const account = await readAccount(auth).catch((error: unknown) => {
+      throw asHold(error);
+    });
+    const problem = accountProblem(account);
+    if (problem) throw new ProviderError(problem, 401, false, null);
+    await recheckStuck(db, auth, now, deadline);
+    return { cursor: null };
+  },
+};

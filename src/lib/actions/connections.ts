@@ -3,13 +3,21 @@
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { appUrl } from "@/lib/app-url";
+import { CONNECTOR_CARDS } from "@/lib/automation/catalog";
+import { ProviderError } from "@/lib/automation/errors";
 import { mappingSchema, PRESETS } from "@/lib/automation/webhooks";
 import { googleAuthUrl, googleConfigured, googleRedirectUri, stateParam } from "@/lib/connectors/google/oauth";
 import { GOOGLE_SCOPE_KEYS, GOOGLE_SCOPES, type GoogleScopeKey } from "@/lib/connectors/google/spec";
+import { readAccount, twilioAccountPoll } from "@/lib/connectors/twilio/account";
+import { inactiveCode, type TwilioAuth, twilioCredentials } from "@/lib/connectors/twilio/client";
+import { attachNumber, buyNumber, ensureService, findLocal, listNumbers, localPrice, readNumber } from "@/lib/connectors/twilio/numbers";
+import { ACCOUNT_SID, AUTH_TOKEN, INACTIVE_WORDS, type TwilioNumber } from "@/lib/connectors/twilio/spec";
 import { WEBHOOK_FIELDS } from "@/lib/connectors/webhooks/spec";
 import type { Json, TablesInsert } from "@/lib/database.types";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 import { CONTACT_ZONES } from "@/lib/time";
-import { attempt, begin, changes, dbFailure, fail, idOnly, invalid, isDay, recordId, requireClientAdmin, requiredText, type Supabase, writtenId } from "./common";
+import { attempt, begin, CODE_MESSAGES, changes, dbFailure, fail, idOnly, invalid, isDay, recordId, requireClientAdmin, requiredText, type Supabase, writtenId } from "./common";
 import type { ActionResult } from "./result";
 
 // The client's Connections and Closed days settings (engine Task 15), and a contact's time zone. Owners and admins change everything here
@@ -267,6 +275,300 @@ export async function startGoogleConnect(input: { client_id: number; scopes: Goo
   if (!started.ok) return started;
   // outside the try (Next's redirect throws): the browser leaves for Google's page
   redirect(started.data.url);
+}
+
+// ---------------------------------------------------------------- Twilio: the client's own account and numbers (engine Task 27)
+
+// Owners and admins only (requireClientAdmin first, the member's own session, aal2 through row-level security); then the client's
+// connection, its Vault secret and its sending settings through the service role, scoped to that client (EF13: the account and service
+// columns have no member grant). The Auth Token is sent to Twilio as the password of Basic auth and kept in Vault only: never returned,
+// logged or put in an error. Logs hold codes and ids.
+
+const TWILIO_BAD_VALUES = "Twilio did not accept these two values. Copy them again from your Twilio Console home page.";
+const TWILIO_TRIAL = "Upgrade your Twilio account first: trial accounts cannot register for business texting.";
+const TWILIO_NO_ANSWER = "Twilio did not answer. Try again in a minute.";
+const TWILIO_NOT_CONNECTED = "Connect Twilio for this client first.";
+const TWILIO_NO_APP_URL = "This app's web address is not set up yet, so Twilio cannot be connected. Ask whoever runs the app.";
+const TWILIO_PRICE_UNREAD = "We could not read Twilio's price. Check it in your Twilio Console.";
+
+const twilioClient = z.object({ client_id: clientId });
+const twilioConnectSchema = z.object({
+  client_id: clientId,
+  account_sid: z.string("Paste the Account SID").trim().regex(ACCOUNT_SID, "Paste the Account SID from your Twilio Console home page: AC followed by 32 letters and digits"),
+  auth_token: z.string("Paste the Auth Token").trim().regex(AUTH_TOKEN, "Paste the Auth Token from your Twilio Console home page: 32 letters and digits"),
+});
+
+// The owner's or admin's check, then the client's own database handle through the service role.
+async function twilioAdmin<S extends z.ZodType<{ client_id: number }>>(schema: S, input: unknown) {
+  const { data, supabase, userId } = await begin(schema, input);
+  const client = data.client_id;
+  await requireClientAdmin(supabase, userId, client);
+  return { data, supabase, userId, db: scopedDb(createAdminSupabase(), client), client };
+}
+
+// A Twilio call's failure in words; the code is logged with the client's id only.
+function twilioFailed(error: unknown, client: number, what: string): never {
+  const code = error instanceof ProviderError ? error.code : "UNEXPECTED";
+  console.error(`twilio: ${what}`, { code, clientId: client });
+  if (error instanceof ProviderError && inactiveCode(error.code) === "TWILIO_ACCOUNT_INACTIVE") throw fail(INACTIVE_WORDS);
+  throw fail(TWILIO_NO_ANSWER);
+}
+
+// The client's stored account and token; a client with none is told to connect first.
+async function storedTwilio(db: ScopedDb, client: number, connected = true): Promise<{ auth: TwilioAuth; serviceSid: string | null }> {
+  try {
+    return await twilioCredentials(db, { connected });
+  } catch (error) {
+    if (error instanceof ProviderError && error.code === "TWILIO_NOT_CONNECTED") throw fail(TWILIO_NOT_CONNECTED);
+    return twilioFailed(error, client, "read the connection");
+  }
+}
+
+const nextCheck = () => new Date(Date.now() + twilioAccountPoll.everyMs).toISOString();
+
+async function wakeHeld(db: ScopedDb, client: number) {
+  const woken = await db.rpc("engine_connection_restored", { p_provider: "twilio" });
+  if (woken.error) console.error("twilio: held runs not woken", { code: `DB_${woken.error.code}`, clientId: client }); // they go on when their hold ends
+}
+
+/**
+ * Connects the client's own upgraded Twilio account with its Account SID and Auth Token (EN28 1, 7): Twilio must accept the two values,
+ * the account must be upgraded and active. Then the token goes to Vault, the client gets its own Messaging Service in that account (the
+ * stored one when it still exists, else "Trifecta <client id>"; EN28 6), the account and service are saved, the connection is marked
+ * connected (audited by the connections trigger, with this member) and steps held for Twilio go on. Nothing is stored for a refusal.
+ */
+export async function connectTwilio(input: { client_id: number; account_sid: string; auth_token: string }): Promise<ActionResult<{ client_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId, db, client } = await twilioAdmin(twilioConnectSchema, input);
+    const { data: row, error } = await supabase.from("clients").select("agencies!clients_agency_id_fkey(is_demo)").eq("id", client).maybeSingle();
+    if (error) throw dbFailure(error, "check the client");
+    if (row?.agencies?.is_demo) throw fail(CODE_MESSAGES.EN004!);
+    let inbound: string;
+    try {
+      inbound = appUrl("/api/hooks/twilio/inbound");
+    } catch {
+      throw fail(TWILIO_NO_APP_URL);
+    }
+    const auth = { accountSid: data.account_sid, authToken: data.auth_token };
+    let account: { status: string; type: string };
+    try {
+      account = await readAccount(auth);
+    } catch (failure) {
+      if (failure instanceof ProviderError && failure.status === 401) throw fail(TWILIO_BAD_VALUES);
+      return twilioFailed(failure, client, "read the account");
+    }
+    if (account.type !== "Full") throw fail(TWILIO_TRIAL);
+    if (account.status !== "active") throw fail(`This Twilio account is ${["suspended", "closed"].includes(account.status) ? account.status : "not active"}. Fix it in Twilio first.`);
+
+    // the row with the secret's name first (a new one stays 'pending' until the end, and its delete removes the secret), then the token
+    const secretName = `conn_twilio_${client}`;
+    const named = await db.upsert("connections", { provider: "twilio", vault_secret_name: secretName }, { onConflict: "client_id,provider" });
+    if (named.error) throw dbFailure(named.error, "connect Twilio");
+    const stored = await db.rpc("connection_secret_store", { p_name: secretName, p_secret: auth.authToken });
+    if (stored.error) throw dbFailure(stored.error, "connect Twilio");
+
+    const before = await db.select("messaging_settings", "twilio_account_sid, messaging_service_sid").maybeSingle();
+    if (before.error) throw dbFailure(before.error, "connect Twilio");
+    const was = before.data as { twilio_account_sid: string | null; messaging_service_sid: string | null } | null;
+    const sameAccount = was?.twilio_account_sid === auth.accountSid;
+    let serviceSid: string;
+    try {
+      serviceSid = await ensureService(auth, client, sameAccount ? (was?.messaging_service_sid ?? null) : null, inbound);
+    } catch (failure) {
+      return twilioFailed(failure, client, "make the Messaging Service");
+    }
+    // another account than before: the old account's numbers and its A2P registration are not this one's
+    if (was?.twilio_account_sid && !sameAccount) {
+      const cleared = await db.delete("phone_numbers").eq("provider", "twilio");
+      if (cleared.error) throw dbFailure(cleared.error, "connect Twilio");
+      const reset = await db.update("messaging_settings", { a2p_status: "not_started" }).eq("a2p_provider", "twilio");
+      if (reset.error) throw dbFailure(reset.error, "connect Twilio");
+    }
+    const saved = await db.upsert("messaging_settings", { twilio_account_sid: auth.accountSid, messaging_service_sid: serviceSid }, { onConflict: "client_id" });
+    if (saved.error) throw dbFailure(saved.error, "connect Twilio");
+    const connected = await db
+      .update("connections", { status: "connected", account_ref: auth.accountSid, last_error_code: null, connected_by: userId, next_poll_at: nextCheck() })
+      .eq("provider", "twilio");
+    if (connected.error) throw dbFailure(connected.error, "connect Twilio");
+    await wakeHeld(db, client);
+    return { ok: true, data: { client_id: client } };
+  });
+}
+
+/** "Check again": reads the account with the stored token. Active: connected again, and held steps go on; else marked, in words. */
+export async function checkTwilio(input: { client_id: number }): Promise<ActionResult<{ client_id: number }>> {
+  return attempt(async () => {
+    const { db, client } = await twilioAdmin(twilioClient, input);
+    const { auth } = await storedTwilio(db, client, false);
+    let active: boolean;
+    try {
+      active = (await readAccount(auth)).status === "active";
+    } catch (failure) {
+      if (!(failure instanceof ProviderError && failure.status === 401)) return twilioFailed(failure, client, "read the account");
+      active = false;
+    }
+    if (!active) {
+      const marked = await db.update("connections", { status: "invalid", last_error_code: "TWILIO_ACCOUNT_INACTIVE" }).eq("provider", "twilio");
+      if (marked.error) throw dbFailure(marked.error, "check Twilio");
+      throw fail(INACTIVE_WORDS);
+    }
+    const restored = await db.update("connections", { status: "connected", last_error_code: null, next_poll_at: nextCheck() }).eq("provider", "twilio");
+    if (restored.error) throw dbFailure(restored.error, "check Twilio");
+    await wakeHeld(db, client);
+    return { ok: true, data: { client_id: client } };
+  });
+}
+
+/** The account's numbers: texting through Trifecta, used elsewhere, or not in use (EN113). */
+export async function listTwilioNumbers(input: { client_id: number }): Promise<ActionResult<{ numbers: TwilioNumber[] }>> {
+  return attempt(async () => {
+    const { db, client } = await twilioAdmin(twilioClient, input);
+    const { auth, serviceSid } = await storedTwilio(db, client);
+    try {
+      return { ok: true, data: { numbers: await listNumbers(auth, serviceSid) } };
+    } catch (failure) {
+      return twilioFailed(failure, client, "list the numbers");
+    }
+  });
+}
+
+const numberSid = z.string().regex(/^PN[0-9a-f]{32}$/, "Choose numbers from the list");
+const attachSchema = z.object({
+  client_id: clientId,
+  provider_refs: z.array(numberSid).min(1, "Tick at least one number").max(10, "Tick 10 numbers or fewer at a time").transform((refs) => [...new Set(refs)]),
+});
+
+/**
+ * Adds only the ticked numbers (1 to 10) to the client's Messaging Service, after the screen said what that does (EN28 5), and records
+ * them as the client's. A number another service holds stays where it is ("elsewhere", 21712); one already on ours counts as added.
+ */
+export async function attachTwilioNumbers(input: { client_id: number; provider_refs: string[] }): Promise<ActionResult<{ attached: string[]; elsewhere: string[] }>> {
+  return attempt(async () => {
+    const { data, db, client } = await twilioAdmin(attachSchema, input);
+    const { auth, serviceSid } = await storedTwilio(db, client);
+    if (!serviceSid) throw fail(TWILIO_NOT_CONNECTED);
+    const attached: string[] = [];
+    const elsewhere: string[] = [];
+    for (const ref of data.provider_refs) {
+      let e164: string;
+      let outcome: "attached" | "elsewhere";
+      try {
+        e164 = (await readNumber(auth, ref)).phone_number;
+        outcome = await attachNumber(auth, serviceSid, ref);
+      } catch (failure) {
+        if (failure instanceof ProviderError && failure.status === 404) throw fail("A ticked number is not in this Twilio account any more. Refresh the list.");
+        return twilioFailed(failure, client, "add a number");
+      }
+      if (outcome === "elsewhere") {
+        elsewhere.push(e164);
+        continue;
+      }
+      const mine = await db.select("phone_numbers", "id").eq("provider", "twilio").eq("provider_ref", ref).maybeSingle();
+      if (mine.error) throw dbFailure(mine.error, "save the number");
+      if (!mine.data) {
+        const added = await db.insert("phone_numbers", { provider: "twilio", e164, provider_ref: ref });
+        // another client of Trifecta on the same Twilio account holds it
+        if (added.error?.code === "23505") {
+          elsewhere.push(e164);
+          continue;
+        }
+        if (added.error) throw dbFailure(added.error, "save the number");
+      }
+      attached.push(e164);
+    }
+    return { ok: true, data: { attached, elsewhere } };
+  });
+}
+
+const findSchema = z.object({ client_id: clientId, area_code: z.string().trim().regex(/^[2-9][0-9]{2}$/, "Enter a 3-digit US area code, like 312") });
+
+/** The first available local number in that area code, with Twilio's monthly price for it (EN28 4, EN114). Buys nothing. */
+export async function findTwilioNumber(input: { client_id: number; area_code: string }): Promise<ActionResult<{ e164: string; name: string; monthly_price: string }>> {
+  return attempt(async () => {
+    const { data, db, client } = await twilioAdmin(findSchema, input);
+    const { auth } = await storedTwilio(db, client);
+    let found: Awaited<ReturnType<typeof findLocal>>;
+    let price: string | null = null;
+    try {
+      found = await findLocal(auth, data.area_code);
+      if (typeof found === "object") price = await localPrice(auth);
+    } catch (failure) {
+      return twilioFailed(failure, client, "find a number");
+    }
+    if (found === "none") throw fail(`Twilio has no number in area code ${data.area_code} right now. Try another area code.`);
+    if (found === "address") throw fail(`Twilio needs an address on file for the numbers in area code ${data.area_code}. Try another area code.`);
+    if (!price) throw fail(TWILIO_PRICE_UNREAD);
+    return { ok: true, data: { e164: found.e164, name: found.name, monthly_price: price } };
+  });
+}
+
+const buySchema = z.object({
+  client_id: clientId,
+  e164: z.string().regex(/^\+1[2-9][0-9]{9}$/, "Find a number first"),
+  monthly_price: z.string().regex(/^[0-9]{1,4}(\.[0-9]{1,4})?$/, "Find a number first"),
+});
+
+/**
+ * The explicit second click, "Buy this number for $<price> a month, billed by Twilio to your Twilio account": the price is read again and
+ * nothing is bought when it is not the one shown. The number is bought in the client's own account, recorded (audited, ids only) and added
+ * to its service. At most once: a lost answer is never retried, and the owner is told to look before trying again.
+ */
+export async function buyTwilioNumber(input: { client_id: number; e164: string; monthly_price: string }): Promise<ActionResult<{ e164: string }>> {
+  return attempt(async () => {
+    const { data, db, client, userId } = await twilioAdmin(buySchema, input);
+    const { auth, serviceSid } = await storedTwilio(db, client);
+    if (!serviceSid) throw fail(TWILIO_NOT_CONNECTED);
+    let price: string | null;
+    try {
+      price = await localPrice(auth);
+    } catch (failure) {
+      return twilioFailed(failure, client, "read the price");
+    }
+    if (!price) throw fail(TWILIO_PRICE_UNREAD);
+    if (price !== data.monthly_price) throw fail("The price changed: check it again");
+    let bought: { sid: string; phone_number: string };
+    try {
+      bought = await buyNumber(auth, data.e164);
+    } catch (failure) {
+      console.error("twilio: buy a number", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
+      if (failure instanceof ProviderError && failure.status !== null && failure.status >= 400 && failure.status < 500) {
+        throw fail(failure.status === 401 ? INACTIVE_WORDS : "Twilio did not sell this number. Find another one.");
+      }
+      if (failure instanceof ProviderError && !failure.reached) throw fail("Twilio did not answer, so nothing was bought. Try again.");
+      throw fail("Not sure it was bought: refresh the list before trying again");
+    }
+    const recorded = await db.rpc("twilio_number_bought", { p_e164: bought.phone_number, p_provider_ref: bought.sid, p_actor: userId });
+    if (recorded.error) throw dbFailure(recorded.error, "save the number");
+    try {
+      await attachNumber(auth, serviceSid, bought.sid);
+    } catch (failure) {
+      console.error("twilio: add a bought number", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
+      throw fail("The number was bought, but it could not be added for texting. Refresh the list and tick it.");
+    }
+    return { ok: true, data: { e164: bought.phone_number } };
+  });
+}
+
+// ---------------------------------------------------------------- Disconnect (Task 26's interface, built by Task 27: EN99)
+
+const DISCONNECTABLE: string[] = CONNECTOR_CARDS.filter((card) => card.afterDisconnect).map((card) => card.key);
+const disconnectSchema = z.object({ client_id: clientId, provider: z.string().refine((key) => DISCONNECTABLE.includes(key), "Choose a connection") });
+
+/**
+ * Disconnects a provider for the client (EN28 16): connection_disconnect (owners and admins, after MFA) deletes the connection, and with
+ * it the saved secret in the same transaction, and audits it with the provider only. The answer is the card's sentence on what to change
+ * at the provider. Task 26 adds Stripe's own deauthorize call before it.
+ */
+export async function disconnectProvider(input: { client_id: number; provider: string }): Promise<ActionResult<{ message: string }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(disconnectSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    const card = CONNECTOR_CARDS.find((c) => c.key === data.provider)!;
+    const { data: deleted, error } = await supabase.rpc("connection_disconnect", { p_client_id: data.client_id, p_provider: data.provider });
+    if (error) throw dbFailure(error, `disconnect ${card.label}`);
+    if (!deleted) throw fail(`${card.label} is not connected.`);
+    return { ok: true, data: { message: card.afterDisconnect! } };
+  });
 }
 
 // ---------------------------------------------------------------- agency alerts (Task 21)

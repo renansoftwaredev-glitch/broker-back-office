@@ -12,6 +12,8 @@
 import { appUrl } from "@/lib/app-url";
 import { emailSenderFor } from "@/lib/connectors/email";
 import { SCOPE_FAILURES } from "@/lib/connectors/google/spec";
+import { smsSenderFor } from "@/lib/connectors/sms";
+import { revokeTexts } from "@/lib/connectors/twilio/sms";
 import type { Json, Tables, TablesUpdate } from "@/lib/database.types";
 import { stripSensitive } from "@/lib/funding/sensitive";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
@@ -808,7 +810,7 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   const connection = connectionProviders([channel === "email" ? "email_provider" : "sms_provider"], ctx.client.settings)[0]!;
   // the sender handed in (tests), else the one the client's sending settings name (connectors/email.ts: Gmail, Task 21)
   const email = channel === "email" ? (ctx.providers.email ?? emailSenderFor(ctx.db, ctx.client.settings)) : null;
-  const sms = ctx.providers.sms;
+  const sms = channel === "sms" ? (ctx.providers.sms ?? smsSenderFor(ctx.db, ctx.client.settings)) : null; // Twilio (Task 27)
   if (!ctx.demo && (!provider || (channel === "email" ? !email : !sms))) return fail(ctx, node, spec, "CONNECTION_MISSING", {}, { channel });
   // the from-name and reply-to: the step's own, else the workflow's (Task 81). The from-name shows in the inbox, so it passes the copy
   // rules and the content gate with the subject and body (review M1); the address it sends from never changes (EN96).
@@ -876,6 +878,8 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
     else if (channel === "email") providerId = (await email!.send({ clientId: ctx.run.client_id, to, subject: out.subject ?? "", body, ...(headers && { headers }), ...sender })).providerId;
     else providerId = (await sms!.send({ clientId: ctx.run.client_id, to, body, messageId: begun.message_id! })).providerId;
   } catch (error) {
+    // the recipient opted out of texts at the carrier (Twilio's 21610, carry 15): the gate blocks texts to them from now on
+    if (channel === "sms" && error instanceof ProviderError && error.code === "TWILIO_21610") await revokeTexts(ctx.db, ctx.run.contact_id!);
     return providerFailed(ctx, node, spec, begun.step_run_id, connection, error, channel);
   }
   await finish(ctx, begun.step_run_id, "done", providerId, null, { node_id: nextNodeId(ctx.def, node.id) });
