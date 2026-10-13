@@ -789,3 +789,8 @@ Ruling: round 2 = throw only when the read started at a "more" cursor (since.mor
 Task 70: minor (deferred): a dateAdded with no timezone would be read as server-local (GHL documents none; the 4-min check skews little on a UTC server).
 Task 70: fix round 2 sent (resume implementer).
 Task 70: fix round 2 implementer DONE acb94e5 (throw only from a 'more' cursor; a plain overlap that fills the bound writes {at, more: true}; card shows the campaign step and the replies sentence; burst test with 3rd/4th polls red on 9ce3b49; ghl-sms int 19/19, GHL unit 244, unit 4445, typecheck/lint clean). Scoped re-review 2 (resume reviewer, 9ce3b49..acb94e5).
+Task 70: re-review 2 (opus; task-70-re-review-2.md): overlap regression and card order ADDRESSED; no new breakage.
+Task 70: fix round 2/5 (2 addressed, 0 open; commits 9ce3b49..acb94e5).
+Task 70: minor (deferred): ≥ 1,000 texts sharing one exact dateAdded instant leave a "more" cursor that throws on every poll (fix then: repeat that read once with a larger page limit); GHL's startDate inclusivity/format still [A] until the first real poll.
+Task 70: complete (commits 803498e..acb94e5, review clean after 2 fix rounds).
+Task 82: implementer dispatched (opus; brief, verify, carries 1–7, EN136).
