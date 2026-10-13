@@ -1814,6 +1814,11 @@ isOneToOne: false
 "client_closed_until":
 { Args: { "p_at": string,"p_client_id": number }; Returns: string
                            },
+"client_daily_digest":
+{ Args: { "p_client_id": number,"p_day": string }; Returns: {
+              "collected_cents": number,"deals_won": number,"new_leads": number,"tasks_due": number,"tasks_overdue": number,"won_cents": number
+            }[]
+                           },
 "client_delete":
 { Args: { "p_client_id": number,"p_name": string }; Returns: undefined
                            },
@@ -1856,6 +1861,9 @@ isOneToOne: false
                            },
 "connection_secret_store":
 { Args: { "p_client_id": number,"p_name": string,"p_secret": string }; Returns: string
+                           },
+"contact_mark_replied":
+{ Args: { "p_contact_id": number }; Returns: undefined
                            },
 "contacts_in_segment":
 { Args: { "p_client_id": number,"p_contact_id"?: number,"p_filter": Json }; Returns: {
