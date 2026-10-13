@@ -640,3 +640,4 @@ Task 22: complete (commits 9bf5f92..09dbb12, review clean after 3 fix rounds).
 Task 81: implementer dispatched (opus; brief, carries 1–5).
 Task 81: BASE 0c42d86.
 Task 23: brief extracted (task-23-brief.md); carries written (task-23-carries.md 1–8). Not a connector. Closes phase E2 (full gate).
+Task 81: implementer DONE_WITH_CONCERNS 4167bfc, 8028a86, 722579f (test:db 3749/65, unit 4242/160, int 223/27, workflows e2e 38/38, typecheck/lint/build clean, gen:types none, demo:reset; RED recorded for each). Deviations: wrapper engine_window_open_at(p_client_id, …); the window holds texts too (from-name/reply-to email only); drafts refuse a bad window; load.ts and test-run.test.ts touched; Task 74 e2e lookup tightened. Concerns: spring-forward gap start shifts an hour (Postgres zone conversion); sending address shown for Gmail only (Tasks 53, 58); e2e only no-sender case, integration email only. Task review dispatched (opus, 297283e..722579f).
