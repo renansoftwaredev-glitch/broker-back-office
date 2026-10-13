@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(32);
+select plan(35);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -178,6 +178,28 @@ select is(
 select is(
   (select has_schema_privilege('anon', 'private', 'usage') or has_schema_privilege('authenticated', 'private', 'usage')),
   false, 'private schema is closed to API roles');
+
+-- Documents & Contracts, several signers (engine Task 85a): the signer's new columns, a waiting signer has no link yet, and the new statuses
+select is(
+  (select array_agg(column_name::text order by column_name) from information_schema.columns
+   where table_schema = 'public' and table_name = 'signing_signers'
+     and column_name in ('role', 'contact_id', 'user_id', 'declined_reason', 'in_person_token_hash', 'in_person_expires_at', 'in_person_host', 'signature_document_id')),
+  array['contact_id', 'declined_reason', 'in_person_expires_at', 'in_person_host', 'in_person_token_hash', 'role', 'signature_document_id', 'user_id'],
+  'signing_signers has the columns of several signers, in-person signing and a kept drawing');
+select is(
+  (select string_agg(table_name || '.' || column_name || ':' || is_nullable, ',' order by table_name, column_name) from information_schema.columns
+   where table_schema = 'public' and ((table_name = 'signing_signers' and column_name in ('token_hash', 'expires_at'))
+                                      or (table_name = 'signing_requests' and column_name in ('voided_reason', 'expires_in_days')))),
+  'signing_requests.expires_in_days:NO,signing_requests.voided_reason:YES,signing_signers.expires_at:YES,signing_signers.token_hash:YES',
+  'a waiting signer has no link yet (null), and a request keeps its link length');
+select is(
+  (select string_agg(conname, ',' order by conname) from pg_constraint
+   where (conname = 'signing_signers_position_check' and pg_get_constraintdef(oid) like '%<= 10%')
+      or (conname = 'signing_signers_status_check' and pg_get_constraintdef(oid) like '%waiting%')
+      or (conname = 'signing_requests_status_check' and pg_get_constraintdef(oid) like '%partly_signed%')
+      or conname = 'signing_signers_client_id_request_id_position_key'),
+  'signing_requests_status_check,signing_signers_client_id_request_id_position_key,signing_signers_position_check,signing_signers_status_check',
+  'positions 1 to 10, one per request, and the new statuses');
 
 -- Grants work for identity columns (a throwaway policy lets the insert through; the real policies are tested in rls.test.sql)
 create policy tmp_all on locations for all to authenticated using (true) with check (true);

@@ -106,8 +106,9 @@ select ok(not exists (select 1 from public.signing_due_reminders(100) where sign
 select pg_temp.as((select m from fx));
 select public.signing_renew((select a from fx), (select request_id from signing_signers where id = pg_temp.signer()), now() + interval '30 days');
 reset role;
-update signing_events set at = at - interval '1 second' where signer_id = pg_temp.signer() and kind = 'sent';
-update messages set created_at = created_at - interval '2 seconds' where id = (select id from m1);
+-- (Task 85a: a held request email is tried again 15 minutes after the signer's latest link, so that link is 20 minutes old)
+update signing_events set at = at - interval '20 minutes' where signer_id = pg_temp.signer() and kind = 'sent';
+update messages set created_at = created_at - interval '21 minutes' where id = (select id from m1);
 select ok(exists (select 1 from public.signing_due_reminders(100) where signer_id = pg_temp.signer()), 'a manual Send again resumes reminders');
 
 -- a message a crash left sending for 15 minutes becomes unknown on the hourly sweep

@@ -47,6 +47,8 @@ begin
   reset role;
   perform public.signing_issue_token((select a from fx), s.id, sha256(convert_to('tok-' || p_n, 'UTF8')), now() + interval '30 days') from signing_signers s where s.request_id = v_request;
   update signing_requests set sent_at = now() - interval '4 days' where id = v_request;
+  -- Task 85a: reminders count from the signer's latest link (its sent event), so that is 4 days old too
+  update signing_events e set at = now() - interval '4 days' from signing_signers s where s.request_id = v_request and e.signer_id = s.id and e.kind = 'sent';
   return v_request;
 end $$;
 create function pg_temp.signer(p_n int) returns bigint language sql as $$
@@ -126,12 +128,14 @@ select ok(pg_temp.due(4), '... and one when it has longer');
 
 -- ---------------------------------------------------------------- M4, M5
 
-select public.signing_paper_requested((select a from fx), pg_temp.signer(5), null, null);
-select is((select link from notifications where engine_key = 'signing:' || (select request_id from signing_signers where id = pg_temp.signer(5)) || ':paper'),
-  '/clients/' || (select a from fx) || '/documents/' || (select request_id from signing_signers where id = pg_temp.signer(5)),
+-- (Task 85a: a paper request kills the link, so signer 5 is kept by id first)
+create temp table s5 as select id, request_id from signing_signers where id = pg_temp.signer(5);
+select public.signing_paper_requested((select a from fx), (select id from s5), null, null);
+select is((select link from notifications where engine_key = 'signing:' || (select request_id from s5) || ':paper'),
+  '/clients/' || (select a from fx) || '/documents/' || (select request_id from s5),
   'the alert opens the request page');
-select ok(public.signing_event_note((select a from fx), pg_temp.signer(5), 'tamper_detected', null, null, null, (select m from fx)), 'a tamper found by a member is noted');
-select is((select actor_user_id from audit_log where action = 'signing.tamper_detected' and object_id = (select request_id from signing_signers where id = pg_temp.signer(5))::text),
+select ok(public.signing_event_note((select a from fx), (select id from s5), 'tamper_detected', null, null, null, (select m from fx)), 'a tamper found by a member is noted');
+select is((select actor_user_id from audit_log where action = 'signing.tamper_detected' and object_id = (select request_id from s5)::text),
   (select m from fx), '... and audited with that member');
 
 -- ---------------------------------------------------------------- M1: signed documents counted in SQL

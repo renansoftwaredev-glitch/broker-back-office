@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(36);
+select plan(38);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -139,6 +139,9 @@ insert into signing_requests (client_id, contact_id, title, source, original_doc
 insert into signing_signers (client_id, request_id, email, token_hash, expires_at)
   select client_id, id, 'a@example.com', sha256(convert_to('access-sign-' || id, 'UTF8')), now() + interval '30 days' from signing_requests;
 insert into signing_events (client_id, signer_id, kind) select client_id, id, 'sent' from signing_signers;
+-- Task 85a: each request has a second signer, waiting for its turn (no link yet)
+insert into signing_signers (client_id, request_id, position, role, email, status)
+  select client_id, id, 2, 'Countersigner', 'b@example.com', 'waiting' from signing_requests;
 -- appointments (Task 22): one per contact, members write them like tasks
 insert into appointments (client_id, contact_id, title, starts_at, ends_at) select client_id, id, 'Visit', now() + interval '1 day', now() + interval '25 hours' from contacts;
 -- webhooks in (Task 11): an inbound endpoint per client
@@ -378,6 +381,17 @@ select throws_ok(
 select lives_ok(
   $$update opportunities set value_cents = 100000000000 where client_id = (select a from fx)$$,
   'a deal value of exactly $1,000,000,000.00 passes');
+
+-- Task 85a: a two-signer request is read whole by members who reach its client, and by no one else
+select pg_temp.as((select sa from fx), 'aal2');
+select is(array[(select count(*) from signing_signers where client_id = (select a from fx)) - 2 * (select count(*) from signing_requests where client_id = (select a from fx)),
+                (select count(*) from signing_signers where client_id in ((select b from fx), (select c from fx)))],
+  array[0::bigint, 0], 'staff assigned to A read both signers of each of A''s requests, and none of B''s or C''s');
+select pg_temp.as((select m2 from fx), 'aal2');
+select is(array[(select count(*) from signing_signers where client_id in ((select a from fx), (select b from fx))),
+                (select count(*) from signing_signers where client_id = (select c from fx)) - 2 * (select count(*) from signing_requests where client_id = (select c from fx))],
+  array[0::bigint, 0], 'agency 2''s owner reads both signers of C''s requests, and none of agency 1''s');
+reset role;
 
 select * from finish();
 rollback;

@@ -181,23 +181,23 @@ select is((select array_agg(has_table_privilege('service_role', t, 'DELETE') ord
 select is(
   (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
    from unnest(array['public.signing_viewed(bigint, bigint, text, text)', 'public.signing_consent(bigint, bigint, int, bytea, text, text)',
-                     'public.signing_document_begin(bigint, bigint, int, bytea, text)',
-                     'public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text, timestamptz)',
+                     'public.signing_document_begin(bigint, bigint, int, bytea, text, text)',
+                     'public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text, timestamptz, bigint, bytea)',
                      'public.signing_paper_requested(bigint, bigint, text, text)', 'public.signing_document_key(bigint, bigint, uuid)',
-                     'public.signing_message_begin(bigint, bigint, text, text, text)', 'public.signing_message_finish(bigint, bigint, text, text)',
+                     'public.signing_message_begin(bigint, bigint, text, text, text)', 'public.signing_message_finish(bigint, bigint, text, text, boolean)',
                      'public.signing_due_reminders(int)', 'public.signing_event_note(bigint, bigint, text, text, text, text, uuid)',
                      'public.signing_issue_token(bigint, bigint, bytea, timestamptz)']) f,
         unnest(array['anon', 'authenticated']) r),
   array_fill(false, array[22]), 'service functions are refused to anon and authenticated');
 select is(
   (select array_agg(has_function_privilege('service_role', f, 'execute') order by f)
-   from unnest(array['public.signing_viewed(bigint, bigint, text, text)', 'public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text, timestamptz)',
+   from unnest(array['public.signing_viewed(bigint, bigint, text, text)', 'public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text, timestamptz, bigint, bytea)',
                      'public.signing_due_reminders(int)', 'public.signing_event_note(bigint, bigint, text, text, text, text, uuid)',
                      'public.signing_issue_token(bigint, bigint, bytea, timestamptz)']) f),
   array[true, true, true, true, true], '... and granted to the service role');
 select is(
   (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
-   from unnest(array['public.signing_create(bigint, bigint, bigint, text, text, bigint, bytea, int, timestamptz, int, boolean)',
+   from unnest(array['public.signing_create(bigint, bigint, bigint, text, text, bigint, bytea, int, timestamptz, int, boolean, jsonb)',
                      'public.signing_renew(bigint, bigint, timestamptz)']) f,
         unnest(array['anon', 'authenticated']) r),
   array[false, true, false, true], 'members send and renew; anon does not');
@@ -226,7 +226,7 @@ reset role;
 select is((select s.status || '|' || r.status from signing_signers s join signing_requests r on r.id = s.request_id where s.id = pg_temp.signer(1)),
   'consented|viewed', 'a consented signer shows the request as viewed');
 set local role service_role;
-select lives_ok($$select public.signing_complete((select a from fx), pg_temp.signer(1), 'drawn', 'Ann Lee', (select id from copy1), sha256('signed'::bytea), '203.0.113.9', 'Browser', date_trunc('second', now()))$$,
+select lives_ok($$select public.signing_complete((select a from fx), pg_temp.signer(1), 'typed', 'Ann Lee', (select id from copy1), sha256('signed'::bytea), '203.0.113.9', 'Browser', date_trunc('second', now()))$$,
   'a consented signer signs');
 select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer(1), 'typed', 'Ann Lee', (select id from copy1), sha256('signed'::bytea), '203.0.113.9', 'Browser', date_trunc('second', now()))$$,
   'SG005', null, 'two signing_complete calls for one signer: the second gets SG005');
@@ -235,7 +235,7 @@ select is((select s.signed_name || '|' || s.method || '|' || (s.signed_at is not
                   || '|' || d.status || '|' || (r.signed_sha256 = sha256('signed'::bytea))
            from signing_signers s join signing_requests r on r.id = s.request_id join vault_documents d on d.id = r.signed_document_id
            where s.id = pg_temp.signer(1)),
-  'Ann Lee|drawn|true|signed|true|stored|true', 'signing keeps the signer''s name, method and time, and stores the signed copy');
+  'Ann Lee|typed|true|signed|true|stored|true', 'signing keeps the signer''s name, method and time, and stores the signed copy');
 select is((select signed_at from signing_signers where id = pg_temp.signer(1)), date_trunc('second', now()),
   'the signer keeps the time the signed copy prints (review M4)');
 select ok((select expires_at between now() + interval '89 days 23 hours' and now() + interval '90 days 1 hour' from signing_signers where id = pg_temp.signer(1)),
@@ -299,6 +299,8 @@ delete from client_closed_days;
 -- ---------------------------------------------------------------- reminders
 
 update signing_requests set sent_at = now() - interval '4 days' where id in (pg_temp.request(3), pg_temp.request(5), pg_temp.request(6), pg_temp.request(7));
+-- (Task 85a: reminders count from the signer's latest link, its sent event)
+update signing_events set at = at - interval '4 days' where kind = 'sent' and signer_id in (pg_temp.signer(3), pg_temp.signer(5), pg_temp.signer(6), pg_temp.signer(7));
 update signing_signers set expires_at = now() + interval '1 day' where id = pg_temp.signer(5);
 update signing_requests set remind_every_days = 0 where id = pg_temp.request(4);
 -- review I4: a request email whose outcome was lost (a timeout after the provider took it) stays unknown and is never due again
@@ -326,12 +328,14 @@ select ok((select last_reminded_at > now() - interval '1 minute' from signing_si
 
 -- ---------------------------------------------------------------- paper, send again
 
-select public.signing_paper_requested((select a from fx), pg_temp.signer(6), null, null);
+-- (Task 85a: a paper request kills the link, so signer 6 is kept by id first)
+create temp table s6 as select pg_temp.signer(6) as id;
+select public.signing_paper_requested((select a from fx), (select id from s6), null, null);
 select is((select s.status || '|' || r.status || '|' || (select count(*) from notifications n where n.engine_key = 'signing:' || r.id || ':paper')
-           from signing_signers s join signing_requests r on r.id = s.request_id where s.id = pg_temp.signer(6)),
+           from signing_signers s join signing_requests r on r.id = s.request_id where s.id = (select id from s6)),
   'paper_requested|paper_requested|1', 'asking for paper stops the link and alerts the sender');
-update signing_signers set last_reminded_at = null where id = pg_temp.signer(6);
-select ok(not exists (select 1 from public.signing_due_reminders(100) where signer_id = pg_temp.signer(6)), '... and stops reminders');
+update signing_signers set last_reminded_at = null where id = (select id from s6);
+select ok(not exists (select 1 from public.signing_due_reminders(100) where signer_id = (select id from s6)), '... and stops reminders');
 
 select public.signing_consent((select a from fx), pg_temp.signer(7), 1, sha256('disclosure'::bytea), null, null);
 update contacts set email = 'ann.new@example.com' where id = (select ann from fx);
