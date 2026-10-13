@@ -963,3 +963,4 @@ Ruling EN159: fix round 1 = I1, I2 (counter table per reviewer; renumber local r
 Task 24: fix round 1 dispatched (resume implementer).
 GHL study (REA) batch 4: estimates (layout, list, dashboard) and recurring invoice schedules captured; the invoice list call already carries the full invoice object (items, discount, late fees, schedule). Editor and templates screens did not open from a scripted click (not captured).
 Task 24: fix round 1 DONE 703ccea (migration 20261013233401_payments_fixes). test:db 4472/84, unit 4623/181, int 406/42, typecheck/lint/build clean, gen:types none, e2e payments+contacts 10/10 (full suite not re-run; only a comment changed in users.ts), demo:reset. Scoped re-review (resume reviewer, 42a940c..703ccea).
+GHL study (REA) batch 5: sub-account billing (SaaS plans, usage limits, cancellation and downgrade settings, resold products, payment methods) for Task 25 context. Task 25 brief generated; verify-first (Stripe docs) dispatched.
