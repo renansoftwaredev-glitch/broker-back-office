@@ -2143,7 +2143,10 @@ isOneToOne: false
             }[]
                            },
 "document_link_create":
-{ Args: { "p_client_id": number,"p_contact_id": number,"p_due_at": string,"p_expires_at": string,"p_items": Json,"p_opportunity_id": number,"p_token_hash": string }; Returns: number
+{ Args: { "p_client_id": number,"p_contact_id": number,"p_due_at": string,"p_expires_at": string,"p_items": Json,"p_opportunity_id": number }; Returns: number
+                           },
+"document_link_issue_token":
+{ Args: { "p_client_id": number,"p_expires_at": string,"p_link_id": number,"p_token_hash": string }; Returns: undefined
                            },
 "document_request_review":
 { Args: { "p_reason": string,"p_request_id": number,"p_status": string }; Returns: undefined
@@ -2407,7 +2410,7 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_provider": string,"p_scopes": (string)[] }; Returns: string
                            },
 "offer_publish":
-{ Args: { "p_disclosure_document_id": number,"p_expires_at"?: string,"p_no_disclosure_reason": string,"p_offer_id": number,"p_token_hash"?: string }; Returns: boolean
+{ Args: { "p_disclosure_document_id": number,"p_expires_at"?: string,"p_no_disclosure_reason": string,"p_offer_id": number }; Returns: number
                            },
 "package_check":
 { Args: { "p_issuer"?: string,"p_lender_id": number,"p_opportunity_id": number,"p_product": string }; Returns: Json
@@ -2509,7 +2512,7 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_phone": string,"p_source": string }; Returns: boolean
                            },
 "stip_ask_client":
-{ Args: { "p_due_at": string,"p_expires_at": string,"p_stip_id": number,"p_token_hash": string }; Returns: boolean
+{ Args: { "p_due_at": string,"p_expires_at": string,"p_stip_id": number }; Returns: number
                            },
 "submission_mark_sent":
 { Args: { "p_document_ids": (number)[],"p_field_keys": (string)[],"p_submission_id": number }; Returns: undefined

@@ -523,15 +523,14 @@ async function seedFunding(db: Db, owner: DemoUser, agencyId: number, plan: Demo
   const named = { lender_ids: [lenderId], lender_names: [lender.name] }; // FR28: the lender by the name the client reads
 
   // Staff make the link (createDocumentLink): the bank statements and the five authorizations, each naming the lender
-  const { hash } = newLinkToken(); // the token itself is dropped here
   const now = Date.now();
+  const expiresAt = new Date(now + LINK_EXPIRY_DAYS * DAY_MS).toISOString();
   const linkId = must(
     await owner.session.rpc("document_link_create", {
       p_client_id: clientId,
       p_contact_id: contactId,
       p_opportunity_id: dealId,
-      p_token_hash: hash,
-      p_expires_at: new Date(now + LINK_EXPIRY_DAYS * DAY_MS).toISOString(),
+      p_expires_at: expiresAt,
       p_due_at: new Date(now + DOCS_REMINDER_DAYS * DAY_MS).toISOString(),
       p_items: [
         ...f.funded.documents.map((d) => ({ kind: "document", title: d.title, class: d.class })),
@@ -544,6 +543,9 @@ async function seedFunding(db: Db, owner: DemoUser, agencyId: number, plan: Demo
     }),
     "make the document link",
   );
+  // the server issues its token (EN153, as issueDocumentLink does); the token itself is dropped here
+  const { hash } = newLinkToken();
+  done(await db.rpc("document_link_issue_token", { p_client_id: clientId, p_link_id: linkId, p_token_hash: hash, p_expires_at: expiresAt }), "issue the link's token");
   const requests = must(await db.from("document_requests").select("id, kind").eq("link_id", linkId).order("position"), "read the link's requests");
 
   // The client, on the link (the /d/ routes' calls): each authorization ticked, the statements uploaded and sealed under their row

@@ -5,9 +5,9 @@ import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import type { Database } from "@/lib/database.types";
-import { newLinkToken } from "@/lib/proposals/token";
+import { newLinkToken, tokenHash } from "@/lib/proposals/token";
 import { scopedDb } from "@/lib/sync/scoped-db";
-import { linkView, resolveDocumentLink } from "@/lib/vault/link";
+import { issueDocumentLink, linkView, resolveDocumentLink } from "@/lib/vault/link";
 import { Fixture, localAdmin, ok, removeUser, signedInMember } from "./db";
 
 const admin = localAdmin();
@@ -74,13 +74,12 @@ test("offers published at once on a deal with no open link make one link, and ev
         p_offer_id: offer.id,
         p_disclosure_document_id: null as unknown as number,
         p_no_disclosure_reason: "small_provider",
-        p_token_hash: newLinkToken().hash,
         p_expires_at: expires(),
       }),
     ),
   );
   expect(results.map((r) => r.error)).toEqual(offers.map(() => null));
-  expect(results.filter((r) => r.data === true)).toHaveLength(1); // exactly one call made the link
+  expect(results.filter((r) => r.data !== null)).toHaveLength(1); // exactly one call made the link (and got its id)
   const links = await openLinks(id);
   expect(links).toHaveLength(1);
   const requests = ok(await admin.from("document_requests").select("link_id, kind").eq("client_id", clientId).eq("kind", "offer").in("offer_id", offers.map((o) => o.id)), "read the requests");
@@ -97,9 +96,9 @@ test("stips asked at once on a deal with no open link make one link, with one re
     "record the stips",
   );
   const due = expires();
-  const results = await Promise.all(stips.map((stip) => owner.rpc("stip_ask_client", { p_stip_id: stip.id, p_token_hash: newLinkToken().hash, p_expires_at: expires(), p_due_at: due })));
+  const results = await Promise.all(stips.map((stip) => owner.rpc("stip_ask_client", { p_stip_id: stip.id, p_expires_at: expires(), p_due_at: due })));
   expect(results.map((r) => r.error)).toEqual(stips.map(() => null));
-  expect(results.filter((r) => r.data === true)).toHaveLength(1);
+  expect(results.filter((r) => r.data !== null)).toHaveLength(1);
   const links = await openLinks(id);
   expect(links).toHaveLength(1);
   const link = ok(await admin.from("document_links").select("reminder_task_id").eq("id", links[0]!.id).single(), "read the link");
@@ -115,15 +114,15 @@ test("a link shows and chooses no offer once its deal belongs to another contact
     await admin.from("offers").insert({ client_id: clientId, submission_id: submission, opportunity_id: id, amount_cents: 2_000_000 }).select("id").single(),
     "record the offer",
   );
-  const { token, hash } = newLinkToken();
   const published = await owner.rpc("offer_publish", {
     p_offer_id: offer.id,
     p_disclosure_document_id: null as unknown as number,
     p_no_disclosure_reason: "small_provider",
-    p_token_hash: hash,
     p_expires_at: expires(),
   });
   expect(published.error).toBeNull();
+  const token = (await issueDocumentLink(scopedDb(admin, clientId), published.data!, expires())).slice(3); // the server issues it (EN153)
+  const hash = tokenHash(token);
   const link = (await resolveDocumentLink(admin, token))!;
   expect((await linkView(scopedDb(admin, clientId), link)).offers.map((o) => o.id)).toEqual([offer.id]);
 
@@ -146,15 +145,15 @@ test("without the lender hub the link lists no offer and refuses the choice; the
     await admin.from("offers").insert({ client_id: clientId, submission_id: submission, opportunity_id: id, amount_cents: 3_000_000 }).select("id").single(),
     "record the offer",
   );
-  const { token, hash } = newLinkToken();
   const published = await owner.rpc("offer_publish", {
     p_offer_id: offer.id,
     p_disclosure_document_id: null as unknown as number,
     p_no_disclosure_reason: "small_provider",
-    p_token_hash: hash,
     p_expires_at: expires(),
   });
   expect(published.error).toBeNull();
+  const token = (await issueDocumentLink(scopedDb(admin, clientId), published.data!, expires())).slice(3); // the server issues it (EN153)
+  const hash = tokenHash(token);
   const link = (await resolveDocumentLink(admin, token))!;
   const plan = async (row: { plan_key: "starter" | null; addons: string[]; internal: boolean }) =>
     ok(await admin.from("client_plans").upsert({ client_id: clientId, ...row }, { onConflict: "client_id" }).select("client_id"), "change the plan");
@@ -173,4 +172,44 @@ test("without the lender hub the link lists no offer and refuses the choice; the
   expect(await listed()).toEqual([offer.id]);
   expect((await choose()).error).toBeNull();
   expect(ok(await admin.from("offers").select("client_choice").eq("id", offer.id).single(), "read the offer").client_choice).toBe("accepted");
+});
+
+// Task 84c (Ruling EN153): only the server issues a link's token. A member makes each kind of link with their own session, as the app does;
+// no hash the member chooses is ever stored (through any function or the table), and the link resolves only once the service role issued it.
+test("a document, offer or stip link resolves only with the token the server issued, never with one the member chose", async () => {
+  const forOffer = await deal("Dana");
+  const forStip = await deal("Drew");
+  const offer = ok(
+    await admin.from("offers").insert({ client_id: clientId, submission_id: forOffer.submission, opportunity_id: forOffer.id, amount_cents: 1_500_000 }).select("id").single(),
+    "record the offer",
+  );
+  const stip = ok(await admin.from("submission_stips").insert({ client_id: clientId, submission_id: forStip.submission, title: "Voided check" }).select("id").single(), "record the stip");
+  const contact = ok(await admin.from("opportunities").select("contact_id").eq("id", forOffer.id).single(), "read the contact").contact_id!;
+  const made = [
+    await owner.rpc("document_link_create", {
+      p_client_id: clientId,
+      p_contact_id: contact,
+      p_opportunity_id: null as unknown as number,
+      p_expires_at: expires(),
+      p_items: [{ kind: "document", title: "Bank statements", class: "bank_statement" }],
+      p_due_at: expires(),
+    }),
+    await owner.rpc("offer_publish", { p_offer_id: offer.id, p_disclosure_document_id: null as unknown as number, p_no_disclosure_reason: "small_provider", p_expires_at: expires() }),
+    await owner.rpc("stip_ask_client", { p_stip_id: stip.id, p_expires_at: expires(), p_due_at: expires() }),
+  ];
+  expect(made.map((r) => r.error)).toEqual([null, null, null]);
+  for (const { data } of made) {
+    const linkId = data as number;
+    expect(typeof linkId).toBe("number");
+    const mine = newLinkToken();
+    const issued = await owner.rpc("document_link_issue_token" as never, { p_client_id: clientId, p_link_id: linkId, p_token_hash: mine.hash, p_expires_at: expires() } as never);
+    expect(issued.error?.code).toBe("42501");
+    const written = await owner.from("document_links").update({ token_hash: mine.hash }).eq("id", linkId).select("id");
+    expect(written.error?.code).toBe("42501");
+    expect(await resolveDocumentLink(admin, mine.token)).toBeNull();
+
+    const path = await issueDocumentLink(scopedDb(admin, clientId), linkId, expires());
+    expect(path).toMatch(/^\/d\/[A-Za-z0-9_-]{43}$/);
+    expect((await resolveDocumentLink(admin, path.slice(3)))?.linkId).toBe(linkId);
+  }
 });

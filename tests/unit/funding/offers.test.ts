@@ -52,6 +52,7 @@ const MCA: OfferFigures = {
 beforeEach(() => {
   fake.reset();
   vi.restoreAllMocks();
+  admin.client = fake.client(); // the actions issue a new link's token with the service role (Task 84c); the route tests set their own
 });
 
 // ---------------------------------------------------------------- the figures (pure)
@@ -263,25 +264,29 @@ describe("askClientForStip", () => {
   test("on the newest open link: no new link, and the stip message is queued for the deal", async () => {
     fake.ok("submission_stips.select", stip());
     funding();
-    fake.ok("rpc.stip_ask_client", false);
+    fake.ok("rpc.stip_ask_client", null);
     expect(await askClientForStip({ stip_id: 5 })).toEqual({ ok: true, data: { link: null, unsent: null } });
     const { payload } = fake.one("rpc.stip_ask_client") as { payload: Record<string, unknown> };
-    expect(payload).toMatchObject({ p_stip_id: 5, p_token_hash: expect.stringMatching(/^\\x[0-9a-f]{64}$/) });
+    expect(payload).toMatchObject({ p_stip_id: 5 });
+    expect(payload).not.toHaveProperty("p_token_hash"); // EN153: the member's session never names a token
     expect(Date.parse(String(payload.p_expires_at)) - Date.now()).toBeGreaterThan(13 * 86_400_000);
+    expect(fake.all("rpc.document_link_issue_token")).toEqual([]);
     expect(fake.one("tasks.insert").payload).toMatchObject({
       client_id: 7, contact_id: 11, opportunity_id: 21, assignee_user_id: "owner-1", title: "Send the client: Trifecta Funding needs one more item: Voided check",
     });
   });
 
-  test("FC44: with no open link a new one is made, and its path is returned this once; its token is the hash sent", async () => {
+  test("FC44: with no open link a new one is made, and its path is returned this once; the server issues its token (EN153)", async () => {
     fake.ok("submission_stips.select", stip());
     funding();
-    fake.ok("rpc.stip_ask_client", true);
+    fake.ok("rpc.stip_ask_client", 77);
     const result = await askClientForStip({ stip_id: 5 });
     if (!result.ok || !result.data.link) throw new Error("expected a new link");
     const token = result.data.link.replace(/^\/d\//, "");
     expect(isLinkToken(token)).toBe(true);
-    expect((fake.one("rpc.stip_ask_client").payload as Record<string, unknown>).p_token_hash).toBe(tokenHash(token));
+    const asked = fake.one("rpc.stip_ask_client").payload as Record<string, unknown>;
+    expect(asked).not.toHaveProperty("p_token_hash");
+    expect(fake.one("rpc.document_link_issue_token").payload).toEqual({ p_client_id: 7, p_link_id: 77, p_token_hash: tokenHash(token), p_expires_at: asked.p_expires_at });
     expect(JSON.stringify(fake.calls)).not.toContain(token);
   });
 
@@ -296,11 +301,11 @@ describe("askClientForStip", () => {
     expect(await askClientForStip({ stip_id: 5 })).toEqual({ ok: false, error: "Could not ask the client. Reload the page and try again." });
 
     vi.spyOn(console, "error").mockImplementation(() => {});
-    fake.ok("rpc.stip_ask_client", true);
+    fake.ok("rpc.stip_ask_client", 77);
     fake.fail("tasks.insert", failure("XX000"));
     const kept = await askClientForStip({ stip_id: 5 });
     expect(kept).toMatchObject({ ok: true, data: { link: expect.stringMatching(/^\/d\//), unsent: OFFER_WORDS.unsent } });
-    fake.ok("rpc.stip_ask_client", false);
+    fake.ok("rpc.stip_ask_client", null);
     expect(await askClientForStip({ stip_id: 5 })).toEqual({ ok: false, error: OFFER_WORDS.unsent });
   });
 });
@@ -362,25 +367,29 @@ describe("offers", () => {
   test("publishOffer: published onto the newest open link (none made) or a new one shown once (carry 3), then the offer message is queued", async () => {
     fake.ok("offers.select", offerRow());
     funding();
-    fake.ok("rpc.offer_publish", false);
+    fake.ok("rpc.offer_publish", null);
     expect(await publishOffer({ offer_id: 9, disclosure_document_id: 31, no_disclosure_reason: null })).toEqual({ ok: true, data: { link: null, unsent: null } });
     expect(fake.one("rpc.offer_publish").payload).toMatchObject({ p_offer_id: 9, p_disclosure_document_id: 31, p_no_disclosure_reason: null });
+    expect(fake.one("rpc.offer_publish").payload).not.toHaveProperty("p_token_hash");
+    expect(fake.all("rpc.document_link_issue_token")).toEqual([]);
     expect(fake.one("tasks.insert").payload).toMatchObject({ client_id: 7, contact_id: 11, opportunity_id: 21, assignee_user_id: "user-1", title: "Send the client: Your offer is ready to review" });
 
     fake.reset();
     fake.ok("offers.select", offerRow());
     funding();
-    fake.ok("rpc.offer_publish", true);
+    fake.ok("rpc.offer_publish", 78);
     const made = await publishOffer({ offer_id: 9, disclosure_document_id: null, no_disclosure_reason: "small_provider" });
     if (!made.ok || !made.data.link) throw new Error("expected a new link");
-    expect((fake.one("rpc.offer_publish").payload as Record<string, unknown>).p_token_hash).toBe(tokenHash(made.data.link.slice(3)));
+    const published = fake.one("rpc.offer_publish").payload as Record<string, unknown>;
+    expect(published).not.toHaveProperty("p_token_hash");
+    expect(fake.one("rpc.document_link_issue_token").payload).toEqual({ p_client_id: 7, p_link_id: 78, p_token_hash: tokenHash(made.data.link.slice(3)), p_expires_at: published.p_expires_at });
   });
 
   test("carry 9: a failed message task leaves the offer published and says so in plain words", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     fake.ok("offers.select", offerRow());
     funding();
-    fake.ok("rpc.offer_publish", false);
+    fake.ok("rpc.offer_publish", null);
     fake.fail("tasks.insert", failure("XX000"));
     expect(await publishOffer({ offer_id: 9, disclosure_document_id: 31, no_disclosure_reason: null })).toEqual({ ok: false, error: OFFER_WORDS.unsent });
     expect(OFFER_WORDS.unsent).toMatch(/^It is on the client's link, but the task to send them the message was not added/); // the offer stays published

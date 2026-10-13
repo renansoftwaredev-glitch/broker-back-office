@@ -106,9 +106,23 @@ create function pg_temp.requests(p_token text) returns text language sql as $$
   where l.token_hash = sha256(convert_to(p_token, 'UTF8'))
 $$;
 
+-- Task 84c (Ruling EN153): the app's two steps for a link. The member makes it (document_link_create, every check; its hash is one nobody
+-- holds), then the server issues the token's hash (document_link_issue_token, the service role). The tests name a link by that token.
+create function pg_temp.link_create(p_client bigint, p_contact bigint, p_deal bigint, p_hash bytea, p_expires timestamptz, p_items jsonb,
+                                    p_due timestamptz) returns bigint language plpgsql as $$
+declare
+  v_role text := current_setting('role');
+  v_link bigint := public.document_link_create(p_client, p_contact, p_deal, p_expires, p_items, p_due);
+begin
+  perform set_config('role', 'service_role', true);
+  perform public.document_link_issue_token(p_client, v_link, p_hash, p_expires);
+  perform set_config('role', v_role, true);
+  return v_link;
+end $$;
+
 -- fix round 2: a document_link_create call whose one authorization item has this kind and scope; a member insert setting one column
 create function pg_temp.bad_scope(p_kind text, p_scope jsonb) returns text language sql as $f$
-  select format($q$select document_link_create(a, ca, deal, sha256(%L::bytea), now() + interval '14 days', %L, null) from fx$q$,
+  select format($q$select pg_temp.link_create(a, ca, deal, sha256(%L::bytea), now() + interval '14 days', %L, null) from fx$q$,
                 'bad-' || md5(p_kind || p_scope::text), jsonb_build_array(jsonb_build_object('kind', 'authorization', 'authorization_kind', p_kind, 'scope', p_scope)))
 $f$;
 create function pg_temp.member_insert(p_column text, p_value text) returns text language sql as $f$
@@ -131,7 +145,7 @@ reset role;
 -- ---------------------------------------------------------------- staff S (MFA done) make links
 do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
 
-select isnt_empty($$select document_link_create(a, ca, deal, sha256('tok'::bytea), now() + interval '14 days',
+select isnt_empty($$select pg_temp.link_create(a, ca, deal, sha256('tok'::bytea), now() + interval '14 days',
   '[{"kind":"document","title":"Bank statements","class":"bank_statement"},{"kind":"authorization","authorization_kind":"data_sharing","scope":{"lender_classes":["Banks"]}}]',
   now() + interval '2 days') from fx$$, 'staff create a link');
 select is((select title from tasks order by id desc limit 1), 'Documents still missing: 1 of 1', 'creating a link adds the reminder task');
@@ -146,7 +160,7 @@ select is((select r.text_id from document_requests r join document_links l on l.
 select is((select row(l.client_id = fx.a, l.contact_id = fx.ca, l.opportunity_id = fx.deal, l.uploads, l.revoked_at, l.created_by)::text
            from document_links l, fx where l.token_hash = sha256('tok'::bytea)),
   '(t,t,t,0,,44444444-4444-4444-4444-444444444444)', 'the link is on the client, contact and deal, made by the caller, with no upload yet');
-select lives_ok($$select document_link_create(a, ca, deal, sha256('tok2'::bytea), now() + interval '14 days',
+select lives_ok($$select pg_temp.link_create(a, ca, deal, sha256('tok2'::bytea), now() + interval '14 days',
   '[{"kind":"authorization","authorization_kind":"texts"},{"kind":"document","title":"Photo ID","class":"identity"},
     {"kind":"authorization","authorization_kind":"application","scope":{"issuer":"First Bank","attested":{"monthly_revenue_stated":5000000}}},
     {"kind":"authorization","authorization_kind":"data_sharing","scope":{"lender_classes":["Banks"]}},{"kind":"document","title":" Tax return ","class":"tax_return"}]',
@@ -156,80 +170,80 @@ select is(pg_temp.requests('tok2'),
   || '4:authorization:application:Application:needed,5:authorization:texts:Texts:needed',
   'documents keep their order, then authorizations follow in the AUTH_KINDS order');
 select is((select title from tasks order by id desc limit 1), 'Documents still missing: 2 of 2', 'the reminder counts the documents only');
-select lives_ok($$select document_link_create(a, ca, null, sha256('tok3'::bytea), now() + interval '14 days',
+select lives_ok($$select pg_temp.link_create(a, ca, null, sha256('tok3'::bytea), now() + interval '14 days',
   '[{"kind":"document","title":"Voided check","class":"business_document"}]', null) from fx$$, 'a link need not be on a deal');
-select lives_ok($$select document_link_create(a, ca, null, sha256('tok50'::bytea), now() + interval '14 days',
+select lives_ok($$select pg_temp.link_create(a, ca, null, sha256('tok50'::bytea), now() + interval '14 days',
   (select jsonb_agg(jsonb_build_object('kind', 'document', 'title', 'Page ' || n, 'class', 'business_document')) from generate_series(1, 50) n), null) from fx$$,
   'a link asks for up to 50 items (LINK_MAX_ITEMS)');
 
 -- refusals
-select throws_ok($$select document_link_create(a, ca, deal, sha256('x1'::bytea), now() + interval '14 days',
+select throws_ok($$select pg_temp.link_create(a, ca, deal, sha256('x1'::bytea), now() + interval '14 days',
   '[{"kind":"authorization","authorization_kind":"fee_terms"}]', now()) from fx$$,
   '22023', null, 'an authorization with no published text cannot be requested');
-select throws_ok($$select document_link_create(a, ca, null, sha256('x2'::bytea), now() + interval '14 days',
+select throws_ok($$select pg_temp.link_create(a, ca, null, sha256('x2'::bytea), now() + interval '14 days',
   (select jsonb_agg(jsonb_build_object('kind', 'document', 'title', 'Page ' || n, 'class', 'business_document')) from generate_series(1, 51) n), null) from fx$$,
   '22023', null, 'a link asks for at most 50 items');
-select throws_ok($$select document_link_create(a, ca, null, sha256('x3'::bytea), now() + interval '14 days', '[]', null) from fx$$,
+select throws_ok($$select pg_temp.link_create(a, ca, null, sha256('x3'::bytea), now() + interval '14 days', '[]', null) from fx$$,
   '22023', null, 'a link asks for at least one item');
-select throws_ok($$select document_link_create(a, ca, null, sha256('x4'::bytea), now() + interval '14 days', '[{"kind":"offer"}]', null) from fx$$,
+select throws_ok($$select pg_temp.link_create(a, ca, null, sha256('x4'::bytea), now() + interval '14 days', '[{"kind":"offer"}]', null) from fx$$,
   '22023', null, 'a link asks for documents, stips and authorizations');
-select throws_ok($$select document_link_create(a, ca, deal, sha256('x5'::bytea), now() + interval '14 days',
+select throws_ok($$select pg_temp.link_create(a, ca, deal, sha256('x5'::bytea), now() + interval '14 days',
   '[{"kind":"authorization","authorization_kind":"application","scope":{"attested":{"monthly_revenue_stated":"5000000"}}}]', null) from fx$$,
   '22023', null, 'attested figures are integer cents');
-select throws_ok($$select document_link_create(a, ca, deal, sha256('x6'::bytea), now() + interval '14 days',
+select throws_ok($$select pg_temp.link_create(a, ca, deal, sha256('x6'::bytea), now() + interval '14 days',
   '[{"kind":"authorization","authorization_kind":"application","scope":{"issuer":"First Bank","attested":{"credit_score":700}}}]', null) from fx$$,
   '23514', null, 'only revenue, income and debt are attested');
-select throws_ok($$select document_link_create(a, ca, null, sha256('x7'::bytea), now() + interval '14 days',
+select throws_ok($$select pg_temp.link_create(a, ca, null, sha256('x7'::bytea), now() + interval '14 days',
   '[{"kind":"authorization","authorization_kind":"application","scope":{"attested":{"monthly_revenue_stated":5000000}}}]', null) from fx$$,
   '22023', null, 'attested figures need the deal they are for');
-select throws_ok($$select document_link_create(a, ca, dealb, sha256('x8'::bytea), now() + interval '14 days',
+select throws_ok($$select pg_temp.link_create(a, ca, dealb, sha256('x8'::bytea), now() + interval '14 days',
   '[{"kind":"document","title":"Bank statements","class":"bank_statement"}]', null) from fx$$,
   '22023', null, 'the deal must be the contact''s');
-select throws_ok($$select document_link_create(a, ca, null, sha256('x9'::bytea), now() - interval '1 minute',
+select throws_ok($$select pg_temp.link_create(a, ca, null, sha256('x9'::bytea), now() - interval '1 minute',
   '[{"kind":"document","title":"Bank statements","class":"bank_statement"}]', null) from fx$$,
   '22023', null, 'a link expires in the future');
-select throws_ok($$select document_link_create(a, ca, null, substring(sha256('x10'::bytea) from 1 for 31), now() + interval '14 days',
+select throws_ok($$select pg_temp.link_create(a, ca, null, substring(sha256('x10'::bytea) from 1 for 31), now() + interval '14 days',
   '[{"kind":"document","title":"Bank statements","class":"bank_statement"}]', null) from fx$$,
-  '23514', null, 'the stored hash is 32 bytes');
-select throws_ok($$select document_link_create(a, ca, null, sha256('tok'::bytea), now() + interval '14 days',
+  '22023', null, 'the issued hash is 32 bytes');
+select throws_ok($$select pg_temp.link_create(a, ca, null, sha256('tok'::bytea), now() + interval '14 days',
   '[{"kind":"document","title":"Bank statements","class":"bank_statement"}]', null) from fx$$,
   '23505', null, 'two links never share a token');
-select throws_ok($$select document_link_create(a, ca, null, sha256('x11'::bytea), now() + interval '14 days',
+select throws_ok($$select pg_temp.link_create(a, ca, null, sha256('x11'::bytea), now() + interval '14 days',
   '[{"kind":"document","title":"Bank statements"}]', null) from fx$$,
   '23514', null, 'a requested document names its vault class');
-select throws_ok($$select document_link_create(a, ca, null, sha256('x12'::bytea), now() + interval '14 days',
+select throws_ok($$select pg_temp.link_create(a, ca, null, sha256('x12'::bytea), now() + interval '14 days',
   '[{"kind":"document","title":"Statement for SSN 123-45-6789","class":"bank_statement"}]', null) from fx$$,
   'CR020', null, 'a requested title holds no sensitive number');
 select throws_ok($$insert into document_requests (client_id, link_id, kind, position, title, class)
   select l.client_id, l.id, 'document', 51, 'One more', 'identity' from document_links l where l.token_hash = sha256('tok50'::bytea)$$,
   '23514', null, 'the database holds a link to 50 requests, also for a direct insert');
 -- fix round 1: the scope keys a grant may record (FR27), an empty attestation, the expiry ceiling, MFA
-select throws_ok($$select document_link_create(a, ca, deal, sha256('x15'::bytea), now() + interval '14 days',
+select throws_ok($$select pg_temp.link_create(a, ca, deal, sha256('x15'::bytea), now() + interval '14 days',
   '[{"kind":"authorization","authorization_kind":"data_sharing","scope":{"recipients":["Lender X"]}}]', null) from fx$$,
   '22023', null, 'a scope key outside its kind''s allow-list is refused');
-select throws_ok($$select document_link_create(a, ca, deal, sha256('x16'::bytea), now() + interval '14 days',
+select throws_ok($$select pg_temp.link_create(a, ca, deal, sha256('x16'::bytea), now() + interval '14 days',
   '[{"kind":"authorization","authorization_kind":"texts","scope":{"lender_ids":[7]}}]', null) from fx$$,
   '22023', null, 'a key allowed for one kind is refused on another');
-select throws_ok($$select document_link_create(a, ca, deal, sha256('x17'::bytea), now() + interval '14 days',
+select throws_ok($$select pg_temp.link_create(a, ca, deal, sha256('x17'::bytea), now() + interval '14 days',
   format('[{"kind":"authorization","authorization_kind":"application","scope":{"opportunity_id":%s}}]', dealb)::jsonb, null) from fx$$,
   '22023', null, 'the reserved key opportunity_id is refused');
-select throws_ok($$select document_link_create(a, ca, deal, sha256('x18'::bytea), now() + interval '14 days',
+select throws_ok($$select pg_temp.link_create(a, ca, deal, sha256('x18'::bytea), now() + interval '14 days',
   '[{"kind":"authorization","authorization_kind":"data_sharing","scope":{"signer":{"name":"Someone else"}}}]', null) from fx$$,
   '22023', null, 'the reserved key signer is refused');
 select throws_ok($$insert into document_requests (client_id, link_id, kind, position, authorization_kind, text_id, scope)
   select l.client_id, l.id, 'authorization', 2, 'data_sharing', fx.ds2, '{"signer": {"name": "Someone else"}}'
   from document_links l, fx where l.token_hash = sha256('tok3'::bytea)$$,
   '23514', null, 'the allow-list also holds for a direct insert');
-select throws_ok($$select document_link_create(a, ca, deal, sha256('x19'::bytea), now() + interval '14 days',
+select throws_ok($$select pg_temp.link_create(a, ca, deal, sha256('x19'::bytea), now() + interval '14 days',
   '[{"kind":"authorization","authorization_kind":"application","scope":{"issuer":"First Bank","attested":{}}}]', null) from fx$$,
   '23514', null, 'an empty attestation is refused');
-select throws_ok($$select document_link_create(a, ca, null, sha256('x20'::bytea), now() + interval '1 year 1 day',
+select throws_ok($$select pg_temp.link_create(a, ca, null, sha256('x20'::bytea), now() + interval '1 year 1 day',
   '[{"kind":"document","title":"Bank statements","class":"bank_statement"}]', null) from fx$$,
   '23514', null, 'a link lives at most a year');
 select throws_ok($$update document_links set expires_at = now() + interval '2 years' where token_hash = sha256('tok'::bytea)$$,
   '23514', null, 'nor can its expiry be stretched past a year');
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal1'); end $$;
-select throws_ok($$select document_link_create(a, ca, null, sha256('x21'::bytea), now() + interval '14 days',
+select throws_ok($$select pg_temp.link_create(a, ca, null, sha256('x21'::bytea), now() + interval '14 days',
   '[{"kind":"document","title":"Bank statements","class":"bank_statement"}]', null) from fx$$,
   '42501', null, 'an owner without MFA (aal1) cannot make a link');
 do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
@@ -256,17 +270,17 @@ select throws_ok(pg_temp.bad_scope('application', '{"issuer": 7}'), '22023', nul
 select throws_ok(pg_temp.bad_scope('application', '{"attested": {"monthly_revenue_stated": -1}}'), '22023', null, 'attested cents are not negative');
 select throws_ok(pg_temp.bad_scope('application', '{"attested": {"monthly_revenue_stated": [5000000]}}'), '22023', null,
   'an attested figure is a number, not a list');
-select lives_ok($$select document_link_create(a, ca, deal, sha256('good-scopes'::bytea), now() + interval '14 days',
+select lives_ok($$select pg_temp.link_create(a, ca, deal, sha256('good-scopes'::bytea), now() + interval '14 days',
   jsonb_build_array(
     jsonb_build_object('kind', 'authorization', 'authorization_kind', 'share_summary', 'scope', jsonb_build_object('target_client_id', a, 'target_name', 'A', 'reports', true)),
     '{"kind": "authorization", "authorization_kind": "credit_pull", "scope": {"pull_type": "soft"}}'::jsonb,
     '{"kind": "authorization", "authorization_kind": "data_sharing", "scope": {"lender_ids": [7, 8], "lender_classes": ["Banks"], "data_classes": ["Bank statements"]}}'::jsonb,
     '{"kind": "authorization", "authorization_kind": "application", "scope": {"lender_ids": [7], "product": "Term loan", "issuer": "First Bank", "attested": {"monthly_revenue_stated": 4000000}}}'::jsonb),
   null) from fx$$, 'well-formed values of every key pass');
-select throws_ok($$select document_link_create(a, ca, null, sha256('x22'::bytea), now() + interval '14 days',
+select throws_ok($$select pg_temp.link_create(a, ca, null, sha256('x22'::bytea), now() + interval '14 days',
   '[{"kind":"document","title":"Bank statements","class":"bank_statement","scope":{"lender_ids":[7]}}]', null) from fx$$,
   '22023', null, 'a document item takes no scope');
-select throws_ok($$select document_link_create(a, ca, null, sha256('x23'::bytea), now() + interval '14 days',
+select throws_ok($$select pg_temp.link_create(a, ca, null, sha256('x23'::bytea), now() + interval '14 days',
   (select jsonb_build_array(jsonb_build_object('kind', 'authorization', 'authorization_kind', 'data_sharing',
                                                'scope', jsonb_build_object('lender_classes', '["Banks"]'::jsonb, 'lender_ids', jsonb_agg(100000000 + n))))
    from generate_series(1, 600) n), null) from fx$$,
@@ -277,7 +291,8 @@ select throws_ok($$insert into document_links (client_id, contact_id, token_hash
 select lives_ok($$insert into document_links (client_id, contact_id, token_hash, expires_at, created_by, created_at)
   select a, ca, sha256('x25'::bytea), now() + interval '1 day', '44444444-4444-4444-4444-444444444444', '2000-01-01' from fx$$,
   'a member''s link insert');
-select is((select created_at from document_links where token_hash = sha256('x25'::bytea)), now(), 'its creation time is now, whatever was sent');
+select is((select created_at from document_links where (created_by, expires_at) = ('44444444-4444-4444-4444-444444444444', now() + interval '1 day')), now(),
+  'its creation time is now, whatever was sent (the link is found by its author and expiry: its hash is not x25''s, EN153)');
 -- Task 13: every box names its recipient (authorization_scope_required, 23514 for every writer), and the receiving business is shown
 -- by its own name (FR28, 22023); a list of names is never empty and a name never blank (22023)
 select throws_ok(pg_temp.bad_scope('share_summary', jsonb_build_object('target_client_id', (select a from fx), 'target_name', 'Another business', 'reports', true)),
@@ -353,11 +368,11 @@ select throws_ok($$update document_links set uploads = 5 where token_hash = sha2
 select throws_ok($$delete from document_links$$, '42501', null, 'links are turned off, not deleted');
 
 do $$ begin perform pg_temp.as('77777777-7777-7777-7777-777777777777', 'aal2'); end $$;
-select throws_ok($$select document_link_create(a, ca, null, sha256('x13'::bytea), now() + interval '14 days',
+select throws_ok($$select pg_temp.link_create(a, ca, null, sha256('x13'::bytea), now() + interval '14 days',
   '[{"kind":"document","title":"Bank statements","class":"bank_statement"}]', null) from fx$$,
   '42501', null, 'staff not assigned to the client cannot make a link');
 do $$ begin perform pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2'); end $$;
-select throws_ok($$select document_link_create(a, ca, null, sha256('x14'::bytea), now() + interval '14 days',
+select throws_ok($$select pg_temp.link_create(a, ca, null, sha256('x14'::bytea), now() + interval '14 days',
   '[{"kind":"document","title":"Bank statements","class":"bank_statement"}]', null) from fx$$,
   '42501', null, 'another agency''s owner cannot make a link');
 
@@ -566,16 +581,16 @@ select throws_ok($$update opportunities set custom = custom || '{"monthly_revenu
 
 -- ---------------------------------------------------------------- fix round 1: the lock per figure, the deal at tick time, the signer
 -- link 4 attests the debt only; links 5 and 6 test the deal when the client ticks; link 7 is Dee's (no deal)
-select lives_ok($$select document_link_create(a, ca, deal, sha256('tok4'::bytea), now() + interval '14 days',
+select lives_ok($$select pg_temp.link_create(a, ca, deal, sha256('tok4'::bytea), now() + interval '14 days',
   '[{"kind":"authorization","authorization_kind":"application","scope":{"issuer":"First Bank","attested":{"monthly_debt_stated":100000}}}]', null) from fx$$,
   'a link asks to attest the debt only');
-select lives_ok($$select document_link_create(a, ca, deal, sha256('tok5'::bytea), now() + interval '14 days',
+select lives_ok($$select pg_temp.link_create(a, ca, deal, sha256('tok5'::bytea), now() + interval '14 days',
   '[{"kind":"authorization","authorization_kind":"application","scope":{"lender_ids":[7],"product":"Term loan","issuer":"First Bank"}}]', null) from fx$$,
   'a link asks for an application authorization');
-select lives_ok($$select document_link_create(a, cb, dealb, sha256('tok6'::bytea), now() + interval '14 days',
+select lives_ok($$select pg_temp.link_create(a, cb, dealb, sha256('tok6'::bytea), now() + interval '14 days',
   '[{"kind":"authorization","authorization_kind":"application","scope":{"issuer":"First Bank","attested":{"monthly_revenue_stated":4000000}}}]', null) from fx$$,
   'a link on Ben''s deal asks to attest a figure');
-select lives_ok($$select document_link_create(a, cd, null, sha256('tok7'::bytea), now() + interval '14 days',
+select lives_ok($$select pg_temp.link_create(a, cd, null, sha256('tok7'::bytea), now() + interval '14 days',
   '[{"kind":"authorization","authorization_kind":"data_sharing","scope":{"lender_classes":["Banks"]}}]', null) from fx$$, 'a link for Dee');
 reset role;
 set local request.jwt.claims = '';
@@ -658,7 +673,7 @@ select throws_ok($$update opportunities set custom = custom || '{"monthly_debt_s
   'while a later grant''s figure is locked');
 
 -- the largest signer on a scope near its cap still fits an authorization (fix round 2, item 4)
-select lives_ok($$select document_link_create(a, ce, null, sha256('tok8'::bytea), now() + interval '14 days',
+select lives_ok($$select pg_temp.link_create(a, ce, null, sha256('tok8'::bytea), now() + interval '14 days',
   (select jsonb_build_array(jsonb_build_object('kind', 'authorization', 'authorization_kind', 'data_sharing',
                                                'scope', jsonb_build_object('lender_classes', '["Banks"]'::jsonb, 'lender_ids', jsonb_agg(100000000 + n))))
    from generate_series(1, 541) n), null) from fx$$, 'a link for Eve with a scope near the cap');
@@ -684,7 +699,7 @@ select is((select count(*) from document_links where token_hash = sha256('tok7':
 
 -- ---------------------------------------------------------------- fix round 1, FR30: the reminder's title stays true
 do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
-select lives_ok($$select document_link_create(a, ca, deal, sha256('tok9'::bytea), now() + interval '14 days',
+select lives_ok($$select pg_temp.link_create(a, ca, deal, sha256('tok9'::bytea), now() + interval '14 days',
   '[{"kind":"document","title":"Lease","class":"business_document"},{"kind":"document","title":"Voided check","class":"business_document"}]',
   now() + interval '2 days') from fx$$, 'a link asks for two documents');
 reset role;
@@ -737,7 +752,7 @@ select throws_ok($$update document_links set reminder_task_id = (select min(t.id
 select throws_ok($$update document_links set reminder_task_id = null where id = (select link9 from rx)$$, '42501', null,
   'nor cleared by a member');
 select throws_ok($$update document_links set reminder_task_id = (select reminder_task_id from document_links where id = (select link9 from rx))
-                   where token_hash = sha256('x25'::bytea)$$, '42501', null, 'nor set by a member on a link that has no reminder');
+                   where (created_by, expires_at) = ('44444444-4444-4444-4444-444444444444', now() + interval '1 day')$$, '42501', null, 'nor set by a member on a link that has no reminder');
 select throws_ok($$insert into document_links (client_id, contact_id, token_hash, expires_at, created_by, reminder_task_id)
   select a, ca, sha256('x26'::bytea), now() + interval '1 day', '44444444-4444-4444-4444-444444444444',
          (select reminder_task_id from document_links where id = (select link9 from rx)) from fx$$,
@@ -751,7 +766,7 @@ do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); 
 select lives_ok($$select document_request_review(check9, 'accepted', null) from rx$$, 'reviews still work without a reminder');
 -- a contact whose link has a reminder can still be deleted: the cascades take the link, its requests and the task
 do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
-select lives_ok($$select document_link_create(a, cb, null, sha256('tok10'::bytea), now() + interval '14 days',
+select lives_ok($$select pg_temp.link_create(a, cb, null, sha256('tok10'::bytea), now() + interval '14 days',
   '[{"kind":"document","title":"Photo ID","class":"identity"}]', null) from fx$$, 'a link for Ben with a reminder');
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
 select lives_ok($$delete from contacts where id = (select cb from fx)$$, 'the owner deletes Ben');
@@ -794,7 +809,7 @@ select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, 
                 unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, false, true, false, false, true, false, false, true], 'the link functions are for the service role only');
 select is((select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
-           from unnest(array['public.document_link_create(bigint, bigint, bigint, bytea, timestamptz, jsonb, timestamptz)',
+           from unnest(array['public.document_link_create(bigint, bigint, bigint, timestamptz, jsonb, timestamptz)',
                              'public.document_request_review(bigint, text, text)']) f,
                 unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, true, false, false, true, false], 'document_link_create and document_request_review are for members only');

@@ -135,6 +135,21 @@ begin
   perform set_config('role', 'authenticated', true);
 end $$;
 
+-- Task 84c (Ruling EN153): the server's step after a member's offer_publish or stip_ask_client made a link (its id; null when none was
+-- made): document_link_issue_token, as the service role, gives it this token's hash. True when a link was made.
+create function pg_temp.issued(p_link bigint, p_hash bytea) returns boolean language plpgsql as $$
+declare
+  v_role text := current_setting('role');
+begin
+  if p_link is null then
+    return false;
+  end if;
+  perform set_config('role', 'service_role', true);
+  perform public.document_link_issue_token(l.client_id, l.id, p_hash, l.expires_at) from public.document_links l where l.id = p_link;
+  perform set_config('role', v_role, true);
+  return true;
+end $$;
+
 -- A granted authorization of contact ca under A's published text of its kind, as link_authorize writes it (an application carries its
 -- deal in the scope and on the row). Superuser only.
 create function pg_temp.grant_auth(p_name text, p_kind text, p_scope jsonb) returns bigint language sql as $$
@@ -168,7 +183,7 @@ select is(
   (select count(*) from pg_proc p
    where p.oid in ('public.package_check(bigint, bigint, text, text)'::regprocedure, 'public.submission_package(bigint, bigint, text, text, text, boolean)'::regprocedure,
                    'public.submission_mark_sent(bigint, bigint[], text[])'::regprocedure, 'public.submission_set_status(bigint, text, text)'::regprocedure,
-                   'public.offer_publish(bigint, bigint, text, bytea, timestamptz)'::regprocedure)
+                   'public.offer_publish(bigint, bigint, text, timestamptz)'::regprocedure)
      and p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig @> array['search_path=""'] and p.provolatile = 'v'
      and not has_function_privilege('anon', p.oid, 'execute') and has_function_privilege('authenticated', p.oid, 'execute')),
   5::bigint, 'the five submission functions are volatile security definer, owned by postgres, with an empty search_path, for members only');
@@ -190,9 +205,9 @@ select is(
   3::bigint, 'the link''s offer functions are volatile postgres-owned definers (FC1: they read the vault''s keys), for the link''s service role only');
 select ok((select not p.prosecdef and p.proconfig @> array['search_path=""'] and not has_function_privilege('anon', p.oid, 'execute')
                   and has_function_privilege('authenticated', p.oid, 'execute')
-           from pg_proc p where p.oid = 'public.stip_ask_client(bigint, bytea, timestamptz, timestamptz)'::regprocedure),
+           from pg_proc p where p.oid = 'public.stip_ask_client(bigint, timestamptz, timestamptz)'::regprocedure),
   'stip_ask_client is a member invoker with an empty search_path: it writes only what members may write');
-select is(to_regprocedure('public.offer_publish(bigint, bigint, text)'), null, 'offer_publish always takes the token of a link it may make (carry 3)');
+select is(to_regprocedure('public.offer_publish(bigint, bigint, text)'), null, 'offer_publish always takes the expiry of a link it may make (carry 3; its token is the server''s, EN153)');
 select is(
   (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
    from unnest(array['private.stip_request_received()', 'private.document_link_reminder_sync()']) f,
@@ -879,24 +894,24 @@ grant select on fx to service_role;
 
 -- carry 3: publishing makes the deal's link when none is open, on the caller's token, and says so
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
-select is((select offer_publish(with_disclosure, disclosure, null, token, now() + interval '14 days') from t), true,
-  'with no open link on the deal, publishing makes one from the token given, and says so (carry 3)');
+select is((select pg_temp.issued(offer_publish(with_disclosure, disclosure, null, now() + interval '14 days'), token) from t), true,
+  'with no open link on the deal, publishing makes one and says so (carry 3); the server issues its token');
 select is((select count(*) || ':' || bool_and(l.created_by = '11111111-1111-1111-1111-111111111111' and l.contact_id = (select ca from fx)
                                                   and l.reminder_task_id is null and l.token_hash = (select token from t))
            from document_links l where l.opportunity_id = (select deal from t)), '1:true',
   'the new link is the caller''s, for the deal''s contact, with no reminder: it asks for no document');
 select is((select r.kind || ':' || r.position from document_requests r where r.offer_id = (select with_disclosure from t)), 'offer:1',
   'the offer is the new link''s first request');
-select is((select offer_publish(with_reason, null, 'small_provider', sha256(convert_to('t25-unused', 'UTF8')), now() + interval '14 days') from t), false,
+select is((select offer_publish(with_reason, null, 'small_provider', now() + interval '14 days') is not null from t), false,
   'with a link open, publishing makes none ...');
-select is((select count(*) from document_links where opportunity_id = (select deal from t)), 1::bigint, '... and the token given is not used');
-select throws_ok($$select offer_publish(no_contact, null, 'small_provider', sha256(convert_to('t25-none', 'UTF8')), now() + interval '14 days') from t$$, '22023',
+select is((select count(*) from document_links where opportunity_id = (select deal from t)), 1::bigint, '... and the deal keeps its one link');
+select throws_ok($$select offer_publish(no_contact, null, 'small_provider', now() + interval '14 days') from t$$, '22023',
   'Add a contact to this deal first: the client sees the offer on a link.', 'a deal with no contact and no open link cannot get one ...');
 select is((select published_at from offers where id = (select no_contact from t)), null, '... and its offer stays unpublished');
-select is((select offer_publish(offer_b, disclosure2, null, null, null) from t), false, 'offer B is published with the second disclosure');
-select throws_ok($$select offer_publish(declined_draft, null, 'small_provider', null, null) from t$$, '22023',
+select is((select offer_publish(offer_b, disclosure2, null, null) is not null from t), false, 'offer B is published with the second disclosure');
+select throws_ok($$select offer_publish(declined_draft, null, 'small_provider', null) from t$$, '22023',
   'This submission was declined or withdrawn: nothing more of it goes to the client.', 'fix round 1, I1: an offer of a declined submission is not published ...');
-select throws_ok($$select offer_publish(withdrawn_draft, null, 'small_provider', null, null) from t$$, '22023',
+select throws_ok($$select offer_publish(withdrawn_draft, null, 'small_provider', null) from t$$, '22023',
   'This submission was declined or withdrawn: nothing more of it goes to the client.', '... nor one of a withdrawn submission');
 
 -- FR47: the client's choice first
@@ -997,20 +1012,20 @@ do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); 
 select lives_ok($$select submission_set_status(sub, 'accepted', null) from t$$, 'with the client''s choice on the link, the submission is accepted (FR47)');
 
 -- stips asked of the client; carry 4: the link's reminder follows a stip request added or deleted
-select lives_ok($$select document_link_create(a, ca, deal_rem, sha256(convert_to('t25-rem', 'UTF8')), now() + interval '14 days',
+select lives_ok($$select document_link_create(a, ca, deal_rem, now() + interval '14 days',
   '[{"kind": "document", "title": "Bank statements", "class": "bank_statement"}]', now() + interval '2 days') from fx, t$$,
   'a link on deal_rem asks for one document, with its reminder');
 reset role;
 create temp table rem as select l.id as link, l.reminder_task_id as task from document_links l where l.opportunity_id = (select deal_rem from t);
 grant select on rem to authenticated;
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
-select is((select stip_ask_client(stip1, null, null, null) from t), false, 'asking for a stip uses the deal''s open link');
+select is((select stip_ask_client(stip1, null, null) is not null from t), false, 'asking for a stip uses the deal''s open link');
 select is((select r.kind || ':' || r.position || ':' || r.title || ':' || r.class || ':' || (r.link_id = (select link from rem))
            from document_requests r where r.stip_id = (select stip1 from t)), 'stip:2:Stip one:business_document:true',
   'the stip is the link''s next request, with its title');
 select is((select status from submission_stips where id = (select stip1 from t)), 'asked_of_client', '... and is marked asked of the client');
 select is((select title from tasks where id = (select task from rem)), 'Documents still missing: 2 of 2', 'the link''s reminder counts the added stip');
-select throws_ok($$select stip_ask_client(stip1, null, null, null) from t$$, '22023', 'This condition was already asked of the client.', 'a stip is asked once');
+select throws_ok($$select stip_ask_client(stip1, null, null) from t$$, '22023', 'This condition was already asked of the client.', 'a stip is asked once');
 select lives_ok($$delete from submission_stips where id = (select stip1 from t)$$, 'a stip only asked is deleted, with its request');
 select is((select title from tasks where id = (select task from rem)), 'Documents still missing: 1 of 1', 'the reminder counts the deleted stip out');
 reset role;
@@ -1018,7 +1033,7 @@ update document_requests set status = 'received', received_at = now() where link
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
 select is((select title || ':' || (done_at is not null) from tasks where id = (select task from rem)), 'Documents still missing: 0 of 1:true',
   'with everything received the reminder is done');
-select is((select stip_ask_client(stip2, null, null, null) from t), false, 'another stip asked on the same link ...');
+select is((select stip_ask_client(stip2, null, null) is not null from t), false, 'another stip asked on the same link ...');
 select is((select title || ':' || (done_at is null) from tasks where id = (select task from rem)), 'Documents still missing: 1 of 2:true',
   '... opens the reminder again');
 reset role;
@@ -1027,17 +1042,17 @@ do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); 
 select is((select status from submission_stips where id = (select stip2 from t)), 'received', 'the client''s file for a stip marks the stip received');
 
 -- fix round 1, M2: a stip asked on a link with no reminder (deal_t25's, made by publishing) gets one, counting what the link asks for
-select is((select stip_ask_client(stip_t25, null, null, '2026-12-02 17:00+00') from t), false, 'M2: a stip asked on the link publishing made ...');
+select is((select stip_ask_client(stip_t25, null, '2026-12-02 17:00+00') is not null from t), false, 'M2: a stip asked on the link publishing made ...');
 select is((select k.title || ':' || (k.due_at = '2026-12-02 17:00+00')
            from document_links l join tasks k on k.id = l.reminder_task_id
            where l.opportunity_id = (select deal from t) and l.revoked_at is null and l.expires_at > now()), 'Documents still missing: 1 of 1:true',
   '... gives that link its reminder, due when given');
-select throws_ok($$select stip_ask_client(stip_declined, null, null, null) from t$$, '22023', 'This submission was declined or withdrawn: nothing more of it goes to the client.',
+select throws_ok($$select stip_ask_client(stip_declined, null, null) from t$$, '22023', 'This submission was declined or withdrawn: nothing more of it goes to the client.',
   'I1: a stip of a declined submission is not asked of the client');
 
--- a stip with no open link: a new link on the caller's token, with its reminder
-select is((select stip_ask_client(stip_new, sha256(convert_to('t25-stip', 'UTF8')), now() + interval '14 days', '2026-12-01 17:00+00') from t), true,
-  'with no open link, asking for a stip makes one from the token given, and says so');
+-- a stip with no open link: a new link (its token issued by the server, EN153), with its reminder
+select is((select pg_temp.issued(stip_ask_client(stip_new, now() + interval '14 days', '2026-12-01 17:00+00'), sha256(convert_to('t25-stip', 'UTF8'))) from t), true,
+  'with no open link, asking for a stip makes one, and says so');
 select is((select (l.token_hash = sha256(convert_to('t25-stip', 'UTF8'))) || ':' || r.position || ':' || k.title || ':' || (k.due_at = '2026-12-01 17:00+00')
            from document_links l join document_requests r on r.link_id = l.id join tasks k on k.id = l.reminder_task_id
            where l.opportunity_id = (select deal_new from t)), 'true:1:Documents still missing: 1 of 1:true',
@@ -1045,8 +1060,8 @@ select is((select (l.token_hash = sha256(convert_to('t25-stip', 'UTF8'))) || ':'
 
 -- no oracle: another agency's member gets the same answer for a real stip and one that does not exist
 do $$ begin perform pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2'); end $$;
-select throws_ok($$select stip_ask_client(stip2, null, null, null) from t$$, '42501', 'stip not found', 'stip_ask_client: another agency''s real stip ...');
-select throws_ok($$select stip_ask_client(999999999, null, null, null)$$, '42501', 'stip not found', '... and one that does not exist give the same answer');
+select throws_ok($$select stip_ask_client(stip2, null, null) from t$$, '42501', 'stip not found', 'stip_ask_client: another agency''s real stip ...');
+select throws_ok($$select stip_ask_client(999999999, null, null)$$, '42501', 'stip not found', '... and one that does not exist give the same answer');
 reset role;
 
 -- Task 36, item 6: a deal's link is its current contact's. deal_d has cD's live link (d_token); once the deal belongs to cD2, an offer
@@ -1058,7 +1073,7 @@ insert into submission_stips (client_id, submission_id, title)
   select u.client_id, u.id, 'Stip D' from submissions u join opportunities o on o.id = u.opportunity_id where o.name = 'deal_d';
 update opportunities set contact_id = (select id from contacts where first_name = 'cD2') where name = 'deal_d';
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
-select is((select offer_publish(o.id, null, 'small_provider', sha256(convert_to('t36-offer', 'UTF8')), now() + interval '14 days') from offers o
+select is((select pg_temp.issued(offer_publish(o.id, null, 'small_provider', now() + interval '14 days'), sha256(convert_to('t36-offer', 'UTF8'))) from offers o
            where o.amount_cents = 4930000), true,
   'item 6: after the deal''s contact changes, publishing an offer makes a new link instead of using the old contact''s ...');
 select is((select (l.contact_id = (select id from contacts where first_name = 'cD2')) || ':' || (l.token_hash = sha256(convert_to('t36-offer', 'UTF8')))
@@ -1067,7 +1082,7 @@ select is((select (l.contact_id = (select id from contacts where first_name = 'c
 reset role;
 update opportunities set contact_id = (select id from contacts where first_name = 'cD3') where name = 'deal_d';
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
-select is((select stip_ask_client(s.id, sha256(convert_to('t36-stip', 'UTF8')), now() + interval '14 days', now() + interval '2 days') from submission_stips s
+select is((select pg_temp.issued(stip_ask_client(s.id, now() + interval '14 days', now() + interval '2 days'), sha256(convert_to('t36-stip', 'UTF8'))) from submission_stips s
            where s.title = 'Stip D'), true,
   'item 6: after it changes again, asking for a stip makes a new link too ...');
 select is((select (l.contact_id = (select id from contacts where first_name = 'cD3')) || ':' || (l.token_hash = sha256(convert_to('t36-stip', 'UTF8')))

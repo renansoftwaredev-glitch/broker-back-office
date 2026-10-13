@@ -39,6 +39,10 @@ const ALLOWED = [
   // Task 84b (Ruling EN149): the staff download of a signed copy. vault_open, with the member's own session, checks the vault power, a
   // fresh MFA and the reason and logs the open first; only then is the sealed file fetched from Storage with the service role
   "src/app/(app)/clients/*/documents/*/signed/route.ts", // [clientId] and [requestId] read as glob classes, so *
+  // Task 84c (Ruling EN153): a document, offer or stip link is made with the member's own session (row-level security, every check);
+  // only then is its token issued, through scopedDb, with document_link_issue_token (issueDocumentLink)
+  "src/lib/actions/links.ts",
+  "src/lib/actions/offers.ts",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 

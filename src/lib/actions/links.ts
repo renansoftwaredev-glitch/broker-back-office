@@ -6,17 +6,18 @@ import { claimProblems } from "@/lib/funding/claims";
 import { CARD_PRODUCTS } from "@/lib/funding/submissions";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS, LINK_MAX_ITEMS } from "@/lib/funding/thresholds";
 import { MAX_VALUE_CENTS } from "@/lib/money";
-import { newLinkToken } from "@/lib/proposals/token";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { scopedDb } from "@/lib/sync/scoped-db";
 import { DAY_MS } from "@/lib/time";
 import { LINK_CLASSES, type VaultClass } from "@/lib/vault/files";
-import { documentLinkPath } from "@/lib/vault/link";
+import { issueDocumentLink } from "@/lib/vault/link";
 import { attempt, begin, dbFailure, fail, idOnly, invalid, recordId, requiredText, writtenId } from "./common";
 import type { ActionResult } from "./result";
 
 // The staff side of the client's document link (Funding Task 13, spec §7): make a link that asks for documents and authorizations, review
 // what the client uploads, turn a link off, record a client's revocation. Row-level security limits each call to members who reach the
 // client, after MFA. The link's token leaves once, in the path returned to the member who made it; only its hash is stored, and it is
-// never logged. The database adds the one reminder task ("Documents still missing: N of N", FC34).
+// never logged. The member's session makes the link; the server alone issues its token (Ruling EN153: issueDocumentLink, service role). The database adds the one reminder task ("Documents still missing: N of N", FC34).
 
 const NOT_IN_FORCE = "This authorization is no longer in force, so there is nothing to revoke.";
 
@@ -202,14 +203,13 @@ export async function createDocumentLink(input: {
       if (target.name !== item.scope.target_name) throw invalid({ [field]: "Choose the business again: its name has changed." });
     }
 
-    const { token, hash } = newLinkToken();
     const now = Date.now();
-    const { error } = await supabase.rpc("document_link_create", {
+    const expiresAt = new Date(now + LINK_EXPIRY_DAYS * DAY_MS).toISOString();
+    const { data: linkId, error } = await supabase.rpc("document_link_create", {
       p_client_id: data.client_id,
       p_contact_id: data.contact_id,
       p_opportunity_id: data.opportunity_id as number, // the generated type says number; null makes a link with no deal
-      p_token_hash: hash,
-      p_expires_at: new Date(now + LINK_EXPIRY_DAYS * DAY_MS).toISOString(),
+      p_expires_at: expiresAt,
       p_items: [
         ...data.documents.map((d) => ({ kind: "document", title: d.title, class: d.class })),
         ...data.authorizations.map((a) => ({ kind: "authorization", authorization_kind: a.kind, scope: a.scope })),
@@ -218,7 +218,7 @@ export async function createDocumentLink(input: {
     });
     if (error?.code === "22023") throw fail("The link could not be made. Check the deal, the contact and each authorization's details, then try again.");
     if (error) throw dbFailure(error, "make the link");
-    return { ok: true, data: { link: documentLinkPath(token) } };
+    return { ok: true, data: { link: await issueDocumentLink(scopedDb(createAdminSupabase(), data.client_id), linkId, expiresAt) } };
   });
 }
 

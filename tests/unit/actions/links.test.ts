@@ -8,6 +8,11 @@ vi.mock("@/lib/supabase/server", async () => {
   const { fake } = await import("./fake-supabase");
   return { createServerSupabase: async () => fake.client() };
 });
+// Task 84c (EN153): the new link's token is issued with the service role; the same fake records it
+vi.mock("@/lib/supabase/admin", async () => {
+  const { fake } = await import("./fake-supabase");
+  return { createAdminSupabase: () => fake.client() };
+});
 
 import { type LinkRow, LinkPanel } from "@/components/funding/link-panel";
 import { createDocumentLink, reviewDocumentRequest, revokeAuthorization, turnOffDocumentLink } from "@/lib/actions/links";
@@ -66,15 +71,20 @@ test("a new link expires in 14 days and its reminder is due in 2", async () => {
   });
 });
 
-test("the token is returned once and never sent to the database", async () => {
+test("the token is returned once, its hash is issued by the server for the new link, and the member's call never names it (EN153)", async () => {
   const error = vi.spyOn(console, "error");
   const log = vi.spyOn(console, "log");
   const result = await link();
   if (!result.ok) throw new Error(result.error);
   const token = /^\/d\/(.+)$/.exec(result.data.link)?.[1] ?? "";
   expect(isLinkToken(token)).toBe(true);
-  const { payload } = fake.one("rpc.document_link_create");
-  expect(payload).toMatchObject({ p_token_hash: tokenHash(token) });
+  expect(fake.one("rpc.document_link_create").payload).not.toHaveProperty("p_token_hash");
+  expect(fake.one("rpc.document_link_issue_token").payload).toEqual({
+    p_client_id: 7,
+    p_link_id: 41,
+    p_token_hash: tokenHash(token),
+    p_expires_at: "2026-10-23T15:00:00.000Z",
+  });
   expect(JSON.stringify(fake.calls)).not.toContain(token);
   expect([...error.mock.calls, ...log.mock.calls].flat().join(" ")).not.toContain(token);
   const again = await link();

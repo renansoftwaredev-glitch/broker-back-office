@@ -6,7 +6,7 @@ import { LINK_COPY } from "@/lib/funding/link-copy";
 import { OFF_LINK_STATUSES, type OfferFigures, type OfferView, offerView } from "@/lib/funding/offers";
 import { LINK_MAX_BODY_BYTES } from "@/lib/funding/thresholds";
 import { formatMoney } from "@/lib/format";
-import { isLinkToken, tokenHash } from "@/lib/proposals/token";
+import { isLinkToken, newLinkToken, tokenHash } from "@/lib/proposals/token";
 import { isRecord } from "@/lib/record";
 import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
 import { localDate } from "@/lib/time";
@@ -16,6 +16,18 @@ import { localDate } from "@/lib/time";
 // here returns a file, a file name, a storage path or a vault id, and nothing logs the token.
 
 export const documentLinkPath = (token: string): string => `/d/${token}`;
+
+/**
+ * The token of a link a member just made (a document, offer or stip link), made and seen only here (Ruling EN153, as Task 84a's signer
+ * link): its SHA-256 becomes the link's (document_link_issue_token, the service role, through the client's scopedDb), so no member ever
+ * chooses or knows one. Returns the link's path, shown once to the member who made it; never logged.
+ */
+export async function issueDocumentLink(db: ScopedDb, linkId: number, expiresAt: string): Promise<string> {
+  const { token, hash } = newLinkToken();
+  const { error } = await db.rpc("document_link_issue_token", { p_link_id: linkId, p_token_hash: hash, p_expires_at: expiresAt });
+  if (error) throw failure("issue a document link", error.code);
+  return documentLinkPath(token);
+}
 
 export type DocumentLink = { linkId: number; clientId: number; contactId: number; opportunityId: number | null; business: string; timeZone: string };
 

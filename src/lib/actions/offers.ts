@@ -8,16 +8,17 @@ import { statusWords } from "@/lib/funding/submissions";
 import { LINK_COPY, queueClientMessage, type TemplateKey } from "@/lib/funding/templates";
 import { DOCS_REMINDER_DAYS, LINK_EXPIRY_DAYS } from "@/lib/funding/thresholds";
 import { requireModule } from "@/lib/plans/entitlements";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { scopedDb } from "@/lib/sync/scoped-db";
 import { DAY_MS } from "@/lib/time";
-import { newLinkToken } from "@/lib/proposals/token";
-import { documentLinkPath } from "@/lib/vault/link";
+import { issueDocumentLink } from "@/lib/vault/link";
 import { ActionError, attempt, begin, blankText, dbFailure, fail, optionalDay, optionalDollars, optionalWhole, recordId, requiredText, type Supabase, writtenId } from "./common";
 import type { ActionResult } from "./result";
 
 // The lender's answers on a funding deal (Funding Task 25, spec §5.6): the status of a sent submission, its stips (conditions), and its
 // offers with the disclosure gate. The database decides each rule (submission_set_status, offer_publish, stip_ask_client and the guards);
 // these check the input, the pack and what the client will read, and say every refusal in words. A link made here (when the deal has no
-// open link) leaves once, in the result's `link`; only its hash is stored (FC44). The message to the client is a task (queueClientMessage).
+// open link) leaves once, in the result's `link`; only its hash is stored (FC44), and only the server issues it (Ruling EN153). The message to the client is a task (queueClientMessage).
 // Each needs the lender hub on the client's plan (plans spec §9.4: requireModule, PL001); a row the plan hides reads as not found.
 
 const PACK_ONLY = "Lender submissions are for deals of clients on the funding pack.";
@@ -49,7 +50,10 @@ async function queued(supabase: Supabase, link: string | null, message: Paramete
   return { ok: true, data: { link, unsent: null } };
 }
 
-const newLink = () => ({ ...newLinkToken(), expires: new Date(Date.now() + LINK_EXPIRY_DAYS * DAY_MS).toISOString() });
+const linkExpiry = () => new Date(Date.now() + LINK_EXPIRY_DAYS * DAY_MS).toISOString();
+// The path of the link the database just made (its id; null when it used the deal's open link), with the token the server issues (EN153).
+const newLinkPath = async (clientId: number, linkId: number | null, expiresAt: string) =>
+  linkId === null ? null : issueDocumentLink(scopedDb(createAdminSupabase(), clientId), linkId, expiresAt);
 
 // ---------------------------------------------------------------- the lender's answer
 
@@ -149,16 +153,15 @@ export async function askClientForStip(input: { stip_id: number }): Promise<Acti
     const problem = claimProblems(stip.title)[0];
     if (problem) throw fail(`The client reads this title. ${problem}`);
 
-    const { token, hash, expires } = newLink();
+    const expires = linkExpiry();
     const { data: made, error } = await supabase.rpc("stip_ask_client", {
       p_stip_id: data.stip_id,
-      p_token_hash: hash,
       p_expires_at: expires,
       p_due_at: new Date(Date.now() + DOCS_REMINDER_DAYS * DAY_MS).toISOString(),
     });
     if (error) throw said(error, STIP_REFUSALS, "Could not ask the client. Reload the page and try again.", "ask the client");
     const deal = stip.submissions.opportunities;
-    return queued(supabase, made ? documentLinkPath(token) : null, {
+    return queued(supabase, await newLinkPath(stip.client_id, made, expires), {
       client_id: stip.client_id,
       contact_id: deal.contact_id,
       opportunity_id: stip.submissions.opportunity_id,
@@ -283,18 +286,17 @@ export async function publishOffer(input: {
       if (problem) throw fail(`The client reads this offer. ${label}: ${problem}`);
     }
 
-    const { token, hash, expires } = newLink();
+    const expires = linkExpiry();
     const { data: made, error } = await supabase.rpc("offer_publish", {
       p_offer_id: data.offer_id,
       p_disclosure_document_id: data.disclosure_document_id as number, // the generated type cannot say null
       p_no_disclosure_reason: data.no_disclosure_reason as string,
-      p_token_hash: hash,
       p_expires_at: expires,
     });
     if (error) throw said(error, PUBLISH_REFUSALS, "Could not publish the offer. Reload the page and try again.", "publish the offer");
     const deal = offer.submissions.opportunities;
     const template: TemplateKey = "offer_ready";
-    return queued(supabase, made ? documentLinkPath(token) : null, {
+    return queued(supabase, await newLinkPath(offer.client_id, made, expires), {
       client_id: offer.client_id,
       contact_id: deal.contact_id,
       opportunity_id: offer.opportunity_id,
