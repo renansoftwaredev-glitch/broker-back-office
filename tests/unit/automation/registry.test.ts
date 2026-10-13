@@ -54,6 +54,15 @@ const CORE_TRIGGERS = {
   "document.signed": "Document signed",
   "document.declined": "Document declined",
 };
+// Task 24: the payment seam (core steps that need the client's payment provider)
+const PAYMENT_ACTIONS = { "payment.create_link": "Create a payment link", "payment.refund": "Refund the payment" };
+const PAYMENT_TRIGGERS = {
+  "payment.received": "Payment received",
+  "payment.failed": "Payment failed",
+  "payment.refunded": "Payment refunded",
+  "invoice.paid": "Invoice paid",
+  "invoice.sent": "Invoice sent",
+};
 // Task 11: webhooks in
 const WEBHOOK_TRIGGERS = {
   "lead.received": "New lead",
@@ -66,8 +75,8 @@ const GOOGLE_ACTIONS = { "calendar.create_event": "Create a calendar event" };
 const USER = "5f0b1c52-0000-4000-8000-000000000001";
 
 test("the registry holds the core actions and triggers, with the labels people read", () => {
-  expect(Object.fromEntries(ACTIONS.map((spec) => [spec.kind, spec.label]))).toEqual({ ...CORE_ACTIONS, ...WEBHOOK_ACTIONS, ...GOOGLE_ACTIONS });
-  expect(Object.fromEntries(TRIGGERS.map((spec) => [spec.kind, spec.label]))).toEqual({ ...CORE_TRIGGERS, ...WEBHOOK_TRIGGERS });
+  expect(Object.fromEntries(ACTIONS.map((spec) => [spec.kind, spec.label]))).toEqual({ ...CORE_ACTIONS, ...WEBHOOK_ACTIONS, ...GOOGLE_ACTIONS, ...PAYMENT_ACTIONS });
+  expect(Object.fromEntries(TRIGGERS.map((spec) => [spec.kind, spec.label]))).toEqual({ ...CORE_TRIGGERS, ...WEBHOOK_TRIGGERS, ...PAYMENT_TRIGGERS });
   expect(CONNECTOR_KEYS).toEqual(["core", "webhooks", "google"]);
 });
 
@@ -96,8 +105,10 @@ test("every send action has needs and at_most_once delivery", () => {
 });
 
 test("a send that is blocked becomes a task, as does an owner nobody can be (Task 68) and a workflow that cannot take them (Task 76); the other core steps stop the run", () => {
-  // Task 85b: a document that could not be sent for signature leaves a person a task, as a blocked message does
-  for (const spec of ACTIONS) expect(spec.defaultOnFail).toBe(spec.sends || spec.kind === "assign_owner" || spec.kind === "workflow.start" || spec.kind === "signing.send" ? "task" : "stop");
+  // Task 85b: a document that could not be sent for signature leaves a person a task, as a blocked message does; so does a payment step
+  // (Task 24)
+  for (const spec of ACTIONS)
+    expect(spec.defaultOnFail).toBe(spec.sends || spec.kind === "assign_owner" || spec.kind === "workflow.start" || spec.kind === "signing.send" || spec.group === "Payments" ? "task" : "stop");
 });
 
 test("records change only our own data (internal delivery) and every spec names a known connector and group", () => {
@@ -106,7 +117,9 @@ test("records change only our own data (internal delivery) and every spec names 
     expect(["Messages", "Records", "Payments", "Calendar", "AI", "Hand-off"]).toContain(spec.group);
     // the staff email of "Notify the team" and of the daily summary (Task 23) is never sent twice either
     // ... nor is a document sent for signature twice (Task 85b)
-    if (!spec.sends && spec.connector === "core") expect(spec.delivery).toBe(["internal_notice", "digest.send", "signing.send"].includes(spec.kind) ? "at_most_once" : "internal");
+    // a payment step carries its step key as the provider's idempotency key (Task 24), so a retry never makes a second link or refund
+    if (!spec.sends && spec.connector === "core")
+      expect(spec.delivery).toBe(["internal_notice", "digest.send", "signing.send"].includes(spec.kind) ? "at_most_once" : spec.group === "Payments" ? "idempotent_key" : "internal");
   }
   // an outbound webhook goes again with its same webhook-id, so the receiver can drop a repeat
   expect(actionSpec("webhook.send")).toMatchObject({ connector: "webhooks", group: "Hand-off", delivery: "same_id_resend", defaultOnFail: "stop" });
@@ -206,6 +219,11 @@ const ACTION_SAMPLES: [string, unknown][] = [
   ["contact.set_dnd", { channels: ["email"], on: false }],
   // Task 85b
   ["signing.send", { template_id: 7, expires_in_days: 30, remind_every_days: 3 }],
+  // Task 24
+  ["payment.create_link", { amount: "deal_value", description: "Deposit" }],
+  ["payment.create_link", { amount: "invoice_total", description: "Invoice" }],
+  ["payment.create_link", { amount: { cents: 12_550 }, description: "Furnace tune-up" }],
+  ["payment.refund", {}],
 ];
 
 describe("core action params", () => {
@@ -439,6 +457,11 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
   ["document.viewed", {}],
   ["document.signed", {}],
   ["document.declined", {}],
+  ["payment.received", {}],
+  ["payment.failed", {}],
+  ["payment.refunded", {}],
+  ["invoice.paid", {}],
+  ["invoice.sent", {}],
 ];
 
 describe("params are never changed", () => {

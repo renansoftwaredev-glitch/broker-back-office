@@ -19,7 +19,7 @@ import { stripSensitive } from "@/lib/funding/sensitive";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { addDays, DAY_MS, localDate, wallClockToIso } from "@/lib/time";
 import { actionSpec } from "./catalog";
-import { appointmentOpen, loadAppointment, loadAppointmentById, loadFacts, matchesWhen, type RunAppointment } from "./conditions";
+import { appointmentOpen, invoiceOpen, loadAppointment, loadAppointmentById, loadFacts, loadInvoice, loadInvoiceById, matchesWhen, type RunAppointment } from "./conditions";
 import { clientCopyProblem, contentCheck } from "./content";
 import { findNode, nextNodeId, senderDetails, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
 import { failureTitle } from "./describe";
@@ -77,8 +77,9 @@ type GateDecision = { go: false; decision: "hold" | "block"; reason?: string; un
 type Begun = { applied: false } | { existing: string } | GateDecision | { go: true; step_run_id: number; message_id: number | null; first_sms: boolean; to: Json };
 
 // The keys Task 4, Task 6 and this file keep in enrollments.wait.
-// `appointment`: the appointment a record wait waits for (Task 22, re-review N1)
+// `appointment`: the appointment a record wait waits for (Task 22, re-review N1); `invoice`: the invoice one waits for (Task 24)
 type RunWait = { node?: string; until?: string; event?: string; timeout_at?: string; conditions?: boolean; fired?: string; event_id?: number; stop?: string; skip?: boolean; appointment?: number;
+  invoice?: number;
   // Task 58 (review C1): when the step's idempotency key first reached the provider on a try whose outcome is not known; engine_hold keeps
   // the earliest until the step ends
   key_first_at?: string;
@@ -395,8 +396,8 @@ async function runWait(ctx: StepContext, node: WaitNode, wait: RunWait) {
   const { def } = ctx;
   const w = node.wait;
   const next = nextNodeId(def, node.id);
-  // EF18: the appointment's start from Task 22; an invoice's due date waits for Task 24's reader
-  if (w.kind === "record") return w.field === "appointment.starts_at" ? runRecordWait(ctx, node, w, wait) : void (await stop(ctx, "failed", "NOT_BUILT"));
+  // EF18: the appointment's start (Task 22), the invoice's due date (Task 24)
+  if (w.kind === "record") return w.field === "appointment.starts_at" ? runRecordWait(ctx, node, w, wait) : runInvoiceWait(ctx, node, w, wait);
   if (w.kind === "conditions") return runConditions(ctx, node, w, wait);
 
   const armed = wait.node === node.id && (w.kind === "event" ? wait.event === w.event && typeof wait.timeout_at === "string" : typeof wait.until === "string");
@@ -491,6 +492,48 @@ async function runRecordWait(ctx: StepContext, node: WaitNode, w: Extract<WaitNo
   if (until - ctx.now > node.max_days * DAY) return void (await stop(ctx, "exited", "WAIT_MAX"));
   // re-review N2: moved earlier into the past, as on arrival (if_passed); fix round 3: its own time just came, so it goes on
   if (early && until <= ctx.now) return until < set ? passed(ctx, node) : void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) }));
+  await arm(until === set);
+}
+
+// A time around the run's invoice's due date (Task 24, EF18; carry 4): the due day at 9:00 AM in the client's zone [A], plus the offset
+// (-4320 is three days before). The wait keeps the invoice it was set for (wait.invoice) and reads it again by id at every visit, its own
+// time included: gone ends the run (NO_INVOICE), paid or closed ends it (INVOICE_CLOSED; whatever the offset: nothing is chased after it
+// is paid), no due date ends it (NO_DUE_DATE), and a due date moved later waits for its new time. Nothing wakes it early: a payment is
+// read at the time. The on-time margin and the hard bound (the step's max_days, WAIT_MAX) are the appointment wait's (EN116).
+const DUE_AT = "09:00"; // [A]
+function dueTime(dueOn: string, zone: string): number {
+  try {
+    const at = wallClockToIso(`${dueOn}T${DUE_AT}`, zone);
+    return at ? Date.parse(at) : Number.NaN;
+  } catch {
+    return Number.NaN; // a zone the runtime does not know
+  }
+}
+async function runInvoiceWait(ctx: StepContext, node: WaitNode, w: Extract<WaitNode["wait"], { kind: "record" }>, wait: RunWait) {
+  const armed = wait.node === node.id && typeof wait.until === "string" && typeof wait.invoice === "number";
+  const invoice = armed ? await loadInvoiceById(ctx.db, ctx.run.client_id, wait.invoice!) : await loadInvoice(ctx.db, ctx.run);
+  if (!invoice) return void (await stop(ctx, "exited", "NO_INVOICE"));
+  if (!invoiceOpen(invoice)) return void (await stop(ctx, "exited", "INVOICE_CLOSED"));
+  if (!invoice.due_on) return void (await stop(ctx, "exited", "NO_DUE_DATE"));
+  const until = dueTime(invoice.due_on, ctx.client.timezone) + w.offset_minutes * MINUTE;
+  if (Number.isNaN(until)) return void (await stop(ctx, "failed", "INVALID_DEFINITION"));
+  const next = () => apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) });
+  const arm = (quiet: boolean) => {
+    const time = iso(until);
+    if (!quiet) line(ctx, "waiting", null, { until: time });
+    return apply(ctx, NONE, { node_id: node.id, next_run_at: time, wait: { node: node.id, until: time, invoice: invoice.id } });
+  };
+  if (!armed) {
+    const margin = w.offset_minutes < 0 ? Math.min(ON_TIME_MS, -w.offset_minutes * MINUTE) : ON_TIME_MS;
+    if (until <= ctx.now) return until >= ctx.now - margin ? void (await next()) : passed(ctx, node);
+    if (until - ctx.now > node.max_days * DAY) return void (await stop(ctx, "exited", "WAIT_MAX"));
+    return void (await arm(false));
+  }
+  const set = Date.parse(wait.until!);
+  const early = (ms(ctx.run.next_run_at) ?? Number.POSITIVE_INFINITY) < set; // woken before its time (a retry)
+  if (!early && until <= set) return void (await next());
+  if (until - ctx.now > node.max_days * DAY) return void (await stop(ctx, "exited", "WAIT_MAX"));
+  if (early && until <= ctx.now) return until < set ? passed(ctx, node) : void (await next());
   await arm(until === set);
 }
 
@@ -645,7 +688,8 @@ export async function placeholderContext(ctx: StepContext, keys: string[] = []):
     opportunity,
     // the run's appointment (Task 22), read only when a text names one of its values ({{appointment.when}})
     appointment: keys.some((key) => key.startsWith("appointment.")) ? await loadAppointment(ctx.db, run, ctx.now) : null,
-    invoice: null, // Task 24
+    // the run's invoice (Task 24), read only when a text names one of its values ({{invoice.pay_link}})
+    invoice: keys.some((key) => key.startsWith("invoice.")) ? await loadInvoice(ctx.db, run) : null,
     owner: null, // no member names are stored yet: {{owner.name}} is a missing value (EN42)
     drafts: {}, // Task 33
     event: vars,

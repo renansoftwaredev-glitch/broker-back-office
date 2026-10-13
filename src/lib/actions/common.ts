@@ -101,6 +101,10 @@ export const CODE_MESSAGES: Record<string, string> = {
   SG011: "A team member signs from their own email link.",
   SG012: "This team member no longer works on this client.",
   // Plans and entitlements codes (its plan's Error codes table, spec §9.3)
+  // payments (engine Task 24): Stripe is never a funding or credit-repair client's default (EF4, EN3); no credit-repair invoice while
+  // credit repair is on hold (EN7)
+  PY001: "Stripe cannot be used for funding or credit repair clients. Use Authorize.net or NMI.",
+  PY002: "Credit repair billing is not available yet.",
   PL001: "Not in your plan. This feature is off for this account.",
   PL002: "This month's allowance is used up. More come on the 1st, or sooner if the plan changes.",
   PL003: "Only an owner can mark an account as Trifecta's own.",

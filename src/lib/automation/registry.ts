@@ -26,7 +26,8 @@ export type ParamField = {
   // workflow: one of the client's workflows (Task 76); a field keyed "from" also offers this one, every other one and all of them
   // checkbox: ticks among `options` (a list), or one tick for a yes-or-no value when there are no options (Task 23)
   // template: one of the client's saved signing templates (Task 85b)
-  input: "text" | "textarea" | "number" | "select" | "checkbox" | "stage" | "tag" | "field" | "endpoint" | "user" | "users_weighted" | "workflow" | "template";
+  // pay_amount: the deal's value, the invoice total, or an amount in dollars stored as { cents } (Task 24)
+  input: "text" | "textarea" | "number" | "select" | "checkbox" | "stage" | "tag" | "field" | "endpoint" | "user" | "users_weighted" | "workflow" | "template" | "pay_amount";
   // a "field" input's options are the field types it offers
   options?: string[];
   // a one-tick "checkbox" (no options): ticked while the step has no value yet, as its schema's default is true

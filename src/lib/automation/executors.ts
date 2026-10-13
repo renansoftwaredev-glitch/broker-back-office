@@ -10,11 +10,14 @@ import type { Json } from "@/lib/database.types";
 import { formatCount } from "@/lib/format";
 import { stripSensitive } from "@/lib/funding/sensitive";
 import { formatMoney } from "@/lib/money";
+import { CAPABILITIES, isPaymentProvider } from "@/lib/payments/capabilities";
+import { type PayContext, paymentRegistry } from "@/lib/payments/provider";
+import type { PayAmount } from "@/lib/payments/spec";
 import { newLinkToken } from "@/lib/proposals/token";
 import { missingPrefill, prefillValues } from "@/lib/signing/fields";
 import { businessEmail, sendSigningRequest } from "@/lib/signing/mail";
 import { localDate } from "@/lib/time";
-import { appointmentOpen, loadAppointment } from "./conditions";
+import { appointmentOpen, loadAppointment, loadInvoice } from "./conditions";
 import type { WorkflowNode } from "./definition";
 import { DbError, ProviderError } from "./errors";
 import { connectionProviders } from "./needs";
@@ -295,6 +298,96 @@ const signingSend: Executor = async (ctx, node, key, step) => {
   return { status: "done", providerRef: `signing:${requestId}`, ...(!mail.sent && mail.code && { code: mail.code }) };
 };
 
+// ---------------------------------------------------------------- payments (Task 24)
+
+// The client's default provider (a test hands in its own registry), or NO_PAYMENT_PROVIDER: never a fallback to another provider.
+async function payProvider(ctx: StepContext) {
+  const provider = await (ctx.providers.payments ?? paymentRegistry).forClient(ctx.db, ctx.client.packKey);
+  if (!provider) throw new ProviderError("NO_PAYMENT_PROVIDER", 400, false, null);
+  return provider;
+}
+const payContext = (ctx: StepContext): PayContext => ({ clientId: ctx.run.client_id, db: ctx.db });
+
+// The run's deal: its subject, else its contact's most recently updated deal (EN71, as the branches read it).
+async function runDeal(ctx: StepContext): Promise<{ id: number; value_cents: number | null } | null> {
+  const { run } = ctx;
+  if (run.subject_type !== "opportunity" && run.contact_id === null) return null;
+  const query = ctx.db.select("opportunities", "id, value_cents");
+  const { data, error } = await (run.subject_type === "opportunity"
+    ? query.eq("id", run.subject_id).maybeSingle()
+    : query.eq("contact_id", run.contact_id as number).order("updated_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle());
+  if (error) throw new DbError("read the deal", error.code);
+  return (data as { id: number; value_cents: number | null } | null) ?? null;
+}
+
+// "Create a payment link": a hosted link from the client's default provider for the deal's value, the run's invoice total or a fixed
+// amount (staff-entered, never an AI's). EN7: a credit-repair client is billed only from a payable charge and none can be payable while
+// credit repair is on hold, so no provider is called. The step key is the provider's idempotency key: a retry gets the same link. The link
+// is kept as the client's invoice (an unlinked invoice it was made for takes it; otherwise a payment-link invoice of the run's contact and
+// deal), so its payment finds the deal (payment_record). {{invoice.pay_link}} reads vars.pay_link (step.ts keeps none for a status-only
+// client, EN10: the run's invoice still carries the link).
+const createLink: Executor = async (ctx, node, key) => {
+  if (ctx.client.packKey === "credit-repair") throw new ProviderError("CREDIT_REPAIR_CHARGE_ONLY", 400, false, null);
+  const { amount, description } = node.params as { amount: PayAmount; description: string };
+  const invoice = amount === "invoice_total" ? await loadInvoice(ctx.db, ctx.run) : null;
+  const deal = amount === "invoice_total" ? null : await runDeal(ctx);
+  const cents = typeof amount === "object" ? amount.cents : amount === "invoice_total" ? (invoice?.total_cents ?? 0) : (deal?.value_cents ?? 0);
+  if (cents <= 0) throw new ProviderError("NO_AMOUNT", 400, false, null);
+  const provider = await payProvider(ctx);
+  let contact: { email: string | null; name: string | null } = { email: null, name: null };
+  if (ctx.run.contact_id !== null) {
+    const { data, error } = await ctx.db.select("contacts", "first_name, last_name, email").eq("id", ctx.run.contact_id).maybeSingle();
+    if (error) throw new DbError("read the contact", error.code);
+    const row = data as { first_name: string | null; last_name: string | null; email: string | null } | null;
+    contact = { email: row?.email?.trim() || null, name: [row?.first_name, row?.last_name].filter(Boolean).join(" ").trim() || null };
+  }
+  const link = await provider.createLink(payContext(ctx), { amountCents: cents, description, contact }, key);
+  if (invoice && (invoice.provider_invoice_id === null || invoice.provider_invoice_id === link.providerInvoiceId)) {
+    const { error } = await ctx.db.update("invoices", { provider: provider.key, provider_invoice_id: link.providerInvoiceId, hosted_url: link.url }).eq("id", invoice.id);
+    if (error) throw new DbError("keep the payment link", error.code);
+  } else {
+    const { error } = await ctx.db.upsert(
+      "invoices",
+      {
+        contact_id: ctx.run.contact_id,
+        opportunity_id: invoice ? invoice.opportunity_id : (deal?.id ?? null),
+        provider: provider.key,
+        provider_invoice_id: link.providerInvoiceId,
+        kind: "payment_link",
+        status: "open",
+        total_cents: cents,
+        description,
+        hosted_url: link.url,
+      },
+      { onConflict: "client_id,provider,provider_invoice_id", ignoreDuplicates: true },
+    );
+    if (error) throw new DbError("keep the payment link", error.code);
+  }
+  return { status: "done", providerRef: link.providerInvoiceId, vars: { pay_link: link.url } };
+};
+
+// "Refund the payment": the newest counted payment of the run's invoice, refunded in full for what is left, through its own provider when
+// that provider refunds (CAPABILITIES) and is the client's provider now. The provider's webhook then records the refund (payment_record).
+const refundPayment: Executor = async (ctx, _node, key) => {
+  const invoice = await loadInvoice(ctx.db, ctx.run);
+  if (!invoice) throw new ProviderError("NO_INVOICE", 400, false, null);
+  const { data, error } = await ctx.db
+    .select("payments", "provider, provider_payment_id, amount_cents, refunded_cents")
+    .eq("invoice_id", invoice.id)
+    .in("status", ["succeeded", "partially_refunded"])
+    .order("id", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new DbError("read the payment", error.code);
+  const payment = data as { provider: string; provider_payment_id: string; amount_cents: number; refunded_cents: number } | null;
+  if (!payment) throw new ProviderError("NO_PAYMENT", 400, false, null);
+  const provider = await payProvider(ctx);
+  if (provider.key !== payment.provider || !provider.refund || !isPaymentProvider(provider.key) || !CAPABILITIES[provider.key].refunds)
+    throw new ProviderError("REFUND_NOT_SUPPORTED", 400, false, null);
+  await provider.refund(payContext(ctx), payment.provider_payment_id, payment.amount_cents - payment.refunded_cents, key);
+  return { status: "done", providerRef: payment.provider_payment_id };
+};
+
 // ---------------------------------------------------------------- the registry
 
 // One line per connector task.
@@ -304,6 +397,8 @@ export const EXECUTORS: Record<string, Executor> = {
   "calendar.create_event": createEvent, // Task 22
   "digest.send": digestSend, // Task 23
   "signing.send": signingSend, // Task 85b
+  "payment.create_link": createLink, // Task 24
+  "payment.refund": refundPayment, // Task 24
 };
 
 // The email an outside step gives engine_begin, by action kind (a staff notice's, the daily summary's).

@@ -166,6 +166,11 @@ const TRIGGER_SAMPLES: Record<string, { params: unknown; reads: string }> = {
   "document.viewed": { params: {}, reads: "Starts when the signer opens a document sent for signature." },
   "document.signed": { params: {}, reads: "Starts when a document sent for signature is signed." },
   "document.declined": { params: {}, reads: "Starts when a signer declines to sign a document sent for signature." },
+  "payment.received": { params: {}, reads: "Starts when a payment is received." },
+  "payment.failed": { params: {}, reads: "Starts when a payment fails." },
+  "payment.refunded": { params: {}, reads: "Starts when a payment is refunded." },
+  "invoice.paid": { params: {}, reads: "Starts when an invoice is paid in full." },
+  "invoice.sent": { params: {}, reads: "Starts when an invoice is sent." },
 };
 
 test("the card reads every registered trigger's sentence plainly", () => {

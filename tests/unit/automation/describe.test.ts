@@ -70,6 +70,11 @@ const NOT_REASONS: Record<string, string> = {
   // Task 84c fix round 1 (EN154) re-creates proposal_send without its token: an owner's refusals, said by sendProposal; never on a run
   PR001: "proposal_send's proposal not found, said by sendProposal; never a run's reason",
   PR002: "proposal_send's missing or past valid-until day, said by sendProposal; never a run's reason",
+  // Task 24: the payment settings' and invoices' refusals (CODE_MESSAGES), a provider's name and a voided payment's failure code
+  PY001: "Stripe as a funding or credit-repair client's default; a CODE_MESSAGES code, never a run's reason",
+  PY002: "an invoice for a credit-repair client; the step refuses first (CREDIT_REPAIR_CHARGE_ONLY), so no run meets it",
+  NMI: "the provider's name in a timeline line (private.provider_words)",
+  VOIDED: "payments.failure_code of a manual payment removed by mistake; never a run's reason",
 };
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
 

@@ -5,6 +5,7 @@ import { GOOGLE_SCOPES } from "@/lib/connectors/google/spec";
 import { getClient, getClientPowers, one, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { formatDateTime } from "@/lib/format";
+import { CAPABILITIES, isPaymentProvider } from "@/lib/payments/capabilities";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { addDays, wallClockToIso } from "@/lib/time";
 import { triggerSpec } from "./catalog";
@@ -45,15 +46,18 @@ const dayIn = (ms: number, timeZone: string) => new Intl.DateTimeFormat("en-US",
 const deletedWords = (iso: string, timeZone: string) =>
   `Deleted ${dayIn(Date.parse(iso), timeZone)} · removed for good ${dayIn(Date.parse(iso) + PURGE_DAYS * 86_400_000, timeZone)}`;
 
+const payLinks = (provider: string, live: ReadonlySet<string>) => isPaymentProvider(provider) && CAPABILITIES[provider].links && live.has(provider);
+
 // What the client has for its workflows: the status the needs read, the business values for placeholders, its webhooks, and whether
 // its agency is a demo (sends are recorded, never made).
 export async function clientFacts(supabase: Supabase, clientId: number) {
-  const [client, location, settings, connections, endpoints] = await Promise.all([
+  const [client, location, settings, connections, endpoints, payment] = await Promise.all([
     supabase.from("clients").select("name, timezone, booking_url, review_url, pack_key, agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).maybeSingle(),
     supabase.from("locations").select("phone, address").eq("client_id", clientId).order("id").limit(1).maybeSingle(),
     supabase.from("messaging_settings").select("email_provider, sms_provider, a2p_status, a2p_provider").eq("client_id", clientId).maybeSingle(),
     supabase.from("connections").select("provider, status, scopes, account_ref").eq("client_id", clientId),
     supabase.from("webhook_endpoints").select("id, name, direction, field_list").eq("client_id", clientId).order("name"),
+    supabase.from("payment_settings").select("default_provider").eq("client_id", clientId).maybeSingle(),
   ]);
   const business = row(client, "load the client") ?? notFound();
   const settingsRow = row(settings, "load the sending settings");
@@ -68,7 +72,8 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
     sending,
     // gate 5: the approval counts only for the provider that texts (a Twilio approval never opens GoHighLevel texts, Task 70)
     a2p: settingsRow && settingsRow.a2p_provider === (settingsRow.sms_provider ?? "twilio") ? settingsRow.a2p_status : "not_started",
-    payments: false,
+    // Task 24: the default provider makes payment links and its connection works (Manual makes none)
+    payments: payLinks(row(payment, "load the payment settings")?.default_provider ?? "manual", live),
     // Google Calendar (Task 22): the Google connection works and allows adding events
     calendar: connectionRows.some((c) => c.provider === "google" && c.status === "connected" && (c.scopes ?? []).includes(GOOGLE_SCOPES.calendar)),
     // a connector is set up when its connection works; webhooks when the client has a webhook of its own

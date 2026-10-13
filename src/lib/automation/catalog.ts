@@ -9,6 +9,7 @@ import { ghlTextingCard } from "@/lib/connectors/ghl-sms/spec";
 import { resendCard } from "@/lib/connectors/resend/spec";
 import { twilioCard } from "@/lib/connectors/twilio/spec";
 import { webhookActions, webhookTriggers } from "@/lib/connectors/webhooks/spec";
+import { paymentActions, paymentTriggers } from "@/lib/payments/spec";
 
 // A schema never changes a value (no trim). Free text is stored exactly as typed, so only a blank is refused; a body ending in a newline is normal (EN21).
 const filled = (what: string, verb: "Enter" | "Choose") => z.string(`${verb} ${what}`).refine((value) => value.trim() !== "", `${verb} ${what}`);
@@ -625,9 +626,9 @@ const coreTriggers: TriggerSpec[] = [
 ];
 
 // One spread line per connector: ...webhookTriggers (Task 11), ...webhookActions (Task 12), Google's (Task 20; Tasks 21, 22 and 31 fill
-// them), and so on.
-export const ACTIONS: ActionSpec[] = [...coreActions, ...webhookActions, ...googleActions];
-export const TRIGGERS: TriggerSpec[] = [...coreTriggers, ...webhookTriggers, ...googleTriggers];
+// them), the payment seam's (Task 24), and so on.
+export const ACTIONS: ActionSpec[] = [...coreActions, ...webhookActions, ...googleActions, ...paymentActions];
+export const TRIGGERS: TriggerSpec[] = [...coreTriggers, ...webhookTriggers, ...googleTriggers, ...paymentTriggers];
 
 export const actionSpec = (kind: string): ActionSpec | undefined => ACTIONS.find((spec) => spec.kind === kind);
 export const triggerSpec = (kind: string): TriggerSpec | undefined => TRIGGERS.find((spec) => spec.kind === kind);

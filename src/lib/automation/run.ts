@@ -11,6 +11,7 @@ import type { Database, Tables } from "@/lib/database.types";
 import type { CalendarProvider } from "@/lib/connectors/calendar";
 import type { EmailSender } from "@/lib/connectors/email";
 import type { SmsSender } from "@/lib/connectors/sms";
+import type { PaymentRegistry } from "@/lib/payments/provider";
 import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
 import { isStatusOnly } from "./content";
 import { parseDefinition, type WorkflowDefinition } from "./definition";
@@ -35,8 +36,8 @@ const REMINDER_MS = 1_000; // the budget one reminder is given [A]: a tick claim
 // The senders. Each connector task defines the interface it first needs: EmailSender lives in src/lib/connectors/email.ts (Task 21),
 // SmsSender in src/lib/connectors/sms.ts (Task 27). A sender given here (tests) replaces the client's own.
 export type { SmsSender } from "@/lib/connectors/sms";
-// Calendar given here (tests) replaces the client's own (Google Calendar, Task 22); payments join with Task 24
-export type Providers = { email?: EmailSender; sms?: SmsSender; calendar?: CalendarProvider };
+// Calendar given here (tests) replaces the client's own (Google Calendar, Task 22); a payments registry the client's default provider (Task 24)
+export type Providers = { email?: EmailSender; sms?: SmsSender; calendar?: CalendarProvider; payments?: PaymentRegistry };
 
 export type EngineDeps = {
   admin: SupabaseClient<Database>;

@@ -1,0 +1,161 @@
+"use server";
+
+// Invoices and payments by hand (engine Task 24). Every check runs with the member's own session first (row-level security, aal2, the
+// money rule EN10); only then is an invoice written with the service role, through scopedDb (ruling 53, EF13): members write no invoice
+// row themselves. Payments go through the database's own functions (payment_record_manual, payment_void_manual) in the member's name.
+import { z } from "zod";
+import { isStatusOnly } from "@/lib/automation/content";
+import { DbError } from "@/lib/automation/errors";
+import { MAX_VALUE_CENTS, formatMoney, toCents } from "@/lib/money";
+import { PAYMENT_PROVIDERS, PROVIDER_NAMES } from "@/lib/payments/capabilities";
+import { paymentProvidersFor, paymentRegistry } from "@/lib/payments/provider";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, optionalDay, optionalText, recordId, requireClientAdmin, requiredText, type Supabase } from "./common";
+import type { ActionResult } from "./result";
+
+const CREDIT_REPAIR_HOLD = "Credit repair billing is not available yet."; // EN7
+const NO_MONEY = "Only owners, admins and staff with the money permission can see and change this client's invoices.";
+const NOT_CONNECTED = "The default payment provider is not connected. Choose one in Settings → Payments.";
+
+// Dollars as typed ("1,250.50", "$500") to cents above zero.
+const dollars = z
+  .string("Enter an amount")
+  .trim()
+  .transform((text, ctx) => {
+    const cents = toCents(text.replace(/^\$/, "").replaceAll(",", ""));
+    if (cents === null || cents <= 0 || cents > MAX_VALUE_CENTS) ctx.issues.push({ code: "custom", message: "Enter an amount like 500 or 500.50", input: text });
+    return cents ?? 0;
+  });
+
+// The client as the member's session reads it (null: not theirs, or no MFA).
+async function clientPack(supabase: Supabase, clientId: number): Promise<string | null> {
+  const { data, error } = await supabase.from("clients").select("pack_key").eq("id", clientId).maybeSingle();
+  if (error) throw dbFailure(error, "check the client");
+  if (!data) throw fail("Client not found.");
+  return data.pack_key;
+}
+
+// ---------------------------------------------------------------- invoices
+
+const invoiceSchema = z.object({
+  client_id: recordId(),
+  contact_id: recordId("Choose a contact"),
+  opportunity_id: recordId().nullish(),
+  description: requiredText("Enter what it is for", 200),
+  amount: dollars,
+  due_on: optionalDay,
+});
+
+/** An invoice on the client's default provider. Manual makes a record with no link (cash, check). A credit-repair client is refused
+ *  before any provider call (EN7); a funding client's needs the money power (EN10). */
+export async function createInvoice(input: {
+  client_id: number;
+  contact_id: number;
+  opportunity_id?: number | null;
+  description: string;
+  amount: string;
+  due_on: string;
+}): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(invoiceSchema, input);
+    const pack = await clientPack(supabase, data.client_id);
+    if (pack === "credit-repair") throw fail(CREDIT_REPAIR_HOLD);
+    if (isStatusOnly(pack)) {
+      const { data: powers, error } = await supabase.rpc("client_powers", { p_client_id: data.client_id });
+      if (error) throw dbFailure(error, "check your access");
+      if (!powers?.[0]?.money) throw fail(NO_MONEY);
+    }
+    const db = scopedDb(createAdminSupabase(), data.client_id);
+    let provider;
+    try {
+      provider = await paymentRegistry.forClient(db, pack);
+    } catch (error) {
+      throw dbFailure({ code: error instanceof DbError ? error.code : undefined }, "read the payment settings");
+    }
+    // ponytail: Manual only; a provider's hosted invoice (createInvoice) comes with the first provider that has one (Stripe, Task 26)
+    if (provider?.key !== "manual") throw fail(NOT_CONNECTED);
+    const { data: row, error } = await db
+      .insert("invoices", {
+        contact_id: data.contact_id,
+        opportunity_id: data.opportunity_id ?? null,
+        provider: "manual",
+        status: "open",
+        kind: "invoice",
+        total_cents: data.amount,
+        due_on: data.due_on,
+        description: data.description,
+        created_by: userId,
+      })
+      .select("id")
+      .single();
+    if (error) throw dbFailure(error, "make the invoice");
+    return { ok: true, data: { id: (row as { id: number }).id } };
+  });
+}
+
+// ---------------------------------------------------------------- payments
+
+const paymentSchema = z.object({
+  invoice_id: recordId(),
+  amount: dollars,
+  method: z.enum(["cash", "check", "other"], "Choose cash, check or other"),
+  note: optionalText(500),
+});
+
+/** Cash, a check or another offline payment on an invoice, in the member's name, up to the amount due. */
+export async function recordPayment(input: { invoice_id: number; amount: string; method: "cash" | "check" | "other"; note?: string }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(paymentSchema, input);
+    const { data: invoice, error: readError } = await supabase.from("invoices").select("status, total_cents, amount_paid_cents").eq("id", data.invoice_id).maybeSingle();
+    if (readError) throw dbFailure(readError, "read the invoice");
+    if (!invoice) throw fail("Invoice not found.");
+    if (!["draft", "open", "partially_paid"].includes(invoice.status)) throw fail("This invoice is paid or closed.");
+    const due = invoice.total_cents - invoice.amount_paid_cents;
+    if (invoice.total_cents > 0 && data.amount > due) throw invalid({ amount: `Enter at most ${formatMoney(due)}, the amount due` });
+    const { data: id, error } = await supabase.rpc("payment_record_manual", {
+      p_invoice_id: data.invoice_id,
+      p_amount_cents: data.amount,
+      p_method: data.method,
+      p_note: (data.note ?? null) as string, // null: no note (the generated type cannot say a text argument may be null)
+    });
+    if (error) throw dbFailure(error, "record the payment");
+    return { ok: true, data: { id: id as number } };
+  });
+}
+
+/** A manual payment recorded by mistake, removed by an owner or admin (CR007 for staff). */
+export async function voidManualPayment(input: { payment_id: number }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(z.object({ payment_id: recordId() }), input);
+    const { error } = await supabase.rpc("payment_void_manual", { p_payment_id: data.payment_id });
+    if (error) throw dbFailure(error, "remove the payment");
+    return { ok: true, data: { id: data.payment_id } };
+  });
+}
+
+// ---------------------------------------------------------------- the default provider
+
+/** The client's default provider (owners and admins): one paymentProvidersFor offers, so a funding or credit-repair client never gets
+ *  Stripe (the database's PY001 says the same). Changed in place, or made the first time (members have no update right on client_id). */
+export async function setDefaultProvider(input: { client_id: number; provider: string }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(z.object({ client_id: recordId(), provider: z.enum(PAYMENT_PROVIDERS, "Choose a provider") }), input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    const pack = await clientPack(supabase, data.client_id);
+    const { data: live, error: liveError } = await supabase.from("connections").select("provider").eq("client_id", data.client_id).eq("status", "connected");
+    if (liveError) throw dbFailure(liveError, "read the connections");
+    if (!paymentProvidersFor(pack, (live ?? []).map((row) => row.provider)).includes(data.provider)) {
+      throw invalid({ provider: data.provider === "stripe" && isStatusOnly(pack) ? CODE_MESSAGES.PY001! : `Connect ${PROVIDER_NAMES[data.provider]} first` });
+    }
+    for (let round = 0; round < 2; round++) {
+      const updated = await supabase.from("payment_settings").update({ default_provider: data.provider }).eq("client_id", data.client_id).select("client_id");
+      if (updated.error) throw dbFailure(updated.error, "save the default provider");
+      if (updated.data?.length) return { ok: true, data: { id: data.client_id } };
+      const inserted = await supabase.from("payment_settings").insert({ client_id: data.client_id, default_provider: data.provider }).select("client_id");
+      if (!inserted.error) return { ok: true, data: { id: data.client_id } };
+      if (inserted.error.code !== "23505") throw dbFailure(inserted.error, "save the default provider");
+    }
+    throw fail("Could not save the default provider. Please try again.");
+  });
+}

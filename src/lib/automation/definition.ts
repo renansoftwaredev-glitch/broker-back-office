@@ -26,6 +26,7 @@ export const GOAL_EVENTS: readonly string[] = [
   "appointment.confirmed", // Task 22
   "appointment.cancelled", // Task 22: the reminders template's goal (Task 23)
   "appointment.reschedule_requested", // Task 30: R to the reminder's text
+  "payment.disputed", // Task 24 (a provider's dispute; Stripe's webhook adds it, Task 26)
 ];
 
 export type OnFail = { mode: "stop" } | { mode: "continue" } | { mode: "task"; title?: string } | { mode: "path"; nodes: WorkflowNode[] };

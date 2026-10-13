@@ -1,0 +1,66 @@
+// What each payment provider can do: one machine-readable matrix the screens and the engine read, so an action a provider cannot do is
+// never offered (GHL parity "match" 2, "beat" 14). No server imports: client components read it. Each provider task fills its row from its
+// own "Verify first" against the provider's official docs; until then a row is all false, so nothing unverified is offered.
+
+export const PAYMENT_PROVIDERS = ["manual", "stripe", "square", "paypal", "authorize_net", "nmi", "quickbooks", "lawpay"] as const;
+export type PaymentProviderKey = (typeof PAYMENT_PROVIDERS)[number];
+
+export type Capabilities = {
+  links: boolean;
+  invoices: boolean;
+  refunds: boolean;
+  partialRefunds: boolean;
+  recurring: boolean;
+  offSessionRetry: boolean;
+  cancelSubscription: boolean;
+  tips: boolean;
+  ach: boolean;
+  methodLinks: boolean;
+  estimates: boolean;
+};
+
+const NOTHING: Capabilities = {
+  links: false,
+  invoices: false,
+  refunds: false,
+  partialRefunds: false,
+  recurring: false,
+  offSessionRetry: false,
+  cancelSubscription: false,
+  tips: false,
+  ach: false,
+  methodLinks: false,
+  estimates: false,
+};
+
+// Manual is a record of cash, a check or another offline payment: no link, no hosted invoice, nothing to refund through a provider.
+export const CAPABILITIES: Record<PaymentProviderKey, Capabilities> = {
+  manual: NOTHING,
+  stripe: NOTHING, // Task 26
+  square: NOTHING, // Task 39
+  paypal: NOTHING, // Task 40
+  authorize_net: NOTHING, // Task 41
+  nmi: NOTHING, // Task 42
+  quickbooks: NOTHING, // Task 54
+  lawpay: NOTHING, // Task 44
+};
+
+// The providers by name, as the settings and the invoice rows say them.
+export const PROVIDER_NAMES: Record<PaymentProviderKey, string> = {
+  manual: "Manual (cash, check)",
+  stripe: "Stripe",
+  square: "Square",
+  paypal: "PayPal",
+  authorize_net: "Authorize.net",
+  nmi: "NMI",
+  quickbooks: "QuickBooks",
+  lawpay: "LawPay",
+};
+
+export const isPaymentProvider = (key: string): key is PaymentProviderKey => (PAYMENT_PROVIDERS as readonly string[]).includes(key);
+
+/** The buttons an invoice row of this provider may show: "Record a payment" always (cash or a check can pay any invoice), "Refund" only
+ *  where the provider refunds. */
+export function providerActions(key: string): ("record" | "refund")[] {
+  return isPaymentProvider(key) && CAPABILITIES[key].refunds ? ["record", "refund"] : ["record"];
+}

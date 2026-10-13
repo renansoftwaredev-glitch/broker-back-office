@@ -205,6 +205,16 @@ export const REASON_TEXT: Record<string, string> = {
   NO_APPOINTMENT: "there is no upcoming appointment to work from",
   APPOINTMENT_CLOSED: "the appointment was cancelled or is already over",
   ALREADY_IN_CALENDAR: "the appointment came from the calendar, so it is there already",
+  // payments (Task 24)
+  CREDIT_REPAIR_CHARGE_ONLY: "credit repair billing is not available yet",
+  NO_PAY_LINKS: "the client's payment provider does not make payment links (Manual records cash and checks only)",
+  NO_PAYMENT_PROVIDER: "the client's default payment provider is not connected",
+  NO_AMOUNT: "there is no amount to ask for: the deal has no value or there is no open invoice",
+  NO_INVOICE: "there is no open invoice to work from",
+  INVOICE_CLOSED: "the invoice was paid or closed",
+  NO_DUE_DATE: "the invoice has no due date",
+  NO_PAYMENT: "the invoice has no payment to refund",
+  REFUND_NOT_SUPPORTED: "the payment's provider does not refund from a workflow",
   // the daily summary (Task 23)
   DIGEST_EMPTY: "there was nothing to report for the day",
   NO_EMAIL_SENDER: "no email is connected for this client",

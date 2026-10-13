@@ -48,6 +48,9 @@ const ALLOWED = [
   // Task 85b (I25): a template's PDF for the field editor. The member's own session checks the owner or admin role and vault_open the
   // fresh MFA and the reason, and logs the open; only then is the sealed file fetched from Storage with the service role
   "src/app/(app)/clients/*/documents/templates/*/pdf/route.ts", // [clientId] and [templateId] read as glob classes, so *
+  // Task 24 (EF13): an invoice is written with the service role, through scopedDb, only after the member's own session read the client
+  // (row-level security, aal2) and, for a funding client, the money power; payments go through the database's functions in the member's name
+  "src/lib/actions/payments.ts",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 

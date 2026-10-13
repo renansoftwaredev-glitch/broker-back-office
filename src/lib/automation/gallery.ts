@@ -225,6 +225,7 @@ const EVENT_WORDS: Record<string, string> = {
   "appointment.confirmed": "the appointment to be confirmed",
   "appointment.cancelled": "the appointment to be cancelled",
   "appointment.reschedule_requested": "a request for a new time",
+  "payment.disputed": "a dispute",
 };
 
 /** A definition in sentences: each trigger's own sentence, and one line per step in order. A step with steps of its own says them in its

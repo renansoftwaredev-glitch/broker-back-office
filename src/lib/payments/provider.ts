@@ -1,0 +1,78 @@
+// The payment seam (engine Task 24): one interface every payment provider fills, the client's default provider, and the providers a
+// client may be offered. Card numbers never touch Trifecta: a provider makes hosted links and invoices only. No server imports, so the
+// settings form reads paymentProvidersFor too; the registry reads the client's rows through the scopedDb it is given.
+import { STATUS_ONLY_PACKS } from "@/lib/automation/content";
+import { DbError } from "@/lib/automation/errors";
+import { CREDIT_REPAIR_PROVIDERS } from "@/lib/funding/thresholds";
+import type { ScopedDb } from "@/lib/sync/scoped-db";
+import { isPaymentProvider, PAYMENT_PROVIDERS, type PaymentProviderKey } from "./capabilities";
+import { manualProvider } from "./providers/manual";
+
+/** A provider's payment as its webhook says it, mapped by the provider's parseWebhook (payment_record adds the provider). Cents only. */
+export type PaymentEvent = {
+  type: "succeeded" | "failed" | "refunded";
+  providerPaymentId: string;
+  providerInvoiceId: string | null;
+  amountCents: number;
+  refundedCents?: number; // the total refunded so far
+  method: string;
+  failureCode?: string;
+  occurredAt: string;
+};
+
+/** What a provider call needs: the client, and its own database handle (its secret is read from Vault for one call only). */
+export type PayContext = { clientId: number; db: ScopedDb };
+
+export type PaymentProvider = {
+  key: PaymentProviderKey;
+  createLink(
+    ctx: PayContext,
+    input: { amountCents: number; description: string; contact: { email: string | null; name: string | null } },
+    idempotencyKey: string,
+  ): Promise<{ providerInvoiceId: string; url: string }>;
+  createInvoice?(
+    ctx: PayContext,
+    input: { amountCents: number; description: string; dueOn: string | null; contact: { email: string | null; name: string | null } },
+    idempotencyKey: string,
+  ): Promise<{ providerInvoiceId: string; url: string; number: string }>;
+  refund?(ctx: PayContext, providerPaymentId: string, cents: number, key: string): Promise<void>;
+  retryCharge?(ctx: PayContext, providerInvoiceId: string, key: string): Promise<void>;
+  cancelSubscription?(ctx: PayContext, providerSubscriptionId: string, atPeriodEnd: boolean): Promise<void>;
+  parseWebhook(raw: string, headers: Headers, secret: string, now: number): Promise<PaymentEvent[] | null>;
+};
+
+// The providers built so far; each provider task adds its line (Stripe: Task 26).
+const BUILT: Partial<Record<PaymentProviderKey, PaymentProvider>> = { manual: manualProvider };
+
+/** The provider behind a key, or null while it is not built. */
+export const paymentProvider = (key: PaymentProviderKey): PaymentProvider | null => BUILT[key] ?? null;
+
+// The packs whose clients never get Stripe (EN3): the status-only packs. PY001 (private.refuse_stripe_for_status_only) names the same two.
+export const NO_STRIPE_PACKS = STATUS_ONLY_PACKS;
+
+/** What screens and actions may offer a client: Manual, plus the connected providers; for a funding or credit-repair client, Manual plus
+ *  the connected members of CREDIT_REPAIR_PROVIDERS, never Stripe. */
+export function paymentProvidersFor(packKey: string | null, connected: readonly string[]): PaymentProviderKey[] {
+  const allowed: readonly PaymentProviderKey[] = (NO_STRIPE_PACKS as readonly string[]).includes(packKey ?? "") ? CREDIT_REPAIR_PROVIDERS : PAYMENT_PROVIDERS;
+  return ["manual", ...allowed.filter((key) => key !== "manual" && connected.includes(key))];
+}
+
+export type PaymentRegistry = { forClient(db: ScopedDb, packKey: string | null): Promise<PaymentProvider | null> };
+
+/** The client's default provider (payment_settings; Manual with no row), or null when it is not one the client may use now (not
+ *  connected any more, Stripe on a client now on a status-only pack) or not built: the caller fails closed, never falls back. */
+export const paymentRegistry: PaymentRegistry = {
+  async forClient(db, packKey) {
+    const settings = await db.select("payment_settings", "default_provider").maybeSingle();
+    if (settings.error) throw new DbError("read the payment settings", settings.error.code);
+    const key = (settings.data as { default_provider: string } | null)?.default_provider ?? "manual";
+    if (!isPaymentProvider(key)) return null;
+    if (key !== "manual") {
+      const live = await db.select("connections", "provider").eq("status", "connected");
+      if (live.error) throw new DbError("read the connections", live.error.code);
+      const connected = ((live.data ?? []) as { provider: string }[]).map((row) => row.provider);
+      if (!paymentProvidersFor(packKey, connected).includes(key)) return null;
+    }
+    return paymentProvider(key);
+  },
+};

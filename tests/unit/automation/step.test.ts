@@ -423,6 +423,71 @@ describe("history lines and waits", () => {
 });
 
 // Task 22 (EF18): a time around the run's appointment, worked out again when the appointment moves.
+// Task 24 (EF18, carry 4): the due day at 9:00 AM in the client's zone (Chicago here: 14:00 UTC in October), plus the offset. The invoice is
+// read again by id at its time: paid or closed meanwhile ends the run, a due date moved later waits for its new time, max_days bounds it.
+describe("a time around the invoice's due date", () => {
+  const dueWait = (offset = -1440, maxDays = 30): WorkflowNode => ({ id: "n_wait0001", type: "wait", wait: { kind: "record", field: "invoice.due_on", offset_minutes: offset }, max_days: maxDays });
+  const invoice = (dueOn: string | null, status = "open") => ({
+    invoices: (filters: Record<string, unknown>) => ({
+      data:
+        filters.id !== 31
+          ? null
+          : { id: 31, contact_id: 4, opportunity_id: null, provider: "manual", provider_invoice_id: null, kind: "invoice", status, total_cents: 50000, amount_paid_cents: 0, due_on: dueOn, hosted_url: null },
+    }),
+  });
+  const forInvoice = { subject_type: "invoice", subject_id: 31 } as const;
+  const DAY_BEFORE = "2026-10-14T14:00:00.000Z"; // due 2026-10-15, a day before at 9:00 AM Chicago
+  const armed = (until: string) => ({ ...forInvoice, next_run_at: until, wait: { node: "n_wait0001", until, invoice: 31 } });
+
+  test("it waits for the due day's 9:00 AM plus the offset, keeping the invoice", async () => {
+    const db = stub({}, null, null, invoice("2026-10-15"));
+    await runStep(context(db.db, [dueWait(), after], forInvoice));
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_wait0001", next_run_at: DAY_BEFORE, wait: { node: "n_wait0001", until: DAY_BEFORE, invoice: 31 } } });
+    expect(db.lines).toEqual([expect.objectContaining({ kind: "waiting", detail: { until: DAY_BEFORE } })]);
+  });
+
+  test("no invoice, a paid or closed one, or no due date ends the run", async () => {
+    for (const [record, reason] of [
+      [invoice(null).invoices, "NO_DUE_DATE"],
+      [invoice("2026-10-15", "paid").invoices, "INVOICE_CLOSED"],
+      [invoice("2026-10-15", "void").invoices, "INVOICE_CLOSED"],
+      [() => ({ data: null }), "NO_INVOICE"],
+    ] as const) {
+      const db = stub({}, null, null, { invoices: record });
+      await runStep(context(db.db, [dueWait(), after], forInvoice));
+      expect(db.call("engine_stop"), reason).toMatchObject({ p_status: "exited", p_reason: reason });
+      expect(db.call("engine_apply")).toBeUndefined();
+    }
+  });
+
+  test("at its time it reads the invoice again: paid meanwhile ends the run, still open goes on", async () => {
+    let db = stub({}, null, null, invoice("2026-10-13", "paid"));
+    await runStep(context(db.db, [dueWait(), after], armed(iso(NOW))));
+    expect(db.call("engine_stop")).toMatchObject({ p_status: "exited", p_reason: "INVOICE_CLOSED" });
+    db = stub({}, null, null, invoice("2026-10-13", "partially_paid"));
+    await runStep(context(db.db, [dueWait(), after], armed("2026-10-12T14:00:00.000Z")));
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
+  });
+
+  test("a due date moved later waits for its new time; past max_days it ends (WAIT_MAX)", async () => {
+    let db = stub({}, null, null, invoice("2026-10-20"));
+    await runStep(context(db.db, [dueWait(), after], armed(iso(NOW))));
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_wait0001", next_run_at: "2026-10-19T14:00:00.000Z", wait: { invoice: 31 } } });
+    db = stub({}, null, null, invoice("2026-12-31"));
+    await runStep(context(db.db, [dueWait(0, 30), after], forInvoice));
+    expect(db.call("engine_stop")).toMatchObject({ p_status: "exited", p_reason: "WAIT_MAX" });
+  });
+
+  test("a time already past on arrival follows if_passed; a few minutes late is on time", async () => {
+    let db = stub({}, null, null, invoice("2026-10-12"));
+    await runStep(context(db.db, [dueWait(57), after], forInvoice)); // 9:57 AM Chicago, 3 minutes before now
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
+    db = stub({}, null, null, invoice("2026-10-11"));
+    await runStep(context(db.db, [dueWait(0), after], forInvoice));
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } }); // if_passed defaults to going on
+  });
+});
+
 describe("a time around the appointment", () => {
   const DAY_MS = 86_400_000;
   const before = (field: "appointment.starts_at" | "invoice.due_on" = "appointment.starts_at"): WorkflowNode => ({ id: "n_wait0001", type: "wait", wait: { kind: "record", field, offset_minutes: -1440 }, max_days: 30 });
@@ -462,13 +527,10 @@ describe("a time around the appointment", () => {
     expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
   });
 
-  test("no appointment to wait for ends the run; an invoice's due date waits for its reader (Task 24)", async () => {
-    let db = stub({}, null, null, appointment(null));
+  test("no appointment to wait for ends the run", async () => {
+    const db = stub({}, null, null, appointment(null));
     await runStep(context(db.db, [before(), after], forAppointment));
     expect(db.call("engine_stop")).toMatchObject({ p_status: "exited", p_reason: "NO_APPOINTMENT" });
-    db = stub({}, null, null, appointment(NOW + 3 * DAY_MS));
-    await runStep(context(db.db, [before("invoice.due_on"), after], forAppointment));
-    expect(db.call("engine_stop")).toMatchObject({ p_status: "failed", p_reason: "NOT_BUILT" });
   });
 
   // Fix round 1 (review I1): at its time the wait reads the appointment again, since a move it did not hear about (a quiet full sync, or

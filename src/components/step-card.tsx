@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { CALC_OPS, type CalcOp, isCalcType, opsFor as calcOpsFor } from "@/lib/automation/calc";
 import { actionSpec, listActions } from "@/lib/automation/catalog";
 import {
-  BRANCH_LIMITS, type BranchWhen, CHOICE_WORDS, type Condition, CONDITION_FIELDS, type ConditionField, type ConditionOp, conditionLabel, describeWhen, dollars, opWords, readsLatestDeal,
+  BRANCH_LIMITS, type BranchWhen, CHOICE_WORDS, type Condition, INVOICE_WORDS, CONDITION_FIELDS, type ConditionField, type ConditionOp, conditionLabel, describeWhen, dollars, opWords, readsLatestDeal,
 } from "@/lib/automation/conditions";
 import { GOAL_EVENTS, newNodeId, newPathId, type OnFail, TIME_OF_DAY, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
 import { duration, recurringWords, stepLabel, triggerSummary, WEEKDAYS } from "@/lib/automation/describe";
@@ -17,7 +17,7 @@ import { PLACEHOLDERS } from "@/lib/automation/placeholders";
 import { type ActionSpec, type ConnectorKey, describeNames, OPTION_WORDS, type ParamField, textValue } from "@/lib/automation/registry";
 import { equalShares, SPLIT_PATHS, SPLIT_TOTAL_WORDS, splitNoun } from "@/lib/automation/split";
 import { STATUS_ONLY_REFUSED } from "@/lib/connectors/webhooks/spec";
-import { toCents } from "@/lib/money";
+import { dollarsText, toCents } from "@/lib/money";
 import type { SegmentFilter } from "@/lib/segments/schema";
 import { addDays, localDate, wallClockToIso } from "@/lib/time";
 
@@ -99,6 +99,7 @@ const EVENT_WORDS: Record<string, string> = {
   "appointment.confirmed": "Their appointment is confirmed",
   "appointment.cancelled": "Their appointment is cancelled",
   "appointment.reschedule_requested": "They ask for a new time",
+  "payment.disputed": "They dispute a payment",
 };
 const ON_FAIL_WORDS: Record<OnFail["mode"], string> = { stop: "Stop the run", continue: "Go on to the next step", task: "Create a task", path: "Run these steps" };
 const CONTENT_WORDS = { status: "Status update", document: "Document request", stip: "Stipulation request", appointment: "Appointment" } as const;
@@ -271,6 +272,48 @@ export function withValue(params: Params, key: string, next: unknown): Params {
   return copy;
 }
 
+// "Create a payment link"'s amount (Task 24): the deal's value, the invoice total, or an amount typed in dollars and kept as { cents }. An
+// amount being typed that does not read yet is kept as {} (the step then says to enter one), so the box never empties under the typing.
+function PayAmountInput({ id, label, value, onChange }: { id: string; label: string; value: unknown; onChange: (next: unknown) => void }) {
+  const fixed = typeof value === "object" && value !== null;
+  const cents = fixed ? (value as { cents?: unknown }).cents : undefined;
+  const [text, setText] = useState(typeof cents === "number" ? dollarsText(cents) : "");
+  const read = (typed: string) => toCents(typed.trim().replace(/^\$/, "").replaceAll(",", ""));
+  return (
+    <>
+      <SelectField
+        id={id}
+        label={label}
+        value={fixed ? "fixed" : typeof value === "string" ? value : ""}
+        onChange={(event) => {
+          const choice = event.target.value;
+          const typed = read(text);
+          onChange(choice === "fixed" ? (typed ? { cents: typed } : {}) : choice || undefined);
+        }}
+      >
+        <option value="">Choose one</option>
+        <option value="deal_value">The deal&apos;s value</option>
+        <option value="invoice_total">The invoice total</option>
+        <option value="fixed">An amount I enter</option>
+      </SelectField>
+      {fixed && (
+        <TextField
+          id={`${id}-dollars`}
+          label="Amount in dollars"
+          inputMode="decimal"
+          autoComplete="off"
+          value={text}
+          onChange={(event) => {
+            setText(event.target.value);
+            const typed = read(event.target.value);
+            onChange(typed ? { cents: typed } : {});
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 // One field of an action's or a trigger's params, drawn from its ParamField. `where`: endpoints are outbound for a step, inbound for a trigger.
 function ParamInput({ id, field, params, where, onChange }: { id: string; field: ParamField; params: Params; where: "step" | "trigger"; onChange: (params: Params) => void }) {
   const { options, statusOnly } = useBuilder();
@@ -305,6 +348,8 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
       return <NumberField id={id} label={field.label} hint={field.help} optional value={typeof value === "number" ? value : undefined} min={field.min ?? 0} max={field.max ?? 100_000_000_000} unit={field.unit} onChange={set} />;
     case "select":
       return choose((field.options ?? []).map((o) => [o, OPTION_WORDS[o] ?? o]));
+    case "pay_amount":
+      return <PayAmountInput id={id} label={field.label} value={value} onChange={set} />;
     case "stage":
       if (field.key === "pipeline_key")
         return (
@@ -668,7 +713,7 @@ function choicesOf(field: ConditionField | undefined, options: Pick<BuilderOptio
     return [...stages].map(([key, s]) => [key, `${s.name} (${s.pipelines.join(", ")})`]);
   }
   if (field?.key === "run.trigger") return def.triggers.map((t) => [t.id, triggerSummary(t, options.endpoints)]);
-  return (field?.options ?? []).map((o) => [o, CHOICE_WORDS[o] ?? o]);
+  return (field?.options ?? []).map((o) => [o, (field?.record === "invoice" ? INVOICE_WORDS[o] : undefined) ?? CHOICE_WORDS[o] ?? o]);
 }
 
 function opsFor(field: ConditionField | undefined): ConditionOp[] {

@@ -21,6 +21,9 @@ export type ConditionField = {
   options?: string[];
 };
 
+// An invoice's statuses (public.invoices.status), in the order an invoice usually goes through them.
+export const INVOICE_STATUSES = ["draft", "open", "partially_paid", "paid", "void", "uncollectible", "accepted", "declined", "expired"] as const;
+
 // The fields a condition may read. Pipelines, stages and the run's triggers are the client's and the workflow's own, so the builder fills
 // their choices. Custom fields are contact.custom.<key> and deal.custom.<key>. Tasks 22, 24 and 71 append the appointment's, the
 // invoice's and the score.
@@ -40,6 +43,12 @@ export const CONDITION_FIELDS: ConditionField[] = [
   { key: "appointment.status", label: "Appointment status", record: "appointment", type: "choice", options: ["booked", "confirmed", "cancelled", "no_show", "completed"] },
   { key: "appointment.starts_at", label: "Appointment start", record: "appointment", type: "date" },
   { key: "appointment.title", label: "Appointment title", record: "appointment", type: "text" },
+  // Task 24: the run's invoice (its subject), else the contact's most recent open invoice [A]
+  { key: "invoice.status", label: "Invoice status", record: "invoice", type: "choice", options: [...INVOICE_STATUSES] },
+  { key: "invoice.kind", label: "Invoice type", record: "invoice", type: "choice", options: ["invoice", "payment_link", "estimate"] },
+  { key: "invoice.total_cents", label: "Invoice total", record: "invoice", type: "money" },
+  { key: "invoice.amount_paid_cents", label: "Invoice amount paid", record: "invoice", type: "money" },
+  { key: "invoice.due_on", label: "Invoice due date", record: "invoice", type: "date" },
   { key: "run.trigger", label: "Workflow trigger", record: "run", type: "choice" },
 ];
 
@@ -55,6 +64,22 @@ export const CHOICE_WORDS: Record<string, string> = {
   cancelled: "Cancelled",
   no_show: "No-show",
   completed: "Completed",
+};
+
+// An invoice's statuses and kinds (Task 24), read for the invoice's own fields only, so a tag called "paid" stays as it was typed.
+export const INVOICE_WORDS: Record<string, string> = {
+  draft: "Draft",
+  open: "Open",
+  partially_paid: "Partly paid",
+  paid: "Paid",
+  void: "Void",
+  uncollectible: "Uncollectible",
+  accepted: "Accepted",
+  declined: "Declined",
+  expired: "Expired",
+  invoice: "Invoice",
+  payment_link: "Payment link",
+  estimate: "Estimate",
 };
 
 export type Condition = { field: string; op: ConditionOp; value?: string | number | boolean };
@@ -240,7 +265,7 @@ const first = (value: unknown): Row | null => {
 
 type Db = ScopedDb | SupabaseClient<Database>;
 // Rows of the run's client: through scopedDb, or a member's client (the test run) filtered to the client, under row-level security.
-const fromClient = (db: Db, clientId: number, table: "contacts" | "opportunities" | "appointments", columns: string): Query =>
+const fromClient = (db: Db, clientId: number, table: "contacts" | "opportunities" | "appointments" | "invoices", columns: string): Query =>
   ("from" in db ? db.from(table).select(columns).eq("client_id", clientId) : db.select(table, columns)) as unknown as Query;
 
 const APPOINTMENT_COLUMNS = "id, contact_id, title, starts_at, ends_at, status, source, external_id";
@@ -283,11 +308,51 @@ export async function loadAppointmentById(db: Db, clientId: number, id: number):
   return (data as RunAppointment | null) ?? null;
 }
 
+const INVOICE_COLUMNS = "id, contact_id, opportunity_id, provider, provider_invoice_id, kind, status, total_cents, amount_paid_cents, due_on, hosted_url";
+export type RunInvoice = {
+  id: number;
+  contact_id: number | null;
+  opportunity_id: number | null;
+  provider: string;
+  provider_invoice_id: string | null;
+  kind: string;
+  status: string;
+  total_cents: number;
+  amount_paid_cents: number;
+  due_on: string | null;
+  hosted_url: string | null;
+};
+/** Whether an invoice still waits for money: a draft, open or partly paid. */
+export const invoiceOpen = (invoice: Pick<RunInvoice, "status">): boolean => invoice.status === "draft" || invoice.status === "open" || invoice.status === "partially_paid";
+
+/** The run's invoice (Task 24): its subject when the run is an invoice's, else its contact's most recent open invoice [A] (null when there
+ *  is none). What a record wait, a branch, {{invoice.pay_link}} and the payment steps read. A member's client (the test run) reads it under
+ *  row-level security, so a funding client's invoice stays hidden from staff without the money grant (EN10). */
+export async function loadInvoice(db: Db, run: { client_id: number; contact_id: number | null; subject_type: string; subject_id: number }): Promise<RunInvoice | null> {
+  const query =
+    run.subject_type === "invoice"
+      ? fromClient(db, run.client_id, "invoices", INVOICE_COLUMNS).eq("id", run.subject_id).maybeSingle()
+      : run.contact_id === null
+        ? null
+        : fromClient(db, run.client_id, "invoices", INVOICE_COLUMNS).eq("contact_id", run.contact_id).eq("status", "open").order("id", { ascending: false }).limit(1).maybeSingle();
+  if (!query) return null;
+  const { data, error } = await query;
+  if (error) throw new DbError("read the invoice", error.code);
+  return (data as RunInvoice | null) ?? null;
+}
+
+/** One invoice of the client by its id (a record wait keeps the one it waits for), or null when it is gone. */
+export async function loadInvoiceById(db: Db, clientId: number, id: number): Promise<RunInvoice | null> {
+  const { data, error } = await fromClient(db, clientId, "invoices", INVOICE_COLUMNS).eq("id", id).maybeSingle();
+  if (error) throw new DbError("read the invoice", error.code);
+  return (data as RunInvoice | null) ?? null;
+}
+
 /** The run's records, read once per visit: the contact; the deal = the run's own deal, else the contact's most recently updated deal of
  *  any status (EN71: so a contact workflow can wait until "the deal is won"), with its pipeline's and stage's keys and the stage's kind;
  *  the trigger that started the run. A member's client (the test run)
- *  reads only what row-level security lets that member read. The appointment is loadAppointment's (Task 22); Tasks 24 and 71 add the
- *  invoice and the score. */
+ *  reads only what row-level security lets that member read. The appointment is loadAppointment's (Task 22), the invoice loadInvoice's
+ *  (Task 24); Task 71 adds the score. */
 export async function loadFacts(
   db: Db,
   run: { client_id: number; contact_id: number | null; subject_type: SubjectType; subject_id: number; trigger_id: string | null },
@@ -323,7 +388,9 @@ export async function loadFacts(
   };
   const booked = await loadAppointment(db, run, now);
   const appointment = booked && { status: booked.status, starts_at: booked.starts_at, title: booked.title };
-  return { now, zone, contact, deal, appointment, invoice: null, run: { trigger: run.trigger_id } };
+  const billed = await loadInvoice(db, run);
+  const invoice = billed && { status: billed.status, kind: billed.kind, total_cents: billed.total_cents, amount_paid_cents: billed.amount_paid_cents, due_on: billed.due_on };
+  return { now, zone, contact, deal, appointment, invoice, run: { trigger: run.trigger_id } };
 }
 
 // ---------------------------------------------------------------- in words
@@ -372,6 +439,7 @@ function valueWords(c: Condition, type: ConditionField["type"] | undefined, word
   if (type === "money" && !Number.isNaN(numberOf(value))) return dollars(numberOf(value));
   if (typeof value === "number") return value.toLocaleString("en-US");
   if (typeof value === "string" && DATE.test(value) && !Number.isNaN(Date.parse(value))) return day.format(new Date(`${value}T00:00:00Z`));
+  if (c.field.startsWith("invoice.") && Object.hasOwn(INVOICE_WORDS, String(value))) return INVOICE_WORDS[String(value)]!;
   return CHOICE_WORDS[String(value)] ?? String(value);
 }
 
