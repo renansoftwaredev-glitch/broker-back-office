@@ -753,3 +753,4 @@ Task 28b: fix round 1/5 (5 addressed, 0 open; commits 3963803..40e1bf4).
 Task 28b: minor (deferred): contact_dnd_set checks then deletes in two statements (a STOP committed in between could be removed unconfirmed; audit names it); the `confirmed` zod message reads "Choose on or off"; no failing run on record for the /u/ integration expectations (pinned by pgTAP).
 Task 28b: complete (commits 2e4fd40..40e1bf4, review clean after fix round 1).
 Task 29: implementer dispatched (opus; brief, verify, carries 1–13, EN123–EN126).
+Task 29: BASE f98e486.
