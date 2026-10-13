@@ -13,6 +13,7 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => sess
 import {
   attachTwilioNumbers,
   connectTwilio,
+  disconnectProvider,
   loadA2p,
   markA2pStepDone,
   saveA2pForm,
@@ -413,4 +414,25 @@ test("the agency template writes the onboarding deal's A2P field and adds a task
   expect((await dealRow()).custom).toMatchObject({ a2p_status: "Approved" });
   const tasks = ok(await admin.from("tasks").select("title").eq("client_id", hq).eq("opportunity_id", deal).order("id"), "read the tasks").map((t) => t.title);
   expect(tasks).toEqual(["A2P is Submitted: check the next step", "A2P is Approved: check the next step"]);
+});
+
+test("a reconnect to the same account reads the registration again at once; another account starts it over (Task 27 concern)", async () => {
+  const { c, site, account, service } = await connected("A2P reconnect");
+  await submitted(c, site);
+  await upToCampaign(c, account, service);
+  twilio.addCampaign(account, service, { campaign_status: "VERIFIED" });
+  await mark(c, "campaign", CAMPAIGN_SID);
+  expect(await statusOf(c)).toEqual({ a2p_status: "approved", a2p_provider: "twilio" });
+  // Disconnect resets gate 5's status (Task 27); connecting the same account again reads it back without waiting a day
+  expect(await as(owner, () => disconnectProvider({ client_id: c, provider: "twilio" }))).toMatchObject({ ok: true });
+  expect((await statusOf(c))!.a2p_status).toBe("not_started");
+  expect(await as(owner, () => connectTwilio({ client_id: c, account_sid: account.sid, auth_token: account.token }))).toMatchObject({ ok: true });
+  expect(await statusOf(c)).toEqual({ a2p_status: "approved", a2p_provider: "twilio" });
+  // another account: its registration is not this one's, so the steps and the fee tick start over (the form is kept)
+  const other = twilio.addAccount();
+  expect(await as(owner, () => connectTwilio({ client_id: c, account_sid: other.sid, auth_token: other.token }))).toMatchObject({ ok: true });
+  const row = (await registration(c))!;
+  expect(row).toMatchObject({ steps: {}, brand_sid: null, campaign_sid: null, brand_status: null, campaign_status: null, fees_accepted_at: null, rejection_codes: [] });
+  expect((row.form as A2pDraft).legal_name).toBe("Acme Heating LLC");
+  expect((await statusOf(c))!.a2p_status).toBe("not_started");
 });

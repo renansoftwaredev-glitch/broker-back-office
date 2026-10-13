@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(38);
+select plan(39);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -72,6 +72,8 @@ select ok(exists (select 1 from pg_indexes where schemaname = 'public' and table
   'fees_accepted_by is indexed (EF28)');
 select ok(exists (select 1 from pg_indexes where schemaname = 'public' and tablename = 'client_billing' and indexdef like '%(onboarding_opportunity_id)%'),
   'client_billing.onboarding_opportunity_id is indexed (EF28)');
+select throws_ok($$insert into a2p_registrations (client_id, form, brand_type, twilio_account_sid) select b, '{}', 'standard', 'AC123' from fx$$, '23514', null,
+  'the registration''s account has Twilio''s shape');
 select is((select array_agg(column_name::text order by column_name) from information_schema.column_privileges
            where table_schema = 'public' and table_name = 'a2p_registrations' and grantee = 'authenticated' and privilege_type = 'UPDATE'),
   array['brand_type', 'form'], 'members update the form and the brand type only; everything else is the service role''s');

@@ -8,7 +8,7 @@ import { ProviderError } from "@/lib/automation/errors";
 import { mappingSchema, PRESETS } from "@/lib/automation/webhooks";
 import { googleAuthUrl, googleConfigured, googleRedirectUri, stateParam } from "@/lib/connectors/google/oauth";
 import { GOOGLE_SCOPE_KEYS, GOOGLE_SCOPES, type GoogleScopeKey } from "@/lib/connectors/google/spec";
-import { readSite, readStep, REGISTRATION_COLUMNS, type Registration, registrationStatus, statusLabel, type StepDone, stepRefusal, stepsOf } from "@/lib/connectors/twilio/a2p";
+import { pollA2p, readSite, readStep, REGISTRATION_COLUMNS, type Registration, registrationStatus, statusLabel, type StepDone, stepRefusal, stepsOf } from "@/lib/connectors/twilio/a2p";
 import {
   A2P_FIELD_KEYS,
   A2P_STATUS_WORDS,
@@ -431,6 +431,7 @@ export async function connectTwilio(input: { client_id: number; account_sid: str
       .eq("provider", "twilio");
     if (connected.error) throw dbFailure(connected.error, "connect Twilio");
     await wakeHeld(db, client);
+    await a2pAfterConnect(db, client, auth, serviceSid);
     return { ok: true, data: { client_id: client } };
   });
 }
@@ -590,6 +591,29 @@ export async function buyTwilioNumber(input: { client_id: number; e164: string; 
 }
 
 // ---------------------------------------------------------------- A2P help (engine Task 29)
+
+// After a Connect (Task 27 concern): another account than the registration's starts its steps over (that account's profile, brand and
+// campaign are not this one's; the form is kept); the same account again is read back at once, as Disconnect reset gate 5's status. A
+// failed read is logged by code and waits for the daily check.
+async function a2pAfterConnect(db: ScopedDb, client: number, auth: TwilioAuth, serviceSid: string) {
+  const { data, error } = await db.select("a2p_registrations", "twilio_account_sid").maybeSingle();
+  if (error) throw dbFailure(error, "connect Twilio");
+  const account = (data as { twilio_account_sid: string | null } | null)?.twilio_account_sid;
+  if (!account) return;
+  if (account !== auth.accountSid) {
+    const reset = await db.update("a2p_registrations", {
+      twilio_account_sid: null, mode: null, steps: {}, profile_sid: null, brand_sid: null, campaign_sid: null, brand_status: null, brand_identity_status: null,
+      campaign_status: null, rejection_codes: [], last_error_code: null, fees_accepted_at: null, fees_accepted_by: null, submitted_at: null, checked_at: null,
+    });
+    if (reset.error) throw dbFailure(reset.error, "connect Twilio");
+    return;
+  }
+  try {
+    await pollA2p(db, auth, serviceSid, Date.now() + 10_000);
+  } catch (failure) {
+    console.error("twilio: the A2P registration was not read after connecting", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
+  }
+}
 
 // Owners and admins only (twilioAdmin). The form holds an EIN and a representative's contact: it is written through the member's own session
 // (row-level security: owners and admins after MFA) and never logged; the fee tick, the SIDs, the statuses and the codes through the
@@ -755,7 +779,7 @@ const submitSchema = z.object({ client_id: clientId, fees_accepted: z.boolean("T
  */
 export async function submitA2p(input: { client_id: number; fees_accepted: boolean }): Promise<ActionResult<{ submitted: boolean; problems: A2pProblem[] }>> {
   return attempt<{ submitted: boolean; problems: A2pProblem[] }>(async () => {
-    const { data, db, userId } = await twilioAdmin(submitSchema, input);
+    const { data, db, userId, client } = await twilioAdmin(submitSchema, input);
     const r = await a2pRegistration(db);
     if (!r) throw fail(A2P_NO_FORM);
     const rejected = !!r.fees_accepted_at && registrationStatus(r) === "rejected";
@@ -766,6 +790,7 @@ export async function submitA2p(input: { client_id: number; fees_accepted: boole
     const problems = reviewA2p(form, await readSite(form));
     if (problems.some((p) => !p.warning)) return { ok: true, data: { submitted: false, problems } };
     const parsed = a2pFormSchema.parse(form); // the review passed, so every rule holds
+    const { auth } = await storedTwilio(db, client);
     let saved;
     if (rejected) {
       // the rejected part and every step after it open again; the statuses stay what Twilio says until the step is marked again
@@ -774,7 +799,14 @@ export async function submitA2p(input: { client_id: number; fees_accepted: boole
       saved = await db.update("a2p_registrations", { steps, rejection_codes: [] }).select("client_id");
     } else {
       saved = await db
-        .update("a2p_registrations", { form: parsed as NonNullable<Json>, brand_type: brandTypeOf(parsed), mode: "guided", fees_accepted_at: new Date().toISOString(), fees_accepted_by: userId })
+        .update("a2p_registrations", {
+          form: parsed as NonNullable<Json>,
+          brand_type: brandTypeOf(parsed),
+          mode: "guided",
+          fees_accepted_at: new Date().toISOString(),
+          fees_accepted_by: userId,
+          twilio_account_sid: auth.accountSid,
+        })
         .select("client_id");
     }
     if (saved.error) throw dbFailure(saved.error, "submit the registration");
