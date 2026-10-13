@@ -77,3 +77,62 @@ GREEN (the final gate, after `npx supabase db reset && npm run seed:packs && npm
 - The signed copy is a new PDF: page rotation of the original is kept by copyPages, but the footer is drawn in unrotated page space (may run sideways on rotated pages).
 - winAnsi prints "?" for non-Windows-1252 letters in the PDF (exact text kept in signed_name and events), per the brief's ponytail.
 - Legal: wording passes the M17 grep (copy.test.ts reads 14 files); the lawyer packet lines 1-8 stand as written in the brief.
+
+## Fix round 1 (review C1, C2, I1–I4, M1–M7)
+
+Commit 274af0a fix(signing): only the server issues signer links, sending needs the vault power, markup refused and the signed copy carries no hidden objects, opened recorded truly, lost email outcomes never resent (review C1, C2, I1-I4, M1-M7). New migration 20261013154314_signing_fixes.sql (made with `npx supabase migration new signing_fixes`); every changed function is re-created from its body in 20261013144804_signing.sql, with grants restated.
+
+Fixes:
+- **C1:** `signing_create` and `signing_renew` no longer take `p_token_hash`. They are dropped and re-created without it, and they store `sha256(extensions.gen_random_bytes(32))`, a hash nobody holds.
+  - New service-role `public.signing_issue_token(p_client_id, p_signer_id, p_token_hash, p_expires_at)`. It is revoked from public, anon and authenticated, granted to service_role, applies the same 1 day to 60 days 1 hour bounds, and requires an open link (`signing_open`). There is one active token per signer: issuing replaces the old one.
+  - In TypeScript, `issueSigningLink(db, signerId, expiresAt)` in link.ts makes the token. The send and Send again actions call it through scopedDb right after create or renew.
+  - EN152's primitive: the reminder email always says "This link replaces the one we sent before."; the Send again request email says it too (`replaces: true`).
+- **C2:** `signing_create` accepts the caller's own stored staff upload from the last 24 h [A] that is on no request yet. Any other contract needs the client in `private.vault_client_ids()`.
+- **I1:** `checkPdf` returns `{ error: "SG007", markup: true }` for:
+  - any page annotation other than Link, Widget or Popup;
+  - a catalog `/OCProperties`.
+  The action then says "This PDF has notes, stamps, drawings or layers that the signed copy would leave out. Print it to PDF first, then upload it again."
+- **I2:** `stampSigned` deletes `/Annots` and `/AA` from each SOURCE page after `flatten()` and before `copyPages`.
+- **I3:**
+  - The page mounts the iframe only when `matchMedia('(min-width: 768px)')` matches (`DocumentFrame` in signature-pad.tsx, via `useSyncExternalStore`), with a `<noscript>` iframe for desktops without JavaScript.
+  - The document route passes `Sec-Fetch-Dest` (iframe or document) to `signing_event_note`'s new `p_dest`. It is kept as `detail.dest`, and the once-an-hour rule now applies per way.
+  - The certificate prints one of "Yes, opened it", "Yes, shown on the signing page" or "No". `StampInput.opened` is now `"opened" | "shown" | null`.
+- **I4:** mail.ts classifies a send failure with `classify(error, "at_most_once")`.
+  - An unknown outcome is passed as `OUTCOME_UNKNOWN`. `signing_message_finish` then sets the message to unknown and writes no event.
+  - `signing_due_reminders` excludes any signer with a signing message that is sending or unknown.
+  - REASON_TEXT gains `OUTCOME_UNKNOWN`.
+- **M1:** `remind_every_days > 0` now applies only to the reminder (emailed) branch.
+- **M2:** Names and titles are checked with `/\p{Cc}/u`; the text body allows tab, LF and CR. On a failed `signing_complete`, `removeSigned` deletes the pending signing row (its key cascades) and the object.
+- **M3:** `signing_renew` resets the signer to `sent` every time, and resets the request from viewed or expired to sent.
+- **M4:**
+  - `signing_complete` takes `p_signed_at`, at most 10 minutes old [A]. That time is stored on the signer, the request and the signed event.
+  - The route builds one `signedAt` and appends the signing act (IP, user agent) as the last certificate event.
+  - The signature page and the certificate print "From IP … , browser".
+- **M5:** `sendForSignature` dry-runs `stampSigned` before `signing_create`. If it throws, the sender sees "This PDF could not be prepared for signing. Print it to PDF first, then upload it again."
+- **M6:** DELETE on `signing_requests` and `signing_signers` is revoked from service_role. The schema grant matrix has its own branch for them.
+- **M7:** `private.signing_expire(p_limit int default 500)` uses `for update skip locked` and returns its count. The cron command is unchanged.
+
+RED, before the fix migration and code:
+- **pgTAP:** signing.test.sql planned 74 and ran 0 (`signing_issue_token` missing). schema.test.sql failed 1 of 32 (the grant matrix).
+- **Unit:** 3 failed: the certificate's opened wording, markup refused, and no hidden objects.
+- **Integration:** 3 failed: a lost outcome, the dry-run refusal, and a member's own hash.
+- **E2E:** the 375 px test failed (iframe count 1, expected 0).
+- **M5 fixture:** the first fixture (a widget with no page) did not make `stampSigned` throw, because pdf-lib only logs that case. It was replaced by a field whose `/Kids` is a number, which does throw on flatten while `checkPdf` passes.
+
+GREEN, after `npx supabase db reset && npm run seed:packs && npm run demo:seed`:
+- `npm run test:db`: 76 files, 4178 tests, PASS. signing.test.sql has 74.
+- `npm test`: 175 files, 4538 tests passed.
+- `npm run test:int` (NODE_OPTIONS=--max-old-space-size=4096): 38 files, 380 tests passed. signing is 14/14.
+- typecheck and lint are clean. gen:types shows no diff after the commit; the commit itself carries the changed signatures.
+- `npm run build` OK.
+- signing-signer.spec.ts 4/4. It now also checks that at 375 px there is no frame and no opened event until the link is used (then opened:document), and that a wide screen shows the frame (opened:iframe).
+- `npm run demo:reset` done.
+- The whole e2e suite was not re-run in this round: only users.ts gained two helpers and no layout or config changed.
+
+Concerns:
+- **84b:**
+  - Every reminder or re-send must call `issueSigningLink` (the earlier link dies).
+  - `signing_issue_token`'s lower bound (1 day from now) means a reminder near the end of a link extends its expiry to at least a day.
+  - Held re-sends follow the same path.
+- `signing_document_key`'s member branch still admits anyone who reaches the client for a document on a request. The EN149 staff download in 84b must pass `vault_client_ids()` and the step-up first.
+- A message left in sending by a crash between the provider call and finish blocks that signer's reminders for good. This is the at-most-once choice; 84b may want a note on the request page.
