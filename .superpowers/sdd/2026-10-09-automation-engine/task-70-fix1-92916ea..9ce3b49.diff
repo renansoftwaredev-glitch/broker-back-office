@@ -1,0 +1,534 @@
+9ce3b49 fix(sms): no late opt-out confirmation after a poll catches up; GHL 30034 hold only on a 4xx, one throttle per location, a poll that cannot move its time fails and keeps its cursor, the card says when replies did not come back, the campaign tick checks the member first
+ src/lib/actions/connections.ts               |  3 +-
+ src/lib/connectors/ghl-sms/inbound.ts        | 12 ++++-
+ src/lib/connectors/ghl-sms/sms.ts            | 16 +++++--
+ src/lib/connectors/ghl-sms/spec.ts           |  2 +
+ src/lib/connectors/sms-inbound.ts            | 16 +++++--
+ src/lib/connectors/twilio/inbound.ts         |  2 +-
+ tests/integration/connectors-ghl-sms.test.ts | 72 +++++++++++++++++++++++++++-
+ tests/unit/automation/describe.test.ts       |  1 +
+ tests/unit/connectors/ghl-sms.test.ts        | 13 ++++-
+ 9 files changed, 125 insertions(+), 12 deletions(-)
+diff --git a/src/lib/actions/connections.ts b/src/lib/actions/connections.ts
+index 49d580c..dde9182 100644
+--- a/src/lib/actions/connections.ts
++++ b/src/lib/actions/connections.ts
+@@ -1036,21 +1036,22 @@ export async function disableGhlTexting(input: { client_id: number }): Promise<A
+   return disconnectProvider({ ...input, provider: "ghl" });
+ }
+ 
+ /**
+  * The owner's or admin's word that the client's own GoHighLevel location shows its own approved campaign and that the sending number
+  * shows A2P Verified (EN134: no API reads it; Trifecta's own approval never counts, EN28 13). ghl_a2p_confirm checks the member and MFA,
+  * and audits it. Unticked takes it back.
+  */
+ export async function confirmGhlA2p(input: { client_id: number; approved: boolean }): Promise<ActionResult<{ approved: boolean }>> {
+   return attempt(async () => {
+-    const { data, supabase } = await begin(ghlA2pSchema, input);
++    const { data, supabase, userId } = await begin(ghlA2pSchema, input);
++    await requireClientAdmin(supabase, userId, data.client_id);
+     const { error } = await supabase.rpc("ghl_a2p_confirm", { p_client_id: data.client_id, p_approved: data.approved });
+     if (error?.code === "22023") throw fail("Turn on GoHighLevel texting first.");
+     if (error) throw dbFailure(error, "save the texting registration");
+     return { ok: true, data: { approved: data.approved } };
+   });
+ }
+ 
+ // ---------------------------------------------------------------- agency alerts (Task 21)
+ 
+ const ALERTS_OWNER_ONLY = "Only the agency owner can choose where agency alerts come from.";
+diff --git a/src/lib/connectors/ghl-sms/inbound.ts b/src/lib/connectors/ghl-sms/inbound.ts
+index 673061a..378068b 100644
+--- a/src/lib/connectors/ghl-sms/inbound.ts
++++ b/src/lib/connectors/ghl-sms/inbound.ts
+@@ -1,17 +1,18 @@
+ // Replies and STOP texts that come in through the client's own GoHighLevel account (engine Task 70, EN131). A private integration cannot
+ // receive GoHighLevel's webhooks and a workflow's webhook carries no message id (task-70-verify.md rows 29-36), so the engine's poll seam
+ // reads the location's texts every 5 minutes [A] (GET /conversations/messages/export, scope conversations/message.readonly, row 37) from
+ // the time in connections.poll_cursor, and each inbound one goes to handleInboundSms (Task 28): an opt-out is recorded, a reply ends or
+ // resumes runs. A text seen twice is a duplicate (GoHighLevel's message id is the provider id), so the poll re-reads a short overlap. The
+ // cost: a reply or a STOP arrives up to about 5 minutes late; the do-not-disturb read before every send (sms.ts) closes the gap for sends.
+ import "server-only";
++import { ProviderError } from "@/lib/automation/errors";
+ import type { PollSpec } from "@/lib/automation/polls";
+ import { handleInboundSms } from "@/lib/connectors/sms-inbound";
+ import type { GhlMessagePage } from "@/lib/ghl/types";
+ import { countGhlRequests, ghlTexting, toProviderError } from "./sms";
+ 
+ export const GHL_POLL_EVERY_MS = 5 * 60_000; // [A] EN131
+ // [A] each poll reads again from 2 minutes before the cursor, so a text GoHighLevel lists a little late is still seen; repeats are duplicates
+ const OVERLAP_MS = 2 * 60_000;
+ const PAGE_SIZE = 100;
+ // [A] at most 10 pages (1,000 texts) a poll, and none started in its last 2 s: the next poll goes on from the newest text read
+@@ -42,37 +43,46 @@ export const ghlSmsInboundPoll: PollSpec = {
+   provider: "ghl",
+   everyMs: GHL_POLL_EVERY_MS,
+   jitterMs: 60_000,
+   async run({ db, connection, now, deadline, clientName }) {
+     const since = cursorOf(connection.poll_cursor, now);
+     const startDate = new Date(since.more ? since.at : since.at - OVERLAP_MS).toISOString();
+     const client = { id: connection.client_id, name: await clientName(), deleted: false };
+     const { ghl, count } = await ghlTexting(db, { deadline });
+     let latest = since.at;
+     let more = false;
++    let pages = 0;
++    // an answer the poll cannot go on from (review M3): kept out of the cursor, stored as the poll's code
++    const unreadable = () => new ProviderError("GHL_ANSWER_INVALID", 200, true, null);
+     try {
+       let cursor: string | null = null;
+       for (let page = 0; ; page++) {
+         if (page >= MAX_PAGES || Date.now() >= deadline - STOP_BEFORE_DEADLINE_MS) {
+           more = true;
+           break;
+         }
+         const { messages, nextCursor }: GhlMessagePage = await ghl.exportMessages({ startDate, cursor, limit: PAGE_SIZE }).catch((error: unknown) => {
+           throw toProviderError(error);
+         });
++        pages++;
++        let timed = false;
+         for (const message of messages) {
+           if (message.direction === "inbound" && message.id && message.from) {
+-            await handleInboundSms(db, { provider: "ghl", from: message.from, body: message.body ?? "", providerId: message.id }, client);
++            await handleInboundSms(db, { provider: "ghl", from: message.from, body: message.body ?? "", providerId: message.id, receivedAt: message.dateAdded ?? "" }, client);
+           }
+           const at = Date.parse(message.dateAdded ?? "");
++          if (Number.isFinite(at)) timed = true;
+           if (Number.isFinite(at) && at > latest) latest = at; // oldest first, so this is how far the poll got
+         }
++        if (messages.length > 0 && !timed) throw unreadable();
+         if (!nextCursor) break;
+         cursor = nextCursor;
+       }
+     } finally {
+       await countGhlRequests(db, count());
+     }
++    if (pages === 0) return { cursor: connection.poll_cursor }; // no time to read anything: the cursor stays as it was
++    if (more && latest === since.at) throw unreadable(); // a full bound of texts at one instant: going on would read them again forever
+     const at = new Date(latest).toISOString();
+     return { cursor: more ? JSON.stringify({ at, more }) : at };
+   },
+ };
+diff --git a/src/lib/connectors/ghl-sms/sms.ts b/src/lib/connectors/ghl-sms/sms.ts
+index d47ef27..7bd3750 100644
+--- a/src/lib/connectors/ghl-sms/sms.ts
++++ b/src/lib/connectors/ghl-sms/sms.ts
+@@ -1,71 +1,81 @@
+ // "Send text" through the client's own GoHighLevel account (engine Task 70; task-70-verify.md, EN131-EN135). The token is the core GHL
+ // connection's own, read from Vault through ghl_token_read for this call only, never copied, logged or put into an error. Before each
+ // send the GHL contact is read: GoHighLevel's do-not-disturb (the whole contact, or texts active or permanent) turns on the contact's
+ // texts switch as GoHighLevel's and fails the step GHL_DND, without recording an opt-out (EN133: GHL also sets it after carrier delivery
+ // errors, which are not the person's choice). At most once: GoHighLevel documents no idempotency key (row 13), so a lost answer stays
+ // unknown and is never sent again (step.ts).
+ import "server-only";
+ import { ProviderError } from "@/lib/automation/errors";
+ import type { SmsSender } from "@/lib/connectors/sms";
+ import { createGhlClient, type GhlClient } from "@/lib/ghl/client";
+-import { createThrottle } from "@/lib/ghl/throttle";
++import { createThrottle, type Throttle } from "@/lib/ghl/throttle";
+ import { GhlAuthError, GhlRateLimitError, GhlRequestError, smsDndOn } from "@/lib/ghl/types";
+ import type { ScopedDb } from "@/lib/sync/scoped-db";
+ import { countRequests } from "@/lib/sync/worker";
+ 
+ // A2P error 30034 ("Message from an Unregistered Number", verify row 28): the campaign or the number's link is missing in GoHighLevel. A
+ // hold like Twilio's 21608 (EN112, EN134): the connection is marked and the step waits for the owner to fix it and turn texting on again.
+ const UNREGISTERED = /\b30034\b/;
+ 
+ /**
+  * A GoHighLevel failure as the engine reads it (only the code is kept: GHL's own words never travel on). 401/403: the key (auth). 429: a
+  * rate limit with GHL's wait. Status 0: sent and then lost (unknown on a send) unless the client says it was never sent (transient). 5xx:
+  * reached, unknown on a send. A 2xx without what the call needs: reached, unknown. Any other 4xx: permanent, except 30034 (a hold).
+  */
+ export function toProviderError(error: unknown): ProviderError {
+   if (error instanceof ProviderError) return error;
+   if (error instanceof GhlAuthError) return new ProviderError(`GHL_HTTP_${error.status}`, error.status, true, null);
+   if (error instanceof GhlRateLimitError) return new ProviderError("GHL_HTTP_429", 429, false, error.retryAfterMs);
+   if (error instanceof GhlRequestError) {
+     if (error.status === 0) return error.repeatable ? new ProviderError("GHL_UNREACHABLE", null, false, null) : new ProviderError("GHL_TIMEOUT", null, true, null);
+-    if (UNREGISTERED.test(`${error.ghlCode ?? ""} ${error.message}`)) return new ProviderError("GHL_A2P_UNREGISTERED", 401, true, null);
++    if (error.status >= 400 && error.status < 500 && UNREGISTERED.test(`${error.ghlCode ?? ""} ${error.message}`)) return new ProviderError("GHL_A2P_UNREGISTERED", 401, true, null);
+     if (error.status >= 200 && error.status < 300) return new ProviderError("GHL_ANSWER_INVALID", error.status, true, null);
+     return new ProviderError(`GHL_HTTP_${error.status}`, error.status, true, null);
+   }
+   return new ProviderError("UNEXPECTED", null, true, null);
+ }
+ 
+ // A database error before anything left: a code on the ladder, never reached (twilio/client.ts's notReached).
+ const notReached = (code: string | undefined) => new ProviderError(code && /^[0-9A-Z]{5}$/.test(code) ? `DB_${code}` : "UNEXPECTED", null, false, null);
+ 
+ export type GhlTexting = { ghl: GhlClient; locationId: string; count: () => number };
+ 
++// One throttle per GoHighLevel location for the whole process (review M2): sends and the reply poll of one location share its window.
++// ponytail: per process; several server instances each keep their own window, so a location's burst can reach N times the limit. Share the
++// window through the database (as ghl_connections.requests_today counts the day) if instances multiply.
++const THROTTLES = new Map<string, Throttle>();
++export function throttleFor(locationId: string): Throttle {
++  let throttle = THROTTLES.get(locationId);
++  if (!throttle) THROTTLES.set(locationId, (throttle = createThrottle()));
++  return throttle;
++}
++
+ /**
+  * The client's GoHighLevel client for texting: the texting switch (connections 'ghl') must be connected, and the core GHL connection too;
+  * else GHL_TEXTING_OFF (auth class, nothing sent: the step waits for the owner). `texting: false` skips the switch (enableGhlTexting's
+  * check, before the switch exists). The token is read for this call only. `deadline`: a poll's.
+  */
+ export async function ghlTexting(db: ScopedDb, opts: { texting?: boolean; deadline?: number } = {}): Promise<GhlTexting> {
+   const [texting, core] = await Promise.all([
+     db.select("connections", "status").eq("provider", "ghl").maybeSingle(),
+     db.select("ghl_connections", "ghl_location_id, status").maybeSingle(),
+   ]);
+   for (const result of [texting, core]) if (result.error) throw notReached(result.error.code);
+   const off = new ProviderError("GHL_TEXTING_OFF", 401, false, null);
+   if ((opts.texting ?? true) && (texting.data as { status: string } | null)?.status !== "connected") throw off;
+   const connection = core.data as { ghl_location_id: string; status: string } | null;
+   if (connection?.status !== "connected") throw off;
+   const token = await db.rpc("ghl_token_read", {});
+   if (token.error) throw notReached(token.error.code);
+   if (!token.data) throw off;
+-  const counted = countRequests(createThrottle());
++  const counted = countRequests(throttleFor(connection.ghl_location_id));
+   try {
+     const ghl = createGhlClient({ token: token.data, locationId: connection.ghl_location_id, throttle: counted.throttle, deadline: opts.deadline });
+     return { ghl, locationId: connection.ghl_location_id, count: counted.count };
+   } catch {
+     throw off; // a token that cannot be sent (createGhlClient refuses it without quoting it)
+   }
+ }
+ 
+ /** The requests a call made count against the client's daily GHL budget with the sync's (ghl_requests_add); a count lost is only logged. */
+ export async function countGhlRequests(db: ScopedDb, count: number): Promise<void> {
+diff --git a/src/lib/connectors/ghl-sms/spec.ts b/src/lib/connectors/ghl-sms/spec.ts
+index d675d2d..2e90367 100644
+--- a/src/lib/connectors/ghl-sms/spec.ts
++++ b/src/lib/connectors/ghl-sms/spec.ts
+@@ -43,13 +43,15 @@ export type GhlTextingFacts = {
+   texting: { status: string; code: string | null } | null;
+   /** Whether this client's own GoHighLevel campaign is confirmed (a2p approved through 'ghl'). */
+   a2p: boolean;
+ };
+ 
+ /** What is still missing before texts can go through GoHighLevel, in one sentence; null when nothing is. */
+ export function ghlTextingMissing({ ghl, texting, a2p }: GhlTextingFacts): string | null {
+   if (ghl !== "connected") return CONNECT_GHL_FIRST;
+   if (!texting) return `${PERMISSIONS}, then turn texting on.`;
+   if (texting.status !== "connected") return GHL_INVALID_WORDS[texting.code ?? ""] ?? "Turn GoHighLevel texting on again.";
++  // a connected switch keeps the last reply poll's code (engine_poll_done): sends do not depend on it (review M4)
++  if (texting.code) return "GoHighLevel did not return this client's replies; texts still go out.";
+   if (!a2p) return "Confirm below that this client's own GoHighLevel account shows an approved texting campaign.";
+   return null;
+ }
+diff --git a/src/lib/connectors/sms-inbound.ts b/src/lib/connectors/sms-inbound.ts
+index 895ea2a..1682106 100644
+--- a/src/lib/connectors/sms-inbound.ts
++++ b/src/lib/connectors/sms-inbound.ts
+@@ -83,22 +83,28 @@ export function classifyInbound(body: string, optOutType?: string | null): Inbou
+ /** The one opt-out confirmation (FCC 64.1200(a)(12), CTIA 5.1.3): who it is from, what happens, how to undo it; nothing else. */
+ export const optOutConfirmation = (business: string) => `${business}: you will not get any more texts from us. Reply START to get them again.`;
+ 
+ export type InboundText = {
+   provider: "twilio" | "telnyx" | "ghl";
+   from: string;
+   body: string;
+   providerId: string;
+   /** Twilio's OptOutType (START, STOP or HELP) when Twilio matched the text itself; providers without one leave it out. */
+   optOutType?: string | null;
++  /** When the text reached the provider (ISO 8601): a route passes now, a poll the provider's own time (GoHighLevel's dateAdded). */
++  receivedAt: string;
+ };
+ 
++// [A] An opt-out confirmation goes out only while the opt-out is this fresh (Task 70 review I1): a poll that catches up on texts hours or
++// days old records them, and a "you will not get any more texts" that late would read as one more unwanted text.
++export const CONFIRM_WITHIN_MS = 4 * 60_000;
++
+ /**
+  * One inbound text for the client of `db`. In order: an opt-out is recorded first (it must never be lost, whatever fails after); the
+  * contact with that number is found or made (a new lead, source "Text message", fill-only import as a CSV row is cleaned, EF19); the
+  * text is stored (its body redacted by Task 5's trigger), and a text already stored (provider, provider id) is a duplicate that does
+  * nothing more; then an opt-out gets its one confirmation when it made the suppression active and either was a phrase, or the client
+  * turned `stop_confirmation` on and Twilio did not say it answered; START lifts an active suppression (else it is a reply, EN120); a reply
+  * queues message.replied (HELP queues nothing). A client in Deleted (EN100, EN109) gets its opt-outs recorded and nothing else. A
+  * number libphonenumber does not accept is still used when it is E.164 (review M3); with none, an opt-out is logged by code only.
+  */
+ export async function handleInboundSms(db: ScopedDb, input: InboundText, client: { id: number; name: string; deleted: boolean }): Promise<InboundOutcome> {
+@@ -129,23 +135,27 @@ export async function handleInboundSms(db: ScopedDb, input: InboundText, client:
+     provider: input.provider,
+     provider_id: input.providerId,
+     body: input.body,
+   });
+   if (stored.error?.code === "23505") return "duplicate";
+   if (stored.error) throw new DbError("store the text", stored.error.code);
+ 
+   if (optOut && !phone) return "no_number";
+   if (optOut) {
+     if (suppressed && phone && (kind === "opt_out_phrase" || !input.optOutType)) {
+-      await confirm(db, client, contactId, phone, kind).catch((error: unknown) =>
+-        console.error("opt-out confirmation not sent", { code: codeOf(error), clientId: client.id }),
+-      );
++      const age = Date.now() - Date.parse(input.receivedAt);
++      if (!(age <= CONFIRM_WITHIN_MS)) console.error("opt-out confirmation not sent", { code: "CONFIRM_TOO_LATE", clientId: client.id });
++      else {
++        await confirm(db, client, contactId, phone, kind).catch((error: unknown) =>
++          console.error("opt-out confirmation not sent", { code: codeOf(error), clientId: client.id }),
++        );
++      }
+     }
+     return "opt_out";
+   }
+   if (kind === "opt_in" && phone) {
+     const lifted = await db.rpc("sms_opt_in", { p_phone: phone });
+     if (lifted.error) throw new DbError("record the opt-in", lifted.error.code);
+     if (lifted.data === true) return "opt_in";
+   }
+   if (kind === "help" || contactId === null) return "reply";
+   const added = await db.rpc("engine_event_add", {
+diff --git a/src/lib/connectors/twilio/inbound.ts b/src/lib/connectors/twilio/inbound.ts
+index 71eccc4..7eeef0b 100644
+--- a/src/lib/connectors/twilio/inbound.ts
++++ b/src/lib/connectors/twilio/inbound.ts
+@@ -23,12 +23,12 @@ export async function receiveTwilioText(
+ ): Promise<InboundOutcome | "refused" | "ignored"> {
+   let token: string;
+   try {
+     token = (await twilioCredentials(db, { connected: false })).auth.authToken; // an invalid connection still receives
+   } catch (error) {
+     if (error instanceof ProviderError && error.code === "TWILIO_NOT_CONNECTED") return "refused";
+     throw error;
+   }
+   if (!twilioSignatureMatches(token, inboundUrl(), params, signature)) return "refused";
+   if (!params.From || !MESSAGE_SID.test(params.MessageSid ?? "")) return "ignored";
+-  return handleInboundSms(db, { provider: "twilio", from: params.From, body: params.Body ?? "", providerId: params.MessageSid!, optOutType: params.OptOutType ?? null }, client);
++  return handleInboundSms(db, { provider: "twilio", from: params.From, body: params.Body ?? "", providerId: params.MessageSid!, optOutType: params.OptOutType ?? null, receivedAt: new Date().toISOString() }, client);
+ }
+diff --git a/tests/integration/connectors-ghl-sms.test.ts b/tests/integration/connectors-ghl-sms.test.ts
+index 2de417b..a48cecc 100644
+--- a/tests/integration/connectors-ghl-sms.test.ts
++++ b/tests/integration/connectors-ghl-sms.test.ts
+@@ -6,20 +6,22 @@
+ import { randomUUID } from "node:crypto";
+ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+ import { z } from "zod";
+ 
+ const session = vi.hoisted(() => ({ client: null as unknown }));
+ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+ 
+ import { confirmGhlA2p, disableGhlTexting, enableGhlTexting, saveSendingRules } from "@/lib/actions/connections";
+ import { ACTIONS } from "@/lib/automation/catalog";
+ import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
++import { ghlSmsInboundPoll } from "@/lib/connectors/ghl-sms/inbound";
++import { scopedDb } from "@/lib/sync/scoped-db";
+ import { GHL_MOCK_URL, type MockGhl, startMockGhl } from "../e2e/mock-ghl";
+ import { Fixture, localAdmin, type Member, ok, type TestClient } from "./db";
+ import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
+ 
+ const admin = localAdmin();
+ const PHONE = "+12125550166";
+ const TEXT = "Your visit is confirmed.";
+ let fx: Fixture;
+ let owner: Member;
+ let staff: Member;
+@@ -79,22 +81,25 @@ async function contact(clientId: number, values: { email?: string } = {}): Promi
+ const runOf = async (workflowId: number) =>
+   ok(await admin.from("enrollments").select("id, status, error_code, node_id, wait").eq("workflow_id", workflowId).order("id").limit(1).single(), "read the run");
+ const messagesOf = async (clientId: number) =>
+   ok(await admin.from("messages").select("channel, direction, status, provider, provider_id, error_code").eq("client_id", clientId).order("id"), "read the messages");
+ const textingOf = async (clientId: number) =>
+   (await admin.from("connections").select("status, account_ref, last_error_code, vault_secret_name, poll_cursor").eq("client_id", clientId).eq("provider", "ghl").maybeSingle()).data;
+ const settingsOf = async (clientId: number) => (await admin.from("messaging_settings").select("sms_provider, a2p_status, a2p_provider").eq("client_id", clientId).maybeSingle()).data;
+ const pollNow = async (clientId: number) =>
+   ok(await admin.from("connections").update({ next_poll_at: new Date(Date.now() - 1_000).toISOString() }).eq("client_id", clientId).eq("provider", "ghl").select("id"), "make the poll due");
+ const sendCalls = () => ghl.calls.filter((c) => c.method === "POST" && c.path === "/conversations/messages");
+-const inbound = (body: string, id = `in-${randomUUID().slice(0, 8)}`) =>
+-  ghl.texts.push({ id, contactId: "unknown", body, direction: "inbound", dateAdded: new Date().toISOString(), from: PHONE, to: "+13125550100" });
++const inbound = (body: string, id = `in-${randomUUID().slice(0, 8)}`, at = new Date()) =>
++  ghl.texts.push({ id, contactId: "unknown", body, direction: "inbound", dateAdded: at.toISOString(), from: PHONE, to: "+13125550100" });
++const cursorFrom = async (clientId: number, at: Date) =>
++  ok(await admin.from("connections").update({ poll_cursor: at.toISOString() }).eq("client_id", clientId).eq("provider", "ghl").select("id"), "move the cursor");
++const pollError = async (clientId: number) => (await textingOf(clientId))?.last_error_code;
+ 
+ beforeAll(async () => {
+   ghl = await startMockGhl();
+   vi.stubEnv("GHL_BASE_URL", GHL_MOCK_URL);
+   fx = await Fixture.create(admin);
+   owner = await fx.owner();
+   staff = await fx.member("staff");
+   for (let i = 0; i < 100 && fx.pendingEvents() > 0; i++) {
+     const { error } = await admin.rpc("engine_match_events", { p_limit: 50 });
+     if (error) throw new Error(`could not drain the event queue: ${error.code}`);
+@@ -340,10 +345,73 @@ test("a funding client's Text through offers GoHighLevel only", async () => {
+   const c = await ghlClient("GHL funding", "funding");
+   const rules = { client_id: c.id, quiet_start: "09:00", quiet_end: "20:00", sunday_start: "12:00", marketing_sms_per_day: 3, sms_per_day: 5, hold_all: false, held_workflow_ids: [] };
+   expect(await as(owner, () => saveSendingRules({ ...rules, sms_provider: "twilio" }))).toEqual({
+     ok: false,
+     error: expect.any(String),
+     fieldErrors: { sms_provider: "This client texts through GoHighLevel only." },
+   });
+   expect(await as(owner, () => saveSendingRules({ ...rules, sms_provider: "ghl" }))).toEqual({ ok: true, data: { client_id: c.id } });
+   expect((await settingsOf(c.id))?.sms_provider).toBe("ghl");
+ });
++
++// ---------------------------------------------------------------- fix round 1 (review I1, M3, M5)
++
++test("an opt-out the poll reads more than 5 minutes after it came records the suppression and sends nothing (review I1)", async () => {
++  const c = await textingClient("GHL late opt-out");
++  await cursorFrom(c.id, new Date(Date.now() - 30 * 60_000)); // the poll catches up on half an hour
++  inbound("please stop texting me", "late-1", new Date(Date.now() - 6 * 60_000));
++  await pollNow(c.id);
++  await tick();
++  expect(fx.suppressions(c.id, PHONE)).toEqual([{ source: "opt_out_phrase", lifted: false }]);
++  expect(ghl.sent).toEqual([]); // no confirmation hours or days late
++  expect(JSON.stringify(logged)).toContain("CONFIRM_TOO_LATE");
++});
++
++test("a fresh opt-out read by the poll still gets exactly one confirmation (review I1)", async () => {
++  const c = await textingClient("GHL fresh opt-out");
++  inbound("please stop texting me", "fresh-1");
++  await pollNow(c.id);
++  await tick();
++  expect(fx.suppressions(c.id, PHONE)).toEqual([{ source: "opt_out_phrase", lifted: false }]);
++  expect(ghl.sent).toHaveLength(1);
++  expect(ghl.sent[0]!.message).toContain("you will not get any more texts from us");
++});
++
++test("a page with no readable time fails the poll and keeps its cursor (review M3)", async () => {
++  const c = await textingClient("GHL no time");
++  const before = (await textingOf(c.id))!.poll_cursor;
++  ghl.fail.push({ match: /^GET \/conversations\/messages\/export$/, status: 200, body: { messages: [{ id: "bad-1", direction: "outbound", body: "hi" }], nextCursor: null, total: 1 } });
++  await pollNow(c.id);
++  await tick();
++  expect(await pollError(c.id)).toBe("GHL_ANSWER_INVALID");
++  expect((await textingOf(c.id))!.poll_cursor).toBe(before);
++});
++
++test("a poll that stopped at its bound and reads the same time again fails instead of looping (review M3)", async () => {
++  const c = await textingClient("GHL stuck");
++  const at = new Date().toISOString();
++  for (let i = 0; i < 1_005; i++) ghl.texts.push({ id: `s-${i}`, contactId: "x", body: `note ${i}`, direction: "outbound", dateAdded: at, from: "+13125550100", to: PHONE });
++  await pollNow(c.id);
++  await tick();
++  expect(JSON.parse((await textingOf(c.id))!.poll_cursor!)).toEqual({ at, more: true });
++  await pollNow(c.id);
++  await tick();
++  expect(await pollError(c.id)).toBe("GHL_ANSWER_INVALID");
++  expect(JSON.parse((await textingOf(c.id))!.poll_cursor!)).toEqual({ at, more: true }); // kept
++}, 120_000);
++
++test("a poll with no time left reads nothing and returns its cursor unchanged (review M3)", async () => {
++  const c = await textingClient("GHL no time left");
++  await cursorFrom(c.id, new Date(Date.now() - 60_000));
++  const connection = ok(await admin.from("connections").select("*").eq("client_id", c.id).eq("provider", "ghl").single(), "read the connection");
++  inbound("hello");
++  ghl.calls.length = 0; // Turn on's own read check
++  const result = await ghlSmsInboundPoll.run({ db: scopedDb(admin, c.id), connection, now: Date.now(), providers: {}, deadline: Date.now(), clientName: async () => "Biz" });
++  expect(result).toEqual({ cursor: connection.poll_cursor });
++  expect(ghl.calls.filter((call) => call.path.startsWith("/conversations/messages/export"))).toEqual([]);
++});
++
++test("confirming the campaign checks the member before the database is asked (review M5)", async () => {
++  expect(await as(owner, () => confirmGhlA2p({ client_id: 2_000_000_000, approved: true }))).toEqual({ ok: false, error: "Only owners and admins can do this." });
++  const c = await ghlClient("GHL confirm staff");
++  expect(await as(staff, () => confirmGhlA2p({ client_id: c.id, approved: true }))).toEqual({ ok: false, error: "Only owners and admins can do this." });
++});
+diff --git a/tests/unit/automation/describe.test.ts b/tests/unit/automation/describe.test.ts
+index bd9336b..40c6691 100644
+--- a/tests/unit/automation/describe.test.ts
++++ b/tests/unit/automation/describe.test.ts
+@@ -41,20 +41,21 @@ const NOT_REASONS: Record<string, string> = {
+   CR007: "a member's refusal, worded by CODE_MESSAGES (agency_set_alert_client, Task 21; client_delete and client_restore refuse anyone but an owner, EN100); no run meets it",
+   EN005: "a member's refusal, worded by CODE_MESSAGES (a consent after a link unsubscribe, Task 21); the engine writes no member consent",
+   TEMPLATE_REFUSED: "a log code: the template gallery left out a stored template today's checks refuse (Task 80); never shown, never stored",
+   // the client trash (ruling EN100), whose migration re-creates the engine's claim functions: refusals and results of deleting a client,
+   // never a run's reason
+   CR036: "client_delete's typed name does not match; a CODE_MESSAGES code",
+   CR032: "the client purge's code for a client it keeps (authorizations); kept_reason holds the words",
+   PURGED: "the client purge's code for a client it removed; returned to the cron job, never stored",
+   CR037: "a member's refusal from contact_dnd_set (Task 28b, review M2), answered by the card's confirm step; never on a run",
+   OPT_OUT_NO_NUMBER: "a log code of the inbound text route (Task 28): an opt-out from a sender with no E.164 number; never stored",
++  CONFIRM_TOO_LATE: "a log code of inbound texts (Task 70 review I1): an opt-out read too late for its confirmation; never stored",
+   // Task 29: Twilio's own A2P values, stored in a2p_registrations as Twilio gives them; never a run's reason
+   SUSPENDED: "Twilio's brand or campaign status (Task 29)",
+   APPROVED: "Twilio's brand status (Task 29)",
+   VERIFIED: "Twilio's campaign status and a sole proprietor's identity status (Task 29)",
+   MIXED: "a Twilio campaign use case (Task 29), a form value",
+   CUSTOMER_CARE: "as above",
+   ACCOUNT_NOTIFICATION: "as above",
+   DELIVERY_NOTIFICATION: "as above",
+   MARKETING: "as above",
+   EIN: "the A2P form's label for the tax id (Task 29)",
+diff --git a/tests/unit/connectors/ghl-sms.test.ts b/tests/unit/connectors/ghl-sms.test.ts
+index e94d816..e71b0fe 100644
+--- a/tests/unit/connectors/ghl-sms.test.ts
++++ b/tests/unit/connectors/ghl-sms.test.ts
+@@ -1,33 +1,35 @@
+ // Texting through the client's own GoHighLevel account (engine Task 70): how a GoHighLevel failure reads to the engine, the send and export
+ // calls as the official v3 pages give them (task-70-verify.md rows 1-13, 37; EN132), GoHighLevel's do-not-disturb as the pre-send read sees
+ // it (rows 14-15, EN133), and the card's words.
+ import { expect, test, vi } from "vitest";
+ import { classify } from "@/lib/automation/errors";
+ import { reasonText } from "@/lib/automation/describe";
+-import { toProviderError } from "@/lib/connectors/ghl-sms/sms";
++import { throttleFor, toProviderError } from "@/lib/connectors/ghl-sms/sms";
+ import { GHL_INVALID_WORDS, ghlTextingCard, ghlTextingMissing } from "@/lib/connectors/ghl-sms/spec";
+ import { createGhlClient } from "@/lib/ghl/client";
+ import { dndOn, GhlAuthError, GhlRateLimitError, GhlRequestError } from "@/lib/ghl/types";
+ 
+ test.each([
+   [new GhlAuthError(401), "GHL_HTTP_401", "auth"],
+   [new GhlAuthError(403), "GHL_HTTP_403", "auth"],
+   [new GhlRateLimitError(5_000), "GHL_HTTP_429", "rate_limit"],
+   [new GhlRequestError(0, "", undefined, false), "GHL_TIMEOUT", "unknown"],
+   [new GhlRequestError(0, "", undefined, true), "GHL_UNREACHABLE", "transient"],
+   [new GhlRequestError(422, "bad"), "GHL_HTTP_422", "permanent"],
+   [new GhlRequestError(400, "bad"), "GHL_HTTP_400", "permanent"],
+   [new GhlRequestError(502, "bad"), "GHL_HTTP_502", "unknown"],
+   [new GhlRequestError(200, "unexpected response: no messageId"), "GHL_ANSWER_INVALID", "unknown"],
+   [new GhlRequestError(400, "Message from an Unregistered Number (30034)"), "GHL_A2P_UNREGISTERED", "auth"],
+   [new GhlRequestError(400, "", "30034"), "GHL_A2P_UNREGISTERED", "auth"],
++  // review M1: only a 4xx refusal is the hold; a 502 that happens to carry 30034 is still an unclear outcome
++  [new GhlRequestError(502, "Message from an Unregistered Number (30034)"), "GHL_HTTP_502", "unknown"],
+ ])("a GHL error %o maps to %s and its engine class %s", (error, code, kind) => {
+   const mapped = toProviderError(error);
+   expect(mapped.code).toBe(code);
+   expect(classify(mapped, "at_most_once")).toBe(kind);
+   expect(mapped.message).toBe(code); // only the code is kept: GHL's own words never travel on
+ });
+ 
+ test("a rate limit keeps GHL's wait", () => {
+   expect(toProviderError(new GhlRateLimitError(5_000)).retryAfterMs).toBe(5_000);
+ });
+@@ -84,27 +86,36 @@ test("exportMessages reads the location's texts oldest first from a start date,
+   const { client, calls } = ghlWith([json({ messages: [{ id: "m1", direction: "inbound", body: "hi", from: "+12125550166", dateAdded: "2026-10-13T10:00:00.000Z" }], nextCursor: "n2", total: 2 })]);
+   const page = await client.exportMessages({ startDate: "2026-10-13T09:58:00.000Z", limit: 5_000 });
+   expect(page).toEqual({ messages: [expect.objectContaining({ id: "m1" })], nextCursor: "n2" });
+   const query = Object.fromEntries(calls[0]!.url.searchParams);
+   expect(calls[0]!.url.pathname).toBe("/conversations/messages/export");
+   expect(query).toEqual({ locationId: "loc1", channel: "SMS", sortBy: "createdAt", sortOrder: "asc", limit: "1000", startDate: "2026-10-13T09:58:00.000Z" });
+   await client.exportMessages({ startDate: "2026-10-13T09:58:00.000Z", limit: 1, cursor: "n2" });
+   expect(Object.fromEntries(calls[1]!.url.searchParams)).toMatchObject({ limit: "10", cursor: "n2" });
+ });
+ 
++test("two senders on one GoHighLevel location share one throttle window; another location has its own (review M2)", () => {
++  expect(throttleFor("loc-shared")).toBe(throttleFor("loc-shared"));
++  expect(throttleFor("loc-other")).not.toBe(throttleFor("loc-shared"));
++});
++
+ test("the GoHighLevel texting card says what it does, who bills it, and one sentence on what is still missing", () => {
+   expect(ghlTextingCard).toMatchObject({
+     key: "ghl",
+     label: "GoHighLevel texting",
+     does: "Send texts through this client's GoHighLevel account, once its own texting registration is approved there.",
+     billedBy: "Texts are billed by GoHighLevel to your GoHighLevel account.",
+   });
+   expect(ghlTextingCard.outsideWait).toBe("Needs the GoHighLevel connection with the Conversations permission, and this account's own approved texting campaign");
+   expect(ghlTextingMissing({ ghl: "none", texting: null, a2p: false })).toBe("Connect GoHighLevel first, in Settings → GHL.");
+   expect(ghlTextingMissing({ ghl: "connected", texting: null, a2p: false })).toBe("Add the Conversations permissions (send and read) to the GoHighLevel key, then turn texting on.");
+   expect(ghlTextingMissing({ ghl: "connected", texting: { status: "connected", code: null }, a2p: false })).toBe(
+     "Confirm below that this client's own GoHighLevel account shows an approved texting campaign.",
+   );
+   expect(ghlTextingMissing({ ghl: "connected", texting: { status: "invalid", code: "GHL_HTTP_401" }, a2p: true })).toBe(GHL_INVALID_WORDS.GHL_HTTP_401);
+   expect(ghlTextingMissing({ ghl: "connected", texting: { status: "connected", code: null }, a2p: true })).toBeNull();
++  // review M4: the reply poll failed while sending still works
++  expect(ghlTextingMissing({ ghl: "connected", texting: { status: "connected", code: "GHL_ANSWER_INVALID" }, a2p: true })).toBe(
++    "GoHighLevel did not return this client's replies; texts still go out.",
++  );
+   expect(Object.values(GHL_INVALID_WORDS).join(" ")).not.toMatch(/[A-Z]{3,}_/); // words, never codes
+ });

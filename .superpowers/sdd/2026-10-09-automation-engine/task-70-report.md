@@ -88,3 +88,45 @@ Staged by path only; nothing under .superpowers/, .claude/ or .env.local staged.
 
 ## Status
 DONE_WITH_CONCERNS. Commits 9264cd9, 1a8002d, ed25d86, cc3a076, 92916ea. Concerns: `status: "pending"` and the export date format are unverified until the first real call; GHL delivery statuses (30034 after acceptance) are not read; replies/STOP up to ~5 min late (EN131).
+
+## Fix round 1 (review I1, M1–M5)
+
+Commit: 9ce3b49 fix(sms): no late opt-out confirmation after a poll catches up; GHL 30034 hold only on a 4xx, one throttle per location, a poll that cannot move its time fails and keeps its cursor, the card says when replies did not come back, the campaign tick checks the member first (staged by path, not pushed). No SQL change.
+
+### Changes
+| Item | Where | Change |
+|---|---|---|
+| I1 | `src/lib/connectors/sms-inbound.ts` (shared), `twilio/inbound.ts`, `ghl-sms/inbound.ts` | `InboundText.receivedAt` (ISO): the Twilio route passes now, the GHL poll passes GHL's `dateAdded`. The opt-out confirmation is sent only when the text is at most `CONFIRM_WITHIN_MS` = 4 min [A] old (an unreadable time counts as too old). An older opt-out still records the suppression and the revoked consents; it only logs `{ code: "CONFIRM_TOO_LATE", clientId }`. `CONFIRM_TOO_LATE` is listed in describe.test's NOT_REASONS (a log code). |
+| M1 | `ghl-sms/sms.ts` `toProviderError` | 30034 maps to `GHL_A2P_UNREGISTERED` only when 400 <= status < 500; a 502 carrying 30034 stays `GHL_HTTP_502` (unknown). |
+| M2 | `ghl-sms/sms.ts` | `throttleFor(locationId)`: one throttle per location in a module-level Map, shared by sends, the poll and the Turn on check (each call still counts its own requests). A `ponytail:` comment names the ceiling (per process; N instances = N windows) and the upgrade (share the window through the database). |
+| M3 | `ghl-sms/inbound.ts` | A non-empty page with no readable `dateAdded` throws `GHL_ANSWER_INVALID`. A "more" poll whose newest time equals the time it started from throws `GHL_ANSWER_INVALID`. In both cases the engine keeps the cursor and stores the code. A poll that read no page (no time left before page 0) returns the incoming cursor unchanged. |
+| M4 | `ghl-sms/spec.ts` `ghlTextingMissing` | When texting is connected and the switch has a `last_error_code` (the reply poll's), the card says "GoHighLevel did not return this client's replies; texts still go out." The panel already passes the code. |
+| M5 | `actions/connections.ts` `confirmGhlA2p` | `requireClientAdmin(supabase, userId, client)` runs before the RPC. |
+
+### TDD evidence
+- **Unit** (`ghl-sms.test.ts`, +2 tests, +1 table row, +1 assertion). RED: 3 failed: the 502 row (`GHL_A2P_UNREGISTERED`), `throttleFor is not a function`, and the M4 sentence (null). GREEN: 20/20.
+- **Integration** (`connectors-ghl-sms.test.ts`, +6). RED: 5 failed, 1 passed:
+  - I1, late: a confirmation was sent (`msg-2`);
+  - M3, unreadable page: `last_error_code` null;
+  - M3, stuck "more": `last_error_code` null;
+  - M3, no time left: the cursor came back as a new value;
+  - M5: an unknown client id got the 42501 words, not "Only owners and admins can do this.".
+
+  The fresh-opt-out test passed before the change, as intended: it pins that a fresh opt-out still gets exactly one confirmation. First GREEN run: 1 failure, a test error (the Turn on export call was counted as the poll's). Then 19/19. `connectors-twilio-inbound` stayed 16/16.
+
+### Counts
+Each was run once, after `npx supabase db reset && npm run seed:packs && npm run demo:seed` (exit 0).
+
+| Check | Result |
+|---|---|
+| `npm run test:db` | 71 files, 3968 tests, PASS |
+| `npm test` | 167 files, 4445 passed |
+| `npm run test:int` (NODE_OPTIONS=--max-old-space-size=4096) | 33 files, 324 passed |
+| `npm run typecheck` / `npm run lint` | exit 0 / exit 0 |
+| `npm run gen:types` | no diff |
+| e2e `ghl-texting.spec.ts` + `connections.spec.ts` | 12 passed |
+| `npm run demo:reset` | exit 0 |
+
+### Notes
+- M4 is covered by a unit test only. The panel shows the sentence through the same `ghlTextingMissing`.
+- The 4-minute window [A] also applies to Twilio's route. There `receivedAt` is the moment of the request, so its behaviour is unchanged.
