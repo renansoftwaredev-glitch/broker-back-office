@@ -1477,16 +1477,48 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
-                },"signing_requests": {
+                },"signing_fields": {
                   Row: {
-                    "client_id": number,"contact_id": number | null,"created_at": string,"expires_in_days": number,"id": number,"opportunity_id": number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"remind_every_days": number,"sent_at": string,"sent_by": string | null,"signed_at": string | null,"signed_document_id": number | null,"signed_sha256": string | null,"source": string,"status": string,"title": string,"updated_at": string,"voided_reason": string | null
+                    "client_id": number,"created_at": string,"filled_at": string | null,"h": number,"id": number,"kind": string,"label": string | null,"page": number,"prefill": string | null,"request_id": number | null,"required": boolean,"signer_position": number,"template_id": number | null,"updated_at": string,"value": string | null,"w": number,"x": number,"y": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"contact_id"?: number | null,"created_at"?: string,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"remind_every_days"?: number,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source": string,"status"?: string,"title": string,"updated_at"?: string,"voided_reason"?: string | null
+                    "client_id": number,"created_at"?: string,"filled_at"?: string | null,"h": number,"id"?: never,"kind": string,"label"?: string | null,"page": number,"prefill"?: string | null,"request_id"?: number | null,"required"?: boolean,"signer_position": number,"template_id"?: number | null,"updated_at"?: string,"value"?: string | null,"w": number,"x": number,"y": number
                   }
                   Update: {
-                    "client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id"?: number,"original_sha256"?: string,"page_count"?: number,"remind_every_days"?: number,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source"?: string,"status"?: string,"title"?: string,"updated_at"?: string,"voided_reason"?: string | null
+                    "client_id"?: number,"created_at"?: string,"filled_at"?: string | null,"h"?: number,"id"?: never,"kind"?: string,"label"?: string | null,"page"?: number,"prefill"?: string | null,"request_id"?: number | null,"required"?: boolean,"signer_position"?: number,"template_id"?: number | null,"updated_at"?: string,"value"?: string | null,"w"?: number,"x"?: number,"y"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "signing_fields_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "signing_fields_client_id_request_id_fkey"
+      columns: ["client_id","request_id"]
+isOneToOne: false
+      referencedRelation: "signing_requests"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "signing_fields_client_id_template_id_fkey"
+      columns: ["client_id","template_id"]
+isOneToOne: false
+      referencedRelation: "signing_templates"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"signing_requests": {
+                  Row: {
+                    "client_id": number,"contact_id": number | null,"created_at": string,"expires_in_days": number,"id": number,"opportunity_id": number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"remind_every_days": number,"sent_at": string,"sent_by": string | null,"signed_at": string | null,"signed_document_id": number | null,"signed_sha256": string | null,"source": string,"status": string,"template_id": number | null,"title": string,"updated_at": string,"voided_reason": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"contact_id"?: number | null,"created_at"?: string,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"remind_every_days"?: number,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source": string,"status"?: string,"template_id"?: number | null,"title": string,"updated_at"?: string,"voided_reason"?: string | null
+                  }
+                  Update: {
+                    "client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id"?: number,"original_sha256"?: string,"page_count"?: number,"remind_every_days"?: number,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source"?: string,"status"?: string,"template_id"?: number | null,"title"?: string,"updated_at"?: string,"voided_reason"?: string | null
                   }
                   Relationships: [
                     {
@@ -1518,6 +1550,12 @@ isOneToOne: false
       columns: ["client_id","signed_document_id"]
 isOneToOne: false
       referencedRelation: "vault_documents"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "signing_requests_client_id_template_id_fkey"
+      columns: ["client_id","template_id"]
+isOneToOne: false
+      referencedRelation: "signing_templates"
       referencedColumns: ["client_id","id"]
     }
                   ]
@@ -1557,6 +1595,32 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "vault_documents"
       referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"signing_templates": {
+                  Row: {
+                    "archived_at": string | null,"client_id": number,"created_at": string,"document_id": number,"expires_in_days": number,"id": number,"name": string,"original_sha256": string,"page_count": number,"remind_every_days": number,"roles": NonNullable<Json>,"title": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "archived_at"?: string | null,"client_id": number,"created_at"?: string,"document_id": number,"expires_in_days"?: number,"id"?: never,"name": string,"original_sha256": string,"page_count": number,"remind_every_days"?: number,"roles": NonNullable<Json>,"title": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "archived_at"?: string | null,"client_id"?: number,"created_at"?: string,"document_id"?: number,"expires_in_days"?: number,"id"?: never,"name"?: string,"original_sha256"?: string,"page_count"?: number,"remind_every_days"?: number,"roles"?: NonNullable<Json>,"title"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "signing_templates_client_id_document_id_fkey"
+      columns: ["client_id","document_id"]
+isOneToOne: false
+      referencedRelation: "vault_documents"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "signing_templates_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
     }
                   ]
                 },"state_rules": {
@@ -2477,7 +2541,10 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_disclosure_sha256": string,"p_disclosure_version": number,"p_ip": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
                            },
 "signing_create":
-{ Args: { "p_client_id": number,"p_contact_id": number,"p_document_id": number,"p_expires_at": string,"p_not_excluded": boolean,"p_opportunity_id": number,"p_original_sha256": string,"p_page_count": number,"p_remind_every_days": number,"p_signers"?: Json,"p_source": string,"p_title": string }; Returns: number
+{ Args: { "p_client_id": number,"p_contact_id": number,"p_document_id": number,"p_expires_at": string,"p_fields"?: Json,"p_not_excluded": boolean,"p_opportunity_id": number,"p_original_sha256": string,"p_page_count": number,"p_prefill"?: Json,"p_remind_every_days": number,"p_signers"?: Json,"p_source": string,"p_title": string }; Returns: number
+                           },
+"signing_create_from_template":
+{ Args: { "p_client_id": number,"p_contact_id": number,"p_expires_at": string,"p_not_excluded": boolean,"p_opportunity_id": number,"p_prefill": Json,"p_remind_every_days": number,"p_template_id": number }; Returns: number
                            },
 "signing_decline":
 { Args: { "p_client_id": number,"p_ip": string,"p_reason": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
@@ -2505,6 +2572,9 @@ isOneToOne: false
 "signing_event_note":
 { Args: { "p_actor"?: string,"p_client_id": number,"p_dest": string,"p_ip": string,"p_kind": string,"p_signer_id": number,"p_user_agent": string }; Returns: boolean
                            },
+"signing_field_fill":
+{ Args: { "p_client_id": number,"p_signer_id": number,"p_values": Json }; Returns: undefined
+                           },
 "signing_in_person_cancel":
 { Args: { "p_actor": string,"p_client_id": number,"p_signer_id": number }; Returns: undefined
                            },
@@ -2531,6 +2601,12 @@ isOneToOne: false
                            },
 "signing_renew":
 { Args: { "p_client_id": number,"p_expires_at": string,"p_request_id": number }; Returns: number
+                           },
+"signing_send_from_template":
+{ Args: { "p_client_id": number,"p_contact_id": number,"p_expires_at": string,"p_opportunity_id": number,"p_prefill": Json,"p_template_id": number,"p_token_hash": string,"p_workflow_id": number }; Returns: number
+                           },
+"signing_template_save":
+{ Args: { "p_client_id": number,"p_document_id": number,"p_expires_in_days": number,"p_fields": Json,"p_name": string,"p_not_excluded": boolean,"p_original_sha256": string,"p_page_count": number,"p_remind_every_days": number,"p_roles": Json,"p_template_id": number,"p_title": string }; Returns: number
                            },
 "signing_viewed":
 { Args: { "p_client_id": number,"p_ip": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined

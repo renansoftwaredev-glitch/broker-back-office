@@ -146,6 +146,17 @@ insert into signing_requests (client_id, contact_id, title, source, original_doc
 insert into signing_signers (client_id, request_id, email, token_hash, expires_at)
   select client_id, id, 'a@example.com', sha256(convert_to('rls-sign-' || id, 'UTF8')), now() + interval '30 days' from signing_requests;
 insert into signing_events (client_id, signer_id, kind) select client_id, id, 'sent' from signing_signers;
+-- Task 85b: a template per client on a contract of its own, with a field (owners and admins write them), and a field on each request
+-- (written by the signing functions only)
+insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select id, 'contract', 'contract-1.pdf', 'application/pdf', 1, 'stored', 'staff', id || '/' || gen_random_uuid() from clients;
+insert into signing_templates (client_id, name, title, document_id, original_sha256, page_count, roles)
+  select client_id, 'Agreement', 'Agreement', id, sha256('x'::bytea), 1, '[{"position": 1, "role": "Client", "signer": "contact"}]'
+  from vault_documents where class = 'contract';
+insert into signing_fields (client_id, template_id, signer_position, kind, page, x, y, w, h)
+  select client_id, id, 1, 'signature', 1, 0.1, 0.1, 0.3, 0.05 from signing_templates;
+insert into signing_fields (client_id, request_id, signer_position, kind, page, x, y, w, h)
+  select client_id, id, 1, 'signature', 1, 0.1, 0.1, 0.3, 0.05 from signing_requests;
 -- appointments (Task 22): one per contact, members write them like tasks
 insert into appointments (client_id, contact_id, title, starts_at, ends_at) select client_id, id, 'Visit', now() + interval '1 day', now() + interval '25 hours' from contacts;
 -- webhooks in (Task 11): an inbound endpoint per client (made by webhook_endpoint_create; owners and admins edit and delete, members read)

@@ -197,7 +197,7 @@ select is(
   array[true, true, true, true, true], '... and granted to the service role');
 select is(
   (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
-   from unnest(array['public.signing_create(bigint, bigint, bigint, text, text, bigint, bytea, int, timestamptz, int, boolean, jsonb)',
+   from unnest(array['public.signing_create(bigint, bigint, bigint, text, text, bigint, bytea, int, timestamptz, int, boolean, jsonb, jsonb, jsonb)', -- Task 85b: one-off fields
                      'public.signing_renew(bigint, bigint, timestamptz)']) f,
         unnest(array['anon', 'authenticated']) r),
   array[false, true, false, true], 'members send and renew; anon does not');
