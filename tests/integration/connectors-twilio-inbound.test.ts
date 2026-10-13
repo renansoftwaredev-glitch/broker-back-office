@@ -390,3 +390,12 @@ test("an opt-out from a number that does not read is honoured when it is E.164, 
     [null, "in"],
   ]);
 });
+
+test("a keyword spelt out letter by letter gets exactly one Trifecta confirmation (Twilio's matcher misses it)", async () => {
+  const c = await textingClient("Inbound spelt out");
+  await contact(c.clientId);
+  await expectTwiml(inbound(c, "S.T.O.P"));
+  expect(fx.suppressions(c.clientId, PHONE)).toEqual([{ source: "opt_out_phrase", lifted: false }]);
+  await expectTwiml(inbound(c, "S.T.O.P"));
+  expect(c.account.messages.map((m) => m.body)).toEqual([confirmation(c.name)]);
+});

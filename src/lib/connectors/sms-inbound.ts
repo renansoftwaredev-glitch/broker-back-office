@@ -13,7 +13,23 @@ import { smsSenderFor } from "./sms";
 /** Twilio's eight opt-out keywords (verify row 2), any case. Twilio blocks the number and replies to each by itself, free (rows 1, 5, 6). */
 export const OPT_OUT_KEYWORDS = ["stop", "stopall", "unsubscribe", "cancel", "end", "quit", "revoke", "optout"] as const;
 /** [A] Plain-language opt-outs, anywhere in a text (the build's own list, not the FCC's: row 35). Twilio catches none of them. */
-export const OPT_OUT_PHRASES = ["stop texting", "stop messaging", "remove me", "unsubscribe me", "do not text", "don't text", "take me off", "opt out", "no more texts"] as const;
+export const OPT_OUT_PHRASES = [
+  "stop texting",
+  "stop messaging",
+  "stop texts",
+  "stop messages",
+  "stop sending",
+  "stop the texts",
+  "stop all texts",
+  "stop sending me texts",
+  "remove me",
+  "unsubscribe me",
+  "do not text",
+  "don't text",
+  "take me off",
+  "opt out",
+  "no more texts",
+] as const;
 
 export type InboundClass = "opt_out_keyword" | "opt_out_phrase" | "opt_in" | "help" | "reply";
 // no_number: an opt-out from a sender with no E.164 number (a short code, say): nothing could be suppressed (review M3)
@@ -30,7 +46,8 @@ const normalise = (text: string) =>
     .replace(/\s+/g, " ")
     .trim();
 const KEYWORDS = new Set<string>(OPT_OUT_KEYWORDS);
-// [A] a text this short is also read with its spaces taken out, so a keyword spelt out ("S.T.O.P") or broken ("un-subscribe") counts
+// [A] a text this short (filler words left out) is also read with its spaces taken out, so a keyword spelt out ("S.T.O.P") or broken
+// ("un-subscribe") counts as an opt-out
 const COLLAPSE_MAX_LETTERS = 12;
 const PHRASES = OPT_OUT_PHRASES.map(normalise);
 const E164 = /^\+[1-9]\d{1,14}$/;
@@ -41,8 +58,9 @@ const FILLER = new Set(["please", "pls", "plz", "now", "thanks", "thank", "you",
 
 /**
  * How a text is read (EN118). With Twilio's `OptOutType` (only when the client turned Advanced Opt-Out on, row 19) Twilio already matched
- * and replied, so it is trusted. Otherwise: one keyword alone, or spelt out in a short text, is opt_out_keyword; keywords with only polite filler, "no more", or a phrase
- * anywhere is opt_out_phrase; START/YES/UNSTOP alone is opt_in (it acts only when there is a suppression to lift, EN120); HELP/INFO alone
+ * and replied, so it is trusted. Otherwise: one keyword alone is opt_out_keyword; a keyword spelt out or broken in a short text, keywords
+ * with only polite filler, "no more", or a phrase anywhere is opt_out_phrase (Twilio's whole-message one-word matcher misses them, so
+ * Trifecta sends the one confirmation); START/YES/UNSTOP alone is opt_in (it acts only when there is a suppression to lift, EN120); HELP/INFO alone
  * is help (Twilio answers it); anything else, a keyword inside an ordinary sentence ("Stop by at 3") included, is a reply.
  */
 export function classifyInbound(body: string, optOutType?: string | null): InboundClass {
@@ -54,13 +72,9 @@ export function classifyInbound(body: string, optOutType?: string | null): Inbou
   if (KEYWORDS.has(text)) return "opt_out_keyword";
   if (OPT_IN.has(text)) return "opt_in";
   if (HELP.has(text)) return "help";
-  if ((text.match(/\p{L}/gu)?.length ?? 0) <= COLLAPSE_MAX_LETTERS) {
-    const collapsed = text.replaceAll(" ", "");
-    // "opt out" in pieces is the FCC's two words, which Twilio's one-word matcher does not catch: Trifecta confirms it (row 14)
-    if (collapsed === "optout") return "opt_out_phrase";
-    if (KEYWORDS.has(collapsed)) return "opt_out_keyword";
-  }
   const core = text.split(" ").filter((word) => word && !FILLER.has(word));
+  const collapsed = core.join("");
+  if ((collapsed.match(/\p{L}/gu)?.length ?? 0) <= COLLAPSE_MAX_LETTERS && KEYWORDS.has(collapsed)) return "opt_out_phrase";
   if ((core.length > 0 && core.every((word) => KEYWORDS.has(word))) || core.join(" ") === "no more") return "opt_out_phrase";
   if (PHRASES.some((phrase) => ` ${text} `.includes(` ${phrase} `))) return "opt_out_phrase";
   return "reply";

@@ -7,7 +7,23 @@ import { classifyInbound, OPT_OUT_KEYWORDS, OPT_OUT_PHRASES } from "@/lib/connec
 
 test("the keywords are Twilio's eight, and the phrases the build's own list", () => {
   expect(OPT_OUT_KEYWORDS).toEqual(["stop", "stopall", "unsubscribe", "cancel", "end", "quit", "revoke", "optout"]);
-  expect(OPT_OUT_PHRASES).toEqual(["stop texting", "stop messaging", "remove me", "unsubscribe me", "do not text", "don't text", "take me off", "opt out", "no more texts"]);
+  expect(OPT_OUT_PHRASES).toEqual([
+    "stop texting",
+    "stop messaging",
+    "stop texts",
+    "stop messages",
+    "stop sending",
+    "stop the texts",
+    "stop all texts",
+    "stop sending me texts",
+    "remove me",
+    "unsubscribe me",
+    "do not text",
+    "don't text",
+    "take me off",
+    "opt out",
+    "no more texts",
+  ]);
 });
 
 describe("classifyInbound", () => {
@@ -36,14 +52,24 @@ describe("classifyInbound", () => {
     ["OPTOUT", "opt_out_keyword"],
     ["Opt-out", "opt_out_phrase"],
     ["optout please", "opt_out_phrase"],
-    // a keyword spelt out letter by letter, or broken by punctuation (fix round 2: collapsed letters, at most 12)
-    ["S.T.O.P", "opt_out_keyword"],
-    ["s t o p", "opt_out_keyword"],
-    ["un-subscribe", "opt_out_keyword"],
-    ["Q-U-I-T!", "opt_out_keyword"],
+    // a keyword spelt out letter by letter, or broken by punctuation: Twilio's one-word matcher misses it, so Trifecta confirms (round 3)
+    ["S.T.O.P", "opt_out_phrase"],
+    ["s t o p", "opt_out_phrase"],
+    ["un-subscribe", "opt_out_phrase"],
+    ["Q-U-I-T!", "opt_out_phrase"],
+    ["stop all", "opt_out_phrase"],
+    ["s t o p please", "opt_out_phrase"],
+    ["Stop all texts", "opt_out_phrase"],
+    ["stop the texts", "opt_out_phrase"],
+    ["stop sending me texts", "opt_out_phrase"],
     // short ordinary texts are not collapsed into a keyword
     ["see you", "reply"],
     ["the end", "reply"],
+    ["cancel at 3", "reply"],
+    ["stop by at 3", "reply"],
+    // the exact words stay Twilio's keywords
+    ["STOP", "opt_out_keyword"],
+    ["OPTOUT", "opt_out_keyword"],
     // every phrase, alone and inside a sentence (Twilio catches none of them)
     ...OPT_OUT_PHRASES.map((p) => [p, "opt_out_phrase"] as [string, string]),
     ["OPT OUT", "opt_out_phrase"],
