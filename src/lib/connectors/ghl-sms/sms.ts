@@ -100,15 +100,24 @@ export function ghlSmsSender(db: ScopedDb): SmsSender {
       if (contactId === null) throw new ProviderError("NO_CONTACT", null, false, null);
       const { ghl, count } = await ghlTexting(db);
       try {
-        const ghlId = await ghlContactId(db, ghl, contactId, to);
-        if (smsDndOn(await ghl.getContact(ghlId))) {
-          const switched = await db.rpc("contact_dnd_auto", { p_contact_id: contactId, p_channels: ["sms"], p_on: true, p_source: "ghl" });
-          if (switched.error) throw notReached(switched.error.code);
-          throw new ProviderError("GHL_DND", 400, false, null);
+        let ghlId: string;
+        try {
+          ghlId = await ghlContactId(db, ghl, contactId, to);
+          if (smsDndOn(await ghl.getContact(ghlId))) {
+            const switched = await db.rpc("contact_dnd_auto", { p_contact_id: contactId, p_channels: ["sms"], p_on: true, p_source: "ghl" });
+            if (switched.error) throw notReached(switched.error.code);
+            throw new ProviderError("GHL_DND", 400, false, null);
+          }
+        } catch (error) {
+          // the text was not sent yet: a lost read or upsert is safe to try again (never an unknown outcome)
+          const failed = toProviderError(error);
+          throw failed.reached ? new ProviderError(failed.code, failed.status, false, failed.retryAfterMs) : failed;
         }
-        return { providerId: (await ghl.sendSms({ contactId: ghlId, message: body, toNumber: to })).messageId };
-      } catch (error) {
-        throw toProviderError(error);
+        try {
+          return { providerId: (await ghl.sendSms({ contactId: ghlId, message: body, toNumber: to })).messageId };
+        } catch (error) {
+          throw toProviderError(error);
+        }
       } finally {
         await countGhlRequests(db, count());
       }

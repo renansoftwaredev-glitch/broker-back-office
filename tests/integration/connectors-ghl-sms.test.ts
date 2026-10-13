@@ -230,6 +230,19 @@ test("a lost send outcome is unknown and never re-sent", async () => {
   expect((await runOf(workflowId)).node_id).toBe("n_wait0001"); // the run goes on
 });
 
+test("a read that fails before the send is tried again later, never an unknown outcome", async () => {
+  const c = await textingClient("GHL read lost");
+  const { workflowId } = await publishWorkflow(fx, c, flow([text]));
+  await contact(c.id);
+  // a read is tried 4 times by the client (3 retries): GoHighLevel answers 503 to every one
+  for (let i = 0; i < 4; i++) ghl.fail.push({ match: /^GET \/contacts\/[^/]+$/, status: 503 });
+  await tick();
+  expect(sendCalls()).toHaveLength(0);
+  expect(await runOf(workflowId)).toMatchObject({ status: "active", error_code: "TRANSIENT", node_id: "n_text0001" });
+  expect((await messagesOf(c.id)).map((m) => [m.status, m.error_code])).toEqual([["failed", "TRANSIENT"]]); // freed: the next try makes a new one
+  expect(ok(await admin.from("step_runs").select("id").eq("enrollment_id", (await runOf(workflowId)).id), "read the steps")).toEqual([]);
+});
+
 test("a 401 marks GHL texting invalid and holds the step; turning it on again resumes it", async () => {
   const c = await textingClient("GHL 401");
   const { workflowId } = await publishWorkflow(fx, c, flow([text]));

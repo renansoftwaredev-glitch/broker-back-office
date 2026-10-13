@@ -53,6 +53,8 @@ test("needs name the provider the sending settings point at (EN55)", () => {
   const down = { ...ready, email: false, sms: false };
   expect(workflowNeeds(both, { ...down, sending: { email_provider: "microsoft", sms_provider: "telnyx" } })).toEqual(["Connect Microsoft to send email", "Connect Telnyx to send texts"]);
   expect(workflowNeeds(both, { ...down, sending: { email_provider: "resend", sms_provider: "twilio" } })).toEqual(["Connect Resend to send email", "Connect Twilio to send texts"]);
+  // GoHighLevel texting is a switch on the client's GHL connection (Task 70)
+  expect(workflowNeeds(both, { ...down, sending: { email_provider: "gmail", sms_provider: "ghl" } })).toEqual(["Connect Google to send email", "Turn on GoHighLevel texting"]);
   // no sender chosen yet (no settings at all, or no email sender): there is nothing to connect until one is chosen; texts default to Twilio
   expect(workflowNeeds(both, { ...down, sending: null })).toEqual(["Choose an email sender in the sending settings", "Connect Twilio to send texts"]);
   expect(workflowNeeds(both, { ...down, sending: { email_provider: null, sms_provider: "twilio" } })[0]).toBe("Choose an email sender in the sending settings");
