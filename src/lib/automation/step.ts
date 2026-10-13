@@ -879,7 +879,12 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
     else providerId = (await sms!.send({ clientId: ctx.run.client_id, to, body, messageId: begun.message_id! })).providerId;
   } catch (error) {
     // the recipient opted out of texts at the carrier (Twilio's 21610, carry 15): the gate blocks texts to them from now on
-    if (channel === "sms" && error instanceof ProviderError && error.code === "TWILIO_21610") await revokeTexts(ctx.db, ctx.run.contact_id!);
+    // (a failure to record it is logged and the step's outcome is still recorded)
+    if (channel === "sms" && error instanceof ProviderError && error.code === "TWILIO_21610") {
+      await revokeTexts(ctx.db, ctx.run.contact_id!).catch((failure: unknown) =>
+        ctx.log.error("engine: an opt-out was not recorded", { code: failureCode(failure), runId: ctx.run.id, clientId: ctx.run.client_id }),
+      );
+    }
     return providerFailed(ctx, node, spec, begun.step_run_id, connection, error, channel);
   }
   await finish(ctx, begun.step_run_id, "done", providerId, null, { node_id: nextNodeId(ctx.def, node.id) });
