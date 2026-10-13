@@ -923,3 +923,4 @@ Task 84c: fix round 1/5 (3 addressed, 0 open; commits 11f9264..94c126a).
 Task 84c: minor (deferred): a failed issue leaves the link's "Documents still missing" task open (close it in issueDocumentLink's failure path); the deal page shows an unissued link as "on"; a concurrent caller can land on a link whose issue then failed (≤ 1 min, not told). Note: feat/delete-client is already merged into feat (merge main 4), and its purge/restore do not write token hashes.
 Task 84c: complete (commits b827c69..94c126a, review approved after fix round 1).
 Task 85a: implementer dispatched (opus; task-85a-brief.md + task-85a-carries.md).
+Task 85a: BASE 84674b3.
