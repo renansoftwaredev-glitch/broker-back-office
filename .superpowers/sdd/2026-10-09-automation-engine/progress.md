@@ -675,3 +675,7 @@ Ruling: cap the on-time margin at the offset for negative offsets (one line) and
 Task 23: minor (deferred): an appointment moved earlier during the reply wait still loses the 2-hour reminder (ends_by computed on arrival; sends nothing wrong); publish-check has no subject rule for ends_by and record waits; the run log does not say why the call task was skipped; the margin lets a booking made 23 h 55 min–24 h out get the day-before reminder right after the confirmation (harmless); M6 Mark replied e2e must stay last.
 Task 23: final step sent (resume implementer: margin cap + full E2 gate incl. build and whole e2e).
 Task 23: final step DONE 5d0c276 (on-time margin capped at a negative offset; RED 1, GREEN step 97). E2 GATE: db reset + seed:packs (13) + demo:seed; test:db 3779/66; unit 4260/161; int 233/28; typecheck/lint clean; gen:types none; build OK; whole e2e 262/262 first run (14.1 m); demo:reset. Scoped re-review 2 (resume reviewer, 687cf61..5d0c276).
+Task 23: re-review 2 (opus; task-23-re-review-2.md): the margin cap ADDRESSED; no new breakage.
+Task 23: fix round 2/5 (1 addressed, 0 open; commits 687cf61..5d0c276).
+Task 23: complete (commits 580e702..5d0c276, review approved, 2 fix rounds). PHASE E2 GATE PASSED on 5d0c276 (test:db 3779/66, unit 4260/161, int 233/28, typecheck/lint clean, gen:types none, build OK, whole e2e 262/262).
+Task 27: implementer dispatched (opus; brief, verify, carries 1–15, EN111–EN115).
