@@ -140,6 +140,25 @@ const coreActions: ActionSpec[] = [
     fields: [{ key: "to", label: "Who to tell", input: "user", help: "A team member, or the owners and admins." }],
     describe: ({ to }) => `Create a task and email ${who(to)}`,
   }),
+  // Task 23: the morning summary to the team (purpose internal, as a staff notice: no consent gate, quiet hours or sending hours). Its
+  // numbers come from client_daily_digest only, in one fixed sentence (executors.ts digestSentence).
+  defineAction({
+    kind: "digest.send",
+    connector: "core",
+    group: "Messages",
+    label: "Send the daily summary",
+    params: z.strictObject({
+      to: z.literal("owners_and_admins", "Choose who gets it"),
+      skip_if_empty: z.boolean("Choose whether a day with nothing to report is skipped").default(false),
+    }),
+    delivery: "at_most_once", // the team's email is never sent twice
+    defaultOnFail: "stop",
+    fields: [
+      { key: "to", label: "Who gets it", input: "select", options: ["owners_and_admins"] },
+      { key: "skip_if_empty", label: "Skip a day with nothing to report", input: "checkbox" },
+    ],
+    describe: ({ skip_if_empty }) => `Email the owners and admins yesterday's leads and won deals and today's tasks${skip_if_empty ? ", unless there is nothing to report" : ""}`,
+  }),
   defineAction({
     kind: "create_task",
     connector: "core",

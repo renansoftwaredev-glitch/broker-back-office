@@ -665,8 +665,9 @@ async function resumeStep(ctx: StepContext, node: ActionNode, spec: ActionSpec, 
   await apply(ctx, NONE, { node_id: next });
 }
 
-// An outside step. One that also emails (a staff notice, Task 21) gives engine_begin its message first (EXECUTOR_SENDS): engine_begin
-// records it and answers the addresses it checked, which the executor sends to. A failure of that email names its connection.
+// An outside step. One that also emails (a staff notice, Task 21; the daily summary, Task 23) gives engine_begin its message first
+// (EXECUTOR_SENDS): engine_begin records it and answers the addresses it checked, which the executor sends to. A failure of that email
+// names its connection; an email left out says why (`note`) on the done step.
 async function runOutside(ctx: StepContext, node: ActionNode, spec: ActionSpec) {
   const executor = executorFor(node.kind);
   if (!executor) return void (await stop(ctx, "failed", "NOT_BUILT"));
@@ -677,6 +678,7 @@ async function runOutside(ctx: StepContext, node: ActionNode, spec: ActionSpec) 
   const prepared = (await EXECUTOR_SENDS[node.kind]?.(ctx, node)) ?? { send: null };
   if ("code" in prepared) return fail(ctx, node, spec, prepared.code);
   if (prepared.send) Object.assign(step, { send: prepared.send, connection: prepared.connection });
+  else if ("note" in prepared) step.note = prepared.note;
   const begun = await begin(ctx, node, spec, prepared.send ? prepared.provider : spec.connector, prepared.send);
   if (!begun) return;
   if ("existing" in begun) return resumeStep(ctx, node, spec, (await stepAt(ctx))!, go);

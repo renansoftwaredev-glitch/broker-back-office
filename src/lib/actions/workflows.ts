@@ -500,6 +500,17 @@ export async function startManualRun(input: { workflow_id: number; contact_id: n
   });
 }
 
+// Task 23: email replies land in the owner's inbox (Gmail is send-only), so any member who reaches the client presses "Mark replied": one
+// message.replied for the contact, which resumes runs waiting for a reply and ends those whose workflow stops on one (the next tick).
+export async function markReplied(input: { contact_id: number }): Promise<ActionResult<null>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(z.object({ contact_id: recordId("Choose a contact") }), input);
+    const { error } = await supabase.rpc("contact_mark_replied", { p_contact_id: data.contact_id });
+    if (error) throw dbFailure(error, "mark the reply");
+    return { ok: true, data: null };
+  });
+}
+
 // ---------------------------------------------------------------- adding contacts in bulk (Task 77)
 
 const BULK_LIMIT = 10_000; // [A] enrollment_jobs.total

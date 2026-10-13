@@ -12,7 +12,7 @@ import { parseDefinition } from "@/lib/automation/definition";
 import { splitPath, splitSeed } from "@/lib/automation/split";
 import {
   addTemplate, cancelBulkAdd, createDraftWorkflow, createWorkflow, deleteWorkflow, duplicateWorkflow, findContactRuns, moveRunsToCurrent, moveToFolder, previewBulkAdd, publishWorkflow, removeRuns, restoreWorkflow,
-  restoreWorkflowVersion, retryRuns, runWorkflowTest, saveWorkflowDraft, setWorkflowEnabled, skipRuns, startBulkAdd, startManualRun,
+  restoreWorkflowVersion, retryRuns, runWorkflowTest, saveWorkflowDraft, setWorkflowEnabled, skipRuns, startBulkAdd, startManualRun, markReplied,
 } from "@/lib/actions/workflows";
 import { loadAllPacks } from "@/lib/packs/load";
 import { fake } from "./fake-supabase";
@@ -412,6 +412,16 @@ test("a manual start queues the workflow for the contact; WF004 says why it cann
   expect(await startManualRun({ workflow_id: 5, contact_id: 31 })).toEqual({ ok: false, error: "This workflow cannot be started by hand." });
 });
 
+// Task 23: "Mark replied" (email replies land in the owner's inbox): one press, one message.replied for the contact
+test("Mark replied records the contact's reply; a contact out of reach says so in words", async () => {
+  fake.ok("rpc.contact_mark_replied", null);
+  expect(await markReplied({ contact_id: 31 })).toEqual({ ok: true, data: null });
+  expect(fake.one("rpc.contact_mark_replied").payload).toEqual({ p_contact_id: 31 });
+  expect(await markReplied({ contact_id: 0 })).toMatchObject({ ok: false, fieldErrors: { contact_id: "Choose a contact" } });
+  fake.fail("rpc.contact_mark_replied", failure("42501"));
+  expect(await markReplied({ contact_id: 31 })).toEqual({ ok: false, error: "You do not have access to this client. Sign in again with MFA and retry." });
+});
+
 test("finding a contact's runs searches in a POST body and never puts the term in a filter", async () => {
   fake.ok("workflows.select", { client_id: 7 });
   fake.ok("rpc.search_contacts", [{ id: 31, first_name: "Wendy", last_name: "Tester", email: null, phone: null, source: null, tags: [] }]);
@@ -654,8 +664,8 @@ test("addTemplate refuses an unknown template and the funding and credit repair 
   const regulated = packRows((rows) => {
     for (const row of rows) {
       const definition = row.definition as { workflows?: Record<string, unknown> };
-      if (row.key === "funding" && row.version === 2) row.definition = { ...definition, workflows: { ...definition.workflows, funding_status_check: fixture("funded", "Funding status check") } };
-      if (row.key === "credit-repair" && row.version === 2) row.definition = { ...definition, workflows: { ...definition.workflows, dispute_check: fixture("disputed", "Dispute check") } };
+      if (row.key === "funding") row.definition = { ...definition, workflows: { ...definition.workflows, funding_status_check: fixture("funded", "Funding status check") } };
+      if (row.key === "credit-repair") row.definition = { ...definition, workflows: { ...definition.workflows, dispute_check: fixture("disputed", "Dispute check") } };
     }
   });
   for (const packKey of ["hvac", "credit-repair", null]) {

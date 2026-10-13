@@ -1,6 +1,6 @@
 {
   "key": "job-estimate",
-  "version": 2,
+  "version": 3,
   "name": "Job / estimate business",
   "archetype": "job-estimate",
   "pipelines": [

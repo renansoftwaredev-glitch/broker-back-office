@@ -63,9 +63,12 @@ test("version 2 applied to a client on version 1 adds only the templates and the
   expect(client.pack_version).toBe(2);
   expect(client.tag_options.at(-1)).toBe("web_lead");
 
-  const [speed, ...others] = await installed(clientId);
-  expect(others).toEqual([]);
-  expect(speed).toMatchObject({ key: "speed_to_lead", enabled: false });
+  // every template installed, each switched off (Task 23's four with Speed to lead)
+  const all = await installed(clientId);
+  expect(all.map((w) => [w.key, w.enabled])).toEqual(
+    ["appointment_reminders", "daily_digest", "no_show_rebook", "review_request", "speed_to_lead"].map((key) => [key, false]),
+  );
+  const speed = all.find((w) => w.key === "speed_to_lead");
   const version = speed!.version;
   expect(version).toMatchObject({ version: 1, definition: (v2.workflows as Record<string, { definition: unknown }>).speed_to_lead!.definition });
   expect(version!.needs).toEqual(publishNeeds(version!.definition, null));
@@ -85,7 +88,7 @@ test("a client whose sending settings name Resend gets a version that needs Rese
   const c = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: "Resend sender" }).select("id").single(), "make a client with no pack");
   ok(await admin.from("messaging_settings").insert({ client_id: c.id, email_provider: "resend" }).select("client_id"), "choose Resend");
   ok(await owner.client.rpc("apply_pack", { p_client_id: c.id, p_pack_key: key, p_pack_version: 2 }), "apply version 2");
-  const [speed] = await installed(c.id);
+  const speed = (await installed(c.id)).find((w) => w.key === "speed_to_lead");
   const version = speed!.version;
   expect(version!.needs).toEqual(publishNeeds(version!.definition, { email_provider: "resend", sms_provider: "twilio" }));
   expect(version!.needs).toEqual(["resend"]);

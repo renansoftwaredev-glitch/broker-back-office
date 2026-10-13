@@ -1,0 +1,389 @@
+// The E2 templates (engine Task 23) end to end against the local Supabase, as the packs install them (packs/shared/workflows.json through
+// loadAllPacks): appointment reminders (a confirmation now, a reminder 24 hours and 2 hours before, a call task when nobody replies, moved
+// with the appointment), no-show rebook, the review request and its goal, the daily summary, and "Mark replied" stopping speed to lead's
+// nudge. Email goes to a fake sender that records what it was given. Time is moved with the engine's `now` and by making a run due in the
+// database (the claim reads the database's clock), never by sleeping. One test drives Google Calendar's mock for a move made there.
+import { randomUUID } from "node:crypto";
+import { NextRequest } from "next/server";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
+
+const session = vi.hoisted(() => ({ client: null as unknown, redirectedTo: null as string | null }));
+vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+vi.mock("next/navigation", () => ({
+  redirect: (url: string) => {
+    session.redirectedTo = url;
+    throw new Error("NEXT_REDIRECT");
+  },
+}));
+
+import { GET as reviewGet } from "@/app/(public)/r/[token]/route";
+import { GET as googleCallback } from "@/app/api/oauth/google/callback/route";
+import { startGoogleConnect } from "@/lib/actions/connections";
+import type { WorkflowDefinition } from "@/lib/automation/definition";
+import type { EmailSender } from "@/lib/connectors/email";
+import type { Json, TablesInsert } from "@/lib/database.types";
+import { loadAllPacks } from "@/lib/packs/load";
+import { addDays, localDate, wallClockToIso } from "@/lib/time";
+import { Fixture, localAdmin, type Member, ok } from "./db";
+import { publishWorkflow, tick } from "./engine-fixture";
+import { type CalendarMock, startCalendarMock } from "./mocks/calendar";
+
+const admin = localAdmin();
+const APP = "http://app.example.test";
+const CLIENT_ID = "integration-templates-client";
+const CLIENT_SECRET = "integration-templates-secret";
+const ZONE = "America/Chicago";
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+let fx: Fixture;
+let owner: Member;
+let calendar: CalendarMock;
+
+const hvac = loadAllPacks().find((p) => p.key === "hvac")!;
+const template = (key: string) => hvac.workflows![key]!.definition as WorkflowDefinition;
+
+type Sent = Parameters<EmailSender["send"]>[0];
+function fakeEmail(): { sender: EmailSender; sent: Sent[] } {
+  const sent: Sent[] = [];
+  return {
+    sent,
+    sender: {
+      async send(input) {
+        sent.push(input);
+        return { providerId: `fake-${randomUUID()}` };
+      },
+    },
+  };
+}
+
+// A client that sends email (the fake sender stands in for Gmail), with a phone, a booking page and a review page.
+async function client(name: string, values: Partial<TablesInsert<"clients">> = {}): Promise<number> {
+  const id = ok(
+    await admin
+      .from("clients")
+      .insert({ agency_id: fx.agencyId, name: `${name} ${randomUUID().slice(0, 6)}`, timezone: ZONE, booking_url: "https://book.example.test/northside", review_url: "https://g.page/r/northside-review", ...values })
+      .select("id")
+      .single(),
+    "make a client",
+  ).id;
+  ok(await admin.from("locations").insert({ client_id: id, name: "Main office", phone: "+13125550100" }).select("id"), "add the location");
+  ok(await admin.from("messaging_settings").upsert({ client_id: id, email_provider: "gmail" }, { onConflict: "client_id" }).select("client_id"), "send email through Gmail");
+  return id;
+}
+async function contact(clientId: number, values: Partial<TablesInsert<"contacts">> = {}): Promise<number> {
+  return ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ana", email: "ana@example.test", ...values }).select("id").single(), "make a contact").id;
+}
+async function appointment(clientId: number, contactId: number, startsAt: number): Promise<number> {
+  return ok(
+    await admin.from("appointments").insert({ client_id: clientId, contact_id: contactId, title: "Kitchen estimate", starts_at: iso(startsAt), ends_at: iso(startsAt + HOUR) }).select("id").single(),
+    "book the appointment",
+  ).id;
+}
+const runOf = async (workflowId: number) =>
+  ok(await admin.from("enrollments").select("id, status, node_id, error_code, next_run_at, wait").eq("workflow_id", workflowId).order("id").limit(1).single(), "read the run");
+const tasksOf = async (clientId: number) => ok(await admin.from("tasks").select("title").eq("client_id", clientId).order("id"), "read the tasks").map((t) => t.title);
+const iso = (ms: number) => new Date(ms).toISOString();
+const minute = (ms: number) => Math.floor(ms / MINUTE) * MINUTE;
+const when = (ms: number) => {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", { timeZone: ZONE, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).formatToParts(new Date(ms)).map((p) => [p.type, p.value]),
+  );
+  return `${parts.weekday}, ${parts.month} ${parts.day} at ${parts.hour}:${parts.minute} ${parts.dayPeriod}`;
+};
+
+// The run's time has come (the claim reads the database's clock). A record wait keeps its own time, which the step checks against the
+// appointment and the engine's `now`; a duration or event wait's time is moved to the claim's, so it is not read as woken early.
+async function due(runId: number) {
+  const { wait } = ok(await admin.from("enrollments").select("wait").eq("id", runId).single(), "read the wait");
+  const w = wait as Record<string, Json>;
+  const past = iso(Date.now() - 1_000);
+  const moved = w.event === "appointment.changed" ? w : { ...w, ...("until" in w ? { until: past } : {}), ...("timeout_at" in w ? { timeout_at: past } : {}) };
+  ok(await admin.from("enrollments").update({ next_run_at: past, wait: moved }).eq("id", runId).select("id"), "make the run due");
+}
+
+beforeAll(async () => {
+  vi.stubEnv("APP_URL", APP);
+  vi.stubEnv("LINK_TOKEN_SECRET", "integration-templates-link-secret-0123456789");
+  vi.stubEnv("GOOGLE_CLIENT_ID", CLIENT_ID);
+  vi.stubEnv("GOOGLE_CLIENT_SECRET", CLIENT_SECRET);
+  calendar = await startCalendarMock({ clientId: CLIENT_ID, clientSecret: CLIENT_SECRET });
+  fx = await Fixture.create(admin);
+  owner = await fx.owner();
+  // events left by earlier runs or the demo seed would fill the first ticks' matching: match them now, once
+  for (let i = 0; i < 100 && fx.pendingEvents() > 0; i++) {
+    const { error } = await admin.rpc("engine_match_events", { p_limit: 50 });
+    if (error) throw new Error(`could not drain the event queue: ${error.code}`);
+  }
+});
+
+afterEach(async () => {
+  await fx.resetClients();
+});
+
+afterAll(async () => {
+  await fx?.cleanup();
+  await calendar?.close();
+  vi.unstubAllEnvs();
+});
+
+test("reminders: confirmation now, 24 h and 2 h before, and a moved appointment moves them", async () => {
+  const c = await client("Reminders");
+  const ana = await contact(c);
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template("appointment_reminders"));
+  const email = fakeEmail();
+  const T0 = minute(Date.now());
+  const start = T0 + 3 * DAY;
+  const id = await appointment(c, ana, start);
+
+  // booked: the confirmation goes at once, then the run waits for a day before the visit
+  await tick({ now: () => T0, providers: { email: email.sender } });
+  expect(email.sent.map((s) => [s.to, s.subject])).toEqual([["ana@example.test", expect.stringContaining("appointment")]]);
+  expect(email.sent[0]!.body).toContain(when(start));
+  let run = await runOf(workflowId);
+  expect([run.status, run.node_id, Date.parse(run.next_run_at!)]).toEqual(["active", "n_wait24h1", start - DAY]);
+
+  // moved a day later through a real update: the reminders move with it, and nothing goes out
+  const later = start + DAY;
+  ok(await admin.from("appointments").update({ starts_at: iso(later), ends_at: iso(later + HOUR) }).eq("id", id).select("id"), "move the appointment");
+  await tick({ now: () => T0 + MINUTE, providers: { email: email.sender } });
+  run = await runOf(workflowId);
+  expect([run.status, run.node_id, Date.parse(run.next_run_at!)]).toEqual(["active", "n_wait24h1", later - DAY]);
+  expect(email.sent).toHaveLength(1);
+
+  // 24 hours before: the reminder, with the new time; then it waits up to 20 hours for a reply
+  await due(run.id);
+  await tick({ now: () => later - DAY, providers: { email: email.sender } });
+  expect(email.sent).toHaveLength(2);
+  expect(email.sent[1]!.body).toContain(when(later));
+  run = await runOf(workflowId);
+  expect([run.node_id, Date.parse(run.next_run_at!)]).toEqual(["n_reply001", later - 4 * HOUR]);
+
+  // no reply in 20 hours: a task to call, then the wait for 2 hours before
+  await due(run.id);
+  await tick({ now: () => later - 4 * HOUR, providers: { email: email.sender } });
+  expect(await tasksOf(c)).toEqual(["Call Ana to confirm"]);
+  run = await runOf(workflowId);
+  expect([run.node_id, Date.parse(run.next_run_at!)]).toEqual(["n_wait2h01", later - 2 * HOUR]);
+  expect(email.sent).toHaveLength(2);
+
+  // 2 hours before: the last reminder, and the run is done
+  await due(run.id);
+  await tick({ now: () => later - 2 * HOUR, providers: { email: email.sender } });
+  expect(email.sent).toHaveLength(3);
+  expect(email.sent[2]!.body).toContain(when(later));
+  expect((await runOf(workflowId)).status).toBe("completed");
+});
+
+test("reminders: a cancelled appointment ends them", async () => {
+  const c = await client("Cancelled");
+  const ana = await contact(c);
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template("appointment_reminders"));
+  const email = fakeEmail();
+  const id = await appointment(c, ana, minute(Date.now()) + 3 * DAY);
+  await tick({ providers: { email: email.sender } });
+  expect(email.sent).toHaveLength(1);
+  ok(await admin.from("appointments").update({ status: "cancelled" }).eq("id", id).select("id"), "cancel the appointment");
+  await tick({ providers: { email: email.sender } });
+  const run = await runOf(workflowId);
+  expect([run.status, run.error_code]).toEqual(["exited", "GOAL"]);
+  expect(email.sent).toHaveLength(1);
+});
+
+// Carry 2: a move made in Google Calendar (the client's own calendar, polled) moves the reminders too.
+test("reminders: a move made in the calendar moves them too", async () => {
+  const c = await client("Calendar moves");
+  session.client = owner.client;
+  session.redirectedTo = null;
+  const refused = await startGoogleConnect({ client_id: c, scopes: ["gmail", "calendar"] }).catch((error: Error) => {
+    if (error.message !== "NEXT_REDIRECT") throw error;
+    return null;
+  });
+  if (refused) throw new Error(`Connect Google was refused: ${JSON.stringify(refused)}`);
+  const back = (await fetch(session.redirectedTo!, { redirect: "manual" })).headers.get("location")!;
+  await googleCallback(new NextRequest(back));
+  await contact(c);
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template("appointment_reminders"));
+  const email = fakeEmail();
+  const poll = async () => {
+    ok(await admin.from("connections").update({ next_poll_at: iso(Date.now() - 1_000) }).eq("client_id", c).eq("provider", "google").select("id"), "make the poll due");
+    await tick({ providers: { email: email.sender } });
+  };
+  const booking = (start: number) => ({
+    id: "kitchen001",
+    status: "confirmed",
+    summary: "Kitchen estimate",
+    start: { dateTime: iso(start) },
+    end: { dateTime: iso(start + HOUR) },
+    attendees: [{ email: "Ana@Example.test" }],
+  });
+  calendar.events.clear();
+  await poll(); // the first poll reads the calendar quietly
+  const start = minute(Date.now()) + 3 * DAY;
+  calendar.put(booking(start));
+  await poll();
+  expect(email.sent).toHaveLength(1); // the confirmation
+  expect(Date.parse((await runOf(workflowId)).next_run_at!)).toBe(start - DAY);
+
+  calendar.put(booking(start + 2 * DAY));
+  await poll();
+  const run = await runOf(workflowId);
+  expect([run.status, run.node_id, Date.parse(run.next_run_at!)]).toEqual(["active", "n_wait24h1", start + DAY]);
+  expect(email.sent).toHaveLength(1);
+});
+
+test("no-show rebook sends within an hour, again after 2 days, then a task", async () => {
+  const c = await client("No-show");
+  const ana = await contact(c);
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template("no_show_rebook"));
+  const email = fakeEmail();
+  const T0 = minute(Date.now());
+  const id = await appointment(c, ana, T0 - 2 * HOUR);
+  ok(await admin.from("appointments").update({ status: "no_show" }).eq("id", id).select("id"), "mark the no-show");
+
+  await tick({ now: () => T0, providers: { email: email.sender } });
+  let run = await runOf(workflowId);
+  expect([run.status, run.node_id, Date.parse(run.next_run_at!)]).toEqual(["active", "n_hour0001", T0 + HOUR]);
+  expect(email.sent).toEqual([]);
+
+  await due(run.id);
+  await tick({ now: () => T0 + HOUR, providers: { email: email.sender } });
+  expect(email.sent).toHaveLength(1);
+  expect(email.sent[0]!.body).toContain("https://book.example.test/northside");
+  run = await runOf(workflowId);
+  expect([run.node_id, Date.parse(run.next_run_at!)]).toEqual(["n_days0001", T0 + HOUR + 2 * DAY]);
+
+  await due(run.id);
+  await tick({ now: () => T0 + HOUR + 2 * DAY, providers: { email: email.sender } });
+  expect(email.sent).toHaveLength(2);
+  expect(email.sent[1]!.body).toContain("https://book.example.test/northside");
+  expect(await tasksOf(c)).toEqual(["Call to rebook"]);
+  expect((await runOf(workflowId)).status).toBe("completed");
+});
+
+test("review request ends when the link is clicked", async () => {
+  const c = await client("Reviews");
+  const ana = await contact(c);
+  ok(
+    await admin.from("consents").insert({ client_id: c, contact_id: ana, channel: "email", purpose: "marketing", status: "granted", source: "form", captured_at: iso(Date.now() - MINUTE) }).select("id"),
+    "record consent",
+  );
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: c, key: "sales", name: "Sales" }).select("id").single(), "add a pipeline");
+  const won = ok(await admin.from("pipeline_stages").insert({ client_id: c, pipeline_id: pipeline.id, key: "won", name: "Won", kind: "won" }).select("id").single(), "add a won stage");
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template("review_request"));
+  const email = fakeEmail();
+  const T0 = minute(Date.now());
+  ok(
+    await admin.from("opportunities").insert({ client_id: c, contact_id: ana, pipeline_id: pipeline.id, stage_id: won.id, name: "Furnace", value_cents: 120_000, status: "won", closed_at: iso(T0) }).select("id"),
+    "win the deal",
+  );
+
+  await tick({ now: () => T0, providers: { email: email.sender } });
+  let run = await runOf(workflowId);
+  expect([run.status, Date.parse(run.next_run_at!)]).toEqual(["active", T0 + DAY]);
+
+  // a day later: the ask, with the tracked review link (the same ask to every customer)
+  await due(run.id);
+  await tick({ now: () => T0 + DAY, providers: { email: email.sender } });
+  expect(email.sent).toHaveLength(1);
+  const url = new RegExp(`(${APP}/r/\\S+?)[.]?(\\s|$)`).exec(email.sent[0]!.body)![1]!;
+  run = await runOf(workflowId);
+  expect(run.status).toBe("active");
+
+  // the customer clicks it: the goal ends the request, and the reminder never goes
+  const token = url.slice(url.lastIndexOf("/") + 1);
+  const response = await reviewGet(new Request(url), { params: Promise.resolve({ token }) });
+  expect([response.status, response.headers.get("location")]).toEqual([302, "https://g.page/r/northside-review"]);
+  await tick({ now: () => T0 + DAY + MINUTE, providers: { email: email.sender } });
+  run = await runOf(workflowId);
+  expect([run.status, run.error_code]).toEqual(["exited", "GOAL"]);
+  expect(email.sent).toHaveLength(1);
+});
+
+test("the daily summary skips a day with nothing and sends the sentence otherwise", async () => {
+  const c = await client("Summary");
+  const ownerEmail = (await admin.auth.admin.getUserById(owner.id)).data.user!.email!;
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template("daily_digest"));
+  const email = fakeEmail();
+  const fire = async () => {
+    ok(await admin.from("workflows").update({ next_fire_at: iso(Date.now() - MINUTE) }).eq("id", workflowId).select("id"), "the schedule comes due");
+    await tick({ providers: { email: email.sender } });
+  };
+  const steps = async () => ok(await admin.from("step_runs").select("status, error_code").eq("client_id", c).order("id"), "read the steps");
+
+  // nothing happened yesterday and nothing is due: no email, and the step says why
+  await fire();
+  expect(email.sent).toEqual([]);
+  expect(await steps()).toEqual([{ status: "done", error_code: "DIGEST_EMPTY" }]);
+
+  // yesterday: three leads (an imported contact is not one) and a deal won; today: two tasks due and one already late
+  const today = localDate(new Date(), ZONE);
+  const at = (date: string, time: string) => wallClockToIso(`${date}T${time}`, ZONE)!;
+  const yesterday = addDays(today, -1);
+  ok(
+    await admin
+      .from("contacts")
+      .insert([
+        { client_id: c, first_name: "Lead 1", created_at: at(yesterday, "08:00") },
+        { client_id: c, first_name: "Lead 2", created_at: at(yesterday, "12:00") },
+        { client_id: c, first_name: "Lead 3", created_at: at(yesterday, "23:30") },
+        { client_id: c, first_name: "Imported", created_at: at(yesterday, "12:00"), imported_at: at(yesterday, "12:00") },
+      ])
+      .select("id"),
+    "add yesterday's contacts",
+  );
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: c, key: "sales", name: "Sales" }).select("id").single(), "add a pipeline");
+  const won = ok(await admin.from("pipeline_stages").insert({ client_id: c, pipeline_id: pipeline.id, key: "won", name: "Won", kind: "won" }).select("id").single(), "add a won stage");
+  ok(
+    await admin.from("opportunities").insert({ client_id: c, pipeline_id: pipeline.id, stage_id: won.id, name: "Furnace", value_cents: 120_000, status: "won", closed_at: at(yesterday, "15:00") }).select("id"),
+    "win a deal",
+  );
+  ok(
+    await admin
+      .from("tasks")
+      .insert([
+        { client_id: c, title: "Call back", due_at: at(today, "00:30") },
+        { client_id: c, title: "Send the quote", due_at: at(today, "23:30") },
+        { client_id: c, title: "Late", due_at: at(addDays(today, -3), "09:00") },
+      ])
+      .select("id"),
+    "add the tasks",
+  );
+
+  await fire();
+  expect(email.sent.map((s) => [s.to, s.subject, s.body])).toEqual([
+    [ownerEmail, expect.stringContaining("Daily summary"), "Yesterday: 3 new leads, 1 deal won ($1,200.00). Today: 2 tasks due, 1 overdue."],
+  ]);
+  expect((await steps()).at(-1)).toEqual({ status: "done", error_code: null });
+  expect(ok(await admin.from("messages").select("purpose, contact_id").eq("client_id", c), "read the messages")).toEqual([{ purpose: "internal", contact_id: null }]);
+});
+
+test("Mark replied stops speed-to-lead's nudge", async () => {
+  const c = await client("Speed");
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: c, key: "sales", name: "Sales" }).select("id").single(), "add a pipeline");
+  ok(await admin.from("pipeline_stages").insert({ client_id: c, pipeline_id: pipeline.id, key: "new", name: "New" }).select("id"), "add a stage");
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template("speed_to_lead"));
+  const ana = await contact(c);
+  const email = fakeEmail();
+  const T0 = minute(Date.now());
+  ok(
+    await admin.rpc("engine_event_add", { p_client_id: c, p_kind: "lead.received", p_source: "test", p_external_id: randomUUID(), p_subject_type: "contact", p_subject_id: ana, p_contact_id: ana, p_payload: { match: {} } }),
+    "a lead comes in",
+  );
+  await tick({ now: () => T0, providers: { email: email.sender } });
+  expect(email.sent.map((s) => s.subject)).toEqual(["We got your request"]);
+  let run = await runOf(workflowId);
+  expect([run.status, run.node_id]).toEqual(["active", "n_wait01"]);
+
+  // they answered in the owner's inbox: a person presses "Mark replied" on the contact
+  const { error } = await owner.client.rpc("contact_mark_replied", { p_contact_id: ana });
+  expect(error).toBeNull();
+  await tick({ now: () => T0 + MINUTE, providers: { email: email.sender } });
+  run = await runOf(workflowId);
+  expect([run.status, run.error_code]).toEqual(["exited", "REPLIED"]);
+
+  // the 15 minutes pass: no nudge, no call task
+  await tick({ now: () => T0 + 20 * MINUTE, providers: { email: email.sender } });
+  expect(email.sent.map((s) => s.subject)).toEqual(["We got your request"]);
+  expect(await tasksOf(c)).toEqual([]);
+});

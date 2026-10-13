@@ -403,6 +403,8 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
       );
     }
     case "checkbox": {
+      // no options: one tick for a yes-or-no value (the daily summary's "Skip a day with nothing to report", Task 23)
+      if (!field.options) return <Check id={id} label={field.label} checked={value === true} onChange={(on) => set(on)} />;
       const ticked = Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
       // a funding or credit-repair client's amounts never leave (EN10): not offered, and shown only to be unticked
       const offered = (field.options ?? []).filter((o) => !statusOnly || !(STATUS_ONLY_REFUSED as readonly string[]).includes(o) || ticked.includes(o));

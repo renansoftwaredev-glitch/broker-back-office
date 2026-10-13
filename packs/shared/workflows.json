@@ -58,5 +58,171 @@
         }
       ]
     }
+  },
+  "appointment_reminders": {
+    "name": "Appointment reminders",
+    "definition": {
+      "schema": 1,
+      "triggers": [{ "id": "t_booked01", "kind": "appointment.booked", "params": {} }],
+      "settings": { "subject": "appointment", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false },
+      "goals": [{ "on": "appointment.cancelled", "then": { "exit": true } }],
+      "nodes": [
+        {
+          "id": "n_confirm1",
+          "type": "action",
+          "kind": "send_email",
+          "purpose": "transactional",
+          "content_class": "appointment",
+          "params": {
+            "subject": "Your appointment with {{business.name}}",
+            "body": "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. If you need to change it, call us at {{business.phone}}."
+          },
+          "on_fail": { "mode": "task" }
+        },
+        {
+          "id": "n_wait24h1",
+          "type": "wait",
+          "wait": { "kind": "record", "field": "appointment.starts_at", "offset_minutes": -1440 },
+          "max_days": 365,
+          "if_passed": "skip"
+        },
+        {
+          "id": "n_remind01",
+          "type": "action",
+          "kind": "send_email",
+          "purpose": "transactional",
+          "content_class": "appointment",
+          "params": {
+            "subject": "Reminder: your appointment with {{business.name}}",
+            "body": "Hi {{contact.first_name}}, this is a reminder of your appointment with {{business.name}} on {{appointment.when}}. Reply to this email to confirm, or call us at {{business.phone}} if you need to change it."
+          },
+          "on_fail": { "mode": "task" }
+        },
+        {
+          "id": "n_reply001",
+          "type": "wait",
+          "wait": {
+            "kind": "event",
+            "event": "message.replied",
+            "timeout_minutes": 1200,
+            "on_timeout": [
+              {
+                "id": "n_call0001",
+                "type": "action",
+                "kind": "create_task",
+                "params": { "title": "Call {{contact.first_name}} to confirm" },
+                "on_fail": { "mode": "task" }
+              }
+            ]
+          },
+          "max_days": 1
+        },
+        {
+          "id": "n_wait2h01",
+          "type": "wait",
+          "wait": { "kind": "record", "field": "appointment.starts_at", "offset_minutes": -120 },
+          "max_days": 365,
+          "if_passed": "skip"
+        },
+        {
+          "id": "n_remind02",
+          "type": "action",
+          "kind": "send_email",
+          "purpose": "transactional",
+          "content_class": "appointment",
+          "params": {
+            "subject": "Reminder: your appointment with {{business.name}}",
+            "body": "Hi {{contact.first_name}}, see you soon: your appointment with {{business.name}} is on {{appointment.when}}. If anything changes, call us at {{business.phone}}."
+          },
+          "on_fail": { "mode": "task" }
+        }
+      ]
+    }
+  },
+  "no_show_rebook": {
+    "name": "No-show rebook",
+    "definition": {
+      "schema": 1,
+      "triggers": [{ "id": "t_noshow01", "kind": "appointment.no_show", "params": {} }],
+      "settings": { "subject": "appointment", "reentry": "after_end", "stop_on_reply": true, "pause_on_closed_days": false },
+      "goals": [],
+      "nodes": [
+        { "id": "n_hour0001", "type": "wait", "wait": { "kind": "duration", "minutes": 60 }, "max_days": 1 },
+        {
+          "id": "n_rebook01",
+          "type": "action",
+          "kind": "send_email",
+          "purpose": "transactional",
+          "content_class": "appointment",
+          "params": {
+            "subject": "Sorry we missed you",
+            "body": "Hi {{contact.first_name}}, we missed you at your appointment with {{business.name}}. You can choose a new time here: {{business.booking_link}}\n\nOr call us at {{business.phone}}."
+          },
+          "on_fail": { "mode": "task" }
+        },
+        { "id": "n_days0001", "type": "wait", "wait": { "kind": "duration", "minutes": 2880 }, "max_days": 3 },
+        {
+          "id": "n_rebook02",
+          "type": "action",
+          "kind": "send_email",
+          "purpose": "transactional",
+          "content_class": "appointment",
+          "params": {
+            "subject": "Choose a new time with {{business.name}}",
+            "body": "Hi {{contact.first_name}}, we would still be glad to see you. You can choose a time that suits you here: {{business.booking_link}}\n\nOr call us at {{business.phone}}."
+          },
+          "on_fail": { "mode": "task" }
+        },
+        { "id": "n_call0002", "type": "action", "kind": "create_task", "params": { "title": "Call to rebook" }, "on_fail": { "mode": "task" } }
+      ]
+    }
+  },
+  "review_request": {
+    "name": "Review request",
+    "definition": {
+      "schema": 1,
+      "triggers": [{ "id": "t_won00001", "kind": "opportunity.stage_entered", "params": { "stage_kind": "won" } }],
+      "settings": { "subject": "opportunity", "reentry": "after_end", "stop_on_reply": true, "pause_on_closed_days": false },
+      "goals": [
+        { "on": "link.clicked", "then": { "exit": true } },
+        { "on": "review.received", "then": { "exit": true } }
+      ],
+      "nodes": [
+        { "id": "n_day00001", "type": "wait", "wait": { "kind": "duration", "minutes": 1440 }, "max_days": 2 },
+        {
+          "id": "n_review01",
+          "type": "action",
+          "kind": "send_email",
+          "purpose": "marketing",
+          "params": {
+            "subject": "How did we do?",
+            "body": "Hi {{contact.first_name}}, thank you for choosing {{business.name}}. If you have a minute, we would like to hear how it went. You can leave a review here: {{review.link}}"
+          },
+          "on_fail": { "mode": "task" }
+        },
+        { "id": "n_days0003", "type": "wait", "wait": { "kind": "duration", "minutes": 4320 }, "max_days": 4 },
+        {
+          "id": "n_review02",
+          "type": "action",
+          "kind": "send_email",
+          "purpose": "marketing",
+          "params": {
+            "subject": "A quick review for {{business.name}}?",
+            "body": "Hi {{contact.first_name}}, if you have not had a chance yet, you can leave a review of {{business.name}} here: {{review.link}}"
+          },
+          "on_fail": { "mode": "task" }
+        }
+      ]
+    }
+  },
+  "daily_digest": {
+    "name": "Daily summary",
+    "definition": {
+      "schema": 1,
+      "triggers": [{ "id": "t_daily001", "kind": "schedule", "params": { "daily_at": "07:00" } }],
+      "settings": { "subject": "client", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false },
+      "goals": [],
+      "nodes": [{ "id": "n_digest01", "type": "action", "kind": "digest.send", "params": { "to": "owners_and_admins", "skip_if_empty": true } }]
+    }
   }
 }

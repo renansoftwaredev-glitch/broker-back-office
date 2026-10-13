@@ -8,6 +8,9 @@ import { type ActionSpec, OPTION_WORDS } from "./registry";
 
 // Every reason code the engine can write, in the words a client reads after "Held:", "Blocked:" or "Failed:". No codes and no tool or AI
 // names in them (describe.test.ts reads the engine's source for code literals and checks each has words here). Tasks append theirs.
+// A done step that did nothing, and why (the step's reason code).
+const DONE_SKIPPED = new Set(["ALREADY_IN_CALENDAR", "DIGEST_EMPTY", "NO_EMAIL_SENDER"]);
+
 export const REASON_TEXT: Record<string, string> = {
   // the send gate (Task 5) and a message's own checks (Tasks 7, 8, 9)
   QUIET_HOURS: "quiet hours",
@@ -129,6 +132,9 @@ export const REASON_TEXT: Record<string, string> = {
   NO_APPOINTMENT: "there is no upcoming appointment to work from",
   APPOINTMENT_CLOSED: "the appointment was cancelled or is already over",
   ALREADY_IN_CALENDAR: "the appointment came from the calendar, so it is there already",
+  // the daily summary (Task 23)
+  DIGEST_EMPTY: "there was nothing to report for the day",
+  NO_EMAIL_SENDER: "no email is connected for this client",
   CALENDAR_SCOPE_MISSING: "Google was connected without permission to add calendar events: connect Google again and allow it",
   CALENDAR_HTTP_401: "Google Calendar refused the connection: connect Google again and allow adding calendar events",
   CALENDAR_HTTP_403: "Google Calendar refused the event: the Google account does not allow it",
@@ -454,7 +460,8 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
         return e.test ? `Test: would send the ${channelWord(channel)} «${name}». Nothing was sent.` : `Sent: ${channelWord(channel)} «${name}»`;
       }
       if (detail.skipped === "has_owner") return "Skipped: already has an owner"; // an owner step's turns, only for those with no owner yet
-      if (e.reason_code === "ALREADY_IN_CALENDAR") return `Skipped: ${reason}`; // Task 22 review I2: a booking the calendar brought in
+      // Task 22 review I2: a booking the calendar brought in; Task 23: a daily summary with nothing to report, or no email to send it with
+      if (e.reason_code && DONE_SKIPPED.has(e.reason_code)) return `Skipped: ${reason}`;
       return e.test ? `Test: would do «${name}». Nothing was changed.` : `Done: ${name}`;
     case "step_failed":
       return `Failed: ${reason}${key}${then}`;

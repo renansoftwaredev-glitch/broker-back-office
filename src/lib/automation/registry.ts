@@ -24,6 +24,7 @@ export type ParamField = {
   label: string;
   // users_weighted: the client's team, each with a tick and a share (assign_owner's one person or turns, Task 68)
   // workflow: one of the client's workflows (Task 76); a field keyed "from" also offers this one, every other one and all of them
+  // checkbox: ticks among `options` (a list), or one tick for a yes-or-no value when there are no options (Task 23)
   input: "text" | "textarea" | "number" | "select" | "checkbox" | "stage" | "tag" | "field" | "endpoint" | "user" | "users_weighted" | "workflow";
   // a "field" input's options are the field types it offers
   options?: string[];
@@ -45,6 +46,7 @@ export const OPTION_WORDS: Readonly<Record<string, string>> = {
   won: "Won",
   lost: "Lost",
   webhook: "Webhook",
+  owners_and_admins: "The owners and admins", // the daily summary's "Who gets it" (Task 23)
   // the values an outbound webhook may carry (WEBHOOK_FIELDS)
   "contact.first_name": "Contact first name",
   "contact.last_name": "Contact last name",

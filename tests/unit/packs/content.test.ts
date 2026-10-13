@@ -766,12 +766,86 @@ test("every pack's templates pass the strict schema and publish checks", () => {
   }
 });
 
+// Task 23 adds the E2 templates to the shared file.
+const SHARED_KEYS = ["speed_to_lead", "appointment_reminders", "no_show_rebook", "review_request", "daily_digest"];
+
 test("every base pack inherits the shared templates; ai-agency adds its two checklist workflows", () => {
   const shared = JSON.parse(readFileSync(join("packs", "shared", "workflows.json"), "utf8")) as Record<string, unknown>;
-  expect(Object.keys(shared)).toEqual(["speed_to_lead"]);
+  expect(Object.keys(shared)).toEqual(SHARED_KEYS);
   for (const p of packs) expect(Object.keys(p.workflows ?? {}), p.key).toEqual(expect.arrayContaining(Object.keys(shared)));
-  expect(Object.keys(pack("ai-agency").workflows!).sort()).toEqual(["agency_onboarding_checklists", "agency_sales_checklists", "speed_to_lead"]);
-  for (const p of packs.filter((x) => x.key !== "ai-agency")) expect(Object.keys(p.workflows!), p.key).toEqual(["speed_to_lead"]);
+  expect(Object.keys(pack("ai-agency").workflows!).sort()).toEqual([...SHARED_KEYS, "agency_onboarding_checklists", "agency_sales_checklists"].sort());
+  for (const p of packs.filter((x) => x.key !== "ai-agency")) expect(Object.keys(p.workflows!), p.key).toEqual(SHARED_KEYS);
+});
+
+// Task 23 (EF43, FR14, EN11, EN15): the appointment templates' send steps carry the appointment class, so gate 2a lets a status-only
+// client's appointment text through; the review request carries none (marketing: gate 2a keeps a status-only client's texts off).
+test("every send step of the appointment templates has the appointment class, and the review request's have none", () => {
+  for (const p of packs) {
+    for (const key of ["appointment_reminders", "no_show_rebook"]) {
+      const steps = sendSteps(p.workflows![key]!.definition);
+      expect(steps.length, `${p.key}/${key}`).toBeGreaterThan(0);
+      for (const node of steps) expect(node.type === "action" && node.content_class, `${p.key}/${key}/${node.id}`).toBe("appointment");
+    }
+    const review = sendSteps(p.workflows!.review_request!.definition);
+    expect(review, p.key).toHaveLength(2);
+    for (const node of review) expect(node, `${p.key}/review_request/${node.id}`).toMatchObject({ purpose: "marketing" });
+    for (const node of review) expect(node, `${p.key}/review_request/${node.id}`).not.toHaveProperty("content_class");
+  }
+});
+
+const strict = (key: string) => {
+  const parsed = parseDefinition(pack("hvac").workflows![key]!.definition, "strict");
+  if (!parsed.ok) throw new Error(`${key} does not parse`);
+  return parsed.def;
+};
+const shape = (key: string) => walkNodes(strict(key)).map(({ node, depth }) => `${depth}:${node.type === "action" ? node.kind : node.type}`);
+
+test("appointment reminders: a confirmation, a reminder a day before, a call task without a reply, a reminder 2 hours before", () => {
+  expect(pack("hvac").workflows!.appointment_reminders!.name).toBe("Appointment reminders");
+  const def = strict("appointment_reminders");
+  expect(def.triggers.map((t) => [t.kind, t.params])).toEqual([["appointment.booked", {}]]);
+  expect(def.settings.subject).toBe("appointment");
+  expect(def.goals).toEqual([{ on: "appointment.cancelled", then: { exit: true } }]);
+  expect(shape("appointment_reminders")).toEqual(["0:send_email", "0:wait", "0:send_email", "0:wait", "1:create_task", "0:wait", "0:send_email"]);
+  const [confirm, day, , reply, hours] = def.nodes;
+  expect(confirm).toMatchObject({ purpose: "transactional", params: { body: expect.stringContaining("{{appointment.when}}") } });
+  expect(day).toMatchObject({ wait: { kind: "record", field: "appointment.starts_at", offset_minutes: -1440 }, if_passed: "skip" });
+  expect(reply).toMatchObject({ wait: { kind: "event", event: "message.replied", timeout_minutes: 1200, on_timeout: [{ kind: "create_task", params: { title: "Call {{contact.first_name}} to confirm" } }] } });
+  expect(hours).toMatchObject({ wait: { kind: "record", field: "appointment.starts_at", offset_minutes: -120 } });
+});
+
+test("no-show rebook: an email with the booking link after an hour, another after 2 days, then a call task", () => {
+  expect(pack("hvac").workflows!.no_show_rebook!.name).toBe("No-show rebook");
+  const def = strict("no_show_rebook");
+  expect(def.triggers.map((t) => [t.kind, t.params])).toEqual([["appointment.no_show", {}]]);
+  expect(def.settings.subject).toBe("appointment");
+  expect(shape("no_show_rebook")).toEqual(["0:wait", "0:send_email", "0:wait", "0:send_email", "0:create_task"]);
+  const [hour, email, days, , task] = def.nodes;
+  expect(hour).toMatchObject({ wait: { kind: "duration", minutes: 60 } });
+  expect(email).toMatchObject({ params: { body: expect.stringContaining("{{business.booking_link}}") } });
+  expect(days).toMatchObject({ wait: { kind: "duration", minutes: 2880 } });
+  expect(task).toMatchObject({ params: { title: "Call to rebook" } });
+});
+
+test("review request: a day after a deal is won, the review link; a reminder 3 days later; a click or a review ends it", () => {
+  expect(pack("hvac").workflows!.review_request!.name).toBe("Review request");
+  const def = strict("review_request");
+  expect(def.triggers.map((t) => [t.kind, t.params])).toEqual([["opportunity.stage_entered", { stage_kind: "won" }]]);
+  expect(def.settings.subject).toBe("opportunity");
+  expect(def.goals).toEqual([{ on: "link.clicked", then: { exit: true } }, { on: "review.received", then: { exit: true } }]);
+  expect(shape("review_request")).toEqual(["0:wait", "0:send_email", "0:wait", "0:send_email"]);
+  const [day, email, days, again] = def.nodes;
+  expect(day).toMatchObject({ wait: { kind: "duration", minutes: 1440 } });
+  expect(days).toMatchObject({ wait: { kind: "duration", minutes: 4320 } });
+  for (const node of [email, again]) expect(node).toMatchObject({ params: { body: expect.stringContaining("{{review.link}}") } });
+});
+
+test("daily summary: every day at 7:00, one summary to the owners and admins that skips a day with nothing", () => {
+  expect(pack("hvac").workflows!.daily_digest!.name).toBe("Daily summary");
+  const def = strict("daily_digest");
+  expect(def.triggers.map((t) => [t.kind, t.params])).toEqual([["schedule", { daily_at: "07:00" }]]);
+  expect(def.settings.subject).toBe("client");
+  expect(def.nodes).toMatchObject([{ type: "action", kind: "digest.send", params: { to: "owners_and_admins", skip_if_empty: true } }]);
 });
 
 test("speed to lead: a new lead gets a deal, a tag, a reply, a nudge after 15 minutes without a reply, then a task", () => {
@@ -842,9 +916,10 @@ test("no pack's never list asks the AI to take card numbers", () => {
 
 // EN64: a published pack version never changes (seed:packs refuses an edit, and staging holds version 1). Task 17's templates, never lines
 // and web_lead tag are version 2 of every pack; version 1 is as it was before (git history at a7a3360, and any database that holds it).
-test("every pack carries Task 17's content as version 2, and every pack has the web_lead tag Speed to lead adds", () => {
+// Task 23's templates are version 3 of every pack (version 2 as it was at 5b60c12).
+test("every pack carries Task 23's templates as version 3, and every pack has the web_lead tag Speed to lead adds", () => {
   for (const p of packs) {
-    expect(p.version, p.key).toBe(2);
+    expect(p.version, p.key).toBe(3);
     expect(p.tags, p.key).toContain("web_lead");
   }
 });

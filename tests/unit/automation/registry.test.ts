@@ -21,6 +21,8 @@ const CORE_ACTIONS = {
   "workflow.start": "Add to another workflow",
   "workflow.remove": "Remove from a workflow",
   calc: "Calculate a value",
+  // Task 23
+  "digest.send": "Send the daily summary",
 };
 const CORE_TRIGGERS = {
   "contact.created": "Contact created",
@@ -87,8 +89,8 @@ test("records change only our own data (internal delivery) and every spec names 
   for (const spec of ACTIONS) {
     expect(CONNECTOR_KEYS).toContain(spec.connector);
     expect(["Messages", "Records", "Payments", "Calendar", "AI", "Hand-off"]).toContain(spec.group);
-    // the staff email of "Notify the team" is never sent twice either
-    if (!spec.sends && spec.connector === "core") expect(spec.delivery).toBe(spec.kind === "internal_notice" ? "at_most_once" : "internal");
+    // the staff email of "Notify the team" and of the daily summary (Task 23) is never sent twice either
+    if (!spec.sends && spec.connector === "core") expect(spec.delivery).toBe(spec.kind === "internal_notice" || spec.kind === "digest.send" ? "at_most_once" : "internal");
   }
   // an outbound webhook goes again with its same webhook-id, so the receiver can drop a repeat
   expect(actionSpec("webhook.send")).toMatchObject({ connector: "webhooks", group: "Hand-off", delivery: "same_id_resend", defaultOnFail: "stop" });
@@ -151,6 +153,7 @@ const ACTION_SAMPLES: [string, unknown][] = [
   ["internal_notice", { to: "owners_and_admins" }],
   ["calendar.create_event", {}],
   ["internal_notice", { to: { user_id: USER } }],
+  ["digest.send", { to: "owners_and_admins", skip_if_empty: true }],
   ["create_task", { title: "Call", due_in_hours: 1 }],
   ["create_task", { title: "Call" }],
   ["add_stage_checklist", {}],
@@ -185,6 +188,7 @@ describe("core action params", () => {
     ["send_email", { subject: "Hi", body: "Hello there" }, { subject: "Hi" }],
     ["send_sms", { body: "Hello there" }, { body: "" }],
     ["internal_notice", { to: "owners_and_admins" }, { to: "everyone" }],
+    ["digest.send", { to: "owners_and_admins", skip_if_empty: false }, { to: { user_id: USER }, skip_if_empty: true }],
     ["create_task", { title: "Call", due_in_hours: 1 }, { title: "Call", due_in_hours: -1 }],
     ["add_stage_checklist", {}, { stage: "won" }],
     ["add_note", { text: "Called, no answer" }, { text: " " }],

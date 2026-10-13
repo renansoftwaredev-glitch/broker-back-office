@@ -9,7 +9,8 @@ import { TOOL_WORDS } from "@/lib/funding/claims";
 import { loadAllPacks } from "@/lib/packs/load";
 
 // The template gallery (engine Task 80): every pack's templates, one entry per key, read in sentences, for any client to add later.
-// Today's templates are packs/shared/workflows.json (speed_to_lead, in every base) and the AI agency overlay's two checklists.
+// Today's templates are packs/shared/workflows.json (speed_to_lead, and Task 23's appointment reminders, no-show rebook, review request and
+// daily summary, in every base) and the AI agency overlay's two checklists.
 
 // The packs as the packs table holds them: key, name and the whole (merged) definition.
 const filePacks = (): GalleryPack[] => loadAllPacks().map((pack) => ({ key: pack.key, name: pack.name, definition: pack }));
@@ -50,6 +51,10 @@ test("a shared template appears once, under For every business", () => {
   expect(speed[0]!.needs).toEqual(["webhooks", "email_provider"]);
   // For every business comes first, then the packs by name; inside a category, by name
   expect(gallery.map((t) => [t.category, t.name])).toEqual([
+    [EVERY_BUSINESS, "Appointment reminders"],
+    [EVERY_BUSINESS, "Daily summary"],
+    [EVERY_BUSINESS, "No-show rebook"],
+    [EVERY_BUSINESS, "Review request"],
     [EVERY_BUSINESS, "Speed to lead"],
     ["AI agency", "Onboarding stage checklists"],
     ["AI agency", "Sales stage checklists"],
@@ -251,7 +256,7 @@ test("the funding and credit repair templates show only for clients on that pack
   expect(keys("credit-repair")).toContain("dispute_check");
   expect(keys("credit-repair")).not.toContain("funding_status_check");
   for (const other of ["hvac", "ai-agency", null]) {
-    expect(keys(other)).toEqual(["speed_to_lead", "agency_onboarding_checklists", "agency_sales_checklists"]);
+    expect(keys(other)).toEqual(["appointment_reminders", "daily_digest", "no_show_rebook", "review_request", "speed_to_lead", "agency_onboarding_checklists", "agency_sales_checklists"]);
   }
   expect(galleryFor(packs, "funding").find((t) => t.key === "funding_status_check")?.category).toBe("Funding brokerage");
 });
@@ -339,6 +344,6 @@ test("the gallery's address holds a name search and a category only", () => {
   expect(filterGallery(gallery, { category: "AI agency" }).map((t) => t.name)).toEqual(["Onboarding stage checklists", "Sales stage checklists"]);
   expect(filterGallery(gallery, { q: "sales", category: "AI agency" }).map((t) => t.name)).toEqual(["Sales stage checklists"]);
   // a search reads template names only: a word of a step's text finds nothing
-  expect(filterGallery(gallery, { q: "request" })).toEqual([]);
-  expect(filterGallery(gallery, {})).toHaveLength(3);
+  expect(filterGallery(gallery, { q: "shortly" })).toEqual([]);
+  expect(filterGallery(gallery, {})).toHaveLength(7);
 });

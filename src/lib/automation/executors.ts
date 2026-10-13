@@ -7,7 +7,10 @@ import { emailSenderFor } from "@/lib/connectors/email";
 import { googleCalendar } from "@/lib/connectors/google/calendar";
 import { sendWebhook } from "@/lib/connectors/webhooks/send";
 import type { Json } from "@/lib/database.types";
+import { formatCount } from "@/lib/format";
 import { stripSensitive } from "@/lib/funding/sensitive";
+import { formatMoney } from "@/lib/money";
+import { localDate } from "@/lib/time";
 import { appointmentOpen, loadAppointment } from "./conditions";
 import type { WorkflowNode } from "./definition";
 import { DbError, ProviderError } from "./errors";
@@ -18,8 +21,9 @@ export type ActionNode = Extract<WorkflowNode, { type: "action" }>;
 
 // What engine_begin was given and answered for the step: `send`, the email it recorded (a staff notice's, or null), and `to`, the
 // addresses it checked. `connection`: the connection that email goes through (a failure marks it). The executor sets `sent` the moment
-// something has left: an at-most-once step is never repeated after that (carry 2), so any failure that follows is "unknown".
-export type ExecutorStep = { send: Json | null; to: Json | null; sent: boolean; connection?: string };
+// something has left: an at-most-once step is never repeated after that (carry 2), so any failure that follows is "unknown". `note`: why
+// the step's email was left out (a code with words in REASON_TEXT, Task 23), for the run log of a step done with nothing sent.
+export type ExecutorStep = { send: Json | null; to: Json | null; sent: boolean; connection?: string; note?: string };
 
 // `code`: a done step's note for the run log (a code with words in REASON_TEXT), such as ALREADY_IN_CALENDAR.
 // `node.params` are the action's parsed params. `key` is the step key, `${run.id}:${node.id}:${run.visit_no}`: the same on every attempt of
@@ -35,6 +39,13 @@ export type Executor = (
 
 type NoticeTo = "owners_and_admins" | { user_id: string };
 const noticeTo = (node: ActionNode) => (node.params as { to: NoticeTo }).to;
+
+// The owners and admins of the client's agency (engine_owners_and_admins: none for a client in Deleted).
+async function ownersAndAdmins(ctx: StepContext): Promise<string[]> {
+  const { data, error } = await ctx.db.rpc("engine_owners_and_admins", {});
+  if (error) throw new DbError("read the owners and admins", error.code);
+  return (data as string[] | null) ?? [];
+}
 
 async function workflowName(ctx: StepContext): Promise<string> {
   const { data, error } = await ctx.db.select("workflows", "name").eq("id", ctx.run.workflow_id).maybeSingle();
@@ -52,17 +63,12 @@ function noticePath({ run }: StepContext): string {
 
 // The notice's email for engine_begin (purpose internal: no consent gate, no quiet hours, no send lock; members who reach the client
 // only, at the addresses engine_begin reads): to the agency's owners and admins, or to one member, through the client's own email
-// sender. No sender: no email, the task alone. `code`: the step fails before anything begins.
-export type Prepared = { send: null } | { send: Json; provider: string; connection: string } | { code: string };
+// sender. No sender: no email, the task alone. `code`: the step fails before anything begins. `note`: why there is no email (Task 23).
+export type Prepared = { send: null; note?: string } | { send: Json; provider: string; connection: string } | { code: string };
 async function noticeEmail(ctx: StepContext, node: ActionNode): Promise<Prepared> {
   if (!(ctx.providers.email ?? emailSenderFor(ctx.db, ctx.client.settings))) return { send: null };
   const to = noticeTo(node);
-  let users: string[];
-  if (to === "owners_and_admins") {
-    const { data, error } = await ctx.db.rpc("engine_owners_and_admins", {});
-    if (error) throw new DbError("read the owners and admins", error.code);
-    users = (data as string[] | null) ?? [];
-  } else users = [to.user_id];
+  const users = to === "owners_and_admins" ? await ownersAndAdmins(ctx) : [to.user_id];
   if (users.length === 0) return { send: null };
   const name = await workflowName(ctx);
   let link: string;
@@ -102,10 +108,16 @@ const internalNotice: Executor = async (ctx, node, key, step) => {
     { onConflict: "client_id,engine_key", ignoreDuplicates: true },
   );
   if (error) throw new DbError("make the notice's task", error.code);
+  return sendToTeam(ctx, step);
+};
+
+// One email per address engine_begin checked, through the client's own sender; `sent` once the first is accepted (carry 2). With no email
+// prepared: done, with the reason it was left out when there is one.
+async function sendToTeam(ctx: StepContext, step: ExecutorStep): ReturnType<Executor> {
   const email = step.send as { subject?: unknown; body?: unknown } | null;
   const sender = ctx.providers.email ?? emailSenderFor(ctx.db, ctx.client.settings);
   const addresses = Array.isArray(step.to) ? step.to.filter((address): address is string => typeof address === "string") : [];
-  if (!email || !sender) return { status: "done" };
+  if (!email || !sender) return { status: "done", ...(step.note && { code: step.note }) };
   let first: string | undefined;
   for (const address of addresses) {
     const { providerId } = await sender.send({ clientId: ctx.run.client_id, to: address, subject: String(email.subject ?? ""), body: String(email.body ?? "") });
@@ -113,7 +125,39 @@ const internalNotice: Executor = async (ctx, node, key, step) => {
     step.sent = true;
   }
   return { status: "done", ...(first && { providerRef: first }) };
-};
+}
+
+// ---------------------------------------------------------------- "Send the daily summary" (Task 23)
+
+export type Digest = { new_leads: number; deals_won: number; won_cents: number; tasks_due: number; tasks_overdue: number; collected_cents: number };
+const count = (n: number, one: string, many: string) => `${formatCount(n)} ${n === 1 ? one : many}`;
+
+/** The summary's one fixed sentence (mode A): client_daily_digest's numbers and nothing else. */
+export const digestSentence = (d: Digest): string =>
+  `Yesterday: ${count(d.new_leads, "new lead", "new leads")}, ${count(d.deals_won, "deal", "deals")} won (${formatMoney(d.won_cents)}). ` +
+  `Today: ${count(d.tasks_due, "task", "tasks")} due, ${formatCount(d.tasks_overdue)} overdue.`;
+const nothing = (d: Digest) => d.new_leads + d.deals_won + d.won_cents + d.tasks_due + d.tasks_overdue + d.collected_cents === 0;
+
+// The summary's email for engine_begin, as a staff notice's (purpose internal: no consent gate, no quiet hours, never held by the sending
+// hours): to the owners and admins, through the client's own sender, about the client's local day. Nothing is sent with no sender
+// (NO_EMAIL_SENDER) or, when the step skips those, on a day with nothing to report (DIGEST_EMPTY); a client in Deleted has no numbers.
+async function digestEmail(ctx: StepContext, node: ActionNode): Promise<Prepared> {
+  if (!(ctx.providers.email ?? emailSenderFor(ctx.db, ctx.client.settings))) return { send: null, note: "NO_EMAIL_SENDER" };
+  const { data, error } = await ctx.db.rpc("client_daily_digest", { p_day: localDate(new Date(ctx.now), ctx.client.timezone) });
+  if (error) throw new DbError("read the daily summary", error.code);
+  const digest = (data as Digest[] | null)?.[0];
+  if (!digest) return { send: null };
+  if ((node.params as { skip_if_empty: boolean }).skip_if_empty && nothing(digest)) return { send: null, note: "DIGEST_EMPTY" };
+  const users = await ownersAndAdmins(ctx);
+  if (users.length === 0) return { send: null };
+  return {
+    provider: ctx.client.settings?.email_provider ?? "email",
+    connection: connectionProviders(["email_provider"], ctx.client.settings)[0]!,
+    send: { channel: "email", purpose: "internal", to_user_ids: users, subject: `Daily summary for ${ctx.client.name}`, body: digestSentence(digest) },
+  };
+}
+
+const digestSend: Executor = async (ctx, _node, _key, step) => sendToTeam(ctx, step);
 
 // ---------------------------------------------------------------- "Create a calendar event" (Task 22)
 
@@ -150,11 +194,13 @@ export const EXECUTORS: Record<string, Executor> = {
   "webhook.send": sendWebhook, // Task 12
   internal_notice: internalNotice, // Task 21
   "calendar.create_event": createEvent, // Task 22
+  "digest.send": digestSend, // Task 23
 };
 
-// The email an outside step gives engine_begin, by action kind (a staff notice's).
+// The email an outside step gives engine_begin, by action kind (a staff notice's, the daily summary's).
 export const EXECUTOR_SENDS: Record<string, (ctx: StepContext, node: ActionNode) => Promise<Prepared>> = {
   internal_notice: noticeEmail,
+  "digest.send": digestEmail,
 };
 
 export const executorFor = (kind: string): Executor | undefined => (Object.hasOwn(EXECUTORS, kind) ? EXECUTORS[kind] : undefined);
