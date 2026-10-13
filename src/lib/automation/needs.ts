@@ -19,7 +19,6 @@ export type NeedsStatus = {
   a2p: string;
   payments: boolean;
   calendar: boolean;
-  esign: boolean;
   connected: Set<string>;
   gaps: string[];
   // a funding or credit-repair client (isStatusOnly): texts through GoHighLevel only, and only status, document, stip and appointment texts
@@ -119,7 +118,6 @@ export function workflowNeeds(def: Def, status: NeedsStatus): string[] {
   }
   if (needs.has("payment_provider") && !status.payments) out.push("Connect a payment provider");
   if (needs.has("calendar_provider") && !status.calendar) out.push("Connect a calendar");
-  if (needs.has("esign_provider") && !status.esign) out.push("Connect an e-signature tool");
   for (const key of CONNECTOR_KEYS) if (key !== "core" && needs.has(key) && !status.connected.has(key)) out.push(CONNECTOR_WORDS[key]);
   for (const gap of status.gaps) out.push(GAP_WORDS[gap] ?? `Fill in the ${PLACEHOLDERS[gap]?.label.toLowerCase() ?? gap} for this client`);
   return out;
@@ -140,7 +138,7 @@ const EMAIL_CONNECTIONS: Record<string, string> = { gmail: "google", microsoft: 
 const NOT_CONNECTIONS = new Set<string>(["core", "webhooks"]);
 
 // The connection providers a version needs (workflow_publish's p_needs; Task 16 flags an invalid one), from the workflow's needs and
-// the client's sending settings. Payments, calendars and e-signatures are added by the tasks that build them.
+// the client's sending settings. Payments and calendars are added by the tasks that build them (documents are signed in the app, Task 84b).
 export function connectionProviders(needs: Needs[], settings: Sending): string[] {
   const providers = new Set<string>();
   for (const need of needs) {

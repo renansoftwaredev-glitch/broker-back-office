@@ -4,7 +4,8 @@
 // a step, and no step function stays open across a provider call. A round that claims, starts and polls nothing ends the tick.
 // Not "server-only": the route and the integration tests import it. Service-role access is through scopedDb, one per run's or polled
 // connection's client, except the cross-client claim functions (ruling 53: engine_match_round, engine_fire_schedules, engine_claim_polls,
-// engine_claim) and the read of the run's client's own row by its id (tests/unit/admin-client-guard.test.ts pins this list).
+// engine_claim, engine_due_alerts, signing_due_reminders) and the read of the run's client's own row by its id
+// (tests/unit/admin-client-guard.test.ts pins this list).
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Tables } from "@/lib/database.types";
 import type { CalendarProvider } from "@/lib/connectors/calendar";
@@ -16,6 +17,7 @@ import { parseDefinition, type WorkflowDefinition } from "./definition";
 import { classify, DbError } from "./errors";
 import { appUrl } from "@/lib/app-url";
 import { emailSenderFor } from "@/lib/connectors/email";
+import { remindSigner } from "@/lib/signing/mail";
 import { type SafePost, safePost } from "./net";
 import { POLL_BATCH, POLL_MIN_BUDGET_MS, pollSpec } from "./polls";
 import { publishErrors, RUN_CHECKS } from "./publish-check";
@@ -27,11 +29,12 @@ export const ENGINE_BUDGET_MS = 35_000;
 export const KICK_BUDGET_MS = 8_000;
 export const CLAIM_BATCH = 25;
 export const EVENT_BATCH = 50;
+export const REMINDER_BATCH = 20; // signing reminders claimed per tick [A]
 
 // The senders. Each connector task defines the interface it first needs: EmailSender lives in src/lib/connectors/email.ts (Task 21),
 // SmsSender in src/lib/connectors/sms.ts (Task 27). A sender given here (tests) replaces the client's own.
 export type { SmsSender } from "@/lib/connectors/sms";
-// Calendar given here (tests) replaces the client's own (Google Calendar, Task 22); payments and esign join with Tasks 24 and 52
+// Calendar given here (tests) replaces the client's own (Google Calendar, Task 22); payments join with Task 24
 export type Providers = { email?: EmailSender; sms?: SmsSender; calendar?: CalendarProvider };
 
 export type EngineDeps = {
@@ -177,8 +180,33 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
     // goes on too (speed to lead, CW-2.2). A poll may have queued events: one more round matches them.
     if (claimed.length === 0 && matched.length === 0 && fired.length === 0 && polled.length === 0 && read < EVENT_BATCH) break;
   }
+  if (Date.now() < deadline) await reminders();
   if (alertEmails) await alerts(alertEmails);
   return totals;
+
+  // Documents & Contracts (Task 84b): the signing reminders due, claimed once each across clients (signing_due_reminders sets their time
+  // first, so each due slot is used at most once, even when the email does not go), then each sent through its client's own scoped client:
+  // a reminder, or the request email again when it was held. A client in the demo agency sends nothing. One reminder never fails the tick;
+  // logs are codes and ids, never the address, the name or the link.
+  async function reminders() {
+    let due: { client_id: number; signer_id: number }[];
+    try {
+      due = await rows(admin.rpc("signing_due_reminders", { p_limit: REMINDER_BATCH }), "claim the signing reminders");
+    } catch (error) {
+      return log.error("engine: signing reminders could not be claimed", { code: failureCode(error) });
+    }
+    for (const row of due) {
+      const db = scopedDb(admin, row.client_id);
+      try {
+        const client = await once(clients, row.client_id, () => readClient(admin, db, row.client_id));
+        if (client.demo) continue;
+        const mail = await remindSigner(db, row.signer_id, { id: row.client_id, name: client.name, timezone: client.timezone }, providers.email);
+        if (!mail.sent) log.error("engine: a signing reminder did not go", { code: mail.code, clientId: row.client_id, signerId: row.signer_id });
+      } catch (error) {
+        log.error("engine: a signing reminder failed", { code: failureCode(error), clientId: row.client_id, signerId: row.signer_id });
+      }
+    }
+  }
 
   // The daily "Workflow failing" alert (Task 21, spec section 9): one email a day [A] per workflow with a problem to the agency's owners
   // and admins, through the email sender of the client the agency chose (agencies.alert_client_id). It names the workflow and the client

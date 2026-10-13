@@ -772,11 +772,11 @@ test("every pack's templates pass the strict schema and publish checks", () => {
 // Task 83 adds the missed-call template.
 const SHARED_KEYS = ["speed_to_lead", "appointment_reminders", "no_show_rebook", "review_request", "daily_digest", "missed_call_text_back"];
 
-test("every base pack inherits the shared templates; ai-agency adds its two checklist workflows and the A2P status step", () => {
+test("every base pack inherits the shared templates; ai-agency adds its two checklist workflows, the A2P status step and the contract step", () => {
   const shared = JSON.parse(readFileSync(join("packs", "shared", "workflows.json"), "utf8")) as Record<string, unknown>;
   expect(Object.keys(shared)).toEqual(SHARED_KEYS);
   for (const p of packs) expect(Object.keys(p.workflows ?? {}), p.key).toEqual(expect.arrayContaining(Object.keys(shared)));
-  expect(Object.keys(pack("ai-agency").workflows!).sort()).toEqual([...SHARED_KEYS, "agency_a2p_status", "agency_onboarding_checklists", "agency_sales_checklists"].sort());
+  expect(Object.keys(pack("ai-agency").workflows!).sort()).toEqual([...SHARED_KEYS, "agency_a2p_status", "agency_contract_signed", "agency_onboarding_checklists", "agency_sales_checklists"].sort());
   for (const p of packs.filter((x) => x.key !== "ai-agency")) expect(Object.keys(p.workflows!), p.key).toEqual(SHARED_KEYS);
 });
 
@@ -945,6 +945,22 @@ test("the agency's A2P step writes the onboarding deal's A2P field and adds a ta
   expect(field.options).toEqual(Object.values(A2P_STATUS_LABELS));
 });
 
+// Task 84b (I30): when the client signs the agency's contract, the deal moves from Contract out to Won in Sales. Installed switched off, as
+// every template (Task 17): the agency turns it on.
+test("agency_contract_signed moves to sales/won and installs Off", () => {
+  const t = pack("ai-agency").workflows!.agency_contract_signed!;
+  expect(t.name).toBe("Contract signed: deal won");
+  expect(t).not.toHaveProperty("enabled");
+  const parsed = parseDefinition(t.definition, "strict");
+  if (!parsed.ok) throw new Error("agency_contract_signed does not parse");
+  expect(publishErrors(parsed.def)).toEqual([]);
+  expect(parsed.def.triggers.map((x) => [x.kind, x.params])).toEqual([["document.signed", {}]]);
+  expect(parsed.def.settings.subject).toBe("opportunity");
+  expect(parsed.def.nodes).toMatchObject([{ type: "action", kind: "move_stage", params: { pipeline_key: "sales", stage_key: "won" } }]);
+  const sales = pack("ai-agency").pipelines.find((p) => p.key === "sales")!;
+  expect(sales.stages.map((s) => s.key)).toEqual(expect.arrayContaining(["contract_out", "won"]));
+});
+
 // Carry 3 (FR80, F rules 11–12, EN42): a template's customer copy names no AI or tool and promises nothing, a status-only client gets no
 // marketing text from one, and every value comes from the offered list (publishErrors above refuses {{owner.name}}).
 test("template copy passes the status-only copy check, and no template sends a status-only client a marketing text", () => {
@@ -998,7 +1014,7 @@ test("speed to lead needs a webhook, a text sender and an email sender; installe
     expect(connectionProviders(neededConnectors(parsed.def), null), p.key).toEqual(["google", "twilio"]);
   }
   expect(pack("hvac").workflows!.speed_to_lead!.needs).toEqual(["webhooks", "sms_provider", "email_provider"]);
-  for (const key of ["agency_sales_checklists", "agency_onboarding_checklists", "agency_a2p_status"]) expect(pack("ai-agency").workflows![key]!.needs, key).toEqual([]);
+  for (const key of ["agency_sales_checklists", "agency_onboarding_checklists", "agency_a2p_status", "agency_contract_signed"]) expect(pack("ai-agency").workflows![key]!.needs, key).toEqual([]);
 });
 
 // Task 30 (spec section 7): every text in a shared template fails closed into email. Each carries an email fallback with a subject and a

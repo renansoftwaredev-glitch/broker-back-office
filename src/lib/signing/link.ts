@@ -18,9 +18,14 @@ export const signingLinkPath = (token: string): string => `/s/${token}`;
  */
 export async function issueSigningLink(db: ScopedDb, signerId: number, expiresAt: string): Promise<string> {
   const { token, hash } = newLinkToken();
+  await issueSigningHash(db, signerId, hash, expiresAt);
+  return token;
+}
+
+/** Makes `hash` the signer's one working link (the earlier one stops working). The tick calls it only once the email may go (Task 84b). */
+export async function issueSigningHash(db: ScopedDb, signerId: number, hash: string, expiresAt: string): Promise<void> {
   const { error } = await db.rpc("signing_issue_token", { p_signer_id: signerId, p_token_hash: hash, p_expires_at: expiresAt });
   if (error) throw failure("issue a signing link", error.code);
-  return token;
 }
 
 const OPEN = ["sent", "viewed", "consented"];

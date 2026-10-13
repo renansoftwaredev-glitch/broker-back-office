@@ -4,8 +4,8 @@
 // (authorization_text.*, authorization.*), the tradeline removal trigger (tradeline.*, tradeline_report.*), the incident register's trigger
 // (security_incident.*, read by owners only), lender_set_status (lender.*) and the money audit trigger on fees, commissions, commission
 // events, commission rules and the default client fee (money.*), client_plan_set, client_internal_set and the launch backfill (plan.*), the
-// engine's workflow and run functions (workflow.*, runs.*), its webhook endpoints (webhook.*), its connections (connection.*) and its
-// settings tables (closed days, sending rules). A code without a label (a later feature's) shows as the code itself.
+// engine's workflow and run functions (workflow.*, runs.*), its webhook endpoints (webhook.*), its connections (connection.*), its
+// settings tables (closed days, sending rules) and Documents & Contracts (signing.*). A code without a label (a later feature's) shows as the code itself.
 const SETTINGS = {
   field_definitions: "a custom field",
   pipelines: "a pipeline",
@@ -53,6 +53,11 @@ export const AUDIT_LABELS: Record<string, string> = {
   "money.client_fee_defaults.insert": "Set the default client fee",
   "money.client_fee_defaults.update": "Changed the default client fee",
   "money.client_fee_defaults.delete": "Removed the default client fee",
+  // Documents & Contracts (engine Tasks 84a and 84b): ids only
+  "signing.sent": "Sent a document for signature",
+  "signing.signed": "Document signed",
+  "signing.link_renewed": "Sent a signing link again",
+  "signing.tamper_detected": "Signed file failed its check",
   // the automation engine's workflow and run functions (engine Task 4)
   "workflow.published": "Published a workflow",
   "workflow.enabled": "Turned a workflow on",

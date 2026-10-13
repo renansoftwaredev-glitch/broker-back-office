@@ -46,6 +46,10 @@ const CORE_TRIGGERS = {
   // Task 30
   "message.replied": "Reply received",
   "call.missed": "Missed call",
+  // Task 84b
+  "document.sent": "Document sent for signature",
+  "document.viewed": "Document opened",
+  "document.signed": "Document signed",
 };
 // Task 11: webhooks in
 const WEBHOOK_TRIGGERS = {
@@ -424,6 +428,9 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
   ["a2p.status_changed", {}],
   ["message.replied", {}],
   ["call.missed", {}],
+  ["document.sent", {}],
+  ["document.viewed", {}],
+  ["document.signed", {}],
 ];
 
 describe("params are never changed", () => {

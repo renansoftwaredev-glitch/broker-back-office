@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
+import { ACTIONS, TRIGGERS } from "@/lib/automation/catalog";
 import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "@/lib/automation/definition";
 import { connectionProviders, EMAIL_SENDERS_BUILT, emailReady, emailSenderWait, neededConnectors, type NeedsStatus, placeholderGaps, senderName, workflowNeeds } from "@/lib/automation/needs";
 import type { PlaceholderContext } from "@/lib/automation/placeholders";
@@ -17,7 +19,7 @@ const task: WorkflowNode = { id: "n_task0001", type: "action", kind: "create_tas
 const hook: WorkflowNode = { id: "n_hook0001", type: "action", kind: "webhook.send", params: { endpoint_id: 4, fields: [] } };
 
 const gmail = { email_provider: "gmail", sms_provider: "twilio" };
-const ready: NeedsStatus = { email: true, sms: true, sending: gmail, a2p: "approved", payments: true, calendar: true, esign: true, connected: new Set(["webhooks"]), gaps: [] };
+const ready: NeedsStatus = { email: true, sms: true, sending: gmail, a2p: "approved", payments: true, calendar: true, connected: new Set(["webhooks"]), gaps: [] };
 const ctx: PlaceholderContext = {
   client: { name: "Acme Heating", timezone: "America/Chicago", booking_url: null, review_url: "https://g.page/acme" },
   location: { phone: null, address: "1 Main St" },
@@ -114,7 +116,15 @@ test("the providers an installed template's version records are the ones apply_p
   expect(connectionProviders(["sms_provider", "email_provider"], null)).toEqual(["google", "twilio"]);
   expect(connectionProviders(["webhooks", "email_provider"], { email_provider: "microsoft", sms_provider: "telnyx" })).toEqual(["microsoft"]);
   expect(connectionProviders(["sms_provider", "email_provider"], { email_provider: "microsoft", sms_provider: "telnyx" })).toEqual(["microsoft", "telnyx"]);
-  expect(connectionProviders(["payment_provider", "calendar_provider", "esign_provider", "core"], null)).toEqual([]);
+  expect(connectionProviders(["payment_provider", "calendar_provider", "core"], null)).toEqual([]);
+});
+
+// Task 84b (I16, EN150): documents are signed in the app itself, so nothing needs an outside e-sign provider
+test("no workflow needs an e-sign provider", () => {
+  expect(ACTIONS.filter((spec) => (spec.needs as string | undefined) === "esign_provider")).toEqual([]);
+  for (const kind of ["document.sent", "document.viewed", "document.signed"]) expect(TRIGGERS.find((spec) => spec.kind === kind)?.connector, kind).toBe("core");
+  expect(readFileSync("src/lib/automation/registry.ts", "utf8")).not.toMatch(/esign/);
+  expect(readFileSync("src/lib/automation/needs.ts", "utf8")).not.toMatch(/esign/);
 });
 
 test("the tracked review link (Task 21) needs the client's review link", () => {

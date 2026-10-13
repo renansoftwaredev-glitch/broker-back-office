@@ -20,8 +20,15 @@ const failure = (what: string, code: string | undefined) => Object.assign(new Er
 export async function readSealed(db: ScopedDb, admin: SupabaseClient<Database>, docId: number, actor: string | null): Promise<Uint8Array> {
   const { data, error } = await db.rpc("signing_document_key", { p_document_id: docId, p_actor: actor as string });
   if (error) throw failure("read a contract's key", error.code);
-  const key = (data as { storage_path: string; wrapped_key: string; kek_version: string }[] | null)?.[0];
+  const key = (data as SealedKey[] | null)?.[0];
   if (!key) throw failure("read a contract's key", "SG002");
+  return openSealed(admin, key, docId);
+}
+
+type SealedKey = { storage_path: string; wrapped_key: string; kek_version: string };
+
+/** A contract's plain bytes from the key a check already gave out (signing_document_key, or vault_open for the staff download, Task 84b). */
+export async function openSealed(admin: SupabaseClient<Database>, key: SealedKey, docId: number): Promise<Uint8Array> {
   const clientId = Number(key.storage_path.split("/")[0]);
   checkPath(clientId, key.storage_path);
   const { data: blob, error: downloadError } = await admin.storage.from("vault").download(key.storage_path);

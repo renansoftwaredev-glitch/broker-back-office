@@ -36,6 +36,9 @@ const ALLOWED = [
   "src/app/(public)/s/**",
   "src/lib/signing/**",
   "src/lib/actions/signing.ts",
+  // Task 84b (Ruling EN149): the staff download of a signed copy. vault_open, with the member's own session, checks the vault power, a
+  // fresh MFA and the reason and logs the open first; only then is the sealed file fetched from Storage with the service role
+  "src/app/(app)/clients/*/documents/*/signed/route.ts", // [clientId] and [requestId] read as glob classes, so *
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 
@@ -148,6 +151,7 @@ const ENGINE_DIRECT_CALLS = [
   "src/lib/automation/run.ts: rpc engine_due_alerts", // the daily alert's workflows across clients (Task 21)
   "src/lib/automation/run.ts: rpc engine_fire_schedules",
   "src/lib/automation/run.ts: rpc engine_match_round",
+  "src/lib/automation/run.ts: rpc signing_due_reminders", // the signing reminders due across clients (Task 84b; claimed once each)
 ];
 const HANDED_TO = new Set(["scopedDb", "readClient"]);
 

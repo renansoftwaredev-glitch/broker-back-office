@@ -411,7 +411,7 @@ describe("workflows", () => {
   });
 
   test("every Speed to lead run belongs to a lead delivered to the client's lead webhook, so the Workflows list asks for no webhook (EN91)", () => {
-    const status = (webhook: boolean): NeedsStatus => ({ email: false, sms: false, sending: null, a2p: "not_started", payments: false, calendar: false, esign: false, connected: new Set(webhook ? ["webhooks"] : []), gaps: [] });
+    const status = (webhook: boolean): NeedsStatus => ({ email: false, sms: false, sending: null, a2p: "not_started", payments: false, calendar: false, connected: new Set(webhook ? ["webhooks"] : []), gaps: [] });
     const asksForWebhook = (def: WorkflowDefinition, webhook: boolean) => workflowNeeds(def, status(webhook)).some((line) => /webhook/i.test(line));
     for (const c of clients) {
       const { on, webhook, runs } = wf(c.key);

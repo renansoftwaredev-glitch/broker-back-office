@@ -421,6 +421,9 @@ const coreActions: ActionSpec[] = [
 const appointmentTrigger = (kind: string, label: string, sentence: string) =>
   defineTrigger({ kind, connector: "core", label, subjects: ["appointment", "contact"], params: z.strictObject({}), fields: [], describe: () => sentence });
 
+const documentTrigger = (kind: string, label: string, sentence: string) =>
+  defineTrigger({ kind, connector: "core", label, subjects: ["contact", "opportunity"], params: z.strictObject({}), fields: [], describe: () => sentence });
+
 const coreTriggers: TriggerSpec[] = [
   defineTrigger({
     kind: "contact.created",
@@ -563,6 +566,11 @@ const coreTriggers: TriggerSpec[] = [
     fields: [],
     describe: () => "The A2P texting registration changes status",
   }),
+  // Task 84b: a document sent for signature (its first email went), opened, or signed (Task 84a's signing_emit, once per signer). The
+  // subject is the deal the request was sent from, else the contact.
+  documentTrigger("document.sent", "Document sent for signature", "A document is sent for signature"),
+  documentTrigger("document.viewed", "Document opened", "The signer opens a document sent for signature"),
+  documentTrigger("document.signed", "Document signed", "A document sent for signature is signed"),
   defineTrigger({
     kind: "schedule",
     connector: "core",

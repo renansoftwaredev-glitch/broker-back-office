@@ -1025,7 +1025,7 @@ async function main() {
     const hooks = must(await owner.session.from("webhook_endpoints").select("id").eq("client_id", clientId), "read the webhooks");
     const on = must(await owner.session.from("workflows").select("name, current_version_id").eq("client_id", clientId).eq("enabled", true), "read the workflows that are on");
     const live = must(await owner.session.from("workflow_versions").select("id, definition").in("id", on.map((w) => w.current_version_id!)), "read their versions");
-    const status: NeedsStatus = { email: false, sms: false, sending: null, a2p: "not_started", payments: false, calendar: false, esign: false, connected: new Set(hooks.length ? ["webhooks"] : []), gaps: [] };
+    const status: NeedsStatus = { email: false, sms: false, sending: null, a2p: "not_started", payments: false, calendar: false, connected: new Set(hooks.length ? ["webhooks"] : []), gaps: [] };
     for (const w of on) {
       const parsed = parseDefinition(live.find((v) => v.id === w.current_version_id)?.definition, "strict");
       if (!parsed.ok) throw new Error(`${plan.name}: ${w.name} does not read`);

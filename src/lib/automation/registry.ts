@@ -13,7 +13,7 @@ export const SUBJECT_TYPES = ["contact", "opportunity", "invoice", "appointment"
 // `client` is the subject of schedule workflows such as the digest.
 export type SubjectType = (typeof SUBJECT_TYPES)[number];
 
-export type Needs = "email_provider" | "sms_provider" | "payment_provider" | "calendar_provider" | "esign_provider" | ConnectorKey;
+export type Needs = "email_provider" | "sms_provider" | "payment_provider" | "calendar_provider" | ConnectorKey;
 
 // What a failed step does without a path of its own: the run stops, goes on, or a staff task is made. (A path needs steps, so it is never a default.)
 export type OnFailMode = "stop" | "continue" | "task";

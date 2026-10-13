@@ -113,8 +113,8 @@ test("a poll saves its outcome through the scoped client of its connection's cli
       args: { p_client_id: 7, p_connection_id: 41, p_lock: LOCK, p_next_poll_at: "2026-10-12T06:01:00.000Z", p_cursor: "c-1", p_error_code: null },
     },
   ]);
-  // the cross-client calls are the claims only
-  expect([...new Set(rpcs.map((r) => r.name))].sort()).toEqual(["engine_claim", "engine_claim_polls", "engine_fire_schedules", "engine_match_round", "engine_poll_done"]);
+  // the cross-client calls are the claims only (the signing reminders' too, Task 84b)
+  expect([...new Set(rpcs.map((r) => r.name))].sort()).toEqual(["engine_claim", "engine_claim_polls", "engine_fire_schedules", "engine_match_round", "engine_poll_done", "signing_due_reminders"]);
 });
 
 test("a poll Google stopped marks its connection invalid under its lease, through the scoped client, and keeps its cursor", async () => {

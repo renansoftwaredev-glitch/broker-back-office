@@ -186,6 +186,18 @@
           { "id": "n_a2ptask01", "type": "action", "kind": "create_task", "params": { "title": "A2P is {{event.status_label}}: check the next step" } }
         ]
       }
+    },
+    "agency_contract_signed": {
+      "name": "Contract signed: deal won",
+      "definition": {
+        "schema": 1,
+        "triggers": [{ "id": "t_signed01", "kind": "document.signed", "params": {} }],
+        "settings": { "subject": "opportunity", "reentry": "queue", "stop_on_reply": false, "pause_on_closed_days": false },
+        "goals": [],
+        "nodes": [
+          { "id": "n_won00001", "type": "action", "kind": "move_stage", "params": { "pipeline_key": "sales", "stage_key": "won" } }
+        ]
+      }
     }
   }
 }
