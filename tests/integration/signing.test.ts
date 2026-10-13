@@ -300,7 +300,7 @@ test("a lost send outcome stays unknown and is not made due again", async () => 
   const signer = ok(await admin.from("signing_signers").select("id").eq("request_id", sent.data.request_id).single(), "read the signer");
   const messages = ok(await admin.from("messages").select("status").eq("client_id", clientId).eq("kind", "signing_request").order("id", { ascending: false }).limit(1), "read the message");
   expect(messages[0]!.status).toBe("unknown");
-  expect((await events(signer.id)).map((e) => e.kind)).toEqual(["sent"]);
+  expect((await events(signer.id)).map((e) => e.kind)).toEqual(["sent", "email_unknown"]); // Task 84b (N2): the page says it is not known
   ok(await admin.from("signing_requests").update({ sent_at: new Date(Date.now() - 5 * 86_400_000).toISOString() }).eq("id", sent.data.request_id).select("id"), "age it");
   const due = ok(await admin.rpc("signing_due_reminders", { p_limit: 1000 }), "claim reminders");
   expect(due.some((d) => d.signer_id === signer.id)).toBe(false);

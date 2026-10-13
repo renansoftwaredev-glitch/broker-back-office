@@ -264,12 +264,12 @@ select is((select count(*) from public.signing_document_key((select a from fx), 
   'a document of a signing request is read for the link');
 select is((select count(*) from vault_access_log where item_id = (select ca from fx) and user_id is null and action = 'download'), 1::bigint,
   'each key read writes a vault access row');
-select throws_ok($$select * from public.signing_document_key((select a from fx), (select ca5 from fx), (select m from fx))$$, 'SG002', null,
-  'the key read refuses another member''s upload');
+select throws_ok($$select * from public.signing_document_key((select a from fx), (select ca3 from fx), (select s from fx))$$, 'SG002', null,
+  'the key read refuses another member''s upload to staff without the vault power (Task 84b, N3: the vault power reads any stored contract)');
 select throws_ok($$select * from public.signing_document_key((select a from fx), (select ba from fx), (select m from fx))$$, 'SG002', null,
   '... and a document that is not a contract');
-select throws_ok($$select * from public.signing_document_key((select a from fx), (select olda from fx), (select m from fx))$$, 'SG002', null,
-  'the key read refuses a document of no signing request (an upload older than a day)');
+select throws_ok($$select * from public.signing_document_key((select a from fx), (select olda from fx), (select s from fx))$$, 'SG002', null,
+  'the key read refuses a document of no signing request (an upload older than a day) without the vault power');
 select is((select count(*) from public.signing_document_key((select a from fx), (select ca3 from fx), (select m from fx))), 1::bigint,
   'the member''s own fresh upload is read before it is sent');
 select throws_ok($$select * from public.signing_document_key((select a from fx), (select ca3 from fx), (select o from fx))$$, 'SG002', null,
@@ -306,7 +306,7 @@ select public.signing_message_finish((select a from fx),
   (select (public.signing_message_begin((select a from fx), pg_temp.signer(5), 'signing_request', 'Please sign', 'Hi') ->> 'message_id'))::bigint, null, 'OUTCOME_UNKNOWN');
 select is((select m.status || '|' || (select count(*) from signing_events e where e.signer_id = pg_temp.signer(5) and e.kind like 'email%')
            from messages m join private.signing_messages g on g.message_id = m.id where g.signer_id = pg_temp.signer(5)),
-  'unknown|0', 'a lost send outcome stays unknown, with no email event');
+  'unknown|1', 'a lost send outcome stays unknown, with only an email_unknown event (Task 84b, N2)');
 create temp table due1 as select signer_id from public.signing_due_reminders(100);
 select ok((select pg_temp.signer(4) in (select signer_id from due1)), 'a held signer is due on the next sweep, even with reminders off (review M1)');
 select ok((select pg_temp.signer(5) not in (select signer_id from due1)), 'a signer with a lost send outcome is not made due again (review I4)');
