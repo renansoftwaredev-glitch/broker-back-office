@@ -225,6 +225,46 @@ test("C confirms the appointment and R makes a reschedule task", async () => {
   expect(asked).toEqual([{ kind: "appointment.reschedule_requested", source: "ghl", external_id: expect.stringMatching(/:r$/), payload: { match: {} } }]);
   // every C and R is a reply too, so a wait for a reply hears it
   expect(kinds(c.id).filter((k) => k === "message.replied")).toHaveLength(3);
+
+  // fix round 1 (EN147): the request to move it ends the reminders, so no "see you soon" for the old time goes
+  await tick({ now: () => start - DAY + 2 * MINUTE, providers: { sms: sms.sender } });
+  run = await runOf(workflowId);
+  expect([run.status, run.error_code]).toEqual(["exited", "GOAL"]);
+  await tick({ now: () => start - 2 * HOUR, providers: { sms: sms.sender } });
+  expect(sms.sent).toHaveLength(2);
+
+  // staff move the visit: one new run, whose confirmation states the new time
+  const later = start + DAY;
+  ok(await admin.from("appointments").update({ starts_at: iso(later), ends_at: iso(later + HOUR) }).eq("id", visit).select("id"), "move the visit");
+  await tick({ now: () => start - DAY + 3 * MINUTE, providers: { sms: sms.sender } });
+  const runs = ok(await admin.from("enrollments").select("status").eq("workflow_id", workflowId).order("id"), "read the runs");
+  expect(runs.map((r) => r.status)).toEqual(["exited", "active"]);
+  expect(sms.sent).toHaveLength(3);
+  expect(sms.sent[2]!.body).toContain("is booked for");
+});
+
+// Fix round 1 (EN146): booked late at night for early the next morning, the texts would wait for 9:00 (quiet hours), after the visit has
+// started: the confirmation and the 2-hour reminder go by email at once instead, and no text goes late
+test("a visit that starts before texts may go gets its confirmation and reminder by email at once, and no late text", async () => {
+  const c = await client("Reminders early");
+  const { workflowId } = await publishWorkflow(fx, c, template("appointment_reminders"));
+  const ana = await contact(c.id, nightZone());
+  const sms = fakeSms();
+  const email = fakeEmail();
+  const start = minute(Date.now()) + 2 * HOUR; // at most 08:59 where Ana lives; quiet hours end at 9:00 at the earliest
+  await appointment(c.id, ana, start);
+  for (let i = 0; i < 3; i++) await tick({ providers: { sms: sms.sender, email: email.sender } });
+  expect(sms.sent).toEqual([]);
+  expect(email.sent.map((m) => m.subject)).toEqual([expect.stringMatching(/^Your appointment with /), expect.stringMatching(/^Reminder: your appointment with /)]);
+  const run = await runOf(workflowId);
+  expect(run.status).toBe("completed");
+  expect((await blocked(run.id)).filter(([reason]) => reason === "VISIT_STARTS_FIRST")).toEqual([
+    ["VISIT_STARTS_FIRST", "email"],
+    ["VISIT_STARTS_FIRST", "email"],
+  ]);
+  // the moment passes: nothing is left waiting to text
+  await tick({ providers: { sms: sms.sender, email: email.sender } });
+  expect(sms.sent).toEqual([]);
 });
 
 test("C or R with no appointment ahead, or read a day late, is a plain reply; STOP is never read as one", async () => {
@@ -244,6 +284,12 @@ test("C or R with no appointment ahead, or read a day late, is a plain reply; ST
   expect(await statusOf(ahead)).toBe("booked");
   expect(kinds(c.id).filter((k) => k.startsWith("appointment.confirmed") || k.startsWith("appointment.reschedule"))).toEqual([]);
   expect(kinds(c.id).filter((k) => k === "message.replied")).toHaveLength(3);
+
+  // fix round 1 (M4): a C read late answers the visit that was ahead when it was sent; that visit has started now, so it is a plain reply
+  // and the next visit is left alone
+  const started = await appointment(c.id, ana, Date.now() - HOUR);
+  expect(await inbound(c, "C", "ghl", iso(Date.now() - 2 * HOUR))).toBe("reply");
+  expect([await statusOf(started), await statusOf(ahead)]).toEqual(["booked", "booked"]);
 
   // the opt-out is read first: a STOP stays an opt-out with a visit ahead
   expect(await inbound(c, "STOP")).toBe("opt_out");

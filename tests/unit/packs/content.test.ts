@@ -805,9 +805,10 @@ const shape = (key: string) => walkNodes(strict(key)).map(({ node, depth }) => `
 test("appointment reminders: a confirmation, a reminder a day before, a call task without a reply, a reminder 2 hours before", () => {
   expect(pack("hvac").workflows!.appointment_reminders!.name).toBe("Appointment reminders");
   const def = strict("appointment_reminders");
-  expect(def.triggers.map((t) => [t.kind, t.params])).toEqual([["appointment.booked", {}]]);
-  expect(def.settings.subject).toBe("appointment");
-  expect(def.goals).toEqual([{ on: "appointment.cancelled", then: { exit: true } }]);
+  // Task 30 fix round 1 (EN147): a request for a new time ends the reminders, and a visit moved later starts a fresh run with the new time
+  expect(def.triggers.map((t) => [t.kind, t.params])).toEqual([["appointment.booked", {}], ["appointment.changed", {}]]);
+  expect(def.settings).toMatchObject({ subject: "appointment", reentry: "after_end" });
+  expect(def.goals).toEqual([{ on: "appointment.cancelled", then: { exit: true } }, { on: "appointment.reschedule_requested", then: { exit: true } }]);
   // Task 30: each one a text first, with the same words by email when a text cannot go
   expect(shape("appointment_reminders")).toEqual(["0:send_sms", "0:wait", "0:send_sms", "0:wait", "1:create_task", "0:wait", "0:send_sms"]);
   const [confirm, day, remind, reply, hours, soon] = def.nodes;

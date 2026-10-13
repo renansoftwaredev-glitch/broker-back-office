@@ -69,9 +69,15 @@
     "name": "Appointment reminders",
     "definition": {
       "schema": 1,
-      "triggers": [{ "id": "t_booked01", "kind": "appointment.booked", "params": {} }],
+      "triggers": [
+        { "id": "t_booked01", "kind": "appointment.booked", "params": {} },
+        { "id": "t_moved001", "kind": "appointment.changed", "params": {} }
+      ],
       "settings": { "subject": "appointment", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false },
-      "goals": [{ "on": "appointment.cancelled", "then": { "exit": true } }],
+      "goals": [
+        { "on": "appointment.cancelled", "then": { "exit": true } },
+        { "on": "appointment.reschedule_requested", "then": { "exit": true } }
+      ],
       "nodes": [
         {
           "id": "n_confirm1",
