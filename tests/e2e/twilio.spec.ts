@@ -61,6 +61,9 @@ test.describe.serial("twilio", () => {
     const numbers = twilioCard.getByRole("group", { name: "Numbers in this Twilio account" });
     await expect(numbers).toContainText("+13125550188: not in use");
     await expect(twilioCard).toContainText("Texts to these numbers will come to Trifecta.");
+    // nothing ticked: the card says so in words (review M6)
+    await twilioCard.getByRole("button", { name: "Use these numbers" }).click();
+    await expect(twilioCard.getByRole("alert").filter({ hasText: "Tick at least one number." })).toBeVisible();
     await numbers.getByRole("checkbox").check();
     await twilioCard.getByRole("button", { name: "Use these numbers" }).click();
     await expect(twilioCard.getByRole("status").filter({ hasText: "Texting through Trifecta now: +13125550188." })).toBeVisible();
@@ -96,5 +99,24 @@ test.describe.serial("twilio", () => {
     await expect(twilioCard.getByRole("button")).toHaveCount(0);
     await expect(twilioCard.locator("input, select, textarea")).toHaveCount(0);
     await expect(page.getByLabel("Auth Token")).toHaveCount(0);
+  });
+
+  test("an owner disconnects Twilio with a confirm, keyboard focus stays on the card, and the card says what to change in Twilio", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${clientId}/settings/connections`);
+    await hydrated(page);
+    const twilioCard = card(page);
+    await twilioCard.getByRole("button", { name: "Disconnect", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    const yes = twilioCard.getByRole("button", { name: "Yes, disconnect Twilio" });
+    await expect(yes).toBeFocused(); // the pressed button went away; focus moved to the confirm (WCAG 2.4.3)
+    await twilioCard.getByRole("button", { name: "Cancel" }).click();
+    await expect(twilioCard.getByRole("button", { name: "Disconnect", exact: true })).toBeFocused();
+    await twilioCard.getByRole("button", { name: "Disconnect", exact: true }).click();
+    await yes.click();
+    await expect(twilioCard.getByRole("status").filter({ hasText: "Disconnected. We deleted the saved Auth Token. Change it in your Twilio Console too." })).toBeVisible();
+    await expect(twilioCard.getByLabel("Account SID")).toBeFocused();
+    await expect(twilioCard.getByText("Not connected", { exact: true })).toBeVisible();
+    await expect(twilioCard.getByRole("button", { name: "Check again" })).toHaveCount(0);
   });
 });

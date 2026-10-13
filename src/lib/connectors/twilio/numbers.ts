@@ -14,23 +14,40 @@ const PAGE = { PageSize: "1000" };
 const MAX_SERVICES = 100;
 
 /**
- * The client's own Messaging Service: the stored one when it still exists in this account, else a new "Trifecta <client id>". Either way
- * inbound texts go to `inboundUrl` and a number's own SMS address no longer overrides it (row 24: UseInboundWebhookOnNumber=false), so
- * replies and STOP reach Trifecta. Each text sets its own status address, so the service has none.
+ * The client's own Messaging Service: the stored one when it still exists in this account; else the account's service named exactly
+ * "Trifecta <client id>" (review I1: after a Disconnect the stored id is gone, but the service and its numbers stay in the client's
+ * account, so connecting again takes them back); else a new one with that name. Either way inbound texts go to `inboundUrl` and a number's
+ * own SMS address no longer overrides it (row 24: UseInboundWebhookOnNumber=false), so replies and STOP reach Trifecta. Each text sets its
+ * own status address, so the service has none.
  */
 export async function ensureService(auth: TwilioAuth, clientId: number, storedSid: string | null, inboundUrl: string): Promise<string> {
   const settings = { InboundRequestUrl: inboundUrl, InboundMethod: "POST", UseInboundWebhookOnNumber: "false" };
-  if (storedSid && /^MG[0-9a-f]{32}$/.test(storedSid)) {
+  const reuse = async (sid: string): Promise<boolean> => {
     try {
-      await twilioCall<Service>(auth, "messaging", `/v1/Services/${storedSid}`, { method: "POST", form: settings });
-      return storedSid;
+      await twilioCall<Service>(auth, "messaging", `/v1/Services/${sid}`, { method: "POST", form: settings });
+      return true;
     } catch (error) {
-      if (!(error instanceof ProviderError && error.status === 404)) throw error; // gone (another account, or deleted in Twilio): make one
+      if (error instanceof ProviderError && error.status === 404) return false; // gone (another account, or deleted in Twilio)
+      throw error;
     }
-  }
-  const made = await twilioCall<Service>(auth, "messaging", "/v1/Services", { method: "POST", form: { FriendlyName: `Trifecta ${clientId}`, ...settings } });
+  };
+  if (storedSid && /^MG[0-9a-f]{32}$/.test(storedSid) && (await reuse(storedSid))) return storedSid;
+  const name = `Trifecta ${clientId}`;
+  // ponytail: one page of 1000 services; an account with more could miss its own and get a second "Trifecta <id>"
+  const { services = [] } = await twilioCall<{ services?: Service[] }>(auth, "messaging", "/v1/Services", { query: PAGE });
+  const named = services.find((service) => service.friendly_name === name && /^MG[0-9a-f]{32}$/.test(service.sid));
+  if (named && (await reuse(named.sid))) return named.sid;
+  const made = await twilioCall<Service>(auth, "messaging", "/v1/Services", { method: "POST", form: { FriendlyName: name, ...settings } });
   if (!/^MG[0-9a-f]{32}$/.test(made.sid ?? "")) throw new ProviderError("TWILIO_ANSWER_INVALID", 201, true, null);
   return made.sid;
+}
+
+/** The numbers on one Messaging Service (its senders), as Twilio lists them. */
+export async function serviceNumbers(auth: TwilioAuth, serviceSid: string): Promise<{ sid: string; phone_number: string }[]> {
+  const { phone_numbers = [] } = await twilioCall<{ phone_numbers?: { sid: string; phone_number: string }[] }>(auth, "messaging", `/v1/Services/${serviceSid}/PhoneNumbers`, {
+    query: PAGE,
+  });
+  return phone_numbers.filter((n) => /^PN[0-9a-f]{32}$/.test(n.sid) && /^\+[1-9][0-9]{1,14}$/.test(n.phone_number));
 }
 
 /** The PN SIDs on each Messaging Service of the account (EN113: a number's service is visible only from the service's side). */

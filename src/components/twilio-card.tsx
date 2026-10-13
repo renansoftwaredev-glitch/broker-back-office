@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
@@ -14,10 +14,18 @@ import { buyLabel, NUMBER_STATE_WORDS, NUMBER_WARNING, type TwilioNumber } from 
 // The Auth Token field is a password field that is cleared after each try and never filled back in.
 
 export function TwilioControls({ clientId, connection }: { clientId: number; connection: "connected" | "invalid" | "pending" | null }) {
+  // After Disconnect the buttons go away with the connection: the card's sentence stays here, and focus moves to the Account SID field,
+  // which is always on the card (WCAG 2.4.3).
+  const [notice, setNotice] = useState("");
+  function disconnected(message: string) {
+    setNotice(message);
+    document.getElementById("twilio_account_sid")?.focus();
+  }
   return (
     <div className="flex flex-col gap-4">
+      <p role="status" className="text-sm">{notice}</p>
       <ConnectForm clientId={clientId} again={connection !== null} />
-      {connection !== null && <CheckAndDisconnect clientId={clientId} />}
+      {connection !== null && <CheckAndDisconnect clientId={clientId} onDisconnected={disconnected} />}
       {connection === "connected" && <Numbers clientId={clientId} />}
       {connection === "connected" && <FindNumber clientId={clientId} />}
     </div>
@@ -57,12 +65,21 @@ function ConnectForm({ clientId, again }: { clientId: number; again: boolean }) 
   );
 }
 
-function CheckAndDisconnect({ clientId }: { clientId: number }) {
+function CheckAndDisconnect({ clientId, onDisconnected }: { clientId: number; onDisconnected(message: string): void }) {
   const router = useRouter();
   const { formRef, busy, error, submit } = useSubmit();
   const [status, setStatus] = useState("");
   const [confirming, setConfirming] = useState(false);
   const errorId = useId();
+  // focus follows the confirm: to "Yes, disconnect Twilio" when it opens, back to Disconnect when it is cancelled (WCAG 2.4.3)
+  const yesRef = useRef<HTMLButtonElement>(null);
+  const disconnectRef = useRef<HTMLButtonElement>(null);
+  const asked = useRef(false);
+  useEffect(() => {
+    if (confirming) yesRef.current?.focus();
+    else if (asked.current) disconnectRef.current?.focus();
+  }, [confirming]);
+  const described = error ? errorId : undefined;
 
   async function check() {
     setStatus("");
@@ -73,23 +90,36 @@ function CheckAndDisconnect({ clientId }: { clientId: number }) {
   async function disconnect() {
     setStatus("");
     const done = await submit(() => disconnectProvider({ client_id: clientId, provider: "twilio" }));
-    setConfirming(false);
-    if (!done) return;
-    setStatus(done.message);
+    if (!done) return setConfirming(false);
+    onDisconnected(done.message);
     router.refresh();
   }
 
   return (
     <form ref={formRef} method="post" onSubmit={(event) => event.preventDefault()} noValidate className="flex flex-col gap-2" aria-label="Twilio connection">
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" disabled={busy} onClick={check}>Check again</Button>
-        {!confirming && <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirming(true)}>Disconnect</Button>}
+        <Button type="button" variant="outline" disabled={busy} onClick={check} aria-describedby={described}>Check again</Button>
+        {!confirming && (
+          <Button
+            ref={disconnectRef}
+            type="button"
+            variant="outline"
+            disabled={busy}
+            aria-describedby={described}
+            onClick={() => {
+              asked.current = true;
+              setConfirming(true);
+            }}
+          >
+            Disconnect
+          </Button>
+        )}
       </div>
       {confirming && (
         <div className="flex flex-col gap-2">
           <p className="text-sm">Disconnect Twilio? Texts stop until it is connected again. Your numbers stay in your Twilio account.</p>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="destructive" disabled={busy} onClick={disconnect}>Yes, disconnect Twilio</Button>
+            <Button ref={yesRef} type="button" variant="destructive" disabled={busy} onClick={disconnect} aria-describedby={described}>Yes, disconnect Twilio</Button>
             <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirming(false)}>Cancel</Button>
           </div>
         </div>
@@ -102,7 +132,10 @@ function CheckAndDisconnect({ clientId }: { clientId: number }) {
 
 function Numbers({ clientId }: { clientId: number }) {
   const router = useRouter();
-  const { formRef, busy, error, submit } = useSubmit();
+  const { formRef, busy, error: submitError, fieldErrors, submit } = useSubmit();
+  const [tickError, setTickError] = useState<string | null>(null);
+  // the words for the ticks themselves, never "Check the highlighted fields." with nothing highlighted (review M6)
+  const error = tickError ?? fieldErrors.provider_refs ?? submitError;
   const [numbers, setNumbers] = useState<TwilioNumber[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [status, setStatus] = useState("");
@@ -128,6 +161,8 @@ function Numbers({ clientId }: { clientId: number }) {
     event.preventDefault();
     setStatus("");
     const refs = new FormData(event.currentTarget).getAll("twilio_number").map(String);
+    setTickError(refs.length === 0 ? "Tick at least one number." : null);
+    if (refs.length === 0) return;
     const done = await submit(() => attachTwilioNumbers({ client_id: clientId, provider_refs: refs }));
     if (!done) return;
     const said = [done.attached.length ? `Texting through Trifecta now: ${done.attached.join(", ")}.` : "", done.elsewhere.length ? `Used elsewhere, so not added: ${done.elsewhere.join(", ")}.` : ""];

@@ -230,6 +230,25 @@ export class Fixture {
     return () => void runLocal(`drop function private.zz_test_refuse_connected_${n}() cascade`);
   }
 
+  /**
+   * Until the returned function is called, the database refuses every new consent row of this client (a test-only trigger in schema
+   * private, as refuseConnected), as an outage would refuse recording an opt-out. Call the returned function in a `finally`.
+   */
+  refuseConsents(clientId: number): () => void {
+    const n = Number(clientId);
+    if (!Number.isSafeInteger(n) || n < 1) throw new Error("not a client id");
+    runLocal(`create function private.zz_test_refuse_consents_${n}() returns trigger language plpgsql set search_path = '' as $$
+      begin
+        if new.client_id = ${n} then
+          raise exception 'refused for the test' using errcode = 'P0001';
+        end if;
+        return new;
+      end $$`);
+    runLocal(`create trigger zz_test_refuse_consents_${n} before insert on public.consents
+      for each row execute function private.zz_test_refuse_consents_${n}()`);
+    return () => void runLocal(`drop function private.zz_test_refuse_consents_${n}() cascade`);
+  }
+
   /** How many automation events of any client wait to be matched now (the engine's matcher takes them in id order, 50 at a time). */
   pendingEvents(): number {
     const [row] = superuserQuery("select count(*)::int as n from private.automation_events where processed_at is null and (not_before is null or not_before <= now())") as { n: number }[];

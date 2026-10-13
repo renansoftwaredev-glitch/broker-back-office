@@ -10,7 +10,7 @@ import { googleAuthUrl, googleConfigured, googleRedirectUri, stateParam } from "
 import { GOOGLE_SCOPE_KEYS, GOOGLE_SCOPES, type GoogleScopeKey } from "@/lib/connectors/google/spec";
 import { readAccount, twilioAccountPoll } from "@/lib/connectors/twilio/account";
 import { inactiveCode, type TwilioAuth, twilioCredentials } from "@/lib/connectors/twilio/client";
-import { attachNumber, buyNumber, ensureService, findLocal, listNumbers, localPrice, readNumber } from "@/lib/connectors/twilio/numbers";
+import { attachNumber, buyNumber, ensureService, findLocal, listNumbers, localPrice, readNumber, serviceNumbers } from "@/lib/connectors/twilio/numbers";
 import { ACCOUNT_SID, AUTH_TOKEN, INACTIVE_WORDS, type TwilioNumber } from "@/lib/connectors/twilio/spec";
 import { WEBHOOK_FIELDS } from "@/lib/connectors/webhooks/spec";
 import type { Json, TablesInsert } from "@/lib/database.types";
@@ -360,23 +360,26 @@ export async function connectTwilio(input: { client_id: number; account_sid: str
     if (account.type !== "Full") throw fail(TWILIO_TRIAL);
     if (account.status !== "active") throw fail(`This Twilio account is ${["suspended", "closed"].includes(account.status) ? account.status : "not active"}. Fix it in Twilio first.`);
 
-    // the row with the secret's name first (a new one stays 'pending' until the end, and its delete removes the secret), then the token
-    const secretName = `conn_twilio_${client}`;
-    const named = await db.upsert("connections", { provider: "twilio", vault_secret_name: secretName }, { onConflict: "client_id,provider" });
-    if (named.error) throw dbFailure(named.error, "connect Twilio");
-    const stored = await db.rpc("connection_secret_store", { p_name: secretName, p_secret: auth.authToken });
-    if (stored.error) throw dbFailure(stored.error, "connect Twilio");
-
+    // everything Twilio must accept comes first (review M1): a failure at Twilio writes nothing, so a previous connection stays as it was
     const before = await db.select("messaging_settings", "twilio_account_sid, messaging_service_sid").maybeSingle();
     if (before.error) throw dbFailure(before.error, "connect Twilio");
     const was = before.data as { twilio_account_sid: string | null; messaging_service_sid: string | null } | null;
     const sameAccount = was?.twilio_account_sid === auth.accountSid;
     let serviceSid: string;
+    let onService: { sid: string; phone_number: string }[];
     try {
       serviceSid = await ensureService(auth, client, sameAccount ? (was?.messaging_service_sid ?? null) : null, inbound);
+      onService = await serviceNumbers(auth, serviceSid);
     } catch (failure) {
       return twilioFailed(failure, client, "make the Messaging Service");
     }
+
+    // then the row with the secret's name (a new one stays 'pending' until the end, and its delete removes the secret), and the token
+    const secretName = `conn_twilio_${client}`;
+    const named = await db.upsert("connections", { provider: "twilio", vault_secret_name: secretName }, { onConflict: "client_id,provider" });
+    if (named.error) throw dbFailure(named.error, "connect Twilio");
+    const stored = await db.rpc("connection_secret_store", { p_name: secretName, p_secret: auth.authToken });
+    if (stored.error) throw dbFailure(stored.error, "connect Twilio");
     // another account than before: the old account's numbers and its A2P registration are not this one's
     if (was?.twilio_account_sid && !sameAccount) {
       const cleared = await db.delete("phone_numbers").eq("provider", "twilio");
@@ -386,6 +389,15 @@ export async function connectTwilio(input: { client_id: number; account_sid: str
     }
     const saved = await db.upsert("messaging_settings", { twilio_account_sid: auth.accountSid, messaging_service_sid: serviceSid }, { onConflict: "client_id" });
     if (saved.error) throw dbFailure(saved.error, "connect Twilio");
+    // the numbers already on the client's service are its own again (a reconnect after Disconnect, review I1); one another Trifecta client
+    // holds stays that client's (23505)
+    const known = await db.select("phone_numbers", "provider_ref").eq("provider", "twilio");
+    if (known.error) throw dbFailure(known.error, "connect Twilio");
+    const mine = new Set(((known.data ?? []) as { provider_ref: string }[]).map((n) => n.provider_ref));
+    for (const n of onService.filter((x) => !mine.has(x.sid))) {
+      const added = await db.insert("phone_numbers", { provider: "twilio", e164: n.phone_number, provider_ref: n.sid });
+      if (added.error && added.error.code !== "23505") throw dbFailure(added.error, "connect Twilio");
+    }
     const connected = await db
       .update("connections", { status: "connected", account_ref: auth.accountSid, last_error_code: null, connected_by: userId, next_poll_at: nextCheck() })
       .eq("provider", "twilio");
@@ -435,7 +447,7 @@ export async function listTwilioNumbers(input: { client_id: number }): Promise<A
 const numberSid = z.string().regex(/^PN[0-9a-f]{32}$/, "Choose numbers from the list");
 const attachSchema = z.object({
   client_id: clientId,
-  provider_refs: z.array(numberSid).min(1, "Tick at least one number").max(10, "Tick 10 numbers or fewer at a time").transform((refs) => [...new Set(refs)]),
+  provider_refs: z.array(numberSid).min(1, "Tick at least one number.").max(10, "Tick 10 numbers or fewer at a time").transform((refs) => [...new Set(refs)]),
 });
 
 /**

@@ -3,7 +3,7 @@
 // lost, and Twilio retries one only on a connection failure, row 57).
 import "server-only";
 import type { PollSpec } from "@/lib/automation/polls";
-import { ProviderError } from "@/lib/automation/errors";
+import { DbError, ProviderError } from "@/lib/automation/errors";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { asHold, type TwilioAuth, twilioCall, twilioCredentials } from "./client";
 import { applyTwilioStatus } from "./sms";
@@ -38,14 +38,28 @@ async function recheckStuck(db: ScopedDb, auth: TwilioAuth, now: number, deadlin
   for (const message of (data ?? []) as { id: number; status: string; contact_id: number | null; provider_id: string | null }[]) {
     if (Date.now() >= deadline - 1_000) break; // the next day's poll goes on
     if (!message.provider_id || !/^(SM|MM)[0-9a-f]{32}$/.test(message.provider_id)) continue;
-    const answer = await twilioCall<{ status?: unknown; error_code?: unknown }>(auth, "api", `/2010-04-01/Accounts/${auth.accountSid}/Messages/${message.provider_id}.json`, { deadline });
-    const code = typeof answer.error_code === "number" || typeof answer.error_code === "string" ? String(answer.error_code) : null;
-    await applyTwilioStatus(db, message, String(answer.status ?? ""), code);
+    // one text at a time (review M2): a text Twilio does not know in this account (404: sent under an account connected before) or that
+    // cannot be read is skipped and logged, so it never blocks the others; only "the account is not active" stops the check
+    try {
+      const answer = await twilioCall<{ status?: unknown; error_code?: unknown }>(auth, "api", `/2010-04-01/Accounts/${auth.accountSid}/Messages/${message.provider_id}.json`, { deadline });
+      const code = typeof answer.error_code === "number" || typeof answer.error_code === "string" ? String(answer.error_code) : null;
+      await applyTwilioStatus(db, message, String(answer.status ?? ""), code);
+    } catch (error) {
+      const held = asHold(error);
+      if (held instanceof ProviderError && held.code === "TWILIO_ACCOUNT_INACTIVE") throw held;
+      if (!(error instanceof ProviderError && error.status === 404)) {
+        console.error("twilio: a text's status was not read", {
+          code: error instanceof ProviderError ? error.code : error instanceof DbError ? `DB_${error.code ?? "unknown"}` : "UNEXPECTED",
+          messageId: message.id,
+        });
+      }
+    }
   }
 }
 
 // The daily check (everyMs 24 h): an account Twilio stopped marks the connection invalid with TWILIO_ACCOUNT_INACTIVE (auth, so run.ts
-// marks it and the card says what to fix); Check again brings it back. Polls skip Deleted clients and demo agencies (engine_claim_polls).
+// marks it and the card says what to fix). Polls skip Deleted clients and demo agencies, and engine_claim_polls claims connected rows only,
+// so this poll never restores a connection: only "Check again" (checkTwilio) or a new Connect does (review M8; Task 29 must not count on it).
 export const twilioAccountPoll: PollSpec = {
   provider: "twilio",
   everyMs: 24 * 3_600_000,

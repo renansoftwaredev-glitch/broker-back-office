@@ -51,15 +51,16 @@ export async function applyTwilioStatus(db: ScopedDb, message: TrackedMessage, t
   const status = OURS[twilioStatus];
   if (!status || !(message.status in RANK) || RANK[status]! <= RANK[message.status]!) return false;
   const code = status === "failed" && errorCode && /^[0-9]{1,6}$/.test(errorCode) ? `TWILIO_${errorCode}` : null;
+  // the opt-out first (review M3): if it cannot be recorded this throws before the message moves, so a later callback or the daily re-check
+  // (which only read messages still at "sent") can record both; an insert is safe to repeat
+  if (code === "TWILIO_21610" && message.contact_id !== null) await revokeTexts(db, message.contact_id);
   const { data, error } = await db
     .update("messages", { status, error_code: code })
     .eq("id", message.id)
     .eq("status", message.status) // nobody moved it meanwhile
     .select("id");
   if (error) throw new DbError("record the text's status", error.code);
-  if (!data?.length) return false;
-  if (code === "TWILIO_21610" && message.contact_id !== null) await revokeTexts(db, message.contact_id);
-  return true;
+  return !!data?.length;
 }
 
 /** The contact opted out of texts at the carrier (Twilio's 21610): a revoked SMS consent for both purposes, so the gate blocks them. */

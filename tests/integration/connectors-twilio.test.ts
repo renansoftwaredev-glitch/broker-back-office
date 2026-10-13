@@ -150,6 +150,7 @@ beforeEach(() => {
   logged = [];
   twilio.failSend = [];
   twilio.failBuy = [];
+  twilio.failService = [];
   twilio.pricingStatus = null;
   twilio.localPrice = "1.15";
   twilio.available = [{ phone_number: "+13125550142", friendly_name: "(312) 555-0142", address_requirements: "none" }];
@@ -532,4 +533,72 @@ test("disconnecting deletes the saved token and the numbers in Trifecta, and say
   expect(ok(await admin.from("audit_log").select("action, actor_user_id, after").eq("client_id", clientId).eq("action", "connection.disconnected"), "read the audit")).toEqual([
     { action: "connection.disconnected", actor_user_id: owner.id, after: { provider: "twilio" } },
   ]);
+});
+
+// ---------------------------------------------------------------- fix round 1 (review I1, M1, M2, M3)
+
+test("connecting again after a Disconnect finds the client's own Messaging Service, so its numbers keep texting (review I1)", async () => {
+  const { clientId, account } = await textingClient("Twilio reconnect");
+  const number = account.numbers[0]!;
+  expect((await as(owner, () => disconnectProvider({ client_id: clientId, provider: "twilio" }))).ok).toBe(true);
+  expect(await numbersOf(clientId)).toEqual([]);
+  expect((await connect(clientId, account)).ok).toBe(true);
+  expect(account.services).toHaveLength(1); // the same "Trifecta <id>", not a second one
+  expect(account.services[0]).toMatchObject({ friendly_name: `Trifecta ${clientId}`, use_inbound_webhook_on_number: false, numbers: [number.sid] });
+  expect((await settingsOf(clientId))!.messaging_service_sid).toBe(account.services[0]!.sid);
+  // the number on it is the client's again, in Trifecta and on the card
+  expect(await numbersOf(clientId)).toEqual([{ e164: number.phone_number, provider_ref: number.sid, bought_in_app: false }]);
+  expect(await as(owner, () => listTwilioNumbers({ client_id: clientId }))).toMatchObject({ ok: true, data: { numbers: [{ provider_ref: number.sid, state: "ours" }] } });
+  ok(await admin.from("messaging_settings").update({ a2p_status: "approved", a2p_provider: "twilio" }).eq("client_id", clientId).select("client_id"), "approve A2P");
+  await textContact(clientId);
+  await tick();
+  expect(account.messages).toHaveLength(1);
+  expect(account.messages[0]!.messaging_service_sid).toBe(account.services[0]!.sid);
+});
+
+test("a Connect to another account that fails at Twilio leaves the previous connection as it was (review M1)", async () => {
+  const { clientId, account } = await textingClient("Twilio failed switch");
+  const before = { connection: await connectionOf(clientId), settings: await settingsOf(clientId), numbers: await numbersOf(clientId) };
+  const other = twilio.addAccount();
+  twilio.failService = [{ status: 500, body: { code: 20500, message: "Internal Server Error", status: 500 } }];
+  expect(await connect(clientId, other)).toEqual({ ok: false, error: "Twilio did not answer. Try again in a minute." });
+  expect(await connectionOf(clientId)).toEqual(before.connection);
+  expect(await settingsOf(clientId)).toEqual(before.settings);
+  expect(await numbersOf(clientId)).toEqual(before.numbers);
+  expect(await vaultOf(clientId)).toBe(account.token);
+});
+
+test("one text Twilio no longer knows does not stop the daily re-check of the others (review M2)", async () => {
+  const { clientId, account, message } = await sentText("Twilio stuck two");
+  // an older text sent under another account: Twilio answers 404 for it in this one
+  const lost = ok(
+    await admin
+      .from("messages")
+      .insert({ client_id: clientId, channel: "sms", direction: "out", purpose: "transactional", status: "sent", provider: "twilio", provider_id: `SM${"9".repeat(32)}`, body: "Old" })
+      .select("id")
+      .single(),
+    "add an old text",
+  );
+  const aged = new Date(Date.now() - 25 * 3_600_000).toISOString();
+  ok(await admin.from("messages").update({ sent_at: aged }).in("id", [lost.id, message.id]).select("id"), "age the texts");
+  account.messages[0]!.status = "delivered";
+  ok(await admin.from("connections").update({ next_poll_at: new Date(Date.now() - 1_000).toISOString() }).eq("client_id", clientId).eq("provider", "twilio").select("id"), "make the check due");
+  await tick();
+  expect((await admin.from("messages").select("status").eq("id", message.id).single()).data!.status).toBe("delivered");
+  expect((await admin.from("messages").select("status").eq("id", lost.id).single()).data!.status).toBe("sent");
+  expect(await connectionOf(clientId)).toMatchObject({ status: "connected", last_error_code: null });
+});
+
+test("a 21610 callback whose opt-out cannot be recorded answers 500 and leaves the message for a retry (review M3)", async () => {
+  const { clientId, account, message } = await sentText("Twilio opt-out first");
+  const allow = fx.refuseConsents(clientId);
+  try {
+    expect((await callback(message.id, fieldsFor(account, message.provider_id!, "failed", { ErrorCode: "21610" }), account.token)).status).toBe(500);
+    expect(await messageOf(clientId)).toMatchObject({ status: "sent", error_code: null });
+  } finally {
+    allow();
+  }
+  // the next callback (or the daily re-check) records both
+  expect((await callback(message.id, fieldsFor(account, message.provider_id!, "failed", { ErrorCode: "21610" }), account.token)).status).toBe(200);
+  expect(await messageOf(clientId)).toMatchObject({ status: "failed", error_code: "TWILIO_21610" });
 });

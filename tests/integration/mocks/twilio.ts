@@ -49,6 +49,8 @@ export type TwilioMock = {
   failSend: MockAnswer[];
   /** The next answers for a buy (IncomingPhoneNumbers create), one per buy, in order. */
   failBuy: MockAnswer[];
+  /** The next answers for a Messaging Service create, one per create, in order. */
+  failService: MockAnswer[];
   /** Every request: method, path, the account it was for and its form body. */
   requests: { method: string; path: string; account: string | null; form: Record<string, string> }[];
   close(): Promise<void>;
@@ -88,6 +90,7 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
     pricingStatus: null,
     failSend: [],
     failBuy: [],
+    failService: [],
     requests: [],
     close: () => new Promise((resolve, reject) => holder.server!.close((error) => (error ? reject(error) : resolve()))),
   };
@@ -182,6 +185,8 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
       return json(response, 200, { services: account.services.map((s) => serviceJson(account, s)), meta: { next_page_url: null, page_size: 1000 } });
     }
     if (path === "/v1/Services" && method === "POST") {
+      const fail = mock.failService.shift();
+      if (fail) return json(response, fail.status, fail.body ?? {});
       if (!form.FriendlyName) return error(response, 400, 20001, "Missing required parameter FriendlyName");
       const service: MockService = {
         sid: sid("MG"),
