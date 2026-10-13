@@ -57,12 +57,16 @@ export type SafePostOptions = {
   maxBytes?: number; // of the answer's body; default 64 KB
 };
 
-export function createSafePost(opts: SafePostOptions = {}): SafePost {
+type Answer = { status: number; retryAfterMs: number | null; location: string | null; body: string };
+
+// One request through the guard. A POST sends `body`; a GET sends nothing and keeps the answer's body (up to maxBytes) as text.
+function createSafeRequest(opts: SafePostOptions) {
   const { timeoutMs = 10_000, maxBytes = 65_536 } = opts;
-  return (url, body, headers) => {
+  return (method: "GET" | "POST", url: string, body: string | null, headers: Record<string, string>): Promise<Answer> => {
     // read when called, not when made: the defaults are Node's own
     const lookup = opts.lookup ?? dns.lookup;
     const request = opts.request ?? https.request;
+    const keep = method === "GET";
     const target = URL.canParse(url) ? new URL(url) : null;
     if (!target || target.protocol !== "https:" || target.port !== "") return Promise.reject(refused("WEBHOOK_URL_REFUSED")); // "" is 443
     const host = target.hostname.replace(/^\[(.*)\]$/, "$1");
@@ -75,7 +79,9 @@ export function createSafePost(opts: SafePostOptions = {}): SafePost {
       let addressRefused = false;
       // the TLS connection is up: from here a byte of the request may have left; before it (DNS, TCP, the handshake) none has
       let connected = false;
-      let answer: { status: number; retryAfterMs: number | null } | null = null;
+      let answer: Omit<Answer, "body"> | null = null;
+      const chunks: Buffer[] = [];
+      const answered = () => ({ ...answer!, body: Buffer.concat(chunks).toString("utf8") });
       let req: ClientRequest | undefined;
       let res: IncomingMessage | undefined;
       const settle = (outcome: () => void) => {
@@ -88,7 +94,7 @@ export function createSafePost(opts: SafePostOptions = {}): SafePost {
         outcome();
       };
       // An answer that came beats the timer: a body that never ends does not undo its status.
-      const timer = setTimeout(() => settle(() => (answer ? resolve(answer) : reject(new ProviderError("WEBHOOK_TIMEOUT", null, connected, null)))), timeoutMs);
+      const timer = setTimeout(() => settle(() => (answer ? resolve(answered()) : reject(new ProviderError("WEBHOOK_TIMEOUT", null, connected, null)))), timeoutMs);
 
       // Node asks this for the host's addresses (all of them: happy eyeballs) and connects only to what it hands back: the addresses it
       // checked, from one DNS answer.
@@ -110,18 +116,20 @@ export function createSafePost(opts: SafePostOptions = {}): SafePost {
             hostname: host,
             port: 443,
             path: target.pathname + target.search,
-            method: "POST",
-            headers: { ...headers, "content-length": String(Buffer.byteLength(body)) },
+            method,
+            headers: body === null ? headers : { ...headers, "content-length": String(Buffer.byteLength(body)) },
             agent: false, // a socket of its own, connected to an address checked for this call
             ...(literal ? {} : { lookup: guard, servername: host }),
           },
           (response) => {
             res = response;
             // a 3xx is a status like any other: https.request follows nothing
-            answer = { status: response.statusCode ?? 0, retryAfterMs: retryAfterMs(response.headers["retry-after"] ?? null) };
-            const done = () => settle(() => resolve(answer!));
+            const location = response.headers.location;
+            answer = { status: response.statusCode ?? 0, retryAfterMs: retryAfterMs(response.headers["retry-after"] ?? null), location: typeof location === "string" ? location : null };
+            const done = () => settle(() => resolve(answered()));
             let read = 0;
             response.on("data", (chunk: Buffer) => {
+              if (keep) chunks.push(chunk.subarray(0, Math.max(0, maxBytes - read)));
               read += chunk.length;
               if (read >= maxBytes) done(); // the rest is never read
             });
@@ -136,16 +144,31 @@ export function createSafePost(opts: SafePostOptions = {}): SafePost {
       req.on("socket", (socket) => socket.once("secureConnect", () => void (connected = true)));
       req.on("error", (error) =>
         settle(() => {
-          if (answer) resolve(answer);
+          if (answer) resolve(answered());
           else if (addressRefused) reject(refused("WEBHOOK_ADDRESS_REFUSED"));
           else if (notSent(error)) reject(new ProviderError("WEBHOOK_UNREACHABLE", null, false, null)); // no DNS answer, no connection
           else reject(new ProviderError("WEBHOOK_NETWORK", null, connected, null)); // after the handshake it may have got through
         }),
       );
-      req.end(body);
+      if (body === null) req.end();
+      else req.end(body);
     });
   };
 }
+
+export function createSafePost(opts: SafePostOptions = {}): SafePost {
+  const send = createSafeRequest(opts);
+  return (url, body, headers) => send("POST", url, body, headers).then(({ status, retryAfterMs }) => ({ status, retryAfterMs }));
+}
+
+// Task 29: a page of a business's own website (the A2P review reads its home page and privacy policy), through the same guard. GET only,
+// at most 64 KB of the body as text, no redirect followed: a 3xx comes back with the address it names.
+export type SafeGet = (url: string) => Promise<{ status: number; location: string | null; text: string }>;
+export function createSafeGet(opts: SafePostOptions = {}): SafeGet {
+  const send = createSafeRequest(opts);
+  return (url) => send("GET", url, null, { accept: "text/html, text/plain;q=0.9, */*;q=0.1" }).then(({ status, location, body }) => ({ status, location, text: body }));
+}
+export const safeGet = createSafeGet();
 
 /** The engine's default post (run.ts). */
 export const safePost = createSafePost();

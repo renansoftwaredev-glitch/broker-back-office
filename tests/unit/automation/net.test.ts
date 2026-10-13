@@ -6,7 +6,7 @@ import type https from "node:https";
 import { Readable } from "node:stream";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { ProviderError } from "@/lib/automation/errors";
-import { createSafePost, isBlockedAddress } from "@/lib/automation/net";
+import { createSafeGet, createSafePost, isBlockedAddress } from "@/lib/automation/net";
 
 type Address = { address: string; family: number };
 type FakeReq = EventEmitter & { end(body?: string): void; destroy(): void; destroyed: boolean };
@@ -303,5 +303,50 @@ describe("createSafePost", () => {
     await expect(post({ "retry-after": "120" })).resolves.toEqual({ status: 429, retryAfterMs: 120_000 });
     await expect(post({ "retry-after": "999999999999" })).resolves.toEqual({ status: 429, retryAfterMs: 72 * 3_600_000 });
     await expect(post({ "retry-after": "soon" })).resolves.toEqual({ status: 429, retryAfterMs: null });
+  });
+});
+
+// Task 29: the A2P review reads the business's website and privacy policy through the same guard (Task 12's address checks), GET only,
+// at most 64 KB of text, and never follows a redirect: the review then says "use the final address".
+describe("createSafeGet", () => {
+  const page = (statusCode: number, text: string, headers: Record<string, string> = {}) => Object.assign(Readable.from([Buffer.from(text)]), { statusCode, headers });
+
+  test("a page at a checked address comes back as text, with nothing sent", async () => {
+    const lookup = fakeDns(PUBLIC);
+    const { request, calls } = fakeRequest(({ connect, respond }) => connect(() => respond(page(200, "<p>Privacy policy</p>"))));
+    await expect(createSafeGet({ lookup: lookup as never, request })("https://acme.example/privacy")).resolves.toEqual({ status: 200, location: null, text: "<p>Privacy policy</p>" });
+    expect(calls[0]!.options).toMatchObject({ method: "GET", hostname: "acme.example", port: 443, path: "/privacy", agent: false });
+    expect(calls[0]!.body).toBe("");
+    expect(calls[0]!.connectedTo).toEqual(PUBLIC);
+  });
+
+  test("the page is read up to 64 KB", async () => {
+    const lookup = fakeDns(PUBLIC);
+    let big: ReturnType<typeof response> | undefined;
+    const { request } = fakeRequest(({ connect, respond }) => connect(() => respond((big = response(200, { bytes: 10 * 1024 * 1024 })).res)));
+    const read = await createSafeGet({ lookup: lookup as never, request })("https://acme.example/");
+    expect(read.status).toBe(200);
+    expect(read.text.length).toBeLessThanOrEqual(65_536);
+    expect(big!.seen.bytes).toBeLessThanOrEqual(65_536);
+    expect(big!.res.destroyed).toBe(true);
+  });
+
+  test("a redirect is not followed: its status and the address it names come back", async () => {
+    const lookup = fakeDns(PUBLIC);
+    const { request, spy } = fakeRequest(({ connect, respond }) => connect(() => respond(page(301, "", { location: "https://www.acme.example/" }))));
+    await expect(createSafeGet({ lookup: lookup as never, request })("https://acme.example/")).resolves.toEqual({ status: 301, location: "https://www.acme.example/", text: "" });
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  test("an http address, another port or a private address is refused before anything is sent", async () => {
+    const lookup = fakeDns([{ address: "10.0.0.5", family: 4 }]);
+    const { request, calls, spy } = fakeRequest(({ connect, respond }) => connect(() => respond(page(200, "x"))));
+    const get = createSafeGet({ lookup: lookup as never, request });
+    await expect(get("http://acme.example/")).rejects.toMatchObject({ code: "WEBHOOK_URL_REFUSED", reached: false });
+    await expect(get("https://acme.example:8443/")).rejects.toMatchObject({ code: "WEBHOOK_URL_REFUSED" });
+    await expect(get("https://127.0.0.1/")).rejects.toMatchObject({ code: "WEBHOOK_ADDRESS_REFUSED" });
+    await expect(get("https://intranet.example/")).rejects.toMatchObject({ code: "WEBHOOK_ADDRESS_REFUSED" });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(calls[0]!.connectedTo).toEqual([]);
   });
 });
