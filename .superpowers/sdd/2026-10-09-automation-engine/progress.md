@@ -939,3 +939,4 @@ Carry → Task 85b: make the database signer-email format ASCII-printable only (
 Carry → lawyer packet line 9: a host can still sign in person as any outside signer they entered (certificate shows host and exact address).
 Task 85a: complete (commits 84674b3..a260a3e, review approved after fix round 1).
 Task 85b: implementer dispatched (opus; task-85b-brief.md + task-85b-carries.md).
+Task 85b: BASE f2fed1b.
