@@ -174,6 +174,11 @@ test("dndSettings revoke the channels that are active, one at a time; WhatsApp, 
   expect(of("b@x.com")).toEqual(["sms"]);
   expect(store.consents.filter((c) => c.contact_id === store.contacts.find((x) => x.phone === "+13125550142")!.id).map((c) => c.channel)).toEqual(["voice"]);
   expect(of("a@x.com")).toEqual(["sms", "email", "voice"]);
+  // Task 28b: the same channels turn the contact's Do not disturb switches on, as the import's
+  const dnd = (id: number) => store.dnd.filter((d) => d.contactId === id).map((d) => d.channel);
+  expect(dnd(localContact("b@x.com").id)).toEqual(["sms"]);
+  expect(dnd(store.contacts.find((x) => x.phone === "+13125550142")!.id)).toEqual(["voice"]);
+  expect(dnd(localContact("a@x.com").id)).toEqual(["sms", "email", "voice"]);
 });
 
 test("a revoked consent that is already the newest for its channel is not added again; a granted one is revoked", async () => {

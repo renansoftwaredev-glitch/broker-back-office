@@ -26,7 +26,7 @@ const CODES = [
   "workflow.bulk_started", "workflow.bulk_cancelled",
   "runs.retried", "runs.skipped", "runs.removed", "runs.started",
   "webhook.created", "webhook.updated", "webhook.rotated", "webhook.deleted",
-  "connection.connected", "connection.disconnected", "messaging.number_bought",
+  "connection.connected", "connection.disconnected", "messaging.number_bought", "contact.dnd_on", "contact.dnd_off",
   "plan.assigned", "plan.addon_added", "plan.addon_removed", "plan.ai_tier_set", "plan.internal_set",
 ];
 

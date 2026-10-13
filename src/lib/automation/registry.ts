@@ -47,6 +47,10 @@ export const OPTION_WORDS: Readonly<Record<string, string>> = {
   lost: "Lost",
   webhook: "Webhook",
   owners_and_admins: "The owners and admins", // the daily summary's "Who gets it" (Task 23)
+  // the channels of "Turn Do not disturb on or off" (Task 28b)
+  sms: "Texts",
+  email: "Email",
+  voice: "Calls",
   // the values an outbound webhook may carry (WEBHOOK_FIELDS)
   "contact.first_name": "Contact first name",
   "contact.last_name": "Contact last name",

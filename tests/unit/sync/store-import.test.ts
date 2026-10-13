@@ -136,3 +136,12 @@ test("recordConsent adds a row unless the newest one of that contact, channel an
   expect(await store.recordConsent(consent)).toBe(true);
   expect(fake.all("consents.insert")).toHaveLength(2);
 });
+
+test("turnOnDnd turns the switches on through contact_dnd_auto for this client, as the import's (Task 28b)", async () => {
+  const { fake, store } = setup();
+  fake.ok("rpc.contact_dnd_auto", []);
+  await store.turnOnDnd(5, ["sms", "voice"]);
+  expect(fake.one("rpc.contact_dnd_auto").payload).toEqual({ p_contact_id: 5, p_channels: ["sms", "voice"], p_on: true, p_source: "ghl", p_client_id: 7 });
+  fake.fail("rpc.contact_dnd_auto", { code: "23503", message: "contact 5" });
+  await expect(store.turnOnDnd(5, ["sms"])).rejects.toThrow("Could not turn on do not disturb (database error 23503)");
+});

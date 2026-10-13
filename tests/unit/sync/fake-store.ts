@@ -38,6 +38,7 @@ export class FakeStore implements SyncStore {
   tasks: Tables<"tasks">[] = [];
   notes: Tables<"activities">[] = [];
   consents: Tables<"consents">[] = [];
+  dnd: { contactId: number; channel: string }[] = []; // the Do not disturb switches the import turned on (Task 28b)
   map = new Map<string, string>();
   errors: { type: RecordType; recordId: string; message: string }[] = [];
 
@@ -172,5 +173,9 @@ export class FakeStore implements SyncStore {
     if (newest?.status === consent.status) return false;
     this.consents.push({ ...base, id: this.nextId(this.consents), evidence: null, captured_at: STAMP, ...consent });
     return true;
+  }
+
+  async turnOnDnd(contactId: number, channels: NewConsent["channel"][]) {
+    for (const channel of channels) if (!this.dnd.some((d) => d.contactId === contactId && d.channel === channel)) this.dnd.push({ contactId, channel });
   }
 }

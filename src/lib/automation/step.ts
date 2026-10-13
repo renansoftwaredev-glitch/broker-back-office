@@ -901,7 +901,7 @@ async function gateDecision(ctx: StepContext, node: ActionNode, spec: ActionSpec
   }
   // the line says what follows, so the run log reads "Blocked: no SMS consent → task created" (Task 14)
   const toEmail = decision.fallback === "email" && channel === "sms" && fallback !== null;
-  const goesOn = reason === "OPTED_OUT" || decision.fallback === "none";
+  const goesOn = reason === "OPTED_OUT" || reason === "DND" || decision.fallback === "none"; // DND: Task 28b, as an opt-out
   line(ctx, "blocked", reason, { channel, then: toEmail ? "email" : goesOn ? "none" : (node.on_fail ?? { mode: spec.defaultOnFail }).mode });
   if (toEmail) return sendMessage(ctx, node, spec, "email", fallback, null);
   if (goesOn) return void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) }));

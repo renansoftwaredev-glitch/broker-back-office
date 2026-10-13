@@ -146,7 +146,7 @@ export function publishErrors(def: WorkflowDefinition, fields?: { object: string
       if (callTrigger && spec?.sends === "sms") add(node.id, "CALL_TRIGGER_SMS", "Texts cannot follow a call trigger until counsel confirms it.");
       // Task 76: these steps work on the run's contact (a calculation on a deal's field, on the run's own deal), so in a workflow without
       // one they could only fail (23514)
-      const needsContact = node.kind === "workflow.start" || (node.kind === "workflow.remove" && params.from !== "this") || (node.kind === "calc" && params.object !== "deal");
+      const needsContact = node.kind === "workflow.start" || node.kind === "contact.set_dnd" || (node.kind === "workflow.remove" && params.from !== "this") || (node.kind === "calc" && params.object !== "deal");
       if (needsContact && def.settings.subject === "client") add(node.id, "STEP_NEEDS_CONTACT", "This step works on a contact, and this workflow runs for the whole business.");
       if (node.kind === "calc" && params.object === "deal" && def.settings.subject !== "opportunity")
         add(node.id, "STEP_NEEDS_DEAL", `This step changes a deal's field, so it works only in a workflow that runs for deals; this one runs for ${SUBJECT_WORDS[def.settings.subject]}.`);

@@ -1,6 +1,7 @@
 // The one registry of what a workflow can do and what can start it: the core specs, plus one spread line per connector.
 // Records and stages are named by key, never by id, so a definition is portable across clients and packs.
 import { z } from "zod";
+import { DND_CHANNEL_WORDS, DND_CHANNELS } from "@/lib/contacts/dnd";
 import { CALC_OPS, CALC_TYPES, calcSentence } from "./calc";
 import { type ActionSpec, type ConnectorKey, defineAction, defineTrigger, type DescribeNames, type TriggerSpec } from "./registry";
 import { googleActions, googleCard, googleTriggers } from "@/lib/connectors/google/spec";
@@ -219,6 +220,32 @@ const coreActions: ActionSpec[] = [
     defaultOnFail: "stop",
     fields: [{ key: "tag", label: "Tag", input: "tag" }],
     describe: ({ tag }) => `Remove the tag "${tag}"`,
+  }),
+  // Task 28b: the contact's Do not disturb switches (EN128: off removes any of them, an opt-out's too; the run log names the source
+  // removed). engine_effect's dnd_set, through contact_dnd_auto.
+  defineAction({
+    kind: "contact.set_dnd",
+    connector: "core",
+    group: "Records",
+    label: "Turn Do not disturb on or off",
+    params: z.strictObject({
+      channels: z
+        .array(z.enum(DND_CHANNELS, "Choose texts, email or calls"), "Tick the channels")
+        .min(1, "Tick at least one channel")
+        .max(3, "Tick each channel once")
+        .refine((channels) => new Set(channels).size === channels.length, "Tick each channel once"),
+      on: z.boolean("Choose on or off").default(false),
+    }),
+    delivery: "internal",
+    defaultOnFail: "stop",
+    fields: [
+      { key: "channels", label: "Channels", input: "checkbox", options: [...DND_CHANNELS] },
+      { key: "on", label: "Turn Do not disturb on (untick to turn it off)", input: "checkbox", help: "Turning it off also clears what they set themselves by opting out." },
+    ],
+    describe: ({ channels, on }) =>
+      `Turn Do not disturb ${on ? "on" : "off"} for ${
+        channels.length === DND_CHANNELS.length ? "all channels" : channels.map((c) => DND_CHANNEL_WORDS[c].toLowerCase()).join(" and ")
+      }`,
   }),
   defineAction({
     kind: "set_field",

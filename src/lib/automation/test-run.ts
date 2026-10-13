@@ -246,7 +246,7 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
       // a block: the email fallback, on for someone who opted out, else the step's on_fail (a task by default)
       const words = reason === "NO_CONSENT" ? `no ${channel === "sms" ? "SMS" : "email"} consent` : reasonText(reason);
       const toEmail = decision.fallback === "email" && channel === "sms" && fallback !== null;
-      const goesOn = reason === "OPTED_OUT" || decision.fallback === "none";
+      const goesOn = reason === "OPTED_OUT" || reason === "DND" || decision.fallback === "none";
       const onFail = node.on_fail ?? { mode: spec.defaultOnFail };
       const then = toEmail ? "email" : goesOn ? "none" : onFail.mode;
       const after = {

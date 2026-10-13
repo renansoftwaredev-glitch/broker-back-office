@@ -23,6 +23,8 @@ const CORE_ACTIONS = {
   calc: "Calculate a value",
   // Task 23
   "digest.send": "Send the daily summary",
+  // Task 28b
+  "contact.set_dnd": "Turn Do not disturb on or off",
 };
 const CORE_TRIGGERS = {
   "contact.created": "Contact created",
@@ -181,6 +183,9 @@ const ACTION_SAMPLES: [string, unknown][] = [
   ["calc", { object: "deal", field: "balance", op: "add", amount: 5_000 }],
   ["calc", { object: "contact", field: "balance", op: "multiply", amount: 1.075 }],
   ["calc", { object: "contact", field: "balance", op: "add", amount: { field: "deposit" } }],
+  // Task 28b
+  ["contact.set_dnd", { channels: ["sms", "email", "voice"], on: true }],
+  ["contact.set_dnd", { channels: ["email"], on: false }],
 ];
 
 describe("core action params", () => {

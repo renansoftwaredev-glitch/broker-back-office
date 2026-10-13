@@ -164,12 +164,14 @@ test("STOP blocks a queued SMS", async () => {
     { purpose: "marketing", status: "revoked", source: "sms_stop", evidence: "Inbound opt-out" },
     { purpose: "transactional", status: "revoked", source: "sms_stop", evidence: "Inbound opt-out" },
   ]);
-  // the open slot comes: the gate blocks, nothing goes
+  // and the texts Do not disturb, as theirs (Task 28b)
+  expect(ok(await admin.from("contact_dnd").select("channel, source").eq("contact_id", contactId), "read the switches")).toEqual([{ channel: "sms", source: "sms_stop" }]);
+  // the open slot comes: the gate blocks (Do not disturb first, Task 28b), nothing goes
   ok(await admin.from("contacts").update({ timezone: openZone() }).eq("id", contactId).select("id"), "move the contact's clock");
   await due(workflowId);
   await tick();
   const run = await runOf(workflowId);
-  expect(await blocked(run.id)).toEqual(["OPTED_OUT"]);
+  expect(await blocked(run.id)).toEqual(["DND"]);
   expect(c.account.messages).toEqual([]); // nothing sent, no confirmation either (Twilio answered STOP)
   // the STOP itself is on the contact's timeline, with no event for workflows
   expect(await messages(c.clientId)).toEqual([{ contact_id: contactId, direction: "in", status: "received", provider: "twilio", provider_id: expect.stringMatching(/^SM/), purpose: null, body: "STOP" }]);

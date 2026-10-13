@@ -9,7 +9,8 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 //         header's address on their own (RFC 8058 section 1).
 //   POST  the button, and the mailbox provider's one-click POST (body List-Unsubscribe=One-Click, form-urlencoded or multipart; the token
 //         alone decides, so either body works): a revoked email marketing consent for that client (source 'unsubscribe_link'), the
-//         contact's own act (carry 4: a member cannot undo it). Repeating it adds nothing. 200 with the words, never a redirect.
+//         contact's own act (carry 4: a member cannot undo it), and the contact's email Do not disturb (Task 28b). Repeating it adds
+//         nothing. 200 with the words, never a redirect.
 // Any token that does not read (wrong, for another kind of link, its contact gone, LINK_TOKEN_SECRET missing) gets the same 404 words.
 // A client in Deleted is no exception: its contacts can still unsubscribe (EN109).
 // Every answer is no-store and noindex; logs carry a code only.
@@ -139,6 +140,9 @@ export async function POST(request: Request, { params }: RouteContext<"/u/[token
       });
       if (error) return failed(error.code);
     }
+    // and the contact's email Do not disturb, as theirs (Task 28b; a repeat changes nothing)
+    const dnd = await db.rpc("contact_dnd_auto", { p_contact_id: contactId, p_channels: ["email"], p_on: true, p_source: "unsubscribe_link" });
+    if (dnd.error) return failed(dnd.error.code);
     return page(200, "Unsubscribed", "<h1>You are unsubscribed.</h1>");
   } catch (error) {
     return failed(error instanceof LookupError ? error.code : undefined);

@@ -9,6 +9,13 @@ import { type ActionSpec, OPTION_WORDS } from "./registry";
 // A done step that did nothing, and why (the step's reason code).
 const DONE_SKIPPED = new Set(["ALREADY_IN_CALENDAR", "DIGEST_EMPTY", "NO_EMAIL_SENDER"]);
 
+// A "Turn Do not disturb off" step that removed a switch the contact set by opting out (Task 28b, EN128): which one, from its history.
+export const DND_REMOVED: Readonly<Record<string, string>> = {
+  sms_stop: "it turned off the Do not disturb they set by texting stop",
+  carrier_opt_out: "it turned off the Do not disturb their phone carrier set when they opted out",
+  unsubscribe_link: "it turned off the Do not disturb they set with the email unsubscribe link",
+};
+
 // Every reason code the engine can write, in the words a client reads after "Held:", "Blocked:" or "Failed:". No codes and no tool or AI
 // names in them (describe.test.ts reads the engine's source for code literals and checks each has words here). Tasks append theirs.
 export const REASON_TEXT: Record<string, string> = {
@@ -16,6 +23,7 @@ export const REASON_TEXT: Record<string, string> = {
   QUIET_HOURS: "quiet hours",
   NO_CONSENT: "no consent for this message",
   OPTED_OUT: "they opted out",
+  DND: "Do not disturb is on for this channel", // Task 28b: the contact's switch for the message's channel
   A2P_NOT_APPROVED: "texts wait for A2P approval",
   CLOSED_DAY: "the business is closed that day",
   CAP_MARKETING: "the daily limit of marketing texts",
@@ -473,6 +481,8 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
       if (detail.skipped === "has_owner") return "Skipped: already has an owner"; // an owner step's turns, only for those with no owner yet
       // Task 22 review I2: a booking the calendar brought in; Task 23: a daily summary with nothing to report, or no email to send it with
       if (e.reason_code && DONE_SKIPPED.has(e.reason_code)) return `Skipped: ${reason}`;
+      // Task 28b (EN128): a workflow turned off what the contact set by opting out; the line names it
+      if (typeof detail.dnd_removed === "string" && Object.hasOwn(DND_REMOVED, detail.dnd_removed)) return `Done: ${name} (${DND_REMOVED[detail.dnd_removed]})`;
       return e.test ? `Test: would do «${name}». Nothing was changed.` : `Done: ${name}`;
     case "step_failed":
       return `Failed: ${reason}${key}${then}`;

@@ -76,6 +76,8 @@ export interface SyncStore {
   insertNote(note: { contact_id: number; text: string; created_at: string | null }): Promise<number>;
   /** Adds a consent row, unless the newest row of that contact, channel and purpose already has this status. True when a row was added. */
   recordConsent(consent: NewConsent): Promise<boolean>;
+  /** Turns the contact's Do not disturb on for these channels as the import's (Task 28b); a switch already on keeps where it came from. */
+  turnOnDnd(contactId: number, channels: NewConsent["channel"][]): Promise<void>;
 }
 
 // A database error carries its message, which can quote the row it failed on (an email address): only the code is kept.
@@ -208,6 +210,11 @@ export function createSyncStore(db: ScopedDb, jobId: number): SyncStore {
       const { error: insertError } = await db.insert("consents", consent);
       if (insertError) throw failed("save a consent", insertError);
       return true;
+    },
+
+    async turnOnDnd(contactId, channels) {
+      const { error } = await db.rpc("contact_dnd_auto", { p_contact_id: contactId, p_channels: channels, p_on: true, p_source: "ghl" });
+      if (error) throw failed("turn on do not disturb", error);
     },
   };
 }

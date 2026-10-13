@@ -57,7 +57,7 @@ function customOf(c: GhlContact, fields: Fields, notes: string[]): Record<string
 }
 
 // GHL's do-not-disturb: the whole contact (`dnd`), or per channel. WhatsApp, Google and Facebook messages have no channel here.
-const DND_CHANNELS = [["SMS", "sms"], ["Email", "email"], ["Call", "voice"]] as const satisfies readonly (readonly [GhlDndChannel, string])[];
+const DND_CHANNELS = [["SMS", "sms"], ["Email", "email"], ["Call", "voice"]] as const satisfies readonly (readonly [GhlDndChannel, "sms" | "email" | "voice"])[];
 const revokedChannels = (c: GhlContact) => DND_CHANNELS.filter(([ghl]) => c.dnd === true || c.dndSettings?.[ghl]?.status === "active").map(([, channel]) => channel);
 
 const isBlank = (value: unknown) => value == null || (typeof value === "string" && value.trim() === "") || (Array.isArray(value) && value.length === 0);
@@ -136,9 +136,11 @@ async function importContact(c: GhlContact, fields: Fields, store: SyncStore, no
     }
   }
 
-  for (const channel of revokedChannels(c)) {
+  const dnd = revokedChannels(c);
+  for (const channel of dnd) {
     await store.recordConsent({ contact_id: contactId, channel, purpose: "marketing", status: "revoked", source: "ghl_import" });
   }
+  if (dnd.length > 0) await store.turnOnDnd(contactId, dnd); // and the switches, as the import's (Task 28b)
   return outcome;
 }
 

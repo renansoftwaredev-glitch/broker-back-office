@@ -32,6 +32,8 @@ export function buildEffect(kind: string, params: Record<string, unknown>, recor
       return { kind: "task_create", title: p.title, due_at: new Date(now + (typeof p.due_in_hours === "number" ? p.due_in_hours : 0) * HOUR).toISOString() };
     case "add_note":
       return { kind: "note_add", text: p.text };
+    case "contact.set_dnd":
+      return { kind: "dnd_set", channels: p.channels, on: p.on }; // Task 28b
     case "set_field":
       return { kind: "field_set", object: p.object, key: p.key, value: record.value ?? p.value };
     case "move_stage":

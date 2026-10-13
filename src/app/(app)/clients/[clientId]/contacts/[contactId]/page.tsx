@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { ContactAppointments } from "@/components/contact-appointments";
 import { ContactAutomations } from "@/components/contact-automations";
+import { ContactDnd } from "@/components/contact-dnd";
 import { ConsentForm, NoteForm, TaskForm, TimezoneForm } from "@/components/contact-forms";
 import { appointmentRows, Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { DeleteContactButton } from "@/components/delete-contact-button";
@@ -13,6 +14,7 @@ import { OpportunityForm, type StageGroup } from "@/components/opportunity-form"
 import { StatusBadge } from "@/components/status-badge";
 import { loadContactRuns } from "@/lib/automation/load";
 import { consentsInForce } from "@/lib/consents";
+import { dndSwitches, textsStillBlocked } from "@/lib/contacts/dnd";
 import { getClient, getClientPowers, getUserId, parseId, row, rows, timelineMessages } from "@/lib/data/load";
 import { givenGrants, isFundingPack } from "@/lib/funding/authorizations";
 import { READINESS_WORDS } from "@/lib/funding/readiness";
@@ -55,7 +57,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   );
 
   // One round trip's worth of independent queries; row-level security limits all of them to this agency's clients.
-  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments] = await Promise.all([
+  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead] = await Promise.all([
     getClient(clientId),
     getUserId(),
     contactRead,
@@ -72,6 +74,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     loadContactRuns(clientId, contactId),
     vaultRead,
     supabase.from("appointments").select("id, title, starts_at, ends_at, status").match({ ...mine, contact_id: contactId }).order("starts_at").order("id"),
+    supabase.from("contact_dnd").select("channel, source, set_at, set_by").match({ ...mine, contact_id: contactId }),
   ]);
   const contact = row(contactResult, "load the contact") ?? notFound();
   const vault = isFundingPack(client.pack_key);
@@ -82,6 +85,10 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
 
   const consentRows = rows(consents, "load the consents");
   const inForce = consentsInForce(consentRows);
+  // Do not disturb (Task 28b): a member who turned a switch on is named by their email, from the client's team (read only when one did)
+  const dndRows = rows(dndRead, "load Do not disturb");
+  const dndTeam = dndRows.some((d) => d.set_by) ? new Map((await getClientTeam(clientId)).map((m) => [m.userId, m.email])) : new Map<string, string>();
+  const dnd = dndSwitches(dndRows, (iso) => `on ${when(iso)}`, (id) => dndTeam.get(id) || undefined);
   const timeline = rows(activities, "load the timeline");
   const sentMessages = await timelineMessages(supabase, timeline); // the engine's texts and emails on it (EF20)
   const fieldDefs = toFieldDefs(rows(defs, "load the custom fields"));
@@ -192,6 +199,10 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
             <Collapsible flat title="Record consent">
               <ConsentForm contactId={contactId} />
             </Collapsible>
+          </Section>
+
+          <Section id="dnd" title="Do not disturb">
+            <ContactDnd contactId={contactId} switches={dnd} textsBlocked={textsStillBlocked(inForce)} />
           </Section>
 
           {vault && (
