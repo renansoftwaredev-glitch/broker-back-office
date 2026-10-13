@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { DoneButton } from "@/components/contact-forms";
-import type { TimelineMessage } from "@/lib/data/load";
+import type { TimelineCall, TimelineMessage } from "@/lib/data/load";
 import { EmptyFields } from "@/components/empty-fields";
 import { formatCustomValue } from "@/lib/contacts/phone";
 import { formatDateTime, stageChangeText } from "@/lib/format";
@@ -102,6 +102,22 @@ export type Activity = { id: number; type: string; body: unknown; created_at: st
 
 const NO_NAMES: ReadonlyMap<number, string> = new Map();
 const NO_MESSAGES: ReadonlyMap<number, TimelineMessage> = new Map();
+const NO_CALLS: ReadonlyMap<number, TimelineCall> = new Map();
+
+// A call line (engine Task 83; {"call_id": n}): "Call, 3 min, answered", "Missed call, voicemail 0:42" or "Missed call", with the voicemail's
+// address when there is one; a call the 13-month trim removed (or the member cannot read) says so.
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+function callLine(body: Record<string, unknown>, calls: ReadonlyMap<number, TimelineCall>): { text: string; voicemail: string | null; label: string } | null {
+  if (typeof body.call_id !== "number") return null;
+  const call = calls.get(body.call_id);
+  if (!call) return { text: "Call older than 13 months", voicemail: null, label: "" };
+  const seconds = call.voicemail_seconds ?? 0;
+  const label = `Voicemail, ${clock(seconds)}`;
+  if (call.answered === null) return { text: "Call in progress", voicemail: null, label };
+  if (!call.answered) return { text: call.voicemail ? `Missed call, voicemail ${clock(seconds)}` : "Missed call", voicemail: call.voicemail, label };
+  const d = call.duration_seconds;
+  return { text: d === null ? "Call, answered" : `Call, ${d < 60 ? `${d} sec` : `${Math.ceil(d / 60)} min`}, answered`, voicemail: null, label };
+}
 
 // A workflow's message in words (engine Task 21, EF20): "Sent" means the sender accepted it (with Gmail, bounces come back to the inbox).
 const MESSAGE_STATUS: Record<string, string> = {
@@ -127,19 +143,21 @@ function messageText(body: Record<string, unknown>, messages: ReadonlyMap<number
 }
 
 // stageNames and dealNames (by id) turn a stage change into "Furnace replacement: Moved from New Lead to Sold"; messages (by id) are the
-// engine's texts and emails the timeline points at (timelineMessages in src/lib/data/load.ts).
+// engine's texts and emails the timeline points at (timelineMessages in src/lib/data/load.ts), calls (by id) its calls (timelineCalls).
 export function Timeline({
   activities,
   timeZone,
   stageNames = NO_NAMES,
   dealNames = NO_NAMES,
   messages = NO_MESSAGES,
+  calls = NO_CALLS,
 }: {
   activities: Activity[];
   timeZone: string;
   stageNames?: ReadonlyMap<number, string>;
   dealNames?: ReadonlyMap<number, string>;
   messages?: ReadonlyMap<number, TimelineMessage>;
+  calls?: ReadonlyMap<number, TimelineCall>;
 }) {
   if (activities.length === 0) return <p className="meta">Nothing yet. Notes and changes will appear here.</p>;
   return (
@@ -147,8 +165,11 @@ export function Timeline({
       {activities.map((activity) => {
         const body = isRecord(activity.body) ? activity.body : {};
         const sent = activity.type === "sms" || activity.type === "email" ? messageText(body, messages) : null;
+        const call = activity.type === "call" ? callLine(body, calls) : null;
         const text =
-          sent ?? ("text" in body && typeof body.text === "string" ? body.text : activity.type === "stage_change" ? stageChangeText(body, stageNames, dealNames.get(activity.opportunity_id ?? 0)) : "");
+          call?.text ??
+          sent ??
+          ("text" in body && typeof body.text === "string" ? body.text : activity.type === "stage_change" ? stageChangeText(body, stageNames, dealNames.get(activity.opportunity_id ?? 0)) : "");
         return (
           <li key={activity.id} className="min-w-0 rounded-md border p-3">
             <p className="meta">
@@ -156,6 +177,7 @@ export function Timeline({
               <time dateTime={activity.created_at}>{formatDateTime(activity.created_at, timeZone)}</time>
             </p>
             {text && <p className="mt-1 whitespace-pre-wrap break-words">{text}</p>}
+            {call?.voicemail && <audio controls preload="none" src={call.voicemail} aria-label={call.label} className="mt-2 w-full max-w-sm" />}
           </li>
         );
       })}

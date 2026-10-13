@@ -113,3 +113,22 @@ export async function timelineMessages(
   const found = rows(await supabase.from("messages").select("id, channel, subject, body, status").in("id", ids), "load the timeline's messages");
   return new Map(found.map(({ id, ...message }) => [id, message]));
 }
+
+// The calls the timeline's call lines point at ({"call_id": n}; engine Task 83), read with the member's own session. A call with a
+// voicemail gets the address that plays it (the voicemail route, never Twilio's).
+export type TimelineCall = { answered: boolean | null; duration_seconds: number | null; voicemail_seconds: number | null; voicemail: string | null };
+export async function timelineCalls(
+  supabase: Awaited<ReturnType<typeof createServerSupabase>>,
+  clientId: number,
+  activities: { type: string; body: unknown }[],
+): Promise<Map<number, TimelineCall>> {
+  const ids = activities.flatMap(({ type, body }) => {
+    const id = type === "call" && typeof body === "object" && body !== null ? (body as { call_id?: unknown }).call_id : undefined;
+    return typeof id === "number" ? [id] : [];
+  });
+  if (ids.length === 0) return new Map();
+  const found = rows(await supabase.from("calls").select("id, answered, duration_seconds, voicemail_seconds, voicemail_ref").eq("client_id", clientId).in("id", ids), "load the timeline's calls");
+  return new Map(
+    found.map(({ id, voicemail_ref, ...call }) => [id, { ...call, voicemail: voicemail_ref ? `/clients/${clientId}/calls/${id}/voicemail` : null }]),
+  );
+}

@@ -15,7 +15,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { loadContactRuns } from "@/lib/automation/load";
 import { consentsInForce } from "@/lib/consents";
 import { dndSwitches, emailUnsubscribed, textsNotes } from "@/lib/contacts/dnd";
-import { getClient, getClientPowers, getUserId, parseId, row, rows, timelineMessages } from "@/lib/data/load";
+import { getClient, getClientPowers, getUserId, parseId, row, rows, timelineCalls, timelineMessages } from "@/lib/data/load";
 import { givenGrants, isFundingPack } from "@/lib/funding/authorizations";
 import { READINESS_WORDS } from "@/lib/funding/readiness";
 import { loadReadiness } from "@/lib/data/readiness";
@@ -93,7 +93,10 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   const dnd = dndSwitches(dndRows, onDay, (id) => dndTeam.get(id) || undefined);
   const stopNotes = textsNotes(rows(stoppedRead, "load the STOP in force"), onDay);
   const timeline = rows(activities, "load the timeline");
-  const sentMessages = await timelineMessages(supabase, timeline); // the engine's texts and emails on it (EF20)
+  const [sentMessages, callRows] = await Promise.all([
+    timelineMessages(supabase, timeline), // the engine's texts and emails on it (EF20)
+    timelineCalls(supabase, clientId, timeline), // its calls (Task 83)
+  ]);
   const fieldDefs = toFieldDefs(rows(defs, "load the custom fields"));
   const opportunityRows = rows(opportunities, "load the opportunities");
   const stages = rows(stageRows, "load the stages");
@@ -239,7 +242,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
             <Collapsible flat title="Add note">
               <NoteForm clientId={clientId} contactId={contactId} />
             </Collapsible>
-            <Timeline activities={timeline} timeZone={client.timezone} stageNames={stageNames} dealNames={new Map(opportunityRows.map((o) => [o.id, o.name]))} messages={sentMessages} />
+            <Timeline activities={timeline} timeZone={client.timezone} stageNames={stageNames} dealNames={new Map(opportunityRows.map((o) => [o.id, o.name]))} messages={sentMessages} calls={callRows} />
             {timeline.length === TIMELINE_LIMIT && <p className="meta">Showing the latest {TIMELINE_LIMIT} entries.</p>}
           </Section>
         </div>

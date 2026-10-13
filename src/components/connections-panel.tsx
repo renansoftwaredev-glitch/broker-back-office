@@ -2,12 +2,13 @@ import { AlertClientForm, GoogleConnect } from "@/components/google-connect";
 import { CONNECTOR_CARDS, type ConnectorCard } from "@/lib/automation/catalog";
 import { GhlTextingControls } from "@/components/ghl-texting-card";
 import { ResendControls } from "@/components/resend-card";
+import { NumberCallSettings } from "@/components/phone-number-settings";
 import { TwilioControls } from "@/components/twilio-card";
 import { GHL_INVALID_WORDS, ghlTextingMissing } from "@/lib/connectors/ghl-sms/spec";
 import { allowedLine, INVALID_WORDS as GOOGLE_INVALID_WORDS, notAllowedLine } from "@/lib/connectors/google/spec";
 import { RESEND_INVALID_WORDS } from "@/lib/connectors/resend/spec";
 import { A2P_STATUS_WORDS, type A2pStatus } from "@/lib/connectors/twilio/a2p-checks";
-import { TWILIO_INVALID_WORDS } from "@/lib/connectors/twilio/spec";
+import { CALLS_BILLED, NO_RECORDING, type NumberCalls, TWILIO_INVALID_WORDS } from "@/lib/connectors/twilio/spec";
 
 // The connection cards of a client's Connections page (engine Task 15), one per CONNECTOR_CARDS entry: its status in words, what it does,
 // who bills for it, and what must happen first. Every member sees them; owners and admins also get a card's own connect button (Google,
@@ -17,7 +18,8 @@ import { TWILIO_INVALID_WORDS } from "@/lib/connectors/twilio/spec";
 type Connection = { provider: string; status: string; last_error_code?: string | null; scopes?: string[]; account_ref?: string | null };
 // numbers: the client's Twilio numbers that text through Trifecta (phone_numbers), shown to every member; a2p: its A2P status through
 // Twilio (Task 29), in words for every member; ghl: the core GHL connection's status ("none" without one) and whether this client's own
-// GoHighLevel campaign is confirmed (Task 70)
+// GoHighLevel campaign is confirmed (Task 70); calls: each Twilio number's call settings (Task 83), for every member in words and for
+// owners and admins as a form while Twilio is connected; business: the client's name, which the usual voicemail greeting says
 type Facts = {
   connections: Connection[];
   endpoints: { direction: string; enabled: boolean }[];
@@ -25,6 +27,8 @@ type Facts = {
   packKey?: string | null;
   a2p?: A2pStatus;
   ghl?: { sync: string; a2p: boolean };
+  calls?: NumberCalls[];
+  business?: string;
 };
 const INVALID_WORDS: Readonly<Record<string, string>> = { ...GOOGLE_INVALID_WORDS, ...TWILIO_INVALID_WORDS, ...GHL_INVALID_WORDS, ...RESEND_INVALID_WORDS };
 
@@ -94,6 +98,13 @@ function ConnectionCards({ facts, clientId, admin }: { facts: Facts; clientId: n
             {first && <p className="meta">{first}</p>}
             {card.key === "twilio" && facts.numbers && facts.numbers.length > 0 && <p className="text-sm">Numbers texting through Trifecta: {facts.numbers.join(", ")}</p>}
             {card.key === "twilio" && connection && <p className="text-sm">Texting registration (A2P): {A2P_STATUS_WORDS[facts.a2p ?? "not_started"]}</p>}
+            {card.key === "twilio" && <p className="meta">{CALLS_BILLED}</p>}
+            {card.key === "twilio" && <p className="meta">{NO_RECORDING}</p>}
+            {card.key === "twilio" &&
+              connection &&
+              facts.calls?.map((n) => (
+                <NumberCallSettings key={n.id} clientId={clientId} number={n} business={facts.business ?? ""} admin={admin && connection.status === "connected"} />
+              ))}
             {missing && <p className="text-sm">Still needed: {missing}</p>}
             {card.key === "resend" && connection?.account_ref && <p className="text-sm [overflow-wrap:anywhere]">Sends from {connection.account_ref}</p>}
             {card.key === "google" && admin && <GoogleConnect clientId={clientId} again={!!connection} />}

@@ -44,9 +44,8 @@ export function buildEffect(kind: string, params: Record<string, unknown>, recor
       // turns: the next person is picked inside engine_apply, under the run's lease, so one step key picks once (Task 68)
       return p.mode === "rotate" ? { kind: "owner_rotate", users: p.users, only_unassigned: p.only_unassigned } : { kind: "owner_assign", user_id: p.user_id };
     case "workflow.start":
-      // TODO(EN32b, Task 83): a run this starts from a call-triggered run inherits the call, but the send gate's text-back refusal reads
-      // only its own workflow's triggers. No trigger is a call trigger yet (registry.test.ts pins that); Task 83 makes the gate follow
-      // enrollments.caused_by_event_id -> automation_events.caused_by_enrollment_id back to a call-started run and refuse the text.
+      // EN32b (Task 83): a run this starts from a call-started run carries the call (enrollments.from_call, set when the run is inserted
+      // from this event), and the send gate's text-back block refuses its texts too
       return { kind: "run_start", workflow_id: record.workflowId };
     case "workflow.remove":
       // "all" ends every other workflow's run here; the executor then ends this run too. A workflow that is gone has no runs to end.

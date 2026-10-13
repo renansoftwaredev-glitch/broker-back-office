@@ -55,12 +55,13 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
       .maybeSingle(),
     // live and in Deleted: a held workflow in Deleted keeps its hold (saveSendingRules), and the form says so (final review C-I1)
     supabase.from("workflows").select("id, name, deleted_at").eq("client_id", clientId).order("name").order("id"),
-    // the client's Twilio numbers (Task 27)
-    supabase.from("phone_numbers").select("e164").eq("client_id", clientId).order("e164"),
+    // the client's Twilio numbers (Task 27) and their call settings (Task 83)
+    supabase.from("phone_numbers").select("id, e164, voice_on, forward_to, ring_seconds, voicemail_greeting").eq("client_id", clientId).order("e164"),
     // the core GHL connection, which GoHighLevel texting rides on (Task 70)
     supabase.from("ghl_connections").select("status").eq("client_id", clientId).maybeSingle(),
   ]);
   const admin = powers.admin;
+  const numberRows = rows(numbers, "load the numbers");
   // a Resend endpoint (Task 58) is the Resend card's own: made and kept by Connect, never listed or changed as a webhook
   const endpointRows = rows(endpoints, "load the webhooks").filter((e) => e.preset !== "resend");
   const connectionRows = rows(connections, "load the connections");
@@ -134,7 +135,9 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
         facts={{
           connections: connectionRows,
           endpoints: endpointRows,
-          numbers: rows(numbers, "load the numbers").map((n) => n.e164),
+          numbers: numberRows.map((n) => n.e164),
+          calls: numberRows,
+          business: client.name,
           packKey: client.pack_key,
           // the A2P status through Twilio (Task 29), in words for every member
           a2p: s?.a2p_provider === "twilio" && isA2pStatus(s.a2p_status) ? s.a2p_status : "not_started",

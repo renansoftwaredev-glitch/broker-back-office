@@ -72,3 +72,63 @@ describe("the Twilio card", () => {
     });
   });
 });
+
+// Task 83: each number's call settings on the card (a form for owners and admins, one sentence for everyone else), who bills the minutes,
+// and the call lines of the contact's timeline with the voicemail's own address.
+describe("calls", () => {
+  const calls = [
+    { id: 4, e164: "+13125550188", voice_on: false, forward_to: [], ring_seconds: 20, voicemail_greeting: null },
+    { id: 5, e164: "+13125550189", voice_on: true, forward_to: ["+13125550100", "+13125550101"], ring_seconds: 25, voicemail_greeting: "Hi" },
+  ];
+  const withCalls = (admin: boolean) =>
+    card(
+      renderToStaticMarkup(
+        ConnectionsPanel({ facts: { connections: [{ provider: "twilio", status: "connected", last_error_code: null }], endpoints: [], packKey: "hvac", calls, business: "Northside" }, clientId: 7, admin }),
+      ),
+    );
+
+  test("owners and admins get one form per number, with the warning before the first switch-on, and the card says who bills calls", () => {
+    const html = withCalls(true);
+    expect(html).toContain("Calls and voicemail are billed by Twilio to your Twilio account.");
+    expect(html).toContain("Call recording is not offered yet.");
+    expect(html.match(/<legend[^>]*>Calls to \+1312555018[89]<\/legend>/g)).toHaveLength(2);
+    expect(html.match(/Calls to this number will come to Trifecta\. Whatever answered them before stops\./g)).toHaveLength(1); // only the one not on yet
+    expect(html).toMatch(/<label[^>]*>Forward to, number 3<\/label>/);
+    expect(html).toContain('value="+13125550101"');
+    expect(html).toContain("You&#x27;ve reached Northside.");
+    expect(html.match(/<button[^>]*>Save call settings<\/button>/g)).toHaveLength(2);
+  });
+
+  test("staff read the call settings in words, with no field and no button", () => {
+    const html = withCalls(false);
+    expect(html).toContain("Calls to +13125550188: not taken here.");
+    expect(html).toContain("Calls to +13125550189: taken here, ringing +13125550100, +13125550101 for 25 seconds, then voicemail with your own greeting.");
+    expect(html).toContain("Calls and voicemail are billed by Twilio to your Twilio account.");
+    expect(html).not.toContain("<input");
+    expect(html).not.toContain("<button");
+  });
+
+  test("the timeline reads a call in words and plays a voicemail from the app's own address", async () => {
+    const { Timeline } = await import("@/components/contact-sections");
+    const at = "2026-10-13T15:00:00Z";
+    const html = renderToStaticMarkup(
+      Timeline({
+        activities: [1, 2, 3, 4, 5].map((n) => ({ id: n, type: "call", body: { call_id: n }, created_at: at })),
+        timeZone: "America/Chicago",
+        calls: new Map([
+          [1, { answered: true, duration_seconds: 170, voicemail_seconds: null, voicemail: null }],
+          [2, { answered: false, duration_seconds: 61, voicemail_seconds: 42, voicemail: "/clients/7/calls/2/voicemail" }],
+          [3, { answered: false, duration_seconds: 4, voicemail_seconds: null, voicemail: null }],
+          [4, { answered: true, duration_seconds: 45, voicemail_seconds: null, voicemail: null }],
+        ]),
+      }),
+    );
+    expect(html).toContain("Call, 3 min, answered");
+    expect(html).toContain("Missed call, voicemail 0:42");
+    expect(html).toContain('<audio controls="" preload="none" src="/clients/7/calls/2/voicemail" aria-label="Voicemail, 0:42"');
+    expect(html).toContain(">Missed call<");
+    expect(html).toContain("Call, 45 sec, answered");
+    expect(html).toContain("Call older than 13 months");
+    expect(html.match(/<audio/g)).toHaveLength(1);
+  });
+});
