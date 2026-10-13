@@ -6,10 +6,13 @@ import { isStatusOnly } from "@/lib/automation/content";
 import { deliveryWords } from "@/lib/automation/describe";
 import { type AuthMode, mappingSchema, PRESETS } from "@/lib/automation/webhooks";
 import { googleReturnNotice } from "@/lib/connectors/google/spec";
+import { A2P_STATUSES, type A2pStatus } from "@/lib/connectors/twilio/a2p-checks";
 import { getClient, getClientPowers, getUserId, one, parseId, row, rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Connection settings" };
+
+const isA2pStatus = (value: string): value is A2pStatus => (A2P_STATUSES as readonly string[]).includes(value);
 
 // A client's connections (engine Task 15): the connection cards, its webhooks, its sending rules, pausing its workflows, and the links its
 // messages carry. Every member who reaches the client reads all of it; owners and admins change it (EF21). The Google sign-in comes back
@@ -46,7 +49,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
       .order("id"),
     supabase
       .from("messaging_settings")
-      .select("quiet_start, quiet_end, sunday_start, marketing_sms_per_day, sms_per_day, holds, paused_reason")
+      .select("quiet_start, quiet_end, sunday_start, marketing_sms_per_day, sms_per_day, holds, paused_reason, a2p_status, a2p_provider")
       .eq("client_id", clientId)
       .maybeSingle(),
     // live and in Deleted: a held workflow in Deleted keeps its hold (saveSendingRules), and the form says so (final review C-I1)
@@ -116,7 +119,14 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
         </p>
       )}
       <ConnectionsPanel
-        facts={{ connections: rows(connections, "load the connections"), endpoints: endpointRows, numbers: rows(numbers, "load the numbers").map((n) => n.e164), packKey: client.pack_key }}
+        facts={{
+          connections: rows(connections, "load the connections"),
+          endpoints: endpointRows,
+          numbers: rows(numbers, "load the numbers").map((n) => n.e164),
+          packKey: client.pack_key,
+          // the A2P status through Twilio (Task 29), in words for every member
+          a2p: s?.a2p_provider === "twilio" && isA2pStatus(s.a2p_status) ? s.a2p_status : "not_started",
+        }}
         clientId={clientId}
         admin={admin}
         alerts={alerts}

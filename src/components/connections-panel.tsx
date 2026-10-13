@@ -2,6 +2,7 @@ import { AlertClientForm, GoogleConnect } from "@/components/google-connect";
 import { CONNECTOR_CARDS, type ConnectorCard } from "@/lib/automation/catalog";
 import { TwilioControls } from "@/components/twilio-card";
 import { allowedLine, INVALID_WORDS as GOOGLE_INVALID_WORDS, notAllowedLine } from "@/lib/connectors/google/spec";
+import { A2P_STATUS_WORDS, type A2pStatus } from "@/lib/connectors/twilio/a2p-checks";
 import { TWILIO_INVALID_WORDS } from "@/lib/connectors/twilio/spec";
 
 // The connection cards of a client's Connections page (engine Task 15), one per CONNECTOR_CARDS entry: its status in words, what it does,
@@ -10,8 +11,9 @@ import { TWILIO_INVALID_WORDS } from "@/lib/connectors/twilio/spec";
 // hiddenForPacks holds the client's pack is not shown (Twilio for funding and credit repair, whose texts go through GoHighLevel only).
 
 type Connection = { provider: string; status: string; last_error_code?: string | null; scopes?: string[] };
-// numbers: the client's Twilio numbers that text through Trifecta (phone_numbers), shown to every member
-type Facts = { connections: Connection[]; endpoints: { direction: string; enabled: boolean }[]; numbers?: string[]; packKey?: string | null };
+// numbers: the client's Twilio numbers that text through Trifecta (phone_numbers), shown to every member; a2p: its A2P status through
+// Twilio (Task 29), in words for every member
+type Facts = { connections: Connection[]; endpoints: { direction: string; enabled: boolean }[]; numbers?: string[]; packKey?: string | null; a2p?: A2pStatus };
 const INVALID_WORDS: Readonly<Record<string, string>> = { ...GOOGLE_INVALID_WORDS, ...TWILIO_INVALID_WORDS };
 
 // A webhook card counts as connected while the client has a switched-on webhook that way; any other card follows its connection row. A
@@ -74,6 +76,7 @@ function ConnectionCards({ facts, clientId, admin }: { facts: Facts; clientId: n
             {card.billedBy && <p className="meta">{card.billedBy}</p>}
             {first && <p className="meta">{first}</p>}
             {card.key === "twilio" && facts.numbers && facts.numbers.length > 0 && <p className="text-sm">Numbers texting through Trifecta: {facts.numbers.join(", ")}</p>}
+            {card.key === "twilio" && connection && <p className="text-sm">Texting registration (A2P): {A2P_STATUS_WORDS[facts.a2p ?? "not_started"]}</p>}
             {card.key === "google" && admin && <GoogleConnect clientId={clientId} again={!!connection} />}
             {card.key === "twilio" && admin && <TwilioControls clientId={clientId} connection={(connection?.status as "connected" | "invalid" | "pending" | undefined) ?? null} />}
           </li>

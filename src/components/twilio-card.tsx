@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { A2pSection } from "@/components/a2p-form";
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
@@ -28,6 +29,7 @@ export function TwilioControls({ clientId, connection }: { clientId: number; con
       {connection !== null && <CheckAndDisconnect clientId={clientId} onDisconnected={disconnected} />}
       {connection === "connected" && <Numbers clientId={clientId} />}
       {connection === "connected" && <FindNumber clientId={clientId} />}
+      {connection === "connected" && <A2pSection clientId={clientId} />}
     </div>
   );
 }

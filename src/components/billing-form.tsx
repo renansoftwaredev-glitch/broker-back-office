@@ -12,7 +12,9 @@ import { BILLING_STATUSES } from "@/lib/hq/flags";
 const MONEY_HINT = "Dollars, for example 497 or 497.50";
 
 // The client's billing record. Each input's id is its name in the action's input, so a field error lands under the right input.
-export function BillingForm({ clientId, values }: { clientId: number; values: Omit<BillingInput, "client_id"> }) {
+// `deals`: the open deals of the agency's own client for alerts, one of which is this client's onboarding deal (Task 29: it hears of the
+// client's A2P status); null when the agency has not chosen that client.
+export function BillingForm({ clientId, values, deals }: { clientId: number; values: Omit<BillingInput, "client_id">; deals?: { id: number; name: string }[] | null }) {
   const router = useRouter();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [saved, setSaved] = useState(false);
@@ -33,6 +35,7 @@ export function BillingForm({ clientId, values }: { clientId: number; values: Om
         term_ends_on: text("term_ends_on"),
         billing_status: text("billing_status"),
         notes: text("notes"),
+        ...(deals && { onboarding_opportunity_id: text("onboarding_opportunity_id") }),
       }),
     );
     if (!result) return;
@@ -56,6 +59,22 @@ export function BillingForm({ clientId, values }: { clientId: number; values: Om
       <TextField label="Went live on" id="went_live_on" type="date" defaultValue={values.went_live_on} error={fieldErrors.went_live_on} />
       <TextField label="Term ends on" id="term_ends_on" type="date" defaultValue={values.term_ends_on} error={fieldErrors.term_ends_on} />
       <TextAreaField label="Notes" id="notes" defaultValue={values.notes} error={fieldErrors.notes} />
+      {deals ? (
+        <SelectField
+          label="Onboarding deal"
+          id="onboarding_opportunity_id"
+          defaultValue={values.onboarding_opportunity_id ?? ""}
+          hint="The client's deal in the agency's own client: its A2P status field and a task follow the client's texting registration."
+          error={fieldErrors.onboarding_opportunity_id}
+        >
+          <option value="">None</option>
+          {deals.map((deal) => (
+            <option key={deal.id} value={String(deal.id)}>{deal.name}</option>
+          ))}
+        </SelectField>
+      ) : (
+        deals === null && <p className="meta">Onboarding deal: choose the agency&apos;s own client for alerts on its Connections page first.</p>
+      )}
       <FormError id="billing-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
       <div className="flex items-center gap-3">
         <Button type="submit" disabled={busy}>Save billing</Button>

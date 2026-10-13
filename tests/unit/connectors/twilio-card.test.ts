@@ -9,10 +9,11 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {} }), unstabl
 
 import { ConnectionsPanel } from "@/components/connections-panel";
 import { CONNECTOR_CARDS } from "@/lib/automation/catalog";
+import type { A2pStatus } from "@/lib/connectors/twilio/a2p-checks";
 
 type Row = { provider: string; status: string; last_error_code: string | null };
-const panel = (connections: Row[], opts: { admin?: boolean; packKey?: string; numbers?: string[] } = {}) =>
-  renderToStaticMarkup(ConnectionsPanel({ facts: { connections, endpoints: [], numbers: opts.numbers, packKey: opts.packKey ?? "hvac" }, clientId: 7, admin: opts.admin ?? true }));
+const panel = (connections: Row[], opts: { admin?: boolean; packKey?: string; numbers?: string[]; a2p?: A2pStatus } = {}) =>
+  renderToStaticMarkup(ConnectionsPanel({ facts: { connections, endpoints: [], numbers: opts.numbers, packKey: opts.packKey ?? "hvac", a2p: opts.a2p }, clientId: 7, admin: opts.admin ?? true }));
 const card = (html: string) => {
   const start = html.indexOf('<h2 class="section-title">Twilio texting</h2>');
   return start < 0 ? "" : html.slice(start, html.indexOf("</li>", start));
@@ -48,6 +49,19 @@ describe("the Twilio card", () => {
     expect(admin).toMatch(/<button[^>]*>Check again<\/button>/);
     expect(admin).toMatch(/<button[^>]*>Disconnect<\/button>/);
     expect(admin).toMatch(/<button[^>]*>Connect again<\/button>/);
+  });
+
+  // Task 29: every member reads the A2P status in words; the form, the fees and Submit are for owners and admins only (a2p-form.tsx)
+  test("staff see the A2P status in words and no Submit button", () => {
+    const connected = [{ provider: "twilio", status: "connected", last_error_code: null }];
+    expect(card(panel(connected, { admin: false, a2p: "submitted" }))).toContain(
+      "Texting registration (A2P): Submitted: Twilio and the carriers are reviewing it. Texts wait until it is approved.",
+    );
+    expect(card(panel(connected, { admin: false }))).toContain("Texting registration (A2P): Not registered yet");
+    const staff = card(panel(connected, { admin: false, a2p: "approved" }));
+    expect(staff).toContain("Approved: texts can go out.");
+    expect(staff).not.toMatch(/Submit|<button/);
+    expect(card(panel([], { admin: false }))).not.toContain("Texting registration"); // nothing to say before Twilio is connected
   });
 
   test("funding and credit-repair clients never see it", () => {

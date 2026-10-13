@@ -193,3 +193,30 @@ test("a failed read of the memberships goes to the error page", async () => {
   fake.fail("agency_members.select", { code: "XX000", message: "boom" });
   await expect(getMemberRoles()).rejects.toThrow("Could not load your team roles.");
 });
+
+// Task 29: the client's onboarding deal in the agency's own client (its alert client), which hears of the client's A2P status changes.
+test("the onboarding deal is a deal of the agency's alert client; blank clears it, left out keeps it", async () => {
+  const deal = "Choose a deal from the list";
+  // left out: the stored link is kept (the upsert does not name it)
+  await saveClientBilling(form);
+  expect(fake.one("client_billing.upsert").payload).not.toHaveProperty("onboarding_opportunity_id");
+  // blank: cleared
+  fake.calls = [];
+  expect(await saveClientBilling({ ...form, onboarding_opportunity_id: "" })).toEqual({ ok: true, data: { client_id: 7 } });
+  expect(fake.one("client_billing.upsert").payload).toMatchObject({ onboarding_opportunity_id: null });
+  // a deal of the alert client
+  fake.calls = [];
+  fake.ok("clients.select", { agencies: { alert_client_id: 3 } });
+  fake.ok("opportunities.select", { client_id: 3 });
+  expect(await saveClientBilling({ ...form, onboarding_opportunity_id: "42" })).toEqual({ ok: true, data: { client_id: 7 } });
+  expect(fake.one("client_billing.upsert").payload).toMatchObject({ onboarding_opportunity_id: 42 });
+  // a deal of any other client, a deal that is not there, or no alert client: refused before any write
+  for (const [opportunity, alert] of [[{ client_id: 9 }, 3], [null, 3], [{ client_id: 3 }, null]] as const) {
+    fake.calls = [];
+    fake.ok("clients.select", { agencies: { alert_client_id: alert } });
+    fake.ok("opportunities.select", opportunity);
+    expect(await errorsFor({ onboarding_opportunity_id: "42" } as Partial<typeof form>)).toEqual({ onboarding_opportunity_id: deal });
+    expect(fake.all("client_billing.upsert")).toHaveLength(0);
+  }
+  expect(await errorsFor({ onboarding_opportunity_id: "abc" } as Partial<typeof form>)).toEqual({ onboarding_opportunity_id: deal });
+});

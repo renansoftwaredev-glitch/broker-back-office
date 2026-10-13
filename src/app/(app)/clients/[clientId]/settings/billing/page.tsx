@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { BillingForm } from "@/components/billing-form";
 import { AiUse } from "@/components/usage-notice";
-import { canManageBilling, getClient, getMemberRoles, parseId, row } from "@/lib/data/load";
+import { canManageBilling, getClient, getMemberRoles, parseId, row, rows } from "@/lib/data/load";
 import { isBillingStatus } from "@/lib/hq/flags";
 import { dollarsText } from "@/lib/money";
 import { getEntitlements } from "@/lib/plans/entitlements";
@@ -19,13 +19,21 @@ export default async function BillingSettingsPage({ params }: PageProps<"/client
   const client = await getClient(parseId((await params).clientId));
   if (!canManageBilling(await getMemberRoles(), client.agency_id)) notFound();
   const supabase = await createServerSupabase();
-  const [billing, { offer, unreadable }, plan, locations, entitlements] = await Promise.all([
+  const [billing, { offer, unreadable }, plan, locations, entitlements, agency] = await Promise.all([
     supabase.from("client_billing").select("*").eq("client_id", client.id).maybeSingle(),
     loadOfferState(supabase, client.agency_id),
     supabase.from("client_plans").select("plan_key, addons, ai_tier, internal").eq("client_id", client.id).maybeSingle(),
     supabase.from("locations").select("id", { count: "exact", head: true }).eq("client_id", client.id),
     getEntitlements(client.id),
+    supabase.from("agencies").select("alert_client_id").eq("id", client.agency_id).maybeSingle(),
   ]);
+  // the agency's own client for alerts (Task 21) holds the client's onboarding deal (Task 29): its deals, newest first, and always the one
+  // linked now, so a save never drops it
+  const alertClient = row(agency, "load the agency")?.alert_client_id ?? null;
+  const linked = row(billing, "load the billing record")?.onboarding_opportunity_id ?? null;
+  // ponytail: the newest 500 deals; a search when an agency's own client holds more
+  const deals = alertClient ? rows(await supabase.from("opportunities").select("id, name").eq("client_id", alertClient).order("id", { ascending: false }).limit(500), "load the deals") : null;
+  if (deals && linked && !deals.some((d) => d.id === linked)) deals.push({ id: linked, name: "The deal linked now" });
   const record = row(billing, "load the billing record");
   const planned = row(plan, "load the plan");
   row(locations, "count the locations"); // throws on an error; the count itself comes with the response
@@ -41,6 +49,7 @@ export default async function BillingSettingsPage({ params }: PageProps<"/client
     went_live_on: record?.went_live_on ?? "",
     term_ends_on: record?.term_ends_on ?? "",
     notes: record?.notes ?? "",
+    onboarding_opportunity_id: record?.onboarding_opportunity_id?.toString() ?? "",
   };
   return (
     <div className="flex flex-col gap-6">
@@ -51,7 +60,7 @@ export default async function BillingSettingsPage({ params }: PageProps<"/client
           <p className="meta">What the plan, add-ons and AI add-on come to for the client&apos;s locations. A new price on Plans and prices never changes the monthly fee below.</p>
         </div>
       )}
-      <BillingForm clientId={client.id} values={values} />
+      <BillingForm clientId={client.id} values={values} deals={deals} />
       <section aria-labelledby="ai-use" className="flex flex-col gap-3">
         <h2 id="ai-use" className="section-title">AI use this month</h2>
         <AiUse usage={entitlements.usage} />

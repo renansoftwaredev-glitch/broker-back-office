@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { BILLING_STATUSES } from "@/lib/hq/flags";
 import { toCents } from "@/lib/money";
-import { anyDay, attempt, begin, blankText, dbFailure, fail, isDay, recordId } from "./common";
+import { anyDay, attempt, begin, blankText, dbFailure, fail, invalid, isDay, recordId } from "./common";
 import type { ActionResult } from "./result";
 
 // The text of each form field, as typed. Money is in dollars here and in cents in the database.
@@ -17,6 +17,8 @@ export type BillingInput = {
   term_ends_on: string;
   billing_status: string;
   notes: string;
+  // the client's onboarding deal in the agency's alert client, by id ("" clears it; left out keeps it), engine Task 29
+  onboarding_opportunity_id?: string;
 };
 
 // The largest fee is $100 million, so the fees of 900,000 clients still add up to less than Number.MAX_SAFE_INTEGER in the HQ totals.
@@ -46,6 +48,8 @@ const term = z
 // Always sent, so that an input that leaves it out cannot clear the stored notes. Blank is null.
 const notes = blankText(2000);
 
+const DEAL = "Choose a deal from the list";
+
 // Zod skips a check on the whole object once a field has failed, so the date-order checks opt in with `when`: every error then shows at
 // once. They compare only two real days (a field that failed holds whatever was typed), and only when the input is an object at all.
 const isObject = ({ value }: { value: unknown }) => typeof value === "object" && value !== null;
@@ -62,6 +66,12 @@ const billingSchema = z
     term_ends_on: anyDay,
     billing_status: z.enum(BILLING_STATUSES, { error: "Choose a billing status" }),
     notes,
+    onboarding_opportunity_id: z
+      .string()
+      .trim()
+      .refine((text) => text === "" || /^[1-9]\d{0,17}$/.test(text), DEAL)
+      .transform((text) => (text === "" ? null : Number(text)))
+      .optional(),
   })
   .refine((v) => notBefore(v.went_live_on, v.started_on), { path: ["went_live_on"], error: "Go-live cannot be before the start", when: isObject })
   .refine((v) => notBefore(v.term_ends_on, v.started_on), { path: ["term_ends_on"], error: "The term cannot end before it starts", when: isObject });
@@ -71,6 +81,17 @@ const billingSchema = z
 export async function saveClientBilling(input: BillingInput): Promise<ActionResult<{ client_id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(billingSchema, input);
+    // the onboarding deal must be one of the agency's alert client (the client its A2P status changes are told to, Task 29)
+    if (data.onboarding_opportunity_id) {
+      const [client, deal] = await Promise.all([
+        supabase.from("clients").select("agencies!clients_agency_id_fkey(alert_client_id)").eq("id", data.client_id).maybeSingle(),
+        supabase.from("opportunities").select("client_id").eq("id", data.onboarding_opportunity_id).maybeSingle(),
+      ]);
+      if (client.error) throw dbFailure(client.error, "check the onboarding deal");
+      if (deal.error) throw dbFailure(deal.error, "check the onboarding deal");
+      const alert = (client.data?.agencies as { alert_client_id: number | null } | null | undefined)?.alert_client_id ?? null;
+      if (alert === null || deal.data?.client_id !== alert) throw invalid({ onboarding_opportunity_id: DEAL });
+    }
     const { data: saved, error } = await supabase
       .from("client_billing")
       .upsert(
@@ -84,6 +105,7 @@ export async function saveClientBilling(input: BillingInput): Promise<ActionResu
           term_ends_on: data.term_ends_on,
           billing_status: data.billing_status,
           notes: data.notes,
+          ...(data.onboarding_opportunity_id !== undefined && { onboarding_opportunity_id: data.onboarding_opportunity_id }),
         },
         { onConflict: "client_id" },
       )
