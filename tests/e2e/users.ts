@@ -1245,3 +1245,27 @@ export async function seedAppointments(clientId: number): Promise<{ contactId: n
   );
   return { contactId: contact.id, deals: [first!.id, second!.id] };
 }
+
+// ---- calls (engine Task 83)
+
+// A missed call with a voicemail on the client's first number, from a new contact, as the voice route records it (call_record, service
+// role). Returns the contact's and the call's ids.
+export async function seedVoicemail(clientId: number, recordingSid: string, seconds: number): Promise<{ contactId: number; callId: number }> {
+  const admin = adminClient();
+  const contact = must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Vi", phone: "+12125550199" }).select("id").single(), "make a contact");
+  const phone = must(await admin.from("phone_numbers").select("id").eq("client_id", clientId).order("id").limit(1).single(), "find the number");
+  const call = {
+    provider: "twilio",
+    provider_call_id: `CA${randomBytes(16).toString("hex")}`,
+    direction: "in",
+    contact_id: contact.id,
+    phone_number_id: phone.id,
+    started_at: new Date(Date.now() - 120_000).toISOString(),
+    answered: false,
+    duration_seconds: 50,
+    voicemail_ref: recordingSid,
+    voicemail_seconds: seconds,
+  };
+  const callId = must(await admin.rpc("call_record", { p_client_id: clientId, p_call: call }), "record the call");
+  return { contactId: contact.id, callId };
+}

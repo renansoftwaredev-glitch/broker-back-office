@@ -91,14 +91,14 @@ function CallsForm({ clientId, number, business }: { clientId: number; number: N
           hint={`Empty uses: "You've reached ${business}. We can't answer right now. Please leave a message after the tone." A greeting of your own always ends with "Please leave a message after the tone."`}
           error={fieldErrors.voicemail_greeting}
         />
+        <div>
+          <Button type="submit" variant="outline" disabled={busy} aria-describedby={error ? errorId : undefined}>
+            {busy ? "Saving…" : "Save call settings"}
+          </Button>
+        </div>
+        <FormError id={errorId} message={error} />
+        <p role="status" className="min-h-5 text-sm">{status}</p>
       </fieldset>
-      <div>
-        <Button type="submit" variant="outline" disabled={busy} aria-describedby={error ? errorId : undefined}>
-          {busy ? "Saving…" : "Save call settings"}
-        </Button>
-      </div>
-      <FormError id={errorId} message={error} />
-      <p role="status" className="min-h-5 text-sm">{status}</p>
     </form>
   );
 }
