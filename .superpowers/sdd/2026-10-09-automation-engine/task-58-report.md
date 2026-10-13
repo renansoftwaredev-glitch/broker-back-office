@@ -160,3 +160,45 @@ Commits:
   another Resend account gets a second webhook there; the old one's events then fail the signature (401) until Resend switches it off.
 - Microsoft (Task 53) joins `emailSenderChoices`, EMAIL_SENDERS_BUILT and the select; its line is already written.
 - Delete-client (EN100): the route answers 200 for a Deleted client; Resend events for a client restored later are not replayed.
+
+## Fix round 1 (review C1, I1, M1–M4)
+
+Status: DONE. Commits (staged by path, not pushed):
+- 880b3b3 fix(db): engine_hold keeps when a step's idempotency key first reached the provider; an unmatched spam complaint still revokes marketing email (review C1, M3)
+- 6525b42 fix(resend): never send under a key past its 24 hours, a reused key is unknown, the first verify is audited, any 403 key is turned off, a switched-off endpoint writes nothing (review C1, I1, M1, M2, M4)
+
+### Changes
+| Item | Change |
+|---|---|
+| C1 | New migration `20261013105546_resend_fixes.sql` (`npx supabase migration new resend_fixes`): `engine_hold` dropped and created again from its newest body (20261011050743_engine_steps_lease.sql) with `p_key_first_at timestamptz default null`, merged into `wait.key_first_at` only when absent (the earliest is kept; engine_advance replaces `wait` when the step ends); grants restated (service_role only). `step.ts`: a reached-unclear failure under `idempotent_key` (5xx, timeout, network, unreadable answer) holds with `keyFirstAt = now`; a definite refusal (429, 401/403, 409 in flight) keeps none. The transient branch now counts from `wait.key_first_at` (not first_failed_at). In `sendMessage`, after the gate and before `email.send`, an idempotent_key send whose key first reached the provider more than `IDEMPOTENCY_SAFE_MS` (24 h − 1 h margin [A], errors.ts) ago finishes the step `unknown` with `IDEMPOTENCY_KEY_EXPIRED` and goes to the next node, never sent. REASON_TEXT added. |
+| I1 | `checkResendDomain`: when the stored status was not connected and the domain can send, the update writes `connected_by` (the member), so the connections trigger audits `connection.connected` (provider only) once. `resendKey` returns the stored status. |
+| M1 | `errors.ts` `LOST_CODES = {RESEND_KEY_REUSED}`: classify answers `unknown` whatever the 409 status, so the step finishes unknown, the run goes on, no on_fail. |
+| M2 | `keyWords`: any 403 except `RESEND_DOMAIN_NOT_VERIFIED` reads "This key is turned off in Resend." |
+| M3 | `resend_event` re-created from its newest body (20261013100629): an `email.complained` with no matching message revokes email marketing (source `complaint`) for the client's contacts whose address equals `p_to` (case and spaces ignored), once per event id (engine_event_add, no subject); an unknown address or any other unmatched event is `unknown` and writes nothing. Grants restated. |
+| M4 | Resend route reads `enabled`; a switched-off endpoint answers 200 and writes nothing (as a Deleted client). |
+
+### RED (before the fixes)
+- Unit: `step.test.ts` + `resend.test.ts`: 3 failed / 101 passed — the C1 test (no `p_key_first_at`, the late try sent), the M1 test (failed + on_fail instead of unknown), the M2 words (`invalid_api_key` 403 → "did not answer").
+- Integration `connectors-resend.test.ts`: 2 failed / 10 — I1 (no connection.connected row after pending → verified), M4 (the switched-off endpoint's bounce failed the message).
+- pgTAP `resend_fixes.test.sql` (new, 12): stopped at `function public.engine_hold(..., timestamptz) does not exist`; tests 1, 2, 4, 5 (M3) failed of the 8 that ran.
+
+### GREEN
+- Unit 173/173 (step, resend, errors, describe); integration resend 12/12; pgTAP resend_fixes 12/12, resend 24/24, engine_steps 99/99.
+- The earlier Resend unit test's "past 24 hours" case now sets `wait.key_first_at` (the guard no longer reads first_failed_at).
+
+### Gate (after `npx supabase db reset && npm run seed:packs && npm run demo:seed`, all exit 0)
+| Check | Result |
+|---|---|
+| `npm run test:db` | 74 files, 4049 tests, PASS |
+| `npm test` | 169 files, 4463 passed |
+| `npm run test:int` (NODE_OPTIONS=--max-old-space-size=4096) | 35 files, 341 passed |
+| `npm run typecheck` / `npm run lint` | clean / clean |
+| `npm run gen:types` | no diff after 880b3b3 (line endings only) |
+| `npx playwright test tests/e2e/resend.spec.ts tests/e2e/connections.spec.ts` | 11 passed |
+| `npm run demo:reset` | exit 0 |
+
+No shared e2e helper or layout changed this round, so only the Resend and Connections specs ran. Build not re-run (no route or page added).
+
+### Notes
+- The 1-hour margin before Resend's 24-hour key life is ours [A].
+- A step that ends `IDEMPOTENCY_KEY_EXPIRED` leaves its new message `unknown` (the earlier try's message is `failed` TRANSIENT, as any released try).
