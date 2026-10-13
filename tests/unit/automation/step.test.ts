@@ -735,6 +735,35 @@ describe("history details the run log reads", () => {
       await runStep(context(early.db, [reminder({ body: "See you soon." }), after], forVisit));
       expect(early.call("engine_hold")).toMatchObject({ p_reason: "QUIET_HOURS" });
     });
+
+    // fix round 2 (N1): only a visit still ahead counts; a text after it ("Thanks for your visit") still waits for the morning
+    test("a visit that has passed leaves a quiet-hours hold as it was", async () => {
+      const past = {
+        appointments: (filters: Record<string, unknown>) => ({
+          data: filters.id === 9 ? { id: 9, contact_id: 4, title: "Visit", starts_at: iso(NOW - 3_600_000), ends_at: iso(NOW), status: "completed", source: "manual", external_id: null } : null,
+        }),
+      };
+      const db = stub({ engine_begin: () => quiet(NOW + 18 * 3_600_000) }, null, null, past);
+      await runStep(context(db.db, [reminder({ body: "Thanks for your visit.", email_fallback: { subject: "Thanks", body: "Thanks for your visit." } }), after], forVisit));
+      expect(db.call("engine_hold")).toMatchObject({ p_reason: "QUIET_HOURS" });
+      expect(db.lines).toEqual([]);
+    });
+
+    // fix round 2 (EN146 scope): the workflow's own sending hours too; the email would meet the same hours, so the step is skipped
+    test("sending hours that open at or after the visit's start skip the step; ones that open before it still hold", async () => {
+      const settings: WorkflowDefinition["settings"] = { subject: "appointment", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false, send_window: { weekdays: [1, 2, 3, 4, 5], start: "09:00", end: "17:00" } };
+      const node = reminder({ body: "See you soon.", email_fallback: { subject: "See you", body: "See you soon." } });
+      const late = stub({ engine_window_open_at: () => ({ data: iso(start + 3_600_000) }) }, null, null, visit);
+      await runStep(context(late.db, [node, after], forVisit, { settings }));
+      expect(late.names()).not.toContain("engine_begin");
+      expect(late.names()).not.toContain("engine_hold");
+      expect(late.lines).toEqual([expect.objectContaining({ kind: "skipped", reason_code: "VISIT_STARTS_FIRST" })]);
+      expect(late.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
+
+      const soon = stub({ engine_window_open_at: () => ({ data: iso(start - 1_800_000) }) }, null, null, visit);
+      await runStep(context(soon.db, [node, after], forVisit, { settings }));
+      expect(soon.call("engine_hold")).toMatchObject({ p_reason: "SEND_WINDOW" });
+    });
   });
 
   test("a text blocked with an email fallback says the email follows", async () => {

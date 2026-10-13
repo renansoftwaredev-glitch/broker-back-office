@@ -228,3 +228,11 @@ test("the line about the contact's latest deal shows only for a workflow that re
   expect(readsLatestDeal("contact", onContact)).toBe(false);
   expect(readsLatestDeal("contact", { any: [] })).toBe(false);
 });
+
+// Task 30 fix round 2 (N2): "now" as a date's value is the moment the condition is read, so a template can ask whether a visit is ahead
+test("a date compared with now reads the moment of the check", () => {
+  const ahead = one({ field: "appointment.starts_at", op: "gte", value: "now" });
+  expect(matchesWhen(ahead, facts({ appointment: { starts_at: new Date(NOW + 3_600_000).toISOString() } }))).toBe(true);
+  expect(matchesWhen(ahead, facts({ appointment: { starts_at: new Date(NOW - 3_600_000).toISOString() } }))).toBe(false);
+  expect(describeWhen(ahead, (f) => conditionLabel(f, []))).toBe("Appointment start is on or after now");
+});

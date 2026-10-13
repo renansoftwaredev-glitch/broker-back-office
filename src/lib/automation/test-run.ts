@@ -182,6 +182,13 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
     return mode === "path" && onFail.mode === "path" ? (onFail.nodes[0]?.id ?? next) : next;
   }
 
+  // step.ts visitStartsFirst, on the test's appointment and its own clock
+  function visitStartsFirst(node: ActionNode, until: number): boolean {
+    if (node.content_class !== "appointment" && def.settings.subject !== "appointment") return false;
+    const start = lookups.context.appointment ? Date.parse(lookups.context.appointment.starts_at) : Number.NaN;
+    return start > now && until >= start;
+  }
+
   async function message(node: ActionNode, spec: ActionSpec, channel: "sms" | "email", texts: Texts, fallback: Texts | null): Promise<Next> {
     const next = nextNodeId(def, node.id);
     const word = channel === "sms" ? "text" : "email";
@@ -215,6 +222,11 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
       // the workflow's sending hours (Task 81), in its zone setting, before each ask of the gate (which then applies quiet hours and the
       // rest): a gate hold that ends outside them waits for them again, as the live run does (review M2)
       const opens = window ? windowOpenAt(window, business ? lookups.context.client.timezone : lookups.zone, now) : null;
+      // EN146 (fix round 2): hours that open at or after a visit still ahead skip the step (its email meets the same hours)
+      if (opens !== null && visitStartsFirst(node, opens)) {
+        steps.push({ nodeId: node.id, kind: "skipped", reason: "VISIT_STARTS_FIRST", text: `Skipped: ${reasonText("VISIT_STARTS_FIRST")}.` });
+        return next;
+      }
       if (window && opens !== null) {
         const text = `Would wait for this workflow's sending hours (${windowWords(window)}, ${business ? "business's" : "contact's"} time zone).`;
         steps.push({ nodeId: node.id, kind: "held", reason: "SEND_WINDOW", detail: { until: iso(opens) }, text });
@@ -234,8 +246,7 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
       const reason = decision.reason ?? "GATE_ERROR";
       const until = decision.until ? Date.parse(decision.until) : Number.NaN;
       // EN146 (step.ts gateDecision): a visit's text is never held to the visit's start or later
-      const visitAt = lookups.context.appointment ? Date.parse(lookups.context.appointment.starts_at) : Number.NaN;
-      if (decision.decision === "hold" && reason !== "GATE_ERROR" && channel === "sms" && (node.content_class === "appointment" || def.settings.subject === "appointment") && until >= visitAt) {
+      if (decision.decision === "hold" && reason !== "GATE_ERROR" && channel === "sms" && visitStartsFirst(node, until)) {
         if (fallback !== null) {
           steps.push({ nodeId: node.id, kind: "blocked", reason: "VISIT_STARTS_FIRST", detail: { channel, then: "email" }, rendered, text: `Would not send: ${reasonText("VISIT_STARTS_FIRST")}. It would send the email instead.` });
           return message(node, spec, "email", fallback, null);

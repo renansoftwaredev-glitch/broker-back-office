@@ -881,6 +881,12 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   // applies quiet hours, closed days, caps and consent as before, so the window only narrows sending. Internal steps never come here.
   if (ctx.def.settings.send_window) {
     const opens = await windowOpensAt(ctx, ctx.def.settings.send_window);
+    // EN146 (fix round 2): hours that open at or after a visit still ahead would deliver it late; its email meets the same hours, so the
+    // step is skipped
+    if (opens !== null && (await visitStartsFirst(ctx, node, Date.parse(opens)))) {
+      line(ctx, "skipped", "VISIT_STARTS_FIRST", {});
+      return void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) }));
+    }
     if (opens !== null) return void (await hold(ctx, iso(Date.parse(opens)), "SEND_WINDOW"));
   }
 
@@ -946,15 +952,24 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   await finish(ctx, begun.step_run_id, "done", providerId, null, { node_id: nextNodeId(ctx.def, node.id) });
 }
 
+// EN146: a message about a visit (appointment class, or a run for the visit) that would wait until `until`, at or after the start of the
+// visit, while the visit is still ahead (fix round 2, N1: a text after the visit, "Thanks for your visit", waits as any text does)
+async function visitStartsFirst(ctx: StepContext, node: ActionNode, until: number): Promise<boolean> {
+  if (node.content_class !== "appointment" && ctx.run.subject_type !== "appointment") return false;
+  const visit = await loadAppointment(ctx.db, ctx.run, ctx.now);
+  if (!visit) return false;
+  const start = Date.parse(visit.starts_at);
+  return start > ctx.now && until >= start;
+}
+
 // The gate said no (nothing was written): a hold waits for its time; a block takes the step's email fallback, goes on for someone who
 // opted out, or follows on_fail (a task by default). A second GATE_ERROR in a row blocks (fail closed, spec 5).
 async function gateDecision(ctx: StepContext, node: ActionNode, spec: ActionSpec, channel: "sms" | "email", decision: GateDecision, fallback: Texts | null) {
   const reason = decision.reason ?? "GATE_ERROR";
   // EN146: a text about a visit is never held to the visit's start or later (quiet hours end at 9:00 at the earliest, so an early visit's
   // texts would arrive after it began): its email goes now, through its own gate (email has no quiet hours), else the step is skipped
-  if (decision.decision === "hold" && reason !== "GATE_ERROR" && channel === "sms" && decision.until && (node.content_class === "appointment" || ctx.run.subject_type === "appointment")) {
-    const visit = await loadAppointment(ctx.db, ctx.run, ctx.now);
-    if (visit && Date.parse(decision.until) >= Date.parse(visit.starts_at)) {
+  if (decision.decision === "hold" && reason !== "GATE_ERROR" && channel === "sms" && decision.until) {
+    if (await visitStartsFirst(ctx, node, Date.parse(decision.until))) {
       if (fallback) {
         line(ctx, "blocked", "VISIT_STARTS_FIRST", { channel, then: "email" });
         return sendMessage(ctx, node, spec, "email", fallback, null);

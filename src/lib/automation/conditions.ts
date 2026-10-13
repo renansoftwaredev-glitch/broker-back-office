@@ -209,7 +209,8 @@ function holds(c: Condition, facts: ConditionFacts): boolean {
       const cutoff = addDays(dayOf(facts.now, facts.zone), -days);
       return c.op === "older_than_days" ? dayOf(at, facts.zone) < cutoff : dayOf(at, facts.zone) >= cutoff;
     }
-    const other = instantOf(c.value, facts.zone);
+    // "now" is the moment the condition is read (Task 30 fix round 2: "the visit is still ahead")
+    const other = c.value === "now" ? facts.now : instantOf(c.value, facts.zone);
     return !Number.isNaN(other) && compare(c.op, at, other);
   }
   // text, compared as the owner typed it (gte/lte by character code; ponytail: the database orders by its collation, so a text range

@@ -502,3 +502,20 @@ test("a visit's text held past the visit's start would send its email now, or be
   const held = await simulateRun(def([text("n_text0001", "See you soon", { content_class: "appointment" })]), lookups({ gate: early, context: visit }));
   expect(held[0]).toMatchObject({ kind: "held", reason: "QUIET_HOURS" });
 });
+
+// Task 30 fix round 2: only a visit still ahead counts (N1), and the workflow's own sending hours count too (EN146 scope)
+test("a passed visit leaves a hold as it was, and sending hours that open after a visit ahead skip its text", async () => {
+  const quiet: GateDecision = { decision: "hold", reason: "QUIET_HOURS", until: "2026-10-12T14:00:00Z" };
+  const after = await simulateRun(
+    def([text("n_text0001", "Thanks for your visit", { content_class: "appointment" })]),
+    lookups({ gate: vi.fn(async () => quiet), context: { ...context, appointment: { starts_at: "2026-10-11T14:00:00Z" } } }),
+  );
+  expect(after[0]).toMatchObject({ kind: "held", reason: "QUIET_HOURS" });
+
+  const window = { weekdays: [1, 2, 3, 4, 5], start: "09:00", end: "17:00" }; // opens Monday 14:00 UTC; the visit is Sunday 16:00 UTC
+  const steps = await simulateRun(
+    def([text("n_text0001", "See you soon", { content_class: "appointment" })], { send_window: window }),
+    lookups({ context: { ...context, appointment: { starts_at: "2026-10-11T16:00:00Z" } } }),
+  );
+  expect(steps[0]).toMatchObject({ kind: "skipped", reason: "VISIT_STARTS_FIRST", text: "Skipped: the visit starts before texts may go." });
+});
