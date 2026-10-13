@@ -653,3 +653,9 @@ Task 81: complete (commits 297283e..61d1ddd, review approved; 4 minors fixed in 
 Task 23: implementer dispatched (opus; brief, carries 1–8; closes phase E2 with the full gate).
 Task 23: BASE 5b60c12.
 Task 27: brief extracted (task-27-brief.md); verify-first dispatched (sonnet, Twilio official pages → task-27-verify.md). Carries from EN99 (generic disconnectProvider built here to Task 26's interface) and FR66 (client's own Twilio) to be written after verify.
+Task 27: verify-first DONE (task-27-verify.md: 71 rows, VERIFIED 55, DIFFERS 5, NOT FOUND 11). Carries 1–15 written (task-27-carries.md).
+Ruling EN111: Twilio account health — 401/20003, 20005, suspended/closed and async 30002 all mean "not active", one neutral message (TWILIO_ACCOUNT_INACTIVE); the brief's "empty balance" code is folded in — why: Twilio documents no balance-only code — cost: no specific "add funds" wording.
+Ruling EN112: 21608 (no approved compliance profile) is a hold code like CONNECTION_INVALID — why: type Full is not enough to text unverified numbers — cost: none.
+Ruling EN113: "used elsewhere" comes from each Messaging Service's PhoneNumbers list; attach 21712 = used elsewhere, 21710 = already ours — why: IncomingPhoneNumbers cannot tell — cost: one list call per service.
+Ruling EN114: number search excludes address-required numbers; price read with the account's credentials; a 401/403 from Pricing buys nothing — cost: no in-app buying for such accounts.
+Ruling EN115: Twilio status callbacks only move a message forward, answer 200 when stale, and a poll checks messages stuck at sent > 24 h [A] — why: callbacks arrive out of order and are retried at most once — cost: one poll spec.
