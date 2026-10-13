@@ -910,3 +910,6 @@ Carry → Task 85a: B1 the one-day guard also stops held REQUEST emails (apply i
 Task 84b: complete (commits fd5d56a..b18b20d, review approved after fix round 1). Release note: ai-agency pack v6 → seed:packs on staging.
 Task 84c: brief written (task-84c-brief.md); implementer dispatched (opus).
 Task 84c: BASE b827c69.
+Task 84c: implementer DONE_WITH_CONCERNS cf2985b, 11f9264 (document_link_create, offer_publish, stip_ask_client take no token hash; old signatures dropped; service-role document_link_issue_token via issueDocumentLink; test:db 4238/79, unit 4548/175, int 389/39, typecheck/lint/build clean, gen:types none, e2e 42/42 (document-link, submissions, funding-hq, funding-money, lenders, public-links), demo:reset; RED first). Concerns: proposal links (/p/: proposal_send, owner "New link") have the same weakness; an issue-step failure after the member step leaves a dead link that offers/stips reuse; two action files added to the admin-client allow-list.
+Ruling EN154: proposal links join EN153 (same fix: no caller-chosen hash; a service-role issue step) — why: same weakness, same pattern — cost: part of 84c's fix round. And an issue-step failure turns the just-created link off (so it is never reused dead).
+Task 84c: task review dispatched (opus, b827c69..11f9264) with EN154 as a known required fix.
