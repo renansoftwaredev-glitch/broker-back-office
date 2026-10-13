@@ -696,3 +696,4 @@ Carry → final review / polish pass: M5 ignore test-only base-URL overrides (TW
 Carry → Task 26: members can call connection_disconnect directly for any provider — Stripe's deauthorize must not be TypeScript-only (M9).
 Carry → Task 28 / release: the inbound route must land before any release (attached numbers send replies and STOP there).
 Task 27: fix round 1 sent (resume implementer: I1, M1, M2, M3, M6, M8).
+Task 27: fix round 1 implementer DONE 9ba7f86 (I1 reuse the account's 'Trifecta <id>' service on reconnect and re-adopt its numbers; M1 all Twilio calls before any write; M2 per-message re-check, 404 skipped; M3 revoke first, 500 and message stays sent if recording fails; M6 'Tick at least one number.', focus moves, aria-describedby; M8 comment). RED int 4; GREEN connectors-twilio 29/29, unit 4269, int 262, typecheck/lint clean, gen:types none, twilio + connections e2e 13/13, demo:reset. Scoped re-review (resume reviewer, 7533f59..9ba7f86).

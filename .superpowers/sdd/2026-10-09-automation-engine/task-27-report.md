@@ -196,3 +196,50 @@ Commits:
 - **Callback race**: a status callback that arrives before `engine_finish` stores the provider id is ignored (200); the next callback or the
   daily re-check (24–72 h) moves the message.
 - **Price per number type**: Twilio prices a US local number per type, not per number (row 41); the buy compares that price.
+
+## Fix round 1 (review I1, M1, M2, M3, M6, M8)
+
+Commit: `9ba7f86 fix(twilio): reconnect finds the client's own service and numbers, nothing is written until Twilio accepts, one bad text never blocks the re-check, opt-out recorded first, card words and focus` (9 files, staged by path, not pushed). No SQL change, so no new migration and no test:db run.
+
+### Changes
+| Item | Where | Change |
+|---|---|---|
+| I1 | `numbers.ts` `ensureService` | Reuses the stored service if it still exists. If not, it looks in the account's `/v1/Services` (one page of 1000) for exactly `Trifecta <client id>` and reuses that one with the same settings POST (`InboundRequestUrl`, `InboundMethod=POST`, `UseInboundWebhookOnNumber=false`). Only when neither exists does it create one. New `serviceNumbers(auth, sid)`. |
+| I1 | `connections.ts` `connectTwilio` | After the settings save, each number already on the client's service that has no phone_numbers row of this client gets one; 23505 (another Trifecta client holds it) is skipped. After a reconnect, the card, the list ("texting through Trifecta") and Task 28's inbound lookup all see the numbers again. |
+| M1 | `connections.ts` `connectTwilio` | New order: account check, then settings read, `ensureService` and `serviceNumbers` (every Twilio call), then the row, Vault, the clearing for a different account, settings, numbers, and the status update to connected. A Twilio failure writes nothing. |
+| M2 | `account.ts` `recheckStuck` | Each text is checked on its own. 404 is skipped silently. `TWILIO_ACCOUNT_INACTIVE` (through `asHold`) still stops the poll, which marks the connection. Any other failure is logged `{ code, messageId }` and the loop goes on. |
+| M3 | `sms.ts` `applyTwilioStatus` | For 21610 the revoked consent is recorded before the message is moved. If recording fails, the function throws and the route answers 500 with the message still at `sent`, so a later callback or the daily re-check can record both. step.ts's send path is unchanged (it logs and records the outcome). |
+| M6 | `twilio-card.tsx` | "Use these numbers" with nothing ticked says "Tick at least one number." (client check; the server's field message is shown if it comes). Disconnect moves focus to "Yes, disconnect Twilio", Cancel moves it back to Disconnect, and after a disconnect the sentence stays in a status region in `TwilioControls` with focus on the Account SID field (WCAG 2.4.3). Check again, Disconnect and Yes point `aria-describedby` at the error. The zod message gains its period. |
+| M8 | `account.ts` comment | `engine_claim_polls` claims connected rows only. The poll never restores a connection; only Check again or a new Connect does. Task 29 must not count on it. |
+
+### Tests (RED first)
+- `connectors-twilio.test.ts` +4. Supporting test changes: `mocks/twilio.ts` adds `failService`; `db.ts` adds `Fixture.refuseConsents`.
+
+| Test | Covers |
+|---|---|
+| "connecting again after a Disconnect finds the client's own Messaging Service, so its numbers keep texting (review I1)" | One service after reconnect; the number is ours in Trifecta and on the list; a text goes through that service. |
+| "a Connect to another account that fails at Twilio leaves the previous connection as it was (review M1)" | Connection, settings, numbers and the Vault token are all unchanged. |
+| "one text Twilio no longer knows does not stop the daily re-check of the others (review M2)" | A 404 text is first by id; the next one still moves to delivered; the connection stays connected. |
+| "a 21610 callback whose opt-out cannot be recorded answers 500 and leaves the message for a retry (review M3)" | 500 and the message stays `sent`; the next callback records both. |
+
+- RED: `NODE_OPTIONS=--max-old-space-size=4096 npx vitest run --config vitest.integration.config.ts tests/integration/connectors-twilio.test.ts` gave 4 failed / 25 passed, the four new tests. GREEN: 29/29.
+- `tests/e2e/twilio.spec.ts` changed in two places:
+  - Test 1 now also presses "Use these numbers" with nothing ticked and expects the alert.
+  - New test: "an owner disconnects Twilio with a confirm, keyboard focus stays on the card, and the card says what to change in Twilio".
+- e2e RED: the spec was run against the previous card (`git show HEAD:src/components/twilio-card.tsx`, the new file kept aside and restored). Test 1 failed on "Tick at least one number." and the serial disconnect test did not run. Order honesty: the card change was written before the e2e assertions.
+
+### Commands and outputs
+| Command | Output |
+|---|---|
+| `npm test` | 163 files, 4269 passed |
+| `npm run test:int` (NODE_OPTIONS=--max-old-space-size=4096) | 29 files, 262 passed |
+| `npm run typecheck` / `npm run lint` | clean / clean |
+| `npm run gen:types` | no diff |
+| `npx playwright test tests/e2e/twilio.spec.ts tests/e2e/connections.spec.ts` | 13 passed |
+| `npm run demo:reset` | exit 0 |
+
+### Not done (review items not in this round's list)
+- M4: the route's 200/403 split.
+- M5: TWILIO_BASE_URL guard in production.
+- M7: refusing funding/credit-repair in the actions.
+- M9: a Task 26 note.
