@@ -141,7 +141,8 @@ export function NotificationBell() {
           </Link>
         </PopoverContent>
       </Popover>
-      <span role="status" className="sr-only">
+      {/* a live region with no status role: a page's own status message stays the only one */}
+      <span aria-live="polite" className="sr-only">
         {announce}
       </span>
     </>
